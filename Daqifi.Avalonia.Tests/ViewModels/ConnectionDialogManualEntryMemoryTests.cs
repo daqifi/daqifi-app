@@ -151,6 +151,24 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
         Assert.Null(new ManualConnectionMemory(MemoryPath).PortName);
     }
 
+    /// <summary>#1317: the connect, the box and the memory all get the full name.</summary>
+    [Fact]
+    public async Task A_port_typed_without_dev_connects_by_its_full_name()
+    {
+        if (OperatingSystem.IsWindows()) { return; }
+
+        using var viewModel = CreateViewModel(new ManualConnectionMemory(MemoryPath));
+        ReplaceConnect(viewModel.Value, DAQiFiConnectionStatus.Connected);
+        SetPrivateField(viewModel.Value, "_isPortAvailable", (Func<string, bool>)(name => name == "/dev/ttyTEST0"));
+        viewModel.Value.ManualPortName = " ttyTEST0 ";
+
+        await viewModel.Value.ConnectManualSerialCommand.ExecuteAsync(null);
+
+        Assert.Equal("/dev/ttyTEST0", viewModel.Value.ManualSerialDevice.PortName);
+        Assert.Equal("/dev/ttyTEST0", viewModel.Value.ManualPortName);
+        Assert.Equal("/dev/ttyTEST0", new ManualConnectionMemory(MemoryPath).PortName);
+    }
+
     [Fact]
     public async Task A_port_refused_by_the_port_check_is_not_remembered()
     {

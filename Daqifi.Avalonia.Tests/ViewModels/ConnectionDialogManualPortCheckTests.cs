@@ -83,6 +83,59 @@ public class ConnectionDialogManualPortCheckTests
         Assert.DoesNotContain("COM port", hint, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>#1317: <c>dmesg</c> and most guides name a Linux port without <c>/dev/</c>.</summary>
+    [Theory]
+    [InlineData("ttyACM0", false, "/dev/ttyACM0")]
+    [InlineData("/dev/ttyACM0", false, "/dev/ttyACM0")]
+    [InlineData("ttyACM9", false, null)]
+    [InlineData("dev/ttyACM0", false, null)]
+    [InlineData("COM3", true, "COM3")]
+    [InlineData("ttyACM0", true, null)]
+    public void A_port_name_without_dev_finds_the_port(string typed, bool isWindows, string? expected)
+    {
+        string[] ports = ["/dev/ttyACM0", "COM3"];
+
+        Assert.Equal(expected, ConnectionDialogViewModel.FindPortName(typed, ports.Contains, isWindows));
+    }
+
+    /// <summary>#1317: an empty box gave no message at all.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    public async Task Connect_with_an_empty_box_says_what_to_enter(string? text)
+    {
+        var viewModel = CreateViewModel();
+        try
+        {
+            viewModel.ManualPortName = text;
+            viewModel.ManualIpAddress = text;
+
+            await viewModel.ConnectManualSerialCommand.ExecuteAsync(null);
+            await viewModel.ConnectManualWifiCommand.ExecuteAsync(null);
+
+            Assert.Equal(
+                ConnectionDialogViewModel.EmptyPortMessageFor(OperatingSystem.IsWindows(), OperatingSystem.IsMacOS()),
+                viewModel.ManualPortError);
+            Assert.Equal("Enter the IP address of the device.", viewModel.ManualWifiError);
+
+            viewModel.ManualPortName = "x";
+            viewModel.ManualIpAddress = "x";
+            Assert.Null(viewModel.ManualPortError);
+            Assert.Null(viewModel.ManualWifiError);
+        }
+        finally
+        {
+            viewModel.Close();
+        }
+    }
+
+    [Theory]
+    [InlineData(true, false, "Enter the port name, for example COM3.")]
+    [InlineData(false, true, "Enter the port name, for example /dev/cu.usbmodem1101.")]
+    [InlineData(false, false, "Enter the port name, for example /dev/ttyACM0.")]
+    public void The_empty_box_message_names_a_port_as_the_platform_does(bool isWindows, bool isMacOS, string expected) =>
+        Assert.Equal(expected, ConnectionDialogViewModel.EmptyPortMessageFor(isWindows, isMacOS));
+
     [Fact]
     public void The_port_not_available_message_names_Device_Manager_only_on_Windows()
     {

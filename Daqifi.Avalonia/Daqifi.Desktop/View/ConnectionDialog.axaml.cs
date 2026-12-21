@@ -128,6 +128,22 @@ public partial class ConnectionDialog : Window
             // The Firmware tab: Enter must not lead to an update.
             _ => false,
         };
+        FocusEmptyManualBox();
+    }
+
+    private void ManualConnect_Click(object? sender, RoutedEventArgs e) => FocusEmptyManualBox();
+
+    // The user connects with an empty box: the view model says what to enter, and the cursor goes
+    // into the box (#1317).
+    private void FocusEmptyManualBox()
+    {
+        var box = (DataContext as ConnectionDialogViewModel)?.SelectedTabIndex switch
+        {
+            ConnectionDialogViewModel.ManualWiFiTabIndex => ManualIpBox,
+            ConnectionDialogViewModel.ManualUsbTabIndex => ManualPortBox,
+            _ => null,
+        };
+        if (box is not null && string.IsNullOrWhiteSpace(box.Text)) { box.Focus(); }
     }
 
     private ICommand? ConnectCommandFor(ListBox list) =>
