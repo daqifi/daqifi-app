@@ -63,14 +63,14 @@ public sealed class ExportRememberedChoicesTests : IDisposable
     [InlineData("Scope: pass 2.csv")]
     [InlineData("Data|run 3.csv")]
     [InlineData("NUL.csv")]
-    public void The_path_box_respects_the_current_os_and_keeps_legal_unix_names(string file)
+    public async Task The_path_box_respects_the_current_os_and_keeps_legal_unix_names(string file)
     {
         using var dialog = OpenSingle(SeedSession("Scope"));
         dialog.ExportFilePath = Path.Combine(_documents, file);
 
         Assert.Equal(OperatingSystem.IsWindows(), dialog.ExportLocationError is not null);
         Assert.Equal(!OperatingSystem.IsWindows(), dialog.ExportLoggingSessionsCommand.CanExecute(null));
-        Assert.Equal(OperatingSystem.IsWindows() ? "Scope.csv" : file, dialog.ExportFilePickerOptions().SuggestedFileName);
+        Assert.Equal(OperatingSystem.IsWindows() ? "Scope.csv" : file, dialog.ExportFilePickerOptions(await dialog.DestinationAsync()).SuggestedFileName);
     }
 
     [Theory]
@@ -314,14 +314,14 @@ public sealed class ExportRememberedChoicesTests : IDisposable
     /// the panel offers, rather than the taken one it would ask to replace.
     /// </summary>
     [Fact]
-    public void The_save_picker_suggests_the_pre_filled_name()
+    public async Task The_save_picker_suggests_the_pre_filled_name()
     {
         var session = SeedSession("Pump test");
         File.WriteAllText(Path.Combine(_documents, "Pump test.csv"), "taken");
 
         var viewModel = OpenSingle(session);
 
-        Assert.Equal("Pump test (2).csv", viewModel.ExportFilePickerOptions().SuggestedFileName);
+        Assert.Equal("Pump test (2).csv", viewModel.ExportFilePickerOptions(await viewModel.DestinationAsync()).SuggestedFileName);
     }
 
     /// <summary>
@@ -344,6 +344,21 @@ public sealed class ExportRememberedChoicesTests : IDisposable
         Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
         Assert.True(File.Exists(Path.Combine(_documents, "Only.csv")));
         Assert.Equal(_documents, NewStore().Load()?.Folder);
+    }
+
+    /// <summary>Export All remembers the folder it wrote to, not the one it suggested.</summary>
+    [Fact]
+    public async Task Export_all_remembers_the_folder_the_user_changed_to()
+    {
+        var other = Directory.CreateDirectory(Path.Combine(_root, "other")).FullName;
+        var viewModel = new ExportDialogViewModel(_contexts, new[] { SeedSession("Only", samples: 3) });
+        viewModel.ApplyRememberedChoices(NewStore(), _documents);
+
+        viewModel.ExportFilePath = other;
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
+        Assert.Equal(other, NewStore().Load()?.Folder);
     }
 
     /// <summary>
@@ -467,6 +482,7 @@ public sealed class ExportRememberedChoicesTests : IDisposable
         await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
 
         Assert.False(viewModel.ExportSucceeded);
+        Assert.Equal(_documents, viewModel.ExportFilePath);
         Assert.False(File.Exists(_documents + ".csv"));
         Assert.Empty(Directory.GetFiles(_documents));
     }
@@ -492,12 +508,12 @@ public sealed class ExportRememberedChoicesTests : IDisposable
 
     /// <summary>Browse suggests the name the export would write.</summary>
     [Fact]
-    public void Browse_after_a_typed_name_suggests_it_with_csv()
+    public async Task Browse_after_a_typed_name_suggests_it_with_csv()
     {
         var viewModel = OpenSingle(SeedSession("Pump test"));
         viewModel.ExportFilePath = "test1";
 
-        Assert.Equal("test1.csv", viewModel.ExportFilePickerOptions().SuggestedFileName);
+        Assert.Equal("test1.csv", viewModel.ExportFilePickerOptions(await viewModel.DestinationAsync()).SuggestedFileName);
     }
 
     /// <summary>The name check sees the name that is written, without the quotation marks around it.</summary>
@@ -531,6 +547,15 @@ public sealed class ExportRememberedChoicesTests : IDisposable
     [InlineData("", "")]
     public void A_typed_path_gets_csv_unless_it_has_a_text_extension(string typed, string expected) =>
         Assert.Equal(expected, ExportFileNamer.CompleteCsvPath(typed));
+
+    /// <summary>
+    /// The path box runs this for each change, on the UI thread, so it must not ask the disk whether
+    /// the path is a folder: a network share can take seconds to answer (review of PR #1284). The
+    /// result for a folder that exists is thus the same as for any other name.
+    /// </summary>
+    [Fact]
+    public void Completing_a_typed_path_reads_only_the_text() =>
+        Assert.Equal(_documents + ".csv", ExportFileNamer.CompleteCsvPath(_documents));
 
     [Fact]
     public void A_tilde_is_the_home_folder_on_macos_and_linux()

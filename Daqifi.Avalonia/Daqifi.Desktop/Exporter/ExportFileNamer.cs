@@ -254,29 +254,34 @@ internal sealed class ExportFileNamer
     private static readonly string[] TextExtensions = ["." + CsvExtension, ".txt", ".tsv"];
 
     /// <summary>
-    /// The path a one-file export means by <paramref name="text"/>: without the quotation marks that
-    /// Windows "Copy as path" adds, with <c>~/</c> as the home folder on macOS and Linux, and with
-    /// <c>.csv</c> unless it already ends in one of <see cref="TextExtensions"/> (issue #1280).
+    /// <paramref name="text"/> as a path: without the quotation marks that Windows "Copy as path"
+    /// adds, and with <c>~/</c> as the home folder on macOS and Linux. It can be a relative path.
     /// </summary>
-    /// <remarks>
-    /// The extensions are a list because users type names such as <c>run 1.5</c> and
-    /// <c>2026.12.21</c>, where <see cref="Path.HasExtension(string)"/> sees an extension. A full
-    /// path to a folder that exists, and text that ends in a separator, name no file: they stay as
-    /// they are, and the export refuses them. The result can still be a relative path.
-    /// </remarks>
-    internal static string CompleteCsvPath(string text)
+    internal static string TypedPath(string text)
     {
         var path = text.Trim();
         if (path.Length > 2 && path[0] == '"' && path[^1] == '"') { path = path[1..^1]; }
 
-        if (!OperatingSystem.IsWindows() && path.StartsWith("~/", StringComparison.Ordinal))
-        {
-            path = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + path[1..];
-        }
+        return !OperatingSystem.IsWindows() && path.StartsWith("~/", StringComparison.Ordinal)
+            ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + path[1..]
+            : path;
+    }
 
-        var namesNoFile = Path.GetFileName(path).Trim(' ', '.').Length == 0
-            || (Path.IsPathFullyQualified(path) && Directory.Exists(path));
-        return namesNoFile || TextExtensions.Any(e => path.EndsWith(e, StringComparison.OrdinalIgnoreCase))
+    /// <summary>
+    /// The file a one-file export means by <paramref name="text"/>: its <see cref="TypedPath"/>, with
+    /// <c>.csv</c> unless it already ends in one of <see cref="TextExtensions"/> (issue #1280).
+    /// </summary>
+    /// <remarks>
+    /// The extensions are a list because users type names such as <c>run 1.5</c> and
+    /// <c>2026.12.21</c>, where <see cref="Path.HasExtension(string)"/> sees an extension. Text that
+    /// ends in a separator names no file and stays as it is. This reads the text only: it runs for
+    /// each change in the path box, and a folder on a network share can take seconds to answer.
+    /// </remarks>
+    internal static string CompleteCsvPath(string text)
+    {
+        var path = TypedPath(text);
+        return Path.GetFileName(path).Trim(' ', '.').Length == 0
+            || TextExtensions.Any(e => path.EndsWith(e, StringComparison.OrdinalIgnoreCase))
             ? path
             : $"{path.TrimEnd(' ', '.')}.{CsvExtension}";
     }
