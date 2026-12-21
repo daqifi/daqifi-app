@@ -74,7 +74,7 @@ public class MobileLandscapeStreamingLayoutTests
         var root = Root();
 
         Assert.Equal(value, Setter(root, RoomyStreaming + "Grid.rateRow", property));
-        Assert.Equal("2", Setter(root, "views|MobileShellView.wide Button.streamToggle", "Grid.Column"));
+        Assert.Equal("2", Setter(root, "views|MobileShellView.buttonInRow Button.streamToggle", "Grid.Column"));
     }
 
     /// <summary>
@@ -93,6 +93,35 @@ public class MobileLandscapeStreamingLayoutTests
     public void The_rate_picker_joins_the_device_row_only_when_it_fits(
         double width, double height, double textScale, bool inRow) =>
         Assert.Equal(inRow, MobileShellView.PutsRateInDeviceRow(new global::Avalonia.Size(width, height), textScale));
+
+    /// <summary>
+    /// #1302: Android split screen and a pop-up window are wider than they are high, but too narrow
+    /// for the device bar and the stream button in one row, and STOP RECORDING covered Disconnect.
+    /// The button then goes under the bar. Sizes are the view's own. The bounds themselves are
+    /// checked headless (small-window-controls in tools/parity-audit).
+    /// </summary>
+    [Theory]
+    [InlineData(731, 320, true)]     // Galaxy A16 landscape (820 x 360 window)
+    [InlineData(552, 320, true)]     // 640 x 360 window
+    [InlineData(472, 320, false)]    // the large part of a landscape split screen
+    [InlineData(384, 318, false)]    // split screen, half
+    [InlineData(326, 318, false)]    // pop-up window
+    [InlineData(296, 291, false)]    // split screen, less than half, beside the rail
+    [InlineData(744, 1000, false)]   // tablet portrait
+    public void The_stream_button_joins_the_device_row_only_when_it_fits(double width, double height, bool inRow) =>
+        Assert.Equal(inRow, MobileShellView.PutsButtonInDeviceRow(new global::Avalonia.Size(width, height)));
+
+    /// <summary>
+    /// The row's styles must not follow the shape alone ("wide"): that is what put the button on
+    /// top of Disconnect (#1302).
+    /// </summary>
+    [Fact]
+    public void No_style_puts_the_stream_button_in_the_device_row_by_the_shape_alone() =>
+        Assert.DoesNotContain(
+            Root().Descendants(Avalonia + "Style"),
+            s => (string?)s.Attribute("Selector") is { } selector
+                 && selector.Contains("MobileShellView.wide", StringComparison.Ordinal)
+                 && selector.Contains("Button.streamToggle", StringComparison.Ordinal));
 
     /// <summary>
     /// #982 review: Android changes the system font size in place (ConfigChanges.FontScale), with no
@@ -126,7 +155,7 @@ public class MobileLandscapeStreamingLayoutTests
 
     [Fact]
     public void Streaming_on_a_wide_screen_puts_the_legend_at_the_side() =>
-        Assert.Equal("True", Setter(Root(), WideStreaming + "views|LivePlot", "LegendAtSide"));
+        Assert.Equal("True", Setter(Root(), WideStreaming.Replace(".wide", ".buttonInRow", StringComparison.Ordinal) + "views|LivePlot", "LegendAtSide"));
 
     /// <summary>
     /// A local value beats every style setter, so the wide styles would do nothing. Every element
@@ -146,6 +175,9 @@ public class MobileLandscapeStreamingLayoutTests
     [InlineData("TextBlock", "rateNotice", "TextTrimming")]
     [InlineData("Border", "deviceBar", "Padding")]
     [InlineData("Button", "streamToggle", "MinWidth")]
+    [InlineData("Button", "streamToggle", "FontSize")]
+    [InlineData("Button", "disconnect", "Padding")]
+    [InlineData("Button", "outcomePill", "MaxWidth")]
     [InlineData("Panel", "plotArea", "Margin")]
     public void The_moved_elements_set_no_local_value_the_wide_styles_must_override(
         string element, string cssClass, string property) =>

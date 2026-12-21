@@ -1711,6 +1711,8 @@ internal static partial class AvaloniaCapture
         CheckConnectionLayout(mobile, host);
         CheckDeviceBarNamesFit(mobile, host);
         CheckLegendKeepsTraces(mobile, host);
+        // Split screen and pop-up windows: see SmallWindowControls.cs (#1302).
+        CheckSmallWindowControls(mobile, host);
         if (NavClick(mobile, "NavChannels")) { Capture("mobile-portrait-2-channels", host); }
         if (NavClick(mobile, "NavStorage"))  { Capture("mobile-portrait-3-storage", host, StorageLoaded(mobile)); }
         if (NavClick(mobile, "NavProfiles")) { Capture("mobile-portrait-4-profiles", host); }

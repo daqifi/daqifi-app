@@ -70,6 +70,7 @@
 			<Setter Property="Grid.Row" Value="1"/>
 			<Setter Property="Grid.ColumnSpan" Value="3"/>
 			<Setter Property="Margin" Value="0,0,0,10"/>
+			<Setter Property="FontSize" Value="{DynamicResource FontSizeSubtitle}"/>
 			<Setter Property="Background" Value="{DynamicResource Accent}"/>
 			<Setter Property="Foreground" Value="{DynamicResource OnAccent}"/>
 			<Setter Property="Transitions">
@@ -90,6 +91,9 @@
 		<Style Selector="Border.shellRoot">
 			<Setter Property="Padding" Value="0,48,0,24"/>
 		</Style>
+		<Style Selector="ScrollViewer#ShellScroll">
+			<Setter Property="Padding" Value="20,0"/>
+		</Style>
 		<Style Selector="Border.shellRoot.connected">
 			<Setter Property="Padding" Value="0,0,0,24"/>
 		</Style>
@@ -97,6 +101,9 @@
 			<Setter Property="Grid.ColumnSpan" Value="3"/>
 			<Setter Property="Margin" Value="0,20,0,10"/>
 			<Setter Property="Padding" Value="16,10,10,10"/>
+		</Style>
+		<Style Selector="Button.disconnect">
+			<Setter Property="Padding" Value="14,0"/>
 		</Style>
 		<!-- The rate picker during a stream (#876): under the stream button in portrait. -->
 		<Style Selector="Grid.rateRow">
@@ -111,12 +118,14 @@
 		</Style>
 		<!-- On a wide screen (phone landscape) the stream button sits beside the device bar, so
 		     the plot starts one row higher. In landscape the screen is short, and the two stacked
-		     rows left the plot mostly below the fold (#796). The code-behind sets "wide". -->
-		<Style Selector="views|MobileShellView.wide Border.deviceBar">
+		     rows left the plot mostly below the fold (#796). The code-behind sets "wide" by the
+		     shape, and "buttonInRow" only when the row also has the width: in split screen and in a
+		     pop-up window it does not, and STOP RECORDING covered Disconnect there (#1302). -->
+		<Style Selector="views|MobileShellView.buttonInRow Border.deviceBar">
 			<Setter Property="Grid.ColumnSpan" Value="1"/>
 			<Setter Property="Margin" Value="0,20,10,10"/>
 		</Style>
-		<Style Selector="views|MobileShellView.wide Button.streamToggle">
+		<Style Selector="views|MobileShellView.buttonInRow Button.streamToggle">
 			<Setter Property="Grid.Row" Value="0"/>
 			<Setter Property="Grid.Column" Value="2"/>
 			<Setter Property="Grid.ColumnSpan" Value="1"/>
@@ -151,14 +160,17 @@
 			<Setter Property="IsVisible" Value="False"/>
 		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Border.deviceBar">
+			<Setter Property="Margin" Value="0,6,0,10"/>
+		</Style>
+		<Style Selector="views|MobileShellView.buttonInRow Border.shellRoot.streaming Border.deviceBar">
 			<Setter Property="Margin" Value="0,6,10,6"/>
 		</Style>
 		<!-- The lower device bar (#982). Selected by the bar's own "streaming" class, not through
 		     Border.shellRoot, because no style that names the shell may set a Padding (#984). -->
-		<Style Selector="views|MobileShellView.wide Border.deviceBar.streaming">
+		<Style Selector="views|MobileShellView.buttonInRow Border.deviceBar.streaming">
 			<Setter Property="Padding" Value="16,4,10,4"/>
 		</Style>
-		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Button.streamToggle">
+		<Style Selector="views|MobileShellView.buttonInRow Border.shellRoot.streaming Button.streamToggle">
 			<Setter Property="Margin" Value="0,6,0,6"/>
 			<Setter Property="MinWidth" Value="180"/>
 		</Style>
@@ -174,8 +186,12 @@
 			<Setter Property="TextTrimming" Value="CharacterEllipsis"/>
 		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Panel.plotArea">
-			<Setter Property="MinHeight" Value="120"/>
 			<Setter Property="Margin" Value="0"/>
+		</Style>
+		<!-- With the button under the device bar there is less height, and 120 px can hold the legend
+		     and no trace. The plot then keeps the floor of a portrait stream (#1302). -->
+		<Style Selector="views|MobileShellView.buttonInRow Border.shellRoot.streaming Panel.plotArea">
+			<Setter Property="MinHeight" Value="120"/>
 		</Style>
 		<!-- The plot still had only about a fifth of the height of a phone in landscape (#982): the
 		     rate row and a legend of three rows took the rest. The device row is lower and its
@@ -205,11 +221,34 @@
 		<Style Selector="TextBlock.deviceName">
 			<Setter Property="MaxLines" Value="2"/>
 		</Style>
-		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming TextBlock.deviceName">
+		<Style Selector="views|MobileShellView.buttonInRow Border.shellRoot.streaming TextBlock.deviceName">
 			<Setter Property="MaxLines" Value="1"/>
 		</Style>
-		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming views|LivePlot">
+		<Style Selector="views|MobileShellView.buttonInRow Border.shellRoot.streaming views|LivePlot">
 			<Setter Property="LegendAtSide" Value="True"/>
+		</Style>
+		<!-- "tight": a small pop-up window, the small part of a split screen, or a small phone in
+		     landscape with large text (#1302). The device name gets the width of the margins and of
+		     the chevron. A tap on the name still opens the sheet. The label of the stream button is
+		     one size smaller, so that it is whole at 1.3x text. -->
+		<Style Selector="views|MobileShellView.tight ScrollViewer#ShellScroll">
+			<Setter Property="Padding" Value="12,0"/>
+		</Style>
+		<Style Selector="views|MobileShellView.tight i|Icon.deviceChevron">
+			<Setter Property="IsVisible" Value="False"/>
+		</Style>
+		<Style Selector="views|MobileShellView.tight Button.disconnect">
+			<Setter Property="Padding" Value="8,0"/>
+		</Style>
+		<Style Selector="views|MobileShellView.tight Button.streamToggle">
+			<Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
+		</Style>
+		<!-- The hint goes under the rate picker there: beside it, it had one word on each line. -->
+		<Style Selector="views|MobileShellView.tight:not(.buttonInRow) TextBlock.rateHint">
+			<Setter Property="Grid.Row" Value="1"/>
+			<Setter Property="Grid.Column" Value="0"/>
+			<Setter Property="Grid.ColumnSpan" Value="3"/>
+			<Setter Property="Margin" Value="0,4,0,0"/>
 		</Style>
 		<Style Selector="Panel.plotArea.noDevice">
 			<Setter Property="MinHeight" Value="0"/>
@@ -376,6 +415,11 @@
 		</Style>
 		<Style Selector="Button.outcomePill">
 			<Setter Property="BorderBrush" Value="{DynamicResource StatusAmber}"/>
+			<Setter Property="MaxWidth" Value="240"/>
+		</Style>
+		<!-- Leaves REC its place in a small window (#1302). -->
+		<Style Selector="views|MobileShellView.tight:not(.buttonInRow) Button.outcomePill">
+			<Setter Property="MaxWidth" Value="140"/>
 		</Style>
 		<Style Selector="Button.outcomePill.saving">
 			<Setter Property="BorderBrush" Value="{DynamicResource BorderBright}"/>
@@ -396,8 +440,7 @@
 		     scroll bar is at its right edge, so the bar is in the margin. As the Border's Padding,
 		     the bar was on the right edge of the device card, the stream button and the channel
 		     card (#984). -->
-		<ScrollViewer x:Name="ShellScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-		              Padding="20,0">
+		<ScrollViewer x:Name="ShellScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
 		<!-- Cap the content column so a wide landscape/tablet window shows a centered
 		     column (like the desktop) instead of edge-to-edge-stretched buttons; more
 		     generous than the form panes' 880 so the live plot still gets good width.
@@ -484,7 +527,7 @@
 									           Foreground="{DynamicResource TextTertiary}"
 									           TextTrimming="CharacterEllipsis" />
 								</StackPanel>
-								<i:Icon Grid.Column="2" Value="mdi-chevron-right" FontSize="22" VerticalAlignment="Center"
+								<i:Icon Grid.Column="2" Classes="deviceChevron" Value="mdi-chevron-right" FontSize="22" VerticalAlignment="Center"
 								        Foreground="{DynamicResource TextTertiary}" />
 							</Grid>
 						</Button>
@@ -493,10 +536,10 @@
 						     capitals (#1216): "DISCONNECT" is wider, and at 384 dp the device's address
 						     then ends in an ellipsis (AvaloniaCapture's device-bar-names-fit). The label is
 						     a TextBlock, which the pill shows as it is. -->
-						<Button Grid.Column="1" Theme="{StaticResource DangerPillButton}"
+						<Button Grid.Column="1" Classes="disconnect" Theme="{StaticResource DangerPillButton}"
 						        AutomationProperties.Name="Disconnect"
 						        Command="{Binding DisconnectCommand}"
-						        MinHeight="44" Padding="14,0" VerticalAlignment="Center"
+						        MinHeight="44" VerticalAlignment="Center"
 						        FontSize="{DynamicResource FontSizeSmall}">
 							<TextBlock Text="Disconnect" />
 						</Button>
@@ -514,7 +557,7 @@
 				        HorizontalAlignment="Stretch"
 				        HorizontalContentAlignment="Center"
 				        Padding="0,14"
-				        FontSize="{DynamicResource FontSizeSubtitle}" FontWeight="SemiBold"
+				        FontWeight="SemiBold"
 				        CornerRadius="10">
 					<StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
 						<Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="White"
@@ -702,7 +745,7 @@
 				<Panel Classes="compactOutcome">
 					<Button Classes="plotPill outcomePill"
 					        Classes.saved="{Binding RecordingSaved}" Classes.saving="{Binding IsSavingRecording}"
-					        IsVisible="{Binding HasRecordingOutcome}" MaxWidth="240"
+					        IsVisible="{Binding HasRecordingOutcome}"
 					        Click="OnRecordingOutcomeTapped"
 					        AutomationProperties.Name="{Binding RecordingOutcome}"
 					        AutomationProperties.HelpText="Tap to open Logged Data when the recording is saved, or to close the message">
