@@ -94,6 +94,26 @@ public class MainActivity : AvaloniaMainActivity
         RequestNotificationPermissionIfNeeded();
     }
 
+    /// <summary>
+    /// False while the user cannot see the app: Home, another app, or the screen is off. In split
+    /// screen the app is started, and so on screen, also when the other app has the focus.
+    /// </summary>
+    internal static bool IsOnScreen { get; private set; }
+
+    protected override void OnStart()
+    {
+        base.OnStart();
+        IsOnScreen = true;
+        // The app shows the same text on Live Graph and on the Notifications page.
+        RecordingAlert.Cancel(this);
+    }
+
+    protected override void OnStop()
+    {
+        IsOnScreen = false;
+        base.OnStop();
+    }
+
     public override void OnConfigurationChanged(Configuration newConfig)
     {
         base.OnConfigurationChanged(newConfig);
