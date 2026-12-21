@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 using Avalonia;
 using Daqifi.Avalonia.Services;
@@ -174,10 +175,11 @@ public sealed class MobileShareSessionTests : IDisposable
         _sharer.Failure = new InvalidOperationException("no window to show the share sheet in");
         var appLogs = await OpenAsync(listed: [new LoggingSession { ID = 1, Name = "Session_1" }]);
         OpenTheViewerOn(appLogs, 1);
-        var overlay = new List<bool>();
+        // A list load goes on on a pool thread here, and can raise an event after it reads as idle (#1315).
+        var overlay = new ConcurrentQueue<bool>();
         appLogs.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(appLogs.ShowBusyOverlay)) { overlay.Add(appLogs.ShowBusyOverlay); }
+            if (e.PropertyName == nameof(appLogs.ShowBusyOverlay)) { overlay.Enqueue(appLogs.ShowBusyOverlay); }
         };
 
         await appLogs.ShareViewedSessionCommand.ExecuteAsync(null);
@@ -193,12 +195,13 @@ public sealed class MobileShareSessionTests : IDisposable
     {
         var appLogs = await OpenAsync(listed: [new LoggingSession { ID = 1, Name = "Session_1" }]);
         OpenTheViewerOn(appLogs, 1);
-        var overlay = new List<bool>();
+        // A list load goes on on a pool thread here, and can raise an event after it reads as idle (#1315).
+        var overlay = new ConcurrentQueue<bool>();
         var sawBusy = false;
         appLogs.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(appLogs.IsBusy) && appLogs.IsBusy) { sawBusy = true; }
-            if (e.PropertyName == nameof(appLogs.ShowBusyOverlay)) { overlay.Add(appLogs.ShowBusyOverlay); }
+            if (e.PropertyName == nameof(appLogs.ShowBusyOverlay)) { overlay.Enqueue(appLogs.ShowBusyOverlay); }
         };
 
         appLogs.RefreshSessions();
