@@ -99,16 +99,32 @@ public sealed class DigitalLaneAxis : LinearAxis
         }
 
         var characters = new StringInfo(name);
-        for (var length = characters.LengthInTextElements - 1; length > 0; length--)
+        string Label(int length) => characters.SubstringByTextElements(0, length) + "…";
+
+        // Double the length until it does not fit, then halve the range. The name has no length limit,
+        // and one measurement for each character of a long one would stop the user interface.
+        var tooLong = 1;
+        while (tooLong < characters.LengthInTextElements && fits(Label(tooLong)))
         {
-            var label = characters.SubstringByTextElements(0, length) + "…";
-            if (fits(label))
+            tooLong *= 2;
+        }
+
+        var length = tooLong / 2;
+        tooLong = Math.Min(tooLong, characters.LengthInTextElements);
+        while (tooLong - length > 1)
+        {
+            var middle = (length + tooLong) / 2;
+            if (fits(Label(middle)))
             {
-                return label;
+                length = middle;
+            }
+            else
+            {
+                tooLong = middle;
             }
         }
 
-        return "…";
+        return length > 0 ? Label(length) : "…";
     }
 
     /// <inheritdoc />

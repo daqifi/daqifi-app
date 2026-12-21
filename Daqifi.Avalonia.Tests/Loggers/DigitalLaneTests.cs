@@ -171,9 +171,31 @@ public class DigitalLaneTests
             Assert.EndsWith("…", label);
             Assert.StartsWith(label[..^1], name);
             Assert.Contains(label.Length - 1, characters);
+            // One more character does not fit, so the label is as long as it can be.
+            var next = characters.Append(name.Length).First(end => end > label.Length - 1);
+            Assert.True(next == name.Length || next + 1 > width);
         }
 
         Assert.Equal(name, DigitalLaneAxis.Cut(name, _ => true));
+    }
+
+    /// <summary>
+    /// A name has no length limit. One measurement for each character of 4,096 took 1.4 s on the UI
+    /// thread (review of PR #1303).
+    /// </summary>
+    [Fact]
+    public void The_cut_of_a_very_long_name_takes_few_measurements()
+    {
+        var measured = 0;
+
+        var label = DigitalLaneAxis.Cut(new string('A', 4096), text =>
+        {
+            measured++;
+            return text.Length <= 11;
+        });
+
+        Assert.Equal("AAAAAAAAAA…", label);
+        Assert.InRange(measured, 1, 15);
     }
 
     [Fact]
