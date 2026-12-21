@@ -240,8 +240,14 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// <summary>Position of the WiFi tab in <c>ConnectionDialog.axaml</c>, the tab the dialog opens on.</summary>
     public const int WiFiTabIndex = 0;
 
+    /// <summary>Position of the Manual WiFi tab in <c>ConnectionDialog.axaml</c>.</summary>
+    public const int ManualWiFiTabIndex = 1;
+
     /// <summary>Position of the USB tab in <c>ConnectionDialog.axaml</c>.</summary>
     public const int UsbTabIndex = 2;
+
+    /// <summary>Position of the Manual USB tab in <c>ConnectionDialog.axaml</c>.</summary>
+    public const int ManualUsbTabIndex = 3;
 
     /// <summary>
     /// The tab that shows, bound two-way to the dialog's <c>TabControl</c>. The dialog opens on WiFi
