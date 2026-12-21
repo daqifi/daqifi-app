@@ -210,7 +210,7 @@ public sealed class SdRecordingOutcomeNoticeTests : IDisposable
             _registered.Add(device);
         }
 
-        using var logs = new DeviceLogsViewModel();
+        using var logs = new DeviceLogsViewModel(null, null, update => update());
         SetDeviceLogs(logs);
         logs.SelectedDevice = first;
         StartSdRun();

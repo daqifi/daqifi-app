@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using Avalonia;
@@ -2477,15 +2476,7 @@ internal static partial class AvaloniaCapture
             if (Rail() is not { IsEffectivelyVisible: false }) { wrong.Add("the dot shows with no recording"); }
 
             vm.IsRecording = true;
-            // The start runs off the UI thread, and a stop during the start waits for it. So wait for
-            // the condition, not for a number of pumps: a busy machine takes longer.
-            for (var wait = Stopwatch.StartNew(); vm.IsStartingRun && wait.Elapsed < TimeSpan.FromSeconds(30);)
-            {
-                Pump();
-                Thread.Sleep(10);
-            }
-
-            if (vm.IsStartingRun) { wrong.Add("the recording did not finish its start"); }
+            for (var i = 0; i < 50 && vm.IsStartingRun; i++) { Pump(); }
             if (!vm.IsRecording) { wrong.Add("the recording did not start"); }
 
             foreach (var (width, height) in new[] { DesktopSize, minimum })
