@@ -142,6 +142,109 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
         Assert.True(ChannelsTab.ToggleChannelCommand.CanExecute(AnalogTile(0)));
     }
 
+    /// <summary>
+    /// The empty Logged Data list, over the real run state, as <c>StorageMobileView</c> connects it.
+    /// </summary>
+    private static async Task<Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel> OpenEmptyLoggedDataAsync()
+    {
+        var appLogs = new Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel(
+            () => [], action => { action(); return Task.CompletedTask; },
+            Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel.AppRecordingMode);
+        await WaitUntilAsync(() => appLogs is { Loaded: true, IsBusy: false });
+        Assert.True(appLogs.HasNoSessions);
+        return appLogs;
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> done)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+        while (!done())
+        {
+            Assert.True(DateTime.UtcNow < deadline, "the wait never ended");
+            await Task.Delay(10);
+        }
+    }
+
+    /// <summary>
+    /// Review of PR #1275: an SD log is a recording too, but it never joins the list, so the empty
+    /// list must send the user to DAQiFi SD CARD, not promise a session.
+    /// </summary>
+    [Fact]
+    public async Task An_empty_Logged_Data_sends_an_SD_log_to_the_SD_card_tab()
+    {
+        StartLogFromTheSheet();
+        var appLogs = await OpenEmptyLoggedDataAsync();
+        LoggingManager.Instance.PropertyChanged += appLogs.OnRunStateChanged;
+        try
+        {
+            Assert.Equal("RECORDING IN PROGRESS", appLogs.NoSessionsTitle);
+            Assert.Equal(DaqifiViewModel.RecordingOnSdCardText, appLogs.NoSessionsText);
+
+            _shell.IsLoggingToDevice = false;
+
+            Assert.Equal("NO LOGGED SESSIONS", appLogs.NoSessionsTitle);
+        }
+        finally { LoggingManager.Instance.PropertyChanged -= appLogs.OnRunStateChanged; }
+    }
+
+    /// <summary>
+    /// Opens and closes the app-wide run as the phone's recorder does, with no sample writer: a
+    /// <c>DatabaseLogger</c> has UI timers and would stay in the process-wide manager after the test.
+    /// </summary>
+    private sealed class RunStateRecorder : IMobileStreamRecorder
+    {
+        public string? Start(IReadOnlyList<Daqifi.Desktop.Channel.IChannel> channels)
+        {
+            LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
+            LoggingManager.Instance.Active = true;
+            return null;
+        }
+
+        public void RecordStreamingRate(Daqifi.Desktop.Device.IStreamingDevice device)
+        {
+        }
+
+        public Task<RecordingResult> StopAsync()
+        {
+            LoggingManager.Instance.Active = false;
+            return Task.FromResult(new RecordingResult(null, 0, null));
+        }
+    }
+
+    /// <summary>
+    /// Review of PR #1275: Logged Data is open while the device starts a recording, and the start
+    /// fails. The stream never ran and no sample was saved, so the shell announces neither, and the
+    /// list must still go back to how to record.
+    /// </summary>
+    [Fact]
+    public async Task An_empty_Logged_Data_goes_back_when_a_recording_start_fails()
+    {
+        _shell.Recorder = new RunStateRecorder();
+        _device.AdoptInto(_shell);
+        _shell.RecordStream = true;
+        var start = new TaskCompletionSource<Exception?>();
+        _shell.RunDeviceStart = _ => start.Task;
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.True(_shell.IsRecording, _shell.Status);
+        Assert.True(_shell.IsStartingStream);
+
+        var appLogs = await OpenEmptyLoggedDataAsync();
+        LoggingManager.Instance.PropertyChanged += appLogs.OnRunStateChanged;
+        try
+        {
+            Assert.Equal("RECORDING IN PROGRESS", appLogs.NoSessionsTitle);
+            Assert.Equal(DaqifiViewModel.RecordingShowsHereText, appLogs.NoSessionsText);
+
+            start.SetResult(new IOException("the device did not start"));
+            await WaitUntilAsync(() => !_shell.IsRecording && appLogs.RecordingMode is null);
+
+            Assert.False(_shell.IsStreaming);
+            Assert.Equal("NO LOGGED SESSIONS", appLogs.NoSessionsTitle);
+            Assert.StartsWith("In Live Graph, turn on", appLogs.NoSessionsText, StringComparison.Ordinal);
+        }
+        finally { LoggingManager.Instance.PropertyChanged -= appLogs.OnRunStateChanged; }
+    }
+
     [Fact]
     public void A_phone_started_SD_log_locks_the_Channels_tab_until_the_log_stops()
     {
