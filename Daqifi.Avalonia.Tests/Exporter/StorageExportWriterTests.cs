@@ -309,6 +309,57 @@ public sealed class StorageExportWriterTests : IDisposable
         AssertNoStagingLeft();
     }
 
+    /// <summary>Cancel while the writer looks for a free name: no other lookup and no create, also
+    /// when the name was free (review of PR #1336).</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_cancel_during_the_name_search_asks_the_folder_for_nothing_more(bool taken)
+    {
+        using var cancel = new CancellationTokenSource();
+        var folder = new MemoryStorageFolder("Documents") { OnLookup = cancel.Cancel };
+        if (taken) { folder.Seed("Run.csv", PriorContent); }
+
+        var name = await Writer().WriteNewAsync(folder, "Run.csv", WriteThreeMegabytes, cancel.Token);
+
+        Assert.Null(name);
+        Assert.Equal(1, folder.Lookups);
+        Assert.Equal(0, folder.Creates);
+        Assert.Empty(_logger.Errors);
+        AssertNoStagingLeft();
+    }
+
+    /// <summary>Cancel during a create that finds the name taken: the search does not start again.</summary>
+    [Fact]
+    public async Task A_cancel_during_a_create_that_finds_the_name_taken_does_not_search_again()
+    {
+        using var cancel = new CancellationTokenSource();
+        var folder = new MemoryStorageFolder("Documents") { OnCreate = cancel.Cancel };
+        folder.AppearBeforeCreate("Run.csv", PriorContent);
+
+        Assert.Null(await Writer().WriteNewAsync(folder, "Run.csv", WriteThreeMegabytes, cancel.Token));
+
+        Assert.Equal(1, folder.Lookups);
+        Assert.Equal(1, folder.Creates);
+        Assert.Equal(PriorContent, Assert.Single(folder.Files).Value.Text);
+        Assert.Empty(_logger.Errors);
+        AssertNoStagingLeft();
+    }
+
+    /// <summary>Cancel during a create that works: the new file is removed.</summary>
+    [Fact]
+    public async Task A_cancel_during_the_create_removes_the_new_file()
+    {
+        using var cancel = new CancellationTokenSource();
+        var folder = new MemoryStorageFolder("Documents") { OnCreate = cancel.Cancel };
+
+        Assert.Null(await Writer().WriteNewAsync(folder, "Run.csv", WriteThreeMegabytes, cancel.Token));
+
+        Assert.True(Assert.Single(folder.Files).Value.Deleted);
+        Assert.Empty(_logger.Errors);
+        AssertNoStagingLeft();
+    }
+
     private static bool WriteThreeMegabytes(string path)
     {
         // More than one copy buffer, so the copy has a next step to stop before.
@@ -1226,11 +1277,27 @@ public sealed class StorageExportWriterTests : IDisposable
         /// next create — after the writer's name check has seen the name free.</summary>
         internal void AppearBeforeCreate(string fileName, string content) => _appearBeforeCreate = (fileName, content);
 
-        public Task<bool> ContainsAsync(string itemName) =>
-            Task.FromResult(Files.ContainsKey(itemName) || _subfolders.Contains(itemName));
+        internal int Lookups { get; private set; }
+
+        internal int Creates { get; private set; }
+
+        /// <summary>Runs during each name lookup.</summary>
+        internal Action? OnLookup { get; init; }
+
+        /// <summary>Runs during each create.</summary>
+        internal Action? OnCreate { get; init; }
+
+        public Task<bool> ContainsAsync(string itemName)
+        {
+            Lookups++;
+            OnLookup?.Invoke();
+            return Task.FromResult(Files.ContainsKey(itemName) || _subfolders.Contains(itemName));
+        }
 
         public Task<StorageExportWriter.IExportFile?> CreateNewFileAsync(string fileName)
         {
+            Creates++;
+            OnCreate?.Invoke();
             if (_appearBeforeCreate is { } appear)
             {
                 _appearBeforeCreate = null;

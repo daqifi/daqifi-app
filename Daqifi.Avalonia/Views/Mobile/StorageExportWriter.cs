@@ -274,7 +274,7 @@ internal sealed class StorageExportWriter
                 for (var attempt = 0; file is null; attempt++)
                 {
                     var freeName = attempt < MaxCreateAttempts
-                        ? await FreeNameAsync(folder, fileName).ConfigureAwait(false)
+                        ? await FreeNameAsync(folder, fileName, cancellationToken).ConfigureAwait(false)
                         : null;
                     if (freeName is null)
                     {
@@ -289,7 +289,7 @@ internal sealed class StorageExportWriter
             }
             catch (Exception ex)
             {
-                _logger.Error(ex, $"Export: could not create '{candidate}' in '{folder.Name}'");
+                LogStop(ex, $"Export: could not create '{candidate}' in '{folder.Name}'", cancellationToken);
                 return null;
             }
 
@@ -348,10 +348,13 @@ internal sealed class StorageExportWriter
     /// <summary><paramref name="fileName"/> if nothing in the folder has that name, else the first
     /// free <c>stem (n).ext</c> from n = 2, or null. The suffix is <see cref="ExportFileNamer.WithSuffix"/>'s,
     /// the one the namer uses, so the stem gives up the bytes the suffix needs and the name still fits
-    /// the file system (review of PR #685: the full stem plus " (2)" was 259 bytes, and the create threw).</summary>
-    private static async Task<string?> FreeNameAsync(IExportFolder folder, string fileName)
+    /// the file system (review of PR #685: the full stem plus " (2)" was 259 bytes, and the create threw).
+    /// A Cancel ends the search after the lookup that is running: a cloud folder can hold hundreds of
+    /// these names, and each lookup is a request (review of PR #1336).</summary>
+    /// <exception cref="OperationCanceledException">The user cancelled.</exception>
+    private static async Task<string?> FreeNameAsync(IExportFolder folder, string fileName, CancellationToken cancellationToken)
     {
-        if (!await folder.ContainsAsync(fileName).ConfigureAwait(false))
+        if (!await IsTakenAsync(fileName).ConfigureAwait(false))
         {
             return fileName;
         }
@@ -374,13 +377,21 @@ internal sealed class StorageExportWriter
         for (var n = first; n < first + MaxNameAttempts; n++)
         {
             var candidate = ExportFileNamer.WithSuffix(stem, n, extension, FallbackStem) + extension;
-            if (!await folder.ContainsAsync(candidate).ConfigureAwait(false))
+            if (!await IsTakenAsync(candidate).ConfigureAwait(false))
             {
                 return candidate;
             }
         }
 
         return null;
+
+        async Task<bool> IsTakenAsync(string name)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var taken = await folder.ContainsAsync(name).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return taken;
+        }
     }
 
     private string NewStagingPath() =>
