@@ -263,7 +263,10 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
     {
         using var board = new SilentLoopbackBoard();
         using var viewModel = CreateViewModel(realConnect: true);
-        var device = new DaqifiStreamingDevice(IPAddress.Loopback, board.Port, "Mute board");
+        var device = new DaqifiStreamingDevice(IPAddress.Loopback, board.Port, "Mute board")
+        {
+            ChannelPopulationTimeout = SilentLoopbackBoard.StatusWait,
+        };
 
         await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { device });
 
@@ -292,7 +295,10 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
         {
             SerialNumber = "123",
             Port = answers ? other.Port : silent.Port,
-        });
+        })
+        {
+            ChannelPopulationTimeout = answers ? null : SilentLoopbackBoard.StatusWait,
+        };
 
         await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { device });
 
@@ -330,7 +336,10 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
             "_connectDevice",
             (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(async _ =>
             {
-                var device = new DaqifiStreamingDevice(IPAddress.Loopback, port, "Manual IP Device");
+                var device = new DaqifiStreamingDevice(IPAddress.Loopback, port, "Manual IP Device")
+                {
+                    ChannelPopulationTimeout = boardKind == "silent" ? SilentLoopbackBoard.StatusWait : null,
+                };
                 Assert.False(await Task.Run(device.Connect));
                 return new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Error);
             }));
