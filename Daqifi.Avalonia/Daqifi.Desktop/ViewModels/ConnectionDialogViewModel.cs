@@ -101,11 +101,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// busy with no holders, so the busy-port hint must leave it out by name (#1145). Read on the UI
     /// thread. The same test-only seam as <see cref="_busyPortsOf"/>.
     /// </summary>
-    private Func<IReadOnlyCollection<string>> _connectedSerialPorts = static () =>
-        ConnectionManager.Instance.ConnectedDevices
-            .OfType<SerialStreamingDevice>()
-            .Select(device => device.PortName)
-            .ToList();
+    private Func<IReadOnlyCollection<string>> _connectedSerialPorts;
 
     /// <summary>
     /// Whether another DAQiFi window is open, for the busy-port hint of a port with unknown holders
@@ -174,13 +170,14 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// reflection, the same seam as <see cref="_createSerialFinder"/>: a test cannot otherwise reach
     /// the manual tabs' success path without a real device on a real port.
     /// </summary>
-    private Func<IStreamingDevice, Task<ConnectionAttemptResult>> _connectDevice =
-        static device => ConnectionManager.Instance.Connect(device);
+    private Func<IStreamingDevice, Task<ConnectionAttemptResult>> _connectDevice;
 
     private Func<string, bool> _isPortAvailable = IsPortAvailable;
 
     /// <summary>Where the last manual IP address and COM port that connected are kept.</summary>
     private readonly ManualConnectionMemory _manualConnectionMemory;
+
+    private readonly ConnectionManager _connectionManager;
 
     private bool _closed;
     #endregion
@@ -441,13 +438,24 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// <param name="manualConnectionMemory">
     /// Where the manual tabs' last successful entries are kept; <see cref="ManualConnectionMemory.Default"/> when null.
     /// </param>
+    /// <param name="connectionManager">
+    /// Connects the devices, and says when a firmware update runs; <see cref="ConnectionManager.Instance"/> when null.
+    /// </param>
     public ConnectionDialogViewModel(
         IDialogService dialogService,
         IBootloaderWatcher? watcher = null,
-        ManualConnectionMemory? manualConnectionMemory = null)
+        ManualConnectionMemory? manualConnectionMemory = null,
+        ConnectionManager? connectionManager = null)
     {
         _dialogService = dialogService;
         _watcher = watcher;
+        _connectionManager = connectionManager ?? ConnectionManager.Instance;
+        _connectDevice = device => _connectionManager.Connect(device);
+        _connectedSerialPorts = () =>
+            _connectionManager.ConnectedDevices
+                .OfType<SerialStreamingDevice>()
+                .Select(device => device.PortName)
+                .ToList();
 
         // Pre-fill the manual tabs with what last connected, so a user who always types the same
         // address or port does not have to type it again.
@@ -544,13 +552,13 @@ public partial class ConnectionDialogViewModel : ObservableObject
         }
 
         // Set up the duplicate device handler
-        ConnectionManager.Instance.DuplicateDeviceHandler = HandleDuplicateDevice;
+        _connectionManager.DuplicateDeviceHandler = HandleDuplicateDevice;
 
         // React to a firmware update starting/ending while this dialog is open: pause serial + WiFi
         // discovery for the duration so a per-cycle port probe can't steal the COM port during Core's
         // post-flash reconnect window (issue #738). The Start*Discovery guards below cover a dialog
         // opened mid-flash; this event covers a dialog already open when the flash starts.
-        ConnectionManager.Instance.FirmwareUpdateInProgressChanged += OnFirmwareUpdateInProgressChanged;
+        _connectionManager.FirmwareUpdateInProgressChanged += OnFirmwareUpdateInProgressChanged;
     }
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.OnFirmwareUpdateInProgressChanged
@@ -562,7 +570,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         {
             if (_closed) { return; }
 
-            if (ConnectionManager.Instance.IsFirmwareUpdateInProgress)
+            if (_connectionManager.IsFirmwareUpdateInProgress)
             {
                 _ = StopWiFiDiscoveryAsync();
                 _ = StopSerialDiscoveryAsync();
@@ -623,7 +631,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.IsDiscoveryPausedForFirmware
     private bool IsDiscoveryPausedForFirmware =>
-        ConnectionManager.Instance.IsFirmwareUpdateInProgress
+        _connectionManager.IsFirmwareUpdateInProgress
         || _hidFirmwareDialogOpen
         || _watcher?.IsFlashInProgress == true;
 
@@ -1564,7 +1572,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         _ = StopWiFiDiscoveryAsync();
         _ = StopSerialDiscoveryAsync();
 
-        ConnectionManager.Instance.FirmwareUpdateInProgressChanged -= OnFirmwareUpdateInProgressChanged;
+        _connectionManager.FirmwareUpdateInProgressChanged -= OnFirmwareUpdateInProgressChanged;
 
         // HID bootloader holds are owned by the app-global watcher and intentionally persist after the
         // dialog closes (so a sitting bootloader stays wedge-proof). Only unsubscribe this dialog from

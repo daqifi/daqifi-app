@@ -29,9 +29,8 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// </para>
 ///
 /// <para>
-/// In the <c>ConnectionManager</c> singleton collection because the view model's constructor
-/// subscribes to that singleton and the discovery starts read its firmware gate. Nothing here opens a
-/// port or binds a socket: both finder seams are replaced by finders that report nothing.
+/// Nothing here opens a port or binds a socket: both finder seams are replaced by finders that
+/// report nothing.
 /// </para>
 ///
 /// <para>
@@ -42,7 +41,6 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// that the test looks for. The app never does this: its marshal posts to the one UI thread.
 /// </para>
 /// </summary>
-[Collection(ConnectionManagerSingletonCollection.Name)]
 public class ConnectionDialogScanningOverlayListTests
 {
     #region WiFi
@@ -259,7 +257,7 @@ public class ConnectionDialogScanningOverlayListTests
     /// </summary>
     private static ClosingViewModel CreateViewModel(IBootloaderWatcher? watcher = null)
     {
-        var viewModel = new ConnectionDialogViewModel(null!, watcher);
+        var viewModel = new ConnectionDialogViewModel(null!, watcher, connectionManager: new ConnectionManager(() => [], _ => { }));
         SetPrivateField(viewModel, "_createSerialFinder", (Func<SerialDeviceFinder>)(() => new SilentSerialFinder()));
         SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new SilentWiFiFinder()));
         SetPrivateField(viewModel, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
