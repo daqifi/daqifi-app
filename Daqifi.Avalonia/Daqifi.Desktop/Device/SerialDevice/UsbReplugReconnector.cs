@@ -46,6 +46,13 @@ namespace Daqifi.Desktop.Device.SerialDevice;
 /// UI thread only: <see cref="Watch"/> is called from the shell's notification handler, and the
 /// loop's continuations come back to the thread that started it.
 /// </para>
+/// <para>
+/// Core's own replug wait, <see cref="Daqifi.Core.Device.ReconnectOptions.ReplugTimeout"/>
+/// (daqifi-core#1110), cannot replace this class yet, for two reasons. It waits only while the port
+/// name is out of the list, and on Windows the name can stay there (daqifi-core#1227). And it
+/// connects the same Core device again, but the app disposes that device and removes its wrapper
+/// when the connection drops (<c>ConnectionManager.TearDownDroppedDevice</c>).
+/// </para>
 /// </remarks>
 public sealed class UsbReplugReconnector
 {

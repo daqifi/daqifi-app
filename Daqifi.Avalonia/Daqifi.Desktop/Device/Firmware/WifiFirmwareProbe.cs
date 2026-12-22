@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device.SerialDevice;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Models;
 using Microsoft.Extensions.Logging;
 using IWifiChipInfoProvider = Daqifi.Core.Firmware.IWifiChipInfoProvider;
@@ -67,24 +68,8 @@ public sealed class WifiFirmwareProbe
     // the wire.
     private Task? _probeTask;
 
-    /// <summary>
-    /// How the probe asks "am I on the UI thread?". Nothing in the app replaces it. It is not
-    /// <c>readonly</c> so that a test which drives the probe through the shell view model can
-    /// replace it by reflection (the same reason as <c>DatabaseLogger._marshalToUiThread</c>); a
-    /// test that builds the probe itself passes it to the constructor. The default is the
-    /// <c>Dispatcher.UIThread.CheckAccess()</c> call the probe has always made, at the same two
-    /// points, so the shipping path does not change. The lambda reads the dispatcher only when it
-    /// runs, so making the probe does not touch it.
-    ///
-    /// <para>The seam is necessary. Outside a running Avalonia application the dispatcher binds to
-    /// the first thread that touches it and is never pumped. In the full test suite another test
-    /// touches it first, so the probe takes the <c>InvokeAsync</c> branch, which never completes:
-    /// without this seam, <c>WifiChipInfoRetryStatusTests</c>' connect-time test timed out after
-    /// 10 s (run alone, it passed). With an answer of "yes", the test runs the real probe on a thread
-    /// that stands in for the UI thread, and shows that the probe does not write the firmware status
-    /// line (issue #308, #241).</para>
-    /// </summary>
-    private Func<bool> _checkUiThreadAccess;
+    /// <summary>How the probe, which can run on a pool thread, reaches the UI thread.</summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
 
     /// <param name="connectionManager">Where the connected devices, and the device being updated, are read.</param>
     /// <param name="notifications">The shell's notification list, which holds the WiFi module notices.</param>
@@ -93,7 +78,6 @@ public sealed class WifiFirmwareProbe
     /// <param name="probeResultApplied">Runs after a device's result lands, so the FLASH WIFI button re-evaluates.</param>
     /// <param name="appLogger">The app log.</param>
     /// <param name="firmwareLogger">Core's per-attempt diagnostics for the chip-info query.</param>
-    /// <param name="checkUiThreadAccess">Test seam; see <see cref="_checkUiThreadAccess"/>.</param>
     public WifiFirmwareProbe(
         ConnectionManager connectionManager,
         ObservableCollection<Notifications> notifications,
@@ -101,8 +85,7 @@ public sealed class WifiFirmwareProbe
         Func<bool> isFirmwareUploading,
         Action probeResultApplied,
         IAppLogger appLogger,
-        ILogger firmwareLogger,
-        Func<bool>? checkUiThreadAccess = null)
+        ILogger firmwareLogger)
     {
         _connectionManager = connectionManager;
         _notifications = notifications;
@@ -111,7 +94,6 @@ public sealed class WifiFirmwareProbe
         _probeResultApplied = probeResultApplied;
         _appLogger = appLogger;
         _firmwareLogger = firmwareLogger;
-        _checkUiThreadAccess = checkUiThreadAccess ?? (static () => Dispatcher.UIThread.CheckAccess());
     }
 
     /// <summary>
@@ -203,9 +185,8 @@ public sealed class WifiFirmwareProbe
         // Snapshot the UI-owned ConnectedDevices list on the dispatcher: this probe is fire-and-forget
         // and can resume on a thread-pool thread, while the list is mutated on the UI thread. One
         // snapshot is reused for both the prune below and the loop, so we never enumerate the live list.
-        var connectedDevices = !_checkUiThreadAccess()
-            ? await Dispatcher.UIThread.InvokeAsync(() => _connectionManager.ConnectedDevices.ToList())
-            : _connectionManager.ConnectedDevices.ToList();
+        List<IStreamingDevice> connectedDevices = [];
+        await UiThread.InvokeAsync(() => connectedDevices = _connectionManager.ConnectedDevices.ToList());
 
         // Prune devices that have disconnected so a reconnect re-probes them. Case-insensitive to
         // match _checkedDevices and serial handling elsewhere.
@@ -287,18 +268,10 @@ public sealed class WifiFirmwareProbe
                     }
                 }
 
-                if (!_checkUiThreadAccess())
-                {
-                    // InvokeAsync (awaited) rather than a blocking Invoke — this probe runs on a
-                    // thread-pool thread and shouldn't block it waiting on the UI thread. Avalonia's
-                    // InvokeAsync has no CancellationToken overload (WPF passed wifiCheckToken); the
-                    // loop re-checks the token before and after each device instead.
-                    await Dispatcher.UIThread.InvokeAsync(ApplyResult, DispatcherPriority.Normal);
-                }
-                else
-                {
-                    ApplyResult();
-                }
+                // Awaited, and not the blocking Invoke: the probe must not hold a pool thread while it
+                // waits on the UI thread. The call takes no cancellation token; the loop checks the
+                // token before and after each device instead.
+                await UiThread.InvokeAsync(ApplyResult, DispatcherPriority.Normal);
 
                 _appLogger.Information(needsFlash
                     ? $"WiFi firmware for {key} needs a flash (reported: {reportedVersion}, minimum: {FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion}){FirmwareUpdateCoordinator.DescribeUnreadableModule(probe)}."
@@ -406,9 +379,9 @@ public sealed class WifiFirmwareProbe
         var versionText = string.Equals(reportedVersion, "Unknown", StringComparison.OrdinalIgnoreCase)
             ? "could not be read"
             : $"is out of date ({reportedVersion})";
-        // The text shows the serial in its display form (#493); the notice keeps the stored serial
+        // The text has the label that every other notice has (#816); the notice keeps the stored serial
         // below, because de-duplication and the per-device pruning compare that one.
-        var message = $"Device {DeviceSerials.ToDisplay(device.DeviceSerialNo)}: WiFi module firmware {versionText} " +
+        var message = $"{DeviceLabels.For(device)}: WiFi module firmware {versionText} " +
                       $"(minimum {FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion}). Click below to update just the WiFi module.";
 
         var existingNotification = _notifications.FirstOrDefault(n => n.IsWifiFirmwareUpdate

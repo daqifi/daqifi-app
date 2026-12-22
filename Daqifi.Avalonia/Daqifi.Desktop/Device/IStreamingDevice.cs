@@ -206,6 +206,11 @@ public interface IStreamingDevice : IDevice
     // @port: Daqifi.Desktop.Device.IStreamingDevice.SetFriendlyName
     void SetFriendlyName(string name);
 
+    /// <summary>
+    /// The channels of the device. Core changes them on its own thread, and other threads read them
+    /// with no lock. So a change assigns a new, complete list, and never changes the list in place.
+    /// Read the property once and use that list.
+    /// </summary>
     // @port: Daqifi.Desktop.Device.IStreamingDevice.DataChannels
     List<IChannel> DataChannels { get; set; }
 

@@ -998,7 +998,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         // session is nearly always one board, and "AI1 (Nyquist 1 E898)" then says nothing new. With
         // two or more, it uses the label the desktop Logged Data pane uses (#836).
         var oneDevice = initial.Channels.Select(c => c.DeviceSerialNo).Distinct().Count() == 1;
-        var storedLabels = oneDevice ? null : repo.LoadSessionDeviceLabels(sessionId);
+        var deviceLabels = DeviceLabels.ForSession(
+            initial.Channels.Select(c => ((string?)c.DeviceName, c.DeviceSerialNo)),
+            oneDevice ? new Dictionary<string, string>() : repo.LoadSessionDeviceLabels(sessionId));
         var analogUnit = session.AnalogValuesAreRawCounts ? DatabaseLogger.RAW_COUNTS_STATS_UNIT : null;
         var unknownAnalogUnit = false;
         foreach (var channel in initial.Channels)
@@ -1014,10 +1016,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             // item is the chip: it shows and hides this series (#1137).
             var (series, legendItem) = factory.CreateChannelSeries(
                 channel.ChannelName, channel.DeviceSerialNo, channel.Type, channel.Color, model, null,
-                storedLabels?.TryGetValue(channel.DeviceSerialNo, out var stored) == true
-                    ? stored
-                    : DeviceLabels.ForStored(channel.DeviceName, channel.DeviceSerialNo));
-            if (oneDevice) { series.TrackerFormatString = PlotModelFactory.TrackerFormat(channel.ChannelName, null); }
+                deviceLabels[channel.DeviceSerialNo]);
+            if (oneDevice) { series.TrackerFormatString = PlotModelFactory.TrackerFormat(null); }
             series.ItemsSource = gaps.Apply((channel.DeviceSerialNo, channel.ChannelName), channelPoints);
             unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY
                 && channel.RecordedUnit(recorded, analogUnit) is null;

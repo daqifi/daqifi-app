@@ -57,7 +57,7 @@ public sealed class ReconnectChannelSettingsTests : IDisposable
     }
 
     private static ConnectionManager NewRun(DaqifiSettings settings) =>
-        new(() => [], _ => { }, action => action(), settings: settings);
+        new(() => [], _ => { }, settings: settings);
 
     private DaqifiSettings NewSettings() => new(SettingsPath);
 

@@ -5,23 +5,31 @@ using Avalonia.Threading;
 namespace Daqifi.Avalonia.Views;
 
 /// <summary>
-/// Scrolls the error text of a text box into view when it shows or changes while the user types.
+/// Scrolls the answer to a tap into view: an error text, or another control that shows a result.
 /// </summary>
 /// <remarks>
 /// Focus scrolls only the box into view. At the 720 x 480 minimum window, and on a phone with the
-/// keyboard open, the reason under the SCALING box was then below the edge (#1276).
+/// keyboard open, the reason under the SCALING box was then below the edge (#1276). On a phone page
+/// that scrolls, the answer to a button can also be off the screen, and then nothing seems to change.
 /// </remarks>
 internal static class ErrorReveal
 {
-    public static void Attach(TextBox box, TextBlock error) =>
-        error.PropertyChanged += (_, e) =>
+    /// <summary>Scrolls <paramref name="error"/> into view when it shows or changes while the user
+    /// types in <paramref name="box"/>.</summary>
+    public static void Attach(TextBox box, TextBlock error) => Attach(error, () => box.IsFocused);
+
+    /// <summary>Scrolls <paramref name="answer"/> into view when it shows, and when its text changes.</summary>
+    public static void Attach(Control answer) => Attach(answer, static () => true);
+
+    private static void Attach(Control answer, Func<bool> applies) =>
+        answer.PropertyChanged += (_, e) =>
         {
             if (e.Property != Visual.IsVisibleProperty && e.Property != TextBlock.TextProperty) { return; }
-            if (!error.IsVisible || !box.IsFocused) { return; }
+            if (!answer.IsVisible || answer is TextBlock { Text: null or "" } || !applies()) { return; }
 
-            // Below layout, so the text has its new place and height. The 8 is space below the text.
+            // Below layout, so the answer has its new place and height. The 8 is space below it.
             Dispatcher.UIThread.Post(
-                () => error.BringIntoView(new Rect(error.Bounds.Size).Inflate(new Thickness(0, 0, 0, 8))),
+                () => answer.BringIntoView(new Rect(answer.Bounds.Size).Inflate(new Thickness(0, 0, 0, 8))),
                 DispatcherPriority.Background);
         };
 }

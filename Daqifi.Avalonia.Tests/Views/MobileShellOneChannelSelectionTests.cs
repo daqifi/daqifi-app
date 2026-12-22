@@ -192,17 +192,8 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         Assert.Empty(ActiveAnalogIndexes());
         Assert.True(_shell.ShowChannelSelectionHint);
 
-        // A render tick during Core's Clear + AddRange can see a null channel on ARM.
-        _device.DataChannels.Insert(0, null!);
-        try
-        {
-            _shell.RefreshChannelSelectionHint();
-            Assert.True(_shell.ShowChannelSelectionHint);
-        }
-        finally
-        {
-            _device.DataChannels.RemoveAt(0);
-        }
+        _shell.RefreshChannelSelectionHint();
+        Assert.True(_shell.ShowChannelSelectionHint);
 
         _shell.Channels[1].IsSelected = true;
         Assert.False(_shell.ShowChannelSelectionHint);
@@ -635,8 +626,6 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         device.AttachCore(core);
         device.SyncFromCore(core);
         device.DeviceSerialNo = Serial;   // after the sync, which takes Core's (empty) serial
-        // No dispatcher runs in the test project: announce each channel change inline.
-        device.MarshalChannelNotification = notify => notify();
         return (core, device);
     }
 

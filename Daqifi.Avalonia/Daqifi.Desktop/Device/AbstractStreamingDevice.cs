@@ -26,7 +26,7 @@ using Daqifi.Core.Device.SdCard;
 using Daqifi.Core.Device.Capabilities;
 using CoreSdCardFileInfo = Daqifi.Core.Device.SdCard.SdCardFileInfo;
 using CoreWifiLinkState = Daqifi.Core.Device.Network.WifiLinkState;
-using Avalonia.Threading; // Added for marshalling IsConnected notifications to the UI thread (issue #3)
+using Daqifi.Desktop.Helpers;
 
 namespace Daqifi.Desktop.Device;
 
@@ -36,10 +36,16 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 {
     private readonly ParkedCommandFollower _parkedCommands;
 
+    /// <summary>
+    /// How the device reaches the UI thread. Core raises its events from its own threads, and bindings
+    /// read this device and its channels.
+    /// </summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
+
     protected AbstractStreamingDevice()
     {
         _parkedCommands = new ParkedCommandFollower(
-            () => CoreDevice, notify => MarshalChannelNotification(notify), AppLogger, () => DeviceDisplayName);
+            () => CoreDevice, notify => UiThread.RunOrPost(notify), AppLogger, () => DeviceDisplayName);
     }
 
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.ConnectionType
@@ -616,7 +622,50 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     /// <inheritdoc />
     // Downstream-only: no upstream counterpart.
-    public string ShortLabel => DeviceLabels.For(this);
+    // Kept, because the Log Summary reads it for each frame. The parts are compared, so it is never old.
+    public string ShortLabel
+    {
+        get
+        {
+            var label = _shortLabel;
+            if (label is null || label.FriendlyName != FriendlyName || label.Type != DeviceType
+                || label.PartNumber != DevicePartNumber || label.Serial != DeviceSerialNo || label.Suffix != LabelSuffix)
+            {
+                label = new LabelParts(FriendlyName, DeviceType, DevicePartNumber, DeviceSerialNo, LabelSuffix,
+                    DeviceLabels.Alone(this) + LabelSuffix);
+
+                // With none of the parts, the label is the port or the address, which can change.
+                if (!string.IsNullOrWhiteSpace(FriendlyName) || !string.IsNullOrWhiteSpace(DeviceSerialNo))
+                {
+                    _shortLabel = label;
+                }
+            }
+
+            return label.Text;
+        }
+    }
+
+    private sealed record LabelParts(
+        string? FriendlyName, DeviceType Type, string? PartNumber, string? Serial, string Suffix, string Text);
+
+    private LabelParts? _shortLabel;
+
+    /// <summary>
+    /// The part of the serial that <see cref="ShortLabel"/> ends with while another connected device
+    /// has the same name (" (E898)"), else empty. <see cref="ConnectionManager"/> sets it.
+    /// </summary>
+    internal string LabelSuffix
+    {
+        get => _labelSuffix;
+        set
+        {
+            if (value == _labelSuffix) { return; }
+            _labelSuffix = value;
+            OnPropertyChanged(nameof(LabelSuffix));
+        }
+    }
+
+    private string _labelSuffix = string.Empty;
 
     /// <inheritdoc />
     // Downstream-only: no upstream counterpart.
@@ -650,7 +699,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         base.OnPropertyChanged(e);
         if (e.PropertyName is nameof(FriendlyName) or nameof(DeviceType) or nameof(DevicePartNumber)
-            or nameof(DeviceSerialNo) or nameof(DisplayIdentifier) or nameof(DeviceDisplayName) or nameof(Name))
+            or nameof(DeviceSerialNo) or nameof(DisplayIdentifier) or nameof(DeviceDisplayName) or nameof(Name)
+            or nameof(LabelSuffix))
         {
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(ShortLabel)));
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(PickerLabel)));
@@ -1295,6 +1345,16 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// </summary>
     private volatile bool _connectionLost;
 
+    /// <summary>
+    /// Makes <see cref="Disconnect"/> release the connection on the pool, also on a live link. The
+    /// caller limits its wait for <see cref="PendingRelease"/>. A quit does this: Core waits up to
+    /// 10 s for an operation in progress, and a serial port on Windows closes with no limit.
+    /// </summary>
+    internal bool ReleaseInBackground { get; set; }
+
+    /// <summary>Ends when the connection is released. Complete when no release runs on the pool.</summary>
+    internal Task PendingRelease => _releaseQueue;
+
     /// <summary>The release steps that run off the calling thread, in order.</summary>
     private Task _releaseQueue = Task.CompletedTask;
 
@@ -1337,12 +1397,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// (18.5 s before the import cancelled its download). The link is gone, so nothing waits on
     /// this release except a new connect of the same endpoint, which waits for it (see
     /// <see cref="Connect"/>). A cleanup the app starts on a live link releases on the calling
-    /// thread, as before.
+    /// thread, except with <see cref="ReleaseInBackground"/>.
     /// </remarks>
     /// <param name="release">The step. It must catch its own exceptions.</param>
     protected void ReleaseConnectionPart(Action release)
     {
-        if (!_connectionLost)
+        if (!_connectionLost && !ReleaseInBackground)
         {
             release();
             return;
@@ -1605,48 +1665,20 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// re-raises <c>TileBorderBrush</c> off it, which is a <c>Brush</c>, so an unmarshalled raise
     /// pushes UI-valued state to bindings from a worker thread.
     /// <para>
-    /// Uses <c>Post</c> rather than <c>Invoke</c>, matching <c>ConnectionManager</c>: it is
-    /// non-blocking, so a Core callback is never held while the UI thread catches up, and it cannot
-    /// deadlock if the UI thread is itself waiting on Core.
-    /// </para>
-    /// <para>
-    /// Non-throwing, following <c>BootloaderWatcher</c>: during app/dispatcher shutdown <c>Post</c>
-    /// can throw, and teardown is exactly when this runs — closing the app disconnects its devices,
-    /// so <see cref="CleanupConnection"/> marshals from a Core callback while the dispatcher is
-    /// going away. A marshal failure must never propagate into Core's callback or abort teardown;
-    /// if the dispatcher is gone there is nothing left bound to update.
+    /// <see cref="UiThread.RunOrPost"/> does not wait, so a Core callback is never held while the UI
+    /// thread catches up, and it cannot deadlock if the UI thread waits on Core. It also does not
+    /// throw at shutdown, when a close of the app disconnects its devices: an exception there would go
+    /// into Core's callback or stop the teardown.
     /// </para>
     /// </remarks>
     private void RaiseIsConnectedChanged() => RaisePropertyChangedOnUiThread(nameof(IsConnected));
 
     /// <summary>
-    /// Whether the current thread is the UI thread. A seam for the tests: no dispatcher runs there,
-    /// so a posted notification would never arrive.
+    /// Raises a property-change notification on the UI thread. See <see cref="RaiseIsConnectedChanged"/>
+    /// for the reason, which applies to every property raised from a Core transport callback.
     /// </summary>
-    internal Func<bool> CheckUiThreadAccess { get; set; } = static () => Dispatcher.UIThread.CheckAccess();
-
-    /// <summary>
-    /// Raises a property-change notification on the UI thread, tolerating a dispatcher that is
-    /// shutting down. See <see cref="RaiseIsConnectedChanged"/> for the full rationale — it applies
-    /// unchanged to every property raised from a Core transport callback.
-    /// </summary>
-    private void RaisePropertyChangedOnUiThread(string propertyName)
-    {
-        if (CheckUiThreadAccess())
-        {
-            OnPropertyChanged(propertyName);
-            return;
-        }
-
-        try
-        {
-            Dispatcher.UIThread.Post(() => OnPropertyChanged(propertyName));
-        }
-        catch (Exception)
-        {
-            // Dispatcher unavailable / shutting down — drop the UI update.
-        }
-    }
+    private void RaisePropertyChangedOnUiThread(string propertyName) =>
+        UiThread.RunOrPost(() => OnPropertyChanged(propertyName));
     #endregion
 
     #region Message Handlers
@@ -1817,6 +1849,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             DispatchDeviceMessage(new DeviceMessage
             {
                 DeviceName = Name,
+                DeviceLabel = ShortLabel,
                 // The device's own serial, not the frame's DeviceSn: streaming frames leave it out
                 // (it decodes to 0), and the channel samples carry this one, so the two agree on
                 // which device they came from (#955).
@@ -2794,7 +2827,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// the way <see cref="RaisePropertyChangedOnUiThread"/> raises this device's own properties.
     /// </summary>
     private void RaiseIsActiveChangedOnUiThread(IReadOnlyList<IChannel> channels) =>
-        MarshalChannelNotification(() => RaiseIsActiveChangedNow(channels));
+        UiThread.RunOrPost(() => RaiseIsActiveChangedNow(channels));
 
     private static void RaiseIsActiveChangedNow(IReadOnlyList<IChannel> channels)
     {
@@ -2803,32 +2836,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             (channel as AbstractChannel)?.RaiseIsActiveChanged();
         }
     }
-
-    /// <summary>
-    /// Runs a channel notification on the UI thread: inline when already there, posted otherwise,
-    /// and dropped when the dispatcher is shutting down.
-    /// </summary>
-    /// <remarks>
-    /// A seam for the tests, which run with no pumped dispatcher: a notification posted from a pool
-    /// thread there is never delivered. They set it to run the notification inline.
-    /// </remarks>
-    internal Action<Action> MarshalChannelNotification { get; set; } = static notify =>
-    {
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            notify();
-            return;
-        }
-
-        try
-        {
-            Dispatcher.UIThread.Post(notify);
-        }
-        catch (Exception)
-        {
-            // Dispatcher unavailable / shutting down — drop the UI update.
-        }
-    };
 
     /// <summary>The Core channel a wrapper drives, or null for a channel this device did not wrap.</summary>
     private static Daqifi.Core.Channel.IChannel? ToCoreChannel(IChannel channel) => channel switch

@@ -301,12 +301,16 @@ internal static class GraphImageSaver
     {
         var lines = model.Series.OfType<LineSeries>()
             .Where(s => s.IsVisible && s.XAxisKey != PlotLogger.SWEEP_ECHO_AXIS_KEY).ToArray();
+        var devices = lines.Where(line => line.Tag is (string, string)).GroupBy(line => (((string, string))line.Tag).Item1)
+            .Select(d => (Label: (d.First() as ChannelLineSeries)?.DeviceLabel ?? DeviceLabels.ForStored(null, d.Key), Serial: (string?)d.Key))
+            .ToList();
+        var names = devices.Zip(DeviceLabels.Together(devices)).ToDictionary(pair => pair.First.Serial!, pair => pair.Second);
         foreach (var line in lines)
         {
             var label = line.Title;
             if (line.Tag is (string serial, string _) && lines.Any(s => s != line && s.Title == label))
             {
-                label += $" ({DeviceSerials.ToShortDisplay(serial)})";
+                label += $" ({names[serial]})";
             }
             yield return (label, line);
         }

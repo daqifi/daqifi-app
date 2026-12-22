@@ -86,6 +86,34 @@ public sealed class ProfileDeleteAndDuplicateTests : IDisposable
     private static bool InList(Profile profile) =>
         LoggingManager.Instance.SubscribedProfiles.Any(p => p.ProfileId == profile.ProfileId);
 
+    /// <summary>
+    /// The phone scrolls to the top of the editor on this event. The same refusal again, and EDIT on the
+    /// profile that is open, change no property, so the event must come each time.
+    /// </summary>
+    [Fact]
+    public async Task Each_edit_and_each_refusal_asks_for_the_top_of_the_editor()
+    {
+        var profile = Saved("In use");
+        var pane = Pane();
+        var requests = 0;
+        pane.DrawerTopRequested += () => requests++;
+
+        pane.OpenEditDrawerCommand.Execute(profile);
+        pane.OpenEditDrawerCommand.Execute(profile);
+        Assert.Equal(2, requests);
+
+        await pane.ActivateProfileCommand.ExecuteAsync(profile);
+        await pane.ActivateProfileCommand.ExecuteAsync(profile);
+        Assert.Equal("No connected devices match this profile.", pane.DrawerError);
+        Assert.Equal(4, requests);
+
+        profile.IsProfileActive = true;
+        await pane.DeleteProfileCommand.ExecuteAsync(profile);
+        await pane.DeleteProfileCommand.ExecuteAsync(profile);
+        Assert.Equal("Deactivate 'In use' before you delete it.", pane.DrawerError);
+        Assert.Equal(6, requests);
+    }
+
     [Fact]
     public async Task Delete_asks_first_and_cancel_keeps_the_profile()
     {

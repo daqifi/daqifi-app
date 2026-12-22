@@ -238,10 +238,10 @@ public sealed class ProfileChannelSettingsTests : IDisposable
         Assert.True(device.DataChannels[3].AppliesScaling);
         Assert.True(_pane.IsDrawerOpen);
         Assert.Equal(
-            "'Damaged' is active, but the app could not apply all of it. "
-            + "Probe 2: the device does not have this channel. "
-            + "Probe 0: raw values, not scaled. The app cannot use the scale expression. Correct it in the channel settings. "
-            + "Probe 1: the default colour. The app cannot read the colour in the profile.",
+            "'Damaged' is active, but the app could not apply all of it.\n"
+            + "• Not on the device: Probe 2\n"
+            + "• Raw values, bad scale expression: Probe 0\n"
+            + "• Default colour, bad colour in the profile: Probe 1",
             _pane.DrawerError);
     }
 

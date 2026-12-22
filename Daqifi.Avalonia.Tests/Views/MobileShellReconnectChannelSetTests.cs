@@ -338,8 +338,6 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         device.AttachCore(core);
         device.SyncFromCore(core);
         device.DeviceSerialNo = serial;   // after the sync, which takes Core's (empty) serial
-        // No dispatcher runs in the test project: announce each channel change inline.
-        device.MarshalChannelNotification = notify => notify();
         return device;
     }
 

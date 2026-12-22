@@ -1820,6 +1820,7 @@ internal static partial class AvaloniaCapture
         // screen is captured after it.
         // In its own windows, with its own view-models: see PhoneControlsAligned.cs (#1289).
         CheckPhoneControlsAligned();
+        CheckProfileAnswerInView(); // ProfileAnswerInView.cs
         CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
         CheckSdCardBusyCardInView(mobile, host); // SdCardBusyCardInView.cs (#1347)
@@ -1838,6 +1839,7 @@ internal static partial class AvaloniaCapture
         CheckScaleErrorInView();
         // In its own window, with its own sheet view-model: see DeviceSheetFits.cs.
         CheckDeviceSheetFits(mobile);
+        CheckDeviceAnswerInView(mobile); // DeviceAnswerInView.cs
         // In its own window, with its own view-model: see ChannelTilesStayPut.cs (#1287).
         CheckChannelTilesStayPut();
         // In its own window, with its own shell: see FirstUseGuide.cs.
