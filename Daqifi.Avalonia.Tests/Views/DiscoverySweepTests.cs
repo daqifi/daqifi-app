@@ -25,6 +25,7 @@ public sealed class DiscoverySweepTests : IDisposable
     private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _posted = new();
     private readonly System.Collections.Concurrent.ConcurrentQueue<Exception> _reported = new();
     private readonly List<string?> _ended = [];
+    private readonly ManualClock _limitClock = new();
     private readonly DiscoverySweep _sweep;
     private int _listed;
 
@@ -37,6 +38,7 @@ public sealed class DiscoverySweepTests : IDisposable
         {
             WifiPassWindow = TestWindow,
             WifiPassPause = TestPause,
+            LimitClock = _limitClock,
             CreateMdnsFinder = static () => null,
         };
         _sweep.DeviceListed += () => _listed++;
@@ -47,13 +49,24 @@ public sealed class DiscoverySweepTests : IDisposable
 
     // ---- How a sweep ends -----------------------------------------------------------------------
 
+    /// <summary>One pass is not reliable (#516).</summary>
+    [Fact]
+    public void The_time_limit_of_the_app_allows_several_passes()
+    {
+        var sweep = new DiscoverySweep(_posted.Enqueue, static (_, _) => null!, static _ => "");
+
+        Assert.Same(TimeProvider.System, sweep.LimitClock);
+        Assert.InRange(sweep.WifiSweepLimit / (sweep.WifiPassWindow + sweep.WifiPassPause), 3, 10);
+    }
+
     [Fact]
     public async Task The_time_limit_ends_the_sweep_with_no_failure()
     {
-        _sweep.CreateWifiFinder = static () => new ScriptedWifiFinder(_ => null);
-        _sweep.WifiSweepLimit = TimeSpan.FromMilliseconds(100);
+        var finder = new ScriptedWifiFinder(_ => null);
+        _sweep.CreateWifiFinder = () => finder;
 
         _sweep.Start([]);
+        await _limitClock.ReachTheLimitAsync(_sweep, finder);
         await RunPostedAsync();
 
         Assert.Equal([null], _ended);
@@ -77,9 +90,10 @@ public sealed class DiscoverySweepTests : IDisposable
     [Fact]
     public async Task A_reply_that_runs_after_the_time_limit_is_not_listed()
     {
-        _sweep.CreateWifiFinder = static () => new ScriptedWifiFinder(pass => pass == 0 ? Board : null);
-        _sweep.WifiSweepLimit = TimeSpan.FromMilliseconds(100);
+        var finder = new ScriptedWifiFinder(pass => pass == 0 ? Board : null);
+        _sweep.CreateWifiFinder = () => finder;
         _sweep.Start([]);
+        await _limitClock.ReachTheLimitAsync(_sweep, finder);
         await Eventually.True(() => _posted.Count == 2, "The reply and the end were not both posted.");
 
         Assert.True(_posted.TryDequeue(out var reply));
