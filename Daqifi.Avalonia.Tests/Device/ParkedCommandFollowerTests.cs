@@ -38,14 +38,28 @@ public sealed class ParkedCommandFollowerTests
     public async Task Two_changes_of_one_target_at_the_same_time_are_announced_in_order_before_the_wait_ends()
     {
         using var device = new CoreBackedBenchDevice();
-        var follower = Follower(() => device.Core);
+        using var bothWait = new CountdownEvent(4);   // each change reads the device at the follow, and before it waits
+        var follower = Follower(() =>
+        {
+            if (!bothWait.IsSet)
+            {
+                bothWait.Signal();
+            }
+
+            return device.Core;
+        });
         var releaseTheDevice = await ParkedChannelChangeTests.HoldTheDeviceAsync(device);
         var firstLanded = false;
         var announced = new ConcurrentQueue<string>();
         bool? endedBeforeTheSecond = null;
+        var readTooSoon = false;
 
         follower.Follow(["pin"], Property, _ => Volatile.Read(ref firstLanded), _ => announced.Enqueue("first"));
-        follower.Follow(["pin"], Property, _ => true, _ =>
+        follower.Follow(["pin"], Property, _ =>
+        {
+            readTooSoon |= announced.IsEmpty;
+            return true;
+        }, _ =>
         {
             // The end of the first follow-up must not take the second one's entry with it.
             endedBeforeTheSecond = follower.WhenSentAsync(Property).IsCompleted;
@@ -54,11 +68,13 @@ public sealed class ParkedCommandFollowerTests
         var wait = follower.WhenSentAsync(Property);
         Assert.False(wait.IsCompleted, "The wait ended with both changes parked.");
 
+        Assert.True(bothWait.Wait(Patience), "The follow-ups did not start.");
         Volatile.Write(ref firstLanded, true);
         await releaseTheDevice();
         await wait.WaitAsync(Patience);
 
         Assert.Equal(["first", "second"], announced);
+        Assert.False(readTooSoon, "The state of the target counted while the first change was open.");
         Assert.False(endedBeforeTheSecond);
         Assert.True(follower.WhenSentAsync(Property).IsCompleted, "A follow-up stayed behind.");
     }
