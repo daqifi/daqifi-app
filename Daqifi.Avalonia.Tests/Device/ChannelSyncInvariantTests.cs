@@ -65,6 +65,28 @@ public class ChannelSyncInvariantTests
         Assert.Same(tile, Assert.Single(device.DataChannels));
     }
 
+    /// <summary>
+    /// The UI thread reads the list with no lock while Core syncs on its own thread. So a list that a
+    /// reader has must never change.
+    /// </summary>
+    [Fact]
+    public void A_list_that_a_reader_has_does_not_change_in_a_sync_or_a_disconnect()
+    {
+        var device = new SyncTestDevice();
+        device.SyncChannelsFromCore([new CoreAnalogChannel(0), new CoreAnalogChannel(1)]);
+        var read = device.DataChannels;
+        var before = read.ToList();
+
+        device.SyncChannelsFromCore([new CoreAnalogChannel(0)]);
+        Assert.Equal(before, read);
+        Assert.Single(device.DataChannels);
+
+        read = device.DataChannels;
+        device.Disconnect();
+        Assert.Single(read);
+        Assert.Empty(device.DataChannels);
+    }
+
     [Fact]
     public void Core_rebuilding_its_channel_list_during_a_sync_does_not_make_the_sync_throw()
     {
