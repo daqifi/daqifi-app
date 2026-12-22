@@ -56,6 +56,8 @@ public class ConnectionDialogSerialConnectErrorTests
             "A failed connect must leave the dialog open — closing it is what made the failure invisible.");
         Assert.NotNull(viewModel.Value.SerialConnectError);
         Assert.Contains("COM-TEST-A", viewModel.Value.SerialConnectError);
+        // The connect used the manager that the dialog got, and not the one of the app.
+        Assert.Equal(DAQiFiConnectionStatus.Error, _connectionManager.ConnectionStatus);
     }
 
     /// <summary>
