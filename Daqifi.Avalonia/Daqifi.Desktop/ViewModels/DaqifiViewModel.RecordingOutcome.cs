@@ -110,7 +110,7 @@ public partial class DaqifiViewModel
     /// <see cref="LoggingManager.LastSessionSave"/> before the stop. The stop replaces it only when
     /// the session had samples, so an unchanged task after the stop means nothing was saved.
     /// </param>
-    private sealed record ClosingRecording(LoggingSession Session, Task<long?> SaveBefore);
+    internal sealed record ClosingRecording(LoggingSession Session, Task<long?> SaveBefore);
 
     /// <summary>
     /// The recording that the stop which follows closes, or null when no stream session records

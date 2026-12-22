@@ -36,13 +36,26 @@ public partial class MobileShellView : UserControl
     internal const double RedrawCostFactor = 2;
 
     /// <summary>
-    /// Whether enough time has passed since the last redraw for another one: at least
-    /// <see cref="PlotLogger.REDRAW_INTERVAL_MS"/>, at least <see cref="RedrawCostFactor"/> times
-    /// what the last redraw cost, and never more than <see cref="PlotLogger.MAX_REDRAW_INTERVAL_MS"/>.
+    /// Whether enough time has passed since the last redraw for another one: the desktop's rule
+    /// (<see cref="PlotLogger.SpacedIntervalMs"/>) with <see cref="RedrawCostFactor"/>.
     /// </summary>
     internal static bool IsRedrawDue(long nowMs, long lastRedrawMs, double lastRenderMs, bool frozen = false) =>
-        nowMs - lastRedrawMs >= (frozen ? FrozenRedrawIntervalMs : Math.Clamp((long)Math.Ceiling(lastRenderMs * RedrawCostFactor),
-            PlotLogger.REDRAW_INTERVAL_MS, PlotLogger.MAX_REDRAW_INTERVAL_MS));
+        nowMs - lastRedrawMs >= Math.Max(
+            frozen ? FrozenRedrawIntervalMs : 0, PlotLogger.SpacedIntervalMs(lastRenderMs, RedrawCostFactor));
+
+    /// <summary>
+    /// The cost of the plot's last render, for one redraw interval only. A render that the interval has
+    /// paid for, or one of an old stream, must not make the next redraw wait again (#1434).
+    /// </summary>
+    internal sealed class RenderCostOnce
+    {
+        private int _paidRender;
+
+        /// <summary>The cost, or 0 when no render came after the last <see cref="Forget"/>.</summary>
+        internal double Read(int renderCount, double lastRenderMs) => renderCount == _paidRender ? 0 : lastRenderMs;
+
+        internal void Forget(int renderCount) => _paidRender = renderCount;
+    }
 
     /// <summary>
     /// The redraw interval of a frozen plot (#1230): only the sample count changes, and the plot
@@ -58,6 +71,7 @@ public partial class MobileShellView : UserControl
     private readonly ViewAttachmentLifetime<MobileShellViewModel> _lifetime;
     /// <summary>When the plot last redrew, in <see cref="Environment.TickCount64"/> milliseconds.</summary>
     private long _lastRedrawMs;
+    private readonly RenderCostOnce _renderCost = new();
     private bool _inBackground;
     /// <summary>The opt-in cadence trace (<c>DAQIFI_RENDER_TRACE=1</c>); null, and free, otherwise.</summary>
     private readonly RenderCadenceTrace? _trace = RenderCadenceTrace.FromEnvironment();
@@ -123,6 +137,7 @@ public partial class MobileShellView : UserControl
         var viewModel = ViewModel;
         if (!viewModel.IsStreaming)
         {
+            _renderCost.Forget(Plot.RenderCount);
             if (viewModel.ShowChannelSelectionHint) { viewModel.RefreshChannelSelectionHint(); }
             if (_recPulseStartMs != null) { PulseRecDot(recording: false); }
             return;
@@ -143,12 +158,13 @@ public partial class MobileShellView : UserControl
 
         _trace?.Tick(Stopwatch.GetTimestamp(), Plot.RenderCount, Plot.LastRenderMs);
         var now = Environment.TickCount64;
-        if (!force && !IsRedrawDue(now, _lastRedrawMs, Plot.LastRenderMs, Plot.IsFrozen))
+        if (!force && !IsRedrawDue(now, _lastRedrawMs, _renderCost.Read(Plot.RenderCount, Plot.LastRenderMs), Plot.IsFrozen))
         {
             _trace?.Skipped();
             return;
         }
         _lastRedrawMs = now;
+        _renderCost.Forget(Plot.RenderCount);
         _trace?.Requested();
         Plot.SampleCount = viewModel.TotalSamples;
         // Every sample is plotted at its device time (#799), so points are one sample apart.

@@ -672,6 +672,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public string PickerLabel => DeviceLabels.WithConnection(this);
 
     /// <summary>
+    /// <see cref="PickerLabel"/>, because a screen reader gets this text for the device that a closed
+    /// picker shows: the value of a ComboBox is the item's ToString(), not the text of its template.
+    /// </summary>
+    // Upstream has it for WiFi only, and it gives Name (the host name).
+    // @port: Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice.ToString
+    public override string ToString() => PickerLabel;
+
+    /// <summary>
     /// The name the connect dialog lists this device by while it is a discovery result
     /// (<see cref="DeviceLabels.ForDiscovery"/>, issue #816).
     /// </summary>
@@ -1042,7 +1050,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
             // Blocking on Core's async initialization is safe because Connect() is invoked
             // from Task.Run by ConnectionManager (see remarks).
-            coreDevice.InitializeAsync().GetAwaiter().GetResult();
+            coreDevice.InitializeAsync(ChannelPopulationTimeout).GetAwaiter().GetResult();
 
             // Re-read Core's metadata now that initialization is complete. The only other hydrate
             // runs from ChannelsPopulated, which Core raises while waiting for the device's first
@@ -1082,6 +1090,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return false;
         }
     }
+
+    /// <summary>
+    /// How long a connect waits for the first status of the device. <c>null</c>, the value in the
+    /// app, is Core's default (8 s). A test of a device that never sends one sets a short time.
+    /// </summary>
+    internal TimeSpan? ChannelPopulationTimeout { get; set; }
 
     /// <summary>
     /// The error that <see cref="LastConnectError"/> keeps and <see cref="LogConnectFailure"/> logs

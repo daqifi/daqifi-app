@@ -2,7 +2,6 @@ using Avalonia.Threading;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Logger;
-using EFCore.BulkExtensions;
 using Microsoft.EntityFrameworkCore;
 
 namespace Daqifi.Desktop.Loggers;
@@ -113,7 +112,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
             ReplaceChannelList(context, channelList);
         }
 
-        context.BulkInsert(batch);
+        context.InsertSamples(batch);
         transaction.Commit();
     }
 

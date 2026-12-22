@@ -237,7 +237,7 @@ public sealed class LoggingModeOnConnectTests : IDisposable
     /// </summary>
     private void StartRecordingWhile(Action meanwhile)
     {
-        _viewModel.RunDeviceStart = work =>
+        _viewModel.Run.RunDeviceStart = work =>
         {
             var result = work();
             meanwhile();

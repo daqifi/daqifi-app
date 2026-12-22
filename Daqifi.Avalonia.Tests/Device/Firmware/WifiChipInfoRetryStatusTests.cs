@@ -32,8 +32,8 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// as Avalonia's dispatcher does, so the <see cref="Progress{T}"/> sink posts to it in the order
 /// production does. Thus these tests can assert the order the user sees, not only that a write
 /// occurred at some time. No hardware: a scripted <see cref="IWifiChipInfoProvider"/> answers for
-/// the module. Three tests spend the app's real two-second pause, so the class takes about eight
-/// seconds.
+/// the module. The pause between the attempts is taken out (<see cref="WifiChipInfoProbeTests"/>
+/// checks its value).
 /// </para>
 ///
 /// <para>
@@ -76,7 +76,10 @@ public class WifiChipInfoRetryStatusTests : IDisposable
             new RecordingAppLogger(),
             _dataDirectory,
             wifiUpdateModeSettleDelay: TimeSpan.Zero,
-            canFlashWifiModule: false);
+            canFlashWifiModule: false)
+        {
+            ChipInfoRetry = WifiChipInfoProbeTests.FastPolicy(),
+        };
 
     public void Dispose()
     {
@@ -195,6 +198,22 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         Assert.Equal(LastUpdateOutcome, shell.FirmwareUpdateStatusText);
     }
 
+    /// <summary>
+    /// The other tests here take the pause out, through a property that each caller has. The app sets
+    /// neither, so both callers use the one policy that <see cref="WifiChipInfoProbeTests"/> checks.
+    /// </summary>
+    [Fact]
+    public void Both_callers_use_the_policy_of_the_app_when_nothing_replaces_it()
+    {
+        var coordinator = new FirmwareUpdateCoordinator(
+            _host, new FakeFirmwareUpdateService(), new FakeFirmwareDownloadService(),
+            NullLogger<FirmwareUpdateService>.Instance, new RecordingAppLogger(), _dataDirectory);
+        var shell = new DaqifiViewModel(new NullDialogService());
+
+        Assert.Same(FirmwareUpdateCoordinator.WifiChipInfoRetryOptions, coordinator.ChipInfoRetry);
+        Assert.Same(FirmwareUpdateCoordinator.WifiChipInfoRetryOptions, shell.WifiFirmwareProbe.ChipInfoRetry);
+    }
+
     #region Helpers
     private static WifiChipInfo Chip(string version) =>
         new() { ChipId = 0x1503A0, FirmwareVersion = version, BuildDate = "2020-01-01" };
@@ -213,6 +232,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
             new FakeFirmwareUpdateService { RefuseFlashes = true },
             new FakeFirmwareDownloadService { RefuseLookups = true, RefuseDownloads = true });
         SetPrivateField(shell, "_isDebugModeEnabled", true);
+        shell.WifiFirmwareProbe.ChipInfoRetry = WifiChipInfoProbeTests.FastPolicy();
         return shell;
     }
 
@@ -267,12 +287,16 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         /// <summary>Runs during each query, before it answers.</summary>
         public Action? OnQuery { get; set; }
 
-        public new Task<WifiChipInfo?> GetWifiChipInfoAsync(CancellationToken cancellationToken = default)
+        public new async Task<WifiChipInfo?> GetWifiChipInfoAsync(CancellationToken cancellationToken = default)
         {
             var answer = Queries < _answers.Length ? _answers[Queries] : null;
             Queries++;
             OnQuery?.Invoke();
-            return Task.FromResult(answer);
+
+            // A module never answers inside the call. With no pause between the attempts, an answer
+            // inside the call ends the probe before the UI thread can run the report of a retry.
+            await Task.Yield();
+            return answer;
         }
     }
     #endregion

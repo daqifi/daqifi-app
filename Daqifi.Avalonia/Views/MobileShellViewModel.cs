@@ -1214,6 +1214,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         Status = $"{mismatch.Message} Scan again and select your device.";
     }
 
+    /// <summary>For the device of each WiFi connect. See <see cref="Daqifi.Desktop.Device.AbstractStreamingDevice.ChannelPopulationTimeout"/>.</summary>
+    internal TimeSpan? ChannelPopulationTimeout { get; set; }
+
     private async Task ConnectCoreAsync(
         string label, string endpoint, Func<DaqifiStreamingDevice> factory, string reconnectHint)
     {
@@ -1231,6 +1234,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // the previous device only on success; on failure the current connection
             // is left intact.
             var device = factory();
+            device.ChannelPopulationTimeout = ChannelPopulationTimeout;
             var ok = await Task.Run(device.Connect);
             if (ok)
             {

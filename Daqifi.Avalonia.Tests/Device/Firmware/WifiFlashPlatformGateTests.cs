@@ -66,7 +66,10 @@ public class WifiFlashPlatformGateTests : IDisposable
             _logger,
             _dataDirectory,
             wifiUpdateModeSettleDelay: TimeSpan.Zero,
-            canFlashWifiModule: canFlashWifiModule);
+            canFlashWifiModule: canFlashWifiModule)
+        {
+            ChipInfoRetry = WifiChipInfoProbeTests.FastPolicy(),
+        };
 
     public void Dispose()
     {
