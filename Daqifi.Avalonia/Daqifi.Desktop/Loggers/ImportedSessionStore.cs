@@ -1,6 +1,6 @@
-using Avalonia.Threading;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Microsoft.EntityFrameworkCore;
 
@@ -17,6 +17,9 @@ namespace Daqifi.Desktop.Loggers;
 /// </remarks>
 internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> loggingContext, IAppLogger logger)
 {
+    /// <summary>How the end of an import reaches the session object, which a view shows.</summary>
+    internal UiThread UiThread { get; init; } = UiThread.App;
+
     /// <summary>
     /// Marks an import as running until the result is disposed. While it is held, no copy of the app's
     /// startup cleanup flags the <see cref="SessionStatus.Importing"/> row of the import as abandoned
@@ -150,6 +153,42 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
         }
     }
 
+    /// <summary>
+    /// Writes the rate of each device of a CSV import on its device row, which <see cref="Create"/> made
+    /// before a row of the file was read (#1450), and on the session object, which nothing binds to yet.
+    /// Without a rate only the breaks at a gap and the text of the rate are missing, so a failure is a
+    /// warning and the import goes on.
+    /// </summary>
+    /// <param name="session">The session the import created.</param>
+    /// <param name="hzBySerial">The rate by the stored serial of the device. 0 is not known.</param>
+    internal void StoreRates(LoggingSession session, IReadOnlyDictionary<string, int> hzBySerial)
+    {
+        try
+        {
+            using (var context = loggingContext.CreateDbContext())
+            using (var transaction = context.Database.BeginTransaction())
+            {
+                foreach (var (serial, hz) in hzBySerial)
+                {
+                    context.SessionDeviceMetadata
+                        .Where(m => m.LoggingSessionID == session.ID && m.DeviceSerialNo == serial)
+                        .ExecuteUpdate(set => set.SetProperty(m => m.SamplingFrequencyHz, hz));
+                }
+
+                transaction.Commit();
+            }
+
+            foreach (var device in session.DeviceMetadata)
+            {
+                device.SamplingFrequencyHz = hzBySerial.GetValueOrDefault(device.DeviceSerialNo);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.Warning($"Could not store the sample rate of imported session {session.ID}: {ex.Message}");
+        }
+    }
+
     /// <summary>Writes <paramref name="metadata"/> over the row a batch of the same import wrote before, if any.</summary>
     private static void ReplaceChannelList(LoggingContext context, SessionDeviceMetadata metadata)
     {
@@ -212,9 +251,8 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
         // successful, committed import unrecorded.
         //
         // On the UI thread: an import runs on a background task, and these properties raise
-        // PropertyChanged for bindings. Post, not Invoke: nothing waits on this, and the caller adds
-        // the session to the session list after this method returns, itself on the UI thread, so the
-        // queued change is applied first. Invoke hangs where no dispatcher loop runs, as in a test host.
+        // PropertyChanged for bindings. It does not wait: the caller adds the session to the session
+        // list after this method returns, itself on the UI thread, so the queued change is applied first.
         void Apply()
         {
             session.SampleCount = samples;
@@ -225,14 +263,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
 
         try
         {
-            if (Dispatcher.UIThread.CheckAccess())
-            {
-                Apply();
-            }
-            else
-            {
-                Dispatcher.UIThread.Post(Apply);
-            }
+            UiThread.RunOrPost(Apply);
         }
         catch (Exception ex)
         {
