@@ -52,18 +52,6 @@ internal sealed class SdCardLogFileImport(
                 if (running) { showBusy($"Importing... {p.SamplesProcessed:N0} samples"); }
             });
 
-            // Opened once before the import, so that a file that cannot be opened is not taken for a
-            // fault of its contents, of the database or of this app.
-            try
-            {
-                await Task.Run(() => File.OpenRead(selectedPath).Dispose());
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                logger.Warning(ex, "SD card log file import could not open the file");
-                return Failed(CannotOpenFile);
-            }
-
             var result = await Task.Run(() => ImportFile(selectedPath, progress));
 
             if (result.SessionPersisted)
@@ -113,6 +101,14 @@ internal sealed class SdCardLogFileImport(
 
             return Failed(storageFault.Guidance);
         }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException and not EndOfStreamException)
+        {
+            // This import uses only two files: the one that the user picked, and the database, which
+            // reports its faults as above. So this is the picked file, at the first open or at a
+            // later one, and it says nothing about what is in the file.
+            logger.Warning(ex, "SD card log file import could not read the file");
+            return Failed(CannotReadFile);
+        }
         catch (Exception ex)
         {
             logger.Error(ex, "Error importing SD card log file");
@@ -127,8 +123,8 @@ internal sealed class SdCardLogFileImport(
     }
 
     /// <summary>For a file that another program holds open, that is gone, or that the app may not open.</summary>
-    internal const string CannotOpenFile =
-        "The app could not open the file. If another program uses it, close that program and try again. " +
+    internal const string CannotReadFile =
+        "The app could not read the file. If another program uses it, close that program and try again. " +
         "If not, make sure that the file is still there and that you have permission to open it.";
 
     private static SdCardOutcome Failed(string message) => new("Import Failed", message, IsFailure: true);
