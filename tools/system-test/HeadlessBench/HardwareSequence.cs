@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Globalization;
 using Avalonia.Controls;
 using Daqifi.Desktop;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
