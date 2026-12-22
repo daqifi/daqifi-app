@@ -24,7 +24,8 @@ public sealed class ConnectDefaultTests
     private readonly List<IStreamingDevice> _started = [];
     private readonly ChannelSetMemory _memory = new();
     private readonly ConnectDefault _connectDefault;
-    private readonly Dictionary<AbstractChannel, Daqifi.Core.Channel.IChannel> _core = [];
+    // By reference: two channels with one number are equal.
+    private readonly Dictionary<AbstractChannel, Daqifi.Core.Channel.IChannel> _core = new(ReferenceEqualityComparer.Instance);
 
     public ConnectDefaultTests()
     {
@@ -143,6 +144,38 @@ public sealed class ConnectDefaultTests
 
         Assert.Empty(_started);
         Assert.Single(_connectDefault.Pending);
+    }
+
+    /// <summary>The next device has every channel on, so nothing of its own replaces the old wait.</summary>
+    [Fact]
+    public void A_new_connect_drops_the_wait_of_the_last_one()
+    {
+        Apply(NewDevice(analog: 1));
+        _connectDefault.TryQueueStart();
+        var next = NewDevice(analog: 1);
+        Land(next, 0);
+
+        Apply(next);
+
+        Assert.Empty(_connectDefault.Pending);
+        Assert.Equal(0, _clock.LiveTimers);
+        Assert.False(_connectDefault.TryQueueStart());
+    }
+
+    /// <summary>An analog output has the type and the number of an analog input, and no connect turns it on.</summary>
+    [Fact]
+    public void An_analog_output_that_is_off_does_not_hold_the_start()
+    {
+        var device = NewDevice(analog: 1);
+        Add(device, new CoreAnalogChannel(0));
+        ((AbstractChannel)device.DataChannels[1]).IsOutput = true;
+        _connectDefault.Apply(device, [device.DataChannels[0]], _memory);
+        Assert.True(_connectDefault.TryQueueStart());
+
+        Land(device, 0);
+        RunPosted();
+
+        Assert.Single(_started);
     }
 
     /// <summary>#1200: DI0 has the same number as AI0, and AI0 is not part of the set.</summary>

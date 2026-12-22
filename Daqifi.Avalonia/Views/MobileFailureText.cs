@@ -36,12 +36,11 @@ internal static class MobileFailureText
                         SocketError.NetworkUnreachable or SocketError.NetworkDown => "the network cannot be reached",
                         SocketError.ConnectionReset or SocketError.ConnectionAborted or SocketError.Shutdown =>
                             "the connection closed during setup",
-                        // The code is for a developer; the breadcrumb has it (review of PR #1191).
+                        // The code is for a developer; the breadcrumb has it.
                         _ => "a network error occurred",
                     };
                 // Core's DeviceNotConnectedException: the TCP connect was accepted and the peer
-                // closed it at once, for example a port forward with nothing behind it (A16 check
-                // of PR #1191, through adb reverse).
+                // closed it at once, for example a port forward with nothing behind it.
                 case TransportNotConnectedException or Daqifi.Core.Device.DeviceNotConnectedException:
                     return "the connection closed during setup";
                 case Daqifi.Core.Device.ScpiInitializationErrorException:
