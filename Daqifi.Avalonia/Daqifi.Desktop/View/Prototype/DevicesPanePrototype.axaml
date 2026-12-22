@@ -831,7 +831,7 @@
                             <TextBlock Text="SECURITY" Classes="infoLabel" Margin="0,14,0,6"/>
                             <!-- divergence: ObjectDataProvider Enum.GetValues → inline enum items -->
                             <ComboBox AutomationProperties.Name="Wi-Fi security" Theme="{StaticResource DrawerComboBox}"
-                                      SelectedItem="{Binding Shell.NetworkSecurityType}">
+                                      SelectedItem="{Binding Shell.NetworkSettings.SecurityType}">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}"/>
@@ -849,17 +849,17 @@
                             <Border Classes="drawerTextField">
                                 <TextBox Classes="drawerTextBox"
                                          AutomationProperties.Name="WiFi network name (SSID)"
-                                         Text="{Binding Shell.NetworkSsid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                         Text="{Binding Shell.NetworkSettings.Ssid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                             </Border>
                             <StackPanel Orientation="Horizontal"
                                         Margin="0,6,0,0"
-                                        IsVisible="{Binding Shell.NetworkSsidError, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                        IsVisible="{Binding Shell.NetworkSettings.SsidError, Converter={x:Static ObjectConverters.IsNotNull}}">
                                 <i:Icon Value="mdi-alert-circle-outline"
                                         FontSize="12"
                                         Foreground="{DynamicResource StatusRed}"
                                         VerticalAlignment="Top"
                                         Margin="0,2,6,0"/>
-                                <TextBlock Text="{Binding Shell.NetworkSsidError}"
+                                <TextBlock Text="{Binding Shell.NetworkSettings.SsidError}"
                                            AutomationProperties.AutomationId="NetworkSsidError"
                                            Foreground="{DynamicResource StatusRed}"
                                            FontSize="11"
@@ -875,17 +875,17 @@
                                 <TextBox Classes="drawerTextBox"
                                          AutomationProperties.Name="WiFi password"
                                          PasswordChar="•"
-                                         Text="{Binding Shell.NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                         Text="{Binding Shell.NetworkSettings.Password, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                             </Border>
                             <StackPanel Orientation="Horizontal"
                                         Margin="0,6,0,0"
-                                        IsVisible="{Binding Shell.NetworkPasswordError, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                        IsVisible="{Binding Shell.NetworkSettings.PasswordError, Converter={x:Static ObjectConverters.IsNotNull}}">
                                 <i:Icon Value="mdi-alert-circle-outline"
                                         FontSize="12"
                                         Foreground="{DynamicResource StatusRed}"
                                         VerticalAlignment="Top"
                                         Margin="0,2,6,0"/>
-                                <TextBlock Text="{Binding Shell.NetworkPasswordError}"
+                                <TextBlock Text="{Binding Shell.NetworkSettings.PasswordError}"
                                            AutomationProperties.AutomationId="NetworkPasswordError"
                                            Foreground="{DynamicResource StatusRed}"
                                            FontSize="11"
@@ -901,7 +901,7 @@
                                     AutomationProperties.AutomationId="ApplyNetworkSettingsButton"
                                     ToolTip.Tip="{Binding DeviceActionsToolTip}"
                                     ToolTip.ShowOnDisabled="True"
-                                    Command="{Binding Shell.UpdateNetworkConfigurationCommand}"/>
+                                    Command="{Binding Shell.NetworkSettings.ApplyCommand}"/>
                             <!-- Issue #699: APPLY stops the device's stream, so it is disabled during a run.
                                  Same shape as the FREQUENCY hint. -->
                             <TextBlock Text="Stop streaming to change the network settings."
@@ -914,7 +914,7 @@
 
                             <StackPanel Orientation="Horizontal"
                                         Margin="0,10,0,0"
-                                        IsVisible="{Binding Shell.NetworkSettingsApplied}">
+                                        IsVisible="{Binding Shell.NetworkSettings.Applied}">
                                 <i:Icon Value="mdi-check-circle-outline"
                                         FontSize="12"
                                         Foreground="{DynamicResource StatusGreen}"
@@ -928,13 +928,13 @@
 
                             <StackPanel Orientation="Horizontal"
                                         Margin="0,10,0,0"
-                                        IsVisible="{Binding Shell.HasNetworkSettingsError}">
+                                        IsVisible="{Binding Shell.NetworkSettings.Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                                 <i:Icon Value="mdi-alert-circle-outline"
                                         FontSize="12"
                                         Foreground="{DynamicResource StatusRed}"
                                         VerticalAlignment="Top"
                                         Margin="0,2,6,0"/>
-                                <TextBlock Text="{Binding Shell.NetworkSettingsError}"
+                                <TextBlock Text="{Binding Shell.NetworkSettings.Error}"
                                            Foreground="{DynamicResource StatusRed}"
                                            FontSize="11"
                                            TextWrapping="Wrap"

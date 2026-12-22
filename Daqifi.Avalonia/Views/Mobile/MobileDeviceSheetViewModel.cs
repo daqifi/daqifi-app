@@ -18,7 +18,7 @@ namespace Daqifi.Avalonia.Views.Mobile;
 /// the drawer's commands. It uses the parts of them that are not desktop chrome instead:
 /// <see cref="DeviceTileViewModel"/> for the device information, <see cref="LoggingFleet.SwitchMode"/>
 /// (through <see cref="MobileShellViewModel.SetLoggingMode"/>) for the logging mode,
-/// <see cref="WifiSettingsRule"/> for the network settings and their apply, and the device's own
+/// <see cref="NetworkSettingsEditor"/> for the network settings and their apply, and the device's own
 /// reboot. The shell owns the connection and the run, so it decides when a change is refused.
 /// </para>
 /// <para>
@@ -37,7 +37,13 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
         Tile = new DeviceTileViewModel(device);
         Tile.PropertyChanged += OnTilePropertyChanged;
         _shell.PropertyChanged += OnShellPropertyChanged;
-        ApplyNetworkConfiguration = () => WifiSettingsRule.ApplyAsync(Device, AppLogger.Instance);
+        NetworkSettings = new NetworkSettingsEditor(() => IsLockedByRun, resultFollowsBoxes: true) { Device = device };
+        var send = NetworkSettings.Send;
+        NetworkSettings.Send = target =>
+        {
+            AppLogger.Instance.AddBreadcrumb("ui", "Tapped Apply network settings");
+            return send(target);
+        };
     }
 
     /// <summary>The close button: back to Live Graph.</summary>
@@ -145,154 +151,8 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
     /// <summary>The SECURITY choices, in the desktop drawer's order.</summary>
     public IReadOnlyList<WifiSecurityType> SecurityTypes { get; } = [WifiSecurityType.None, WifiSecurityType.WpaPskPhrase];
 
-    /// <summary>
-    /// MODE, SECURITY, SSID and PASSWORD write to the device's <see cref="NetworkConfiguration"/>,
-    /// the object APPLY sends, as the desktop drawer's boxes do (issue #700).
-    /// </summary>
-    public WifiMode NetworkMode
-    {
-        get => Device.NetworkConfiguration.Mode;
-        set => EditNetworkConfiguration(configuration => configuration.Mode = value);
-    }
-
-    public WifiSecurityType NetworkSecurityType
-    {
-        get => Device.NetworkConfiguration.SecurityType;
-        set => EditNetworkConfiguration(configuration => configuration.SecurityType = value);
-    }
-
-    public string NetworkSsid
-    {
-        get => Device.NetworkConfiguration.Ssid ?? string.Empty;
-        set => EditNetworkConfiguration(configuration => configuration.Ssid = value ?? string.Empty);
-    }
-
-    public string NetworkPassword
-    {
-        get => Device.NetworkConfiguration.Password ?? string.Empty;
-        set => EditNetworkConfiguration(configuration => configuration.Password = value ?? string.Empty);
-    }
-
-    /// <summary>Why the device cannot take the SSID in the box, or null (issue #700). Shown only
-    /// after the user edits the settings (issue #985).</summary>
-    public string? NetworkSsidError => _isNetworkConfigurationEdited ? NetworkSsidProblem : null;
-
-    /// <summary>Why the device cannot take the password in the box, or null (issue #700). Shown
-    /// only after the user edits the settings (issue #985).</summary>
-    public string? NetworkPasswordError => _isNetworkConfigurationEdited ? NetworkPasswordProblem : null;
-
-    private string? NetworkSsidProblem => WifiSettingsRule.DescribeSsid(Device.NetworkConfiguration.Ssid);
-
-    private string? NetworkPasswordProblem =>
-        WifiSettingsRule.DescribePassword(Device.NetworkConfiguration.Password, Device.NetworkConfiguration.SecurityType);
-
-    /// <summary>
-    /// True after the user edits MODE, SECURITY, SSID or PASSWORD in this sheet (issue #985). The
-    /// device never sends its password back, so for a WPA network the PASSWORD box is always empty
-    /// when the sheet opens. The rule lines wait for an edit, so the sheet does not open on a red
-    /// error. APPLY reads the rule at all times. Each opening makes a new sheet.
-    /// </summary>
-    private bool _isNetworkConfigurationEdited;
-
-    /// <summary>"Settings applied" shows until the next edit or apply.</summary>
-    [ObservableProperty]
-    private bool _networkSettingsApplied;
-
-    /// <summary>Why the last apply failed, or null.</summary>
-    [ObservableProperty]
-    private string? _networkSettingsError;
-
-    /// <summary>True while an apply runs, so a second tap does not send the settings twice.</summary>
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ApplyNetworkSettingsCommand))]
-    private bool _isApplyingNetworkSettings;
-
-    /// <summary>Shown when the settings in the boxes are not the ones the last apply sent.</summary>
-    internal const string NetworkSettingsChangedDuringApplyText =
-        "The device got the settings from before your change. Tap APPLY NETWORK SETTINGS to send the new ones.";
-
-    /// <summary>
-    /// The apply itself. A seam so a test can hold the apply open the way the device does while its
-    /// WiFi module restarts.
-    /// </summary>
-    internal Func<Task<string?>> ApplyNetworkConfiguration { get; set; }
-
-    /// <summary>The settings an apply sends, read at the tap.</summary>
-    private readonly record struct SentNetworkSettings(WifiMode Mode, WifiSecurityType SecurityType, string? Ssid, string? Password)
-    {
-        public static SentNetworkSettings From(NetworkConfiguration configuration) =>
-            new(configuration.Mode, configuration.SecurityType, configuration.Ssid, configuration.Password);
-    }
-
-    private void EditNetworkConfiguration(Action<NetworkConfiguration> edit)
-    {
-        // The boxes are disabled while an apply runs; this is the backstop. The device gets the
-        // values read at the tap, so an edit now would show as applied when it was not sent
-        // (review of PR #950). The change notifications below put the boxes back.
-        if (!IsApplyingNetworkSettings)
-        {
-            edit(Device.NetworkConfiguration);
-            _isNetworkConfigurationEdited = true;
-            NetworkSettingsApplied = false;
-            NetworkSettingsError = null;
-        }
-        OnPropertyChanged(nameof(NetworkMode));
-        OnPropertyChanged(nameof(NetworkSecurityType));
-        OnPropertyChanged(nameof(NetworkSsid));
-        OnPropertyChanged(nameof(NetworkPassword));
-        OnPropertyChanged(nameof(NetworkSsidError));
-        OnPropertyChanged(nameof(NetworkPasswordError));
-        ApplyNetworkSettingsCommand.NotifyCanExecuteChanged();
-    }
-
-    /// <summary>
-    /// APPLY NETWORK SETTINGS: the desktop drawer's apply (<see cref="WifiSettingsRule.ApplyAsync"/>),
-    /// with the same conditions: no firmware update, no run (#699), and settings the device can take
-    /// as typed (#700).
-    /// </summary>
-    [RelayCommand(CanExecute = nameof(CanApplyNetworkSettings))]
-    private async Task ApplyNetworkSettings()
-    {
-        NetworkSettingsApplied = false;
-        NetworkSettingsError = null;
-
-        // The button is disabled during a run; this is the backstop for any other route. The apply
-        // stops the device's stream first and nothing starts it again.
-        if (IsLockedByRun)
-        {
-            NetworkSettingsError = DaqifiViewModel.NetworkSettingsLockedByRunMessage;
-            return;
-        }
-
-        if (!Device.IsConnected)
-        {
-            NetworkSettingsError = "Cannot apply WiFi settings — the device is not connected.";
-            return;
-        }
-
-        AppLogger.Instance.AddBreadcrumb("ui", "Tapped Apply network settings");
-        var sent = SentNetworkSettings.From(Device.NetworkConfiguration);
-        IsApplyingNetworkSettings = true;
-        try
-        {
-            var failure = await ApplyNetworkConfiguration();
-
-            // "Settings applied" names what is in the boxes, so it shows only when the boxes still
-            // hold the values the apply sent. Any other route that changed the configuration
-            // during the wait gets the reason instead.
-            var unchanged = SentNetworkSettings.From(Device.NetworkConfiguration) == sent;
-            NetworkSettingsApplied = failure is null && unchanged;
-            NetworkSettingsError = failure ?? (unchanged ? null : NetworkSettingsChangedDuringApplyText);
-        }
-        finally
-        {
-            IsApplyingNetworkSettings = false;
-        }
-    }
-
-    private bool CanApplyNetworkSettings() =>
-        DeviceCommandAvailability.IsAvailable(Device) && !IsLockedByRun && !IsApplyingNetworkSettings
-        && NetworkSsidProblem is null && NetworkPasswordProblem is null;
+    /// <summary>The boxes, their rule lines and APPLY. Each opening of the sheet makes a new one.</summary>
+    public NetworkSettingsEditor NetworkSettings { get; }
 
     #endregion
 
@@ -349,7 +209,7 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
                 OnPropertyChanged(nameof(IsLockedByRun));
                 SelectStreamToAppCommand.NotifyCanExecuteChanged();
                 SelectLogToDeviceCommand.NotifyCanExecuteChanged();
-                ApplyNetworkSettingsCommand.NotifyCanExecuteChanged();
+                NetworkSettings.ApplyCommand.NotifyCanExecuteChanged();
                 RebootCommand.NotifyCanExecuteChanged();
                 ConfirmRebootCommand.NotifyCanExecuteChanged();
                 if (IsLockedByRun) { IsRebootConfirmationShown = false; }
@@ -362,5 +222,6 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
         _shell.PropertyChanged -= OnShellPropertyChanged;
         Tile.PropertyChanged -= OnTilePropertyChanged;
         Tile.Dispose();
+        NetworkSettings.Dispose();
     }
 }

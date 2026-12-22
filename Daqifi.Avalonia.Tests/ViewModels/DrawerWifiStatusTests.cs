@@ -237,7 +237,7 @@ public class DrawerWifiStatusTests
         device.Script.Enqueue(WifiLinkState.Initializing);
         device.Script.Enqueue(WifiLinkState.NoLink);
         device.Script.Enqueue(WifiLinkState.Connected);
-        shell.NetworkSettingsApplied = true;
+        shell.NetworkSettings.Applied = true;
 
         await WaitFor(() => device.WifiLinkState == WifiLinkState.Connected, "The poll must reach the link.");
         Assert.Equal(Joined, pane.WifiStatusText);
@@ -267,7 +267,7 @@ public class DrawerWifiStatusTests
         device.Enqueue(WifiLinkState.Connected, "0.0.0.0");
         device.Enqueue(WifiLinkState.Connected, "0.0.0.0");
         device.Enqueue(WifiLinkState.Connected, Address);
-        shell.NetworkSettingsApplied = true;
+        shell.NetworkSettings.Applied = true;
 
         await WaitFor(() => device.IpAddress == Address, "The poll must go on until the address arrives.");
         Assert.Equal(Joined, pane.WifiStatusText);
@@ -295,7 +295,7 @@ public class DrawerWifiStatusTests
 
         device.Enqueue(WifiLinkState.Connected, Address);
         device.Enqueue(WifiLinkState.NoLink, "0.0.0.0");
-        shell.NetworkSettingsApplied = true;
+        shell.NetworkSettings.Applied = true;
 
         await WaitFor(() => device.WifiLinkState == WifiLinkState.NoLink, "The poll must not stop on the first Connected.");
         Assert.Equal("Not connected to WiFi", pane.WifiStatusText);
@@ -312,7 +312,7 @@ public class DrawerWifiStatusTests
             WifiStatusPollInterval = TimeSpan.FromMilliseconds(1),
         };
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
-        shell.NetworkSettingsApplied = true;
+        shell.NetworkSettings.Applied = true;
         await WaitFor(() => device.Reads > 3, "The poll must start.");
 
         pane.CloseSettingsCommand.Execute(null);

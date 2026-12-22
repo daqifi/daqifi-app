@@ -202,34 +202,28 @@ public sealed class NetworkSettingsCommandsTests
         public string[] SentCommands =>
             _transport.SentText.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
 
-        public bool Applied => _desktop?.NetworkSettingsApplied ?? _phone!.NetworkSettingsApplied;
+        private NetworkSettingsEditor Editor => _desktop?.NetworkSettings ?? _phone!.NetworkSettings;
 
-        public string? Error => _desktop is not null ? _desktop.NetworkSettingsError : _phone!.NetworkSettingsError;
+        public bool Applied => Editor.Applied;
 
-        public string? PasswordError => _desktop is not null ? _desktop.NetworkPasswordError : _phone!.NetworkPasswordError;
+        public string? Error => Editor.Error;
 
-        /// <summary>Writes each box as the view's binding does.</summary>
+        public string? PasswordError => Editor.PasswordError;
+
+        /// <summary>Writes each box as the view's binding does. The desktop's MODE box is bound to the device.</summary>
         public void Enter(Edit edit)
         {
-            if (_desktop is not null)
+            if (edit.Mode is { } mode)
             {
-                if (edit.Mode is { } mode) { Device.NetworkConfiguration.Mode = mode; }
-                if (edit.Security is { } security) { _desktop.NetworkSecurityType = security; }
-                if (edit.Ssid is { } ssid) { _desktop.NetworkSsid = ssid; }
-                if (edit.Password is { } password) { _desktop.NetworkPassword = password; }
+                if (_desktop is null) { Editor.Mode = mode; }
+                else { Device.NetworkConfiguration.Mode = mode; }
             }
-            else
-            {
-                if (edit.Mode is { } mode) { _phone!.NetworkMode = mode; }
-                if (edit.Security is { } security) { _phone!.NetworkSecurityType = security; }
-                if (edit.Ssid is { } ssid) { _phone!.NetworkSsid = ssid; }
-                if (edit.Password is { } password) { _phone!.NetworkPassword = password; }
-            }
+            if (edit.Security is { } security) { Editor.SecurityType = security; }
+            if (edit.Ssid is { } ssid) { Editor.Ssid = ssid; }
+            if (edit.Password is { } password) { Editor.Password = password; }
         }
 
-        public Task ApplyAsync() => _desktop is not null
-            ? _desktop.UpdateNetworkConfigurationCommand.ExecuteAsync(null)
-            : _phone!.ApplyNetworkSettingsCommand.ExecuteAsync(null);
+        public Task ApplyAsync() => Editor.ApplyCommand.ExecuteAsync(null);
 
         public void Dispose()
         {
