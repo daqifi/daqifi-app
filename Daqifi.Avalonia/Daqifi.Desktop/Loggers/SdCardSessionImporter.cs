@@ -91,11 +91,18 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// <summary>
     /// Imports an SD card log file from a local file path.
     /// </summary>
+    /// <param name="filePath">The log, or a CSV export of this app.</param>
+    /// <param name="progress">Optional import progress.</param>
+    /// <param name="ct">Cancels the import.</param>
+    /// <param name="connectedDevices">
+    /// The devices that are connected now, which can give the board of the log its name (#1424).
+    /// </param>
     // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.ImportFromFileAsync
     public async Task<SdCardImportResult> ImportFromFileAsync(
         string filePath,
         IProgress<ImportProgress>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlyCollection<IStreamingDevice>? connectedDevices = null)
     {
         _logger.Information($"Starting file import from '{Path.GetFileName(filePath)}'");
 
@@ -140,7 +147,23 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             logSession, progress, ct,
             new ImportChannelHints(recordedChannels?.Digital, DeviceAnalogPortCount: 0,
                 Scales: fits ? recordedChannels?.Scales : null, Names: fits ? recordedChannels?.Names : null,
-                Colors: fits ? recordedChannels?.Colors : null), feedback);
+                Colors: fits ? recordedChannels?.Colors : null,
+                DeviceLabel: KnownLabelOf(fileSerial, connectedDevices)), feedback);
+    }
+
+    /// <summary>
+    /// The name of the board that wrote a file, or <c>null</c> when the app does not know it: the file
+    /// must state the serial, and that board is connected or has an earlier session with a label.
+    /// </summary>
+    private string? KnownLabelOf(string? serial, IReadOnlyCollection<IStreamingDevice>? connectedDevices)
+    {
+        if (string.IsNullOrWhiteSpace(serial))
+        {
+            return null;
+        }
+
+        var connected = connectedDevices?.FirstOrDefault(device => DeviceSerials.SameDevice(device.DeviceSerialNo, serial));
+        return connected?.ShortLabel ?? _sessions.LastLabelOf(serial);
     }
 
     /// <inheritdoc />
@@ -177,6 +200,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         // have changed since it was recorded (#1345).
         var deviceHasScaling = device.DataChannels.ToList()
             .Any(channel => channel is { IsAnalog: true, AppliesScaling: true });
+
+        // Also before the download: the name that a recording from this device stores (#1424).
+        var deviceLabel = device.ShortLabel;
 
         var downloadResult = await _downloader.DownloadAsync(device, fileName, progress, ct);
         progress?.Report(new ImportProgress(0, null)); // The download is over; the parse starts.
@@ -321,7 +347,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 new ImportChannelHints(
                     recordedChannels?.Digital, deviceConfig.AnalogPortCount, sameNameElsewhere,
                     fits ? recordedChannels?.Scales : null, deviceHasScaling, fits ? recordedChannels?.Names : null,
-                    fits ? recordedChannels?.Colors : null),
+                    fits ? recordedChannels?.Colors : null, deviceLabel),
                 feedback);
 
             _logger.Information(
@@ -528,7 +554,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         };
     }
 
-    /// <summary>What an import knows about the channels of a log (#777).</summary>
+    /// <summary>What an import knows about the channels of a log (#777) and about its device.</summary>
     /// <param name="Digital">The digital channel numbers recorded when the log started, or <c>null</c>.</param>
     /// <param name="DeviceAnalogPortCount">
     /// How many analog channels the connected device has, or <c>0</c> without a device.
@@ -550,6 +576,10 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// The colours of the recording by input, or <c>null</c> when they are not known: a channel then has
     /// the default colour of its number (#1378).
     /// </param>
+    /// <param name="DeviceLabel">
+    /// The name of the device for <see cref="SessionDeviceMetadata.DeviceLabel"/>, or <c>null</c> when it
+    /// is not known (#1424).
+    /// </param>
     internal sealed record ImportChannelHints(
         IReadOnlyList<int>? Digital = null,
         int DeviceAnalogPortCount = 0,
@@ -557,7 +587,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         IReadOnlyDictionary<int, string>? Scales = null,
         bool DeviceHasScaling = false,
         IReadOnlyDictionary<string, string>? Names = null,
-        IReadOnlyDictionary<string, string>? Colors = null);
+        IReadOnlyDictionary<string, string>? Colors = null,
+        string? DeviceLabel = null);
 
     /// <summary>
     /// The analog channels of <paramref name="recorded"/> to give the parse, or <c>null</c> when

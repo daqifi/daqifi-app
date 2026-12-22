@@ -3031,8 +3031,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 LoggedDataBusyReason = $"Importing... {p.SamplesProcessed:N0} samples";
             });
 
+            // Copied here, on the UI thread, which changes the list.
+            var connected = ConnectionManager.Instance.ConnectedDevices.ToList();
             var result = await Task.Run(() =>
-                importer.ImportFromFileAsync(selectedPath, progress, CancellationToken.None));
+                importer.ImportFromFileAsync(selectedPath, progress, CancellationToken.None, connected));
 
             if (result.SessionPersisted)
             {

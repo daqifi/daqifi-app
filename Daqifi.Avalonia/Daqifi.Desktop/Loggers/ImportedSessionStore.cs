@@ -69,6 +69,21 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
         return session;
     }
 
+    /// <summary>
+    /// The label that the newest session of the device <paramref name="serial"/> stored, or <c>null</c>.
+    /// Newest by its ID: that is the order the labels were stored in. The start of an imported session
+    /// is the time of its log.
+    /// </summary>
+    internal string? LastLabelOf(string serial)
+    {
+        using var context = loggingContext.CreateDbContext();
+        return context.SessionDeviceMetadata
+            .Where(m => m.DeviceSerialNo == serial && m.DeviceLabel != null && m.DeviceLabel != "")
+            .OrderByDescending(m => m.LoggingSessionID)
+            .Select(m => m.DeviceLabel)
+            .FirstOrDefault();
+    }
+
     /// <summary>Commits <paramref name="batch"/> and what it changes in the session, in one transaction.</summary>
     /// <param name="session">The session the import created.</param>
     /// <param name="batch">The samples.</param>

@@ -53,8 +53,10 @@ public class SessionDeviceMetadata
     /// The device's short label when the session started (<c>IStreamingDevice.ShortLabel</c>: the
     /// friendly name, else "Nyquist 1 E898"), so Logged Data names the device as the live screens
     /// did, also for a WiFi device, whose <see cref="DeviceName"/> is its host name (issue #836).
-    /// Null for a session recorded before this column existed, and for an import; Logged Data then
-    /// makes the label from the stored name and serial (<c>DeviceLabels.ForStored</c>).
+    /// An SD import stores it too when the app knows the device of the log (issue #1424), and a CSV
+    /// import stores the label of the column header. Null for a session recorded before this column
+    /// existed, and for an import from a device the app does not know; Logged Data then makes the label
+    /// from the stored name and serial (<c>DeviceLabels.ForStored</c>).
     /// </summary>
     /// <remarks>Downstream addition (issue #836), no upstream counterpart.</remarks>
     public string? DeviceLabel { get; set; }
