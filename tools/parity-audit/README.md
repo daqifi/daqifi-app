@@ -825,9 +825,10 @@ shell's finder seam, and no mDNS finder, and they stop the scan again. They run 
 Storage pane on DEVICE LOGS.
 
 In landscape the mobile phase also runs `busy-overlay-in-view` (#1327), which saves no screen. It
-poses a share at 72% and then a delete on the phone Logged Data view, at 384x800 and 820x360 with 1.0x
-and 1.3x text. For the share it fails the run when the bar is not filled to 72%, or when Cancel is not
-whole inside the window and at least 44 px high. For the delete it fails when Cancel shows or when the
+poses a share at 72% and then a delete on the phone Logged Data view with six rows, at 384x800, 820x360,
+260x200 and 160x360 with 1.0x and 1.3x text. It fails the run when the bar, the text or Cancel is not
+whole on an opaque card inside the window. For the share it also fails when the bar is not filled to
+72%, or when Cancel is less than 44 px high. For the delete it also fails when Cancel shows or when the
 bar does not move.
 
 `mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were

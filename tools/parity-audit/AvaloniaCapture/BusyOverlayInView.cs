@@ -2,20 +2,23 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile;
+using Daqifi.Desktop.Logger;
 
 internal static partial class AvaloniaCapture
 {
     // ---- Mobile: an export or a share shows its percentage in the bar, and Cancel (#1327) ----
     //
     // The bar of the phone Logged Data overlay moved from side to side while the text said 72%, and
-    // there was no Cancel. This check hosts the phone view in portrait and in landscape, at font
-    // scale 1.0 and 1.3, and poses a share at 72%: the bar must be filled to 72%, and Cancel must
-    // be whole inside the window and at least 44 px high. A delete has no percentage: its bar must
-    // move, with no Cancel. It uses its own window and saves no screen.
+    // there was no Cancel. This check hosts the phone view with six rows, in portrait, in landscape
+    // and in two small panes, at font scale 1.0 and 1.3, and poses a share at 72%: the bar must be
+    // filled to 72%, and Cancel must be at least 44 px high. The bar, the whole text and Cancel must
+    // be on a card that hides the rows (review of PR #1336). A delete has no percentage: its bar
+    // must move, with no Cancel. It uses its own window and saves no screen.
     private static void CheckBusyOverlayInView()
     {
         const string name = "busy-overlay-in-view";
@@ -38,10 +41,18 @@ internal static partial class AvaloniaCapture
                 Thread.Sleep(10);
             }
 
+            for (var id = 1; id <= 6; id++)
+            {
+                vm.Sessions.Add(new LoggingSession { ID = id, Name = $"Session {id}", SessionStart = DateTime.UtcNow });
+            }
+
+            vm.Loaded = false; // The list looks at its rows again when this changes.
+            vm.Loaded = true;
+
             foreach (var scale in new[] { FontScale.Min, FontScale.Max })
             {
                 FontScale.Apply(host.Resources, scale);
-                foreach (var (width, height) in new[] { (384, 800), (820, 360) })
+                foreach (var (width, height) in new[] { (384, 800), (820, 360), (260, 200), (160, 360) })
                 {
                     Resize(host, width, height);
                     foreach (var share in new[] { true, false })
@@ -82,6 +93,25 @@ internal static partial class AvaloniaCapture
         var cancel = Find<Button>(view, "LoggedSessionsCancelButton");
         var bar = view.GetVisualDescendants().OfType<ProgressBar>().SingleOrDefault(b => b.IsEffectivelyVisible);
         if (bar is null) { return "not one progress bar shows"; }
+        if (view.FindControl<Border>("BusyCard") is not { Background: ISolidColorBrush { Color.A: 255, Opacity: 1 } } card)
+        {
+            return "no card hides the rows below";
+        }
+
+        if (OutsideWindow(card, host) is { } cut) { return $"the card {cut}"; }
+        var text = view.FindControl<TextBlock>("BusyText")!;
+        if (text.TextLayout.WidthIncludingTrailingWhitespace > text.Bounds.Width + 1 || text.TextLayout.Height > text.Bounds.Height + 1)
+        {
+            return $"the text '{text.Text}' is cut";
+        }
+
+        foreach (var part in new Control?[] { bar, text, cancel })
+        {
+            if (part is null) { continue; }
+            var at = new Rect(part.TranslatePoint(default, card)!.Value, part.Bounds.Size);
+            if (!new Rect(card.Bounds.Size).Contains(at)) { return $"{part.GetType().Name} is not on the card: {at} on {card.Bounds.Size}"; }
+        }
+
         if (percent is null)
         {
             return cancel is not null ? "Cancel shows" : bar.IsIndeterminate ? null : "the bar does not move";
