@@ -581,33 +581,4 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
 
         return condition();
     }
-
-    /// <summary>Counts discovery scopes entered and released — Android's multicast lock, in tests.</summary>
-    private sealed class CountingDiscoveryScope : INetworkDiscoveryScope
-    {
-        private int _entered;
-        private int _disposed;
-
-        public int Entered => Volatile.Read(ref _entered);
-        public int Disposed => Volatile.Read(ref _disposed);
-
-        public IDisposable Enter()
-        {
-            Interlocked.Increment(ref _entered);
-            return new Handle(this);
-        }
-
-        private sealed class Handle(CountingDiscoveryScope owner) : IDisposable
-        {
-            private int _released;
-
-            public void Dispose()
-            {
-                if (Interlocked.Exchange(ref _released, 1) == 0)
-                {
-                    Interlocked.Increment(ref owner._disposed);
-                }
-            }
-        }
-    }
 }
