@@ -262,7 +262,7 @@ public partial class MobileShellView : UserControl
     internal const double MinTracesHeight = 16;
 
     /// <summary>The trace height that a small landscape window keeps, with a scroll if it must (#1302).</summary>
-    private const double SmallWindowTracesHeight = 80;
+    internal const double SmallWindowTracesHeight = 80;
 
     /// <summary>
     /// Lowers the plot's floor in a portrait stream so that the bottom of the plot, where REC is,

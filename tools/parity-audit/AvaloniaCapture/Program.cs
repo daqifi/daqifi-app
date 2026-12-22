@@ -736,7 +736,8 @@ internal static partial class AvaloniaCapture
                     // sizes are pop-up windows of a Galaxy phone. The two smallest can be too narrow for
                     // the names and a trace, and the plot must say so then.
                     for (var k = 0; k < 5; k++) { redraw.Invoke(shell, [true]); Pump(); Encode(host); }
-                    ok &= plot.NamedAnalogInputs == analog && plot.TracesHeight >= 1 && (plot.TooNarrow
+                    // With analog inputs only, a pop-up window keeps 80 px of traces below the names (#1351).
+                    ok &= plot.NamedAnalogInputs == analog && plot.TracesHeight >= (digital == 0 && width <= 326 ? 79 : 1) && (plot.TooNarrow
                         ? width <= 240
                         : plot.NamedLanes == digital && plot.TracesWidth >= 39);
                     seen.Add(string.Create(CultureInfo.InvariantCulture,

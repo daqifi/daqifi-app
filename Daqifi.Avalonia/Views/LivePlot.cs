@@ -61,11 +61,6 @@ public sealed partial class LivePlot : Control
     /// </summary>
     private const int MinimumShortNameColumns = 2;
     /// <summary>
-    /// The height of the traces that the plot asks for (<see cref="LeastHeight"/>) when it has less
-    /// than <see cref="MobileShellView.MinTracesHeight"/>: room for three value ticks (#1351).
-    /// </summary>
-    private const double UsefulTracesHeight = 3 * ValueTickSpacing;
-    /// <summary>
     /// The lowest lane, in the strip layout, below which the legend leaves out the digital inputs (see
     /// DrawLegend). At 16 analog and 16 digital inputs on a phone, the names took the lanes to 5 px.
     /// </summary>
@@ -311,6 +306,8 @@ public sealed partial class LivePlot : Control
     /// </summary>
     public double LeastHeight { get; private set; }
     private (double, double, double, bool) _leastHeightFor;
+    /// <summary>Whether the last analog legend took fewer columns to keep its names (<see cref="LegendStrip"/>).</summary>
+    private bool _legendNarrowed;
 
     /// <summary>
     /// How many digital inputs had a name that the user can read in the last render, in the legend or
@@ -465,6 +462,7 @@ public sealed partial class LivePlot : Control
         if (refreshReadouts) { _readoutsAt = now; }
         NamedLanes = 0;
         NamedAnalogInputs = 0;
+        _legendNarrowed = false;
         TooNarrow = false;
         var (legendBottom, plotRight, lanesInLegend) = DrawLegend(ctx, series, lanes, w, h - captionHeight, timeLabelHeight + unitRowHeight,
             refreshReadouts);
@@ -479,9 +477,11 @@ public sealed partial class LivePlot : Control
             _leastHeightFor = (w, LegendFontSize, axisSize, LegendAtSide);
             LeastHeight = 0;
         }
-        if (plotHeight < MobileShellView.MinTracesHeight)
+        // The rows that a narrow legend adds must not come out of the traces (#1351).
+        if (plotHeight < (_legendNarrowed ? MobileShellView.SmallWindowTracesHeight : MobileShellView.MinTracesHeight))
         {
-            LeastHeight = Math.Max(LeastHeight, Math.Ceiling(plotTop + timeLabelHeight + captionHeight + UsefulTracesHeight));
+            LeastHeight = Math.Max(LeastHeight,
+                Math.Ceiling(plotTop + timeLabelHeight + captionHeight + MobileShellView.SmallWindowTracesHeight));
         }
         var laneNameColumns = lanes > 0 && !lanesInLegend ? LaneNameColumns(series, w) : 1;
         if (lanes > 0 && !lanesInLegend)
@@ -935,9 +935,13 @@ public sealed partial class LivePlot : Control
             if (!SideLegendFits(columnWidth, _legendColumnWidth, _legendValueWidth, leastNameWidth))
             {
                 analogReadings = false;
-                (columns, columnWidth) = LegendStrip(_legendColumnWidth - _legendValueWidth, 0, available, analog,
+                var widestName = 0.0;
+                for (var i = 0; i < analog; i++) { widestName = Math.Max(widestName, names[i].Width); }
+                (columns, columnWidth) = LegendStrip(widestName + LegendColumnGap, 0, available, analog,
                     maximumNameWidth, shortNameWidth, leastNameWidth);
             }
+            _legendNarrowed = !analogReadings || columns < (int)(available / LegendColumnWidth(_legendColumnWidth,
+                _legendValueWidth, available, analog, maximumNameWidth, shortNameWidth));
             DrawRows(0, analog, columns, columnWidth);
         }
         if (lanes > 0)
