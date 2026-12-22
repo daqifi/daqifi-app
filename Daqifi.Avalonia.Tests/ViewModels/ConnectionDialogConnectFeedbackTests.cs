@@ -407,7 +407,7 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
         var running = viewModel.Value.ConnectManualWifiCommand.ExecuteAsync(null);
 
         // The address is parsed off the calling thread, so wait for the connect to be reached.
-        await WaitUntil(() => viewModel.Value.ConnectingText != null);
+        await Eventually.True(() => viewModel.Value.ConnectingText != null);
         Assert.Equal("Connecting to 127.0.0.1…", viewModel.Value.ConnectingText);
         release.SetResult(DAQiFiConnectionStatus.Error);
         await running;
@@ -526,16 +526,6 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
             }
         };
         return changes;
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        while (!condition())
-        {
-            Assert.True(DateTime.UtcNow < deadline, "The condition did not come true in 10 s.");
-            await Task.Delay(10);
-        }
     }
 
     private static int ClosedLoopbackPort()

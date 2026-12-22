@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Communication.Producers;
@@ -246,7 +245,9 @@ public sealed class SdDownloadDropTeardownTests
         var board = ScriptedReplyTransport.Board(new DaqifiOutMessage
         {
             DevicePn = "Nq1",
-            DeviceFwRev = "3.9.1",
+            // Below 3.5.0, so Core does not ask at each connect for a capability document that this
+            // board does not answer, and does not wait 3 s for it.
+            DeviceFwRev = "3.4.0",
             DeviceSn = 1001,
             TimestampFreq = 42_000_000,
             AnalogInPortNum = 1,
@@ -283,12 +284,10 @@ public sealed class SdDownloadDropTeardownTests
     private static async Task UntilTheDownloadWaitsInItsRead(ScriptedReplyTransport transport, Task download)
     {
         var get = ScpiMessageProducer.GetSdFile(FileName).Data.Trim();
-        var clock = Stopwatch.StartNew();
-        while (!transport.Commands.Contains(get) || transport.AsyncRead is null)
+        await Eventually.True(() =>
         {
             Assert.False(download.IsCompleted, $"The download ended before it waited for the file: {download.Exception}");
-            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), "The download never waited for the file.");
-            await Task.Delay(20);
-        }
+            return transport.Commands.Contains(get) && transport.AsyncRead is not null;
+        }, "The download never waited for the file.");
     }
 }
