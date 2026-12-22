@@ -101,18 +101,22 @@ public class LivePlotDigitalTests
     }
 
     /// <summary>
-    /// Review of PR #1338: on the phone, the name of DIO4 had a contrast of 2.5:1. The text of each
-    /// digital default must have 4.5:1 on what the plot draws it on.
+    /// Review of PR #1338 and issue #1351: on the phone, the name of DIO4 had a contrast of 2.5:1 and
+    /// that of AI1 3.6:1. The text of each default must have 4.5:1 on what the plot draws it on.
     /// </summary>
-    [Fact]
-    public void Each_digital_default_has_a_legible_name()
+    [Theory]
+    [InlineData(Core.Channel.ChannelType.Analog)]
+    [InlineData(Core.Channel.ChannelType.Digital)]
+    public void Each_default_color_has_a_legible_name(Core.Channel.ChannelType type)
     {
         for (var i = 0; i < 16; i++)
         {
-            var trace = ((ISolidColorBrush)ChannelColorManager.Instance.ColorFor(Core.Channel.ChannelType.Digital, i)).Color;
-            var text = LivePlot.LegibleText(trace);
+            var trace = ((ISolidColorBrush)ChannelColorManager.Instance.ColorFor(type, i)).Color;
+            var series = new ChannelSeries("X", trace.ToUInt32(), 2, type == Core.Channel.ChannelType.Digital);
+            var text = ((ISolidColorBrush)LivePlot.TextBrushFor(series)).Color;
 
-            Assert.True(Contrast(text) >= 4.5, $"DIO{i} {trace} as text {text}: {Contrast(text):F2}:1");
+            Assert.Equal(trace.ToUInt32(), series.ColorArgb);
+            Assert.True(Contrast(text) >= 4.5, $"{type} {i} {trace} as text {text}: {Contrast(text):F2}:1");
             // A colour that is bright enough does not change.
             if (Contrast(trace) >= 4.5) { Assert.Equal(trace, text); }
         }
