@@ -1,5 +1,6 @@
 using System.Reflection;
 using Daqifi.Desktop.Common.Loggers;
+using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Loggers;
 
