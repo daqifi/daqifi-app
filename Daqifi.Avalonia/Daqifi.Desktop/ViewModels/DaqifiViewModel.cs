@@ -4581,7 +4581,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         var state = new DeviceLostNotice.State(reason, outcome, sessionName, null, ReconnectsOnReplug: false,
             IsWifi: dropped?.ConnectionType == ConnectionType.Wifi);
-        var notice = new ErrorDialogViewModel(string.Empty, DeviceLostNotice.Title);
+        var notice = new ErrorDialogViewModel(string.Empty, DeviceLostNotice.Title) { IsWarning = true };
         void Show(DeviceLostNotice.State next)
         {
             state = next;
