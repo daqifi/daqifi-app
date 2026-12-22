@@ -2123,9 +2123,9 @@ internal static partial class AvaloniaCapture
                     // import, Import all and CSV export, with a six-digit count.
                     string[] messages =
                     [
-                        $"Importing {file} (P001)... 145,360 samples",
-                        $"Importing {file} (P002) (12/78)... 145,360 samples",
-                        $"Exporting {file} (P001)... 145,360 samples",
+                        $"Importing {file} (P001)...\n145,360 samples",
+                        $"Importing file 12 of 78: {file} (P002)...\n145,360 samples",
+                        $"Exporting {file} (P001)...\n145,360 samples",
                     ];
                     var busyParts = new List<string>();
                     foreach (var message in messages)

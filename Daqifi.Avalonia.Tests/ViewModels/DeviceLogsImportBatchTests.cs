@@ -463,6 +463,72 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
     }
 
     /// <summary>
+    /// Bytes that arrive after a Cancel do not write over "Cancelling...", and the bar does not stay
+    /// filled. Before the Cancel the bar shows the part that arrived.
+    /// </summary>
+    [Fact]
+    public async Task Bytes_after_a_cancel_do_not_replace_the_cancelling_text()
+    {
+        var (vm, _, importer) = await PaneWithThreeFiles();
+        var clock = new Views.ManualClock();
+        vm.BusyClock = clock;
+        importer.StallsOn = FileA;
+        var import = vm.ImportFileCommand.ExecuteAsync(new SdCardFile { FileName = FileA, SizeInBytes = 1000 });
+        await importer.Stalled.Task.WaitAsync(HangGuard);
+        importer.Progress!.Report(ImportProgress.Downloading(250));
+        clock.FireTimers();
+        Assert.Equal($"Downloading {FileA}...\n250 of 1000 B", vm.BusyMessage);
+        Assert.Equal(25, vm.BusyPercent);
+        Assert.False(vm.IsBusyBarMoving);
+
+        // Read in the same step as the Cancel: the import ends soon after it, on another thread.
+        var after = new List<(string, int?, bool)>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(vm.BusyMessage) || !vm.BusyMessage.StartsWith("Cancelling")) { return; }
+            importer.Progress!.Report(ImportProgress.Downloading(500));
+            clock.FireTimers();
+            after.Add((vm.BusyMessage, vm.BusyPercent, vm.IsBusyBarMoving));
+        };
+        vm.CancelBusyOperationCommand.Execute(null);
+        await import.WaitAsync(HangGuard);
+
+        Assert.Equal([("Cancelling...", (int?)null, true)], after);
+        Assert.Equal("Import Cancelled", Assert.Single(_dialogs.Shown).Caption);
+        Assert.Equal(string.Empty, vm.BusyMessage);
+        Assert.Equal(0, clock.LiveTimers);
+    }
+
+    /// <summary>IMPORT ALL says which file of how many arrives, and each file starts at its own zero.</summary>
+    [Fact]
+    public async Task Import_all_shows_which_file_arrives_and_how_much_of_it()
+    {
+        var (vm, _, importer) = await PaneWithThreeFiles();
+        var clock = new Views.ManualClock();
+        vm.BusyClock = clock;
+        vm.DeviceFiles = [.. new[] { FileA, FileB, FileC }.Select(name => new SdCardFile { FileName = name, SizeInBytes = 1000 })];
+        var seen = new List<(string, int?)>();
+        importer.OnImport = _ =>
+        {
+            seen.Add((vm.BusyMessage, vm.BusyPercent));
+            importer.Progress!.Report(ImportProgress.Downloading(400));
+            clock.FireTimers();
+            seen.Add((vm.BusyMessage, vm.BusyPercent));
+        };
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal(
+            new[] { FileA, FileB, FileC }.SelectMany((name, i) => new (string, int?)[]
+            {
+                ($"Downloading file {i + 1} of 3: {name}...", null),
+                ($"Downloading file {i + 1} of 3: {name}...\n400 of 1000 B", 40),
+            }),
+            seen);
+        Assert.Equal(0, clock.LiveTimers);
+    }
+
+    /// <summary>
     /// Cancel is shown only for an operation that it can stop: a file listing is not one, so the
     /// button must not offer a stop that does nothing.
     /// </summary>
@@ -689,6 +755,9 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         /// </summary>
         internal bool StallIsADownload { get; set; } = true;
 
+        /// <summary>What the last request reports its progress to.</summary>
+        internal IProgress<ImportProgress>? Progress { get; private set; }
+
         /// <summary>Whether each request's token was already cancelled when it arrived, in order.</summary>
         internal List<bool> ArrivedCancelled { get; } = [];
 
@@ -701,6 +770,7 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
             Requested.Add(fileName);
             Devices.Add(device);
             ArrivedCancelled.Add(ct.IsCancellationRequested);
+            Progress = progress;
             OnImport?.Invoke(fileName);
 
             if (fileName == StallsOn)

@@ -12,9 +12,9 @@ namespace Daqifi.Avalonia.Tests.Views;
 public class MobileBusyCardTests
 {
     [Theory]
-    [InlineData("LoggedSessionsMobileView", "ShowBusyOverlay", "IsBusyBarMoving", "CanCancelBusy", "CancelBusyCommand")]
-    [InlineData("DeviceLogsMobileView", "IsBusy", "IsBusy", "CanCancelBusyOperation", "CancelBusyOperationCommand")]
-    public void The_busy_cover_of_a_page_is_the_shared_card(string view, string shown, string moving, string canCancel, string cancel)
+    [InlineData("LoggedSessionsMobileView", "ShowBusyOverlay", "BusyPercent", "CanCancelBusy", "CancelBusyCommand")]
+    [InlineData("DeviceLogsMobileView", "IsBusy", "BusyPercent, TargetNullValue=0", "CanCancelBusyOperation", "CancelBusyOperationCommand")]
+    public void The_busy_cover_of_a_page_is_the_shared_card(string view, string shown, string percent, string canCancel, string cancel)
     {
         var root = XDocument.Parse(BindingFacts.Source($"Daqifi.Avalonia/Views/Mobile/{view}.axaml")).Root!;
         var card = Assert.Single(root.Descendants(), e => e.Name.LocalName == "MobileBusyCard");
@@ -23,7 +23,8 @@ public class MobileBusyCardTests
         Assert.Equal($"{{Binding {shown}}}", cover.Attribute("IsVisible")?.Value);
         Assert.Same(card, Assert.Single(cover.Elements()));
         Assert.Equal("{Binding BusyMessage}", card.Attribute("Message")?.Value);
-        Assert.Equal($"{{Binding {moving}}}", card.Attribute("IsBarMoving")?.Value);
+        Assert.Equal($"{{Binding {percent}}}", card.Attribute("Percent")?.Value);
+        Assert.Equal("{Binding IsBusyBarMoving}", card.Attribute("IsBarMoving")?.Value);
         Assert.Equal($"{{Binding {canCancel}}}", card.Attribute("CanCancel")?.Value);
         Assert.Equal($"{{Binding {cancel}}}", card.Attribute("CancelCommand")?.Value);
     }
@@ -31,6 +32,8 @@ public class MobileBusyCardTests
     /// <summary>A small window has no room for a file name and a count of samples (review of PR #1349).</summary>
     [Theory]
     [InlineData("Importing log_1.bin (P001)... 45,360 samples", null, "Importing…")]
+    [InlineData("Downloading log_1.bin (P001)...\n2.1 of 7.5 MB", 28, "28%")]
+    [InlineData("Waiting for the SD card...\n2.1 of 7.5 MB", null, "Waiting…")]
     [InlineData("Cancelling...", null, "Cancelling…")]
     [InlineData("Deleting…", null, "Deleting…")]
     [InlineData("Preparing to share… 72%", 72, "72%")]
