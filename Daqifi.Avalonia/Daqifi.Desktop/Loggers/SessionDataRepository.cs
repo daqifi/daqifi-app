@@ -1070,8 +1070,8 @@ public sealed class SessionDataRepository
     /// <summary>
     /// Loads the device labels a session stored when it started
     /// (<see cref="SessionDeviceMetadata.DeviceLabel"/>, issue #836). Empty for a session recorded
-    /// before that column existed and for an import; the legend then makes each label from the
-    /// stored name and serial.
+    /// before that column existed and for an import from a device the app does not know; the legend
+    /// then makes each label from the stored name and serial.
     /// </summary>
     /// <param name="sessionId">The session whose device labels to load.</param>
     /// <returns>Map of device serial number to its stored label.</returns>
