@@ -35,6 +35,16 @@ namespace Daqifi.Desktop.Device;
 // @port: Daqifi.Desktop.Device.AbstractStreamingDevice
 public abstract partial class AbstractStreamingDevice : ObservableObject, IStreamingDevice
 {
+    /// <summary>Follows the changes Core parked behind another operation.</summary>
+    private readonly ParkedCommandFollower _parkedCommands;
+
+    /// <summary>Creates the device, with nothing connected.</summary>
+    protected AbstractStreamingDevice()
+    {
+        _parkedCommands = new ParkedCommandFollower(
+            () => CoreDevice, notify => MarshalChannelNotification(notify), AppLogger, () => DeviceDisplayName);
+    }
+
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.ConnectionType
     public abstract ConnectionType ConnectionType { get; }
 
@@ -2917,31 +2927,19 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // PR #706).
         if (sent)
         {
-            FollowParkedCommand(channels, ActiveProperty, channel => channel.IsActive == enabled,
+            _parkedCommands.Follow(channels, ActiveProperty, channel => channel.IsActive == enabled,
                 pending => RaiseIsActiveChangedNow(pending));
         }
 
         RaiseIsActiveChangedOnUiThread(channels);
     }
 
-    /// <summary>The property a channel enable or disable changes, for <see cref="FollowParkedCommand{T}"/>.</summary>
+    /// <summary>The property a channel enable or disable changes, for <see cref="ParkedCommandFollower.Follow{T}"/>.</summary>
     private const string ActiveProperty = nameof(IChannel.IsActive);
 
     /// <summary>
-    /// How long a parked command is followed. Generous on purpose: the operation it waits behind
-    /// can be an SD card download, which takes minutes.
-    /// </summary>
-    private static readonly TimeSpan ParkedChannelChangeWindow = TimeSpan.FromMinutes(10);
-
-    /// <summary>
-    /// For each (target, property) pair being followed, the latest follow-up that follows it; it
-    /// completes once that follow-up has announced. Guarded by itself.
-    /// </summary>
-    private readonly Dictionary<(object Target, string Property), Task> _followUps = [];
-
-    /// <summary>
     /// Completes when every channel enable or disable that Core parked behind another operation has
-    /// gone out, or its follow-up gave up (<see cref="FollowParkedCommand{T}"/>). Already complete
+    /// gone out, or its follow-up gave up (<see cref="ParkedCommandFollower.Follow{T}"/>). Already complete
     /// when Core sent every change at once. Never faults.
     /// </summary>
     /// <remarks>
@@ -2949,172 +2947,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// set, so it waits for this before it reads which channels are active.
     /// </remarks>
     // Downstream-only: no upstream counterpart.
-    public Task WhenChannelChangesSentAsync()
-    {
-        lock (_followUps)
-        {
-            var pending = _followUps
-                .Where(followUp => followUp.Key.Property == ActiveProperty && !followUp.Value.IsCompleted)
-                .Select(followUp => followUp.Value)
-                .Distinct()
-                .ToList();
-            return pending.Count == 0 ? Task.CompletedTask : Task.WhenAll(pending);
-        }
-    }
-
-    /// <summary>
-    /// How many parked commands Core sends when an exclusive operation ends. Core 2.0.0's private
-    /// <c>OperationSerializer.MaxDeferredSendsPerFlush</c>; re-check it on a Core uptake.
-    /// </summary>
-    private const int CoreParkedSendsPerRelease = 64;
-
-    /// <summary>
-    /// How many empty exclusive operations prove that every command parked before the first of
-    /// them has gone out. Core keeps at most <see cref="Daqifi.Core.Device.DaqifiDevice.DefaultMaximumDeferredSends"/>
-    /// parked commands, sends them in order, drops the oldest on overflow, and sends the next
-    /// <see cref="CoreParkedSendsPerRelease"/> (or all that are left) as each operation ends. So
-    /// the commands ahead of a followed one only shrink, and this many releases send them all.
-    /// </summary>
-    private const int ReleasesThatDrainCore =
-        Daqifi.Core.Device.DaqifiDevice.DefaultMaximumDeferredSends / CoreParkedSendsPerRelease + 1;
-
-    /// <summary>
-    /// Follows a command that was just handed to Core for each of <paramref name="targets"/>, if
-    /// Core may have parked it behind another operation. Once it has gone out, the device is gone,
-    /// or <see cref="ParkedChannelChangeWindow"/> has passed, runs <paramref name="announce"/> with
-    /// the followed targets on the UI thread.
-    /// </summary>
-    /// <returns>The targets being followed, empty when Core applied the command at once.</returns>
-    /// <remarks>
-    /// <para>
-    /// Core records a channel, direction or PWM change only when its command goes out, and raises
-    /// nothing then. It sends parked commands in order when the operation holding the device ends,
-    /// at most 64 per release, and hands the rest to a background drain. So the follow-up runs
-    /// empty exclusive operations, each of which ends with another release, until it knows the
-    /// command has gone out.
-    /// </para>
-    /// <para>
-    /// It knows in one of two ways. The target reads the requested state, when it did not before
-    /// and no earlier follow-up for it is still waiting: then this command is what changed it.
-    /// Or <see cref="ReleasesThatDrainCore"/> releases have passed, which send everything parked
-    /// ahead of it. The second covers a command whose effect never shows: profile activation parks
-    /// "disable all" and then "enable the profile's channels", and a channel in the profile can
-    /// read on throughout.
-    /// </para>
-    /// <para>
-    /// A target an earlier follow-up is still waiting on is followed even when it already reads
-    /// the requested state, and its state counts only once that follow-up has finished. A profile
-    /// that keeps an active input re-enables it behind a "disable all" that has not gone out. When
-    /// the two go out in different releases, the input reads off in between, and a view refreshed
-    /// then must be refreshed again once the re-enable has gone out (fourth and fifth reviews of
-    /// PR #706). Each follow-up announces only after its own command went out, so the last
-    /// announcement for a target comes after the last command for it.
-    /// </para>
-    /// <para>
-    /// Call it right after the command and before the first announcement of the change, so a
-    /// command that lands while that announcement's handlers run is still followed.
-    /// </para>
-    /// </remarks>
-    private List<T> FollowParkedCommand<T>(
-        IEnumerable<T> targets, string property, Func<T, bool> landed, Action<IReadOnlyList<T>> announce)
-        where T : notnull
-    {
-        var coreDevice = CoreDevice is { IsConnected: true } connected ? connected : null;
-        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var earlier = new Dictionary<T, Task>();
-        var pending = new List<T>();
-        lock (_followUps)
-        {
-            foreach (var target in targets)
-            {
-                var key = ((object)target, property);
-                if (_followUps.TryGetValue(key, out var followUp) && !followUp.IsCompleted)
-                {
-                    earlier[target] = followUp;
-                }
-
-                if (earlier.ContainsKey(target) || !landed(target))
-                {
-                    pending.Add(target);
-                    if (coreDevice != null)
-                    {
-                        _followUps[key] = finished.Task;
-                    }
-                }
-            }
-        }
-
-        if (pending.Count == 0 || coreDevice == null)
-        {
-            return pending;
-        }
-
-        bool Landed(T target) =>
-            (!earlier.TryGetValue(target, out var followUp) || followUp.IsCompleted) && landed(target);
-
-        void Finish()
-        {
-            lock (_followUps)
-            {
-                foreach (var target in pending)
-                {
-                    if (_followUps.TryGetValue((target, property), out var followUp) && followUp == finished.Task)
-                    {
-                        _followUps.Remove((target, property));
-                    }
-                }
-            }
-
-            finished.TrySetResult();
-        }
-
-        _ = Task.Run(() => FollowParkedCommandAsync(
-            coreDevice, () => pending.All(Landed), () => announce(pending), Finish));
-
-        return pending;
-    }
-
-    private async Task FollowParkedCommandAsync(
-        CoreStreamingDevice coreDevice, Func<bool> landed, Action announce, Action finished)
-    {
-        using var window = new CancellationTokenSource(ParkedChannelChangeWindow);
-        try
-        {
-            for (var releases = 0;
-                 releases < ReleasesThatDrainCore && !landed()
-                 && ReferenceEquals(CoreDevice, coreDevice) && coreDevice.IsConnected;
-                 releases++)
-            {
-                // Waits for the operation holding the device; its end, and this one's, each send
-                // the next batch Core parked.
-                await coreDevice.RunExclusiveAsync(_ => Task.CompletedTask, window.Token).ConfigureAwait(false);
-            }
-        }
-        catch (Exception ex) when (ex is OperationCanceledException or DeviceNotConnectedException or ObjectDisposedException)
-        {
-            // Given up, or the device is gone. The views still read whatever Core recorded.
-        }
-        catch (Exception ex)
-        {
-            // Fire-and-forget: nothing awaits this, so a fault must end here, in the log.
-            AppLogger.Warning(ex, $"Could not follow a channel change on device {DeviceDisplayName}.");
-        }
-
-        try
-        {
-            MarshalChannelNotification(announce);
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Warning(ex, $"Could not announce a channel change on device {DeviceDisplayName}.");
-        }
-        finally
-        {
-            // After the announcement is raised or posted, so a later follow-up waiting on this one
-            // announces after it.
-            finished();
-        }
-    }
+    public Task WhenChannelChangesSentAsync() => _parkedCommands.WhenSentAsync(ActiveProperty);
 
     /// <summary>
     /// Raises <see cref="IChannel.IsActive"/> for <paramref name="channels"/> on the UI thread,
@@ -3228,7 +3061,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         var channels = DataChannels.ToList();
         if (sent)
         {
-            FollowParkedCommand(channels, ActiveProperty, channel => !channel.IsActive,
+            _parkedCommands.Follow(channels, ActiveProperty, channel => !channel.IsActive,
                 pending => RaiseIsActiveChangedNow(pending));
         }
 
@@ -3268,10 +3101,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             (coreDevice, coreChannel) => coreDevice.SetDioDirection(coreChannel, direction));
 
         // Parked behind another operation: the drawer shows the pin's state again once it lands.
-        // See FollowParkedCommand.
+        // See ParkedCommandFollower.
         if (sent && channel is DigitalChannel digital)
         {
-            FollowParkedCommand([digital], nameof(DigitalChannel.Direction),
+            _parkedCommands.Follow([digital], nameof(DigitalChannel.Direction),
                 pin => pin.CoreChannel.Direction == direction, _ => digital.RefreshCommandedState());
         }
     }
@@ -3322,10 +3155,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             }
         });
 
-        // Parked behind another operation; see FollowParkedCommand.
+        // Parked behind another operation; see ParkedCommandFollower.
         if (sent && channel is DigitalChannel digital)
         {
-            FollowParkedCommand([digital], nameof(DigitalChannel.IsPwmEnabled),
+            _parkedCommands.Follow([digital], nameof(DigitalChannel.IsPwmEnabled),
                 pin => pin.CoreChannel.IsPwmEnabled == enabled,
                 _ => digital.OnPwmCommandLanded(enabled, outputCommandsBefore));
         }
@@ -3343,10 +3176,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         var sent = ExecuteDioCommand(channel, "set PWM duty cycle",
             (coreDevice, coreChannel) => coreDevice.SetPwmDutyCycle(coreChannel, dutyCyclePercent));
 
-        // Parked behind another operation; see FollowParkedCommand.
+        // Parked behind another operation; see ParkedCommandFollower.
         if (sent && channel is DigitalChannel digital)
         {
-            FollowParkedCommand([digital], nameof(DigitalChannel.PwmDutyCyclePercent),
+            _parkedCommands.Follow([digital], nameof(DigitalChannel.PwmDutyCyclePercent),
                 pin => pin.CoreChannel.PwmDutyCyclePercent == dutyCyclePercent, _ => digital.RefreshCommandedState());
         }
     }
@@ -3417,7 +3250,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.ExecuteDeviceCommand
     /// <returns>
     /// Whether the command was handed to Core without an error. Core may still be holding it behind
-    /// another operation; see <see cref="FollowParkedCommand{T}"/>.
+    /// another operation; see <see cref="ParkedCommandFollower.Follow{T}"/>.
     /// </returns>
     private bool ExecuteDeviceCommand(string operation, string target, Action<CoreStreamingDevice> command)
     {

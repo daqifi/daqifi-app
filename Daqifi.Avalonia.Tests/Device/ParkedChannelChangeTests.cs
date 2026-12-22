@@ -799,7 +799,7 @@ public sealed class ParkedChannelChangeTests
     /// Starts an exclusive operation on the Core device, the kind Core parks other senders behind,
     /// and returns once it holds the device. The returned task releases it and waits for it to end.
     /// </summary>
-    private static async Task<Func<Task>> HoldTheDeviceAsync(CoreBackedBenchDevice device)
+    internal static async Task<Func<Task>> HoldTheDeviceAsync(CoreBackedBenchDevice device)
     {
         var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
