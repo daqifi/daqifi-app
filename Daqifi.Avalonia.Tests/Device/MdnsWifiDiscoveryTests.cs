@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -184,6 +185,25 @@ public sealed class MdnsWifiDiscoveryTests
                     [OtherMdnsRecord.SerialNumber, MdnsRecord.SerialNumber],
                     viewModel.AvailableWiFiDevices.Select(d => d.DeviceSerialNo).Order());
             });
+        }
+        finally
+        {
+            viewModel.Close();
+        }
+    }
+
+    [Fact]
+    public async Task The_connect_dialog_changes_its_list_on_the_ui_thread_only()
+    {
+        var (viewModel, _) = DialogWith(broadcast: new ScriptedFinder(), mdns: new ScriptedFinder(MdnsRecord));
+        var changes = new ConcurrentBag<bool>();
+        viewModel.AvailableWiFiDevices.CollectionChanged += (_, _) => changes.Add(viewModel.UiThread.IsCurrent);
+        try
+        {
+            viewModel.StartWiFiDiscovery();
+
+            Assert.True(await WaitUntilAsync(() => !changes.IsEmpty), "The board was never listed.");
+            Assert.DoesNotContain(false, changes);
         }
         finally
         {

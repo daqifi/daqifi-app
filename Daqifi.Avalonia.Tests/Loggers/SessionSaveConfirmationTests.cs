@@ -128,6 +128,29 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         Assert.Equal(3, StoredCount(session.ID));
     }
 
+    /// <summary>
+    /// The save runs on the pool, and the session is bound to the list.
+    /// </summary>
+    [Fact]
+    public async Task The_save_sets_the_count_on_the_ui_thread()
+    {
+        var ui = new TestUiThread();
+        _manager.UiThread = ui;
+        _manager.IsPreview = false;
+        _manager.Active = true;
+        var session = _manager.Session;
+        var setOnUiThread = new List<bool>();
+        session.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(LoggingSession.SampleCount)) { setOnUiThread.Add(ui.IsCurrent); }
+        };
+        Sample(1);
+        _manager.Active = false;
+
+        Assert.Equal(1, await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(60)));
+        Assert.Equal([true], setOnUiThread);
+    }
+
     /// <summary>Another start of the app on the same database.</summary>
     private LoggingManager NewWindow() =>
         new(_contexts, Path.Combine(_directory, "profiles.xml")) { CurrentMode = LoggingMode.Stream };

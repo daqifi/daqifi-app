@@ -2739,9 +2739,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             }
         });
 
-        // Core parks a command while another operation holds the device, and announces nothing when
-        // it goes out: right after a connect, about 1 s after the click (bench Nq1, fw 3.9.1). So
-        // follow the change, or the tile and the pane's counts would keep the old state. A command
+        // Core parks a command while another operation holds the device: right after a connect it
+        // goes out about 1 s after the click (bench Nq1, fw 3.9.1). Core then announces a real
+        // change, but nothing for a parked command that it drops, that the device refuses or that
+        // changes nothing (daqifi-core#1226). So follow the change, not the event. A command
         // that failed will not land. Follow BEFORE the first announcement: a command that lands
         // while a handler of that announcement runs must still get the follow-up's.
         if (sent)

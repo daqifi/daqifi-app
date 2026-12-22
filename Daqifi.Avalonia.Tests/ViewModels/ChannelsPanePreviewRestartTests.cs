@@ -357,7 +357,7 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
     public void A_start_that_is_not_a_preview_keeps_the_lock_and_the_banner()
     {
         var host = new FakeHost(() => _device.AddedChannels.Count) { IsStartingPreview = false };
-        var pane = Pane(host, []);
+        var pane = Pane(host, new TestUiThread { IsThisThread = true });
 
         using (Daqifi.Desktop.Device.StreamStartInProgress.Begin())
         {
@@ -766,7 +766,7 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         using var noContext = new NoSynchronizationContext();
         var shell = Shell();
         shell.StartWithFirstChannelCommand.Execute(null);
-        var pane = Pane(shell, []);
+        var pane = Pane(shell, new TestUiThread { IsThisThread = true });
         Action? save = null;
         var saveDone = new TaskCompletionSource();
         shell.RunSessionSave = work =>

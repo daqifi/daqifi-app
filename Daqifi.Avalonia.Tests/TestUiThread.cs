@@ -56,12 +56,6 @@ internal sealed class TestUiThread : UiThread
         return Task.CompletedTask;
     }
 
-    public override Task InvokeAsync(Action action, DispatcherPriority priority = default)
-    {
-        Invoke(action);
-        return Task.CompletedTask;
-    }
-
     public void RunPosted()
     {
         while (_posted.TryDequeue(out var action) || _postedInBackground.TryDequeue(out action)) { Invoke(action); }

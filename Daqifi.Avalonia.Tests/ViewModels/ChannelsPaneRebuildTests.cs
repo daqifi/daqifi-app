@@ -28,11 +28,8 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// <c>Rebuild</c> is private and runs on two triggers: the constructor calls it directly, and a
 /// change to <c>ConnectionManager.ConnectedDevices</c> re-runs it. These tests all use the
 /// constructor path — devices registered first, then the pane opened — which is synchronous, and
-/// is what a user opening the pane on an already-connected rig runs. The second trigger reaches
-/// the SAME method through <c>Dispatcher.UIThread.Post</c>, and this project stands up no
-/// dispatcher thread to drain that queue on (draining it from an arbitrary xUnit worker throws
-/// <c>VerifyAccess</c>), so what these pin is the method's output rather than the marshalling
-/// in front of it.
+/// is what a user opening the pane on an already-connected rig runs. The region "The UI thread"
+/// has the second trigger, which can come from any thread.
 /// </para>
 ///
 /// <para>
@@ -67,6 +64,74 @@ public sealed class ChannelsPaneRebuildTests : IDisposable
             catch { /* best-effort cleanup */ }
         }
     }
+
+    #region The UI thread
+
+    /// <summary>
+    /// A device can connect or leave on another thread (the phone's USB connector). The lists are
+    /// bound, so they must not change there.
+    /// </summary>
+    [Fact]
+    public void A_connect_on_another_thread_changes_the_tiles_on_the_ui_thread_only()
+    {
+        var ui = new TestUiThread();
+        var pane = new ChannelsPaneViewModel { UiThread = ui };
+        _panes.Add(pane);
+        var before = pane.AnalogInputs.Count;
+        var changesOffUiThread = 0;
+        pane.AnalogInputs.CollectionChanged += (_, _) => { if (!ui.IsCurrent) { changesOffUiThread++; } };
+
+        var device = new RecordingStreamingDevice
+        {
+            DeviceSerialNo = "SN-UI-THREAD",
+            DataChannels = [new PaneTestChannel("AI0", ChannelType.Analog, ChannelDirection.Input, isActive: true)],
+        };
+        _registered.Add(device);
+        ConnectionManager.Instance.RegisterConnectedDevice(device);
+        Assert.Equal(before, pane.AnalogInputs.Count);
+
+        ui.RunPosted();
+        Assert.Equal(before + 1, pane.AnalogInputs.Count);
+        Assert.Equal(0, changesOffUiThread);
+    }
+
+    /// <summary>
+    /// A status reply on Core's thread can change each channel. The pane counts one time for all of
+    /// them, later and on the UI thread, and it counts again for the next reply.
+    /// </summary>
+    [Fact]
+    public void Channels_that_change_on_another_thread_are_counted_later_on_the_ui_thread()
+    {
+        var channels = Enumerable.Range(0, 3)
+            .Select(i => new PaneTestChannel($"AI{i}", ChannelType.Analog, ChannelDirection.Input, isActive: false)).ToList();
+        var device = new RecordingStreamingDevice { DeviceSerialNo = "SN-UI-COUNT", DataChannels = [.. channels] };
+        _registered.Add(device);
+        ConnectionManager.Instance.RegisterConnectedDevice(device);
+        var ui = new TestUiThread();
+        var pane = new ChannelsPaneViewModel { UiThread = ui };
+        _panes.Add(pane);
+        var before = pane.ActiveAnalogCount;
+        var counted = 0;
+        pane.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(ChannelsPaneViewModel.ActiveAnalogCount)) { return; }
+            Assert.True(ui.IsCurrent);
+            counted++;
+        };
+
+        foreach (var channel in channels) { channel.Active = true; channel.RaiseIsActiveChanged(); }
+        Assert.Equal(before, pane.ActiveAnalogCount);
+        ui.RunPosted();
+        Assert.Equal(before + 3, pane.ActiveAnalogCount);
+        Assert.Equal(1, counted);
+
+        channels[0].Active = false;
+        channels[0].RaiseIsActiveChanged();
+        ui.RunPosted();
+        Assert.Equal(before + 2, pane.ActiveAnalogCount);
+    }
+
+    #endregion
 
     #region The device chips
 
