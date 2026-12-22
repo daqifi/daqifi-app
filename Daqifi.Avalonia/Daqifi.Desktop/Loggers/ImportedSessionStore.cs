@@ -1,0 +1,261 @@
+using Avalonia.Threading;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Logger;
+using EFCore.BulkExtensions;
+using Microsoft.EntityFrameworkCore;
+
+namespace Daqifi.Desktop.Loggers;
+
+/// <summary>
+/// The database side of an import, of an SD card log or of a CSV export: it makes the session row,
+/// commits the samples in batches, and at the end marks the session as finished or removes it.
+/// </summary>
+/// <remarks>
+/// An import is not atomic. Its session row is committed before the first sample, and each batch
+/// commits on its own. So the row says <see cref="SessionStatus.Importing"/> until <see cref="Finish"/>
+/// or <see cref="Remove"/>, and the startup cleanup marks a row that still says it as a failed import.
+/// </remarks>
+internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> loggingContext, IAppLogger logger)
+{
+    /// <summary>
+    /// Marks an import as running until the result is disposed. While it is held, no copy of the app's
+    /// startup cleanup flags the <see cref="SessionStatus.Importing"/> row of the import as abandoned
+    /// (#510; see <see cref="ImportLease"/>). Take it before <see cref="Create"/>.
+    /// </summary>
+    internal IDisposable HoldLease()
+    {
+        string? databasePath;
+        using (var context = loggingContext.CreateDbContext())
+        {
+            databasePath = context.Database.GetDbConnection().DataSource;
+        }
+
+        return ImportLease.HoldLive(databasePath);
+    }
+
+    /// <summary>
+    /// Commits the <c>Sessions</c> row that this import will write into, with
+    /// <paramref name="devices"/>, whose session ID it sets.
+    /// </summary>
+    /// <remarks>
+    /// Two imports of one file produce the same session name, and nothing here deduplicates them:
+    /// re-importing a file adds a second session rather than replacing the first. That is the
+    /// behaviour the app has always shipped — the UI offers no overwrite — and the session a given
+    /// import owns is the only row it ever touches.
+    /// </remarks>
+    // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.CreateSession
+    internal LoggingSession Create(string name, DateTime start, IReadOnlyCollection<SessionDeviceMetadata>? devices = null)
+    {
+        using var context = loggingContext.CreateDbContext();
+        var session = new LoggingSession(SessionIdAllocator.NextSessionId(context), name)
+        {
+            SessionStart = start,
+
+            // Committed before a single sample is parsed, so from this moment until the import
+            // finishes the row must not read as a finished session. The startup purge leaves the row
+            // alone while it says Importing, and startup flags any row still saying it as failed.
+            Status = SessionStatus.Importing
+        };
+        context.Sessions.Add(session);
+
+        foreach (var device in devices ?? [])
+        {
+            device.LoggingSessionID = session.ID;
+            context.SessionDeviceMetadata.Add(device);
+        }
+
+        context.SaveChanges();
+        return session;
+    }
+
+    /// <summary>Commits <paramref name="batch"/> and what it changes in the session, in one transaction.</summary>
+    /// <param name="session">The session the import created.</param>
+    /// <param name="batch">The samples.</param>
+    /// <param name="ct">A cancelled import commits no batch.</param>
+    /// <param name="rawCounts">
+    /// When set, whether the analog values of the session are raw ADC counts, so the batch is never
+    /// committed under the wrong unit (#801).
+    /// </param>
+    /// <param name="channelList">When set, the channel list, for the same reason (#1345).</param>
+    // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.FlushBatchAsync
+    internal void CommitBatch(
+        LoggingSession session, List<DataSample> batch, CancellationToken ct, bool? rawCounts = null,
+        SessionDeviceMetadata? channelList = null)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        using var context = loggingContext.CreateDbContext();
+        using var transaction = context.Database.BeginTransaction();
+        if (rawCounts is { } raw)
+        {
+            context.Sessions.Where(s => s.ID == session.ID)
+                .ExecuteUpdate(set => set.SetProperty(s => s.AnalogValuesAreRawCounts, raw));
+        }
+
+        if (channelList != null)
+        {
+            ReplaceChannelList(context, channelList);
+        }
+
+        context.BulkInsert(batch);
+        transaction.Commit();
+    }
+
+    /// <summary>
+    /// Writes the session's device row with the list of the channels that the import committed rows
+    /// for (#1158). Without a list, Logged Data finds the channels of a session larger than its first
+    /// batch with a DISTINCT read of every later row, about 2 s for a 10-minute 16-channel log. A
+    /// failure here costs only that time, so it is a warning and the import goes on.
+    /// <para>The row is also put on the session object, which the caller adds to the session list
+    /// after the import, so the list row shows the rate at once and not only after a restart.</para>
+    /// </summary>
+    internal void ListChannels(LoggingSession session, SessionDeviceMetadata? metadata)
+    {
+        // An import that wrote no row removes its session, so it needs no list.
+        if (metadata is null)
+        {
+            return;
+        }
+
+        try
+        {
+            using (var context = loggingContext.CreateDbContext())
+            using (var transaction = context.Database.BeginTransaction())
+            {
+                ReplaceChannelList(context, metadata);
+                transaction.Commit();
+            }
+
+            // Not published yet: nothing binds to the session until the caller lists it.
+            session.DeviceMetadata.Add(metadata);
+        }
+        catch (Exception ex)
+        {
+            logger.Warning($"Could not store the channel list of imported session {session.ID}: {ex.Message}");
+        }
+    }
+
+    /// <summary>Writes <paramref name="metadata"/> over the row a batch of the same import wrote before, if any.</summary>
+    private static void ReplaceChannelList(LoggingContext context, SessionDeviceMetadata metadata)
+    {
+        context.SessionDeviceMetadata
+            .Where(m => m.LoggingSessionID == metadata.LoggingSessionID && m.DeviceSerialNo == metadata.DeviceSerialNo)
+            .ExecuteDelete();
+        context.SessionDeviceMetadata.Add(metadata);
+        context.SaveChanges();
+    }
+
+    /// <summary>
+    /// Records how an import ended on its own session row: the sample count it actually wrote and
+    /// whether it finished.
+    /// </summary>
+    /// <param name="session">The session the import created.</param>
+    /// <param name="samples">Samples committed for it.</param>
+    /// <param name="status">
+    /// <see cref="SessionStatus.Complete"/> when the parse ran to the end of the file,
+    /// <see cref="SessionStatus.ImportFailed"/> when it did not.
+    /// </param>
+    /// <param name="name">The name the session keeps.</param>
+    /// <param name="rawCounts">Whether its analog values are raw ADC counts, not volts (#801).</param>
+    /// <returns>
+    /// <c>false</c> when the row was gone or the database refused the write. The caller must then not
+    /// report a finished import: the row still says <see cref="SessionStatus.Importing"/>, which the
+    /// next launch flags as failed.
+    /// </returns>
+    internal bool Finish(LoggingSession session, long samples, SessionStatus status, string name, bool rawCounts)
+    {
+        try
+        {
+            // One UPDATE rather than read-modify-write, so nothing is lost to a concurrent writer
+            // between the read and the save, and the row count says whether it happened.
+            using var context = loggingContext.CreateDbContext();
+            var recorded = context.Sessions
+                .Where(s => s.ID == session.ID)
+                .ExecuteUpdate(setters => setters
+                    .SetProperty(s => s.SampleCount, samples)
+                    .SetProperty(s => s.Status, status)
+                    .SetProperty(s => s.Name, name)
+                    .SetProperty(s => s.AnalogValuesAreRawCounts, rawCounts)) > 0;
+
+            if (!recorded)
+            {
+                logger.Error(null,
+                    $"Session {session.ID} was gone by the time its import finished; " +
+                    $"{samples} sample(s) may be left without a session.");
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.Error(ex, $"Failed to record the outcome of the import into session {session.ID}");
+            return false;
+        }
+
+        // Only once the database agrees, and outside the try: the in-memory copy must not claim an
+        // outcome the row does not have, and a dispatcher fault is not a reason to call a
+        // successful, committed import unrecorded.
+        //
+        // On the UI thread: an import runs on a background task, and these properties raise
+        // PropertyChanged for bindings. Post, not Invoke: nothing waits on this, and the caller adds
+        // the session to the session list after this method returns, itself on the UI thread, so the
+        // queued change is applied first. Invoke hangs where no dispatcher loop runs, as in a test host.
+        void Apply()
+        {
+            session.SampleCount = samples;
+            session.Status = status;
+            session.Name = name;
+            session.AnalogValuesAreRawCounts = rawCounts;
+        }
+
+        try
+        {
+            if (Dispatcher.UIThread.CheckAccess())
+            {
+                Apply();
+            }
+            else
+            {
+                Dispatcher.UIThread.Post(Apply);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.Warning(
+                $"Imported session {session.ID} was recorded, but its in-memory copy could not be " +
+                $"refreshed: {ex}");
+        }
+
+        return true;
+    }
+
+    /// <summary>Deletes the session this import created, for an import that the user cancelled or that stored no sample.</summary>
+    /// <returns><c>true</c> when the rows are gone, also when another process removed them. <c>false</c>
+    /// when the delete failed: the caller must then not tell the user that the session does not exist.</returns>
+    /// <remarks>
+    /// All three tables, in one transaction, even for a session with no samples: SQLite's cascade only
+    /// fires with <c>PRAGMA foreign_keys=ON</c> for the connection, and an orphan <c>Samples</c> or
+    /// <c>SessionDeviceMetadata</c> row is exactly what makes a later session ID collide (see
+    /// <see cref="SessionIdAllocator"/>).
+    /// </remarks>
+    internal bool Remove(LoggingSession session)
+    {
+        try
+        {
+            using var context = loggingContext.CreateDbContext();
+            using var transaction = context.Database.BeginTransaction();
+
+            context.Samples.Where(s => s.LoggingSessionID == session.ID).ExecuteDelete();
+            context.SessionDeviceMetadata.Where(m => m.LoggingSessionID == session.ID).ExecuteDelete();
+            context.Sessions.Where(s => s.ID == session.ID).ExecuteDelete();
+
+            transaction.Commit();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            logger.Error(ex, $"Failed to remove session(s) {session.ID} left behind by an import");
+            return false;
+        }
+    }
+}

@@ -5,7 +5,6 @@ using System.IO;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
-using Microsoft.EntityFrameworkCore;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.Loggers;
@@ -56,13 +55,7 @@ public partial class SdCardSessionImporter
             $"{(file.RelativeTime ? "relative" : "absolute")} time, delimiter '{file.Delimiter}'); " +
             "importing it from its header, not as an SD card log.");
 
-        string? databasePath;
-        using (var context = _loggingContext.CreateDbContext())
-        {
-            databasePath = context.Database.GetDbConnection().DataSource;
-        }
-
-        using var lease = ImportLease.HoldLive(databasePath);
+        using var lease = _sessions.HoldLease();
 
         // One device per label. A file of one device names none, so the file name stands in, as
         // the SD import does for a log that does not name its device.
@@ -83,9 +76,9 @@ public partial class SdCardSessionImporter
         long? lastTicks = null;
         var timeline = new CsvExportFile.Timeline(LocalZone);
 
-        async Task FlushAsync()
+        void Flush()
         {
-            await FlushBatchAsync(batch, ct);
+            _sessions.CommitBatch(session, batch, ct);
             written += batch.Count;
             batch.Clear();
             progress?.Report(new ImportProgress(written, null));
@@ -174,13 +167,13 @@ public partial class SdCardSessionImporter
 
                 if (batch.Count >= BatchSize)
                 {
-                    await FlushAsync();
+                    Flush();
                 }
             }
 
             if (batch.Count > 0)
             {
-                await FlushAsync();
+                Flush();
             }
         }
         catch (Exception ex)
@@ -190,14 +183,14 @@ public partial class SdCardSessionImporter
             {
                 LogImportFailure(ex, null,
                     $"CSV import of '{fileName}' failed before any sample was written; removing session {session.ID}");
-                RemoveSessions([session.ID]);
+                _sessions.Remove(session);
             }
             else
             {
                 LogImportFailure(ex, null,
                     $"CSV import of '{fileName}' failed after {written} samples; " +
                     $"session {session.ID} keeps them and is flagged as an incomplete import");
-                FinalizeSession(session, written, SessionStatus.ImportFailed, session.Name, RawCounts(file));
+                _sessions.Finish(session, written, SessionStatus.ImportFailed, session.Name, RawCounts(file));
             }
 
             throw;
@@ -223,11 +216,11 @@ public partial class SdCardSessionImporter
                 ? "Every reading in the file was NaN (it had no numeric value), so nothing could be stored"
                 : rowsSkipped > 0 ? "No complete readings could be recovered" : "The file contained no samples";
             persisted = false;
-            guidance = SdCardImportGuidance.NothingStored(whyEmpty, entryRemoved: RemoveSessions([session.ID]));
+            guidance = SdCardImportGuidance.NothingStored(whyEmpty, entryRemoved: _sessions.Remove(session));
         }
         else
         {
-            persisted = FinalizeSession(session, written, SessionStatus.Complete, session.Name, RawCounts(file));
+            persisted = _sessions.Finish(session, written, SessionStatus.Complete, session.Name, RawCounts(file));
             guidance = SdCardImportGuidance.Join(
                 relativeStart != null ? RelativeTimeStart : null,
                 readingsDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
@@ -263,31 +256,19 @@ public partial class SdCardSessionImporter
         Func<CsvExportFile.Column, string> deviceOf,
         Func<CsvExportFile.Column, string> serialOf)
     {
-        using var context = _loggingContext.CreateDbContext();
-        var session = new LoggingSession(
-            SessionIdAllocator.NextSessionId(context),
-            CsvImportPrefix + Path.GetFileNameWithoutExtension(filePath))
+        var devices = file.Columns.GroupBy(serialOf, StringComparer.Ordinal).Select(device => new SessionDeviceMetadata
         {
-            SessionStart = relativeStart ?? FirstTime(filePath, file) ?? File.GetLastWriteTime(filePath),
-            Status = SessionStatus.Importing,
-        };
-        context.Sessions.Add(session);
+            DeviceSerialNo = device.Key,
+            DeviceName = deviceOf(device.First()),
+            DeviceLabel = device.First().Device,
+            Channels = SessionDeviceMetadata.SerializeChannels(device.Select(c =>
+                new RecordedChannel(c.Name, c.Input, Scaled: c.Type == ChannelType.Analog && c.Unit == null))),
+        });
 
-        foreach (var device in file.Columns.GroupBy(serialOf, StringComparer.Ordinal))
-        {
-            context.SessionDeviceMetadata.Add(new SessionDeviceMetadata
-            {
-                LoggingSessionID = session.ID,
-                DeviceSerialNo = device.Key,
-                DeviceName = deviceOf(device.First()),
-                DeviceLabel = device.First().Device,
-                Channels = SessionDeviceMetadata.SerializeChannels(device.Select(c =>
-                    new RecordedChannel(c.Name, c.Input, Scaled: c.Type == ChannelType.Analog && c.Unit == null))),
-            });
-        }
-
-        context.SaveChanges();
-        return session;
+        return _sessions.Create(
+            CsvImportPrefix + Path.GetFileNameWithoutExtension(filePath),
+            relativeStart ?? FirstTime(filePath, file) ?? File.GetLastWriteTime(filePath),
+            [.. devices]);
     }
 
     /// <summary>The time of the first row of an absolute export, or <c>null</c> when it has none that reads.</summary>
