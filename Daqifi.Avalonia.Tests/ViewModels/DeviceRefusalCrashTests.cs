@@ -12,26 +12,22 @@ using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
 namespace Daqifi.Avalonia.Tests.ViewModels;
 
 /// <summary>
-/// Serialises the one test class that stands an app host up.
+/// Runs the test classes that need an app host one at a time, after all the classes that run in
+/// parallel.
 /// </summary>
 /// <remarks>
-/// <see cref="DeviceRefusalCrashTests"/> calls <c>App.InitializeMobile()</c> — the only way to give
+/// These classes call <c>App.InitializeMobile()</c>, the only way to give
 /// <c>LoggingManager.Instance</c> the <c>IDbContextFactory</c> it resolves off
-/// <c>App.ServiceProvider</c>, which the <see cref="DaqifiViewModel.IsLogging"/> setter writes
-/// through on its first line.
+/// <c>App.ServiceProvider</c>.
 ///
-/// <para><c>App.ServiceProvider</c> is STATIC, and that is the whole reason this class runs alone:
-/// two classes standing an app host up concurrently would overwrite each other's container. An app
-/// host cannot be made per-test, so serialising the one class that needs one is the narrowest
-/// available fix — and it is scoped to exactly that class, not to the suite.</para>
+/// <para><c>App.ServiceProvider</c> is static, so a host cannot be made for each test, and
+/// <c>InitializeMobile</c> has no lock: the app calls it once. Two classes that call it at the same
+/// time can each build a container and migrate the same database file. A class of
+/// <see cref="ConnectionManagerSingletonCollection"/> can call it too, because xUnit also runs that
+/// collection alone. <see cref="AppHostCollectionTests"/> finds a class that does not run alone.</para>
 ///
-/// <para>It used to say something else. Before issue #210 this remark blamed the suite's other
-/// SQLite users, which each called the process-global <c>SqliteConnection.ClearAllPools()</c> and
-/// could dispose a connection this class was mid-query on. None of them call it any more — they
-/// go through <see cref="TestDatabase"/>, whose connections are unpooled and therefore invisible
-/// to a pool clear. This class is the one that stays pooled, because the connections it uses are
-/// production's own (<c>App.cs</c>), so keeping it off the parallel schedule still helps; it is no
-/// longer what justifies the collection.</para>
+/// <para>The connections of the host are production's own (<c>App.cs</c>), which are pooled. The
+/// other databases of the suite are not (<see cref="TestDatabase"/>, issue #210).</para>
 /// </remarks>
 [CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class AppHostCollection
