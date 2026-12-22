@@ -556,6 +556,32 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         Assert.Equal([1, 2, 3], SelectedInPicker());
     }
 
+    /// <summary>
+    /// Review of PR #1370: Core syncs the channel list on its own thread, also while Start reads it.
+    /// With a list that was cleared and filled, about 1 start in 25 failed here.
+    /// </summary>
+    [Fact]
+    public async Task Start_streams_all_channels_while_Core_syncs_the_list()
+    {
+        Connect();
+        using var stop = new CancellationTokenSource();
+        var syncing = Task.Run(() => { while (!stop.IsCancellationRequested) { _device.SyncFromCore(_core); } });
+        try
+        {
+            for (var i = 0; i < 500; i++)
+            {
+                _shell.StreamToggleCommand.Execute(null);
+                Assert.StartsWith($"Streaming {AnalogPorts} channels @", _shell.Status, StringComparison.Ordinal);
+                _shell.StreamToggleCommand.Execute(null);
+            }
+        }
+        finally
+        {
+            stop.Cancel();
+            await syncing.WaitAsync(Patience);
+        }
+    }
+
     /// <summary>Taps Start while Core holds the default, lets the default land, and returns the posted callbacks, not run yet.</summary>
     private async Task<System.Collections.Concurrent.ConcurrentQueue<Action>> PostTheQueuedStartAsync()
     {

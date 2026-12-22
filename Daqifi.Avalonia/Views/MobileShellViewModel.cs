@@ -1678,10 +1678,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         BeginCountingSamples(seriesByInput);
 
         // Everything that arms the device is inside one try, so a failure anywhere in it lands on
-        // the same cleanup: StopStream disarms counting and detaches every subscription. Each
-        // enumeration below SNAPSHOTS DataChannels — Core's SyncChannelsFromCore replaces that
-        // list in place with Clear() + AddRange() from its own thread, and enumerating it live
-        // throws InvalidOperationException.
+        // the same cleanup: StopStream disarms counting and detaches every subscription.
         _shellWritesDeviceRate = true;
         try
         {
@@ -3052,7 +3049,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// not turned on yet: a board that drops while Core holds them keeps them.
     /// </summary>
     /// <remarks>
-    /// A channel list that is empty at that moment (Core rebuilds it with Clear and AddRange) is not
+    /// A channel list that is empty at that moment (a disconnect empties it) is not
     /// a selection, so nothing is recorded and the board keeps the set it had before. A board with
     /// no serial number records nothing (<see cref="ChannelSetMemory.Remember"/>). Best effort.
     /// </remarks>
