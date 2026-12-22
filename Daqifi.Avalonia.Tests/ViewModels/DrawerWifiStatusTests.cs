@@ -304,6 +304,23 @@ public class DrawerWifiStatusTests
         Assert.Null(shell.NetworkSettings.Error);
     }
 
+    [Fact]
+    public async Task The_drawer_opens_with_no_result_of_an_earlier_apply()
+    {
+        var shell = new DaqifiViewModel(new NullDialogService());
+        using var pane = new DevicesPaneViewModel(shell) { ProbeReachableAsync = NoAnswer };
+        shell.NetworkSettings.Send = _ => Task.FromResult<string?>(null);
+        var tile = new DeviceTileViewModel(new ScriptedWifiDevice(WifiLinkState.NoLink) { Connected = true });
+        pane.OpenSettingsCommand.Execute(tile);
+        await shell.NetworkSettings.ApplyCommand.ExecuteAsync(null);
+        Assert.True(shell.NetworkSettings.Applied);
+
+        pane.CloseSettingsCommand.Execute(null);
+        pane.OpenSettingsCommand.Execute(tile);
+
+        Assert.False(shell.NetworkSettings.Applied);
+    }
+
     /// <summary>
     /// Review of PR #786: a link with no address yet is not the result. The phone needs the
     /// address, so the poll goes on until the address arrives.

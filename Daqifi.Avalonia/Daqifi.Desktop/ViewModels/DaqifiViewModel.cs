@@ -1659,7 +1659,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         _dialogService = dialogService ?? throw new ArgumentNullException(nameof(dialogService));
         _loggingContextFactory = loggingContextFactory;
-        NetworkSettings = new NetworkSettingsEditor(() => IsDeviceSetupLockedByRun, resultFollowsBoxes: false);
+        NetworkSettings = new NetworkSettingsEditor(() => IsDeviceSetupLockedByRun);
 
         // Firmware update orchestration and version-checking live in the coordinator (issue #592).
         // The view model is the composition root: it builds the production service defaults here when
@@ -4999,7 +4999,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _diskSpaceCoordinator?.Dispose();
         _diskSpaceCoordinator = null;
 
-        NetworkSettings.Dispose();
 
         // Transient device-name "applied" status timer.
         CancelAndDisposeFriendlyNameAppliedCts();

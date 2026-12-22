@@ -105,36 +105,37 @@ public sealed class NetworkSettingsCommandsTests
     }
 
     /// <summary>
-    /// The two sides differ while an apply runs. The phone refuses an edit (review of PR #950). The
-    /// desktop takes it: the box then holds a name that was not sent, beside "Settings applied".
+    /// An edit while an apply runs is refused (review of PR #950): the device gets the values read at
+    /// the click, so the box would hold a name that was not sent, beside "Settings applied".
     /// </summary>
     [Theory]
-    [InlineData(Side.Desktop, "Later")]
-    [InlineData(Side.Phone, "Lab B")]
-    public async Task An_edit_during_an_apply_is_never_sent(Side side, string ssidInTheBox)
+    [InlineData(Side.Desktop)]
+    [InlineData(Side.Phone)]
+    public async Task An_edit_during_an_apply_is_refused(Side side)
     {
         using var bench = new Bench(side, "old-password");
         bench.Enter(new(Ssid: "Lab B"));
 
         var apply = bench.ApplyAsync();
         Assert.False(apply.IsCompleted);
-        bench.Enter(new(Ssid: "Later"));
+        bench.Enter(new(Mode: WifiMode.SelfHosted, Ssid: "Later"));
         await apply.WaitAsync(Timeout);
 
         Assert.Equal(Wpa(1, "Lab B", "old-password"), bench.SentCommands);
-        Assert.Equal(ssidInTheBox, bench.Device.NetworkConfiguration.Ssid);
+        Assert.Equal("Lab B", bench.Device.NetworkConfiguration.Ssid);
+        Assert.Equal(WifiMode.ExistingNetwork, bench.Device.NetworkConfiguration.Mode);
         Assert.True(bench.Applied);
-        Assert.Null(bench.Error);
+
+        // The result stays until the next edit, and then it goes.
+        bench.Enter(new(Mode: WifiMode.SelfHosted));
+        Assert.False(bench.Applied);
     }
 
-    /// <summary>
-    /// The phone clears the result of the last apply at the next edit. The desktop keeps it: an error
-    /// until the next apply, "Settings applied" for 3 s.
-    /// </summary>
+    /// <summary>The result of the last apply is not about the new values, so it goes at the next edit.</summary>
     [Theory]
-    [InlineData(Side.Desktop, "Enter a password of 8 to 63 characters.")]
-    [InlineData(Side.Phone, null)]
-    public async Task An_edit_after_a_failed_apply(Side side, string? errorAfterTheEdit)
+    [InlineData(Side.Desktop)]
+    [InlineData(Side.Phone)]
+    public async Task An_edit_after_a_failed_apply_clears_the_error(Side side)
     {
         using var bench = new Bench(side, knownPassword: "");
         await bench.ApplyAsync().WaitAsync(Timeout);
@@ -142,23 +143,21 @@ public sealed class NetworkSettingsCommandsTests
 
         bench.Enter(new(Password: "site-pass"));
 
-        Assert.Equal(errorAfterTheEdit, bench.Error);
+        Assert.Null(bench.Error);
     }
 
-    /// <summary>
-    /// The rule lines wait for the first edit (issue #985). On the phone a change of MODE is an edit.
-    /// The desktop's MODE box writes to the device directly, so there it is not.
-    /// </summary>
+    /// <summary>The rule lines wait for the first edit (issue #985). A change of MODE is an edit.</summary>
     [Theory]
-    [InlineData(Side.Desktop, null)]
-    [InlineData(Side.Phone, "Enter a password of 8 to 63 characters.")]
-    public void A_change_of_mode_only(Side side, string? passwordError)
+    [InlineData(Side.Desktop)]
+    [InlineData(Side.Phone)]
+    public void A_change_of_mode_only_shows_the_rule_lines(Side side)
     {
         using var bench = new Bench(side, knownPassword: "");
+        Assert.Null(bench.PasswordError);
 
         bench.Enter(new(Mode: WifiMode.SelfHosted));
 
-        Assert.Equal(passwordError, bench.PasswordError);
+        Assert.Equal("Enter a password of 8 to 63 characters.", bench.PasswordError);
     }
 
     /// <summary>One side's editor over a device with a recording transport.</summary>
@@ -210,14 +209,10 @@ public sealed class NetworkSettingsCommandsTests
 
         public string? PasswordError => Editor.PasswordError;
 
-        /// <summary>Writes each box as the view's binding does. The desktop's MODE box is bound to the device.</summary>
+        /// <summary>Writes each box as the view's binding does.</summary>
         public void Enter(Edit edit)
         {
-            if (edit.Mode is { } mode)
-            {
-                if (_desktop is null) { Editor.Mode = mode; }
-                else { Device.NetworkConfiguration.Mode = mode; }
-            }
+            if (edit.Mode is { } mode) { Editor.Mode = mode; }
             if (edit.Security is { } security) { Editor.SecurityType = security; }
             if (edit.Ssid is { } ssid) { Editor.Ssid = ssid; }
             if (edit.Password is { } password) { Editor.Password = password; }

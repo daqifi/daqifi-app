@@ -17,22 +17,14 @@ namespace Daqifi.Desktop.ViewModels;
 /// </remarks>
 /// <param name="isLockedByRun">True while a run is on or starting: an apply stops the device's stream
 /// and nothing starts it again (#699).</param>
-/// <param name="resultFollowsBoxes">
-/// True on the phone: the result line is about the values in the boxes. An edit clears it, and an edit
-/// during an apply is refused (review of PR #950). False on the desktop: the result line is about the
-/// last click. "Settings applied" goes after 3 s, an error stays until the next apply.
-/// </param>
-public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun, bool resultFollowsBoxes)
-    : ObservableObject, IDisposable
+public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : ObservableObject
 {
     /// <summary>Why APPLY is refused during a run (#699).</summary>
     internal const string LockedByRunMessage = "Stop streaming before you change the network settings.";
 
     /// <summary>Shown when the settings in the boxes are not the ones the last apply sent.</summary>
     internal const string ChangedDuringApplyText =
-        "The device got the settings from before your change. Tap APPLY NETWORK SETTINGS to send the new ones.";
-
-    private static readonly TimeSpan AppliedLineTime = TimeSpan.FromSeconds(3);
+        "The device got the settings from before your change. Press APPLY NETWORK SETTINGS to send the new ones.";
 
     private IStreamingDevice? _device;
 
@@ -43,8 +35,6 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun, bool
     /// </summary>
     private bool _isEdited;
 
-    private CancellationTokenSource? _appliedLine;
-
     /// <summary>The device whose settings are edited. An edit of the device before it does not count,
     /// and its result goes.</summary>
     public IStreamingDevice? Device
@@ -53,8 +43,7 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun, bool
         set
         {
             _device = value;
-            ClearResult();
-            HideRuleLines();
+            StartOver();
         }
     }
 
@@ -101,20 +90,22 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun, bool
 
     private void Edit(Action<NetworkConfiguration> edit)
     {
-        // The phone's boxes are disabled while an apply runs; this is the backstop. Refresh puts the
-        // boxes back.
-        if (Device is { } device && !(resultFollowsBoxes && IsApplying))
+        // The boxes are disabled while an apply runs; this is the backstop. The device gets the values
+        // read at the click, so an edit now would show as applied when it was not sent (review of
+        // PR #950). Refresh puts the boxes back.
+        if (Device is { } device && !IsApplying)
         {
             edit(device.NetworkConfiguration);
             _isEdited = true;
-            if (resultFollowsBoxes) { ClearResult(); }
+            ClearResult();
         }
         Refresh();
     }
 
-    /// <summary>Shows no rule line until the next edit (issue #985).</summary>
-    public void HideRuleLines()
+    /// <summary>The editor opens: no result, and no rule line until the next edit (issue #985).</summary>
+    public void StartOver()
     {
+        ClearResult();
         _isEdited = false;
         Refresh();
     }
@@ -136,7 +127,7 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun, bool
 
     #region Apply
 
-    /// <summary>True while "Settings applied" shows.</summary>
+    /// <summary>"Settings applied" is about the values in the boxes, so it shows until the next edit or apply.</summary>
     [ObservableProperty]
     private bool _applied;
 
@@ -195,13 +186,13 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun, bool
             // The editor shows a different device now, which did not get these settings.
             if (!ReferenceEquals(device, Device)) { return; }
 
-            if (failure is null && resultFollowsBoxes && SentSettings.From(device.NetworkConfiguration) != sent)
+            if (failure is null && SentSettings.From(device.NetworkConfiguration) != sent)
             {
                 failure = ChangedDuringApplyText;
             }
 
+            Applied = failure is null;
             Error = failure;
-            if (failure is null) { _ = ShowAppliedAsync(); }
         }
         finally
         {
@@ -217,38 +208,12 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun, bool
         DeviceCommandAvailability.IsAvailable(Device) && !isLockedByRun() && !IsApplying
         && SsidProblem is null && PasswordProblem is null;
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowNetworkSettingsAppliedStatusAsync
-    private async Task ShowAppliedAsync()
-    {
-        Applied = true;
-        if (resultFollowsBoxes) { return; }
-
-        _appliedLine = new CancellationTokenSource();
-        try
-        {
-            await Task.Delay(AppliedLineTime, _appliedLine.Token);
-            Applied = false;
-        }
-        catch (TaskCanceledException) { }
-    }
-
     /// <summary>Removes the result of the last apply.</summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ResetNetworkSettingsStatus
     public void ClearResult()
     {
-        StopAppliedLine();
         Applied = false;
         Error = null;
-    }
-
-    /// <summary>Stops the wait that ends "Settings applied".</summary>
-    public void Dispose() => StopAppliedLine();
-
-    private void StopAppliedLine()
-    {
-        _appliedLine?.Cancel();
-        _appliedLine?.Dispose();
-        _appliedLine = null;
     }
 
     #endregion

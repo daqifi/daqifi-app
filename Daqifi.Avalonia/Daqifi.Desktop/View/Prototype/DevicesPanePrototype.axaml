@@ -147,6 +147,14 @@
             <Setter Property="Padding" Value="10,0"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="ItemContainerTheme" Value="{StaticResource DrawerComboBoxItem}"/>
+            <!-- As a disabled Border.drawerTextField (#1151): the box dims, without Fluent's grey fill. -->
+            <Style Selector="^:disabled">
+                <Setter Property="Opacity" Value="0.4"/>
+                <Style Selector="^ /template/ Border#Background">
+                    <Setter Property="Background" Value="{DynamicResource Surface}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource BorderDim}"/>
+                </Style>
+            </Style>
         </ControlTheme>
 
         <!-- Segmented toggle (shared shape with MainWindow's AppSettings.SegmentedToggle) -->
@@ -818,7 +826,8 @@
                             <TextBlock Text="MODE" Classes="infoLabel" Margin="0,0,0,6"/>
                             <!-- divergence: ObjectDataProvider Enum.GetValues → inline enum items -->
                             <ComboBox AutomationProperties.Name="Wi-Fi mode" Theme="{StaticResource DrawerComboBox}"
-                                      SelectedItem="{Binding SelectedDevice.NetworkConfiguration.Mode}">
+                                      SelectedItem="{Binding Shell.NetworkSettings.Mode}"
+                                      IsEnabled="{Binding !Shell.NetworkSettings.IsApplying}">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}"/>
@@ -831,7 +840,8 @@
                             <TextBlock Text="SECURITY" Classes="infoLabel" Margin="0,14,0,6"/>
                             <!-- divergence: ObjectDataProvider Enum.GetValues → inline enum items -->
                             <ComboBox AutomationProperties.Name="Wi-Fi security" Theme="{StaticResource DrawerComboBox}"
-                                      SelectedItem="{Binding Shell.NetworkSettings.SecurityType}">
+                                      SelectedItem="{Binding Shell.NetworkSettings.SecurityType}"
+                                      IsEnabled="{Binding !Shell.NetworkSettings.IsApplying}">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}"/>
@@ -841,12 +851,12 @@
                                 <networkDataModel:WifiSecurityType>WpaPskPhrase</networkDataModel:WifiSecurityType>
                             </ComboBox>
 
-                            <!-- SECURITY, SSID and PASSWORD go through the shell, which checks them as they are
+                            <!-- The boxes go through NetworkSettingsEditor, which checks them as they are
                                  typed: APPLY stays disabled, and the line below the box says why, while the
                                  device cannot take a value as typed (issue #700). The line shows only after
                                  an edit, so the drawer does not open on an error (#985). -->
                             <TextBlock Text="SSID" Classes="infoLabel" Margin="0,14,0,6"/>
-                            <Border Classes="drawerTextField">
+                            <Border Classes="drawerTextField" IsEnabled="{Binding !Shell.NetworkSettings.IsApplying}">
                                 <TextBox Classes="drawerTextBox"
                                          AutomationProperties.Name="WiFi network name (SSID)"
                                          Text="{Binding Shell.NetworkSettings.Ssid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
@@ -869,7 +879,7 @@
                             </StackPanel>
 
                             <TextBlock Text="PASSWORD" Classes="infoLabel" Margin="0,14,0,6"/>
-                            <Border Classes="drawerTextField">
+                            <Border Classes="drawerTextField" IsEnabled="{Binding !Shell.NetworkSettings.IsApplying}">
                                 <!-- Masked, as on the phone (#985): a screen recording must not show the
                                      WiFi password. -->
                                 <TextBox Classes="drawerTextBox"

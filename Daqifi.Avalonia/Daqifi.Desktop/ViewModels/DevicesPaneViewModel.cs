@@ -967,8 +967,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
             // any stale validation error from a previous drawer session.
             _shell.SeedPendingFriendlyName(tile.Device.FriendlyName);
             _shell.FriendlyNameError = null;
-            // The device never sends its WiFi password back, so the box is empty at open (#985).
-            _shell.NetworkSettings.HideRuleLines();
+            _shell.NetworkSettings.StartOver();
         }
         IsSettingsOpen = true;
     }
