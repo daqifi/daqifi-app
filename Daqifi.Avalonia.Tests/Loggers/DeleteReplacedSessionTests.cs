@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Reflection;
 using System.Text;
 using Daqifi.Avalonia.Tests.Device;
@@ -7,6 +8,7 @@ using Daqifi.Desktop.Loggers;
 using Daqifi.Desktop.Models;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Xunit;
@@ -184,6 +186,55 @@ public sealed class DeleteReplacedSessionTests : IDisposable
         Assert.Null(logger.CurrentSession);
         Assert.Empty(logger.LegendItems);
         Assert.Equal([listed.ID], gone);
+    }
+
+    /// <summary>
+    /// The recording goes just before the last read of the open, the count of a session that has no
+    /// stored count. The header must not show the count of another recording.
+    /// </summary>
+    [Fact]
+    public async Task ARecordingReplacedBeforeItsSamplesAreCounted_IsNotShown()
+    {
+        Store(new LoggingSession(1, "Old") { SessionStart = OldStart }, samples: 3);
+        await Repository().WhenDeletedSamplesRemoved();
+        var listed = new LoggingSession(1, "Old").AsStored(DatabasePath);
+        var replace = new BeforeSampleCount(() =>
+        {
+            RemoveStoredRows(1);
+            Store(new LoggingSession(1, "New") { SessionStart = OldStart }, samples: 2);
+        });
+        using var logger = PlotLogger(new InterceptedContexts(DatabasePath, replace));
+
+        logger.DisplayLoggingSession(listed);
+
+        Assert.True(replace.Ran);
+        Assert.Null(logger.CurrentSession);
+        Assert.False(logger.HasSessionData);
+    }
+
+    /// <summary>Runs an action once, before the command that counts the samples of a session.</summary>
+    private sealed class BeforeSampleCount(Action action) : DbCommandInterceptor
+    {
+        internal bool Ran { get; private set; }
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
+        {
+            if (!Ran && command.CommandText.Contains("COUNT(*)", StringComparison.Ordinal)
+                && command.CommandText.Contains("\"Samples\"", StringComparison.Ordinal))
+            {
+                Ran = true;
+                action();
+            }
+
+            return result;
+        }
+    }
+
+    private sealed class InterceptedContexts(string path, IInterceptor interceptor) : IDbContextFactory<LoggingContext>
+    {
+        public LoggingContext CreateDbContext() => new(
+            new DbContextOptionsBuilder<LoggingContext>(TestDatabase.Options(path)).AddInterceptors(interceptor).Options);
     }
 
     /// <summary>The same, when the recording is replaced while the plot shows it: a zoom reads by ID.</summary>
@@ -449,9 +500,9 @@ public sealed class DeleteReplacedSessionTests : IDisposable
     }
 
     /// <summary>The Logged Data plot. It has no UI thread here, so its actions run at once.</summary>
-    private DatabaseLogger PlotLogger()
+    private DatabaseLogger PlotLogger(IDbContextFactory<LoggingContext>? contexts = null)
     {
-        var logger = new DatabaseLogger(TestDatabase.Contexts(DatabasePath));
+        var logger = new DatabaseLogger(contexts ?? TestDatabase.Contexts(DatabasePath));
         typeof(DatabaseLogger).GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(logger, (Action<Action>)(action => action()));
         return logger;

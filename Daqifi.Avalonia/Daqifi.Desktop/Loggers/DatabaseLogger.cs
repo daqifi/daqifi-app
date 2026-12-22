@@ -519,6 +519,12 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             var localFirstTime = initial.FirstTime;
             var readWholeSession = initial.ReadWholeSession;
 
+            // The header shows the stored count of a finished session. Only a session that has none
+            // (one that is still recording, or one that did not stop cleanly) pays for a COUNT of
+            // its rows, which takes 1.5 s or more on a 10-minute 16-channel session (#1136).
+            var sampleCount = initial.IsEmpty ? 0 : session.SampleCount ?? _sessionDataRepository.CountReadableSamples(session.ID);
+
+            // After the last read of this phase; see IsStillStored.
             if (!_sessionDataRepository.IsStillStored(session))
             {
                 LeaveRecordingThatIsGone(session);
@@ -566,11 +572,6 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             // Snapshot channel keys before the swap — after the swap, localPoints
             // becomes UI-owned and must not be accessed from this background thread.
             var channelKeys = localPoints.Keys.ToList();
-
-            // The header shows the stored count of a finished session. Only a session that has none
-            // (one that is still recording, or one that did not stop cleanly) pays for a COUNT of
-            // its rows, which takes 1.5 s or more on a 10-minute 16-channel session (#1136).
-            var sampleCount = session.SampleCount ?? _sessionDataRepository.CountReadableSamples(session.ID);
 
             // Show the initial data immediately — swap local data to shared state on UI thread
             var initialGaps = LoggedPlotGaps.Find(localPoints, localDeviceFrequency);
