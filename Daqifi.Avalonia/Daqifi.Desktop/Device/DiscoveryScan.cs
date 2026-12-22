@@ -98,7 +98,8 @@ internal sealed class DiscoveryScan
     public async Task StopAsync()
     {
         // Atomic take: the give-up stops the scan from the scan thread, possibly while the UI thread
-        // stops it too. Only one of them may get the finder.
+        // stops it too and starts it again. A read and a later write of null could then drop the new
+        // finder, which would scan on with nobody to stop it.
         var finder = Interlocked.Exchange(ref _finder, null);
         if (finder is null) { return; }
 

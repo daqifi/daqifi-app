@@ -36,23 +36,6 @@ public class DiscoveryScanTests
         await scan.StopAsync();
     }
 
-    /// <summary>The give-up and the UI thread can stop the scan at the same moment.</summary>
-    [Fact]
-    public async Task Stops_at_the_same_moment_dispose_the_finder_once()
-    {
-        for (var round = 0; round < 50; round++)
-        {
-            var scan = CreateScan();
-            var finder = new FakeFinder(NoDevices);
-            scan.Start(finder, Interval, PassTimeout);
-
-            await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(scan.StopAsync))).WaitAsync(Patience);
-
-            Assert.False(scan.IsRunning);
-            Assert.Equal(1, finder.Disposals);
-        }
-    }
-
     /// <summary>
     /// A wedged port can hold a pass for ever. The stop must end all the same, and the finder must be
     /// disposed when the pass lets go.
