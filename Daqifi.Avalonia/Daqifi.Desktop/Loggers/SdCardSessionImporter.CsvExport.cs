@@ -3,6 +3,7 @@
 using System.Globalization;
 using System.IO;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -61,7 +62,8 @@ public partial class SdCardSessionImporter
         // the SD import does for a log that does not name its device.
         var singleDevice = Path.GetFileNameWithoutExtension(fileName);
         string DeviceOf(CsvExportFile.Column column) => column.Device ?? singleDevice;
-        string SerialOf(CsvExportFile.Column column) => column.Device ?? string.Empty;
+        // NotStated and not empty, as the SD import: the rate of a device is found by its serial (#1450).
+        string SerialOf(CsvExportFile.Column column) => column.Device ?? DeviceSerials.NotStated;
 
         // A relative file states no instant. Its rows are placed after the time it was saved.
         var relativeStart = file.RelativeTime ? File.GetLastWriteTime(filePath) : (DateTime?)null;
@@ -75,6 +77,8 @@ public partial class SdCardSessionImporter
         var rowsSkipped = 0;
         long? lastTicks = null;
         var timeline = new CsvExportFile.Timeline(LocalZone);
+        var clocks = DeviceClocks(file, SerialOf);
+        var rowNumber = 0L;
 
         void Flush()
         {
@@ -132,6 +136,14 @@ public partial class SdCardSessionImporter
                 else if (relativeStart is { } start && !cells[0].StartsWith("INVALID(", StringComparison.Ordinal))
                 {
                     ticks += start.Ticks;
+                }
+
+                // The time that the file states: a repeated time gives no step, but a time moved by one
+                // tick would give a rate of 10 MHz.
+                rowNumber++;
+                for (var i = 0; i < count; i++)
+                {
+                    clocks[row[i].Column]?.Observe(rowNumber, ticks);
                 }
 
                 if (lastTicks is { } last && ticks <= last)
@@ -196,6 +208,7 @@ public partial class SdCardSessionImporter
                 LogImportFailure(ex, null,
                     $"CSV import of '{fileName}' failed after {written} samples; " +
                     $"session {session.ID} keeps them and is flagged as an incomplete import");
+                StoreRates(session, fileName, clocks);
                 _sessions.Finish(session, written, SessionStatus.ImportFailed, session.Name, RawCounts(file));
             }
 
@@ -203,6 +216,11 @@ public partial class SdCardSessionImporter
         }
 
         _logger.Information($"Imported {written} samples for session '{session.Name}' (ID={session.ID})");
+        if (written > 0)
+        {
+            StoreRates(session, fileName, clocks);
+        }
+
         if (rowsSkipped > 0)
         {
             _logger.Warning($"CSV export '{fileName}': {rowsSkipped} row(s) could not be read and were left out.");
@@ -244,6 +262,57 @@ public partial class SdCardSessionImporter
             SessionPersisted = persisted,
             OutcomeGuidance = guidance,
         };
+    }
+
+    /// <summary>The time points of one device of a CSV export, for its rate (#1450).</summary>
+    private sealed class DeviceClock(string serial)
+    {
+        private readonly ImportedSampleRate _rate = new();
+        private long _row;
+
+        public string Serial => serial;
+
+        public int Hz => _rate.Hz;
+
+        /// <summary>A row is one time point, also when it has a value in many columns of the device.</summary>
+        public void Observe(long row, long ticks)
+        {
+            if (row == _row)
+            {
+                return;
+            }
+
+            _row = row;
+            _rate.Observe(ticks);
+        }
+    }
+
+    /// <summary>
+    /// The clock of each column. As in an SD import, the time points of a device are its analog readings.
+    /// A digital column has a clock only when the device has no analog column, or else <c>null</c>.
+    /// </summary>
+    private static DeviceClock?[] DeviceClocks(CsvExportFile file, Func<CsvExportFile.Column, string> serialOf)
+    {
+        var clocks = new DeviceClock?[file.Columns.Count];
+        foreach (var device in file.Columns.Select((column, index) => (column, index)).GroupBy(c => serialOf(c.column), StringComparer.Ordinal))
+        {
+            var clock = new DeviceClock(device.Key);
+            var hasAnalog = device.Any(c => c.column.Type == ChannelType.Analog);
+            foreach (var (column, index) in device)
+            {
+                clocks[index] = !hasAnalog || column.Type == ChannelType.Analog ? clock : null;
+            }
+        }
+
+        return clocks;
+    }
+
+    private void StoreRates(LoggingSession session, string fileName, DeviceClock?[] clocks)
+    {
+        var rates = clocks.OfType<DeviceClock>().Distinct().ToDictionary(clock => clock.Serial, clock => clock.Hz, StringComparer.Ordinal);
+        _logger.Information(
+            $"CSV export '{fileName}': rates from the steps between its times, by device (0 is not known): {string.Join(", ", rates.Values)} Hz.");
+        _sessions.StoreRates(session, rates);
     }
 
     /// <summary>Whether the analog values of <paramref name="file"/> are raw ADC counts (#801): a column says so.</summary>
