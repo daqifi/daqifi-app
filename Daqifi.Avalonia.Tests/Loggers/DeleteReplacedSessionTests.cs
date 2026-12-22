@@ -2,6 +2,7 @@ using System.Text;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.Models;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -86,6 +87,35 @@ public sealed class DeleteReplacedSessionTests : IDisposable
 
         Assert.Equal(2, StoredSampleCount(second.ID));
         Assert.Equal(["7E2815919107"], StoredSerials(second.ID));
+    }
+
+    /// <summary>
+    /// The app also deletes a session row that got no samples: at STOP, and when no start took the row
+    /// saved for it. A second window that starts meanwhile removes that empty row, and the next
+    /// recording, here an SD import, gets its ID. The first window must not delete that recording.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASecondWindowsRecordingAtTheIdOfAnEmptyRun_SurvivesTheEndOfThatRun(bool rowOnlyPrepared)
+    {
+        var window = Window();
+        if (rowOnlyPrepared) { window.PrepareApplicationSession(); }
+        else { window.Active = true; }
+        var emptyRunId = Assert.IsType<long>(Scalar("SELECT ID FROM Sessions"));
+
+        Window().LoadPersistedLoggingSessions(); // the start-up of a second window
+        var recording = await ImportCsv("board-4104", "7E2815914104", samples: 3);
+        Assert.Equal(emptyRunId, recording.ID);
+        window.LoggingSessions.Add(recording);
+
+        if (rowOnlyPrepared) { window.DiscardPreparedApplicationSession(); }
+        else { window.Active = false; }
+
+        Assert.Equal(recording.Name, StoredName(recording.ID));
+        Assert.Equal(3, StoredSampleCount(recording.ID));
+        Assert.Equal(1, StoredMetadataCount(recording.ID));
+        Assert.Same(recording, Assert.Single(window.LoggingSessions));
     }
 
     /// <summary>A recording that another writer deleted and nothing replaced: nothing to delete.</summary>
@@ -288,6 +318,10 @@ public sealed class DeleteReplacedSessionTests : IDisposable
             Assert.Equal([1, 3], context.Sessions.AsNoTracking().OrderBy(s => s.ID).Select(s => s.ID).ToList());
         }
     }
+
+    /// <summary>The recorder of one app window on the test database.</summary>
+    private LoggingManager Window() =>
+        new(TestDatabase.Contexts(DatabasePath), Path.Combine(_directory, "profiles.xml")) { CurrentMode = LoggingMode.Stream };
 
     /// <summary>A CSV log as a board writes it, imported through the app's own SD importer.</summary>
     private async Task<LoggingSession> ImportCsv(string folder, string serial, int samples)
