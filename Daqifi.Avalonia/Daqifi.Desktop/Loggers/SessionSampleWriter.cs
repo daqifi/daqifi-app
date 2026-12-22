@@ -5,7 +5,6 @@
 
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
-using EFCore.BulkExtensions;
 using Microsoft.EntityFrameworkCore;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
@@ -382,8 +381,8 @@ public sealed class SessionSampleWriter : IDisposable
                     {
                         // Start a new transaction for bulk insert
                         using var transaction = context.Database.BeginTransaction();
-                        // Perform the bulk insert
-                        context.BulkInsert(samples);
+                        // Perform the insert
+                        context.InsertSamples(samples);
 
                         // Commit the transaction after the bulk insert
                         transaction.Commit();
