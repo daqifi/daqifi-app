@@ -404,7 +404,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IsLogging
     public bool IsLogging
     {
-        get => _isLogging || _loggingDevices.AnyDeviceActivelyLogging();
+        get => _isLogging || IsSdCardLoggingActive;
         set
         {
             // A start from START or REC is still commanding the devices on another thread (#871).
@@ -478,7 +478,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 // ...and the toggle only actually moves if the getter stops counting these
                 // devices as logging. A refused StopSdCardLogging leaves IsLoggingToSdCard
                 // reading true — the command never got through, so the flag is stale, not
-                // evidence — and AnyDeviceActivelyLogging would otherwise put IsLogging
+                // evidence — and IsSdCardLoggingActive would otherwise put IsLogging
                 // straight back to true and spring the switch back ON. See IsKnownToBeSdLogging.
                 foreach (var refusal in stop.Refusals)
                 {
@@ -587,24 +587,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <param name="start">What each device did with the start command.</param>
     private void FinishStart(FleetCommandResult start)
     {
-        // Bookkeeping AFTER the fan-out, never before it. A device that ACCEPTED the start
-        // has just told the app what it is doing, so the doubt an earlier failed stop left
-        // is gone; a device that refused AGAIN is still one this app cannot speak for.
-        //
-        // Clearing up front — which is what this did first — reinstated the stale flag of
-        // an SD device before finding out whether it would accept: on a retry that it
-        // refuses, StartSdCardLogging leaves IsLoggingToSdCard reading true, so the getter
-        // reported logging active and the toggle sprang back ON even as the all-refused
-        // unwind below set _isLogging false.
-        foreach (var accepted in start.Succeeded)
-        {
-            _loggingDevices.LearnSdState(accepted);
-        }
-
-        foreach (var refusal in start.Refusals)
-        {
-            _loggingDevices.ForgetSdState(refusal.Device);
-        }
+        _loggingDevices.TakeSdStates(start);
 
         // Nothing anywhere is recording, so this is not a session — unwind it exactly the
         // way a failed session row does in BeginStart, rather than leaving the toggle ON over a
@@ -3816,7 +3799,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
-        // Was there a session to close? With nothing connected, AnyDeviceActivelyLogging() is false
+        // Was there a session to close? With nothing connected, IsSdCardLoggingActive is false
         // by construction, so this is reading _isLogging.
         if (!IsLogging)
         {

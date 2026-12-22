@@ -41,21 +41,22 @@ internal sealed class LoggingDevices(
     IAppLogger logger,
     ILoggingDevicesHost host) : ObservableObject
 {
-    private string _selectedLoggingMode = "Stream to App";
-    private bool _isLogToDeviceMode;
     private SdCardLogFormat _selectedSdCardLogFormat = SdCardLogFormat.Protobuf;
 
     /// <summary>The <see cref="SelectedLoggingMode"/> in which samples reach the live plot.</summary>
     internal const string StreamToAppMode = "Stream to App";
 
+    /// <summary>The <see cref="SelectedLoggingMode"/> in which samples go to the SD card of the device.</summary>
+    internal const string LogToDeviceMode = "Log to Device";
+
     public string SelectedLoggingMode
     {
-        get => _selectedLoggingMode;
+        get => IsLogToDeviceMode ? LogToDeviceMode : StreamToAppMode;
         set
         {
-            if (_selectedLoggingMode != value)
+            if (SelectedLoggingMode != value)
             {
-                var isLogToDeviceMode = value == "Log to Device";
+                var isLogToDeviceMode = value == LogToDeviceMode;
                 var deviceMode = isLogToDeviceMode ? DeviceMode.LogToDevice : DeviceMode.StreamToApp;
 
                 // No mode change during a session (#536). SwitchMode stops each device's stream or
@@ -86,7 +87,7 @@ internal sealed class LoggingDevices(
                 var switched = LoggingFleet.SwitchMode(connectedDevices, deviceMode, logger);
                 if (switched.AnyRefused)
                 {
-                    // The fleet is back in its previous mode, so leave _selectedLoggingMode alone
+                    // The fleet is back in its previous mode, so leave the mode alone
                     // and re-notify. The radio buttons have already moved themselves, and they bind
                     // IsLogToDeviceMode one way, so announce both properties (#578 review); without
                     // IsLogToDeviceMode the drawer kept showing LOG TO DEVICE over a fleet that
@@ -95,7 +96,7 @@ internal sealed class LoggingDevices(
                     OnPropertyChanged(nameof(IsLogToDeviceMode));
 
                     var report =
-                        $"The logging mode was left as \"{_selectedLoggingMode}\" because these devices could not change it:"
+                        $"The logging mode was left as \"{SelectedLoggingMode}\" because these devices could not change it:"
                         + Environment.NewLine + switched.RefusalSummary;
 
                     // A rollback that itself failed makes the sentence above untrue of part of the
@@ -113,8 +114,9 @@ internal sealed class LoggingDevices(
                     return;
                 }
 
-                _selectedLoggingMode = value;
                 IsLogToDeviceMode = isLogToDeviceMode;
+                OnPropertyChanged(nameof(IsLogToDeviceMode));
+                host.OnLoggingModeChanged();
                 LoggingManager.Instance.CurrentMode = isLogToDeviceMode ? LoggingMode.SdCard : LoggingMode.Stream;
 
                 OnPropertyChanged();
@@ -169,19 +171,8 @@ internal sealed class LoggingDevices(
         }
     }
 
-    public bool IsLogToDeviceMode
-    {
-        get => _isLogToDeviceMode;
-        private set
-        {
-            if (_isLogToDeviceMode != value)
-            {
-                _isLogToDeviceMode = value;
-                OnPropertyChanged();
-                host.OnLoggingModeChanged();
-            }
-        }
-    }
+    /// <summary>True in the mode in which samples go to the SD card. Only <see cref="SelectedLoggingMode"/> sets it.</summary>
+    public bool IsLogToDeviceMode { get; private set; }
 
     public SdCardLogFormat SelectedSdCardLogFormat
     {
@@ -272,10 +263,6 @@ internal sealed class LoggingDevices(
     /// </summary>
     public bool IsSdCardLoggingActive => connectedDevices.Any(IsKnownToBeSdLogging);
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.AnyDeviceActivelyLogging
-    internal bool AnyDeviceActivelyLogging()
-        => connectedDevices.Any(IsKnownToBeSdLogging);
-
     /// <summary>
     /// Devices whose last stop command was refused, so what this app last recorded about their
     /// SD-card state is stale rather than informative. Reference identity, because a device's
@@ -331,8 +318,19 @@ internal sealed class LoggingDevices(
         }
     }
 
-    /// <summary>The device accepted a start, so its own state is good again.</summary>
-    internal void LearnSdState(IStreamingDevice device) => _sdStateUnknownAfterFailedStop.Remove(device);
+    /// <summary>
+    /// Takes the answers to a start. Call it after the start, never before: a device that accepted
+    /// it has just told the app what it does, so the doubt that an earlier failed stop left is gone.
+    /// One that refused again is still unknown, and its stale flag must not hold the toggle ON.
+    /// </summary>
+    internal void TakeSdStates(FleetCommandResult start)
+    {
+        _sdStateUnknownAfterFailedStop.ExceptWith(start.Succeeded);
+        foreach (var refusal in start.Refusals)
+        {
+            ForgetSdState(refusal.Device);
+        }
+    }
 
     /// <summary>Drops the devices that are not connected.</summary>
     internal void ForgetDevicesNotIn(HashSet<IStreamingDevice> current) =>
