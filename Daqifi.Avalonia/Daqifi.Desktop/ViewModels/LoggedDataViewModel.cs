@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Windows.Input;
 using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -67,8 +66,6 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
             sessionStore,
             reason => { LoggedDataBusyReason = reason ?? string.Empty; IsLoggedDataBusy = reason is not null; },
             appLogger);
-        DeleteLoggingSessionCommand = new AsyncRelayCommand<LoggingSession?>(_list.DeleteSessionAsync);
-        DeleteAllLoggingSessionCommand = new AsyncRelayCommand(_list.DeleteAllSessionsAsync, CanDeleteAllLoggingSession);
     }
 
     /// <summary>The UI thread. A test can replace it.</summary>
@@ -190,12 +187,6 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
         OnPropertyChanged(nameof(SessionSearchNoMatchText));
     }
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DeleteLoggingSessionCommand
-    public ICommand DeleteLoggingSessionCommand { get; private set; }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DeleteAllLoggingSessionCommand
-    public AsyncRelayCommand DeleteAllLoggingSessionCommand { get; private set; }
-
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CloseLoggedSessionSettings
     private void CloseLoggedSessionSettings()
@@ -250,9 +241,17 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ExportLoggingSession
     private Task ExportLoggingSession(LoggingSession? session) => _list.ExportSessionAsync(session);
 
-    [RelayCommand(CanExecute = nameof(CanExportAllLoggingSession))]
+    [RelayCommand(CanExecute = nameof(HasLoggingSessions))]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ExportAllLoggingSession
     private Task ExportAllLoggingSession() => _list.ExportAllSessionsAsync();
+
+    [RelayCommand]
+    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DeleteLoggingSessionCommand
+    private Task DeleteLoggingSession(LoggingSession? session) => _list.DeleteSessionAsync(session);
+
+    [RelayCommand(CanExecute = nameof(HasLoggingSessions))]
+    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DeleteAllLoggingSessionCommand
+    private Task DeleteAllLoggingSession() => _list.DeleteAllSessionsAsync();
 
     private bool CanImportSdCardLogFile => !IsLoggedDataBusy;
 
@@ -304,33 +303,19 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     internal SdCardLogFileImport FileImport { get; }
 
     /// <summary>
-    /// Re-raises change notifications for the bound session collection and refreshes the
-    /// "export all" / "delete all" command CanExecute state. Internal callers (the
-    /// <see cref="UpdateUi"/> property-changed handler) invoke this directly; the
-    /// <see cref="ILoggingSessionListHost"/> seam adds UI-thread marshalling for the list view model.
+    /// Announces the list, the search and the two commands for all sessions. The list changes on other
+    /// threads too: the save of a session and a delete are in the background.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.NotifyLoggingSessionsChanged
-    internal void NotifyLoggingSessionsChanged()
+    public void NotifyLoggingSessionsChanged() => UiThread.RunOrPost(() =>
     {
         OnPropertyChanged(nameof(LoggingSessions));
         OnPropertyChanged(nameof(HasLoggingSessions));
         // A session added or deleted while the user searches joins or leaves the matches.
         RefreshSessionSearch();
-        DeleteAllLoggingSessionCommand?.NotifyCanExecuteChanged();
+        DeleteAllLoggingSessionCommand.NotifyCanExecuteChanged();
         ExportAllLoggingSessionCommand.NotifyCanExecuteChanged();
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CanDeleteAllLoggingSession
-    private bool CanDeleteAllLoggingSession()
-    {
-        return LoggingSessions.Count > 0;
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CanExportAllLoggingSession
-    private bool CanExportAllLoggingSession()
-    {
-        return LoggingSessions.Count > 0;
-    }
+    });
 
     #region ILoggingSessionListHost implementation
 
@@ -352,23 +337,6 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     bool ILoggingSessionListHost.IsSavingSession => LoggingManager.Instance.IsSavingSession;
 
     SessionStoreGate ILoggingSessionListHost.SessionStore => _sessionStore;
-
-    /// <summary>
-    /// Re-raises the session-collection notifications on the UI thread. The list view model calls this
-    /// off the UI thread (from a collection-changed callback or after a background delete), so this
-    /// folds in the dispatcher marshalling the old collection-changed handler performed.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.NotifyLoggingSessionsChanged
-    void ILoggingSessionListHost.NotifyLoggingSessionsChanged()
-    {
-        if (!UiThread.IsCurrent)
-        {
-            _ = UiThread.InvokeAsync(NotifyLoggingSessionsChanged);
-            return;
-        }
-
-        NotifyLoggingSessionsChanged();
-    }
 
     /// <summary>The session the plot shows (#998). Null until a load finishes, and after a clear.</summary>
     LoggingSession? ILoggingSessionListHost.DisplayedSession => _host.DbLogger?.CurrentSession;
