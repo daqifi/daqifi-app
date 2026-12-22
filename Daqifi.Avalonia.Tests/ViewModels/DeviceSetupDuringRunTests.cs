@@ -137,7 +137,7 @@ public class DeviceSetupDuringRunTests : IDisposable
 
         Assert.Equal(1, _device.UpdateNetworkConfigurationCalls);
         Assert.Null(_viewModel.NetworkSettings.Error);
-        Assert.True(_viewModel.NetworkSettings.Applied);
+        Assert.Equal(NetworkSettingsEditor.PasswordNotConfirmedText, _viewModel.NetworkSettings.Note);
     }
 
     /// <summary>
