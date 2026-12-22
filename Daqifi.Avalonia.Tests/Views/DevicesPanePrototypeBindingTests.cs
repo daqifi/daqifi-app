@@ -72,9 +72,9 @@ public class DevicesPanePrototypeBindingTests
     public void The_firmware_progress_shows_only_during_an_update()
     {
         var label = Assert.Single(Elements(), e => e.Attribute("Text")?.Value == "PROGRESS");
-        var bar = Assert.Single(Elements(), e => e.Attribute("Value")?.Value == "{Binding Shell.UploadFirmwareProgress}");
-        Assert.Equal("{Binding Shell.IsFirmwareUploading}", label.Attribute("IsVisible")?.Value);
-        Assert.Equal("{Binding Shell.IsFirmwareUploading}", bar.Attribute("IsVisible")?.Value);
+        var bar = Assert.Single(Elements(), e => e.Attribute("Value")?.Value == "{Binding Shell.Firmware.UploadFirmwareProgress}");
+        Assert.Equal("{Binding Shell.Firmware.IsFirmwareUploading}", label.Attribute("IsVisible")?.Value);
+        Assert.Equal("{Binding Shell.Firmware.IsFirmwareUploading}", bar.Attribute("IsVisible")?.Value);
     }
 
     /// <summary>
@@ -84,8 +84,8 @@ public class DevicesPanePrototypeBindingTests
     [Fact]
     public void The_wifi_flash_progress_shows_only_during_an_update()
     {
-        var bar = Assert.Single(Elements(), e => e.Attribute("Value")?.Value == "{Binding Shell.UploadWiFiProgress}");
-        Assert.Equal("{Binding Shell.IsFirmwareUploading}", bar.Attribute("IsVisible")?.Value);
+        var bar = Assert.Single(Elements(), e => e.Attribute("Value")?.Value == "{Binding Shell.Firmware.UploadWiFiProgress}");
+        Assert.Equal("{Binding Shell.Firmware.IsFirmwareUploading}", bar.Attribute("IsVisible")?.Value);
     }
 
     /// <summary>Issue #1180: after a failed update, no line in the drawer said so.</summary>
@@ -94,7 +94,7 @@ public class DevicesPanePrototypeBindingTests
     {
         var line = Assert.Single(Elements(),
             e => e.Attribute("AutomationProperties.AutomationId")?.Value == "FirmwareUpdateFailed");
-        Assert.Equal("{Binding Shell.SelectedDeviceFirmwareUpdateFailed}", line.Attribute("IsVisible")?.Value);
+        Assert.Equal("{Binding Shell.Firmware.SelectedDeviceFirmwareUpdateFailed}", line.Attribute("IsVisible")?.Value);
         Assert.Equal("TextBlock", line.Name.LocalName);
         Assert.False(string.IsNullOrWhiteSpace(line.Attribute("Text")?.Value));
     }

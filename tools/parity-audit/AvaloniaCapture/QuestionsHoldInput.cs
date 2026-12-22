@@ -302,8 +302,8 @@ internal static partial class AvaloniaCapture
             if (main.GetVisualDescendants().OfType<Daqifi.Desktop.View.Prototype.DevicesPanePrototype>().SingleOrDefault() is { } devices)
             {
                 CheckOverlayQuestion("desktop Devices, firmware update", main, devices,
-                    () => ButtonFor(devices, ((DevicesPaneViewModel)devices.DataContext!).AddDeviceCommand), vm.FirmwareUpdateConfirm,
-                    () => _ = vm.FirmwareUpdateConfirm.ShowAsync("Update the firmware?", "Do not remove the power.", "UPDATE", true));
+                    () => ButtonFor(devices, ((DevicesPaneViewModel)devices.DataContext!).AddDeviceCommand), vm.Firmware.FirmwareUpdateConfirm,
+                    () => _ = vm.Firmware.FirmwareUpdateConfirm.ShowAsync("Update the firmware?", "Do not remove the power.", "UPDATE", true));
             }
         }
 

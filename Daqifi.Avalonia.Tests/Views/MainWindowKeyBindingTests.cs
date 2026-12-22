@@ -456,12 +456,12 @@ public sealed class MainWindowKeyBindingTests : IDisposable
     /// </summary>
     [Theory]
     [InlineData(nameof(DaqifiViewModel.ConfirmOverlay))]
-    [InlineData(nameof(DaqifiViewModel.FirmwareUpdateConfirm))]
+    [InlineData(nameof(FirmwareUpdateViewModel.FirmwareUpdateConfirm))]
     public void No_shortcut_fires_while_a_confirm_prompt_is_open(string prompt)
     {
         var vm = NewViewModel();
         vm.SelectedIndex = DaqifiViewModel.LoggedDataTabIndex;
-        var overlay = prompt == nameof(DaqifiViewModel.ConfirmOverlay) ? vm.ConfirmOverlay : vm.FirmwareUpdateConfirm;
+        var overlay = prompt == nameof(DaqifiViewModel.ConfirmOverlay) ? vm.ConfirmOverlay : vm.Firmware.FirmwareUpdateConfirm;
         _ = overlay.ShowAsync("Delete session?", "This cannot be undone.");
 
         foreach (var gesture in new[] { "Ctrl+D3", "Ctrl+OemComma", "Ctrl+L", "Ctrl+Shift+N", "Ctrl+D0" })

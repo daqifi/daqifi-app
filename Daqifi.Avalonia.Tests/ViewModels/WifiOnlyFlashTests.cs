@@ -61,11 +61,11 @@ public sealed class WifiOnlyFlashTests : IDisposable
         // that ends well.
         var shell = AShell(canFlashWifiModule: false);
 
-        await shell.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
+        await shell.Firmware.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
 
         Assert.Equal(["Success: WiFi firmware update completed successfully."], _dialogs.Shown);
-        Assert.True(shell.IsUploadComplete);
-        Assert.False(shell.SelectedDeviceFirmwareUpdateFailed);
+        Assert.True(shell.Firmware.IsUploadComplete);
+        Assert.False(shell.Firmware.SelectedDeviceFirmwareUpdateFailed);
         Assert.False(_device.IsWifiFirmwareOutdated);
         AssertTheRunEnded(shell);
     }
@@ -77,17 +77,17 @@ public sealed class WifiOnlyFlashTests : IDisposable
         _downloads.OnWifiDownload = () =>
         {
             Assert.Same(_device, ConnectionManager.Instance.DeviceBeingUpdated);
-            Assert.True(shell.CancelFirmwareUploadCommand.CanExecute(null));
-            shell.CancelFirmwareUploadCommand.Execute(null);
-            Assert.Equal("Canceling firmware update...", shell.FirmwareUpdateStatusText);
+            Assert.True(shell.Firmware.CancelFirmwareUploadCommand.CanExecute(null));
+            shell.Firmware.CancelFirmwareUploadCommand.Execute(null);
+            Assert.Equal("Canceling firmware update...", shell.Firmware.FirmwareUpdateStatusText);
             throw new OperationCanceledException();
         };
 
-        await shell.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
+        await shell.Firmware.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
 
         Assert.Empty(_dialogs.Shown);
-        Assert.False(shell.IsUploadComplete);
-        Assert.False(shell.SelectedDeviceFirmwareUpdateFailed);
+        Assert.False(shell.Firmware.IsUploadComplete);
+        Assert.False(shell.Firmware.SelectedDeviceFirmwareUpdateFailed);
         AssertTheRunEnded(shell);
     }
 
@@ -101,12 +101,12 @@ public sealed class WifiOnlyFlashTests : IDisposable
         var shell = AShell();
         _downloads.OnWifiDownload = () => throw Failure(FirmwareUpdateState.ReconnectingAfterFlash);
 
-        await shell.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
+        await shell.Firmware.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
 
         var text = FirmwareFailureClassifier.BuildInstalledButNotReconnectedMessage(FirmwareUpdateState.ReconnectingAfterFlash);
         Assert.Equal(["Error: " + text], _dialogs.Shown);
-        Assert.False(shell.IsUploadComplete);
-        Assert.False(shell.SelectedDeviceFirmwareUpdateFailed);
+        Assert.False(shell.Firmware.IsUploadComplete);
+        Assert.False(shell.Firmware.SelectedDeviceFirmwareUpdateFailed);
         AssertTheRunEnded(shell);
     }
 
@@ -120,11 +120,11 @@ public sealed class WifiOnlyFlashTests : IDisposable
             ? Failure(FirmwareUpdateState.Programming)
             : new InvalidOperationException("no network"));
 
-        await shell.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
+        await shell.Firmware.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
 
         Assert.Equal(["Error: " + FailedText], _dialogs.Shown);
-        Assert.False(shell.IsUploadComplete);
-        Assert.True(shell.SelectedDeviceFirmwareUpdateFailed);
+        Assert.False(shell.Firmware.IsUploadComplete);
+        Assert.True(shell.Firmware.SelectedDeviceFirmwareUpdateFailed);
         Assert.True(_device.IsWifiFirmwareOutdated);
         AssertTheRunEnded(shell);
     }
@@ -134,7 +134,7 @@ public sealed class WifiOnlyFlashTests : IDisposable
     {
         var shell = AShell(connect: false);
 
-        await shell.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
+        await shell.Firmware.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
 
         Assert.Contains(shell.NotificationList, notice => notice.Message.EndsWith("before attempting a WiFi firmware update."));
         Assert.Equal(0, _downloads.WifiDownloads);
@@ -151,9 +151,9 @@ public sealed class WifiOnlyFlashTests : IDisposable
     {
         var shell = AShell();
         var ui = new TestUiThread();
-        shell.UiThread = ui;
+        shell.Firmware.UiThread = ui;
 
-        ((IFirmwareUpdateHost)shell).ShowFirmwareError("The flash failed.");
+        ((IFirmwareUpdateHost)shell.Firmware).ShowFirmwareError("The flash failed.");
 
         Assert.Empty(_dialogs.Shown);
         ui.RunPosted();
@@ -164,10 +164,8 @@ public sealed class WifiOnlyFlashTests : IDisposable
     {
         if (connect) { _core.Connect(); }
         _shell = new DaqifiViewModel(
-            _dialogs, new FakeFirmwareUpdateService(), _downloads, canFlashWifiModule: canFlashWifiModule)
-        {
-            UiThread = _ui
-        };
+            _dialogs, new FakeFirmwareUpdateService(), _downloads, canFlashWifiModule: canFlashWifiModule);
+        _shell.Firmware.UiThread = _ui;
         _shell.ConnectedDevices.Add(_device);
         _shell.SelectedDevice = _device;
         return _shell;
@@ -175,8 +173,8 @@ public sealed class WifiOnlyFlashTests : IDisposable
 
     private static void AssertTheRunEnded(DaqifiViewModel shell)
     {
-        Assert.False(shell.IsFirmwareUploading);
-        Assert.False(shell.CancelFirmwareUploadCommand.CanExecute(null));
+        Assert.False(shell.Firmware.IsFirmwareUploading);
+        Assert.False(shell.Firmware.CancelFirmwareUploadCommand.CanExecute(null));
         Assert.Null(ConnectionManager.Instance.DeviceBeingUpdated);
     }
 

@@ -203,7 +203,7 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         var shell = new Daqifi.Desktop.ViewModels.DaqifiViewModel(new Daqifi.Avalonia.Tests.ViewModels.NullDialogService());
         _host.Shell = shell;
         await ConnectOn(Previous);
-        Assert.True(shell.FirmwareComparisonFor(_device), "Before the write the drawer must say outdated.");
+        Assert.True(shell.Firmware.FirmwareComparisonFor(_device), "Before the write the drawer must say outdated.");
         _downloads.LatestFirmwarePath = FirmwareFile();
         _reader.Reported = Latest;
         _downloads.Lookup = LookupMode.Throw;
@@ -212,7 +212,7 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
 
         Assert.True(_host.UpdateSucceeded);
         Assert.Equal(1, _downloads.LookupsAfterWriteStarted);
-        Assert.False(shell.FirmwareComparisonFor(_device));
+        Assert.False(shell.Firmware.FirmwareComparisonFor(_device));
         Assert.DoesNotContain(_host.Notifications, n => n.IsFirmwareUpdate);
     }
 
@@ -795,13 +795,13 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
             DesktopStreamingDevice device, string installedVersion, string latestVersion, bool isOutdated)
         {
             base.RecordFirmwareComparison(device, installedVersion, latestVersion, isOutdated);
-            Shell?.RecordFirmwareComparison(device, installedVersion, latestVersion, isOutdated);
+            Shell?.Firmware.RecordFirmwareComparison(device, installedVersion, latestVersion, isOutdated);
         }
 
         public override void SetLatestFirmwareRelease(string version, string tag)
         {
             base.SetLatestFirmwareRelease(version, tag);
-            Shell?.SetLatestFirmwareRelease(version, tag);
+            Shell?.Firmware.SetLatestFirmwareRelease(version, tag);
         }
     }
     #endregion

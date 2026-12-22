@@ -53,7 +53,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
     public void An_outdated_device_shows_both_versions_and_an_update_to_the_newest()
     {
         var (shell, pane, _) = DrawerOpenOn("3.8.0", outdated: true);
-        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
 
         Assert.True(pane.SelectedDeviceHasFirmwareUpdate);
         Assert.False(pane.SelectedDeviceFirmwareIsCurrent);
@@ -70,7 +70,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
     public void A_current_device_says_it_is_up_to_date_and_offers_no_primary_button()
     {
         var (shell, pane, _) = DrawerOpenOn("3.9.0", outdated: false);
-        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
 
         Assert.False(pane.SelectedDeviceHasFirmwareUpdate);
         Assert.True(pane.SelectedDeviceFirmwareIsCurrent);
@@ -87,7 +87,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
     public void A_device_on_a_newer_build_is_offered_the_release_as_an_install_not_a_reinstall()
     {
         var (shell, pane, _) = DrawerOpenOn("3.10.0", outdated: false);
-        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
 
         Assert.False(pane.ShowsFirmwareUpdateButton);
         Assert.Equal("INSTALL 3.9.0", pane.ReinstallFirmwareButtonText);
@@ -98,9 +98,9 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
     public void A_chosen_file_brings_back_the_primary_button_on_a_current_device()
     {
         var (shell, pane, _) = DrawerOpenOn("3.9.0", outdated: false);
-        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
 
-        shell.FirmwareFilePath = "/tmp/daqifi-774/firmware.hex";
+        shell.Firmware.FirmwareFilePath = "/tmp/daqifi-774/firmware.hex";
 
         Assert.True(pane.ShowsFirmwareUpdateButton);
         Assert.Equal("UPDATE FROM FILE", pane.UpdateFirmwareButtonText);
@@ -117,7 +117,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
     {
         var shell = new DaqifiViewModel(new NullDialogService());
         var pane = Track(new DevicesPaneViewModel(shell));
-        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
         var justConnected = Nq1("9090539562006014105", "3.8.0");
 
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(justConnected));
@@ -137,12 +137,12 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
     {
         var shell = new DaqifiViewModel(new NullDialogService());
         var pane = Track(new DevicesPaneViewModel(shell));
-        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
         var justConnected = Nq1("9090539562006014105", installed);
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(justConnected));
 
-        shell.RecordFirmwareComparison(justConnected, installed, "3.9.0", outdated);
-        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+        shell.Firmware.RecordFirmwareComparison(justConnected, installed, "3.9.0", outdated);
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
 
         Assert.Equal(expected, pane.FirmwareStatusText);
     }
@@ -156,8 +156,8 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
     {
         var shell = new DaqifiViewModel(new NullDialogService());
         var pane = Track(new DevicesPaneViewModel(shell));
-        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
-        shell.RecordFirmwareComparison(Nq1("9090539562006014104", "3.8.0"), "3.8.0", "3.9.0", isOutdated: true);
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+        shell.Firmware.RecordFirmwareComparison(Nq1("9090539562006014104", "3.8.0"), "3.8.0", "3.9.0", isOutdated: true);
 
         var afterTheWrite = Nq1("9090539562006014104", "3.9.0");
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(afterTheWrite));
@@ -172,10 +172,10 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
     public void A_comparison_with_an_older_release_does_not_count()
     {
         var (shell, pane, _) = DrawerOpenOn("3.9.0", outdated: false);
-        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
         Assert.True(pane.SelectedDeviceFirmwareIsCurrent);
 
-        shell.SetLatestFirmwareRelease("3.10.0", "v3.10.0");
+        shell.Firmware.SetLatestFirmwareRelease("3.10.0", "v3.10.0");
 
         Assert.False(pane.SelectedDeviceFirmwareIsCurrent);
         Assert.Equal("Installed 3.9.0.", pane.FirmwareStatusText);
@@ -194,7 +194,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
     {
         var shell = new DaqifiViewModel(new NullDialogService());
         var pane = Track(new DevicesPaneViewModel(shell));
-        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
         var device = Nq1("9090539562006014105", reported);
 
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
@@ -242,9 +242,9 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
     public void A_chosen_file_puts_the_file_on_the_button_not_the_version()
     {
         var (shell, pane, _) = DrawerOpenOn("3.8.0", outdated: true);
-        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
 
-        shell.FirmwareFilePath = "/tmp/daqifi-569/firmware.hex";
+        shell.Firmware.FirmwareFilePath = "/tmp/daqifi-569/firmware.hex";
 
         Assert.Equal("UPDATE FROM FILE", pane.UpdateFirmwareButtonText);
     }
@@ -253,7 +253,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
     public void The_release_notes_link_goes_to_the_newest_release()
     {
         var (shell, pane, _) = DrawerOpenOn("3.8.0", outdated: true);
-        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
 
         Assert.Equal(
             new Uri("https://github.com/daqifi/daqifi-nyquist-firmware/releases/tag/v3.9.0"),
@@ -275,7 +275,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
         var announced = new List<string?>();
         pane.PropertyChanged += (_, e) => announced.Add(e.PropertyName);
 
-        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
 
         Assert.Contains(nameof(DevicesPaneViewModel.SelectedDeviceHasFirmwareUpdate), announced);
         Assert.Contains(nameof(DevicesPaneViewModel.SelectedDeviceFirmwareIsCurrent), announced);
@@ -294,7 +294,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
         var announced = new List<string?>();
         pane.PropertyChanged += (_, e) => announced.Add(e.PropertyName);
 
-        shell.FirmwareFilePath = "/tmp/daqifi-569/firmware.hex";
+        shell.Firmware.FirmwareFilePath = "/tmp/daqifi-569/firmware.hex";
 
         Assert.Contains(nameof(DevicesPaneViewModel.UpdateFirmwareButtonText), announced);
         Assert.Contains(nameof(DevicesPaneViewModel.ShowsFirmwareUpdateButton), announced);
@@ -308,7 +308,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
         pane.PropertyChanged += (_, e) => announced.Add(e.PropertyName);
         pane.Dispose();
 
-        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
 
         Assert.Empty(announced);
     }
@@ -328,8 +328,8 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
         var shell = new DaqifiViewModel(new NullDialogService());
         var pane = Track(new DevicesPaneViewModel(shell));
         var device = Nq1("9090539562006014104", "3.8.0");
-        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
-        shell.RecordFirmwareComparison(device, "3.8.0", "3.9.0", isOutdated: true);
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+        shell.Firmware.RecordFirmwareComparison(device, "3.8.0", "3.9.0", isOutdated: true);
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
         Assert.True(pane.SelectedDeviceHasFirmwareUpdate);
 
@@ -364,7 +364,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
     public async Task A_check_that_finds_no_release_leaves_the_drawer_on_the_installed_version()
     {
         var (shell, pane, device) = DrawerOpenOn("3.9.0", outdated: false);
-        shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
         Assert.True(pane.SelectedDeviceFirmwareIsCurrent);
         var downloads = new FakeFirmwareDownloadService();
         var coordinator = new FirmwareUpdateCoordinator(
@@ -456,7 +456,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
     {
         var (shell, pane, _) = DrawerOpenOn("3.9.0", outdated: false);
 
-        ((IFirmwareUpdateHost)shell).SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+        ((IFirmwareUpdateHost)shell.Firmware).SetLatestFirmwareRelease("3.9.0", "v3.9.0");
 
         Assert.True(pane.SelectedDeviceFirmwareIsCurrent);
     }
@@ -589,7 +589,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
     /// </summary>
     private sealed class ShellWithDevices(DaqifiViewModel shell, IStreamingDevice device) : IFirmwareUpdateHost
     {
-        private readonly IFirmwareUpdateHost _shell = shell;
+        private readonly IFirmwareUpdateHost _shell = shell.Firmware;
         public IStreamingDevice? SelectedDevice => _shell.SelectedDevice;
         public IReadOnlyList<IStreamingDevice> ConnectedDevices { get; } = [device];
         public string FirmwareFilePath { get => _shell.FirmwareFilePath; set => _shell.FirmwareFilePath = value; }
@@ -609,8 +609,8 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
             Task.FromResult(false);
         public Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public void RecordFirmwareComparison(IStreamingDevice d, string installedVersion, string latestVersion, bool isOutdated) =>
-            shell.RecordFirmwareComparison(d, installedVersion, latestVersion, isOutdated);
-        public void SetLatestFirmwareRelease(string version, string tag) => shell.SetLatestFirmwareRelease(version, tag);
+            shell.Firmware.RecordFirmwareComparison(d, installedVersion, latestVersion, isOutdated);
+        public void SetLatestFirmwareRelease(string version, string tag) => shell.Firmware.SetLatestFirmwareRelease(version, tag);
     }
 
     private (DaqifiViewModel Shell, DevicesPaneViewModel Pane, SerialStreamingDevice Device) DrawerOpenOn(
@@ -621,7 +621,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
         var device = Nq1("9090539562006014104", installed);
         // What the version check records for each device, against 3.9.0, before it announces the
         // newest release.
-        shell.RecordFirmwareComparison(device, installed, "3.9.0", outdated);
+        shell.Firmware.RecordFirmwareComparison(device, installed, "3.9.0", outdated);
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
         return (shell, pane, device);
     }
