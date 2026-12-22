@@ -32,7 +32,7 @@ public partial class DaqifiViewModel
     /// The run's time, or null when this app did not start the run: a device that already logged
     /// when it connected started at a time the app does not know.
     /// </param>
-    private sealed record ClosingSdRecording(IReadOnlyList<IStreamingDevice> Devices, TimeSpan? Duration);
+    internal sealed record ClosingSdRecording(IReadOnlyList<IStreamingDevice> Devices, TimeSpan? Duration);
 
     /// <summary>
     /// The SD card logs that the stop which follows ends. Call it before the stop. A device that
@@ -41,7 +41,7 @@ public partial class DaqifiViewModel
     /// </summary>
     private ClosingSdRecording SdRecordingAboutToClose() => new(
         ConnectedDevices.Where(d => d.Mode == DeviceMode.LogToDevice && _loggingDevices.IsKnownToBeSdLogging(d)).ToList(),
-        _isLogging ? _runClock?.Elapsed : null);
+        Run.IsOn ? _runClock?.Elapsed : null);
 
     /// <summary>
     /// Shows the notice for the SD card logs that a stop just ended (#1318). Only for a stop that no
