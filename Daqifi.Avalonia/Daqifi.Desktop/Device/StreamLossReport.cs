@@ -11,68 +11,60 @@ namespace Daqifi.Desktop.Device;
 /// refused because they are not finite numbers. Counts them, logs them, and holds what the next
 /// device message reports.
 /// </summary>
+/// <remarks>
+/// Losses arrive on Core's consumer thread, and a restart can reset the counts while a frame is still
+/// in decode. So a late loss can be loss 1 of the new session, and its real first loss is then loss 2.
+/// This is accepted: the counts decide only the log lines and the one notice. It is also why the throttle
+/// (<see cref="AbstractStreamingDevice.IsReportedDiscardOccurrence"/>) logs the first ten and not
+/// only powers of ten, which would keep the real first loss silent.
+/// </remarks>
 internal sealed class StreamLossReport(IAppLogger logger)
 {
     /// <summary>
-    /// How many non-finite readings have been discarded on each analog channel index in the
-    /// current streaming session — see <see cref="ReportNonFiniteReading"/> for why the tally is
-    /// per channel. Cleared with the failure counters above when streaming starts.
+    /// The refused readings of each analog channel index. Per channel, so that a channel that starts
+    /// to fail an hour into a run gets its own first log line, whatever the count of another channel.
     /// </summary>
-    /// <remarks>
-    /// Concurrent because the per-message path is reached from the transport's callback thread and
-    /// the counters above are already <see cref="Interlocked"/>-updated for the same reason.
-    /// </remarks>
-    private readonly ConcurrentDictionary<int, long> _nonFiniteReadingCounts = new();
+    private readonly ConcurrentDictionary<int, long> _refusedReadings = new();
 
-    private long _streamGapCount;
-    private long _streamGapTicks;
+    private long _gapCount;
+    private long _gapTicks;
 
-    // What the next device message reports (#334): the gaps and the refused readings since the
-    // message before it. OnCoreStreamFrameDecoded takes each with one Interlocked.Exchange, so each
-    // event is in exactly one message, whichever frame it happened in.
-    private int _unreportedStreamGaps;
-    private long _unreportedStreamGapTicks;
+    // What the next device message reports (#334). TakeUnreported empties each with one exchange, so
+    // each loss is in exactly one message.
+    private int _unreportedGaps;
+    private long _unreportedGapTicks;
     private int _unreportedRefusedReadings;
 
-    /// <summary>How many gaps Core found since the last <see cref="Reset"/>.</summary>
-    public long GapCount => Interlocked.Read(ref _streamGapCount);
+    public long GapCount => Interlocked.Read(ref _gapCount);
 
-    /// <summary>The sum of the gaps' lengths since the last <see cref="Reset"/>.</summary>
-    public TimeSpan GapTime => TimeSpan.FromTicks(Interlocked.Read(ref _streamGapTicks));
+    public TimeSpan GapTime => TimeSpan.FromTicks(Interlocked.Read(ref _gapTicks));
 
+    /// <summary>Starts a new session: every count goes back to zero.</summary>
     public void Reset()
     {
-        _nonFiniteReadingCounts.Clear();
-        Interlocked.Exchange(ref _streamGapCount, 0);
-        Interlocked.Exchange(ref _streamGapTicks, 0);
-        Interlocked.Exchange(ref _unreportedStreamGaps, 0);
-        Interlocked.Exchange(ref _unreportedStreamGapTicks, 0);
+        _refusedReadings.Clear();
+        Interlocked.Exchange(ref _gapCount, 0);
+        Interlocked.Exchange(ref _gapTicks, 0);
+        Interlocked.Exchange(ref _unreportedGaps, 0);
+        Interlocked.Exchange(ref _unreportedGapTicks, 0);
         Interlocked.Exchange(ref _unreportedRefusedReadings, 0);
     }
 
+    /// <summary>The losses since the last call, for the next device message.</summary>
     public (int Gaps, long GapTicks, int RefusedReadings) TakeUnreported() =>
-        (Interlocked.Exchange(ref _unreportedStreamGaps, 0),
-         Interlocked.Exchange(ref _unreportedStreamGapTicks, 0),
+        (Interlocked.Exchange(ref _unreportedGaps, 0),
+         Interlocked.Exchange(ref _unreportedGapTicks, 0),
          Interlocked.Exchange(ref _unreportedRefusedReadings, 0));
 
-    /// <summary>
-    /// Counts a gap Core found, logs it (throttled the way every per-message report here is), and
-    /// raises <see cref="StreamGapDetected"/> for the first gap of the session.
-    /// </summary>
-    /// <remarks>
-    /// Before this, the gap broke the live plot's line and nothing else: the session closed as a
-    /// normal session, and the user was not told that samples were missing (issue #595). The reset
-    /// in <see cref="InitializeStreaming"/> races a frame still in decode, as the sibling counters'
-    /// reset does; Core's frame gate keeps the previous session's frames out of the new one. The
-    /// throttle can hide the longest gap, so <see cref="StopStreaming"/> logs the totals.
-    /// </remarks>
+    /// <summary>Counts a gap Core found, and logs it if the throttle lets it through.</summary>
+    /// <returns>Whether it is the first gap of the session.</returns>
     public bool ReportGap(string deviceName, TimestampGapEventArgs gap)
     {
-        var occurrence = Interlocked.Increment(ref _streamGapCount);
+        var occurrence = Interlocked.Increment(ref _gapCount);
         var gapTicks = TimeSpan.FromSeconds(gap.SecondsSincePreviousMessage).Ticks;
-        Interlocked.Add(ref _streamGapTicks, gapTicks);
-        Interlocked.Increment(ref _unreportedStreamGaps);
-        Interlocked.Add(ref _unreportedStreamGapTicks, gapTicks);
+        Interlocked.Add(ref _gapTicks, gapTicks);
+        Interlocked.Increment(ref _unreportedGaps);
+        Interlocked.Add(ref _unreportedGapTicks, gapTicks);
 
         if (AbstractStreamingDevice.IsReportedDiscardOccurrence(occurrence))
         {
@@ -99,7 +91,7 @@ internal sealed class StreamLossReport(IAppLogger logger)
     /// and the lost time go to the log when the stream stops.
     /// </para>
     /// </remarks>
-    internal static string DescribeGap(string deviceName, TimestampGapEventArgs gap)
+    public static string DescribeGap(string deviceName, TimestampGapEventArgs gap)
     {
         var start = gap.Timestamp.AddSeconds(-gap.SecondsSincePreviousMessage)
             .ToString("T", CultureInfo.CurrentCulture);
@@ -109,67 +101,34 @@ internal sealed class StreamLossReport(IAppLogger logger)
     }
 
     /// <summary>
-    /// Reports a reading refused by <see cref="PublishCoreSample"/> for not being a finite
-    /// number, throttled the way every other per-message report in this class is.
+    /// Counts a reading that is not a finite number, and logs it if the throttle lets it through.
     /// </summary>
     /// <remarks>
-    /// <para>
-    /// Counted <b>per channel</b>, not once for the device, and that is the difference between a
-    /// diagnosis and a misleading silence: a board that starts emitting NaN on a second channel an
-    /// hour into a run would say nothing at all if the first channel had already pushed a shared
-    /// count past the next power of ten. Every channel gets its own occurrence 1.
-    /// </para>
-    /// <para>
-    /// The first <see cref="FullyLoggedFailureCount"/> occurrences on a channel are logged in
-    /// full and the report then thins to powers of ten — the same two-band shape
-    /// <see cref="ReportStreamProcessingFailure"/> uses, for the same reasons it documents at
-    /// length: a channel whose every reading is bad keeps announcing itself once per decade of
-    /// samples, which is often enough to be found and rare enough that it cannot flush the
-    /// bounded Sentry breadcrumb ring or turn the log into a write storm.
-    /// </para>
-    /// <para>
-    /// The opening band is not decoration, and a powers-of-ten-only throttle was wrong without
-    /// it. The per-session reset below races in-flight callbacks — a handler already past the
-    /// <c>IsStreaming</c> guard when a restart clears the tally can increment afterwards, which
-    /// pushes the new session's first real discard to occurrence 2. That race is accepted here
-    /// exactly as it is for the three sibling counters (closing it needs a stream generation
-    /// threaded through every dispatched message, real work in the per-message path to make a log
-    /// line's ordinal exact); what must not be accepted is the race turning a channel's first
-    /// discard <em>silent</em>, which is what powers of ten alone would have done.
-    /// </para>
-    /// <para>
-    /// <b>No notification</b>: it is a warning in the log plus a Sentry breadcrumb, the same answer
-    /// <c>SessionSampleWriter</c> gives for the rows it refuses. The count reaches the Log Summary
-    /// flyout as "Refused readings", through the next <see cref="DeviceMessage.RefusedReadings"/>
-    /// (#334). Otherwise what the user sees is the absence of the symptom — the Average stays a
-    /// number, and a channel whose readings are unusable stops updating rather than showing NaN.
-    /// </para>
+    /// There is no notification. The user sees the count in the Log Summary flyout, as "Refused
+    /// readings" (#334), and the channel stops updating.
     /// </remarks>
     public void ReportRefusedReading(string deviceName, IChannel channel, double value)
     {
-        var occurrence = _nonFiniteReadingCounts.AddOrUpdate(
+        var occurrence = _refusedReadings.AddOrUpdate(
             channel.Index, 1L, static (_, previous) => previous + 1);
         Interlocked.Increment(ref _unreportedRefusedReadings);
 
-        if (!AbstractStreamingDevice.IsReportedDiscardOccurrence(occurrence))
+        if (AbstractStreamingDevice.IsReportedDiscardOccurrence(occurrence))
         {
-            // Silent: the next power-of-ten report carries the count.
-            return;
+            logger.Warning(
+                $"Discarded a non-finite reading ({value.ToString("R", CultureInfo.InvariantCulture)}) from " +
+                $"channel {channel.Name} on {deviceName}: it is not a measurement and would corrupt this " +
+                $"channel's statistics for the rest of the session. " +
+                $"{occurrence.ToString(CultureInfo.InvariantCulture)} discarded on this channel so far " +
+                $"this session.");
         }
-
-        // Invariant formatting for the value, so a NaN or an infinity is written the way it is
-        // searched for regardless of the machine's locale.
-        logger.Warning(
-            $"Discarded a non-finite reading ({value.ToString("R", CultureInfo.InvariantCulture)}) from " +
-            $"channel {channel.Name} on {deviceName}: it is not a measurement and would corrupt this " +
-            $"channel's statistics for the rest of the session. " +
-            $"{occurrence.ToString(CultureInfo.InvariantCulture)} discarded on this channel so far " +
-            $"this session.");
     }
 
+    /// <summary>The readings refused this session on the analog channel with this index.</summary>
     public long RefusedReadings(int channelIndex) =>
-        _nonFiniteReadingCounts.TryGetValue(channelIndex, out var count) ? count : 0;
+        _refusedReadings.TryGetValue(channelIndex, out var count) ? count : 0;
 
+    /// <summary>Logs the gaps of the session. The throttle can leave out the longest one.</summary>
     public void LogTotals(string deviceName)
     {
         if (GapCount > 0)

@@ -13,7 +13,6 @@ using Daqifi.Core.Device.Network;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 using Daqifi.Desktop.Models;
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 using ScpiMessageProducer = Daqifi.Core.Communication.Producers.ScpiMessageProducer;
@@ -1414,8 +1413,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     /// <summary>
     /// Raised, on Core's consumer thread, for the FIRST gap Core finds in a streaming session of a
-    /// device (issue #595), with the notice to show: its text (<see cref="StreamLossReport.DescribeGap"/>) and
-    /// the device's serial. Once per device per session, however many gaps follow.
+    /// device (issue #595), with the notice to show: its text
+    /// (<see cref="StreamLossReport.DescribeGap"/>) and the device's serial. Once per device per
+    /// session, however many gaps follow.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -2603,40 +2603,24 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// <summary>
     /// How many occurrences of a per-message fault are logged in full before the report thins
     /// out to powers of ten — a decode failure (<see cref="ReportStreamProcessingFailure"/>) or a
-    /// discarded non-finite reading (<see cref="StreamLossReport.ReportRefusedReading"/>). Ten is enough to
-    /// capture a transient fault end to end while staying a small fraction of the bounded
-    /// breadcrumb ring.
+    /// discarded sample (<see cref="IsReportedDiscardOccurrence"/>). Ten is enough to capture a
+    /// transient fault end to end while staying a small fraction of the bounded breadcrumb ring.
     /// </summary>
     private const int FullyLoggedFailureCount = 10;
 
     /// <summary>
-    /// Whether the <paramref name="occurrence"/>-th discard on a channel gets a log line: the
-    /// first <see cref="FullyLoggedFailureCount"/> in full, then powers of ten.
+    /// Whether the <paramref name="occurrence"/>-th lost sample or stream gap gets a log line: the
+    /// first <see cref="FullyLoggedFailureCount"/> in full, then powers of ten. For the reason of the
+    /// first ones, see <see cref="StreamLossReport"/>.
     /// </summary>
-    /// <remarks>
-    /// Internal rather than private so the throttle can be pinned by a test — the same seam
-    /// <c>SummaryLogger.FormatStatuses</c> and <c>PlotLogger.BuildPlotStatsSummary</c> already
-    /// use, and the only way to hold the opening band in place: <see cref="AppLogger"/> discards
-    /// its NLog logger in test mode, so the lines themselves cannot be asserted on, and narrowing
-    /// this back to powers of ten alone would silently reintroduce the hole
-    /// <see cref="StreamLossReport.ReportRefusedReading"/> describes.
-    /// </remarks>
     internal static bool IsReportedDiscardOccurrence(long occurrence) =>
         occurrence < FullyLoggedFailureCount || IsPowerOfTen(occurrence);
 
     /// <summary>
     /// How many non-finite readings this device has discarded on the analog channel with
-    /// <paramref name="channelIndex"/> since streaming last started.
+    /// <paramref name="channelIndex"/> since streaming last started. Read by the tests.
     /// </summary>
-    /// <remarks>
-    /// Visible to <c>Daqifi.Avalonia.Tests</c> only, via InternalsVisibleTo in
-    /// Daqifi.Avalonia.csproj. It is the tally <see cref="StreamLossReport.ReportRefusedReading"/> draws its
-    /// occurrence number from, and the only way to pin that the tally is kept per channel rather
-    /// than per device — <see cref="AppLogger"/> is a singleton that discards its NLog logger in
-    /// test mode, so the warning line itself cannot be asserted on.
-    /// </remarks>
-    internal long DiscardedNonFiniteReadings(int channelIndex) =>
-        _losses.RefusedReadings(channelIndex);
+    internal long DiscardedNonFiniteReadings(int channelIndex) => _losses.RefusedReadings(channelIndex);
 
     /// <summary>Whether <paramref name="value"/> is 1, 10, 100, 1000, …</summary>
     private static bool IsPowerOfTen(long value)
