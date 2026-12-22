@@ -3187,7 +3187,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         var closed = _runClosedByDeviceLoss;
         _runClosedByDeviceLoss = null;
 
-        ShowDeviceLostNotice(reason, dropped, RunOutcomeOfDeviceLoss(closed), closed?.Session?.Name, closed?.Save);
+        ShowDeviceLostNotice(reason, dropped, RunOutcomeOfDeviceLoss(closed, dropped), closed?.Session?.Name, closed?.Save);
     }
 
     /// <summary>
@@ -3258,8 +3258,17 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     }
 
     /// <summary>What the drop did to the run, for the connection-lost notice.</summary>
-    private DeviceLostNotice.RunOutcome RunOutcomeOfDeviceLoss(ClosedRun? closed)
+    private DeviceLostNotice.RunOutcome RunOutcomeOfDeviceLoss(ClosedRun? closed, IStreamingDevice? dropped)
     {
+        // The board writes this log itself, so the loss of the cable does not have to end it (#1439).
+        if (dropped is { IsLoggingToSdCard: true })
+        {
+            // The list can still hold the dropped device here: see _runClosedByDeviceLoss.
+            return ConnectedDevices.Any(d => !ReferenceEquals(d, dropped) && _loggingDevices.IsKnownToBeSdLogging(d))
+                ? DeviceLostNotice.RunOutcome.SdCardLogOthersContinue
+                : DeviceLostNotice.RunOutcome.SdCardLog;
+        }
+
         if (closed is not null)
         {
             if (!closed.WasRecording)

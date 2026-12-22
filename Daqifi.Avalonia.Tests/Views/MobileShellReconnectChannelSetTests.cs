@@ -97,6 +97,31 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         Assert.Equal([0], SelectedInPicker());
     }
 
+    /// <summary>
+    /// #1439: a device with its own power goes on with the log on its SD card without the cable. The
+    /// phone said nothing about the log, at the loss and at the next connect.
+    /// </summary>
+    [Fact]
+    public void After_a_drop_during_a_log_to_the_device_the_phone_says_where_the_log_is()
+    {
+        var first = NewDevice(out _);
+        Connect(first);
+        _shell.IsLoggingToDevice = true;
+
+        first.DetachCore();
+        first.RaisePropertyChanged(nameof(AbstractStreamingDevice.IsConnected));
+        Assert.StartsWith("Lost connection to", _shell.Status, StringComparison.Ordinal);
+        Assert.EndsWith(DeviceLostNotice.SdCardLogText, _shell.Status, StringComparison.Ordinal);
+
+        Connect(NewDevice(out _));
+        Assert.EndsWith(DeviceLostNotice.SdCardLogEndedText, _shell.Status, StringComparison.Ordinal);
+
+        // Only the next connect says it.
+        _shell.DisconnectCommand.Execute(null);
+        Connect(NewDevice(out _));
+        Assert.DoesNotContain("log", _shell.Status, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Back destroys the shell on Android, and the process stays: the next shell gets the set too.</summary>
     [Fact]
     public void A_new_shell_gets_the_set_that_the_old_shell_kept()
