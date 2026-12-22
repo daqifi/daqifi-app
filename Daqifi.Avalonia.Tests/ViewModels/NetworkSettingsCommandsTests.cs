@@ -190,7 +190,7 @@ public sealed class NetworkSettingsCommandsTests
         Assert.Null(bench.Editor.ApplyHint);
     }
 
-    /// <summary>An open network gets no password, so its box cannot take one.</summary>
+    /// <summary>An open network gets no password, so its box cannot take one. No box takes an edit during an apply.</summary>
     [Fact]
     public void The_password_box_follows_the_security()
     {
@@ -200,6 +200,13 @@ public sealed class NetworkSettingsCommandsTests
         Assert.True(bench.Editor.CanEditPassword);
 
         bench.Enter(new(Security: WifiSecurityType.None));
+
+        Assert.False(bench.Editor.CanEditPassword);
+        Assert.Contains(nameof(NetworkSettingsEditor.CanEditPassword), changed);
+
+        bench.Enter(new(Security: WifiSecurityType.WpaPskPhrase));
+        changed.Clear();
+        bench.Editor.IsApplying = true;
 
         Assert.False(bench.Editor.CanEditPassword);
         Assert.Contains(nameof(NetworkSettingsEditor.CanEditPassword), changed);
