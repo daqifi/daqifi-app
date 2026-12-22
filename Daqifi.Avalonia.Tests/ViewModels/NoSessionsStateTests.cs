@@ -119,7 +119,7 @@ public sealed class NoSessionsStateTests : IDisposable
     {
         LoggingMode? recording = LoggingMode.Stream;
         var appLogs = new LoggedSessionsMobileViewModel(() => [], action => { action(); return Task.CompletedTask; }, () => recording);
-        await WaitUntilLoadedAsync(appLogs);
+        await Eventually.True(() => appLogs.Loaded && !appLogs.IsBusy);
 
         Assert.True(appLogs.HasNoSessions);
         Assert.Equal(Recording, appLogs.NoSessionsTitle);
@@ -127,19 +127,9 @@ public sealed class NoSessionsStateTests : IDisposable
 
         recording = null;
         appLogs.RefreshSessions();
-        await WaitUntilLoadedAsync(appLogs);
+        await Eventually.True(() => appLogs.Loaded && !appLogs.IsBusy);
 
         Assert.Equal("NO LOGGED SESSIONS", appLogs.NoSessionsTitle);
         Assert.StartsWith("In Live Graph, turn on", appLogs.NoSessionsText, StringComparison.Ordinal);
-    }
-
-    private static async Task WaitUntilLoadedAsync(LoggedSessionsMobileViewModel appLogs)
-    {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        while (!appLogs.Loaded || appLogs.IsBusy)
-        {
-            Assert.True(DateTime.UtcNow < deadline, "the APP LOGS load never finished");
-            await Task.Delay(10);
-        }
     }
 }

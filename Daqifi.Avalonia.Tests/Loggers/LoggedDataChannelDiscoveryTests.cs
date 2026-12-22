@@ -682,15 +682,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
             .GetMethod("FetchViewportDataFromDb", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(logger, [halfX, (end - Start) / 10000.0]);
 
-        // Await the refresh; do not spin for it (#1179). The refresh is a Task.Run from this
-        // pool thread, so it waits in this thread's own queue. A spin keeps the thread, and on a
-        // busy pool no other thread takes the work: the refresh did not finish in 30 s.
-        var refreshEnd = DateTime.UtcNow + TimeSpan.FromSeconds(30);
-        while (logger.IsRefiningData)
-        {
-            Assert.True(DateTime.UtcNow < refreshEnd, "the zoom refresh did not finish");
-            await Task.Delay(10);
-        }
+        await Eventually.True(() => !logger.IsRefiningData, "The zoom refresh did not finish.");
 
         Assert.True(TracePoints() >= 0.9 * inHalf, $"desktop zoom: S2 trace has {TracePoints()} of {inHalf} rows");
     }

@@ -1,6 +1,5 @@
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
-using Microsoft.EntityFrameworkCore;
 using Xunit;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -55,13 +54,6 @@ public class LoggingManagerSubscribeReplacingStaleTests
         public bool Active { get; set; }
         public override bool IsDigital => false;
         public override bool IsAnalog => true;
-    }
-
-    /// <summary>Nothing on the subscribe path may touch the database.</summary>
-    private sealed class UnusedContextFactory : IDbContextFactory<LoggingContext>
-    {
-        public LoggingContext CreateDbContext() =>
-            throw new InvalidOperationException("Channel subscription must not touch the database.");
     }
 
     private static LoggingManager NewManager() => new(new UnusedContextFactory());
