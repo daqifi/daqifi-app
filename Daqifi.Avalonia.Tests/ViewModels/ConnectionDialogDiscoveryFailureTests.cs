@@ -327,17 +327,16 @@ public class ConnectionDialogDiscoveryFailureTests
         var failed = Finder(viewModel.Value, wifi)!;
         var fault = HandlerOf<ContinuousDiscoveryErrorEventArgs>(failed, "ScanError");
         var replaced = false;
-        SetPrivateField(viewModel.Value, "_marshalToUiThread", (Action<Action>)(action =>
+        viewModel.Value.UiThread = new TestUiThread
         {
-            if (!replaced)
+            BeforeInvoke = () =>
             {
+                if (replaced) { return; }
                 replaced = true;
                 _ = Stop(viewModel.Value, wifi);
                 Start(viewModel.Value, wifi);
-            }
-
-            action();
-        }));
+            },
+        };
 
         for (var i = 0; i < MaxConsecutiveDiscoveryFaults; i++)
         {
@@ -1230,9 +1229,8 @@ public class ConnectionDialogDiscoveryFailureTests
     }
 
     /// <summary>
-    /// A view model with no bootloader watcher, its UI marshal replaced by a direct call (outside a
-    /// running Avalonia app <c>Dispatcher.UIThread</c> is never pumped), both finder seams replaced by
-    /// scripted stand-ins that open nothing, the busy ports of each pass report scripted (a scripted
+    /// A view model with no bootloader watcher, both finder seams replaced by scripted stand-ins that
+    /// open nothing, the busy ports of each pass report scripted (a scripted
     /// finder cannot put them in Core's report), and the scan cadence shortened.
     /// </summary>
     private static ClosingViewModel CreateViewModel(
@@ -1245,7 +1243,6 @@ public class ConnectionDialogDiscoveryFailureTests
         IReadOnlyCollection<string>? deniedPorts = null)
     {
         var viewModel = new ConnectionDialogViewModel(null!, null);
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
         SetPrivateField(
             viewModel,
             "_busyPortsOf",

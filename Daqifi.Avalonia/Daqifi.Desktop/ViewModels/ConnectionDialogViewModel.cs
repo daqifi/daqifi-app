@@ -8,12 +8,12 @@ using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.Device.WiFiDevice;
 using Daqifi.Desktop.DialogService;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.View;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Threading;
 using System.Collections;
 using System.Collections.ObjectModel;
 using Daqifi.Core.Communication.Transport;
@@ -63,33 +63,15 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private volatile bool _hidFirmwareDialogOpen;
 
     /// <summary>
-    /// How this view model marshals onto the UI thread. Nothing in the app ever reassigns it — it is an
-    /// instance field rather than a direct call to <see cref="InvokeOnUiThread"/> only so a test can
-    /// replace it by reflection (not <c>readonly</c>, because reflection may refuse an init-only field).
-    /// <para>
-    /// The seam is not cosmetic. Outside a running Avalonia application <c>Dispatcher.UIThread</c> binds
-    /// itself to whichever thread touches it first and nothing ever pumps it, so
-    /// <see cref="InvokeOnUiThread"/>'s blocking <c>Invoke</c> never returns when it is reached from any
-    /// other thread — and xUnit gives no thread affinity across tests. Without this, the firmware-pause
-    /// tests would deadlock the test host instead of failing.
-    /// </para>
+    /// How this view model reaches the UI thread. Core's discovery and connect callbacks come from its
+    /// own threads.
     /// </summary>
-    private Action<Action> _marshalToUiThread = InvokeOnUiThread;
-
-    /// <summary>
-    /// Queues work on the UI thread to run after the current work, never inline. The Firmware tab's
-    /// selection is kept from the watcher's <c>CollectionChanged</c>, which reaches this view model
-    /// before the bound <c>ListBox</c> has seen the change, so the selection must wait for the list
-    /// (issue #802). A field only so a test can run the work inline by reflection, because the test
-    /// host never pumps <c>Dispatcher.UIThread</c>.
-    /// </summary>
-    private Action<Action> _queueOnUiThread = static action => Dispatcher.UIThread.Post(action);
+    internal UiThread UiThread { get; set; } = UiThread.App;
 
     /// <summary>
     /// How this view model creates the serial finder. Nothing in the app ever reassigns it — it is a
     /// field rather than a direct <c>new</c> only so a test can replace it by reflection (not
-    /// <c>readonly</c>, because reflection may refuse an init-only field), the same seam and for the
-    /// same kind of reason as <see cref="_marshalToUiThread"/> above.
+    /// <c>readonly</c>, because reflection may refuse an init-only field).
     /// </summary>
     /// <remarks>
     /// A real <c>SerialDeviceFinder</c> opens every DAQiFi VID/PID COM port on the machine the moment
@@ -508,12 +490,12 @@ public partial class ConnectionDialogViewModel : ObservableObject
             DeviceLost = HandleCoreWifiDeviceLost,
             PassCompleted = report =>
             {
-                if (report.LiveDeviceCount == 0) { _marshalToUiThread(() => WiFiScanFoundNothing = true); }
+                if (report.LiveDeviceCount == 0) { InvokeOnUiThread(() => WiFiScanFoundNothing = true); }
             },
             // The give-up has to reach the dialog, not just the log: the animated "Scanning…" text
             // looks the same over a scan that has stopped for good (issue #290). Not over a scan that
             // a firmware update restarted while this waited for the UI thread.
-            GaveUp = () => _marshalToUiThread(() =>
+            GaveUp = () => InvokeOnUiThread(() =>
             {
                 if (_wifiScan!.IsRunning) { return; }
                 WiFiDiscoveryError =
@@ -535,7 +517,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             DeviceDiscovered = HandleCoreSerialDeviceDiscovered,
             DeviceLost = HandleCoreSerialDeviceLost,
             PassCompleted = UpdateSerialPortBusyHint,
-            GaveUp = () => _marshalToUiThread(() =>
+            GaveUp = () => InvokeOnUiThread(() =>
             {
                 if (_serialScan!.IsRunning) { return; }
                 SerialDiscoveryError =
@@ -576,7 +558,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     {
         // Marshal onto the UI thread: the event is raised from the firmware coordinator's async flow,
         // and the discovery start/stop paths mutate bound collections.
-        _marshalToUiThread(() =>
+        InvokeOnUiThread(() =>
         {
             if (_closed) { return; }
 
@@ -606,7 +588,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.OnBootloaderFlashInProgressChanged
     private void OnBootloaderFlashInProgressChanged(object? sender, EventArgs e)
     {
-        _marshalToUiThread(() =>
+        InvokeOnUiThread(() =>
         {
             if (_closed || _watcher == null || _watcher.IsFlashInProgress) { return; }
 
@@ -649,7 +631,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private void OnHidDevicesChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
     {
         OnPropertyChanged(nameof(HasNoHidDevices));
-        _queueOnUiThread(() => KeepSelectionInList(AvailableHidDevices, SelectedHidDevices));
+        // Queued, never inline: this change reaches us before the bound ListBox has seen it, so the
+        // selection must wait for the list (issue #802).
+        UiThread.Post(() => KeepSelectionInList(AvailableHidDevices, SelectedHidDevices));
     }
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.StartConnectionFinders
@@ -680,7 +664,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
         // Drop the devices of the previous scan when discovery starts again after a stop: the list
         // outlives the scan that filled it, and keeps devices that no longer answer (issue #621).
-        _marshalToUiThread(() =>
+        InvokeOnUiThread(() =>
         {
             if (clearDiscoveredDevices)
             {
@@ -744,7 +728,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         // As in StartWiFiFinder. The case that bites here is the resume after a firmware flash: the
         // board can come back under a different port name, and the old row would stay next to the new
         // one, with a port that no longer exists and the old firmware version (issue #621).
-        _marshalToUiThread(() =>
+        InvokeOnUiThread(() =>
         {
             SerialDiscoveryError = null;
             SerialPortBusyHint = null;
@@ -781,7 +765,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             // Here on the scan thread, not in the marshal below: it lists the processes of the machine.
             var anotherWindowIsOpen = busyPorts.Any(port => port.Holders.Count == 0) && _isAnotherWindowOpen();
             var deniedPorts = busyPorts.Select(port => port.PortName).Where(_isPortAccessDenied).ToList();
-            _marshalToUiThread(() =>
+            InvokeOnUiThread(() =>
             {
                 var hint = SerialPortHolderCheck.DescribeBusyPorts(
                     busyPorts, ownProcessId, _connectedSerialPorts(), ownProcessName, anotherWindowIsOpen, deniedPorts);
@@ -791,7 +775,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             return;
         }
 
-        _marshalToUiThread(() =>
+        InvokeOnUiThread(() =>
         {
             SerialPortBusyHint = null;
             SerialScanFoundNothing = false;
@@ -1003,7 +987,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         if (device is not SerialStreamingDevice serial) { return await _connectDevice(device); }
 
         serial.PortStillInUseChanged = inUse =>
-            _marshalToUiThread(() => connecting.ShowPortInUse(inUse ? serial.PortName : null));
+            InvokeOnUiThread(() => connecting.ShowPortInUse(inUse ? serial.PortName : null));
         try
         {
             return await _connectDevice(device);
@@ -1377,7 +1361,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             var portName = e.DeviceInfo.PortName?.Trim();
             if (string.IsNullOrWhiteSpace(portName)) { return; }
 
-            _marshalToUiThread(() =>
+            InvokeOnUiThread(() =>
             {
                 if (!_serialScan.IsCurrent(sender)) { return; }
 
@@ -1404,7 +1388,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             var key = WifiDeviceKey(e.DeviceInfo);
             if (key is null) { return; }
 
-            _marshalToUiThread(() =>
+            InvokeOnUiThread(() =>
             {
                 if (!_wifiScan.IsCurrent(sender)) { return; }
 
@@ -1435,7 +1419,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             return;
         }
 
-        _marshalToUiThread(() =>
+        InvokeOnUiThread(() =>
         {
             // Only the current finder may touch the list, and only here can that be checked: this
             // action can land behind the start that replaced the finder. A late find would then put a
@@ -1501,16 +1485,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     }
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.InvokeOnUiThread
-    private static void InvokeOnUiThread(Action action)
-    {
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        Dispatcher.UIThread.Invoke(action);
-    }
+    private void InvokeOnUiThread(Action action) => UiThread.Invoke(action);
 
     #endregion
 
@@ -1529,7 +1504,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             return;
         }
 
-        _marshalToUiThread(() =>
+        InvokeOnUiThread(() =>
         {
             // As in AddSerialDeviceFromDiscovery.
             if (!_wifiScan.IsCurrent(sender)) { return; }
