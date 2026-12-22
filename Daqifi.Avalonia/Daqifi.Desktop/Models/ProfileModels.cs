@@ -78,13 +78,25 @@ public partial class ProfileDevice : ObservableObject
     private string deviceSerialNo;
 
     /// <summary>
-    /// The label the profile editor shows for this entry ("Nyquist 1 E898"), the rule the other
-    /// screens use (<see cref="Daqifi.Desktop.Device.DeviceLabels.ForStored"/>, issue #836). The
-    /// stored part number gives the type; an entry without one uses its stored device name.
+    /// The label the profile editor shows for this entry, the rule the other screens use:
+    /// <see cref="FriendlyName"/>, else "Nyquist 1 E898"
+    /// (<see cref="Daqifi.Desktop.Device.DeviceLabels.ForStored"/>, issue #836). The stored part
+    /// number gives the type; an entry without one uses its stored device name.
     /// </summary>
     // Downstream-only: no upstream counterpart.
-    public string DeviceLabel => Daqifi.Desktop.Device.DeviceLabels.ForStored(
-        string.IsNullOrWhiteSpace(DevicePartName) ? DeviceName : DevicePartName, DeviceSerialNo);
+    public string DeviceLabel => string.IsNullOrWhiteSpace(FriendlyName)
+        ? Daqifi.Desktop.Device.DeviceLabels.ForStored(
+            string.IsNullOrWhiteSpace(DevicePartName) ? DeviceName : DevicePartName, DeviceSerialNo)
+        : FriendlyName;
+
+    /// <summary>
+    /// The name the owner gave the board, or blank: it has none, or the profile was saved before
+    /// the name was stored (issue #1415). The board can be away, so the profile keeps it.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DeviceLabel))]
+    private string? friendlyName;
     [ObservableProperty]
     private string macAddress;
     [ObservableProperty]

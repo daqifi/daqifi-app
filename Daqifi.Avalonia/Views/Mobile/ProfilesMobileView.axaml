@@ -338,21 +338,25 @@
                             Padding="14,12"
                             Margin="0,0,0,10">
                       <StackPanel Spacing="10">
-                        <StackPanel Orientation="Horizontal" Spacing="10">
+                        <!-- A name can have 31 characters: the serial then goes to the next line. -->
+                        <WrapPanel>
                           <Border Background="{DynamicResource SurfaceActive}"
                                   BorderBrush="{DynamicResource BorderBright}"
                                   BorderThickness="1"
                                   CornerRadius="4"
-                                  Padding="8,4">
+                                  Padding="8,4"
+                                  Margin="0,0,10,0">
                             <TextBlock Text="{Binding DeviceLabel}"
+                                       TextWrapping="Wrap"
                                        Foreground="{DynamicResource TextPrimary}"
                                        FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"/>
                           </Border>
                           <TextBlock Text="{Binding DeviceSerialNo, Converter={StaticResource SerialDisplay}}"
                                      Foreground="{DynamicResource TextTertiary}"
                                      FontSize="{DynamicResource FontSizeSmall}"
-                                     VerticalAlignment="Center"/>
-                        </StackPanel>
+                                     VerticalAlignment="Center"
+                                     Margin="0,4"/>
+                        </WrapPanel>
                         <!-- Issue #798: the slider moves through stops up to MaxSamplingFrequency;
                              the box takes any exact rate. The card is narrow on a phone, so the
                              slider has its own row. Issue #915: ScrollSafe, so a swipe that starts
