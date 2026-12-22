@@ -195,18 +195,13 @@ public partial class ConnectionManager : ObservableObject
     // @port: Daqifi.Desktop.ConnectionManager.ReconcileDeviceAfterUpdate
     private void ReconcileDeviceAfterUpdate(IStreamingDevice device)
     {
-        // @port-divergence: upstream marshals via UiThreadHelper.InvokeOnUiThread and, after the
-        // teardown, sets a SCOPED LastDisconnectReason ("… did not reconnect after the firmware update.
-        // Power-cycle …") which its NotifyConnection handler surfaces as that specific message. The port
-        // has no LastDisconnectReason — its NotifyConnection handler shows a FIXED generic "Device
-        // disconnected unexpectedly." So raising NotifyConnection here would pop that alarming,
-        // contradictory dialog right after the firmware coordinator already showed the correct outcome
-        // dialog (e.g. the JumpingToApplication "firmware installed, power-cycle" message) — two conflicting
-        // dialogs for one event. Instead do teardown ONLY: Unsubscribe + Disconnect clean up the stale
-        // entry (the device-list UI updates from the resulting ConnectedDevices change), and all user
-        // messaging is left to the firmware coordinator, which owns the success/failure dialog. Marshal
-        // with UiThread.Post (non-blocking; this setter can fire from the firmware
-        // task's continuation thread).
+        // @port-divergence: upstream also shows a disconnect message here. The port does not: the
+        // firmware coordinator has already shown the result of the update, and a second dialog could
+        // contradict it.
+        //
+        // Always posted, also from the UI thread, and not RunOrPost as in OnDeviceConnectionLost. The
+        // caller clears DeviceBeingUpdated in the finally block of the update. A disconnect in there
+        // would run before the update has cleaned up, and an exception from it would stop the cleanup.
         UiThread.Post(() =>
         {
             // Post is deferred, so a NEW firmware update for this device may have started between the
@@ -221,7 +216,7 @@ public partial class ConnectionManager : ObservableObject
 
             foreach (var channel in device.DataChannels)
             {
-                LoggingManager.Instance.Unsubscribe(channel);
+                UnsubscribeChannel(channel);
             }
 
             Disconnect(device);
