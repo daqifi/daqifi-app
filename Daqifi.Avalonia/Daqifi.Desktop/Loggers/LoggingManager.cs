@@ -748,6 +748,23 @@ public partial class LoggingManager : ObservableObject
     /// </summary>
     internal TimeSpan SessionSaveWait { get; set; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// How a session save puts its result on the UI thread. A seam for the tests, as in
+    /// <see cref="DatabaseLogger"/>: they run no UI thread, so the blocking call never returned there
+    /// and each save kept a pool thread until the process ended (#1315). The app never sets it.
+    /// </summary>
+    internal Action<Action> MarshalToUiThread { get; set; } = static action =>
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            Dispatcher.UIThread.Invoke(action);
+        }
+    };
+
     public bool IsSavingSession =>
         Volatile.Read(ref _sessionsBeingSaved) > 0
         || Loggers?.OfType<DatabaseLogger>().Any(l => l.HasUnsavedSamples) == true;
@@ -1934,19 +1951,11 @@ public partial class LoggingManager : ObservableObject
             // Marshal the in-memory mutation onto the UI thread so the
             // PropertyChanged notification fires on the dispatcher and
             // bindings update safely (WPF Application.Current.Dispatcher -> Dispatcher.UIThread).
-            if (!Dispatcher.UIThread.CheckAccess())
-            {
-                Dispatcher.UIThread.Invoke(() =>
-                {
-                    session.SampleCount = count;
-                    session.Duration = duration;
-                });
-            }
-            else
+            MarshalToUiThread(() =>
             {
                 session.SampleCount = count;
                 session.Duration = duration;
-            }
+            });
 
             return count;
         }
