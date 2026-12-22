@@ -2,12 +2,15 @@ using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Tests.Views;
 using Daqifi.Avalonia.Views;
 using Daqifi.Avalonia.Views.Mobile;
+using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device.Network;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Device.UsbDevice;
 using Daqifi.Desktop.DialogService;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
 
@@ -158,6 +161,95 @@ public sealed class NetworkSettingsCommandsTests
         bench.Enter(new(Mode: WifiMode.SelfHosted));
 
         Assert.Equal("Enter a password of 8 to 63 characters.", bench.PasswordError);
+    }
+
+    /// <summary>
+    /// "Settings applied" needs the answer of the device: the commands of an apply get none. The real
+    /// USB device and the real Core device read the status reply of a scripted board. All cases at the
+    /// same time, because each one connects and waits.
+    /// </summary>
+    [Fact]
+    public async Task Applied_shows_only_when_the_device_reports_the_settings()
+    {
+        var taken = Task.Run(() => ApplyOverUsbAsync("Lab B", reported: "Lab B"));
+        var defaultName = Task.Run(() => ApplyOverUsbAsync("DAQiFi", reported: "DAQiFi-95AC"));
+        var refused = Task.Run(() => ApplyOverUsbAsync("Lab B", reported: "Old net"));
+        var silent = Task.Run(() => ApplyOverUsbAsync("Lab B", reported: null));
+        await Task.WhenAll(taken, defaultName, refused, silent);
+
+        Assert.Equal((true, null, null), Result(await taken));
+        Assert.Equal((true, null, null), Result(await defaultName));
+        Assert.Equal((false, null, NetworkSettingsEditor.NotTakenText), Result(await refused));
+        Assert.Equal("Old net", (await refused).Ssid);
+        Assert.Equal((false, NetworkSettingsEditor.NotConfirmedText, null), Result(await silent));
+
+        static (bool, string?, string?) Result(NetworkSettingsEditor editor) => (editor.Applied, editor.Note, editor.Error);
+    }
+
+    /// <summary>Connects, applies <paramref name="ssid"/>, and answers the status request after the
+    /// apply with <paramref name="reported"/>, or not at all when it is null.</summary>
+    private static async Task<NetworkSettingsEditor> ApplyOverUsbAsync(string ssid, string? reported)
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        var sent = false;
+        using var transport = new ScriptedReplyTransport(command =>
+        {
+            sent |= command == "SYSTem:COMMunicate:LAN:APPLY";
+            using var board = ScriptedReplyTransport.Board(sent ? Status(reported) : Status("Old net"));
+            return board.ReplyFor(command);
+        }) { IsUsbConnection = true };
+        var device = new UsbStreamingDevice(transport, "Bench");
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var editor = new NetworkSettingsEditor(() => false) { Device = device };
+            editor.Ssid = ssid;
+            editor.Password = "site-pass";
+
+            await editor.ApplyCommand.ExecuteAsync(null).WaitAsync(Timeout);
+
+            Assert.True(sent);
+            return editor;
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    private static DaqifiOutMessage? Status(string? ssid) => ssid is null ? null : new DaqifiOutMessage
+    {
+        DevicePn = "Nq1",
+        DeviceFwRev = "3.9.1",
+        DeviceSn = 1001,
+        TimestampFreq = 50_000_000,
+        AnalogInPortNum = 16,
+        DigitalPortNum = 16,
+        WifiInfMode = (uint)WifiMode.ExistingNetwork,
+        WifiSecurityMode = (uint)WifiSecurityType.WpaPskPhrase,
+        Ssid = ssid,
+    };
+
+    /// <summary>Over WiFi the apply ends the connection, so the text says how to connect again.</summary>
+    [Theory]
+    [InlineData(WifiMode.ExistingNetwork, "Settings sent. The device now joins \"Lab B\"")]
+    [InlineData(WifiMode.SelfHosted, "Settings sent. The device now starts its own network \"Lab B\"")]
+    public async Task Over_wifi_the_result_says_what_happens_next(WifiMode mode, string start)
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        var device = new RecordingStreamingDevice(connectionType: ConnectionType.Wifi) { ReportsNetworkSettings = () => null };
+        device.NetworkConfiguration.Mode = mode;
+        device.NetworkConfiguration.SecurityType = WifiSecurityType.None;
+        device.NetworkConfiguration.Ssid = "Lab B";
+        var editor = new NetworkSettingsEditor(() => false) { Device = device };
+
+        await editor.ApplyCommand.ExecuteAsync(null);
+
+        Assert.StartsWith(start, editor.Note, StringComparison.Ordinal);
+        Assert.False(editor.Applied);
+
+        editor.Ssid = "Lab C";
+        Assert.Null(editor.Note);
     }
 
     /// <summary>One side's editor over a device with a recording transport.</summary>

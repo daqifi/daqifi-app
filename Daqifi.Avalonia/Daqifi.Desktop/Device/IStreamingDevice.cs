@@ -3,6 +3,7 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
+using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Channel;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using Daqifi.Core.Device.Network;
@@ -303,6 +304,18 @@ public interface IStreamingDevice : IDevice
 
     // @port: Daqifi.Desktop.Device.IStreamingDevice.UpdateNetworkConfiguration
     Task UpdateNetworkConfiguration();
+
+    /// <summary>
+    /// The WiFi settings that the device itself reports now, or <c>null</c> when they are not known.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="UpdateNetworkConfiguration"/> gets no answer: it completes also when the device
+    /// refuses the settings. Firmware 3.9.1 refuses an apply for up to 30 s after another one, and
+    /// keeps its old settings; its status reply gives the settings in use. Only a USB device can
+    /// answer: an apply ends a WiFi connection.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    Task<ReportedNetworkSettings?> ReadNetworkSettingsAsync() => Task.FromResult<ReportedNetworkSettings?>(null);
 
     /// <summary>
     /// What the device's WiFi is doing now, as last read by <see cref="RefreshWifiLinkStateAsync"/>,

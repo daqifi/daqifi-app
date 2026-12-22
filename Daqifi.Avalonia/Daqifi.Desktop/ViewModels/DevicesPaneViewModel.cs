@@ -667,7 +667,8 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
 
     private void OnNetworkSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(NetworkSettingsEditor.Applied) && _shell?.NetworkSettings.Applied == true)
+        if ((e.PropertyName == nameof(NetworkSettingsEditor.Applied) && _shell?.NetworkSettings.Applied == true)
+            || (e.PropertyName == nameof(NetworkSettingsEditor.Note) && _shell?.NetworkSettings.Note is not null))
         {
             // The device restarts its WiFi with the new settings, so follow it until it has a link.
             RefreshWifiStatus(SelectedDevice, untilLinked: true);

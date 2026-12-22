@@ -218,6 +218,10 @@
                     Command="{Binding NetworkSettings.ApplyCommand}" />
             <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"
                        Text="Stop streaming to change the network settings." />
+            <TextBlock Classes="hint" IsVisible="{Binding NetworkSettings.IsApplying}"
+                       Text="The device restarts its WiFi now. This takes a few seconds." />
+            <TextBlock Classes="hint" Text="{Binding NetworkSettings.Note}"
+                       IsVisible="{Binding NetworkSettings.Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding NetworkSettings.Applied}">
               <i:Icon Value="mdi-check-circle-outline" FontSize="16" Foreground="{DynamicResource StatusGreen}" />
               <TextBlock Text="Settings applied" FontSize="{DynamicResource FontSizeCaption}"

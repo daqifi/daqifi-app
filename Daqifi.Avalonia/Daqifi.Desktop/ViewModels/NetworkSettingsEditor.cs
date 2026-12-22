@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using Daqifi.Core.Device.Network;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Device.Firmware;
 
 namespace Daqifi.Desktop.ViewModels;
 
@@ -25,6 +26,14 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
     /// <summary>Shown when the settings in the boxes are not the ones the last apply sent.</summary>
     internal const string ChangedDuringApplyText =
         "The device got the settings from before your change. Press APPLY NETWORK SETTINGS to send the new ones.";
+
+    /// <summary>Shown when the device reports other settings after the apply than the ones it was sent.</summary>
+    internal const string NotTakenText =
+        "The device did not take the new settings. The boxes show the ones it has. Wait 30 seconds, then enter the new settings again.";
+
+    /// <summary>Shown when a USB device does not report its settings after the apply.</summary>
+    internal const string NotConfirmedText =
+        "Settings sent, but the device did not confirm them. Press APPLY NETWORK SETTINGS to send them again.";
 
     private IStreamingDevice? _device;
 
@@ -127,9 +136,16 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
 
     #region Apply
 
-    /// <summary>"Settings applied" is about the values in the boxes, so it shows until the next edit or apply.</summary>
+    /// <summary>
+    /// "Settings applied": the device reported the settings of the last apply. It is about the values
+    /// in the boxes, so it shows until the next edit or apply.
+    /// </summary>
     [ObservableProperty]
     private bool _applied;
+
+    /// <summary>What happens next after an apply that the device did not confirm, or null.</summary>
+    [ObservableProperty]
+    private string? _note;
 
     /// <summary>Why the last apply failed, or null.</summary>
     [ObservableProperty]
@@ -149,6 +165,17 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
     {
         public static SentSettings From(NetworkConfiguration configuration) =>
             new(configuration.Mode, configuration.SecurityType, configuration.Ssid, configuration.Password);
+
+        /// <summary>
+        /// True when the device reports these settings. It never reports its password. It adds a part
+        /// of its MAC address to the default name "DAQiFi", and the reader removes outer spaces.
+        /// </summary>
+        public bool Match(ReportedNetworkSettings reported)
+        {
+            var ssid = Ssid?.Trim();
+            return reported.Mode == Mode && reported.SecurityType == SecurityType
+                && (reported.Ssid == ssid || (ssid == "DAQiFi" && reported.Ssid?.StartsWith("DAQiFi-", StringComparison.Ordinal) == true));
+        }
     }
 
     /// <summary>
@@ -182,16 +209,30 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
         try
         {
             var failure = await Send(device);
-
-            // The editor shows a different device now, which did not get these settings.
-            if (!ReferenceEquals(device, Device)) { return; }
-
             if (failure is null && SentSettings.From(device.NetworkConfiguration) != sent)
             {
                 failure = ChangedDuringApplyText;
             }
+            var reported = failure is null ? await device.ReadNetworkSettingsAsync() : null;
 
-            Applied = failure is null;
+            // The editor shows a different device now, which did not get these settings.
+            if (!ReferenceEquals(device, Device)) { return; }
+
+            if (reported is { Mode: { } mode, Ssid: { } ssid, SecurityType: { } securityType })
+            {
+                Applied = sent.Match(reported);
+                if (!Applied)
+                {
+                    failure = NotTakenText;
+                    (device.NetworkConfiguration.Mode, device.NetworkConfiguration.Ssid, device.NetworkConfiguration.SecurityType) =
+                        (mode, ssid, securityType);
+                    Refresh();
+                }
+            }
+            else if (failure is null)
+            {
+                Note = DescribeSent(device.ConnectionType, sent);
+            }
             Error = failure;
         }
         finally
@@ -199,6 +240,15 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
             IsApplying = false;
         }
     }
+
+    /// <summary>An apply ends a WiFi connection, so there the text says how to connect again.</summary>
+    private static string DescribeSent(ConnectionType connection, SentSettings sent) =>
+        connection != ConnectionType.Wifi ? NotConfirmedText
+        : sent.Mode == WifiMode.SelfHosted
+            ? $"Settings sent. The device now starts its own network \"{sent.Ssid}\", so this connection ends. " +
+              "Join that network, then connect to the device again."
+            : $"Settings sent. The device now joins \"{sent.Ssid}\", so this connection ends. Connect to it again from " +
+              "that network. If you cannot find it, connect it over USB and check the network name and the password.";
 
     /// <summary>
     /// No firmware update, no run (#699), and settings the device can take as typed (#700), so it cannot
@@ -213,6 +263,7 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
     public void ClearResult()
     {
         Applied = false;
+        Note = null;
         Error = null;
     }
 

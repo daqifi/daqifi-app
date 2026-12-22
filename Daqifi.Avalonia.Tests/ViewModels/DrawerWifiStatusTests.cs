@@ -282,6 +282,7 @@ public class DrawerWifiStatusTests
         await apply;
 
         Assert.False(shell.NetworkSettings.Applied);
+        Assert.Null(shell.NetworkSettings.Note);
         Assert.Null(shell.NetworkSettings.Error);
         Assert.False(shell.NetworkSettings.IsApplying);
         await Task.Delay(TimeSpan.FromMilliseconds(50));
@@ -313,12 +314,12 @@ public class DrawerWifiStatusTests
         var tile = new DeviceTileViewModel(new ScriptedWifiDevice(WifiLinkState.NoLink) { Connected = true });
         pane.OpenSettingsCommand.Execute(tile);
         await shell.NetworkSettings.ApplyCommand.ExecuteAsync(null);
-        Assert.True(shell.NetworkSettings.Applied);
+        Assert.Equal(NetworkSettingsEditor.NotConfirmedText, shell.NetworkSettings.Note);
 
         pane.CloseSettingsCommand.Execute(null);
         pane.OpenSettingsCommand.Execute(tile);
 
-        Assert.False(shell.NetworkSettings.Applied);
+        Assert.Null(shell.NetworkSettings.Note);
     }
 
     /// <summary>

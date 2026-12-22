@@ -904,6 +904,12 @@
                                            VerticalAlignment="Center"/>
                             </StackPanel>
 
+                            <TextBlock Text="The device restarts its WiFi with the new settings, so the app loses this connection."
+                                       IsVisible="{Binding !SelectedTile.IsUsb}"
+                                       FontSize="11"
+                                       Margin="0,10,0,0"
+                                       Foreground="{DynamicResource TextSecondary}"
+                                       TextWrapping="Wrap"/>
                             <Button Theme="{StaticResource AccentPillButton}"
                                     Content="APPLY NETWORK SETTINGS"
                                     HorizontalAlignment="Right"
@@ -920,6 +926,19 @@
                                        FontSize="11"
                                        Margin="0,4,0,0"
                                        Foreground="{DynamicResource TextSecondary}"
+                                       TextWrapping="Wrap"/>
+
+                            <TextBlock Text="The device restarts its WiFi now. This takes a few seconds."
+                                       IsVisible="{Binding Shell.NetworkSettings.IsApplying}"
+                                       FontSize="11"
+                                       Margin="0,10,0,0"
+                                       Foreground="{DynamicResource TextSecondary}"
+                                       TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding Shell.NetworkSettings.Note}"
+                                       IsVisible="{Binding Shell.NetworkSettings.Note, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                       FontSize="11"
+                                       Margin="0,10,0,0"
+                                       Foreground="{DynamicResource TextPrimary}"
                                        TextWrapping="Wrap"/>
 
                             <StackPanel Orientation="Horizontal"
