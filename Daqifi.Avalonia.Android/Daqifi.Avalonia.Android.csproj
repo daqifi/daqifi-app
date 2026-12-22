@@ -64,6 +64,22 @@
 	</PropertyGroup>
 
 	<!--
+	  Start-up profile (#844). A Release build compiles ahead of time (AOT) only the methods that a
+	  profile names, and the SDK's own profile names none of Avalonia or of this app. So the phone
+	  compiled about 9,000 methods in each cold start, which took most of its time.
+	  startup.aotprofile names the methods that a cold start of this app uses.
+
+	  A method that is gone or renamed is skipped, and the phone compiles a new one as before. So an
+	  old profile is safe, only slower. To record it again: tools/android-startup-profile/README.md.
+	-->
+	<ItemGroup Condition="'$(RecordStartupProfile)' != 'true'">
+		<AndroidAotProfile Include="startup.aotprofile" />
+	</ItemGroup>
+	<PropertyGroup Condition="'$(RecordStartupProfile)' == 'true'">
+		<DefineConstants>$(DefineConstants);RECORD_STARTUP_PROFILE</DefineConstants>
+	</PropertyGroup>
+
+	<!--
 	  Release signing for the Play upload.
 
 	  No secret lives in this file. The keystore path is supplied per machine,
