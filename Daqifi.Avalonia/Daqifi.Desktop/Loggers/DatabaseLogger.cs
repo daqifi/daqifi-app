@@ -709,7 +709,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         {
             var envelope = await read;
             var minimapData = envelope is null ? null : PrepareMinimapData(seriesList, envelope.Points, envelope.Gaps);
-            _marshalToUiThread(() =>
+            UiThread.Invoke(() =>
             {
                 // ClearPlot, on this thread, forgets this read when another session opens.
                 if (_envelopeCts != cts) { return; }

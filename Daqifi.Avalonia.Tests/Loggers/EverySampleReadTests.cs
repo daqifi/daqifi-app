@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 using Daqifi.Avalonia.Views.Mobile;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Microsoft.Data.Sqlite;
@@ -272,23 +274,25 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
 
     private DatabaseLogger OpenOnDesktop(out UiQueue ui)
     {
-        var queue = ui = new UiQueue();
-        var logger = new DatabaseLogger(TestDatabase.Contexts(session.Database));
-        typeof(DatabaseLogger).GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)queue.Invoke);
+        ui = new UiQueue();
+        var logger = new DatabaseLogger(TestDatabase.Contexts(session.Database)) { UiThread = ui };
         logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
         return logger;
     }
 
     /// <summary>Stands in for the UI thread: the work of a background read waits until the test runs it.</summary>
-    private sealed class UiQueue
+    private sealed class UiQueue : UiThread
     {
         private readonly int _testThread = Environment.CurrentManagedThreadId;
-        private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _waiting = new();
+        private readonly ConcurrentQueue<Action> _waiting = new();
 
-        public void Invoke(Action action)
+        public override bool IsCurrent => Environment.CurrentManagedThreadId == _testThread;
+
+        public override void Post(Action action) => _waiting.Enqueue(action);
+
+        public override void Invoke(Action action)
         {
-            if (Environment.CurrentManagedThreadId == _testThread) { action(); } else { _waiting.Enqueue(action); }
+            if (IsCurrent) { action(); } else { Post(action); }
         }
 
         public async Task RunUntil(Func<bool> done)
