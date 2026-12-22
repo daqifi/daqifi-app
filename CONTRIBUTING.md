@@ -23,6 +23,9 @@ windows, plots, buttons, layout, or export belongs here.
 
 ## Submitting code changes
 
+Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. It is the map of the code: what runs where,
+on which thread, and where to start a change.
+
 All code changes go through a pull request:
 
 1. Fork the repo (or branch, if you have write access) — `feature/short-description`,

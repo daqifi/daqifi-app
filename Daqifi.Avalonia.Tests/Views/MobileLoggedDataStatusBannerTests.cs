@@ -75,6 +75,25 @@ public class MobileLoggedDataStatusBannerTests
         Assert.Equal(string.Empty, appLogs.StatusMessage);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_picker_that_does_not_open_says_what_to_do_next(bool all)
+    {
+        var session = new LoggingSession { ID = 5, Name = "Session 5" };
+        var appLogs = new LoggedSessionsMobileViewModel(() => [session],
+            action => { action(); return Task.CompletedTask; })
+        {
+            SaveFileResolver = _ => throw new InvalidOperationException("no picker"),
+            SaveFolderResolver = () => throw new InvalidOperationException("no picker"),
+        };
+        await Eventually.True(() => appLogs.Loaded && !appLogs.IsBusy);
+
+        await (all ? appLogs.ExportAllCommand.ExecuteAsync(null) : appLogs.ExportSessionCommand.ExecuteAsync(session));
+
+        Assert.EndsWith(" Nothing was exported. Try again.", appLogs.StatusMessage);
+    }
+
     /// <summary>The phone app has no log view, so no message of this pane may send the user to one.</summary>
     [Fact]
     public void No_message_of_the_pane_says_see_logs()
