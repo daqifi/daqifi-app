@@ -3,6 +3,7 @@ using Daqifi.Avalonia.Tests.Exporter;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.SdCard;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
 using Google.Protobuf;
@@ -139,8 +140,8 @@ public sealed class SdCardImportDeviceLabelTests : IDisposable
     }
 
     /// <summary>
-    /// A file that states no serial can be of any board, also when one with no serial is there. It stores
-    /// an empty serial, as a CSV import does (#1431).
+    /// A file that states no serial can be of any board, also when one with no serial is there. The word
+    /// that is stored for the serial does not show (#1431).
     /// </summary>
     [Fact]
     public async Task A_file_with_no_serial_stores_no_label()
@@ -154,7 +155,7 @@ public sealed class SdCardImportDeviceLabelTests : IDisposable
         AssertNoSerialAndNoLabel(result);
     }
 
-    /// <summary>"Unknown" is what an import stored for no serial before #1431, so it is no board, also when a file says it.</summary>
+    /// <summary>"Unknown" is what an import stores for no serial, so it is no board, also when a file says it.</summary>
     [Fact]
     public async Task A_file_whose_serial_is_the_word_Unknown_is_a_file_with_no_serial()
     {
@@ -171,13 +172,10 @@ public sealed class SdCardImportDeviceLabelTests : IDisposable
     private void AssertNoSerialAndNoLabel(SdCardImportResult result)
     {
         var row = RowOf(result.Session.ID);
-        Assert.Equal(string.Empty, row.DeviceSerialNo);
+        Assert.Equal(DeviceSerials.NotStated, row.DeviceSerialNo);
         Assert.Null(row.DeviceLabel);
         Assert.Equal("Nyquist 1", row.ShownLabel);
-        using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
-        Assert.All(
-            context.Samples.Where(s => s.LoggingSessionID == result.Session.ID).Select(s => s.DeviceSerialNo).ToList(),
-            serial => Assert.Equal(string.Empty, serial));
+        Assert.Null(new DeviceLegendGroup(row.DeviceSerialNo, row.ShownLabel).SerialDisplay);
     }
 
     #endregion

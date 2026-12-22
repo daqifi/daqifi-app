@@ -48,7 +48,7 @@ public class DeviceLabelsTests
     [InlineData("Nq1", null, "Nyquist 1")]
     [InlineData(null, null, "Device")]
     [InlineData("", "", "Device")]
-    // What an import stored for a log with no serial before #1431: it showed "Device nown".
+    // What an SD import stores for a log with no serial. It showed "Device nown" (#1431).
     [InlineData(null, "Unknown", "Device")]
     [InlineData("Nq1", "Unknown", "Nyquist 1")]
     public void A_stored_device_is_labelled_by_its_type_and_hex_serial_tail(

@@ -201,7 +201,7 @@ public static class DeviceLabels
         return display.Length > SerialTailLength ? display[^SerialTailLength..] : display;
     }
 
-    /// <summary>The serial in its display form, or empty when it names no device: "Unknown" made "Device nown" (#1431).</summary>
+    /// <summary>The serial in its display form, or empty when it names no device.</summary>
     private static string SerialText(string? serial) =>
         DeviceSerials.NamesADevice(serial) ? DeviceSerials.ToDisplay(serial).Trim() : string.Empty;
 }
