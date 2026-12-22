@@ -3,6 +3,7 @@ using System.Net;
 using System.Reflection;
 using System.Xml.Linq;
 using Daqifi.Core.Device.Discovery;
+using Daqifi.Desktop;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
@@ -32,13 +33,10 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// </para>
 ///
 /// <para>
-/// In the <c>ConnectionManager</c> singleton collection because <c>StartSerialDiscovery</c> reads
-/// <c>ConnectionManager.Instance.IsFirmwareUpdateInProgress</c> and refuses to start while it is set.
 /// Nothing here opens a port or a socket: every finder is a scripted stand-in installed through the
 /// view model's own seams.
 /// </para>
 /// </summary>
-[Collection(ConnectionManagerSingletonCollection.Name)]
 public class ConnectionDialogDiscoveryFailureTests
 {
     /// <summary>
@@ -1242,7 +1240,7 @@ public class ConnectionDialogDiscoveryFailureTests
         bool anotherWindowIsOpen = false,
         IReadOnlyCollection<string>? deniedPorts = null)
     {
-        var viewModel = new ConnectionDialogViewModel(null!, null);
+        var viewModel = new ConnectionDialogViewModel(null!, null, connectionManager: new ConnectionManager(() => [], _ => { }));
         SetPrivateField(
             viewModel,
             "_busyPortsOf",

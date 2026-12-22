@@ -854,7 +854,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         var core = new TestCoreDevice("core", transport, NullLogger.Instance);
         core.Connect();
         core.Metadata = core.Metadata with { FirmwareVersion = versionBeforeFlash };
-        var device = new SerialStreamingDevice("COM-TEST-570", core);
+        var device = new SerialStreamingDevice("COM-TEST-570", core) { NetworkRestartWaitEnd = transport.LanApplySent };
         device.Metadata = device.Metadata with { PartNumber = "Nq1" };
         device.DeviceVersion = versionBeforeFlash;
         return new Harness(transport, core, device);

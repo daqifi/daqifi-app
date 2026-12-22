@@ -3,6 +3,7 @@ using Daqifi.Avalonia.Tests.Views;
 using Daqifi.Avalonia.Views;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Core.Communication.Messages;
+using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Device.Network;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.UsbDevice;
@@ -79,9 +80,17 @@ public sealed class NetworkSettingsCommandsTests
         .. Commit,
     ];
 
-    /// <summary>
-    /// All cases at the same time: Core waits 2 s in each apply for the WiFi module to restart.
-    /// </summary>
+    /// <summary>The app keeps Core's wait for the WiFi module to restart, and gives a device 5 s to
+    /// answer. Only the tests make these short.</summary>
+    [Fact]
+    public void The_app_uses_the_real_times()
+    {
+        var device = new ShellTestDevice("Bench");
+
+        Assert.False(device.NetworkRestartWaitEnd.CanBeCanceled);
+        Assert.Equal(TimeSpan.FromSeconds(5), device.NetworkSettingsReplyTimeout);
+    }
+
     [Theory]
     [InlineData(Side.Desktop)]
     [InlineData(Side.Phone)]
@@ -122,12 +131,16 @@ public sealed class NetworkSettingsCommandsTests
     [InlineData(Side.Phone)]
     public async Task An_edit_during_an_apply_is_refused(Side side)
     {
+        using var restart = new CancellationTokenSource();
         using var bench = new Bench(side, "old-password");
+        bench.Device.NetworkRestartWaitEnd = restart.Token;
         bench.Enter(new(Ssid: "Lab B"));
 
         var apply = bench.ApplyAsync();
+        Assert.True(bench.WaitForSentText("LAN:APPLY"));
         Assert.False(apply.IsCompleted);
         bench.Enter(new(Mode: WifiMode.SelfHosted, Ssid: "Later"));
+        await restart.CancelAsync();
         await apply.WaitAsync(Timeout);
 
         Assert.Equal(Wpa(1, "Lab B", "old-password"), bench.SentCommands);
@@ -342,13 +355,24 @@ public sealed class NetworkSettingsCommandsTests
     {
         Daqifi.Desktop.App.InitializeMobile();
         var sent = false;
+        var restart = new CancellationTokenSource();
         using var transport = new ScriptedReplyTransport(command =>
         {
-            sent |= command == "SYSTem:COMMunicate:LAN:APPLY";
+            if (command == "SYSTem:COMMunicate:LAN:APPLY")
+            {
+                sent = true;
+                _ = restart.CancelAsync(); // Not on this thread: it is Core's writer.
+            }
+            if (command == ScpiMessageProducer.GetCapabilitiesJson.Data.Trim())
+            {
+                // With no answer, the connect waits 3 s.
+                return "**ERROR: -113,\"Undefined header\"\r\n"u8.ToArray();
+            }
+
             using var board = ScriptedReplyTransport.Board(sent ? Status(reported, security) : Status("Old net"));
             return board.ReplyFor(command);
         }) { IsUsbConnection = true };
-        var device = new UsbStreamingDevice(transport, "Bench");
+        var device = new UsbStreamingDevice(transport, "Bench") { NetworkRestartWaitEnd = restart.Token };
         try
         {
             Assert.True(device.Connect(), device.LastConnectError?.ToString());
@@ -356,6 +380,8 @@ public sealed class NetworkSettingsCommandsTests
             editor.Ssid = ssid;
             editor.Password = "site-pass";
             editor.SecurityType = security;
+            var replyTimeout = device.NetworkSettingsReplyTimeout;
+            if (reported is null) { device.NetworkSettingsReplyTimeout = TimeSpan.FromMilliseconds(200); }
 
             await editor.ApplyCommand.ExecuteAsync(null).WaitAsync(Timeout);
 
@@ -364,6 +390,7 @@ public sealed class NetworkSettingsCommandsTests
             {
                 edit?.Invoke(editor);
                 reported = answersLate;
+                device.NetworkSettingsReplyTimeout = replyTimeout;
                 // The second answer comes after the device object has handled the first one.
                 Assert.Equal(answersLate, (await device.ReadNetworkSettingsAsync())?.Ssid);
                 Assert.Equal(answersLate, (await device.ReadNetworkSettingsAsync())?.Ssid);
@@ -428,7 +455,11 @@ public sealed class NetworkSettingsCommandsTests
             Daqifi.Desktop.App.InitializeMobile();
             _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
             _core.Connect();
-            Device = new ShellTestDevice("Bench") { Connection = ConnectionType.Usb };
+            Device = new ShellTestDevice("Bench")
+            {
+                Connection = ConnectionType.Usb,
+                NetworkRestartWaitEnd = _transport.LanApplySent,
+            };
             Device.AttachCore(_core);
             Device.NetworkConfiguration = new NetworkConfiguration
             {
@@ -454,6 +485,8 @@ public sealed class NetworkSettingsCommandsTests
 
         public string[] SentCommands =>
             _transport.SentText.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+
+        public bool WaitForSentText(string fragment) => _transport.WaitForSentText(fragment, Timeout);
 
         public NetworkSettingsEditor Editor => _desktop?.NetworkSettings ?? _phone!.NetworkSettings;
 

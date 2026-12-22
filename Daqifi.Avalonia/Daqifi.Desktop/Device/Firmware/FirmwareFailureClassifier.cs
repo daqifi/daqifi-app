@@ -136,7 +136,7 @@ public static class FirmwareFailureClassifier
     /// <see cref="BuildInstalledButNotReconnectedMessage"/>: the firmware is installed, power-cycle.
     /// </description></item>
     /// <item><description>
-    /// Every other failure is logged at Error. The text is a summary, then Core's
+    /// Every other failure is logged at Error. The text says that the update did not complete, then Core's
     /// <see cref="FirmwareUpdateException.RecoveryGuidance"/>. Core owns that guidance: since Core
     /// 1.10.0 it says what the failed flash left on the board (<see cref="Pic32FlashCondition"/>: not
     /// changed, a clean bootloader that is safe to re-flash, or possibly half-flashed), so the app
@@ -185,15 +185,18 @@ public static class FirmwareFailureClassifier
         var summary = $"Firmware update failed during '{exception.Operation}' ({exception.FailedState}).";
         logger.Error(exception, summary);
 
-        if (string.IsNullOrWhiteSpace(exception.RecoveryGuidance))
+        var guidance = "Try the firmware update again.";
+        if (!string.IsNullOrWhiteSpace(exception.RecoveryGuidance))
         {
-            return new FirmwareFailureReport(FirmwareInstalled: false, summary);
+            guidance = exception.RecoveryGuidance;
+            logger.Warning($"Firmware recovery guidance: {guidance}");
         }
 
-        logger.Warning($"Firmware recovery guidance: {exception.RecoveryGuidance}");
+        // The step and the state are names of Core, for support, so they come last (#1439).
         return new FirmwareFailureReport(
             FirmwareInstalled: false,
-            $"{summary}{Environment.NewLine}{Environment.NewLine}Suggested recovery: {exception.RecoveryGuidance}");
+            $"The firmware update did not complete.{Environment.NewLine}{Environment.NewLine}{guidance}" +
+            $"{Environment.NewLine}{Environment.NewLine}Details: {exception.Operation.TrimEnd('.')} ({exception.FailedState}).");
     }
     #endregion
 }

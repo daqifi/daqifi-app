@@ -17,7 +17,6 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// the port can still be open when the connect opens it.
 /// </summary>
 /// <remarks>The device's real <c>Connect</c> runs, over a scripted board.</remarks>
-[Collection(ConnectionManagerSingletonCollection.Name)]
 public sealed class ConnectionDialogOwnProbeTests
 {
     private const string PortName = "COM-TEST-1331";
@@ -207,7 +206,7 @@ public sealed class ConnectionDialogOwnProbeTests
 
     private static ConnectionDialogViewModel Dialog(Port port, bool reportedBusy)
     {
-        var viewModel = new ConnectionDialogViewModel(null!, null);
+        var viewModel = new ConnectionDialogViewModel(null!, null, connectionManager: new ConnectionManager(() => [], _ => { }));
         SetPrivateField(viewModel, "_serialScanInterval", TimeSpan.FromMilliseconds(1));
         SetPrivateField(viewModel, "_isAnotherWindowOpen", (Func<bool>)(() => false));
         SetPrivateField(

@@ -3048,6 +3048,19 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     private static bool HasSameSettings(NetworkConfiguration one, NetworkConfiguration other) =>
         (one.Mode, one.SecurityType, one.Ssid, one.Password) == (other.Mode, other.SecurityType, other.Ssid, other.Password);
 
+    /// <summary>
+    /// Ends the 2 s that Core waits at the end of an apply, while the WiFi module restarts. For tests;
+    /// the app never cancels it. Cancel it only after <c>LAN:APPLY</c> is sent: before that, Core stops
+    /// the apply.
+    /// </summary>
+    internal CancellationToken NetworkRestartWaitEnd { get; set; }
+
+    /// <summary>
+    /// How long a USB device gets to answer <c>ReadNetworkSettingsAsync</c>. Settable only so that a
+    /// test of a device that does not answer is short.
+    /// </summary>
+    internal TimeSpan NetworkSettingsReplyTimeout { get; set; } = PostRestartNetworkSettings.DefaultTimeout;
+
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.UpdateNetworkConfiguration
     public async Task UpdateNetworkConfiguration()
     {
@@ -3063,7 +3076,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         try
         {
             var sent = NetworkConfiguration.Clone();
-            await coreDevice.UpdateNetworkConfigurationAsync(NetworkConfiguration);
+            await coreDevice.UpdateNetworkConfigurationAsync(NetworkConfiguration, NetworkRestartWaitEnd);
 
             // The device now holds these settings, and no status reply follows an apply (issue
             // #644, review of PR #646). A firmware update compares what the device reports after

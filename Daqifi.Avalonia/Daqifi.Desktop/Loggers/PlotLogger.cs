@@ -493,11 +493,24 @@ public partial class PlotLogger : ObservableObject, ILogger
     #endregion
 
     #region Constructor
+    private readonly LoggingManager? _loggingManager;
+
+    // Read at each use, not in the constructor: the first read builds the app's instance.
+    private IReadOnlyList<IChannel> SubscribedChannels =>
+        (_loggingManager ?? LoggingManager.Instance).SubscribedChannels;
+
     /// <summary>A plot whose pending queue holds at most <paramref name="maxPendingSamples"/>
     /// samples. For tests, so the overflow path can be reached with a few samples.</summary>
     internal PlotLogger(int maxPendingSamples) : this()
     {
         _maxPendingSamples = maxPendingSamples;
+    }
+
+    /// <summary>A plot that reads the channels of <paramref name="loggingManager"/>. For tests, so
+    /// they do not need the app host, which <see cref="LoggingManager.Instance"/> needs.</summary>
+    internal PlotLogger(LoggingManager loggingManager) : this()
+    {
+        _loggingManager = loggingManager;
     }
 
     /// <summary>
@@ -790,7 +803,7 @@ public partial class PlotLogger : ObservableObject, ILogger
     {
         var key = (DeviceSerialNo, channelName);
 
-        var subscribedChannel = LoggingManager.Instance?.SubscribedChannels
+        var subscribedChannel = SubscribedChannels
             .FirstOrDefault(ch => ch.DeviceSerialNo == DeviceSerialNo && ch.RecordedName == channelName);
 
         // The label that the legend shows (#816), else one made from the serial alone.
@@ -882,29 +895,26 @@ public partial class PlotLogger : ObservableObject, ILogger
             // Mirror each subscribed channel's visibility and name onto its series. A change here needs
             // a redraw even when no new sample has arrived, e.g. a channel hidden while the device is idle.
             var layoutChanged = false;
-            if (LoggingManager.Instance != null) // Ensure LoggingManager instance is available
+            // The names of now, not those of the recording: the lane, the tracker and the saved image
+            // must agree with the legend after a rename (#1278). Two equal names stay apart here.
+            var names = LoggingManager.RecordedNamesFor(SubscribedChannels);
+            foreach (var (channel, name) in names)
             {
-                // The names of now, not those of the recording: the lane, the tracker and the saved image
-                // must agree with the legend after a rename (#1278). Two equal names stay apart here.
-                var names = LoggingManager.RecordedNamesFor(LoggingManager.Instance.SubscribedChannels);
-                foreach (var (channel, name) in names)
+                // The series is keyed by the name the samples carry, which is not the channel's
+                // current name after a rename during the session (#668).
+                var key = (channel.DeviceSerialNo, channel.RecordedName);
+                if (LoggedChannels.TryGetValue(key, out var series))
                 {
-                    // The series is keyed by the name the samples carry, which is not the channel's
-                    // current name after a rename during the session (#668).
-                    var key = (channel.DeviceSerialNo, channel.RecordedName);
-                    if (LoggedChannels.TryGetValue(key, out var series))
+                    if (series.IsVisible != channel.IsVisible)
                     {
-                        if (series.IsVisible != channel.IsVisible)
-                        {
-                            series.IsVisible = channel.IsVisible;
-                            layoutChanged = true;
-                        }
+                        series.IsVisible = channel.IsVisible;
+                        layoutChanged = true;
+                    }
 
-                        if (series.Title != name)
-                        {
-                            series.Title = name;
-                            layoutChanged = true;
-                        }
+                    if (series.Title != name)
+                    {
+                        series.Title = name;
+                        layoutChanged = true;
                     }
                 }
             }

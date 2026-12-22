@@ -102,10 +102,10 @@ public sealed class UpdateBlockerConditionTests : IDisposable
     [Fact]
     public void FirmwareUploadFromTheDevicesPane_HoldsTheUpdate_UntilItEnds()
     {
-        _viewModel.IsFirmwareUploading = true;
+        _viewModel.Firmware.IsFirmwareUploading = true;
         Assert.Equal(UpdateBlocker.FirmwareUpdate, _viewModel.CurrentUpdateBlocker());
 
-        _viewModel.IsFirmwareUploading = false;
+        _viewModel.Firmware.IsFirmwareUploading = false;
         Assert.Equal(UpdateBlocker.None, _viewModel.CurrentUpdateBlocker());
     }
 

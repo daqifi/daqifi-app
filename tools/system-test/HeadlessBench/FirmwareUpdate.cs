@@ -15,7 +15,7 @@ using Daqifi.Desktop.ViewModels;
 //   HeadlessBench --port <p> --out <dir> --fw-update latest --i-know-this-erases-wifi
 //
 // The row is FW-UPDATE, and it drives the same path as the Devices drawer's UPDATE button:
-// shell.UploadFirmwareCommand, its "Update firmware?" prompt (shell.FirmwareUpdateConfirm), and the
+// shell.Firmware.UploadFirmwareCommand, its "Update firmware?" prompt (shell.Firmware.FirmwareUpdateConfirm), and the
 // FirmwareUpdateCoordinator behind both. The prompt is the last thing before a write — the
 // coordinator resolves the release (or checks the file) BEFORE it and touches the device only AFTER
 // a "yes" — so a dry run answers CANCEL there, and has then proved everything up to the flash.
@@ -106,18 +106,18 @@ internal static partial class HeadlessBench
             switch (e.PropertyName)
             {
                 // UploadFirmwareProgress goes back to 0 when a run ends (#570), so the peak is the record.
-                case nameof(DaqifiViewModel.UploadFirmwareProgress): maxPic32 = Math.Max(maxPic32, shell.UploadFirmwareProgress); break;
-                case nameof(DaqifiViewModel.UploadWiFiProgress): maxWifi = Math.Max(maxWifi, shell.UploadWiFiProgress); break;
-                case nameof(DaqifiViewModel.FirmwareUpdateStatusText):
-                    if (!string.IsNullOrEmpty(shell.FirmwareUpdateStatusText) && (statuses.Count == 0 || statuses[^1] != shell.FirmwareUpdateStatusText))
+                case nameof(FirmwareUpdateViewModel.UploadFirmwareProgress): maxPic32 = Math.Max(maxPic32, shell.Firmware.UploadFirmwareProgress); break;
+                case nameof(FirmwareUpdateViewModel.UploadWiFiProgress): maxWifi = Math.Max(maxWifi, shell.Firmware.UploadWiFiProgress); break;
+                case nameof(FirmwareUpdateViewModel.FirmwareUpdateStatusText):
+                    if (!string.IsNullOrEmpty(shell.Firmware.FirmwareUpdateStatusText) && (statuses.Count == 0 || statuses[^1] != shell.Firmware.FirmwareUpdateStatusText))
                     {
-                        statuses.Add(shell.FirmwareUpdateStatusText);
+                        statuses.Add(shell.Firmware.FirmwareUpdateStatusText);
                     }
                     break;
             }
         }
 
-        shell.PropertyChanged += Watch;
+        shell.Firmware.PropertyChanged += Watch;
         Task? flashRun = null;
         try
         {
@@ -136,7 +136,7 @@ internal static partial class HeadlessBench
             // a file, the path the drawer's file picker writes.
             shell.SelectedIndex = DevicesTabIndex;
             OpenDeviceDrawer(devicesPane, device);
-            shell.FirmwareFilePath = _fwUpdate == FirmwareLatest ? string.Empty : _fwUpdate!;
+            shell.Firmware.FirmwareFilePath = _fwUpdate == FirmwareLatest ? string.Empty : _fwUpdate!;
             Pump();
 
             // The coordinator returns WITHOUT A WORD for a device that is not USB or not a serial
@@ -147,8 +147,8 @@ internal static partial class HeadlessBench
             if (device is not SerialStreamingDevice) { blockers.Add($"device is a {device.GetType().Name}, not a SerialStreamingDevice"); }
             if (!ReferenceEquals(shell.SelectedDevice, device)) { blockers.Add("the drawer did not select the device"); }
             if (shell.IsLogging) { blockers.Add("a run is in progress"); }
-            if (shell.IsFirmwareUploading) { blockers.Add("an update is already running"); }
-            if (!shell.UploadFirmwareCommand.CanExecute(null)) { blockers.Add("UPDATE is disabled"); }
+            if (shell.Firmware.IsFirmwareUploading) { blockers.Add("an update is already running"); }
+            if (!shell.Firmware.UploadFirmwareCommand.CanExecute(null)) { blockers.Add("UPDATE is disabled"); }
             if (blockers.Count > 0)
             {
                 Step(2, "FW-UPDATE", "ready", false,
@@ -158,17 +158,17 @@ internal static partial class HeadlessBench
             }
 
             var sw = Stopwatch.StartNew();
-            var run = shell.UploadFirmwareCommand.ExecuteAsync(null);
+            var run = shell.Firmware.UploadFirmwareCommand.ExecuteAsync(null);
             // "latest" asks GitHub for the release before the prompt can name it.
-            PumpUntil(() => shell.FirmwareUpdateConfirm.IsOpen || run.IsCompleted, TimeSpan.FromSeconds(60));
+            PumpUntil(() => shell.Firmware.FirmwareUpdateConfirm.IsOpen || run.IsCompleted, TimeSpan.FromSeconds(60));
             var promptSeconds = sw.Elapsed.TotalSeconds;
             var promptShot = Capture(main, "fw-01-prompt");
-            if (!shell.FirmwareUpdateConfirm.IsOpen)
+            if (!shell.Firmware.FirmwareUpdateConfirm.IsOpen)
             {
                 // No prompt: the release lookup failed, the file was refused, or the command is
                 // still waiting. The error dialog says which.
                 var dialog = TakeDialogText(main);
-                shell.CancelFirmwareUpdatePreparation();
+                shell.Firmware.CancelFirmwareUpdatePreparation();
                 PumpUntil(() => run.IsCompleted, TimeSpan.FromSeconds(10));
                 Step(2, "FW-UPDATE", "ready", false,
                      $"the 'Update firmware?' prompt did not open within {promptSeconds:F1} s; command ended={run.IsCompleted}; " +
@@ -177,8 +177,8 @@ internal static partial class HeadlessBench
                 return;
             }
 
-            var title = shell.FirmwareUpdateConfirm.Title;
-            var message = shell.FirmwareUpdateConfirm.Message;
+            var title = shell.Firmware.FirmwareUpdateConfirm.Title;
+            var message = shell.Firmware.FirmwareUpdateConfirm.Message;
             var offered = message.Split('\n').FirstOrDefault(l => l.StartsWith("New version: ", StringComparison.Ordinal))?["New version: ".Length..].Trim();
             var expected = _fwExpect ?? offered;
             var namesInstalled = message.Contains($"Installed version: {(string.IsNullOrWhiteSpace(before) ? "unknown" : before)}", StringComparison.Ordinal);
@@ -193,14 +193,14 @@ internal static partial class HeadlessBench
 
             if (_fwDryRun || !ready)
             {
-                shell.FirmwareUpdateConfirm.NegativeCommand.Execute(null);
+                shell.Firmware.FirmwareUpdateConfirm.NegativeCommand.Execute(null);
                 var ended = PumpUntil(() => run.IsCompleted, TimeSpan.FromSeconds(10));
                 if (_fwDryRun)
                 {
-                    var untouched = ended && !shell.IsFirmwareUploading && maxPic32 == 0
+                    var untouched = ended && !shell.Firmware.IsFirmwareUploading && maxPic32 == 0
                                     && shell.ConnectedDevices.Contains(device) && device.DeviceVersion == before;
                     Step(2, "FW-UPDATE", "dry-run", untouched,
-                         $"answered CANCEL: command ended={ended}; IsFirmwareUploading={shell.IsFirmwareUploading}; " +
+                         $"answered CANCEL: command ended={ended}; IsFirmwareUploading={shell.Firmware.IsFirmwareUploading}; " +
                          $"PIC32 bar peak {maxPic32} %; still connected={shell.ConnectedDevices.Contains(device)}; " +
                          $"reports {device.DeviceVersion} (was {before}). Nothing was written.",
                          Capture(main, "fw-02-declined"));
@@ -213,7 +213,7 @@ internal static partial class HeadlessBench
                               "Do not unplug the board. Its WiFi settings will be erased.");
             var noticesBefore = shell.NotificationList.ToList();
             sw.Restart();
-            shell.FirmwareUpdateConfirm.AffirmativeCommand.Execute(null);
+            shell.Firmware.FirmwareUpdateConfirm.AffirmativeCommand.Execute(null);
             flashRun = run;
             string? dialogText = null;
             var completed = PumpUntil(() =>
@@ -231,12 +231,12 @@ internal static partial class HeadlessBench
             // coordinator starts only after the write has returned, or (no WiFi step) to a clean end.
             // "Reading the WiFi settings" is the read after both phases, not the WiFi step.
             var wifiStarted = statuses.Any(s => s.Contains("WiFi", StringComparison.Ordinal) && s != ReadingWifiSettingsStatus);
-            var pic32Done = maxPic32 == 100 && (wifiStarted || (!shell.HasErrorOccured && shell.IsUploadComplete));
+            var pic32Done = maxPic32 == 100 && (wifiStarted || (!shell.Firmware.HasErrorOccured && shell.Firmware.IsUploadComplete));
             var works = completed && pic32Done;
             Step(2, "FW-UPDATE", "works", works,
                  $"run {(completed ? "ended" : $"STILL RUNNING at the {FirmwareRunTimeout.TotalMinutes:F0}-minute limit")} after {runSeconds:F1} s; " +
                  $"PIC32 bar peak {maxPic32} %; PIC32 complete={pic32Done}; WiFi step reached={wifiStarted}; " +
-                 $"HasErrorOccured={shell.HasErrorOccured}; IsUploadComplete={shell.IsUploadComplete}; " +
+                 $"HasErrorOccured={shell.Firmware.HasErrorOccured}; IsUploadComplete={shell.Firmware.IsUploadComplete}; " +
                  $"dialog: {dialogText ?? "none"}; status lines: {string.Join(" > ", statuses)}",
                  Capture(main, "fw-03-after"), runSeconds);
 
@@ -248,11 +248,11 @@ internal static partial class HeadlessBench
                 Emit(2, "FW-UPDATE", "persists", "not-run", "the update had not ended when the time limit passed");
                 var late = WaitForFirmwareRun(run, main);
                 Console.WriteLine($"[WARN] FW-UPDATE: the update ended {sw.Elapsed.TotalSeconds:F0} s after UPDATE; " +
-                                  $"HasErrorOccured={shell.HasErrorOccured}; IsUploadComplete={shell.IsUploadComplete}; dialog: {late ?? "none"}");
+                                  $"HasErrorOccured={shell.Firmware.HasErrorOccured}; IsUploadComplete={shell.Firmware.IsUploadComplete}; dialog: {late ?? "none"}");
                 return;
             }
 
-            ReportWifiStep(pic32Done, wifiStarted, maxWifi, shell.HasErrorOccured, dialogText, statuses);
+            ReportWifiStep(pic32Done, wifiStarted, maxWifi, shell.Firmware.HasErrorOccured, dialogText, statuses);
 
             // persists: the board, not the app's object. The coordinator copies the version it read
             // after the restart onto the device object, so only a fresh connection is a read-back.
@@ -277,7 +277,7 @@ internal static partial class HeadlessBench
         {
             // Also for an exception thrown while the write runs: never disconnect or shut down under it.
             WaitForFirmwareRun(flashRun, main);
-            shell.PropertyChanged -= Watch;
+            shell.Firmware.PropertyChanged -= Watch;
             StopAndDisconnect(shell);
             EmitSetupReconnectSummary();
         }
