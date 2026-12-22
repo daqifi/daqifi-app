@@ -25,7 +25,8 @@ using Daqifi.Desktop.ViewModels;
 //
 // Usage:
 //   HeadlessBench --port /dev/cu.usbmodemNNNN --out <run-dir> [--rate 100] [--seconds 5]
-//   HeadlessBench --scripted <state> --out <run-dir>          (T1; no board — see RunScripted)
+//   HeadlessBench --scripted <state> --out <run-dir>          (T1; no board — see ScriptedStates.cs)
+//   HeadlessBench --list                                      (the names of the --scripted states)
 //   DAQIFI_RESTORE_NAME=<name> HeadlessBench --port ... --out ...   (repair; see RunRestoreName)
 //   HeadlessBench --port ... --out ... --fw-update <file.hex|latest> [--fw-expect <ver>] --dry-run
 //       (FW-UPDATE; see FirmwareUpdate.cs. Without --dry-run it needs --i-know-this-erases-wifi:
@@ -33,9 +34,7 @@ using Daqifi.Desktop.ViewModels;
 //
 // Exit code 1 on any [FAIL]. Rows covered with a board: CONN-USB, DEV-INFO, DEV-TILE, CH-TILE,
 // DEV-RATE, CH-AI, STREAM-AI, STREAM-GAP, LOG-SESSION, GRAPH-LIVE, CH-DIO, CH-PWM, SD-LIST,
-// CONN-DISC, DEV-NAME. Rows covered by --scripted, which needs none: LOGGED-LIST, LOGGED-PLOT, EXPORT-FAIL,
-// LOGGED-NAME, LOGGED-DEL (their double is a seeded database) and SD-LIST, CONN-LOST, CONN-DISC, LOG-MODE, DEV-NAME
-// (their double is a ScriptedDevice).
+// CONN-DISC, DEV-NAME (HardwareSequence.cs). The rows that need none are in ScriptedStates.cs.
 // Add a Step per matrix row; keep the shape.
 
 internal static partial class HeadlessBench
@@ -47,9 +46,18 @@ internal static partial class HeadlessBench
     private static string? _scripted;
     private static string? _restoreName;
 
+    /// <summary>How long the app took to start, with the load of the stored sessions.</summary>
+    private static TimeSpan _boot;
+
     public static int Main(string[] args)
     {
+        if (args is ["--list"])
+        {
+            foreach (var known in ScriptedStates) { Console.WriteLine($"{known.Name,-24} {known.Row,-14} {known.Proves}"); }
+            return 0;
+        }
         if (!ParseArgs(args)) { return 2; }
+        var state = ScriptedStates.FirstOrDefault(s => s.Name == _scripted);
 
         // Setup is inside the guard: an unwritable --out or a failed icon registration is an
         // argument problem, and exit 2 is what the usage block documents for one. Outside the
@@ -77,17 +85,17 @@ internal static partial class HeadlessBench
         // which runs inside SetupWithLifetime below. Seeding afterwards would be the rig putting
         // rows in a list the app had already finished loading — the opposite of the state being
         // scripted, which is "the app launched and found this on disk".
-        if (_scripted is not null)
+        if (state is not null)
         {
             try
             {
-                SeedScriptedDatabase();
+                SeedScriptedDatabase(state);
             }
             catch (Exception ex)
             {
                 // A [FAIL], not exit 2: the arguments were fine and the rig got as far as writing
                 // to the run directory, so this is the rig failing rather than being misused.
-                Console.WriteLine($"[FAIL] seed '{_scripted}': {ex}");
+                Console.WriteLine($"[FAIL] seed '{state.Name}': {ex}");
                 return 1;
             }
         }
@@ -109,7 +117,7 @@ internal static partial class HeadlessBench
                 .UseHarfBuzz()
                 .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
                 .SetupWithLifetime(lifetime);
-            boot.Stop();
+            _boot = boot.Elapsed;
             Console.WriteLine("[OK]   app boot");
         }
         catch (Exception ex)
@@ -134,9 +142,9 @@ internal static partial class HeadlessBench
             {
                 RunFirmwareUpdate(main, shell);
             }
-            else if (_scripted is not null)
+            else if (state is not null)
             {
-                RunScripted(main, shell, boot.Elapsed);
+                RunScripted(main, shell, state);
             }
             else
             {
@@ -200,9 +208,9 @@ internal static partial class HeadlessBench
         // A typo'd state is a bad argument, and it has to be rejected HERE: past this point the
         // next thing that would notice is the seed, and by then the run directory has been written
         // and the exit code would be 1 (a failing check) rather than 2 (a misuse).
-        if (_scripted is not null && !ScriptedStates.Contains(_scripted))
+        if (_scripted is not null && ScriptedStates.All(s => s.Name != _scripted))
         {
-            Console.WriteLine($"unknown --scripted state '{_scripted}'; known states: {string.Join(", ", ScriptedStates)}");
+            Console.WriteLine($"unknown --scripted state '{_scripted}'; known states: {string.Join(", ", ScriptedStates.Select(s => s.Name))}");
             return false;
         }
         if (_rate < 1 || _seconds < 1) { Console.WriteLine("--rate and --seconds must be >= 1"); return false; }

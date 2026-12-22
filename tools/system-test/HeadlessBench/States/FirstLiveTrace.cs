@@ -3,8 +3,7 @@ using Daqifi.Desktop;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 
-// The Live Graph empty states as the first step to a live trace (issue #835), kept out of
-// Program.cs like LegendChipTrim.cs so the rows other PRs edit there do not collide with this one.
+// The Live Graph empty states as the first step to a live trace (issue #835).
 //
 //   * --scripted first-live-trace: no board. Connects a ScriptedDevice with AI0 and AI1 and stays
 //     on Live Graph, where the empty state must offer the next step as a button.
@@ -14,8 +13,6 @@ using Daqifi.Desktop.ViewModels;
 
 internal static partial class HeadlessBench
 {
-    private const string StateFirstLiveTrace = "first-live-trace";
-
     private const string ChooseChannelsId = "ChooseChannelsButtonLiveGraph";
     private const string StartWithAi0Id = "StartWithAi0ButtonLiveGraph";
     private const string StartLiveViewId = "StartLiveViewButtonLiveGraph";

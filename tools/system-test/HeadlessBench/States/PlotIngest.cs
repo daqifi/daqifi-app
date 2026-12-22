@@ -12,14 +12,12 @@ using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 internal static partial class HeadlessBench
 {
-    private const string StatePlotIngest = "plot-ingest";
-
-    /// <summary>Channels and rate <see cref="StatePlotIngest"/> feeds: the bench Nq1's 16 analog
+    /// <summary>Channels and rate <c>plot-ingest</c> feeds: the bench Nq1's 16 analog
     /// inputs at the 3518 Hz cap it publishes for that channel set — the load #595 was found at.</summary>
     private const int IngestChannels = 16;
     private const int IngestRateHz = 3518;
 
-    /// <summary>How long <see cref="StatePlotIngest"/> holds the plot lock on the UI thread.</summary>
+    /// <summary>How long <c>plot-ingest</c> holds the plot lock on the UI thread.</summary>
     private static readonly TimeSpan IngestLockHold = TimeSpan.FromSeconds(2);
 
     /// <summary>The longest a single <c>PlotLogger.Log</c> call may take before the row fails. The

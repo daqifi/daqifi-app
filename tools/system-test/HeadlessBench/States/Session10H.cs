@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Avalonia.Controls;
+using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using OxyPlot;
 using OxyPlot.Axes;
@@ -8,7 +9,7 @@ using OxyPlot.Axes;
 
 internal static partial class HeadlessBench
 {
-    /// <summary>Sample rate and span of the <see cref="StateSession10H"/> session. 3 Hz over ten
+    /// <summary>Sample rate and span of the <c>session-10h</c> session. 3 Hz over ten
     /// hours is 108 000 rows, deliberately past SessionDataRepository.INITIAL_LOAD_POINTS
     /// (100 000), so the load runs its Phase 2 full-range pass instead of stopping at the fast
     /// first batch. A denser rate would only make the seed slower without reaching new code.
@@ -16,6 +17,17 @@ internal static partial class HeadlessBench
     private const int TenHourRateHz = 3;
     private const int TenHourSeconds = 10 * 60 * 60;
     private const int TenHourSampleCount = TenHourRateHz * TenHourSeconds;
+
+    private static (int Sessions, long Samples) SeedSession10H(LoggingContext db, DateTime start)
+    {
+        db.Sessions.Add(NewSession(1, start, "Ten-hour session", TenHourSampleCount));
+        db.SessionDeviceMetadata.Add(NewMetadata(1, TenHourRateHz));
+        db.SaveChanges();
+        SeedSamples(Enumerable.Range(0, TenHourSampleCount)
+            .Select(i => NewSample(1, start.AddSeconds(i / (double)TenHourRateHz),
+                                   Math.Sin(i / 500.0))));
+        return (1, TenHourSampleCount);
+    }
 
     /// <summary>
     /// LOGGED-PLOT at the matrix's stated limit: a ten-hour session. Driven through

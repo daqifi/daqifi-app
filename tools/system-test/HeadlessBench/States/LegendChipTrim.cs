@@ -5,8 +5,7 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 
-// The Logged Data legend chip (issue #824), kept out of Program.cs like SessionNameBox.cs so the
-// rows other PRs edit there do not collide with this one.
+// The Logged Data legend chip (issue #824).
 //
 //   * --scripted legend-chip-trim: no board. Seeds one session whose first channel has a
 //     31-character name, opens it, and reads the legend chip the real pane renders for it. It also
@@ -17,8 +16,6 @@ using Daqifi.Desktop.ViewModels;
 
 internal static partial class HeadlessBench
 {
-    private const string StateLegendChipTrim = "legend-chip-trim";
-
     /// <summary>31 characters, the example in issue #824: longer than a legend chip shows.</summary>
     private const string LegendLongName = "Garage door light sensor, north";
 

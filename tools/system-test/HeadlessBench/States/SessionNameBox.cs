@@ -8,8 +8,7 @@ using Daqifi.Desktop.ViewModels;
 using Microsoft.Data.Sqlite;
 using DesktopApp = Daqifi.Desktop.App;
 
-// The Logged Data NAME box (issue #681), kept out of Program.cs like LivePlotLoad.cs so the rows
-// other PRs edit there do not collide with this one.
+// The Logged Data NAME box (issue #681).
 //
 //   * --scripted session-name-box: no board. Seeds three named sessions, opens each one's settings
 //     drawer and edits its NAME box with real key events on the headless window, so the real
@@ -21,9 +20,7 @@ using DesktopApp = Daqifi.Desktop.App;
 
 internal static partial class HeadlessBench
 {
-    private const string StateSessionNameBox = "session-name-box";
-
-    /// <summary>The names <see cref="StateSessionNameBox"/> seeds, for session IDs 1, 2 and 3.</summary>
+    /// <summary>The names <c>session-name-box</c> seeds, for session IDs 1, 2 and 3.</summary>
     private static readonly string[] NameBoxSeedNames = ["Bench run 1", "Bench run 2", "Bench run 3"];
 
     /// <summary>Samples per seeded session. Not zero: the app deletes a sample-less session at

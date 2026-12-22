@@ -2,16 +2,27 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Daqifi.Desktop.View;
+using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 
 // --scripted export-readonly: an export to a folder that the app cannot write to.
 
 internal static partial class HeadlessBench
 {
-    /// <summary>Samples in the small session <see cref="StateExportReadonly"/> exports — enough
+    /// <summary>Samples in the small session <c>export-readonly</c> exports — enough
     /// that the control export writes a file with real rows in it, few enough to seed instantly.
     /// </summary>
     private const int ExportSampleCount = 600;
+
+    private static (int Sessions, long Samples) SeedExportReadonly(LoggingContext db, DateTime start)
+    {
+        db.Sessions.Add(NewSession(1, start, "Export target", ExportSampleCount));
+        db.SessionDeviceMetadata.Add(NewMetadata(1));
+        db.SaveChanges();
+        SeedSamples(Enumerable.Range(0, ExportSampleCount)
+            .Select(i => NewSample(1, start.AddSeconds(i), i * 0.001)));
+        return (1, ExportSampleCount);
+    }
 
     /// <summary>
     /// EXPORT-FAIL: a destination the app cannot write. Runs the SAME export twice — once to a

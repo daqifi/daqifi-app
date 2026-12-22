@@ -10,8 +10,6 @@ using Daqifi.Desktop.ViewModels;
 
 internal static partial class HeadlessBench
 {
-    private const string StateProfileNames = "profile-names";
-
     // #1074: selecting a tile applies its settings. Check the name before any activation,
     // and exercise the gear via keyboard so this path also works without a mouse.
     private static void RunProfileNames(Window main, DaqifiViewModel shell)

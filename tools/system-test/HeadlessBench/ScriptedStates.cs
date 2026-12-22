@@ -1,49 +1,64 @@
 using Avalonia.Controls;
+using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 
 // The states that --scripted knows. Each one is in States/, in the file with its name.
 
 internal static partial class HeadlessBench
 {
-    // The states --scripted understands, in two kinds. The first three fabricate a DATABASE the
-    // app finds at boot; the last five fabricate a DEVICE (ScriptedDevice) and put it in front of
-    // the app through ConnectionManager.Connect. Neither kind opens a serial port, which is what
-    // makes all eight runnable with no hardware — and therefore runnable in CI.
-    private const string StateSessions500 = "sessions-500";
-    private const string StateSession10H = "session-10h";
-    private const string StateExportReadonly = "export-readonly";
-    private const string StateSdEmpty = "sd-empty";
-    private const string StateDropMidStream = "drop-mid-stream";
-    private const string StateDisconnectMidStream = "disconnect-mid-stream";
-    private const string StateModeChangeMidSession = "mode-change-mid-session";
-    private const string StateNameRefused = "name-refused";
-    private static readonly string[] ScriptedStates =
-        [StateSessions500, StateSession10H, StateExportReadonly, StateSdEmpty, StateDropMidStream,
-         StateDisconnectMidStream, StateModeChangeMidSession, StateNameRefused, StatePlotIngest,
-         StateSessionNameBox, StateSessionIdReuse, StateSessionListKeys, StateLegendChipTrim,
-         StateFirstLiveTrace, StateProfileNames, StateQuitDuringRecording];
+    /// <summary>One state of <c>--scripted</c>. No state needs a board or opens a serial port. The
+    /// runs that need a board are in HardwareSequence.cs, FriendlyName.cs and FirmwareUpdate.cs.</summary>
+    /// <param name="Name">The name on the command line.</param>
+    /// <param name="Row">The row of the test matrix that the state checks.</param>
+    /// <param name="Proves">What <c>--list</c> says about the state.</param>
+    /// <param name="Run">The checks, after the app started.</param>
+    /// <param name="Seed">Writes the database that the app finds at its start, and returns what it
+    /// wrote. Null for a state that connects a <see cref="ScriptedDevice"/> instead.</param>
+    private sealed record ScriptedState(
+        string Name, string Row, string Proves,
+        Action<Window, DaqifiViewModel> Run,
+        Func<LoggingContext, DateTime, (int Sessions, long Samples)>? Seed = null);
 
-    private static void RunScripted(Window main, DaqifiViewModel shell, TimeSpan boot)
+    /// <summary>Add a new state here, in README.md, and in the job of build.yml that runs the states.</summary>
+    private static readonly ScriptedState[] ScriptedStates =
+    [
+        new("sessions-500", "LOGGED-LIST", "500 stored sessions show in the list",
+            RunSessionListRow, SeedSessions500),
+        new("session-10h", "LOGGED-PLOT", "a session of ten hours shows its full range in the plot",
+            RunSessionPlotRow, SeedSession10H),
+        new("export-readonly", "EXPORT-FAIL", "an export to a read-only folder says why it failed; the keys of the export and connect dialogs",
+            RunExportFailureRow, SeedExportReadonly),
+        new("sd-empty", "SD-LIST", "an empty SD card shows NO FILES, not an error",
+            RunSdEmptyRow),
+        new("drop-mid-stream", "CONN-LOST", "a lost link closes the session and tells the user once",
+            RunDropMidStreamRow),
+        new("disconnect-mid-stream", "CONN-DISC", "DISCONNECT and REBOOT of the last device close the session",
+            RunDisconnectMidStreamRow),
+        new("mode-change-mid-session", "LOG-MODE", "the LOGGING MODE buttons work, and are locked during a session",
+            RunModeChangeMidSessionRow),
+        new("name-refused", "DEV-NAME", "a bad device name is refused, and nothing goes to the device",
+            RunNameRefusedRow),
+        new("plot-ingest", "GRAPH-INGEST", "the thread of the device never waits for the plot",
+            RunPlotIngestRow),
+        new("session-name-box", "LOGGED-NAME", "the NAME box of a session stores what the user typed",
+            RunSessionNameBoxRow, SeedSessionNameBox),
+        new("session-id-reuse", "LOGGED-DEL", "a new session with the ID of a deleted one is not taken for it",
+            RunSessionIdReuseRow, SeedSessionIdReuse),
+        new("session-list-keys", "LOGGED-KEYS", "search, keys, focus and dates of the session list",
+            RunSessionListKeysRow, SeedSessionListKeys),
+        new("legend-chip-trim", "LOGGED-LEGEND", "long names, many channels and image export in Logged Data",
+            RunLegendChipTrimRow, SeedLegendChipTrim),
+        new("first-live-trace", "LIVE-FIRST", "the empty Live Graph leads a new user to a first trace",
+            RunFirstLiveTraceRow),
+        new("profile-names", "PROFILE-NAMES", "long profile names, and the keys and focus of the profile drawer",
+            RunProfileNames),
+        new("quit-during-recording", "APP-QUIT", "a quit during a recording saves the session first",
+            RunQuitDuringRecordingRow),
+    ];
+
+    private static void RunScripted(Window main, DaqifiViewModel shell, ScriptedState state)
     {
-        switch (_scripted)
-        {
-            case StateNameRefused: UiProbe = (1, "DEV-NAME"); RunNameRefusedRow(main, shell); break;
-            case StateSessions500: UiProbe = (1, "LOGGED-LIST"); RunSessionListRow(main, shell, boot); break;
-            case StateSession10H: UiProbe = (1, "LOGGED-PLOT"); RunSessionPlotRow(main, shell); break;
-            case StateExportReadonly: UiProbe = (1, "EXPORT-FAIL"); RunExportFailureRow(main, shell); break;
-            case StateSdEmpty: UiProbe = (1, "SD-LIST"); RunSdEmptyRow(main, shell); break;
-            case StateDropMidStream: UiProbe = (1, "CONN-LOST"); RunDropMidStreamRow(main, shell); break;
-            case StateDisconnectMidStream: UiProbe = (1, "CONN-DISC"); RunDisconnectMidStreamRow(main, shell); break;
-            case StateModeChangeMidSession: UiProbe = (1, "LOG-MODE"); RunModeChangeMidSessionRow(main, shell); break;
-            case StateProfileNames: UiProbe = (1, "PROFILE-NAMES"); RunProfileNames(main, shell); break;
-            case StatePlotIngest: UiProbe = (1, "GRAPH-INGEST"); RunPlotIngestRow(main, shell); break;
-            case StateSessionNameBox: UiProbe = (1, "LOGGED-NAME"); RunSessionNameBoxRow(main, shell); break;
-            case StateSessionIdReuse: UiProbe = (1, "LOGGED-DEL"); RunSessionIdReuseRow(main, shell); break;
-            case StateSessionListKeys: UiProbe = (1, "LOGGED-KEYS"); RunSessionListKeysRow(main, shell); break;
-            case StateLegendChipTrim: UiProbe = (1, "LOGGED-LEGEND"); RunLegendChipTrimRow(main, shell); break;
-            case StateFirstLiveTrace: UiProbe = (1, "LIVE-FIRST"); RunFirstLiveTraceRow(main, shell); break;
-            case StateQuitDuringRecording: UiProbe = (1, "APP-QUIT"); RunQuitDuringRecordingRow(main, shell); break;
-            default: throw new ArgumentException($"unknown --scripted state '{_scripted}'");
-        }
+        UiProbe = (1, state.Row);
+        state.Run(main, shell);
     }
 }

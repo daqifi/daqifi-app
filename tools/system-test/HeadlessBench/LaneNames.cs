@@ -5,8 +5,8 @@ using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
-// The names of the digital lanes in Logged Data (issue #1278), kept out of Program.cs like
-// StatsCardFit.cs. It runs in the legend-chip-trim state, which seeds these sessions for it.
+// The names of the digital lanes in Logged Data (issue #1278). It runs in the
+// legend-chip-trim state, which seeds these sessions for it.
 //
 // At 1200x700 the session header, the overview and the VISIBLE RANGE card leave a plot of 176 px.
 // Four lanes beside two analog channels were 11 px high there, and only DIO0 and DIO2 had a name.

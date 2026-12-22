@@ -7,9 +7,22 @@ using Daqifi.Desktop.ViewModels;
 
 internal static partial class HeadlessBench
 {
-    /// <summary>Sessions <see cref="StateSessions500"/> writes — the matrix's stated limit for
+    /// <summary>Sessions <c>sessions-500</c> writes — the matrix's stated limit for
     /// LOGGED-LIST.</summary>
     private const int SeededSessionCount = 500;
+
+    private static (int Sessions, long Samples) SeedSessions500(LoggingContext db, DateTime start)
+    {
+        for (var i = 1; i <= SeededSessionCount; i++)
+        {
+            db.Sessions.Add(NewSession(i, start.AddMinutes(i), $"Scripted session {i}", sampleCount: null));
+            db.SessionDeviceMetadata.Add(NewMetadata(i));
+        }
+        db.SaveChanges();
+        SeedSamples(Enumerable.Range(1, SeededSessionCount)
+            .Select(i => NewSample(i, start.AddMinutes(i), i / 100.0)));
+        return (SeededSessionCount, SeededSessionCount);
+    }
 
     /// <summary>
     /// LOGGED-LIST at the matrix's stated limit: 500 persisted sessions. The load itself happens
@@ -17,7 +30,7 @@ internal static partial class HeadlessBench
     /// the navigation that puts those sessions in front of a user, and what it asserts is the
     /// pane's own ListBox as well as the collection behind it.
     /// </summary>
-    private static void RunSessionListRow(Window main, DaqifiViewModel shell, TimeSpan boot)
+    private static void RunSessionListRow(Window main, DaqifiViewModel shell)
     {
         // Show the Logged Data pane. Without this the row would assert against the view model while
         // the window still shows the Live Graph tab, and the TabControl would never have built the
@@ -59,12 +72,12 @@ internal static partial class HeadlessBench
                  && withFrequency == SeededSessionCount
                  && boundToPane == SeededSessionCount && realised > 0 && newestFirst,
              $"{listed.Count} of {SeededSessionCount} seeded sessions reached the bound list in " +
-             $"{boot.TotalSeconds:F1} s of app boot; HasLoggingSessions={shell.HasLoggingSessions}; " +
+             $"{_boot.TotalSeconds:F1} s of app boot; HasLoggingSessions={shell.HasLoggingSessions}; " +
              $"names intact={namesIntact}; {backfilled} had their NULL SampleCount backfilled to 1; " +
              $"{withFrequency} show a frequency from session metadata; the pane's SessionList holds " +
              $"{boundToPane} item(s) with {realised} row container(s) realised (it virtualises); " +
              $"top row '{rows.FirstOrDefault()?.Name}', bottom row '{rows.LastOrDefault()?.Name}' (newest first={newestFirst}); " +
              $"EXPORT ALL enabled={shell.ExportAllLoggingSessionCommand.CanExecute(null)}",
-             shot, boot.TotalSeconds);
+             shot, _boot.TotalSeconds);
     }
 }

@@ -8,8 +8,7 @@ using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.ViewModels;
 
-// --fw-update (issue #329), kept out of Program.cs like SessionIdReuse.cs, so the rows other PRs
-// edit there do not collide with this one.
+// --fw-update (issue #329).
 //
 //   HeadlessBench --port <p> --out <dir> --fw-update latest --dry-run
 //   HeadlessBench --port <p> --out <dir> --fw-update <file.hex> --fw-expect 3.9.1 --dry-run

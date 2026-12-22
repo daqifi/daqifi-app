@@ -9,7 +9,7 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 
-// The Logged Data VISIBLE RANGE card (issue #1148), kept out of Program.cs like LegendChipTrim.cs.
+// The Logged Data VISIBLE RANGE card (issue #1148).
 // It runs in the legend-chip-trim state, which seeds this second, 16-channel session for it.
 //
 // Before #1148 was fixed, a short plot area gave the statistics a 40 px or 20 px box. Neither is a

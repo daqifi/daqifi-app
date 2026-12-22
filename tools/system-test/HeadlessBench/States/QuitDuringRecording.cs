@@ -7,7 +7,7 @@ using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using DesktopApp = Daqifi.Desktop.App;
 
-// A quit during a recording (issue #1218), kept out of Program.cs like FirstLiveTrace.cs.
+// A quit during a recording (issue #1218).
 //
 //   * --scripted quit-during-recording: no board. Connects a ScriptedDevice with AI0, records, and
 //     quits through the app lifetime's TryShutdown(), the call the macOS Quit item and Cmd+Q make
@@ -20,8 +20,6 @@ using DesktopApp = Daqifi.Desktop.App;
 
 internal static partial class HeadlessBench
 {
-    private const string StateQuitDuringRecording = "quit-during-recording";
-
     /// <summary>Readings recorded before the quit.</summary>
     private const int QuitRunSamples = 120;
 

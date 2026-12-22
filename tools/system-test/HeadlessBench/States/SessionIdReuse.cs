@@ -11,8 +11,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using DesktopApp = Daqifi.Desktop.App;
 
-// A session that gets the ID of a deleted session (issue #680), kept out of Program.cs like
-// SessionNameBox.cs, so the rows other PRs edit there do not collide with this one.
+// A session that gets the ID of a deleted session (issue #680).
 //
 //   * --scripted session-id-reuse: no board. Seeds "Old zero", "Old one" and "Old two" (IDs 0, 1
 //     and 2). Deletes "Old two" with its row's DELETE button, then imports a CSV log through the
@@ -27,9 +26,7 @@ using DesktopApp = Daqifi.Desktop.App;
 
 internal static partial class HeadlessBench
 {
-    private const string StateSessionIdReuse = "session-id-reuse";
-
-    /// <summary>The names <see cref="StateSessionIdReuse"/> seeds, for session IDs 0, 1 and 2.</summary>
+    /// <summary>The names <c>session-id-reuse</c> seeds, for session IDs 0, 1 and 2.</summary>
     private static readonly string[] ReuseSeedNames = ["Old zero", "Old one", "Old two"];
 
     /// <summary>Samples per seeded session. Not zero: the app deletes a sample-less session at

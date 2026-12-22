@@ -9,7 +9,7 @@ using Daqifi.Desktop.ViewModels;
 
 internal static partial class HeadlessBench
 {
-    /// <summary>Readings <see cref="StateDropMidStream"/> streams before dropping the link. Enough
+    /// <summary>Readings <c>drop-mid-stream</c> streams before dropping the link. Enough
     /// that the live plot has points and the session has rows — which is what makes the drop
     /// "mid-stream" rather than "while idle" — and few enough to deliver in well under a second.
     /// </summary>

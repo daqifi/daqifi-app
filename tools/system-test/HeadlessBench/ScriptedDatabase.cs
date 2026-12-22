@@ -16,8 +16,8 @@ internal static partial class HeadlessBench
     private const string SeedChannelName = "AI0";
 
     /// <summary>
-    /// Writes <c>&lt;out&gt;/appdata/DAQiFiDatabase.db</c> for the requested <c>--scripted</c>
-    /// state, before the app boots.
+    /// Writes <c>&lt;out&gt;/appdata/DAQiFiDatabase.db</c> for a <c>--scripted</c> state that
+    /// has a seed, before the app boots.
     /// </summary>
     /// <remarks>
     /// <para>Schema comes from the app's own migrator, and the samples go in through
@@ -32,15 +32,10 @@ internal static partial class HeadlessBench
     /// (<c>BackfillMissingSampleCounts</c>) part of what LOGGED-LIST checks rather than an
     /// untested step on the way.</para>
     /// </remarks>
-    private static void SeedScriptedDatabase()
+    private static void SeedScriptedDatabase(ScriptedState state)
     {
-        // The two device states have nothing to seed: their double is a ScriptedDevice, and the
-        // database they do touch (drop-mid-stream opens a real logging session) is the one the app
-        // creates and migrates for itself at boot, under <out>/appdata.
-        if (_scripted is StateNameRefused or StateProfileNames) { return; }
-        if (_scripted is StateSdEmpty or StateDropMidStream or StateDisconnectMidStream
-            or StateModeChangeMidSession or StatePlotIngest or StateFirstLiveTrace
-            or StateQuitDuringRecording) { return; }
+        // A state with no seed still has a database: the app creates it at the start.
+        if (state.Seed is null) { return; }
 
         var sw = Stopwatch.StartNew();
         var factory = new SeedContextFactory(DesktopApp.DatabasePath);
@@ -53,66 +48,9 @@ internal static partial class HeadlessBench
         using var db = factory.CreateDbContext();
         db.ChangeTracker.AutoDetectChangesEnabled = false;
 
-        var start = DateTime.Now.AddHours(-11);
-        int sessions;
-        long samples;
-        switch (_scripted)
-        {
-            case StateSessions500:
-                for (var i = 1; i <= SeededSessionCount; i++)
-                {
-                    db.Sessions.Add(NewSession(i, start.AddMinutes(i), $"Scripted session {i}", sampleCount: null));
-                    db.SessionDeviceMetadata.Add(NewMetadata(i));
-                }
-                db.SaveChanges();
-                SeedSamples(Enumerable.Range(1, SeededSessionCount)
-                    .Select(i => NewSample(i, start.AddMinutes(i), i / 100.0)));
-                sessions = SeededSessionCount;
-                samples = SeededSessionCount;
-                break;
+        var (sessions, samples) = state.Seed(db, DateTime.Now.AddHours(-11));
 
-            case StateSession10H:
-                db.Sessions.Add(NewSession(1, start, "Ten-hour session", TenHourSampleCount));
-                db.SessionDeviceMetadata.Add(NewMetadata(1, TenHourRateHz));
-                db.SaveChanges();
-                SeedSamples(Enumerable.Range(0, TenHourSampleCount)
-                    .Select(i => NewSample(1, start.AddSeconds(i / (double)TenHourRateHz),
-                                           Math.Sin(i / 500.0))));
-                sessions = 1;
-                samples = TenHourSampleCount;
-                break;
-
-            case StateExportReadonly:
-                db.Sessions.Add(NewSession(1, start, "Export target", ExportSampleCount));
-                db.SessionDeviceMetadata.Add(NewMetadata(1));
-                db.SaveChanges();
-                SeedSamples(Enumerable.Range(0, ExportSampleCount)
-                    .Select(i => NewSample(1, start.AddSeconds(i), i * 0.001)));
-                sessions = 1;
-                samples = ExportSampleCount;
-                break;
-
-            case StateSessionNameBox:
-                (sessions, samples) = SeedSessionNameBox(db, start);
-                break;
-
-            case StateSessionIdReuse:
-                (sessions, samples) = SeedSessionIdReuse(db, start);
-                break;
-
-            case StateSessionListKeys:
-                (sessions, samples) = SeedSessionListKeys(db);
-                break;
-
-            case StateLegendChipTrim:
-                (sessions, samples) = SeedLegendChipTrim(db, start);
-                break;
-
-            default:
-                throw new ArgumentException($"unknown --scripted state '{_scripted}'");
-        }
-
-        Console.WriteLine($"[OK]   seeded '{_scripted}': {sessions} session(s), {samples} sample(s) " +
+        Console.WriteLine($"[OK]   seeded '{state.Name}': {sessions} session(s), {samples} sample(s) " +
                           $"in {sw.Elapsed.TotalSeconds:F1} s -> {DesktopApp.DatabasePath}");
     }
 

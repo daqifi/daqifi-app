@@ -13,8 +13,7 @@ using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 
-// The Logged Data session list's keys and search box, kept out of Program.cs like SessionNameBox.cs,
-// so the rows other PRs edit there do not collide with this one.
+// The Logged Data session list's keys and search box.
 //
 //   * --scripted session-list-keys: no board. Seeds four named sessions on fixed dates and boots the
 //     app in the de-DE culture. Types in the list's search box and presses real keys on the headless
@@ -25,9 +24,7 @@ using Daqifi.Desktop.ViewModels;
 
 internal static partial class HeadlessBench
 {
-    private const string StateSessionListKeys = "session-list-keys";
-
-    /// <summary>The names <see cref="StateSessionListKeys"/> seeds, for session IDs 1 to 4, one day
+    /// <summary>The names <c>session-list-keys</c> seeds, for session IDs 1 to 4, one day
     /// apart from <see cref="KeysSeedStart"/>.</summary>
     private static readonly string[] KeysSeedNames = ["Pump test", "Kiln ramp", "Tank 4 overnight", "Oven soak"];
 
@@ -42,7 +39,7 @@ internal static partial class HeadlessBench
 
     private static readonly TimeSpan KeysStepTimeout = TimeSpan.FromSeconds(30);
 
-    private static (int Sessions, long Samples) SeedSessionListKeys(LoggingContext db)
+    private static (int Sessions, long Samples) SeedSessionListKeys(LoggingContext db, DateTime _)
     {
         // Before the app boots, on the thread that will run it, so every binding formats in it.
         CultureInfo.DefaultThreadCurrentCulture = KeysCulture;
