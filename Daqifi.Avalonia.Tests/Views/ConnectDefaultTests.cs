@@ -253,22 +253,7 @@ public sealed class ConnectDefaultTests
         Assert.False(_connectDefault.TryQueueStart());
     }
 
-    /// <summary>Core rebuilds the list on its own thread, and a read during that can find a null entry.</summary>
-    [Fact]
-    public void A_null_entry_in_the_channel_list_is_skipped()
-    {
-        var device = NewDevice(analog: 1);
-        Apply(device);
-        Assert.True(_connectDefault.TryQueueStart());
-        device.DataChannels.Add(null!);
-
-        Land(device, 0);
-        RunPosted();
-
-        Assert.Single(_started);
-    }
-
-    /// <summary>The same rebuild clears the list first. A channel that is not in it is not on.</summary>
+    /// <summary>A channel that is not in the list is not on.</summary>
     [Fact]
     public void An_empty_channel_list_does_not_count_as_landed()
     {

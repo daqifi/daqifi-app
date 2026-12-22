@@ -140,10 +140,9 @@ internal sealed class ConnectDefault(
     private bool IsOver(Landing landing)
     {
         // The device's current channels, not the ones that were asked for: it can replace the
-        // instances. Core does that on its own thread (Clear and AddRange), so an entry can be null
-        // or missing for a moment, and then the channel does not count as on.
-        var channels = landing.Device.DataChannels.ToList();
-        return landing.Keys.All(key => channels.Exists(c => c is { IsActive: true } && CanWaitFor(c) && (c.Type, c.Index) == key))
+        // instances. A channel that is not in the list does not count as on.
+        var channels = landing.Device.DataChannels;
+        return landing.Keys.All(key => channels.Exists(c => c.IsActive && CanWaitFor(c) && (c.Type, c.Index) == key))
             || clock().GetElapsedTime(landing.RequestedAt) >= Window;
     }
 
