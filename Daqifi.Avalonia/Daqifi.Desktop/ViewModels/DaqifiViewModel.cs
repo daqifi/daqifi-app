@@ -4093,7 +4093,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // Set while a stream to the app runs; null otherwise.
     private StreamStallWatch? _stallWatch;
 
-    // Every device that sent data in this stream is silent now.
+    // Every device that sent data in this stream is silent. Only a new frame ends it: a pause of the
+    // tick clears the warning, and no data came (review of PR #1365).
     private bool _streamIsSilent;
 
     /// <summary>
@@ -4133,11 +4134,15 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             }
         }
 
-        _streamIsSilent = judged.Count > 0 && warnings.Count == judged.Count;
-        if (judged.Count > warnings.Count && Plotter?.HasPlotData == true)
+        if (_stallWatch.FrameCame)
         {
+            _streamIsSilent = false;
             // For a REC that came while the stream was silent: the plot had its data already.
-            OnSampleArrived();
+            if (Plotter?.HasPlotData == true) { OnSampleArrived(); }
+        }
+        else if (judged.Count > 0 && warnings.Count == judged.Count)
+        {
+            _streamIsSilent = true;
         }
 
         // Another device sent data, so the STARTING STREAM hint does not speak for these (#1108). Only
@@ -4271,6 +4276,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // for its first sample goes on waiting, and a recording that starts while the stream is
             // silent has no sample yet, so it waits too.
             _elapsedCountsRecording = IsRecording;
+            if (_streamIsSilent && _stallWatch is not null)
+            {
+                // Frames since the last tick came before REC, so they must not end its wait.
+                _stallWatch.Poll(DevicesThatMustSendData());
+                _streamIsSilent = !_stallWatch.FrameCame;
+            }
+
             if (!IsWaitingForFirstSample)
             {
                 _runClock?.Restart(waitForSample: IsRecording && _streamIsSilent);

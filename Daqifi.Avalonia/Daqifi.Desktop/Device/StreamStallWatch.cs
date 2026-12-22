@@ -125,6 +125,12 @@ internal sealed class StreamStallWatch
         connectionType == ConnectionType.Wifi ? "Check the WiFi connection." : "Check the USB cable.";
 
     /// <summary>
+    /// True when a device sent a frame between the last two calls of <see cref="Poll"/>. A silence of
+    /// zero does not say that: a pause of the polls resets the silence, and no frame came.
+    /// </summary>
+    public bool FrameCame { get; private set; }
+
+    /// <summary>
     /// Reads the frame count of each device in <paramref name="streaming"/> and reports how long
     /// each device that has sent a frame has been silent. A device that is not in the list any more
     /// is forgotten, so it is judged again from its next frame when it comes back.
@@ -137,6 +143,7 @@ internal sealed class StreamStallWatch
         var paused = _clock.GetElapsedTime(_lastPollAt, now) >= PauseGap;
         _lastPollAt = now;
         var firstFrameWasBefore = _anyDeviceSentFrame;
+        FrameCame = false;
 
         var seen = new HashSet<IStreamingDevice>(ReferenceEqualityComparer.Instance);
         var judged = new List<(IStreamingDevice, TimeSpan)>();
@@ -158,6 +165,7 @@ internal sealed class StreamStallWatch
             {
                 watched = new Watched(count, now, HasSentFrame: true);
                 _anyDeviceSentFrame = true;
+                FrameCame = true;
             }
             else if (paused || (!watched.HasSentFrame && !firstFrameWasBefore))
             {

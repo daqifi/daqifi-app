@@ -168,6 +168,57 @@ public sealed class FirstSampleWaitTests : IDisposable
         Assert.Equal("00:00:05", _viewModel.LoggingElapsed);
     }
 
+    /// <summary>
+    /// Review of PR #1365: a pause of the tick clears the no-data warning, and no data came. The
+    /// pause can be before REC or after it.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_pause_of_the_tick_does_not_end_the_wait_of_a_silent_stream(bool pauseBeforeRec)
+    {
+        _viewModel.ToggleStreamCommand.Execute(null);
+        SampleFrom(_device);
+        Seconds(1, _device);
+        Seconds(8);
+        Assert.True(_viewModel.IsStreamStalled);
+
+        if (pauseBeforeRec) { Pause(); }
+        _viewModel.IsRecording = true;
+        if (!pauseBeforeRec) { Pause(); }
+        Seconds(2);
+
+        Assert.True(_viewModel.IsWaitingForFirstSample);
+        Assert.Equal("00:00:00", _viewModel.LoggingElapsed);
+
+        Seconds(1, _device);
+        Assert.False(_viewModel.IsWaitingForFirstSample);
+        Seconds(3, _device);
+        Assert.Equal("00:00:03", _viewModel.LoggingElapsed);
+
+        void Pause()
+        {
+            _clock.Advance(StreamStallWatch.PauseGap + TimeSpan.FromSeconds(2));
+            Seconds(1);
+            Assert.False(_viewModel.IsStreamStalled);
+        }
+    }
+
+    /// <summary>Data that came back between the last tick and REC: the stream sends, so nothing waits.</summary>
+    [Fact]
+    public void Rec_on_just_after_a_silent_stream_sends_again_counts_at_once()
+    {
+        _viewModel.ToggleStreamCommand.Execute(null);
+        SampleFrom(_device);
+        Seconds(1, _device);
+        Seconds(8);
+        SampleFrom(_device);
+
+        _viewModel.IsRecording = true;
+
+        Assert.False(_viewModel.IsWaitingForFirstSample);
+    }
+
     [Fact]
     public void A_second_device_that_never_sends_gets_a_warning_and_the_recording_counts()
     {
