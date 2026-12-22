@@ -166,6 +166,30 @@ public sealed class NetworkSettingsCommandsTests
         Assert.Equal(NoPassword, bench.PasswordError);
     }
 
+    /// <summary>
+    /// The editor opens with APPLY disabled when the device did not send a password. A hint says why
+    /// until the first edit, and then the rule line says it, so there is only one reason at a time.
+    /// </summary>
+    [Theory]
+    [InlineData(Side.Desktop)]
+    [InlineData(Side.Phone)]
+    public void A_hint_says_why_apply_is_disabled_until_the_first_edit(Side side)
+    {
+        using var bench = new Bench(side, knownPassword: "");
+        Assert.False(bench.Editor.ApplyCommand.CanExecute(null));
+        Assert.Equal(NetworkSettingsEditor.PasswordNeededText, bench.Editor.ApplyHint);
+        Assert.Null(bench.PasswordError);
+
+        bench.Enter(new(Password: "short"));
+        Assert.Null(bench.Editor.ApplyHint);
+        Assert.NotNull(bench.PasswordError);
+
+        bench.Enter(new(Password: "site-pass"));
+        bench.Editor.StartOver();
+        Assert.True(bench.Editor.ApplyCommand.CanExecute(null));
+        Assert.Null(bench.Editor.ApplyHint);
+    }
+
     /// <summary>An open network gets no password, so its box cannot take one.</summary>
     [Fact]
     public void The_password_box_follows_the_security()

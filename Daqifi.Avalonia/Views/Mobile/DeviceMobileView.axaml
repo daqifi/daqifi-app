@@ -218,6 +218,8 @@
                     MinHeight="44" Margin="0,6,0,0"
                     FontSize="{DynamicResource FontSizeSmall}"
                     Command="{Binding NetworkSettings.ApplyCommand}" />
+            <TextBlock Classes="hint" Text="{Binding NetworkSettings.ApplyHint}"
+                       IsVisible="{Binding NetworkSettings.ApplyHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"
                        Text="Stop streaming to change the network settings." />
             <TextBlock x:Name="NetworkApplying" Classes="hint" IsVisible="{Binding NetworkSettings.IsApplying}"

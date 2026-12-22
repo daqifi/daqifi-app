@@ -35,6 +35,10 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
     internal const string NotConfirmedText =
         "Settings sent, but the device did not confirm them. Press APPLY NETWORK SETTINGS to send them again.";
 
+    /// <summary>Shown by APPLY when the editor opens for a network that needs a password.</summary>
+    internal const string PasswordNeededText =
+        "Enter the WiFi password to apply. The app cannot read it from the device.";
+
     private IStreamingDevice? _device;
 
     /// <summary>
@@ -95,6 +99,14 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
     /// <summary>Why the device cannot take the password in the box, or null (issue #700).</summary>
     public string? PasswordError => _isEdited ? PasswordProblem : null;
 
+    /// <summary>
+    /// Why APPLY is disabled before the first edit, or null. It is a hint and not an error: the user
+    /// did nothing wrong. From the first edit the rule lines say it.
+    /// </summary>
+    public string? ApplyHint =>
+        _isEdited ? null
+        : SsidProblem ?? (PasswordProblem is not null && Password.Length == 0 ? PasswordNeededText : PasswordProblem);
+
     private string? SsidProblem =>
         Device is { } device ? WifiSettingsRule.DescribeSsid(device.NetworkConfiguration.Ssid) : null;
 
@@ -137,6 +149,7 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
         OnPropertyChanged(nameof(SsidNote));
         OnPropertyChanged(nameof(PasswordError));
         OnPropertyChanged(nameof(CanEditPassword));
+        OnPropertyChanged(nameof(ApplyHint));
         ApplyCommand.NotifyCanExecuteChanged();
     }
 

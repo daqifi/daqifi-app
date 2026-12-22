@@ -925,6 +925,13 @@
                                     ToolTip.Tip="{Binding DeviceActionsToolTip}"
                                     ToolTip.ShowOnDisabled="True"
                                     Command="{Binding Shell.NetworkSettings.ApplyCommand}"/>
+                            <TextBlock Text="{Binding Shell.NetworkSettings.ApplyHint}"
+                                       IsVisible="{Binding Shell.NetworkSettings.ApplyHint, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                       HorizontalAlignment="Right"
+                                       FontSize="11"
+                                       Margin="0,4,0,0"
+                                       Foreground="{DynamicResource TextSecondary}"
+                                       TextWrapping="Wrap"/>
                             <!-- Issue #699: APPLY stops the device's stream, so it is disabled during a run.
                                  Same shape as the FREQUENCY hint. -->
                             <TextBlock Text="Stop streaming to change the network settings."
