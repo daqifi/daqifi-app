@@ -216,7 +216,7 @@ public sealed class UpdateBlockerConditionTests : IDisposable
             case "sd card":
                 // The app creates the pane only in a started host; the test puts one in place, as
                 // UpdateBlockerImportTests does.
-                var deviceLogs = new DeviceLogsViewModel(new RecordingAppLogger(), importer: null, marshalToUiThread: a => a());
+                var deviceLogs = new DeviceLogsViewModel(new RecordingAppLogger(), importer: null);
                 typeof(DaqifiViewModel).GetProperty(nameof(DaqifiViewModel.DeviceLogsViewModel))!
                     .SetValue(_viewModel, deviceLogs);
                 return (deviceLogs.BeginBusy, deviceLogs.EndBusy);

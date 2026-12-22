@@ -1,4 +1,5 @@
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
@@ -21,11 +22,12 @@ internal sealed class SdCardLogFileImport(
     Action<string?> showBusy,
     IAppLogger logger)
 {
-    /// <summary>The import itself, replaceable in a test.</summary>
-    internal Func<string, IProgress<ImportProgress>, Task<SdCardImportResult>> ImportFile { get; set; } =
-        static (path, progress) =>
+    /// <summary>The import itself, replaceable in a test. It gets the devices that are connected at its start.</summary>
+    internal Func<string, IProgress<ImportProgress>, IReadOnlyCollection<IStreamingDevice>, Task<SdCardImportResult>>
+        ImportFile { get; set; } =
+        static (path, progress, connected) =>
             new SdCardSessionImporter(App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>())
-                .ImportFromFileAsync(path, progress, CancellationToken.None);
+                .ImportFromFileAsync(path, progress, CancellationToken.None, connected);
 
     /// <summary>
     /// Imports the file. Never throws: a failure is an outcome too. The busy state is over when this
@@ -52,7 +54,10 @@ internal sealed class SdCardLogFileImport(
                 if (running) { showBusy($"Importing... {p.SamplesProcessed:N0} samples"); }
             });
 
-            var result = await Task.Run(() => ImportFile(selectedPath, progress));
+            // They give the board of the log its name (#1424). Copied before the pool thread starts,
+            // because the UI thread changes the list.
+            var connected = ConnectionManager.Instance.ConnectedDevices.ToList();
+            var result = await Task.Run(() => ImportFile(selectedPath, progress, connected));
 
             if (result.SessionPersisted)
             {

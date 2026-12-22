@@ -1,5 +1,6 @@
 using System.Text;
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Desktop;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
 using Daqifi.Desktop.Services;
@@ -62,10 +63,32 @@ public sealed class SdCardLogFileImportTests : IDisposable
         }
         finally
         {
-            _shell.LoggingSessions.Remove(session);
-            var repository = new SessionDataRepository(Contexts, new RecordingAppLogger());
-            repository.DeleteSession(session);
-            await repository.WhenDeletedSamplesRemoved();
+            await RemoveImportsAsync("log_20261222_101500");
+        }
+    }
+
+    /// <summary>
+    /// The connected board gives the session its name, also when an earlier session of the board has
+    /// another one: the owner gave it a new name (#1424).
+    /// </summary>
+    [Fact]
+    public async Task AFileOfAConnectedBoard_GetsTheNameTheBoardHasNow()
+    {
+        var board = new RecordingStreamingDevice("7E2815914104") { FriendlyName = "Old name" }; // As in WriteLog.
+        ConnectionManager.Instance.RegisterConnectedDevice(board);
+        try
+        {
+            await _shell.ImportLogFileAsync(WriteLog("log_20261222_121500.csv", samples: 1));
+            board.FriendlyName = "Kiln rig";
+            await _shell.ImportLogFileAsync(WriteLog("log_20261222_131500.csv", samples: 1));
+
+            Assert.Equal("Old name", StoredLabelOf("log_20261222_121500"));
+            Assert.Equal("Kiln rig", StoredLabelOf("log_20261222_131500"));
+        }
+        finally
+        {
+            ConnectionManager.Instance.UnregisterConnectedDevice(board);
+            await RemoveImportsAsync("log_20261222_121500", "log_20261222_131500");
         }
     }
 
@@ -74,7 +97,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
     public async Task AnEmptyLog_AddsNoSession_AndSaysWhy()
     {
         var before = _shell.LoggingSessions.Count;
-        _shell.FileImport.ImportFile = (_, _) => Task.FromResult(EmptyLog());
+        _shell.FileImport.ImportFile = (_, _, _) => Task.FromResult(EmptyLog());
 
         await _shell.ImportLogFileAsync(Path.Combine(_directory, "empty.bin"));
 
@@ -91,7 +114,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
     {
         var store = ((ILoggingSessionListHost)_shell).SessionStore;
         var finish = new TaskCompletionSource<SdCardImportResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _shell.FileImport.ImportFile = (_, _) => finish.Task;
+        _shell.FileImport.ImportFile = (_, _, _) => finish.Task;
 
         var import = _shell.ImportLogFileAsync(Path.Combine(_directory, "long.bin"));
 
@@ -117,7 +140,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
         {
             IProgress<ImportProgress>? progress = null;
             string? reason = null;
-            _shell.FileImport.ImportFile = (_, report) =>
+            _shell.FileImport.ImportFile = (_, report, _) =>
             {
                 progress = report;
                 report.Report(new ImportProgress(2000, null));
@@ -142,7 +165,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
     public async Task DuringDeleteAll_TheImportIsRefused()
     {
         var imports = 0;
-        _shell.FileImport.ImportFile = (_, _) => { imports++; throw new InvalidOperationException(); };
+        _shell.FileImport.ImportFile = (_, _, _) => { imports++; throw new InvalidOperationException(); };
         using var purge = ((ILoggingSessionListHost)_shell).SessionStore.TryBeginPurge();
         Assert.NotNull(purge);
 
@@ -218,11 +241,11 @@ public sealed class SdCardLogFileImportTests : IDisposable
         if (afterTheFirstOpen)
         {
             var real = import.ImportFile;
-            import.ImportFile = (file, progress) =>
+            import.ImportFile = (file, progress, connected) =>
             {
                 File.OpenRead(file).Dispose();
                 TakeAway();
-                return real(file, progress);
+                return real(file, progress, connected);
             };
         }
         else
@@ -244,7 +267,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
     [InlineData(false)]
     public async Task ThePaneIsFree_WhenTheResultShows(bool fails)
     {
-        _shell.FileImport.ImportFile = (_, _) => fails
+        _shell.FileImport.ImportFile = (_, _, _) => fails
             ? Task.FromException<SdCardImportResult>(new InvalidOperationException())
             : Task.FromResult(EmptyLog());
         bool? busy = null;
@@ -279,7 +302,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
             _ => "Failed to import the selected file.",
         };
         var before = _shell.LoggingSessions.Count;
-        _shell.FileImport.ImportFile = (_, _) => Task.FromException<SdCardImportResult>(failure);
+        _shell.FileImport.ImportFile = (_, _, _) => Task.FromException<SdCardImportResult>(failure);
 
         await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
 
@@ -302,6 +325,25 @@ public sealed class SdCardLogFileImportTests : IDisposable
 
     private static IDbContextFactory<LoggingContext> Contexts =>
         Daqifi.Desktop.App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
+
+    private static string? StoredLabelOf(string log)
+    {
+        using var context = Contexts.CreateDbContext();
+        return context.Sessions.Where(s => s.Name.Contains(log)).SelectMany(s => s.DeviceMetadata).Single().DeviceLabel;
+    }
+
+    /// <summary>The app's own database is the store here, so a test takes its sessions out again.</summary>
+    private async Task RemoveImportsAsync(params string[] logs)
+    {
+        var repository = new SessionDataRepository(Contexts, new RecordingAppLogger());
+        foreach (var session in _shell.LoggingSessions.Where(s => logs.Any(s.Name.Contains)).ToList())
+        {
+            _shell.LoggingSessions.Remove(session);
+            repository.DeleteSession(session);
+        }
+
+        await repository.WhenDeletedSamplesRemoved();
+    }
 
     private void AssertIdle()
     {

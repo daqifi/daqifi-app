@@ -6,7 +6,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Xml;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Channel;
@@ -468,15 +467,8 @@ public partial class ProfilesPaneViewModel : ObservableObject
         }
     }
 
-    /// <summary>
-    /// Runs an action on the UI thread: inline when already there, else posted. A test runs it
-    /// inline, because the test project pumps no dispatcher (as <c>ChannelsPaneViewModel</c> does).
-    /// </summary>
-    internal Action<Action> MarshalToUiThread { get; set; } = static action =>
-    {
-        if (Dispatcher.UIThread.CheckAccess()) action();
-        else Dispatcher.UIThread.Post(action);
-    };
+    /// <summary>How the pane reaches the UI thread, which owns the list of the new-profile form.</summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
 
     /// <summary>
     /// A device connected or disconnected. The device list can change off the UI thread (the
@@ -486,7 +478,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     private void OnConnectionManagerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(ConnectionManager.ConnectedDevices))
-            MarshalToUiThread(() =>
+            UiThread.RunOrPost(() =>
             {
                 ReconcileNewDeviceItems();
                 UpdateEditFromConnectedDevices();

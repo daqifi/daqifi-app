@@ -246,6 +246,7 @@ internal sealed class SdCardSampleWriter(
         LoggingSessionID = session.ID,
         DeviceSerialNo = _deviceSerialNo,
         DeviceName = _deviceName,
+        DeviceLabel = hints.DeviceLabel,
         SamplingFrequencyHz = samplingFrequencyHz,
         Channels = SessionDeviceMetadata.SerializeChannels(
             channels.Select(channel => new RecordedChannel(channel.Name, channel.Input, channel.Scaled)))

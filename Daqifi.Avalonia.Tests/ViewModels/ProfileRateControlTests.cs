@@ -445,7 +445,6 @@ public sealed class ProfileRateControlTests : IDisposable
             ],
         };
         var pane = Pane();
-        pane.MarshalToUiThread = static action => action();
         pane.OpenEditDrawerCommand.Execute(profile);
         var entry = profile.Devices[0];
         Assert.Equal(ProfileDevice.DefaultMaxSamplingFrequency, entry.MaxSamplingFrequency);

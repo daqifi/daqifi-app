@@ -472,7 +472,7 @@ public sealed class DeviceLogsStaleListTests : IDisposable
     private DeviceLogsViewModel OpenPane(bool visible = true)
     {
         // Run marshalled work inline on the calling thread.
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, update => update());
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null);
         _panes.Add(vm);
         vm.SetViewVisible(visible);
         return vm;

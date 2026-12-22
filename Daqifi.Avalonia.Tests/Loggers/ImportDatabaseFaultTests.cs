@@ -69,9 +69,11 @@ public sealed class ImportDatabaseFaultTests : IDisposable
         Assert.False(result.SessionPersisted);
         Assert.Contains(SdCardImportGuidance.SessionNotFinished, result.OutcomeGuidance, StringComparison.Ordinal);
         Assert.Empty(Sessions());
-        Assert.Equal(
-            [$"Session {result.Session.ID} was gone by the time its import finished; 1 sample(s) may be left without a session."],
-            _log.Errors);
+        // The user can delete a session, so this is a warning, with no exception to report.
+        Assert.Contains(
+            $"Session {result.Session.ID} was gone by the time its import finished; 1 sample(s) may be left without a session.",
+            _log.Warnings);
+        Assert.Empty(_log.Errors);
     }
 
     /// <summary>An import with no samples cannot remove its row: the user is told that an entry can show.</summary>
