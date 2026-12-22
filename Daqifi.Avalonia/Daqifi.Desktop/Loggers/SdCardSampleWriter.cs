@@ -3,6 +3,7 @@ using Avalonia.Media;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using NCalc;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -57,7 +58,9 @@ internal sealed class SdCardSampleWriter(
         public bool Scaled { get; set; }
     }
 
-    private readonly string _deviceSerialNo = log.DeviceConfig?.DeviceSerialNumber ?? "Unknown";
+    // Empty for a log that states none, as a CSV import stores it (#1431).
+    private readonly string _deviceSerialNo =
+        log.DeviceConfig?.DeviceSerialNumber is { } serial && DeviceSerials.NamesADevice(serial) ? serial : string.Empty;
     private readonly string _deviceName = log.DeviceConfig?.DevicePartNumber ?? Path.GetFileNameWithoutExtension(log.FileName);
 
     private readonly Dictionary<string, Channel> _byName = new(StringComparer.Ordinal);

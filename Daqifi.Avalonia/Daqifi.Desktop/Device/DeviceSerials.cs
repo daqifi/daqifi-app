@@ -72,8 +72,8 @@ public static class DeviceSerials
     private const int HexWidth = 16;
 
     /// <summary>
-    /// Whether a stored serial names one device. An SD import stores "Unknown" for a log that states no
-    /// serial, so two sessions with that word can be of two devices (#1431).
+    /// Whether a stored serial names one device. An import of a log that states no serial stores an empty
+    /// one. Before #1431 it stored "Unknown", so two sessions with that word can be of two devices.
     /// </summary>
     public static bool NamesADevice([NotNullWhen(true)] string? serial) =>
         !string.IsNullOrWhiteSpace(serial) && !string.Equals(serial, "Unknown", StringComparison.OrdinalIgnoreCase);

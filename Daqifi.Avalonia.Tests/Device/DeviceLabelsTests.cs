@@ -27,6 +27,7 @@ public class DeviceLabelsTests
     [InlineData(null, "Nyquist 1", null, "Nyquist 1")]
     [InlineData(null, "Nyquist 1", "AB", "Nyquist 1 AB")]
     [InlineData(null, null, null, "")]
+    [InlineData(null, "Nyquist 1", "Unknown", "Nyquist 1")]
     public void The_label_is_the_friendly_name_else_the_type_and_the_serial_tail(
         string? friendlyName, string? typeName, string? serial, string expected) =>
         Assert.Equal(expected, DeviceLabels.Compose(friendlyName, typeName, serial));
@@ -47,6 +48,9 @@ public class DeviceLabelsTests
     [InlineData("Nq1", null, "Nyquist 1")]
     [InlineData(null, null, "Device")]
     [InlineData("", "", "Device")]
+    // What an import stored for a log with no serial before #1431: it showed "Device nown".
+    [InlineData(null, "Unknown", "Device")]
+    [InlineData("Nq1", "Unknown", "Nyquist 1")]
     public void A_stored_device_is_labelled_by_its_type_and_hex_serial_tail(
         string? deviceName, string? serial, string expected) =>
         Assert.Equal(expected, DeviceLabels.ForStored(deviceName, serial));
