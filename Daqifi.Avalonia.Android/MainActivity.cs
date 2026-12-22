@@ -1,8 +1,10 @@
 using Android.App;
+using Android.Content;
 using Android.Content.PM;
 using Android.Content.Res;
 using Android.OS;
 using Avalonia.Android;
+using Daqifi.Avalonia.Android.Save;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
 
@@ -112,6 +114,13 @@ public class MainActivity : AvaloniaMainActivity
     {
         IsOnScreen = false;
         base.OnStop();
+    }
+
+    /// <summary>Avalonia's pickers start their system pages here. The save page needs a correction (#1341).</summary>
+    public override void StartActivityForResult(Intent? intent, int requestCode)
+    {
+        AndroidSaveRequest.CorrectTypes(intent);
+        base.StartActivityForResult(intent, requestCode);
     }
 
     public override void OnConfigurationChanged(Configuration newConfig)
