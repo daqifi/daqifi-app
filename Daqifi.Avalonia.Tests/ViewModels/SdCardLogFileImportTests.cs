@@ -76,7 +76,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
         var before = _shell.LoggingSessions.Count;
         _shell.FileImport.ImportFile = (_, _) => Task.FromResult(EmptyLog());
 
-        await _shell.ImportLogFileAsync(Path.Combine(_directory, "empty.bin"));
+        await _shell.ImportLogFileAsync(AnyFile("empty.bin"));
 
         Assert.Equal(before, _shell.LoggingSessions.Count);
         Assert.Equal(
@@ -93,7 +93,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
         var finish = new TaskCompletionSource<SdCardImportResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         _shell.FileImport.ImportFile = (_, _) => finish.Task;
 
-        var import = _shell.ImportLogFileAsync(Path.Combine(_directory, "long.bin"));
+        var import = _shell.ImportLogFileAsync(AnyFile("long.bin"));
 
         Assert.True(_shell.IsLoggedDataBusy);
         Assert.Equal("Importing long.bin...", _shell.LoggedDataBusyReason);
@@ -125,7 +125,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
                 return Task.FromException<SdCardImportResult>(new InvalidOperationException("the end of the test"));
             };
 
-            await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
+            await _shell.ImportLogFileAsync(AnyFile("log.bin"));
             progress!.Report(new ImportProgress(3000, null));
 
             Assert.Equal($"Importing... {2000:N0} samples", reason);
@@ -146,7 +146,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
         using var purge = ((ILoggingSessionListHost)_shell).SessionStore.TryBeginPurge();
         Assert.NotNull(purge);
 
-        await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
+        await _shell.ImportLogFileAsync(AnyFile("log.bin"));
 
         Assert.Equal(0, imports);
         Assert.Equal(("Cannot Import", SessionStoreGate.WaitForDeleteAll), Assert.Single(_messages.Shown));
@@ -168,7 +168,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
 
         // With no window there is no picker, which ends as a picker that the user cancels does.
         await (filePicked
-            ? _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"))
+            ? _shell.ImportLogFileAsync(AnyFile("log.bin"))
             : _shell.ImportSdCardLogFileCommand.ExecuteAsync(null));
 
         Assert.True(_shell.IsLoggedDataBusy);
@@ -194,24 +194,24 @@ public sealed class SdCardLogFileImportTests : IDisposable
     }
 
     /// <summary>
-    /// A file that is gone, or that the app may not open, says nothing about what is in it. It is no
-    /// defect either, so it is no Error in the log, which would report it to Sentry.
+    /// A file that is gone, or that another program holds open (a spreadsheet program does that to a
+    /// CSV file), says nothing about what is in it. It is no defect either, so it is no Error in the
+    /// log, which would report it to Sentry.
     /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task AFileThatCannotBeOpened_IsNotCalledAnInvalidLog(bool exists)
+    public async Task AFileThatCannotBeOpened_IsNotCalledAnInvalidLog(bool inUse)
     {
+        var path = Path.Combine(_directory, "log_20261222_111500.csv");
+        if (inUse) { WriteLog(Path.GetFileName(path), samples: 3); }
+        using var other = inUse ? new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null;
         var log = new RecordingAppLogger();
         var import = new SdCardLogFileImport(new SessionStoreGate(), _ => { }, log);
-        if (exists)
-        {
-            import.ImportFile = (_, _) => Task.FromException<SdCardImportResult>(new UnauthorizedAccessException());
-        }
 
-        var outcome = await import.ImportAsync(Path.Combine(_directory, "gone.csv"));
+        var outcome = await import.ImportAsync(path);
 
-        Assert.Equal(new SdCardOutcome("Import Failed", SdCardLogFileImport.CannotReadFile, IsFailure: true), outcome);
+        Assert.Equal(new SdCardOutcome("Import Failed", SdCardLogFileImport.CannotOpenFile, IsFailure: true), outcome);
         Assert.Empty(log.Errors);
         Assert.Single(log.Warnings);
     }
@@ -228,7 +228,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
         bool? busy = null;
         _messages.OnShow = () => busy = _shell.IsLoggedDataBusy;
 
-        await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
+        await _shell.ImportLogFileAsync(AnyFile("log.bin"));
 
         Assert.False(busy);
     }
@@ -259,7 +259,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
         var before = _shell.LoggingSessions.Count;
         _shell.FileImport.ImportFile = (_, _) => Task.FromException<SdCardImportResult>(failure);
 
-        await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
+        await _shell.ImportLogFileAsync(AnyFile("log.bin"));
 
         var (title, text) = Assert.Single(_messages.Shown);
         Assert.Equal("Import Failed", title);
@@ -285,6 +285,14 @@ public sealed class SdCardLogFileImportTests : IDisposable
     {
         Assert.False(_shell.IsLoggedDataBusy);
         Assert.Equal(string.Empty, _shell.LoggedDataBusyReason);
+    }
+
+    /// <summary>For a test that replaces the import: the file must only be there.</summary>
+    private string AnyFile(string name)
+    {
+        var path = Path.Combine(_directory, name);
+        File.WriteAllText(path, string.Empty);
+        return path;
     }
 
     private string WriteLog(string name, int samples)
