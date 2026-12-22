@@ -110,8 +110,9 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
 
         first.DetachCore();
         first.RaisePropertyChanged(nameof(AbstractStreamingDevice.IsConnected));
-        Assert.StartsWith("Lost connection to", _shell.Status, StringComparison.Ordinal);
-        Assert.EndsWith(DeviceLostNotice.SdCardLogText, _shell.Status, StringComparison.Ordinal);
+        Assert.Equal(
+            $"Lost connection to {first.ShortLabel} while it logged to its SD card. Tap Scan to reconnect and get the log.",
+            _shell.Status);
 
         Connect(NewDevice(out _));
         Assert.EndsWith(DeviceLostNotice.SdCardLogEndedText, _shell.Status, StringComparison.Ordinal);

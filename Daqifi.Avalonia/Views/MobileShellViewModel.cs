@@ -181,10 +181,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     /// <summary>
     /// True while no WiFi device has ever connected, and none is listed (#1270). The user then needs
-    /// to know that a new device makes its own WiFi network.
+    /// to know that a new device makes its own WiFi network. Not after a lost connection, also over
+    /// USB: that user had a device a moment ago, and the steps pushed the Connect via USB button off
+    /// the screen (review of PR #1466).
     /// </summary>
     public bool IsFirstUse =>
-        !IsConnected && Devices.Count == 0 && StreamingFrequencyMemory.RecentWifiDevices.Count == 0;
+        !IsConnected && _lostConnectionStatus is null && Devices.Count == 0 && StreamingFrequencyMemory.RecentWifiDevices.Count == 0;
 
     /// <summary>The numbered steps for a new device, in the plot card. A scan shows its progress there.</summary>
     public bool ShowFirstUseGuide => IsFirstUse && !IsScanning;
@@ -2752,6 +2754,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // Read before ForgetConnectedDevice. The device writes this log itself, so it can go on.
         var logged = IsLoggingToDevice;
         _lostWhileLogging = logged ? lost?.DeviceSerialNo : null;
+        // Before ForgetConnectedDevice: IsFirstUse reads it when IsConnected changes.
+        _lostConnectionStatus = LostConnectionText(what, _reconnectHint, logged);
 
         EndRecording($"{what}, so the recording stopped.");
         StopCountingSamples();
@@ -2762,9 +2766,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         AppLogger.Instance.AddBreadcrumb(
             "device", $"Connection lost: {name}", BreadcrumbLevel.Error);
-        _lostConnectionStatus = $"{what}. {_reconnectHint}{(logged ? $" {DeviceLostNotice.SdCardLogText}" : "")}";
         Status = _lostConnectionStatus;
     }
+
+    /// <summary>
+    /// The status of a lost connection: what happened, and what to do. Short, because the button that
+    /// it names is under it and must stay on the screen (review of PR #1466). The next connect says
+    /// where the log is.
+    /// </summary>
+    public static string LostConnectionText(string what, string reconnectHint, bool loggedToSdCard) =>
+        loggedToSdCard
+            ? $"{what} while it logged to its SD card. {reconnectHint.TrimEnd('.')} and get the log."
+            : $"{what}. {reconnectHint}";
 
     /// <summary>
     /// True when this view model was disposed while it recorded (#1015). The stop of the stream in
