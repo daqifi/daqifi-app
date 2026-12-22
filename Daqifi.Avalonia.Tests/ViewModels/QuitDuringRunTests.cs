@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Logger;
@@ -32,7 +33,7 @@ public sealed class QuitDuringRunTests : IDisposable
     {
         Daqifi.Desktop.App.InitializeMobile();
         LoggingManager.Instance.CurrentMode = Daqifi.Desktop.Models.LoggingMode.Stream;
-        _viewModel = new DaqifiViewModel(new NullDialogService(), firmwareDownloadService: new DroppedDeviceSessionStopTests.OfflineDownloadService())
+        _viewModel = new DaqifiViewModel(new NullDialogService(), firmwareDownloadService: new FakeFirmwareDownloadService())
         {
             QuitSessionSave = () => Task.CompletedTask,
         };

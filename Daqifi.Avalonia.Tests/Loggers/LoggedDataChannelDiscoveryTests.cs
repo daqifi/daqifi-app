@@ -285,6 +285,79 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
     }
 
     /// <summary>
+    /// The phone viewer does not draw the Phase-1 batch of a session larger than
+    /// <see cref="SessionDataRepository.INITIAL_LOAD_POINTS"/>, so it stops the read when it has found
+    /// each channel that the session lists (#1136). With no list, with an empty one, or when a device
+    /// starts late, it reads on. The plot must stay the same: the channels, in the order the full batch
+    /// gives them, and for each of them the points of the full-range load, each one a stored row. Two
+    /// late devices have the same inputs, so only the place of their first rows gives their order. The
+    /// names and serials differ only in their last characters, because the loader compares their bytes.
+    /// </summary>
+    [Theory]
+    [InlineData("all", 0, 9)]
+    [InlineData("all", 5_000, 15_009)]
+    [InlineData("empty", 0, SessionDataRepository.INITIAL_LOAD_POINTS)]
+    [InlineData("none", 0, SessionDataRepository.INITIAL_LOAD_POINTS)]
+    [InlineData("none", 5_000, SessionDataRepository.INITIAL_LOAD_POINTS)]
+    public void The_phone_plots_a_large_session_without_the_batch_it_does_not_draw(
+        string storedLists, int lateDevicesStart, int expectedRowsRead)
+    {
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        var contexts = TestDatabase.Contexts(path);
+        DatabaseMigrator.ApplyMigrations(contexts, path);
+
+        string[] names = ["AI1", "AI10", "AI1 °C"];
+        const int frames = 30_000;
+        string[] serials = ["S1", "S12", "S123"];
+        var rows = new List<Row>(serials.Length * names.Length * frames);
+        for (var frame = 0; frame < frames; frame++)
+        {
+            foreach (var serial in frame < lateDevicesStart ? ["S1"] : serials)
+            {
+                foreach (var name in names)
+                {
+                    rows.Add(new Row(serial, name, Start + frame * FramePeriodTicks, rows.Count % 1009));
+                }
+            }
+        }
+
+        Insert(path, 1, rows);
+        if (storedLists != "none")
+        {
+            foreach (var serial in serials) { ListChannels(path, 1, serial, storedLists == "all" ? names : []); }
+        }
+
+        var repository = new SessionDataRepository(contexts, new RecordingAppLogger());
+        var phaseOne = repository.LoadInitialSession(1, drawsPartialBatch: false);
+        Assert.False(phaseOne.ReadWholeSession);
+        Assert.Equal(expectedRowsRead, phaseOne.Points.Values.Sum(p => p.Count));
+
+        var fullBatch = repository.LoadInitialSession(1);
+        Assert.Equal(SessionDataRepository.INITIAL_LOAD_POINTS, fullBatch.Points.Values.Sum(p => p.Count));
+        Assert.Equal(fullBatch.Channels, phaseOne.Channels);
+        var fullRange = fullBatch.Channels.ToDictionary(c => (c.DeviceSerialNo, c.ChannelName), _ => new List<DataPoint>());
+        Assert.NotNull(repository.LoadSampledData(1, fullBatch.Channels.Count, fullRange));
+
+        var viewer = new Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel(
+            () => [], action => { action(); return Task.CompletedTask; });
+        var plot = viewer.BuildSessionPlot(repository, new LoggingSession(1, "Session"), CancellationToken.None);
+
+        Assert.NotNull(plot);
+        var stored = rows.ToLookup(r => (r.Serial, r.Name), r => new DataPoint((r.Ticks - Start) / 10000.0, r.Value));
+        var series = plot.Value.model.Series.OfType<LineSeries>().ToList();
+        Assert.Equal(fullBatch.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)), series.Select(s => ((string, string))s.Tag));
+        foreach (var line in series)
+        {
+            var key = ((string Serial, string Name))line.Tag;
+            // Without the gap markers.
+            var points = ((IEnumerable<DataPoint>)line.ItemsSource).Where(p => p.IsDefined()).ToList();
+            Assert.Equal(fullRange[key], points);
+            Assert.True(points.Count > SessionDataRepository.SAMPLED_POINTS_PER_CHANNEL / 2, $"{key}: {points.Count} points");
+            Assert.Empty(points.Except(stored[key]));
+        }
+    }
+
+    /// <summary>
     /// The batch can end in the middle of one timestamp. An SD import whose timestamps could not be
     /// rebuilt puts every row on one tick, so 100,000 rows of one channel can come before the first
     /// row of another. The old first-timestamp query found both, so the batch scan must too (review

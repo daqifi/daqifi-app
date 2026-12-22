@@ -1,5 +1,3 @@
-using System.Collections.Concurrent;
-using System.Collections.ObjectModel;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.Network;
 using Daqifi.Core.Firmware;
@@ -8,7 +6,6 @@ using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
-using DesktopStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
 
 namespace Daqifi.Avalonia.Tests.Device.Firmware;
 
@@ -29,9 +26,9 @@ public class FirmwareUpdateOutcomeTests : IDisposable
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
 
-    private readonly RecordingHost _host = new();
-    private readonly ReleaseDownloadService _downloads = new();
-    private readonly ReportingUpdateService _updates = new();
+    private readonly FakeFirmwareUpdateHost _host = new();
+    private readonly FakeFirmwareDownloadService _downloads = new() { LatestRelease = FakeFirmwareDownloadService.Release("3.9.0") };
+    private readonly FakeFirmwareUpdateService _updates = new() { RequireTarget = true };
     private readonly RecordingAppLogger _logger = new();
     private readonly string _dataDirectory =
         Path.Combine(Path.GetTempPath(), "daqifi-firmware-outcome-tests", Guid.NewGuid().ToString("N"));
@@ -221,7 +218,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         using var harness = ConnectedDevice(versionBeforeFlash: "3.8.0");
         _host.SelectedDevice = harness.Device;
         _downloads.LatestFirmwarePath = FirmwareFile();
-        _downloads.LatestVersion = "3.9.0";
+        _downloads.LatestRelease = FakeFirmwareDownloadService.Release("3.9.0");
         _postRestartVersion = "3.8.1";
 
         await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
@@ -240,7 +237,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         using var harness = ConnectedDevice(versionBeforeFlash: "3.8.0");
         _host.SelectedDevice = harness.Device;
         _downloads.LatestFirmwarePath = FirmwareFile();
-        _downloads.LatestVersion = "3.9.0";
+        _downloads.LatestRelease = FakeFirmwareDownloadService.Release("3.9.0");
         _postRestartVersion = null;
 
         await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
@@ -878,186 +875,6 @@ public class FirmwareUpdateOutcomeTests : IDisposable
             Core.Dispose();
             transport.Dispose();
         }
-    }
-    #endregion
-
-    #region Fakes
-    private sealed class ReleaseDownloadService : IFirmwareDownloadService
-    {
-        public string? LatestFirmwarePath { get; set; }
-
-        /// <summary>
-        /// The release the feed names. The automatic path resolves it before its prompt and then
-        /// downloads it by tag (issue #564), so it must exist for that path to run at all.
-        /// </summary>
-        public string? LatestVersion { get; set; } = "3.9.0";
-
-        public Task<string?> DownloadLatestFirmwareAsync(
-            string destinationDirectory,
-            bool includePreRelease = false,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult(LatestFirmwarePath);
-
-        public Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default)
-        {
-            if (LatestVersion is null || !FirmwareVersion.TryParse(LatestVersion, out var version))
-            {
-                return Task.FromResult<FirmwareReleaseInfo?>(null);
-            }
-
-            return Task.FromResult<FirmwareReleaseInfo?>(new FirmwareReleaseInfo
-            {
-                Version = version,
-                TagName = $"v{LatestVersion}",
-                IsPreRelease = false,
-            });
-        }
-
-        public Task<string?> DownloadFirmwareByTagAsync(
-            string tagName,
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult(LatestFirmwarePath);
-
-        public int WifiDownloads;
-
-        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            Interlocked.Increment(ref WifiDownloads);
-            return Task.FromResult<WifiFirmwareDownloadResult?>(null);
-        }
-
-        public Task<FirmwareReleaseInfo?> GetLatestWifiReleaseAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<FirmwareReleaseInfo?>(null);
-
-        public Task<FirmwareUpdateCheckResult> CheckForUpdateAsync(
-            string deviceVersionString,
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public void InvalidateCache() { }
-    }
-
-    /// <summary>
-    /// PIC32 update service that flashes nothing. It sends <see cref="Reports"/> to the progress
-    /// reporter, then runs <see cref="OnPic32Flash"/>, then throws <see cref="Pic32Failure"/> if one
-    /// is set.
-    /// </summary>
-    private sealed class ReportingUpdateService : IFirmwareUpdateService
-    {
-        public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
-
-        public List<FirmwareUpdateProgress> Reports { get; } = [];
-
-        public Action? OnPic32Flash { get; set; }
-
-        /// <summary>The exception the PIC32 flash ends with, as Core would throw it (issue #672); null for a success.</summary>
-        public Exception? Pic32Failure { get; set; }
-
-#pragma warning disable CS0067 // Part of the interface; nothing in these tests raises it.
-        public event EventHandler<FirmwareUpdateStateChangedEventArgs>? StateChanged;
-#pragma warning restore CS0067
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            FirmwareUpdateTarget? target = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            if (target is null)
-            {
-                // The coordinator always names a target; an untargeted flash is not a path these tests drive.
-                throw new NotSupportedException();
-            }
-
-            foreach (var report in Reports)
-            {
-                progress?.Report(report);
-            }
-
-            OnPic32Flash?.Invoke();
-            return Pic32Failure is null ? Task.CompletedTask : Task.FromException(Pic32Failure);
-        }
-
-        public int WifiFlashes;
-
-        public Task UpdateWifiModuleAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string firmwarePath,
-            WifiUpdateOptions? options = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            Interlocked.Increment(ref WifiFlashes);
-            return Task.CompletedTask;
-        }
-
-        public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    }
-
-    /// <summary>Records the status writes and the success and error dialog texts the coordinator sends.</summary>
-    private sealed class RecordingHost : IFirmwareUpdateHost
-    {
-        private readonly ConcurrentQueue<string> _statusWrites = new();
-
-        public DesktopStreamingDevice? SelectedDevice { get; set; }
-
-        public IReadOnlyList<DesktopStreamingDevice> ConnectedDevices { get; } = [];
-
-        public string FirmwareFilePath { get; set; } = string.Empty;
-
-        public bool SelectedDeviceSupportsFirmwareUpdate { get; set; }
-
-        public bool IsFirmwareUploading { get; set; }
-
-        public bool IsUploadComplete { get; set; }
-
-        public bool HasErrorOccured { get; set; }
-
-        public int UploadFirmwareProgress { get; set; }
-
-        public int UploadWiFiProgress { get; set; }
-
-        public string FirmwareUpdateStatusText
-        {
-            set => _statusWrites.Enqueue(value);
-        }
-
-        public IReadOnlyCollection<string> StatusWrites => _statusWrites.ToArray();
-
-        public List<string> SuccessMessages { get; } = [];
-
-        public ObservableCollection<Notifications> Notifications { get; } = [];
-
-        public DesktopStreamingDevice? DeviceBeingUpdated { get; set; }
-
-        public void RefreshNotificationCount() { }
-
-        public List<string> ErrorMessages { get; } = [];
-
-        public void ShowFirmwareError(string message) => ErrorMessages.Add(message);
-
-        public void ShowFirmwareUpdateSucceeded(string message) => SuccessMessages.Add(message);
-
-        /// <summary>The devices whose NETWORK section a notification button asked for (issue #644).</summary>
-        public List<DesktopStreamingDevice> NetworkSectionRequests { get; } = [];
-
-        public void ShowNetworkSection(DesktopStreamingDevice device) => NetworkSectionRequests.Add(device);
-
-        /// <summary>Confirms at once: these facts are about the run, not the prompt in front of it (issue #564).</summary>
-        public Task<bool> ConfirmFirmwareUpdateAsync(string title, string message, CancellationToken cancellationToken) => Task.FromResult(true);
-
-        public Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
     }
     #endregion
 }
