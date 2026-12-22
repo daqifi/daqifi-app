@@ -149,7 +149,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.Equal(Latest, _device.DeviceVersion);
         Assert.False(_device.IsFirmwareOutdated);
         Assert.DoesNotContain(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -268,7 +267,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.False(_host.IsFirmwareUploading);
         Assert.False(_device.IsFirmwareOutdated);
         Assert.DoesNotContain(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -290,7 +288,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.False(_host.IsFirmwareUploading);
         Assert.False(_device.IsFirmwareOutdated);
         Assert.DoesNotContain(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -351,7 +348,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.True(_host.UpdateSucceeded);
         Assert.False(_device.IsFirmwareOutdated);
         Assert.DoesNotContain(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -376,7 +372,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.True(_device.IsFirmwareOutdated);
         var notification = Assert.Single(_host.Notifications, n => n.IsFirmwareUpdate);
         Assert.Equal(Serial, notification.DeviceSerialNo);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -395,7 +390,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.True(_host.UpdateSucceeded);
         Assert.True(_device.IsFirmwareOutdated);
         Assert.Single(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -418,7 +412,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.Equal(Latest, _device.DeviceVersion);
         Assert.False(_device.IsFirmwareOutdated);
         Assert.Equal(0, _host.FirmwareNotificationsWhenSucceeded);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -449,7 +442,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.Equal(Previous, _device.DeviceVersion);
         Assert.True(_device.IsFirmwareOutdated);
         Assert.Single(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>

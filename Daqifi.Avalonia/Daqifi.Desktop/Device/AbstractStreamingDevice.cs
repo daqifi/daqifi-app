@@ -2109,9 +2109,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                 .Where(channel => channel is { IsAnalog: true, AppliesScaling: true })
                 .ToDictionary(channel => channel.Index, channel => channel.ScaleExpression);
 
-            // The names are copied here too: Core waits for the board to confirm the start, and the
-            // user can rename a channel in that time (#1355).
+            // The names and the colours are copied here too: Core waits for the board to confirm the
+            // start, and the user can change them in that time (#1355, #1378).
             var namesAtStart = channels.ToDictionary(channel => channel, channel => channel.Name, ReferenceEqualityComparer.Instance);
+            var colorsAtStart = channels.ToDictionary(channel => channel, channel => channel.ChannelColorText, ReferenceEqualityComparer.Instance);
 
             // The Core package resumes StartSdCardLoggingAsync continuations on the caller's
             // synchronization context. Running it on the thread pool prevents UI deadlocks.
@@ -2125,10 +2126,13 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                     (channel.IsAnalog ? recording.AnalogChannelNumbers : recording.DigitalChannelNumbers).Contains(channel.Index)),
                     channel => namesAtStart[channel])
                 .ToDictionary(entry => entry.Key.PhysicalName, entry => entry.Value);
+            var colors = channels
+                .Where(channel => names.ContainsKey(channel.PhysicalName) && !string.IsNullOrEmpty(colorsAtStart[channel]))
+                .ToDictionary(channel => channel.PhysicalName, channel => colorsAtStart[channel]!);
             SdCardLogChannelStore.Default.Record(
                 DeviceSerialNo,
                 recording.FileName,
-                new SdCardLogChannels(recording.AnalogChannelNumbers, recording.DigitalChannelNumbers, scales, names));
+                new SdCardLogChannels(recording.AnalogChannelNumbers, recording.DigitalChannelNumbers, scales, names, colors));
 
             IsLoggingToSdCard = coreDevice.IsLoggingToSdCard;
             IsStreaming = true; // We're streaming to SD card

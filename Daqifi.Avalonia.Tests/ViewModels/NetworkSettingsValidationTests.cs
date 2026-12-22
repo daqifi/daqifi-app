@@ -58,9 +58,9 @@ public class NetworkSettingsValidationTests
     {
         var (shell, _) = DrawerOpenOnADevice();
 
-        Assert.Null(shell.NetworkSsidError);
-        Assert.Null(shell.NetworkPasswordError);
-        Assert.True(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.Null(shell.NetworkSettings.SsidError);
+        Assert.Null(shell.NetworkSettings.PasswordError);
+        Assert.True(shell.NetworkSettings.ApplyCommand.CanExecute(null));
     }
 
     [Theory]
@@ -69,12 +69,12 @@ public class NetworkSettingsValidationTests
     {
         var (shell, device) = DrawerOpenOnADevice();
 
-        shell.NetworkSsid = ssid;
+        shell.NetworkSettings.Ssid = ssid;
 
         Assert.Equal(ssid, device.NetworkConfiguration.Ssid);
-        Assert.False(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
-        Assert.Equal(WifiSettingsRule.DescribeSsid(ssid), shell.NetworkSsidError);
-        Assert.NotNull(shell.NetworkSsidError);
+        Assert.False(shell.NetworkSettings.ApplyCommand.CanExecute(null));
+        Assert.Equal(WifiSettingsRule.DescribeSsid(ssid), shell.NetworkSettings.SsidError);
+        Assert.NotNull(shell.NetworkSettings.SsidError);
     }
 
     [Theory]
@@ -83,14 +83,14 @@ public class NetworkSettingsValidationTests
     {
         var (shell, device) = DrawerOpenOnADevice();
 
-        shell.NetworkPassword = password;
+        shell.NetworkSettings.Password = password;
 
         Assert.Equal(password, device.NetworkConfiguration.Password);
-        Assert.False(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.False(shell.NetworkSettings.ApplyCommand.CanExecute(null));
         Assert.Equal(
             WifiSettingsRule.DescribePassword(password, WifiSecurityType.WpaPskPhrase),
-            shell.NetworkPasswordError);
-        Assert.NotNull(shell.NetworkPasswordError);
+            shell.NetworkSettings.PasswordError);
+        Assert.NotNull(shell.NetworkSettings.PasswordError);
     }
 
     [Fact]
@@ -99,57 +99,57 @@ public class NetworkSettingsValidationTests
         var (shell, device) = DrawerOpenOnADevice();
         var applyChanges = 0;
         var changed = new List<string?>();
-        shell.UpdateNetworkConfigurationCommand.CanExecuteChanged += (_, _) => applyChanges++;
-        ((INotifyPropertyChanged)shell).PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        shell.NetworkSettings.ApplyCommand.CanExecuteChanged += (_, _) => applyChanges++;
+        shell.NetworkSettings.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
 
-        shell.NetworkSsid = "Sam’s iPhone";
+        shell.NetworkSettings.Ssid = "Sam’s iPhone";
 
         Assert.Equal("Sam’s iPhone", device.NetworkConfiguration.Ssid);
-        Assert.Contains(nameof(DaqifiViewModel.NetworkSsidError), changed);
+        Assert.Contains(nameof(NetworkSettingsEditor.SsidError), changed);
         Assert.True(applyChanges > 0, "APPLY must re-check itself while the user types.");
-        Assert.False(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.False(shell.NetworkSettings.ApplyCommand.CanExecute(null));
 
-        shell.NetworkSsid = "Sams iPhone";
+        shell.NetworkSettings.Ssid = "Sams iPhone";
 
-        Assert.Null(shell.NetworkSsidError);
-        Assert.True(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.Null(shell.NetworkSettings.SsidError);
+        Assert.True(shell.NetworkSettings.ApplyCommand.CanExecute(null));
     }
 
     [Fact]
     public void Choosing_an_open_network_drops_the_password_rule()
     {
         var (shell, device) = DrawerOpenOnADevice();
-        shell.NetworkPassword = "short77";
-        Assert.False(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+        shell.NetworkSettings.Password = "short77";
+        Assert.False(shell.NetworkSettings.ApplyCommand.CanExecute(null));
 
-        shell.NetworkSecurityType = WifiSecurityType.None;
+        shell.NetworkSettings.SecurityType = WifiSecurityType.None;
 
         Assert.Equal(WifiSecurityType.None, device.NetworkConfiguration.SecurityType);
-        Assert.Null(shell.NetworkPasswordError);
-        Assert.True(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.Null(shell.NetworkSettings.PasswordError);
+        Assert.True(shell.NetworkSettings.ApplyCommand.CanExecute(null));
     }
 
     [Fact]
     public void Selecting_another_device_shows_that_devices_settings_and_judges_them()
     {
         var (shell, _) = DrawerOpenOnADevice();
-        shell.NetworkPassword = "short77";
-        Assert.NotNull(shell.NetworkPasswordError);
+        shell.NetworkSettings.Password = "short77";
+        Assert.NotNull(shell.NetworkSettings.PasswordError);
         var other = new RecordingStreamingDevice("SN-OTHER");
         other.NetworkConfiguration.Ssid = new string('S', 33);
         var changed = new List<string?>();
-        ((INotifyPropertyChanged)shell).PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        shell.NetworkSettings.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
 
         shell.SelectedDevice = other;
 
-        Assert.Contains(nameof(DaqifiViewModel.NetworkSsid), changed);
-        Assert.Contains(nameof(DaqifiViewModel.NetworkSsidError), changed);
-        Assert.Contains(nameof(DaqifiViewModel.NetworkPasswordError), changed);
-        Assert.Equal(other.NetworkConfiguration.Ssid, shell.NetworkSsid);
-        Assert.False(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.Contains(nameof(NetworkSettingsEditor.Ssid), changed);
+        Assert.Contains(nameof(NetworkSettingsEditor.SsidError), changed);
+        Assert.Contains(nameof(NetworkSettingsEditor.PasswordError), changed);
+        Assert.Equal(other.NetworkConfiguration.Ssid, shell.NetworkSettings.Ssid);
+        Assert.False(shell.NetworkSettings.ApplyCommand.CanExecute(null));
         // The user edited the first device, not this one (#985).
-        Assert.Null(shell.NetworkSsidError);
-        Assert.Null(shell.NetworkPasswordError);
+        Assert.Null(shell.NetworkSettings.SsidError);
+        Assert.Null(shell.NetworkSettings.PasswordError);
     }
 
     /// <summary>
@@ -165,21 +165,21 @@ public class NetworkSettingsValidationTests
         using var pane = new DevicesPaneViewModel(shell);
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
 
-        Assert.Null(shell.NetworkPasswordError);
-        Assert.Null(shell.NetworkSsidError);
-        Assert.False(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.Null(shell.NetworkSettings.PasswordError);
+        Assert.Null(shell.NetworkSettings.SsidError);
+        Assert.False(shell.NetworkSettings.ApplyCommand.CanExecute(null));
 
-        shell.NetworkPassword = "short77";
+        shell.NetworkSettings.Password = "short77";
 
         Assert.Equal(
             WifiSettingsRule.DescribePassword("short77", WifiSecurityType.WpaPskPhrase),
-            shell.NetworkPasswordError);
-        Assert.False(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+            shell.NetworkSettings.PasswordError);
+        Assert.False(shell.NetworkSettings.ApplyCommand.CanExecute(null));
 
-        shell.NetworkPassword = "site-passphrase";
+        shell.NetworkSettings.Password = "site-passphrase";
 
-        Assert.Null(shell.NetworkPasswordError);
-        Assert.True(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.Null(shell.NetworkSettings.PasswordError);
+        Assert.True(shell.NetworkSettings.ApplyCommand.CanExecute(null));
     }
 
     /// <summary>Issue #985: an edit in an earlier drawer session does not show its line again when
@@ -190,17 +190,17 @@ public class NetworkSettingsValidationTests
         var (shell, device) = DrawerOpenOnADevice();
         using var pane = new DevicesPaneViewModel(shell);
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
-        shell.NetworkPassword = string.Empty;
-        Assert.NotNull(shell.NetworkPasswordError);
+        shell.NetworkSettings.Password = string.Empty;
+        Assert.NotNull(shell.NetworkSettings.PasswordError);
         pane.CloseSettingsCommand.Execute(null);
         var changed = new List<string?>();
-        ((INotifyPropertyChanged)shell).PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        shell.NetworkSettings.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
 
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
 
-        Assert.Contains(nameof(DaqifiViewModel.NetworkPasswordError), changed);
-        Assert.Null(shell.NetworkPasswordError);
-        Assert.False(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.Contains(nameof(NetworkSettingsEditor.PasswordError), changed);
+        Assert.Null(shell.NetworkSettings.PasswordError);
+        Assert.False(shell.NetworkSettings.ApplyCommand.CanExecute(null));
     }
 
     [Theory]
@@ -210,11 +210,11 @@ public class NetworkSettingsValidationTests
         var (shell, device) = DrawerOpenOnADevice();
         device.NetworkConfiguration.Ssid = ssid;
 
-        await shell.UpdateNetworkConfigurationCommand.ExecuteAsync(null);
+        await shell.NetworkSettings.ApplyCommand.ExecuteAsync(null);
 
         Assert.Equal(0, device.UpdateNetworkConfigurationCalls);
-        Assert.False(shell.NetworkSettingsApplied);
-        Assert.True(shell.HasNetworkSettingsError);
+        Assert.False(shell.NetworkSettings.Applied);
+        Assert.NotNull(shell.NetworkSettings.Error);
     }
 
     [Theory]
@@ -224,11 +224,11 @@ public class NetworkSettingsValidationTests
         var (shell, device) = DrawerOpenOnADevice();
         device.NetworkConfiguration.Password = password;
 
-        await shell.UpdateNetworkConfigurationCommand.ExecuteAsync(null);
+        await shell.NetworkSettings.ApplyCommand.ExecuteAsync(null);
 
         Assert.Equal(0, device.UpdateNetworkConfigurationCalls);
-        Assert.False(shell.NetworkSettingsApplied);
-        Assert.True(shell.HasNetworkSettingsError);
+        Assert.False(shell.NetworkSettings.Applied);
+        Assert.NotNull(shell.NetworkSettings.Error);
     }
 
     /// <summary>
@@ -243,13 +243,13 @@ public class NetworkSettingsValidationTests
         using var harness = new CoreBackedHarness();
         var shell = new DaqifiViewModel(new NullDialogService()) { SelectedDevice = harness.Device };
         var changed = new List<string?>();
-        ((INotifyPropertyChanged)shell).PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        shell.NetworkSettings.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
 
         shell.Dispose();
         changed.Clear();
         harness.Device.NetworkConfiguration = new NetworkConfiguration { Ssid = "Lab B 2.4" };
 
-        Assert.DoesNotContain(nameof(DaqifiViewModel.NetworkSsid), changed);
+        Assert.DoesNotContain(nameof(NetworkSettingsEditor.Ssid), changed);
     }
 
     /// <summary>
@@ -264,11 +264,11 @@ public class NetworkSettingsValidationTests
         device.UpdateNetworkConfigurationFailure =
             new ArgumentException("SSID contains a character the device cannot store.", "ssid");
 
-        await shell.UpdateNetworkConfigurationCommand.ExecuteAsync(null);
+        await shell.NetworkSettings.ApplyCommand.ExecuteAsync(null);
 
         Assert.Equal(1, device.UpdateNetworkConfigurationCalls);
-        Assert.False(shell.NetworkSettingsApplied);
-        Assert.Equal(WifiSettingsRule.RuleText, shell.NetworkSettingsError);
+        Assert.False(shell.NetworkSettings.Applied);
+        Assert.Equal(WifiSettingsRule.RuleText, shell.NetworkSettings.Error);
     }
 
     /// <summary>
@@ -291,11 +291,11 @@ public class NetworkSettingsValidationTests
         };
         var shell = new DaqifiViewModel(new NullDialogService()) { SelectedDevice = harness.Device };
 
-        await shell.UpdateNetworkConfigurationCommand.ExecuteAsync(null).WaitAsync(Timeout);
+        await shell.NetworkSettings.ApplyCommand.ExecuteAsync(null).WaitAsync(Timeout);
 
         Assert.DoesNotContain("LAN", harness.Transport.SentText);
-        Assert.False(shell.NetworkSettingsApplied);
-        Assert.Equal(WifiSettingsRule.DescribeSsid("Sam’s iPhone"), shell.NetworkSettingsError);
+        Assert.False(shell.NetworkSettings.Applied);
+        Assert.Equal(WifiSettingsRule.DescribeSsid("Sam’s iPhone"), shell.NetworkSettings.Error);
     }
 
     /// <summary>
@@ -316,12 +316,12 @@ public class NetworkSettingsValidationTests
         };
         var shell = new DaqifiViewModel(new NullDialogService()) { SelectedDevice = harness.Device };
 
-        await shell.UpdateNetworkConfigurationCommand.ExecuteAsync(null).WaitAsync(Timeout);
+        await shell.NetworkSettings.ApplyCommand.ExecuteAsync(null).WaitAsync(Timeout);
 
         Assert.Contains("SYSTem:COMMunicate:LAN:SSID \"Lab B 2.4 \"", harness.Transport.SentText);
         Assert.Contains("SYSTem:COMMunicate:LAN:APPLY", harness.Transport.SentText);
-        Assert.Null(shell.NetworkSettingsError);
-        Assert.True(shell.NetworkSettingsApplied);
+        Assert.Null(shell.NetworkSettings.Error);
+        Assert.True(shell.NetworkSettings.Applied);
         Assert.Equal("Lab B 2.4 ", harness.Device.Metadata.Ssid);
     }
 

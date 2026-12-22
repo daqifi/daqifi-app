@@ -157,12 +157,7 @@ public sealed class OpenImportedSessionTests
     private static async Task<LoggedSessionsMobileViewModel> LoadedAppLogs(Func<IReadOnlyList<LoggingSession>> snapshot)
     {
         var appLogs = new LoggedSessionsMobileViewModel(snapshot, action => { action(); return Task.CompletedTask; });
-        var deadline = DateTime.UtcNow + Timeout;
-        while (!appLogs.Loaded || appLogs.IsBusy)
-        {
-            Assert.True(DateTime.UtcNow < deadline, "the APP LOGS load never finished");
-            await Task.Delay(10);
-        }
+        await Eventually.True(() => appLogs.Loaded && !appLogs.IsBusy);
 
         return appLogs;
     }

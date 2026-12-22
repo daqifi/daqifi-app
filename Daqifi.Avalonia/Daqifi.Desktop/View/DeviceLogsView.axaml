@@ -678,8 +678,9 @@
         <Grid Grid.RowSpan="3" IsVisible="{Binding IsBusy}">
             <Rectangle Fill="{StaticResource Surface}" Opacity="0.85" IsHitTestVisible="False"/>
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                <!-- MahApps ProgressRing → indeterminate ProgressBar -->
-                <ProgressBar IsIndeterminate="{Binding IsBusy, Mode=OneWay}"
+                <!-- MahApps ProgressRing → ProgressBar. It fills while a log arrives from the card (#1252). -->
+                <ProgressBar IsIndeterminate="{Binding IsBusyBarMoving, Mode=OneWay}"
+                             Value="{Binding BusyPercent, Mode=OneWay, TargetNullValue=0}"
                              Foreground="{StaticResource Accent}"
                              Width="120" Height="4"
                              HorizontalAlignment="Center"/>
@@ -688,6 +689,7 @@
                            FontWeight="SemiBold"
                            Foreground="{StaticResource TextPrimary}"
                            HorizontalAlignment="Center"
+                           TextAlignment="Center"
                            Margin="0,14,0,0"/>
                 <!-- #1252: a stalled card download otherwise holds the pane for 90 s. -->
                 <Button Theme="{StaticResource PillButton}"

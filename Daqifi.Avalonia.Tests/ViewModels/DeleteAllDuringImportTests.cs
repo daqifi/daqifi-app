@@ -278,11 +278,11 @@ public sealed class DeleteAllImportHostTests : IDisposable
         using (var purge = ((ILoggingSessionListHost)viewModel).SessionStore.TryBeginPurge())
         {
             Assert.NotNull(purge);
-            await viewModel.ImportPreviousSessionsAsync(import);
+            await viewModel.PreviousVersionImportOffer.ImportAsync(import);
         }
 
         Assert.False(started);
-        Assert.False(viewModel.IsImportingPreviousSessions);
+        Assert.False(viewModel.PreviousVersionImportOffer.IsImporting);
         var offer = Assert.Single(viewModel.NotificationList);
         Assert.Equal(SessionStoreGate.WaitForDeleteAll, offer.Message);
         Assert.Equal("Import", offer.ActionText);
@@ -301,7 +301,7 @@ public sealed class DeleteAllImportHostTests : IDisposable
             return Manager();
         });
 
-        await viewModel.ImportPreviousSessionsAsync(import);
+        await viewModel.PreviousVersionImportOffer.ImportAsync(import);
 
         Assert.Equal("refused", purgeDuringImport);
         using var after = store.TryBeginPurge();

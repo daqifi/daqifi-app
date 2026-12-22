@@ -657,15 +657,20 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(UpdateFirmwareButtonText));
                 OnPropertyChanged(nameof(ShowsFirmwareUpdateButton));
                 break;
-            case nameof(DaqifiViewModel.NetworkSettingsApplied) when _shell?.NetworkSettingsApplied == true:
-                // The device restarts its WiFi with the new settings, so follow it until it has a link.
-                RefreshWifiStatus(SelectedDevice, untilLinked: true);
-                break;
             case nameof(DaqifiViewModel.IsLogging):
             case nameof(DaqifiViewModel.IsPreviewing):
             case nameof(DaqifiViewModel.IsStartingRun):
                 RaiseFrequencyAvailabilityChanged();
                 break;
+        }
+    }
+
+    private void OnNetworkSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(NetworkSettingsEditor.Applied) && _shell?.NetworkSettings.Applied == true)
+        {
+            // The device restarts its WiFi with the new settings, so follow it until it has a link.
+            RefreshWifiStatus(SelectedDevice, untilLinked: true);
         }
     }
 
@@ -732,6 +737,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         if (_shell != null)
         {
             _shell.PropertyChanged += OnShellPropertyChanged;
+            _shell.NetworkSettings.PropertyChanged += OnNetworkSettingsPropertyChanged;
             _shell.DeviceSectionRequested += OnShellDeviceSectionRequested;
         }
 
@@ -950,7 +956,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         if (tile == null) return;
         SelectedTile = tile;
         // Keep the shell's SelectedDevice in sync so existing commands
-        // (UploadFirmware, UpdateNetworkConfiguration) operate on the
+        // (UploadFirmware, SetFriendlyName) operate on the
         // device the drawer is showing.
         if (_shell != null)
         {
@@ -962,7 +968,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
             _shell.SeedPendingFriendlyName(tile.Device.FriendlyName);
             _shell.FriendlyNameError = null;
             // The device never sends its WiFi password back, so the box is empty at open (#985).
-            _shell.HideNetworkSettingsErrors();
+            _shell.NetworkSettings.HideRuleLines();
         }
         IsSettingsOpen = true;
     }
@@ -1034,6 +1040,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         if (_shell != null)
         {
             _shell.PropertyChanged -= OnShellPropertyChanged;
+            _shell.NetworkSettings.PropertyChanged -= OnNetworkSettingsPropertyChanged;
             _shell.DeviceSectionRequested -= OnShellDeviceSectionRequested;
         }
 

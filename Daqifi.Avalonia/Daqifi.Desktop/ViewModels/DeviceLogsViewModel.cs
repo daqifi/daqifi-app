@@ -69,9 +69,35 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasWifiRefreshPrompt))]
+    [NotifyPropertyChangedFor(nameof(IsBusyBarMoving))]
     [NotifyCanExecuteChangedFor(nameof(RefreshFilesCommand))]
     [NotifyCanExecuteChangedFor(nameof(DeleteFileCommand))]
     private bool _isBusy;
+
+    /// <summary>How much of a log has arrived from the card (#1252); null when that is not known.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsBusyBarMoving))]
+    private int? _busyPercent;
+
+    /// <summary>The busy bar moves from side to side: there is no percentage to show.</summary>
+    public bool IsBusyBarMoving => IsBusy && BusyPercent is null;
+
+    /// <summary>The clock of the download's progress; a test puts its own here.</summary>
+    internal TimeProvider BusyClock = TimeProvider.System;
+
+    /// <summary>
+    /// Shows the progress of <paramref name="file"/> on the busy overlay until it is disposed. It
+    /// writes only while Cancel is offered: "Cancelling..." and "Saving ..." must stay.
+    /// </summary>
+    private SdCardLogProgress ShowProgress(SdCardFile file, string verb, string? place = null) =>
+        new(file, verb, place,
+            (message, percent) =>
+            {
+                if (!CanCancelBusyOperation) { return; }
+                BusyPercent = percent;
+                BusyMessage = message;
+            },
+            _marshalToUiThread ?? (update => Dispatcher.UIThread.Post(update)), BusyClock);
 
     // A refresh, an import and an import-all can overlap (on different devices, say), so busy is a
     // count, not a flag: one finishing must not report the pane idle while another still runs. An
@@ -117,6 +143,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         if (!CanCancelBusyOperation) return;
 
         CanCancelBusyOperation = false;
+        BusyPercent = null;
         BusyMessage = "Cancelling...";
         _logger.Information("The user cancelled an SD card operation.");
 
@@ -138,6 +165,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             if (ct.IsCancellationRequested) return;
             open = true;
             CanCancelBusyOperation = false;
+            BusyPercent = null;
             BusyMessage = message;
         }
 
@@ -163,6 +191,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         if (_busyOperations > 0) { return; }
 
         IsBusy = false;
+        BusyPercent = null;
         BusyMessage = string.Empty;
         CanCancelBusyOperation = false;
         if (_busyCancellation.IsCancellationRequested)
@@ -256,12 +285,6 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// </summary>
     [ObservableProperty]
     private bool _importOutcomeIsFailure;
-
-    /// <summary>
-    /// Whether <see cref="ImportOutcomeMessage"/> reports a CSV export (#334) rather than an import.
-    /// </summary>
-    [ObservableProperty]
-    private bool _importOutcomeIsExport;
 
     /// <summary>True when there is an import outcome to show.</summary>
     public bool HasImportOutcome => !string.IsNullOrEmpty(ImportOutcomeMessage);
@@ -1163,14 +1186,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         try
         {
             var ct = BeginCancellableBusy();
-            BusyMessage = $"Downloading {file.DisplayName}...";
+            using var progress = ShowProgress(file, "Importing");
 
             var importer = ResolveImporter();
-
-            var progress = new Progress<ImportProgress>(p =>
-            {
-                BusyMessage = $"Importing {file.DisplayName}... {p.SamplesProcessed:N0} samples";
-            });
 
             var result = await Task.Run(() =>
                 importer.ImportFromDeviceAsync(device, file.RelativePath, progress, ct));
@@ -1278,14 +1296,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 }
 
                 var file = filesToImport[i];
-                BusyMessage = $"Importing file {i + 1} of {filesToImport.Count}: {file.DisplayName}...";
-
                 try
                 {
-                    var progress = new Progress<ImportProgress>(p =>
-                    {
-                        BusyMessage = $"Importing {file.DisplayName} ({i + 1}/{filesToImport.Count})... {p.SamplesProcessed:N0} samples";
-                    });
+                    using var progress = ShowProgress(file, "Importing", $"file {i + 1} of {filesToImport.Count}");
 
                     var result = await Task.Run(() =>
                         importer.ImportFromDeviceAsync(device, file.RelativePath, progress, ct));
@@ -1395,7 +1408,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         {
             _logger.Error(ex, "Problem showing the SD card CSV export file picker.");
             await ReportImportOutcome(new ImportOutcome(
-                "Export Failed", "Could not open the save dialog. Please try again.", IsFailure: true, IsExport: true));
+                "Export Failed", "Could not open the save dialog. Please try again.", IsFailure: true));
             return;
         }
 
@@ -1410,11 +1423,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             try
             {
                 var ct = BeginCancellableBusy();
-                BusyMessage = $"Downloading {file.DisplayName}...";
-                var progress = new Progress<ImportProgress>(p =>
-                {
-                    BusyMessage = $"Exporting {file.DisplayName}... {p.SamplesProcessed:N0} samples";
-                });
+                using var progress = ShowProgress(file, "Exporting");
 
                 SdCardImportResult? result = null;
                 bool written;
@@ -1482,7 +1491,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     report = new ImportOutcome(
                         "Export Cancelled",
                         $"You cancelled the export of {file.DisplayName}. No CSV was written.\n\n{SdCardDownloadCancelledException.ReconnectAdvice}",
-                        IsFailure: false, IsExport: true, IsCancelled: true);
+                        IsFailure: false, IsCancelled: true);
                 }
             }
             catch (Exception ex)
@@ -1491,7 +1500,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 // As ImportFile: a device that went away was announced already (#890).
                 showDialog = device.IsConnected || !IsConnectionLoss(ex);
                 report = new ImportOutcome(
-                    "Export Failed", $"Could not export {file.DisplayName}.\n\n{classified.Guidance}", IsFailure: true, IsExport: true);
+                    "Export Failed", $"Could not export {file.DisplayName}.\n\n{classified.Guidance}", IsFailure: true);
             }
             finally
             {
@@ -1704,7 +1713,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     "Export Failed",
                     $"Could not export {fileName}. Its samples were read, but this computer could not finish processing them, so no CSV was written. " +
                     "Make sure that the computer has free disk space, then try again.",
-                    IsFailure: true, IsExport: true);
+                    IsFailure: true);
             }
 
             // Nothing went wrong, the log held nothing to write, so it is not red (see DescribeImport).
@@ -1712,14 +1721,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             {
                 return new ImportOutcome("Incomplete Recording",
                     $"{fileName} has no usable readings. No CSV was written.{DescribeIncompleteData(result)}",
-                    IsFailure: false, IsExport: true);
+                    IsFailure: false);
             }
             var why = result is { ReadingsNotScaled: > 0 }
                 ? $"The scale expression of the recording gave no valid result for any reading in {fileName}"
                 : result is { ReadingsDropped: > 0 }
                 ? $"Every reading in {fileName} was NaN (it had no numeric value)"
                 : $"{fileName} holds no samples";
-            return new ImportOutcome("Export Complete", $"{why}, so no CSV was written.", IsFailure: false, IsExport: true);
+            return new ImportOutcome("Export Complete", $"{why}, so no CSV was written.", IsFailure: false);
         }
 
         if (earlierContentLost)
@@ -1728,7 +1737,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 "Export Failed",
                 $"Could not write {destinationName}, and its earlier content could not be put back. " +
                 "A copy of the earlier content is kept in the app's temporary files; its location is in the app log.",
-                IsFailure: true, IsExport: true);
+                IsFailure: true);
         }
 
         if (!written)
@@ -1736,7 +1745,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             return new ImportOutcome(
                 "Export Failed",
                 $"Could not write {destinationName}. Nothing was saved. Make sure that the location can be written to and has free space.",
-                IsFailure: true, IsExport: true);
+                IsFailure: true);
         }
 
         var message = $"Exported {fileName} to {destinationName} — {result.SamplesImported:N0} " +
@@ -1760,7 +1769,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
 
         return new ImportOutcome(result.HasIncompleteData ? "Partial Export" : "Export Complete",
-            message, IsFailure: false, IsExport: true);
+            message, IsFailure: false);
     }
 
     /// <summary>
@@ -2050,12 +2059,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// <param name="Title">The dialog's caption on the desktop head, the notice's heading on the phone.</param>
     /// <param name="Message">The sentence(s) the user reads, identical on both heads.</param>
     /// <param name="IsFailure">Whether this reports an import that failed.</param>
-    /// <param name="IsExport">Whether this reports a CSV export (#334) rather than an import.</param>
     /// <param name="IsWarning">Whether the outcome is shown as a warning (#1346).</param>
     /// <param name="IsCancelled">Whether the user cancelled. The phone's notice is then not green, but the
     /// desktop dialog has no warning icon: the user knows what they did.</param>
     internal sealed record ImportOutcome(
-        string Title, string Message, bool IsFailure, bool IsExport = false, bool IsWarning = false,
+        string Title, string Message, bool IsFailure, bool IsWarning = false,
         bool IsCancelled = false);
 
     /// <summary>
@@ -2173,7 +2181,6 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         ImportOutcomeTitle = outcome.Title;
         ImportOutcomeIsWarning = outcome.IsWarning || outcome.IsCancelled;
         ImportOutcomeIsFailure = outcome.IsFailure;
-        ImportOutcomeIsExport = outcome.IsExport;
         ImportedSession = importedSession;
         ImportOutcomeMessage = outcome.Message;
 
@@ -2232,7 +2239,6 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         ImportOutcomeTitle = string.Empty;
         ImportOutcomeIsWarning = false;
         ImportOutcomeIsFailure = false;
-        ImportOutcomeIsExport = false;
         ImportedSession = null;
     }
 

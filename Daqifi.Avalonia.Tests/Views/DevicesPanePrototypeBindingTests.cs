@@ -35,7 +35,7 @@ public class DevicesPanePrototypeBindingTests
     public void The_wifi_password_box_is_masked()
     {
         var box = Assert.Single(XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants(),
-            e => e.Attribute("Text")?.Value == "{Binding Shell.NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}");
+            e => e.Attribute("Text")?.Value == "{Binding Shell.NetworkSettings.Password, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}");
         Assert.Equal("•", box.Attribute("PasswordChar")?.Value);
     }
 
