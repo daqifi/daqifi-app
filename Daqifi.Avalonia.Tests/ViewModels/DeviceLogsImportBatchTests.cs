@@ -521,7 +521,7 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.Equal(
             new[] { FileA, FileB, FileC }.SelectMany((name, i) => new (string, int?)[]
             {
-                ($"Downloading file {i + 1} of 3: {name}...", null),
+                ($"Downloading file {i + 1} of 3: {name}...\n0 of 1000 B", null),
                 ($"Downloading file {i + 1} of 3: {name}...\n400 of 1000 B", 40),
             }),
             seen);

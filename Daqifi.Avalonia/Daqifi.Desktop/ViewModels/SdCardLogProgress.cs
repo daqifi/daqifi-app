@@ -118,12 +118,13 @@ internal sealed class SdCardLogProgress : IProgress<ImportProgress>, IDisposable
         var log = _place is null ? _logName : $"{_place}: {_logName}";
         if (latest.BytesDownloaded is not { } bytes)
         {
-            return ($"{_verb} {log}...{(latest.SamplesProcessed > 0 ? $"\n{latest.SamplesProcessed:N0} samples" : "")}", null);
+            return ($"{_verb} {log}...\n{latest.SamplesProcessed:N0} samples", null);
         }
 
         // The size is the card's own; a transfer that brings more must not pass 100 %.
         var received = Math.Min(bytes, _size ?? bytes);
-        var amount = received > 0 ? "\n" + Amount(received, _size) : "";
+        // From the start when the size is known, so that Cancel does not move at the first byte.
+        var amount = received > 0 || _size is not null ? "\n" + Amount(received, _size) : "";
         if (received != _size && quiet >= QuietTime)
         {
             return ($"Waiting for the SD card{(_place is null ? "" : $" ({_place})")}...{amount}", null);

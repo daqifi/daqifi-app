@@ -25,7 +25,7 @@ public sealed class SdCardLogProgressTests : IDisposable
     public void A_download_shows_the_amount_and_fills_the_bar()
     {
         var progress = Start(Size);
-        Assert.Equal(($"Downloading {Log}...", null), Assert.Single(_shown));
+        Assert.Equal(($"Downloading {Log}...\n{0:0.0} of {7.5:0.0} MB", null), Assert.Single(_shown));
 
         progress.Report(ImportProgress.Downloading(2_202_010));
         Assert.Equal(($"Downloading {Log}...\n{2.1:0.0} of {7.5:0.0} MB", 28), Tick());
@@ -42,7 +42,7 @@ public sealed class SdCardLogProgressTests : IDisposable
         Tick();
 
         progress.Report(new ImportProgress(0, null));
-        Assert.Equal(($"Exporting {Log}...", null), Tick());
+        Assert.Equal(($"Exporting {Log}...\n0 samples", null), Tick());
 
         progress.Report(new ImportProgress(45_360, null));
         Assert.Equal(($"Exporting {Log}...\n{45_360:N0} samples", null), Tick());
@@ -59,6 +59,7 @@ public sealed class SdCardLogProgressTests : IDisposable
     public void With_no_known_size_the_bar_moves_and_the_amount_still_counts(long? size)
     {
         var progress = Start(size);
+        Assert.Equal(($"Downloading {Log}...", null), Assert.Single(_shown));
 
         progress.Report(ImportProgress.Downloading(2_202_010));
 
@@ -100,7 +101,7 @@ public sealed class SdCardLogProgressTests : IDisposable
 
         _clock.Advance(SdCardLogProgress.QuietTime);
 
-        Assert.Equal(("Waiting for the SD card...", null), Tick());
+        Assert.Equal(($"Waiting for the SD card...\n{0:0.0} of {7.5:0.0} MB", null), Tick());
     }
 
     /// <summary>All of it is here, so the card has nothing more to send: the app ends the transfer.</summary>
@@ -119,10 +120,10 @@ public sealed class SdCardLogProgressTests : IDisposable
     public void A_batch_says_which_file_of_how_many_in_each_text()
     {
         var progress = Start(Size, place: "file 3 of 12");
-        Assert.Equal($"Downloading file 3 of 12: {Log}...", Assert.Single(_shown).Message);
+        Assert.Equal($"Downloading file 3 of 12: {Log}...\n{0:0.0} of {7.5:0.0} MB", Assert.Single(_shown).Message);
 
         _clock.Advance(SdCardLogProgress.QuietTime);
-        Assert.Equal("Waiting for the SD card (file 3 of 12)...", Tick().Message);
+        Assert.Equal($"Waiting for the SD card (file 3 of 12)...\n{0:0.0} of {7.5:0.0} MB", Tick().Message);
 
         progress.Report(new ImportProgress(1000, null));
         Assert.Equal($"Importing file 3 of 12: {Log}...\n{1000:N0} samples", Tick().Message);
