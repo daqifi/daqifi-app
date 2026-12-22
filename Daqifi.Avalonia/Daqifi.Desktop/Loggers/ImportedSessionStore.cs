@@ -1,6 +1,6 @@
-using Avalonia.Threading;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Microsoft.EntityFrameworkCore;
 
@@ -17,6 +17,9 @@ namespace Daqifi.Desktop.Loggers;
 /// </remarks>
 internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> loggingContext, IAppLogger logger)
 {
+    /// <summary>How the end of an import reaches the session object, which a view shows.</summary>
+    internal UiThread UiThread { get; init; } = UiThread.App;
+
     /// <summary>
     /// Marks an import as running until the result is disposed. While it is held, no copy of the app's
     /// startup cleanup flags the <see cref="SessionStatus.Importing"/> row of the import as abandoned
@@ -212,9 +215,8 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
         // successful, committed import unrecorded.
         //
         // On the UI thread: an import runs on a background task, and these properties raise
-        // PropertyChanged for bindings. Post, not Invoke: nothing waits on this, and the caller adds
-        // the session to the session list after this method returns, itself on the UI thread, so the
-        // queued change is applied first. Invoke hangs where no dispatcher loop runs, as in a test host.
+        // PropertyChanged for bindings. It does not wait: the caller adds the session to the session
+        // list after this method returns, itself on the UI thread, so the queued change is applied first.
         void Apply()
         {
             session.SampleCount = samples;
@@ -225,14 +227,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
 
         try
         {
-            if (Dispatcher.UIThread.CheckAccess())
-            {
-                Apply();
-            }
-            else
-            {
-                Dispatcher.UIThread.Post(Apply);
-            }
+            UiThread.RunOrPost(Apply);
         }
         catch (Exception ex)
         {
