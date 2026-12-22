@@ -46,7 +46,7 @@ public class DrawerCommandsDuringFirmwareUpdateTests : IDisposable
     {
         var (shell, pane, _) = DrawerOpen("COM-TEST-643-A");
 
-        Assert.True(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.True(shell.NetworkSettings.ApplyCommand.CanExecute(null));
         Assert.True(shell.SetFriendlyNameCommand.CanExecute(null));
         Assert.True(shell.BrowseForFirmwareCommand.CanExecute(null));
         Assert.True(pane.SetLoggingModeCommand.CanExecute("Stream to App"));
@@ -61,10 +61,10 @@ public class DrawerCommandsDuringFirmwareUpdateTests : IDisposable
         var (shell, pane, device) = DrawerOpen("COM-TEST-643-B");
 
         StartUpdate(pane, device);
-        Assert.False(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.False(shell.NetworkSettings.ApplyCommand.CanExecute(null));
 
         EndUpdate(pane);
-        Assert.True(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.True(shell.NetworkSettings.ApplyCommand.CanExecute(null));
     }
 
     [Fact]
@@ -123,7 +123,7 @@ public class DrawerCommandsDuringFirmwareUpdateTests : IDisposable
         {
             ["apply"] = 0, ["name"] = 0, ["browse"] = 0, ["mode"] = 0,
         };
-        shell.UpdateNetworkConfigurationCommand.CanExecuteChanged += (_, _) => raised["apply"]++;
+        shell.NetworkSettings.ApplyCommand.CanExecuteChanged += (_, _) => raised["apply"]++;
         shell.SetFriendlyNameCommand.CanExecuteChanged += (_, _) => raised["name"]++;
         shell.BrowseForFirmwareCommand.CanExecuteChanged += (_, _) => raised["browse"]++;
         pane.SetLoggingModeCommand.CanExecuteChanged += (_, _) => raised["mode"]++;
@@ -191,12 +191,12 @@ public class DrawerCommandsDuringFirmwareUpdateTests : IDisposable
     public void A_status_line_from_before_the_update_is_cleared_when_it_starts()
     {
         var (shell, pane, device) = DrawerOpen("COM-TEST-643-G");
-        shell.NetworkSettingsError = NotConnected;
+        shell.NetworkSettings.Error = NotConnected;
         shell.FriendlyNameError = "Cannot set the device name — the device is not connected.";
 
         StartUpdate(pane, device);
 
-        Assert.False(shell.HasNetworkSettingsError);
+        Assert.Null(shell.NetworkSettings.Error);
         Assert.False(shell.HasFriendlyNameError);
     }
 
@@ -209,14 +209,14 @@ public class DrawerCommandsDuringFirmwareUpdateTests : IDisposable
     {
         var (shell, pane, device) = DrawerOpen("COM-TEST-643-H");
         StartUpdate(pane, device);
-        shell.NetworkSettingsError = NotConnected;
-        shell.NetworkSettingsApplied = true;
+        shell.NetworkSettings.Error = NotConnected;
+        shell.NetworkSettings.Applied = true;
         shell.FriendlyNameApplied = true;
 
         EndUpdate(pane);
 
-        Assert.False(shell.HasNetworkSettingsError);
-        Assert.False(shell.NetworkSettingsApplied);
+        Assert.Null(shell.NetworkSettings.Error);
+        Assert.False(shell.NetworkSettings.Applied);
         Assert.False(shell.FriendlyNameApplied);
     }
 
@@ -228,11 +228,11 @@ public class DrawerCommandsDuringFirmwareUpdateTests : IDisposable
     public void A_rebuild_without_an_update_leaves_the_status_lines_alone()
     {
         var (shell, pane, _) = DrawerOpen("COM-TEST-643-I");
-        shell.NetworkSettingsError = NotConnected;
+        shell.NetworkSettings.Error = NotConnected;
 
         pane.ApplyFirmwareUpdateState();
 
-        Assert.Equal(NotConnected, shell.NetworkSettingsError);
+        Assert.Equal(NotConnected, shell.NetworkSettings.Error);
     }
 
     /// <summary>
@@ -250,7 +250,7 @@ public class DrawerCommandsDuringFirmwareUpdateTests : IDisposable
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
         shell.PendingFriendlyName = "Lab Nyquist";
 
-        Assert.False(shell.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.False(shell.NetworkSettings.ApplyCommand.CanExecute(null));
         Assert.False(shell.SetFriendlyNameCommand.CanExecute(null));
         Assert.False(pane.CanUseDeviceCommands);
     }
@@ -313,8 +313,8 @@ public class DrawerCommandsDuringFirmwareUpdateTests : IDisposable
         // A name the device accepts, so SAVE NAME depends only on the update state.
         shell.PendingFriendlyName = "Lab Nyquist";
         // WiFi settings the device accepts, so APPLY depends only on the update state (#700).
-        shell.NetworkSsid = "Lab B 2.4";
-        shell.NetworkPassword = "site-passphrase";
+        shell.NetworkSettings.Ssid = "Lab B 2.4";
+        shell.NetworkSettings.Password = "site-passphrase";
         return (shell, pane, device);
     }
 

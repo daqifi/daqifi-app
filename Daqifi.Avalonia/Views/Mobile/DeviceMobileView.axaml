@@ -171,8 +171,8 @@
             <ComboBox HorizontalAlignment="Stretch" MinHeight="44"
                       AutomationProperties.Name="Wi-Fi mode"
                       ItemsSource="{Binding NetworkModes}"
-                      SelectedItem="{Binding NetworkMode}"
-                      IsEnabled="{Binding !IsApplyingNetworkSettings}">
+                      SelectedItem="{Binding NetworkSettings.Mode}"
+                      IsEnabled="{Binding !NetworkSettings.IsApplying}">
               <ComboBox.ItemTemplate>
                 <DataTemplate>
                   <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}" />
@@ -183,8 +183,8 @@
             <ComboBox HorizontalAlignment="Stretch" MinHeight="44"
                       AutomationProperties.Name="Wi-Fi security"
                       ItemsSource="{Binding SecurityTypes}"
-                      SelectedItem="{Binding NetworkSecurityType}"
-                      IsEnabled="{Binding !IsApplyingNetworkSettings}">
+                      SelectedItem="{Binding NetworkSettings.SecurityType}"
+                      IsEnabled="{Binding !NetworkSettings.IsApplying}">
               <ComboBox.ItemTemplate>
                 <DataTemplate>
                   <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}" />
@@ -194,20 +194,20 @@
             <TextBlock Text="SSID" Classes="infoLabel" Margin="0,6,0,0" />
             <TextBox MinHeight="44" AutomationProperties.Name="WiFi network name (SSID)"
                      FontSize="{DynamicResource FontSizeBody}"
-                     Text="{Binding NetworkSsid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                     IsEnabled="{Binding !IsApplyingNetworkSettings}" />
-            <TextBlock Classes="error" Text="{Binding NetworkSsidError}"
-                       IsVisible="{Binding NetworkSsidError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                     Text="{Binding NetworkSettings.Ssid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                     IsEnabled="{Binding !NetworkSettings.IsApplying}" />
+            <TextBlock Classes="error" Text="{Binding NetworkSettings.SsidError}"
+                       IsVisible="{Binding NetworkSettings.SsidError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Text="PASSWORD" Classes="infoLabel" Margin="0,6,0,0" />
             <!-- Masked (review of PR #950): the sheet also opens just to read the device
                  information, and a screen recording must not show the WiFi passphrase. -->
             <TextBox MinHeight="44" AutomationProperties.Name="WiFi password"
                      PasswordChar="•"
                      FontSize="{DynamicResource FontSizeBody}"
-                     Text="{Binding NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                     IsEnabled="{Binding !IsApplyingNetworkSettings}" />
-            <TextBlock Classes="error" Text="{Binding NetworkPasswordError}"
-                       IsVisible="{Binding NetworkPasswordError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                     Text="{Binding NetworkSettings.Password, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                     IsEnabled="{Binding !NetworkSettings.IsApplying}" />
+            <TextBlock Classes="error" Text="{Binding NetworkSettings.PasswordError}"
+                       IsVisible="{Binding NetworkSettings.PasswordError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Classes="hint" IsVisible="{Binding !Tile.IsUsb}" Margin="0,4,0,0"
                        Text="The device restarts its WiFi with the new settings, so the app loses this connection." />
             <Button Theme="{StaticResource AccentPillButton}"
@@ -215,16 +215,16 @@
                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                     MinHeight="44" Margin="0,6,0,0"
                     FontSize="{DynamicResource FontSizeSmall}"
-                    Command="{Binding ApplyNetworkSettingsCommand}" />
+                    Command="{Binding NetworkSettings.ApplyCommand}" />
             <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"
                        Text="Stop streaming to change the network settings." />
-            <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding NetworkSettingsApplied}">
+            <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding NetworkSettings.Applied}">
               <i:Icon Value="mdi-check-circle-outline" FontSize="16" Foreground="{DynamicResource StatusGreen}" />
               <TextBlock Text="Settings applied" FontSize="{DynamicResource FontSizeCaption}"
                          Foreground="{DynamicResource StatusGreen}" VerticalAlignment="Center" />
             </StackPanel>
-            <TextBlock Classes="error" Text="{Binding NetworkSettingsError}"
-                       IsVisible="{Binding NetworkSettingsError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock Classes="error" Text="{Binding NetworkSettings.Error}"
+                       IsVisible="{Binding NetworkSettings.Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
         </Border>
 

@@ -23,7 +23,7 @@ public class DeviceMobileViewBindingTests
     [Theory]
     [InlineData("{Binding SelectStreamToAppCommand}")]
     [InlineData("{Binding SelectLogToDeviceCommand}")]
-    [InlineData("{Binding ApplyNetworkSettingsCommand}")]
+    [InlineData("{Binding NetworkSettings.ApplyCommand}")]
     [InlineData("{Binding RebootCommand}")]
     [InlineData("{Binding ConfirmRebootCommand}")]
     [InlineData("{Binding CancelRebootCommand}")]
@@ -50,15 +50,15 @@ public class DeviceMobileViewBindingTests
     /// values read at the tap, so an edit during the wait would not be sent.
     /// </summary>
     [Theory]
-    [InlineData("SelectedItem", "{Binding NetworkMode}")]
-    [InlineData("SelectedItem", "{Binding NetworkSecurityType}")]
-    [InlineData("Text", "{Binding NetworkSsid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}")]
-    [InlineData("Text", "{Binding NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}")]
+    [InlineData("SelectedItem", "{Binding NetworkSettings.Mode}")]
+    [InlineData("SelectedItem", "{Binding NetworkSettings.SecurityType}")]
+    [InlineData("Text", "{Binding NetworkSettings.Ssid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}")]
+    [InlineData("Text", "{Binding NetworkSettings.Password, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}")]
     public void The_network_boxes_are_disabled_while_an_apply_runs(string attribute, string binding)
     {
         var box = Assert.Single(XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants(),
             e => e.Attribute(attribute)?.Value == binding);
-        Assert.Equal("{Binding !IsApplyingNetworkSettings}", box.Attribute("IsEnabled")?.Value);
+        Assert.Equal("{Binding !NetworkSettings.IsApplying}", box.Attribute("IsEnabled")?.Value);
     }
 
     /// <summary>
@@ -69,7 +69,7 @@ public class DeviceMobileViewBindingTests
     public void The_password_box_is_masked()
     {
         var box = Assert.Single(XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants(),
-            e => e.Attribute("Text")?.Value == "{Binding NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}");
+            e => e.Attribute("Text")?.Value == "{Binding NetworkSettings.Password, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}");
         Assert.Equal("•", box.Attribute("PasswordChar")?.Value);
     }
 
