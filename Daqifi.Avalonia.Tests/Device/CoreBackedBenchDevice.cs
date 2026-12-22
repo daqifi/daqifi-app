@@ -87,6 +87,15 @@ internal class CoreBackedBenchDevice : AbstractStreamingDevice, IDisposable
     /// </remarks>
     internal IReadOnlyList<string> Sent => _core.Sent;
 
+    /// <summary>
+    /// Runs on the sending thread after each text command. Core waits for the board's answer only
+    /// after this returns, so a test can act between a command and its confirmation.
+    /// </summary>
+    internal Action<string>? AfterSend
+    {
+        set => _core.AfterSend = value;
+    }
+
     /// <summary>The last analog-input enable mask the board was sent.</summary>
     internal string LastAdcMask() =>
         Sent.Last(s => s.StartsWith(AdcMaskCommand, StringComparison.Ordinal))[AdcMaskCommand.Length..];
@@ -97,6 +106,8 @@ internal class CoreBackedBenchDevice : AbstractStreamingDevice, IDisposable
     {
         private readonly Lock _gate = new();
         private readonly List<string> _sent = [];
+
+        public Action<string>? AfterSend { get; set; }
 
         public IReadOnlyList<string> Sent
         {
@@ -120,6 +131,8 @@ internal class CoreBackedBenchDevice : AbstractStreamingDevice, IDisposable
                 {
                     _sent.Add(command);
                 }
+
+                AfterSend?.Invoke(command);
             }
         }
     }

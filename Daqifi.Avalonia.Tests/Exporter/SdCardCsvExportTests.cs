@@ -112,6 +112,26 @@ public sealed class SdCardCsvExportTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// The columns have the names of the recording, with the input, as the CSV of a recording to the
+    /// app. A comma, a quote, a semicolon and a line break in a name stay inside its cell.
+    /// </summary>
+    [Fact]
+    public async Task The_CSV_has_the_names_of_the_recording()
+    {
+        var device = DeviceFor(Case.NoRecord);
+        _store.Record(Serial, FileName, new SdCardLogChannels([0, 1], [], new Dictionary<int, string>(),
+            new Dictionary<string, string> { ["AI0"] = "Motor, \"temp\"; A\nB", ["AI1"] = "Temp (AI1)" }));
+
+        var direct = Path.Combine(_directory, "direct.csv");
+        await Exporter().ExportAsync(device, FileName, direct, null, CancellationToken.None);
+        var imported = await Importer().ImportFromDeviceAsync(device, FileName);
+        var viaImport = await ExportThroughTheDialog(imported.Session.ID);
+
+        Assert.Contains(",\"Motor, \"\"temp\"\"; A\nB [AI0] (V)\",Temp (AI1) (V)", await File.ReadAllTextAsync(direct));
+        Assert.Equal(viaImport, File.ReadLines(direct).Where(line => line.Length > 0).ToList());
+    }
+
     /// <summary>The export's private database is gone afterwards.</summary>
     [Fact]
     public async Task The_export_leaves_no_temporary_folder()

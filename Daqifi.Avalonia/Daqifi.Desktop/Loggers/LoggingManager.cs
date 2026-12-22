@@ -416,8 +416,15 @@ public partial class LoggingManager : ObservableObject
     /// without setting them. A session row saved before its run starts takes its channel names from
     /// here, because the start fixes the names only after the row is saved (#1003).
     /// </summary>
-    internal static Dictionary<IChannel, string> RecordedNamesFor(IEnumerable<IChannel> channels)
+    /// <param name="channels">The channels of the recording.</param>
+    /// <param name="nameOf">
+    /// The name to use for a channel, or null for the name it has now. A caller that copied the names
+    /// earlier gives them here, so a rename since then has no effect (#1355).
+    /// </param>
+    internal static Dictionary<IChannel, string> RecordedNamesFor(
+        IEnumerable<IChannel> channels, Func<IChannel, string>? nameOf = null)
     {
+        nameOf ??= channel => channel.Name;
         var names = new Dictionary<IChannel, string>(ReferenceEqualityComparer.Instance);
         foreach (var device in channels.GroupBy(c => c.DeviceSerialNo ?? string.Empty, StringComparer.OrdinalIgnoreCase))
         {
@@ -425,7 +432,12 @@ public partial class LoggingManager : ObservableObject
             foreach (var channel in device.OrderBy(c => c.Type).ThenBy(c => c.Index))
             {
                 var label = channel.PhysicalName;
-                var name = string.IsNullOrWhiteSpace(channel.Name) ? label : channel.Name;
+                var name = nameOf(channel);
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    name = label;
+                }
+
                 var unique = name;
                 if (!taken.Add(unique))
                 {

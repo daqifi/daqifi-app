@@ -5,6 +5,7 @@
 
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device.Firmware;
+using Daqifi.Desktop.Logger; // LoggingManager.RecordedNamesFor
 using Daqifi.Desktop.Loggers; // SdCardLogChannelStore (#777)
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Core.Communication;
@@ -2164,9 +2165,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // The board writes raw counts and does not know the scaling, so the record of the log
             // keeps the expressions that are on now (#1345). An expression that is refused is not
             // on, as in a recording to the app.
-            var scales = DataChannels.ToList()
+            var channels = DataChannels.ToList();
+            var scales = channels
                 .Where(channel => channel is { IsAnalog: true, AppliesScaling: true })
                 .ToDictionary(channel => channel.Index, channel => channel.ScaleExpression);
+
+            // The names are copied here too: Core waits for the board to confirm the start, and the
+            // user can rename a channel in that time (#1355).
+            var namesAtStart = channels.ToDictionary(channel => channel, channel => channel.Name, ReferenceEqualityComparer.Instance);
 
             // The Core package resumes StartSdCardLoggingAsync continuations on the caller's
             // synchronization context. Running it on the thread pool prevents UI deadlocks.
@@ -2174,11 +2180,16 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
             // The log does not say which channels it holds (daqifi-nyquist-firmware#1377), so the
             // import reads them back from here by the file name the device gave the log (#777).
-            // Core reports the set the log started with (daqifi-core#1100).
+            // Core reports the set the log started with (daqifi-core#1100). Each channel of the set gets
+            // the name that a recording to the app gives it, so two equal names stay apart (#670).
+            var names = LoggingManager.RecordedNamesFor(channels.Where(channel =>
+                    (channel.IsAnalog ? recording.AnalogChannelNumbers : recording.DigitalChannelNumbers).Contains(channel.Index)),
+                    channel => namesAtStart[channel])
+                .ToDictionary(entry => entry.Key.PhysicalName, entry => entry.Value);
             SdCardLogChannelStore.Default.Record(
                 DeviceSerialNo,
                 recording.FileName,
-                new SdCardLogChannels(recording.AnalogChannelNumbers, recording.DigitalChannelNumbers, scales));
+                new SdCardLogChannels(recording.AnalogChannelNumbers, recording.DigitalChannelNumbers, scales, names));
 
             IsLoggingToSdCard = coreDevice.IsLoggingToSdCard;
             IsStreaming = true; // We're streaming to SD card
