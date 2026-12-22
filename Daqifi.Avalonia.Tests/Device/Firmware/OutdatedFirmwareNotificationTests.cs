@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Device.SerialDevice;
@@ -21,14 +20,14 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// </remarks>
 public class OutdatedFirmwareNotificationTests : IDisposable
 {
-    private readonly RecordingHost _host = new();
-    private readonly LatestIs390DownloadService _downloads = new();
+    private readonly FakeFirmwareUpdateHost _host = new() { Answer = false };
+    private readonly FakeFirmwareDownloadService _downloads = new() { LatestRelease = Release(3, 9, 0) };
     private readonly string _dataDirectory =
         Path.Combine(Path.GetTempPath(), "daqifi-outdated-notice-tests", Guid.NewGuid().ToString("N"));
 
     private FirmwareUpdateCoordinator CreateCoordinator() =>
         new(_host,
-            new NoFlashUpdateService(),
+            new FakeFirmwareUpdateService { RefuseFlashes = true },
             _downloads,
             NullLogger<FirmwareUpdateService>.Instance,
             new RecordingAppLogger(),
@@ -194,7 +193,7 @@ public class OutdatedFirmwareNotificationTests : IDisposable
         var coordinator = CreateCoordinator();
         await coordinator.RefreshFirmwareUpdatesAsync();
 
-        _downloads.Latest = Release(3, 10, 0);
+        _downloads.LatestRelease = Release(3, 10, 0);
         await coordinator.RefreshFirmwareUpdatesAsync();
 
         var notice = Assert.Single(_host.Notifications);
@@ -271,7 +270,7 @@ public class OutdatedFirmwareNotificationTests : IDisposable
     public async Task A_failed_lookup_records_nothing()
     {
         _host.SetConnectedDevices(Nq1("9090539562006014104", "3.9.0"));
-        _downloads.ThrowOnLookup = true;
+        _downloads.WhileLookingUp = () => throw new HttpRequestException("firmware release lookup failed");
         var coordinator = CreateCoordinator();
 
         await coordinator.RefreshFirmwareUpdatesAsync();
@@ -412,7 +411,7 @@ public class OutdatedFirmwareNotificationTests : IDisposable
         {
             if (!once) return;
             once = false;
-            _downloads.Latest = Release(3, 10, 0);
+            _downloads.LatestRelease = Release(3, 10, 0);
             await coordinator.RefreshFirmwareUpdatesAsync();
         };
 
@@ -440,7 +439,7 @@ public class OutdatedFirmwareNotificationTests : IDisposable
     }
     #endregion
 
-    #region Helpers and fakes
+    #region Helpers
     private Notifications NoticeFor(DesktopStreamingDevice device) =>
         _host.Notifications.Single(n => n.IsFirmwareUpdate && n.DeviceSerialNo == device.DeviceSerialNo);
 
@@ -458,139 +457,6 @@ public class OutdatedFirmwareNotificationTests : IDisposable
         // The type a real Nq1 reports; the connect sets it from the part number.
         device.DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1;
         return device;
-    }
-
-    /// <summary>A host that records what the notification's button asks for.</summary>
-    private sealed class RecordingHost : IFirmwareUpdateHost
-    {
-        private List<DesktopStreamingDevice> _connected = [];
-
-        public List<DesktopStreamingDevice> FirmwareSectionRequests { get; } = [];
-
-        public List<(DesktopStreamingDevice Device, string Installed, string Latest, bool IsOutdated)> Comparisons { get; } = [];
-
-        public void SetConnectedDevices(params DesktopStreamingDevice[] devices) => _connected = [.. devices];
-
-        public DesktopStreamingDevice? SelectedDevice => null;
-        public IReadOnlyList<DesktopStreamingDevice> ConnectedDevices => _connected;
-        public string FirmwareFilePath { get; set; } = string.Empty;
-        public bool SelectedDeviceSupportsFirmwareUpdate { set { } }
-        public bool IsFirmwareUploading { get; set; }
-        public bool IsUploadComplete { set { } }
-        public bool HasErrorOccured { set { } }
-        public int UploadFirmwareProgress { set { } }
-        public int UploadWiFiProgress { set { } }
-        public string FirmwareUpdateStatusText { set { } }
-        public ObservableCollection<Notifications> Notifications { get; } = [];
-        public DesktopStreamingDevice? DeviceBeingUpdated { set { } }
-        public void RefreshNotificationCount() { }
-        public void ShowFirmwareError(string message) { }
-        public void ShowFirmwareUpdateSucceeded(string message) { }
-        // No test here reaches a firmware write, so the prompt is never asked; refuse if it is.
-        public Task<bool> ConfirmFirmwareUpdateAsync(string title, string message, CancellationToken cancellationToken) =>
-            Task.FromResult(false);
-        public Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public void ShowFirmwareSection(DesktopStreamingDevice device) => FirmwareSectionRequests.Add(device);
-        public void RecordFirmwareComparison(
-            DesktopStreamingDevice device, string installedVersion, string latestVersion, bool isOutdated) =>
-            Comparisons.Add((device, installedVersion, latestVersion, isOutdated));
-    }
-
-    /// <summary>
-    /// Reports <see cref="Latest"/> (3.9.0 unless a test changes it) as the newest release.
-    /// <see cref="CheckForUpdateAsync"/> applies Core 1.9.1's rule against
-    /// <see cref="ReleaseSeenByCheck"/> (or <see cref="Latest"/>). <see cref="ThrowOnLookup"/> makes
-    /// the release lookup fail.
-    /// </summary>
-    internal sealed class LatestIs390DownloadService : IFirmwareDownloadService
-    {
-        public FirmwareReleaseInfo Latest { get; set; } = Release(3, 9, 0);
-
-        public bool ThrowOnLookup { get; set; }
-
-        /// <summary>The release lookup finds nothing (no published release).</summary>
-        public bool NoRelease { get; set; }
-
-        /// <summary>
-        /// Runs while the release lookup is pending — after its answer is decided, before it is
-        /// returned. The lookup is the only wait left in a check, so this is where a test changes the
-        /// world under a check that is still running.
-        /// </summary>
-        public Func<Task>? WhileLookingUp { get; set; }
-
-        /// <summary>
-        /// The release that Core's own <c>CheckForUpdateAsync</c> would compare with. Core 1.9.1
-        /// looks the release up again inside that method, so it can differ from what the lookup
-        /// returned. Null means the same release as <see cref="Latest"/>.
-        /// </summary>
-        public FirmwareReleaseInfo? ReleaseSeenByCheck { get; set; }
-
-        public async Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
-            bool includePreRelease = false, CancellationToken cancellationToken = default)
-        {
-            if (ThrowOnLookup) throw new HttpRequestException("firmware release lookup failed");
-            var found = NoRelease ? null : Latest;
-            if (WhileLookingUp != null) await WhileLookingUp();
-            return found;
-        }
-
-        public Task<FirmwareUpdateCheckResult> CheckForUpdateAsync(
-            string deviceVersionString, bool includePreRelease = false, CancellationToken cancellationToken = default)
-        {
-            var latest = ReleaseSeenByCheck ?? Latest;
-            return Task.FromResult(new FirmwareUpdateCheckResult
-            {
-                UpdateAvailable = !FirmwareVersion.TryParse(deviceVersionString, out var installed)
-                                  || latest.Version > installed,
-                LatestRelease = latest
-            });
-        }
-
-        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
-            string destinationDirectory, IProgress<int>? progress = null, CancellationToken cancellationToken = default) =>
-            Task.FromResult<WifiFirmwareDownloadResult?>(null);
-
-        public Task<string?> DownloadLatestFirmwareAsync(
-            string destinationDirectory, bool includePreRelease = false, IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
-
-        public Task<string?> DownloadFirmwareByTagAsync(
-            string tagName, string destinationDirectory, IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
-
-        public Task<FirmwareReleaseInfo?> GetLatestWifiReleaseAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<FirmwareReleaseInfo?>(null);
-
-        public void InvalidateCache() { }
-    }
-
-    /// <summary>PIC32 update service that no test here reaches.</summary>
-    internal sealed class NoFlashUpdateService : IFirmwareUpdateService
-    {
-        public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
-
-#pragma warning disable CS0067 // Part of the interface; nothing in these tests raises it.
-        public event EventHandler<FirmwareUpdateStateChangedEventArgs>? StateChanged;
-#pragma warning restore CS0067
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            FirmwareUpdateTarget? target = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task UpdateWifiModuleAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string firmwarePath,
-            WifiUpdateOptions? options = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
-            Daqifi.Core.Device.IStreamingDevice device, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
     }
     #endregion
 }
