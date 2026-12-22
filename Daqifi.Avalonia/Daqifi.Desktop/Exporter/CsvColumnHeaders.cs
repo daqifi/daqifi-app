@@ -137,12 +137,13 @@ internal static class CsvColumnHeaders
             return string.IsNullOrWhiteSpace(stored?.DeviceLabel)
                 ? DeviceLabels.ForStored(
                     string.IsNullOrEmpty(d.DeviceName) ? stored?.DeviceName : d.DeviceName, d.DeviceSerialNumber)
-                // The import cuts a header at the first separator (CsvExportFile), so none may be in the label.
-                : stored.DeviceLabel.Replace(DeviceSeparator, " - ", StringComparison.Ordinal);
+                : stored.DeviceLabel;
         });
-        var repeated = labels.Values.GroupBy(l => l, StringComparer.Ordinal)
+        // Compared as the import reads them: Core writes "@Rig" as "'@Rig", so the file does not tell
+        // it from a device whose name is "'@Rig".
+        var repeated = labels.Values.GroupBy(CsvExportFile.Unescape, StringComparer.Ordinal)
             .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
-        foreach (var device in devices.Where(d => repeated.Contains(labels[d])))
+        foreach (var device in devices.Where(d => repeated.Contains(CsvExportFile.Unescape(labels[d]))))
         {
             labels[device] = $"{labels[device]} ({DeviceSerials.ToDisplay(device.DeviceSerialNumber)})";
         }

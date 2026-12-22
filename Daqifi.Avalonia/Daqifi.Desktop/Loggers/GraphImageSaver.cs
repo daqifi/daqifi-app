@@ -304,13 +304,22 @@ internal static class GraphImageSaver
         foreach (var line in lines)
         {
             var label = line.Title;
-            if (line.Tag is (string serial, string _) && lines.Any(s => s != line && s.Title == label))
+            var sameTitle = lines.Where(s => s != line && s.Title == line.Title).ToArray();
+            if (sameTitle.Length > 0 && DeviceOf(line) is { } device)
             {
-                label += $" ({(line as ChannelLineSeries)?.DeviceLabel ?? DeviceLabels.ForStored(null, serial)})";
+                // Two devices can have one friendly name. Then only the serial tells them apart.
+                label += sameTitle.Any(s => DeviceOf(s)?.Label == device.Label)
+                    ? $" ({device.Label}, {DeviceSerials.ToDisplay(device.Serial)})"
+                    : $" ({device.Label})";
             }
             yield return (label, line);
         }
     }
+
+    private static (string Label, string Serial)? DeviceOf(LineSeries line) =>
+        line.Tag is (string serial, string _)
+            ? ((line as ChannelLineSeries)?.DeviceLabel ?? DeviceLabels.ForStored(null, serial), serial)
+            : null;
 
     /// <summary>
     /// A short piece of the trace for the legend: its colour, width and dashes, so that two traces of

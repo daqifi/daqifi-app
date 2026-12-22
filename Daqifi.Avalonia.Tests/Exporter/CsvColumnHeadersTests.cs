@@ -55,19 +55,19 @@ public sealed class CsvColumnHeadersTests : IDisposable
         Assert.Equal(["Nyquist 1 E898 · AI0 (V)", "Nyquist 2 1234 · AI0 (V)"], headers);
     }
 
-    /// <summary>#816: the file names a renamed board as Logged Data does. The import cuts at the first separator.</summary>
+    /// <summary>#816: the file names a renamed board as Logged Data does.</summary>
     [Fact]
     public void A_renamed_device_has_its_name_in_front()
     {
         var headers = CsvColumnHeaders.Channels(
             [Analog("", SerialE898, "AI0"), Analog("", Serial1234, "AI0")],
             [
-                new SessionDeviceMetadata { DeviceSerialNo = SerialE898, DeviceName = "Nq1", DeviceLabel = "Kiln · rig" },
+                new SessionDeviceMetadata { DeviceSerialNo = SerialE898, DeviceName = "Nq1", DeviceLabel = "Kiln rig" },
                 new SessionDeviceMetadata { DeviceSerialNo = Serial1234, DeviceName = "Nq2" },
             ],
             analogUnit: null);
 
-        Assert.Equal(["Kiln - rig · AI0 (V)", "Nyquist 2 1234 · AI0 (V)"], headers);
+        Assert.Equal(["Kiln rig · AI0 (V)", "Nyquist 2 1234 · AI0 (V)"], headers);
     }
 
     [Fact]
@@ -204,6 +204,33 @@ public sealed class CsvColumnHeadersTests : IDisposable
         });
 
         Assert.Equal("Time,\"a,b (V)\",'=SUM(A1) (V)" + Environment.NewLine, core.ToString());
+    }
+
+    /// <summary>
+    /// PR #1395 review: Core writes "@Rig" as "'@Rig", which is also the name of the other device. The
+    /// file must still tell the two apart, or the import puts the readings of both under one device.
+    /// </summary>
+    [Fact]
+    public async Task Two_names_that_the_file_would_write_alike_get_their_serial()
+    {
+        var channels = new List<ChannelDescriptor> { Analog("", SerialE898, "AI0"), Analog("", Serial1234, "AI0") };
+        SessionDeviceMetadata[] metadata =
+        [
+            new() { DeviceSerialNo = SerialE898, DeviceName = "Nq1", DeviceLabel = "@Rig" },
+            new() { DeviceSerialNo = Serial1234, DeviceName = "Nq1", DeviceLabel = "'@Rig" },
+        ];
+        var core = new StringWriter();
+
+        await new CsvExporter().ExportAsync(new HeaderOnlySource(channels), core, new CsvExportOptions
+        {
+            ColumnHeader = CsvColumnHeaders.For(channels, metadata, analogUnit: null),
+        });
+
+        var file = CsvExportFile.FromHeader(core.ToString().Split(Environment.NewLine)[0]);
+        Assert.NotNull(file);
+        Assert.Equal(
+            ["@Rig (000000000000E898)", "@Rig (0000000000001234)"], file.Columns.Select(c => c.Device));
+        Assert.All(file.Columns, c => Assert.Equal("AI0", c.Name));
     }
 
     /// <summary>

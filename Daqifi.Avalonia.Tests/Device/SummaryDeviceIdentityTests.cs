@@ -1,3 +1,4 @@
+using Daqifi.Avalonia.Tests.Views;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Xunit;
@@ -71,6 +72,24 @@ public sealed class SummaryDeviceIdentityTests : IDisposable
         Assert.Equal(1, device.StreamGapCount);
         Assert.Equal(6, device.Snapshot.TotalSampleCount);
         Assert.All(board.Device.DeviceMessages, message => Assert.Equal("101", message.DeviceSerialNo));
+    }
+
+    /// <summary>#816: the section has the name that the owner gives the board, also when that changes during the stream.</summary>
+    [Fact]
+    public void A_board_that_is_renamed_during_the_stream_gets_its_new_name()
+    {
+        var clock = new ManualClock();
+        var summary = new SummaryLogger { Clock = clock, Enabled = true, SampleSize = 1 };
+        var board = new RecordingStreamingDevice("101");
+        void Message() => summary.Log(new DeviceMessage { DeviceName = "Nq1", DeviceSerialNo = "101", Device = board });
+
+        Message();
+        board.FriendlyName = "Kiln rig";
+        clock.Advance(SummaryLogger.MaximumRefreshInterval);
+        Message();
+
+        Assert.Equal(board.ShortLabel, Assert.Single(summary.Devices).Name);
+        Assert.Equal("Kiln rig", board.ShortLabel);
     }
 
     /// <summary>

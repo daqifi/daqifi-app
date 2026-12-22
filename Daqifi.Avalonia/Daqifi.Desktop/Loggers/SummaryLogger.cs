@@ -268,8 +268,14 @@ public partial class SummaryLogger : ObservableObject, ILogger
         /// <summary>The device's name for the section header: the latest one it reported.</summary>
         internal string DisplayName = string.Empty;
 
-        /// <summary>The device's label from its latest message (#816). The header shows it in place of <see cref="DisplayName"/>.</summary>
+        /// <summary>
+        /// The device's label (#816), read again once per <see cref="MaximumRefreshInterval"/>, so a
+        /// rename shows. The header shows it in place of <see cref="DisplayName"/>.
+        /// </summary>
         internal string? Label;
+
+        /// <summary>The clock timestamp at which <see cref="Label"/> was read.</summary>
+        internal long LabelReadAt;
 
         /// <summary>
         /// The clock timestamps of the first and the latest device message in the window. The
@@ -431,13 +437,17 @@ public partial class SummaryLogger : ObservableObject, ILogger
             }
 
             var state = GetDeviceState(dataSample.DeviceName, dataSample.DeviceSerialNo);
-            state.Label = dataSample.DeviceLabel;
             state.Statuses.Add(dataSample.DeviceStatus);
             state.Losses = state.Losses.Add(dataSample);
 
             var now = Clock.GetTimestamp();
             state.FirstMessageAt ??= now;
             state.LastMessageAt = now;
+            if (state.Label is null || HasElapsed(Clock.GetElapsedTime(state.LabelReadAt, now), MaximumRefreshInterval))
+            {
+                state.Label = dataSample.Device?.ShortLabel;
+                state.LabelReadAt = now;
+            }
 
             // SampleSize is live-editable from the flyout and can drop below the count already
             // accumulated, so this compares with >= rather than == — an equality test would sail
