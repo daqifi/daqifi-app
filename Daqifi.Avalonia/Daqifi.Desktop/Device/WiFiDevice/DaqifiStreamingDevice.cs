@@ -25,18 +25,9 @@ namespace Daqifi.Desktop.Device.WiFiDevice;
 // @port: Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice
 public class DaqifiStreamingDevice : AbstractStreamingDevice
 {
-    // The early status event can replace Metadata during InitializeAsync. Keep the
+    // A connect replaces Metadata with what the board that answered reports. Keep the
     // original discovery identity separately, and leave manual IP connections unpinned.
     private readonly ulong? _discoveredSerial;
-
-    protected override void VerifyConnectedIdentity(DeviceMetadata metadata)
-    {
-        var actual = WifiIdentity.Serial(metadata.SerialNumber);
-        if (_discoveredSerial is { } expected && actual != expected)
-        {
-            throw new WifiIdentityException(expected, actual);
-        }
-    }
 
     #region Properties
 
@@ -238,7 +229,11 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
         {
             DeviceName = string.IsNullOrWhiteSpace(Name) ? "DAQiFi Device" : Name,
             ConnectionRetry = ConnectionRetryOptions.NoRetry,
-            InitializeDevice = false
+            InitializeDevice = false,
+            // The address can belong to a different board since the discovery reply. Core then
+            // asks only for the status until the serial is confirmed, so a board that the user did
+            // not select gets no command that stops its stream or changes its settings (#1190).
+            ExpectedSerialNumber = _discoveredSerial
         };
 
         // Core 2.0 removed the blocking ConnectTcp. The connect template is synchronous, so the
@@ -260,6 +255,14 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
 
         return coreDevice;
     }
+
+    /// <summary>
+    /// Turns Core's identity mismatch into the exception that the phone uses to drop the stale row.
+    /// </summary>
+    protected override Exception ToConnectError(Exception ex) =>
+        ex is DeviceIdentityMismatchException mismatch && _discoveredSerial is { } expected
+            ? new WifiIdentityException(expected, WifiIdentity.Serial(mismatch.ActualIdentity.SerialNumber))
+            : ex;
 
     // @port: Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice.LogConnectFailure
     protected override void LogConnectFailure(Exception ex)

@@ -985,7 +985,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // Blocking on Core's async initialization is safe because Connect() is invoked
             // from Task.Run by ConnectionManager (see remarks).
             coreDevice.InitializeAsync().GetAwaiter().GetResult();
-            VerifyConnectedIdentity(coreDevice.Metadata);
 
             // Re-read Core's metadata now that initialization is complete. The only other hydrate
             // runs from ChannelsPopulated, which Core raises while waiting for the device's first
@@ -1019,18 +1018,19 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
         catch (Exception ex)
         {
-            LastConnectError = ex;
-            LogConnectFailure(ex);
+            LastConnectError = ToConnectError(ex);
+            LogConnectFailure(LastConnectError);
             CleanupConnection();
             return false;
         }
     }
 
     /// <summary>
-    /// Check the first status against the identity selected in discovery before adopting
-    /// the channel set, which can itself send a disable-all command (#1097).
+    /// The error that <see cref="LastConnectError"/> keeps and <see cref="LogConnectFailure"/> logs
+    /// for an exception that a connect caught. A transport can replace a Core exception with one
+    /// that carries what its callers need.
     /// </summary>
-    protected virtual void VerifyConnectedIdentity(DeviceMetadata metadata) { }
+    protected virtual Exception ToConnectError(Exception ex) => ex;
 
     /// <summary>
     /// Why the last <see cref="Connect"/> failed: the exception it caught, or <c>null</c> when it

@@ -1,53 +1,58 @@
 using System.Net;
 using Daqifi.Core.Communication.Messages;
-using Daqifi.Core.Communication.Transport;
+using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.WiFiDevice;
 using Google.Protobuf;
 using Xunit;
-using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 using WifiStreamingDevice = Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice;
 
 namespace Daqifi.Avalonia.Tests.Device;
 
+/// <summary>
+/// The address in a discovery reply can belong to a different board at the time of the connect
+/// (#1097, #1190). Each row runs the real WiFi connect against a board on a loopback port.
+/// </summary>
 public class WifiIdentityTests
 {
+    private const ulong SelectedSerial = 123;
+
+    private static readonly string StatusQuery = ScpiMessageProducer.GetDeviceInfo.Data.Trim();
+
     [Theory]
-    [InlineData(456)]
-    [InlineData(0)]
-    public void A_board_that_cannot_confirm_the_selected_serial_is_closed_before_channel_configuration(int actual)
+    [InlineData(456, "A different device answered at this address.")]
+    [InlineData(0, "The device did not confirm its serial number.")]
+    public async Task A_board_that_cannot_confirm_the_selected_serial_gets_only_the_status_query(
+        int actual, string message)
     {
-        var transport = Board((ulong)actual);
-        var device = new DiscoveredDevice(Info("123"), transport);
-        try
-        {
-            Assert.False(device.Connect());
-            var error = Assert.IsType<WifiIdentityException>(device.LastConnectError);
-            Assert.Equal(123UL, error.Expected);
-            Assert.False(device.IsConnected);
-            Assert.False(transport.IsConnected);
-            Assert.DoesNotContain(transport.Commands, command =>
-                command.StartsWith("ENAble:", StringComparison.OrdinalIgnoreCase)
-                || command.StartsWith("SYSTem:StartStreamData", StringComparison.OrdinalIgnoreCase));
-        }
-        finally
-        {
-            device.Disconnect();
-        }
+        using var board = new LoopbackBoard(Status((ulong)actual));
+        var device = new DiscoveredDevice(board.Port, SelectedSerial.ToString());
+
+        Assert.False(await Task.Run(device.Connect));
+
+        var error = Assert.IsType<WifiIdentityException>(device.LastConnectError);
+        Assert.Equal(SelectedSerial, error.Expected);
+        Assert.Equal(message, error.Message);
+        Assert.False(device.IsConnected);
+        await board.ClientClosed.WaitAsync(TimeSpan.FromSeconds(60));
+        Assert.NotEmpty(board.Commands);
+        Assert.All(board.Commands, command => Assert.Equal(StatusQuery, command));
     }
 
     [Theory]
     [InlineData("123")]
     [InlineData("")]
     [InlineData("0")]
-    public void A_matching_or_unknown_discovery_serial_can_connect(string advertised)
+    public async Task A_matching_or_unknown_discovery_serial_can_connect(string advertised)
     {
-        var device = new DiscoveredDevice(Info(advertised), Board(123));
+        using var board = new LoopbackBoard(Status(SelectedSerial));
+        var device = new DiscoveredDevice(board.Port, advertised);
         try
         {
-            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            Assert.True(await Task.Run(device.Connect), device.LastConnectError?.ToString());
             Assert.True(device.IsConnected);
+            Assert.Contains(ScpiMessageProducer.StopStreaming.Data.Trim(), board.Commands);
         }
         finally
         {
@@ -55,36 +60,31 @@ public class WifiIdentityTests
         }
     }
 
-    private static DeviceInfo Info(string serial) => new()
-    {
-        Name = "DAQiFi",
-        SerialNumber = serial,
-        IpAddress = IPAddress.Loopback,
-        Port = 9760
-    };
-
-    private static ScriptedReplyTransport Board(ulong actual) => ScriptedReplyTransport.Board(new DaqifiOutMessage
+    private static DaqifiOutMessage Status(ulong serial) => new()
     {
         DevicePn = "Nq1",
-        DeviceSn = actual,
+        DeviceSn = serial,
         DeviceFwRev = "3.4.0",
         AnalogInPortNum = 16,
         AnalogInRes = 4095,
         DigitalPortNum = 16,
-        // The app normally clears an enabled input during channel adoption, before the
-        // user even asks to stream. A different device must never reach that step.
+        // The app clears an enabled input when it adopts the channels, before the user asks to
+        // stream. A different board must never reach that step.
         AnalogInPortEnabled = ByteString.CopyFrom(1, 0)
-    });
+    };
 
-    private sealed class DiscoveredDevice(DeviceInfo info, IStreamTransport transport) : WifiStreamingDevice(info)
+    private sealed class DiscoveredDevice(int port, string serial) : WifiStreamingDevice(new DeviceInfo
     {
-        protected override CoreStreamingDevice CreateCoreDevice()
-        {
-            CoreDevice = new CoreStreamingDevice(Name, transport);
-            CoreDevice.Connect();
-            return CoreDevice;
-        }
-
+        Name = "DAQiFi",
+        SerialNumber = serial,
+        IpAddress = IPAddress.Loopback,
+        Port = port
+    })
+    {
+        /// <summary>
+        /// Drops the frame's device message. The base sends it to the global
+        /// <c>LoggingManager.Instance</c>, which needs the application host (issue #901).
+        /// </summary>
         protected override void DispatchDeviceMessage(DeviceMessage deviceMessage) { }
     }
 }
