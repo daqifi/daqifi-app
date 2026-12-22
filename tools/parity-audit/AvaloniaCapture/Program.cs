@@ -1974,7 +1974,8 @@ internal static partial class AvaloniaCapture
     // the real shell, at 384 x 800 and 360 x 740 and at 1.0x and 1.3x text. Each folder chip must
     // show its whole text, and every chip of its row must end on the screen and above the row's
     // Import, CSV and Delete buttons (#1286), which must be whole and on the screen too. The delete
-    // question must fit, in landscape and in split screen too, and Return and Escape must answer no. It also shows the busy text of an
+    // question must fit, in landscape and in split screen too, and Return and Escape must answer no. In
+    // a window with no room for the question, DELETE must be off. It also shows the busy text of an
     // import, an Import all and a CSV export of a bucket log, with a six-digit count: all of it must
     // show, inside the window. It saves no screen, and it puts the view model, the text size and the
     // window size back.
@@ -2103,6 +2104,22 @@ internal static partial class AvaloniaCapture
                     seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x delete question {question ?? "fits"}"));
                 }
             }
+
+            // The small pop-up windows of a Galaxy A16, down to the smallest one (review of PR #1304).
+            // The question opens in the small window, and also before the window becomes small.
+            foreach (var (width, height) in new[] { (326, 235), (220, 356), (221, 220), (220, 220) })
+            {
+                foreach (var scale in new[] { 1.0, 1.3 })
+                {
+                    Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
+                    foreach (var openFirst in new[] { false, true })
+                    {
+                        var problem = SmallWindowQuestionProblem(view, host, logs, width, height, openFirst, out var answer);
+                        ok &= problem is null;
+                        seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x delete question {(openFirst ? "open before the resize" : "opened there")} {problem ?? answer}"));
+                    }
+                }
+            }
         }
         finally
         {
@@ -2121,6 +2138,52 @@ internal static partial class AvaloniaCapture
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", seen)} " +
                           "(each folder chip must be whole, every chip and button of its row must be on the screen with the buttons below the chips, " +
                           "and the busy text must show all its text inside the window)");
+    }
+
+    /// <summary>
+    /// Shows the delete question in a small window. DELETE must be on only while the text has room and
+    /// both buttons are whole. If not, the hint must be whole. A larger window must bring the question
+    /// back, and a click in the middle of the small one, where the hint is, must answer no.
+    /// </summary>
+    private static string? SmallWindowQuestionProblem(
+        Control view, Window window, DeviceLogsViewModel logs, int width, int height, bool openFirst, out string answer)
+    {
+        T Part<T>(string id) where T : Control => view.GetVisualDescendants().OfType<T>()
+            .First(c => c.Name == id || AutomationProperties.GetAutomationId(c) == id);
+        static bool Whole(Control part, Control outer) => part.TranslatePoint(default, outer) is { } p && p.X >= 0 && p.Y >= 0
+            && p.X + part.Bounds.Width <= outer.Bounds.Width + 0.5 && p.Y + part.Bounds.Height <= outer.Bounds.Height + 0.5;
+
+        answer = "";
+        using var close = new Closer(logs);
+        Resize(window, openFirst ? 384 : width, openFirst ? 800 : height);
+        _ = logs.DeleteFileCommand.ExecuteAsync(logs.DeviceFiles[0]);
+        Pump();
+        Resize(window, width, height);
+        Pump();
+
+        var delete = Part<Button>("ConfirmDeleteSdCardFileButton");
+        var hint = Part<TextBlock>("DeleteQuestionNoRoomText");
+        var room = Part<ScrollViewer>("DeleteQuestionScroll").Bounds.Height;
+        var buttons = Part<StackPanel>("DeleteQuestionButtons");
+        var readable = room >= 60 && Whole(buttons, view) && Whole(delete, buttons) && Whole(Part<Button>("CancelDeleteSdCardFileButton"), buttons);
+        if (delete.IsEffectivelyEnabled != readable) { return $"has DELETE {(readable ? "off" : "on")} with {room:0} px for its text"; }
+        if (hint.IsEffectivelyVisible == readable) { return $"{(readable ? "shows" : "does not show")} the hint"; }
+        if (!readable && (!Whole(hint, view) || ShownText(hint) != hint.Text)) { return $"cuts the hint to '{ShownText(hint)}'"; }
+        answer = readable ? "fits" : "asks for a larger window";
+
+        Resize(window, 384, 800);
+        Pump();
+        if (!delete.IsEffectivelyEnabled || hint.IsEffectivelyVisible) { return "does not come back in a larger window"; }
+        Resize(window, width, height);
+        Pump();
+        if (readable) { return null; }
+
+        var middle = view.TranslatePoint(new Point(view.Bounds.Width / 2, view.Bounds.Height / 2), window) ?? default;
+        window.MouseMove(middle, RawInputModifiers.None);
+        window.MouseDown(middle, MouseButton.Left, RawInputModifiers.None);
+        window.MouseUp(middle, MouseButton.Left, RawInputModifiers.None);
+        Pump();
+        return logs.ConfirmOverlay.IsOpen || logs.HasImportOutcome ? "does not take a tap as no" : null;
     }
 
     /// <summary>

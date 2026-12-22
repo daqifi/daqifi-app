@@ -389,13 +389,14 @@
         <!-- The buttons keep their place and the text scrolls: on a phone in landscape the card is
              higher than the pane. -->
         <DockPanel>
-          <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right"
-                      Spacing="8" Margin="0,8,0,0">
+          <StackPanel x:Name="DeleteQuestionButtons" DockPanel.Dock="Bottom" Orientation="Horizontal"
+                      HorizontalAlignment="Right" Spacing="8" Margin="0,8,0,0">
             <Button Content="Cancel" Theme="{StaticResource PillButton}"
                     AutomationProperties.AutomationId="CancelDeleteSdCardFileButton"
                     IsDefault="{Binding ConfirmOverlay.IsOpen}" IsCancel="{Binding ConfirmOverlay.IsOpen}"
                     Command="{Binding ConfirmOverlay.NegativeCommand}" MinHeight="36" />
-            <Button Content="{Binding ConfirmOverlay.AffirmativeLabel}"
+            <Button x:Name="ConfirmDeleteButton" IsEnabled="False"
+                    Content="{Binding ConfirmOverlay.AffirmativeLabel}"
                     Theme="{StaticResource DangerPillButton}"
                     AutomationProperties.AutomationId="ConfirmDeleteSdCardFileButton"
                     Command="{Binding ConfirmOverlay.AffirmativeCommand}" MinHeight="36" />
@@ -413,6 +414,17 @@
             </StackPanel>
           </ScrollViewer>
         </DockPanel>
+      </Border>
+      <!-- In place of the card when its text has no room, as in the smallest pop-up window of Android
+           (220x220, where this pane is 43 px high). See ShowQuestionOnlyIfReadable. A tap goes to
+           the scrim, which answers no. -->
+      <Border x:Name="DeleteQuestionNoRoom" IsVisible="False" IsHitTestVisible="False"
+              Background="{DynamicResource SurfaceRaised}">
+        <TextBlock Text="Enlarge the window" TextWrapping="Wrap" TextAlignment="Center"
+                   AutomationProperties.AutomationId="DeleteQuestionNoRoomText"
+                   Margin="8" VerticalAlignment="Center" HorizontalAlignment="Center"
+                   Foreground="{DynamicResource TextPrimary}"
+                   FontSize="{DynamicResource FontSizeBody}" />
       </Border>
     </Grid>
   </Grid>
