@@ -1,0 +1,120 @@
+using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Helpers;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Loggers;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Daqifi.Desktop.ViewModels;
+
+/// <summary>
+/// The import of an SD card log or a CSV export from the disk of this computer into Logged Data:
+/// the claim on the session store, the busy text, and what the user is told at the end.
+/// <see cref="DeviceLogsViewModel"/> imports from the card of a device.
+/// </summary>
+/// <param name="sessionStore">The gate that DELETE ALL claims too (#682).</param>
+/// <param name="showBusy">Shows the text on the busy Logged Data pane. Null ends the busy state.</param>
+/// <param name="showMessage">Shows a title and a message, and waits for OK.</param>
+/// <param name="logger">The app log.</param>
+// Moved from Daqifi.Desktop.ViewModels.DaqifiViewModel.ImportSdCardLogFile, which keeps the file picker.
+internal sealed class SdCardLogFileImport(
+    SessionStoreGate sessionStore,
+    Action<string?> showBusy,
+    Func<string, string, Task> showMessage,
+    IAppLogger logger)
+{
+    /// <summary>The import itself, replaceable in a test.</summary>
+    internal Func<string, IProgress<ImportProgress>, Task<SdCardImportResult>> ImportFile { get; set; } =
+        static (path, progress) =>
+            new SdCardSessionImporter(App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>())
+                .ImportFromFileAsync(path, progress, CancellationToken.None);
+
+    /// <summary>Imports the file the user picked and tells the user the result.</summary>
+    internal async Task ImportAsync(string selectedPath)
+    {
+        var running = true;
+        try
+        {
+            // Claimed for the whole import, so it never overlaps DELETE ALL's purge (#682).
+            using var claim = sessionStore.TryBeginImport();
+            if (claim is null)
+            {
+                await showMessage("Cannot Import", SessionStoreGate.WaitForDeleteAll);
+                return;
+            }
+
+            showBusy($"Importing {Path.GetFileName(selectedPath)}...");
+
+            var progress = new Progress<ImportProgress>(p =>
+            {
+                // A report can come late, and the pane is free then.
+                if (running) { showBusy($"Importing... {p.SamplesProcessed:N0} samples"); }
+            });
+
+            var result = await Task.Run(() => ImportFile(selectedPath, progress));
+
+            if (result.SessionPersisted)
+            {
+                UiThread.App.Invoke(() =>
+                {
+                    LoggingManager.Instance.AddImportedSession(result.Session);
+                });
+            }
+
+            // The sample count and any recovery warnings must agree with device imports.
+            var outcome = SdCardImportReport.DescribeImport(Path.GetFileName(selectedPath), result);
+            await showMessage(outcome.Title, outcome.Message);
+        }
+        catch (OperationCanceledException)
+        {
+            // User cancelled — do nothing
+        }
+        catch (Exception ex) when (SdCardLogParseFailureClassifier.Classify(ex) is { } parseFailure)
+        {
+            // The parser refused the file. Two things follow from that, and the generic handler
+            // below got both wrong (#515).
+            //
+            // The user is shown the parser's own sentence, which names the offending row and says
+            // what is wrong with it. "Please verify the file is a valid SD card log file" is the
+            // one thing a user cannot check by eye, and it replaced an explanation the app was
+            // already holding.
+            //
+            // And it is logged at Warning, so it raises no Sentry issue: picking a hand-edited,
+            // truncated or non-firmware file is an expected condition, not a fault in this app.
+            // Note the import can still reach here having logged its own Warning from
+            // SdCardSessionImporter — the parse is lazy, so the refusal surfaces mid-write — and
+            // this line is the one that says what the user was told about it.
+            logger.Warning(ex, $"SD card log file import refused: {parseFailure.Explanation}");
+            await showMessage("Import Failed", parseFailure.BuildUserMessage());
+        }
+        catch (Exception ex) when (SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { } storageFault)
+        {
+            // The session could not be saved on this computer: a full disk, or the database
+            // refused the write. The generic handler below told the user to verify the file, which
+            // is not the problem (#698). The sentence comes from the classifier the DEVICE LOGS
+            // import uses, so the two import paths say the same thing for one fault. Only a full
+            // disk is an expected condition (Warning, no Sentry issue).
+            if (storageFault.IsExpectedDeviceCondition)
+            {
+                logger.Warning(ex, $"SD card log file import could not be saved: {storageFault.Guidance}");
+            }
+            else
+            {
+                logger.Error(ex, "Error importing SD card log file");
+            }
+
+            await showMessage("Import Failed", storageFault.Guidance);
+        }
+        catch (Exception ex)
+        {
+            logger.Error(ex, "Error importing SD card log file");
+            await showMessage("Import Failed",
+                "Failed to import the selected file. Please verify the file is a valid SD card log file and try again.");
+        }
+        finally
+        {
+            running = false;
+            showBusy(null);
+        }
+    }
+}

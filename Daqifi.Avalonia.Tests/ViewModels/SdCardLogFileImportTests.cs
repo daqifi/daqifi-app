@@ -43,7 +43,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
     {
         var path = WriteLog("log_20261222_101500.csv", samples: 3);
 
-        await _shell.ImportLogFileAsync(path);
+        await _shell.FileImport.ImportAsync(path);
 
         var session = Assert.Single(_shell.LoggingSessions, s => s.Name.Contains("log_20261222_101500", StringComparison.Ordinal));
         try
@@ -74,7 +74,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
     public async Task AnEmptyLog_AddsNoSession_AndSaysWhy()
     {
         var before = _shell.LoggingSessions.Count;
-        _shell.ImportFileOverride = (_, _) => Task.FromResult(new SdCardImportResult
+        _shell.FileImport.ImportFile = (_, _) => Task.FromResult(new SdCardImportResult
         {
             Session = new LoggingSession(91_300, "SD Import - empty"),
             SamplesImported = 0,
@@ -83,7 +83,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
             TimestampQuality = new ImportTimestampQuality(),
         });
 
-        await _shell.ImportLogFileAsync(Path.Combine(_directory, "empty.bin"));
+        await _shell.FileImport.ImportAsync(Path.Combine(_directory, "empty.bin"));
 
         Assert.Equal(before, _shell.LoggingSessions.Count);
         Assert.Equal(
@@ -98,9 +98,9 @@ public sealed class SdCardLogFileImportTests : IDisposable
     {
         var store = ((ILoggingSessionListHost)_shell).SessionStore;
         var finish = new TaskCompletionSource<SdCardImportResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _shell.ImportFileOverride = (_, _) => finish.Task;
+        _shell.FileImport.ImportFile = (_, _) => finish.Task;
 
-        var import = _shell.ImportLogFileAsync(Path.Combine(_directory, "long.bin"));
+        var import = _shell.FileImport.ImportAsync(Path.Combine(_directory, "long.bin"));
 
         Assert.True(_shell.IsLoggedDataBusy);
         Assert.Equal("Importing long.bin...", _shell.LoggedDataBusyReason);
@@ -114,16 +114,46 @@ public sealed class SdCardLogFileImportTests : IDisposable
         Assert.False(store.IsImportRunning);
     }
 
+    /// <summary>The pane shows the count while the import runs. A report that comes after the end changes nothing.</summary>
+    [Fact]
+    public async Task TheCountShows_AndALateReportDoesNotMakeThePaneBusyAgain()
+    {
+        var before = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new InlineContext());
+        try
+        {
+            IProgress<ImportProgress>? progress = null;
+            string? reason = null;
+            _shell.FileImport.ImportFile = (_, report) =>
+            {
+                progress = report;
+                report.Report(new ImportProgress(2000, null));
+                reason = _shell.LoggedDataBusyReason;
+                return Task.FromException<SdCardImportResult>(new InvalidOperationException("the end of the test"));
+            };
+
+            await _shell.FileImport.ImportAsync(Path.Combine(_directory, "log.bin"));
+            progress!.Report(new ImportProgress(3000, null));
+
+            Assert.Equal($"Importing... {2000:N0} samples", reason);
+            AssertIdle();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(before);
+        }
+    }
+
     /// <summary>DELETE ALL replaces the database file, so no import can start while it runs.</summary>
     [Fact]
     public async Task DuringDeleteAll_TheImportIsRefused()
     {
         var imports = 0;
-        _shell.ImportFileOverride = (_, _) => { imports++; throw new InvalidOperationException(); };
+        _shell.FileImport.ImportFile = (_, _) => { imports++; throw new InvalidOperationException(); };
         using var purge = ((ILoggingSessionListHost)_shell).SessionStore.TryBeginPurge();
         Assert.NotNull(purge);
 
-        await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
+        await _shell.FileImport.ImportAsync(Path.Combine(_directory, "log.bin"));
 
         Assert.Equal(0, imports);
         Assert.Equal(("Cannot Import", SessionStoreGate.WaitForDeleteAll), Assert.Single(_messages.Shown));
@@ -153,9 +183,9 @@ public sealed class SdCardLogFileImportTests : IDisposable
             _ => "Failed to import the selected file.",
         };
         var before = _shell.LoggingSessions.Count;
-        _shell.ImportFileOverride = (_, _) => Task.FromException<SdCardImportResult>(failure);
+        _shell.FileImport.ImportFile = (_, _) => Task.FromException<SdCardImportResult>(failure);
 
-        await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
+        await _shell.FileImport.ImportAsync(Path.Combine(_directory, "log.bin"));
 
         var (title, text) = Assert.Single(_messages.Shown);
         Assert.Equal("Import Failed", title);
@@ -182,6 +212,12 @@ public sealed class SdCardLogFileImportTests : IDisposable
         var path = Path.Combine(_directory, name);
         File.WriteAllText(path, csv.ToString(), Encoding.ASCII);
         return path;
+    }
+
+    /// <summary>Runs each post at once, so a progress report arrives before <c>Report</c> returns.</summary>
+    private sealed class InlineContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state) => d(state);
     }
 
     /// <summary>Records each message box instead of a window.</summary>
