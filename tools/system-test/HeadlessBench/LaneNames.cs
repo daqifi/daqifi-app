@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
@@ -22,16 +21,12 @@ internal static partial class HeadlessBench
         foreach (var (id, digital) in LaneNameSessions)
         {
             var samples = Enumerable.Range(0, LegendSeedSamples)
-                .SelectMany(i => Enumerable.Range(0, 2 + digital).Select(ch => new DataSample
+                .SelectMany(i => Enumerable.Range(0, 2 + digital).Select(ch =>
                 {
-                    LoggingSessionID = id,
-                    DeviceName = SeedDeviceName,
-                    DeviceSerialNo = SeedSerial,
-                    ChannelName = ch < 2 ? $"AI{ch}" : $"DIO{ch - 2}",
-                    Type = ch < 2 ? ChannelType.Analog : ChannelType.Digital,
-                    Color = "#FFE53935",
-                    Value = ch < 2 ? i * 0.01 : i / ch % 2,
-                    TimestampTicks = start.AddMinutes(id).AddSeconds(i).Ticks,
+                    var at = start.AddMinutes(id).AddSeconds(i);
+                    return ch < 2
+                        ? NewSample(id, at, i * 0.01, $"AI{ch}", color: "#FFE53935")
+                        : NewSample(id, at, i / ch % 2, $"DIO{ch - 2}", ChannelType.Digital, "#FFE53935");
                 }))
                 .ToList();
             db.Sessions.Add(NewSession(id, start.AddMinutes(id), $"{digital} digital channels", samples.Count));

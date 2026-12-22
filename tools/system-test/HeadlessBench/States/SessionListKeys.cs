@@ -45,16 +45,7 @@ internal static partial class HeadlessBench
         CultureInfo.DefaultThreadCurrentCulture = KeysCulture;
         CultureInfo.CurrentCulture = KeysCulture;
 
-        for (var id = 1; id <= KeysSeedNames.Length; id++)
-        {
-            db.Sessions.Add(NewSession(id, KeysSeedStart.AddDays(id), KeysSeedNames[id - 1], KeysSeedSamples));
-            db.SessionDeviceMetadata.Add(NewMetadata(id));
-        }
-        db.SaveChanges();
-        SeedSamples(Enumerable.Range(1, KeysSeedNames.Length)
-            .SelectMany(id => Enumerable.Range(0, KeysSeedSamples)
-                .Select(i => NewSample(id, KeysSeedStart.AddDays(id).AddSeconds(i), i * 0.01))));
-        return (KeysSeedNames.Length, (long)KeysSeedNames.Length * KeysSeedSamples);
+        return SeedNamedSessions(db, KeysSeedNames, 1, KeysSeedSamples, KeysSeedStart.AddDays);
     }
 
     /// <summary>
@@ -91,7 +82,7 @@ internal static partial class HeadlessBench
         var seeded = Enumerable.Range(1, KeysSeedNames.Length)
             .Select(id => shell.LoggingSessions.FirstOrDefault(s => s.ID == id && s.Name == KeysSeedNames[id - 1]))
             .ToArray();
-        var list = main.GetVisualDescendants().OfType<ListBox>().FirstOrDefault(l => l.Name == "SessionList");
+        var list = SessionList(main);
         var search = main.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(t => t.Name == "SessionSearchBox");
         if (seeded.Any(s => s is null) || list is null || search is null)
         {

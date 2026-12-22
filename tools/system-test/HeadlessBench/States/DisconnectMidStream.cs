@@ -90,12 +90,7 @@ internal static partial class HeadlessBench
             shell.IsLogging = true;
             PumpUntil(() => LoggingManager.Instance.Active, TimeSpan.FromSeconds(15));
 
-            var startedAt = DateTime.Now;
-            for (var i = 0; i < DroppedRunSamples; i++)
-            {
-                device.PushSample(ai, startedAt.AddMilliseconds(i * 10), Math.Sin(i / 8.0));
-                Pump();
-            }
+            PushSamples(device, ai, DroppedRunSamples);
             PumpFor(TimeSpan.FromMilliseconds(500));
 
             if (onAtConnectExpected)
@@ -140,22 +135,8 @@ internal static partial class HeadlessBench
         }
         finally
         {
-            // Leave the next half (or the run's shutdown) a closed session and an empty list, the
-            // same tidy-up RunDropMidStreamRow does.
-            try
-            {
-                if (shell.IsLogging)
-                {
-                    shell.IsLogging = false;
-                    PumpUntil(() => !LoggingManager.Instance.Active, TimeSpan.FromSeconds(10));
-                }
-                if (ConnectionManager.Instance.ConnectedDevices.Contains(device))
-                {
-                    ConnectionManager.Instance.Disconnect(device);
-                }
-            }
-            catch (Exception ex) { Console.WriteLine($"[WARN] cleanup after {capturePrefix}: {ex.Message}"); }
-            Pump();
+            // Leave the next half (or the run's shutdown) a closed session and an empty list.
+            EndScriptedRow(shell, capturePrefix, device);
         }
     }
 }

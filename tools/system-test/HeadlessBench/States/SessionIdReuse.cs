@@ -7,7 +7,6 @@ using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
 using Daqifi.Desktop.ViewModels;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using DesktopApp = Daqifi.Desktop.App;
 
@@ -43,16 +42,7 @@ internal static partial class HeadlessBench
 
     private static (int Sessions, long Samples) SeedSessionIdReuse(LoggingContext db, DateTime start)
     {
-        for (var id = 0; id < ReuseSeedNames.Length; id++)
-        {
-            db.Sessions.Add(NewSession(id, start.AddMinutes(id), ReuseSeedNames[id], ReuseSeedSamples));
-            db.SessionDeviceMetadata.Add(NewMetadata(id));
-        }
-        db.SaveChanges();
-        SeedSamples(Enumerable.Range(0, ReuseSeedNames.Length)
-            .SelectMany(id => Enumerable.Range(0, ReuseSeedSamples)
-                .Select(i => NewSample(id, start.AddMinutes(id).AddSeconds(i), i * 0.01))));
-        return (ReuseSeedNames.Length, (long)ReuseSeedNames.Length * ReuseSeedSamples);
+        return SeedNamedSessions(db, ReuseSeedNames, 0, ReuseSeedSamples, start.AddMinutes);
     }
 
     /// <summary>
@@ -279,9 +269,6 @@ internal static partial class HeadlessBench
     private static int RowOf(DaqifiViewModel shell, LoggingSession? session) =>
         session is null ? -1 : shell.VisibleLoggingSessions.ToList().FindIndex(s => ReferenceEquals(s, session));
 
-    private static ListBox? SessionList(Window main) =>
-        main.GetVisualDescendants().OfType<ListBox>().FirstOrDefault(l => l.Name == "SessionList");
-
     private static Button? RowDeleteButton(ListBoxItem item) =>
         item.GetVisualDescendants().OfType<Button>()
             .FirstOrDefault(b => AutomationProperties.GetAutomationId(b) == "DeleteSessionButton");
@@ -332,35 +319,4 @@ internal static partial class HeadlessBench
 
     private static string ListedSessions(DaqifiViewModel shell) =>
         "[" + string.Join(", ", shell.LoggingSessions.Select(s => $"{s.ID} '{s.Name}'")) + "]";
-
-    private static void ExecuteSql(string sql)
-    {
-        using var connection = new SqliteConnection($"Data source={DesktopApp.DatabasePath};Pooling=False");
-        connection.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.ExecuteNonQuery();
-    }
-
-    private static List<int> StoredSessionIds()
-    {
-        using var connection = new SqliteConnection($"Data source={DesktopApp.DatabasePath};Pooling=False");
-        connection.Open();
-        using var query = connection.CreateCommand();
-        query.CommandText = "SELECT ID FROM Sessions ORDER BY ID";
-        using var reader = query.ExecuteReader();
-        var ids = new List<int>();
-        while (reader.Read()) { ids.Add(reader.GetInt32(0)); }
-        return ids;
-    }
-
-    private static long StoredSampleCount(int sessionId)
-    {
-        using var connection = new SqliteConnection($"Data source={DesktopApp.DatabasePath};Pooling=False");
-        connection.Open();
-        using var query = connection.CreateCommand();
-        query.CommandText = "SELECT COUNT(*) FROM Samples WHERE LoggingSessionID = $id";
-        query.Parameters.AddWithValue("$id", sessionId);
-        return (long)query.ExecuteScalar()!;
-    }
 }

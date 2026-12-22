@@ -1,4 +1,6 @@
 using Daqifi.Desktop;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 
 // How a --scripted state connects its ScriptedDevice to the app.
@@ -51,5 +53,38 @@ internal static partial class HeadlessBench
                 "the scripted device was accepted by ConnectionManager but never reached the shell's " +
                 "ConnectedDevices");
         }
+    }
+
+    /// <summary>Gives the app <paramref name="count"/> samples of a sine, 10 ms apart, as a device in a
+    /// stream does. The app draws between two samples.</summary>
+    private static void PushSamples(ScriptedDevice device, IChannel channel, int count)
+    {
+        var startedAt = DateTime.Now;
+        for (var i = 0; i < count; i++)
+        {
+            device.PushSample(channel, startedAt.AddMilliseconds(i * 10), Math.Sin(i / 8.0));
+            Pump();
+        }
+    }
+
+    /// <summary>For the <c>finally</c> of a row: stops a session that is still open, and disconnects
+    /// <paramref name="device"/> if the app still has it. It throws nothing, so that the exception that
+    /// ended the row is the one that shows.</summary>
+    private static void EndScriptedRow(DaqifiViewModel shell, string row, ScriptedDevice device)
+    {
+        try
+        {
+            if (shell.IsLogging)
+            {
+                shell.IsLogging = false;
+                PumpUntil(() => !LoggingManager.Instance.Active, TimeSpan.FromSeconds(10));
+            }
+            if (ConnectionManager.Instance.ConnectedDevices.Contains(device))
+            {
+                ConnectionManager.Instance.Disconnect(device);
+            }
+        }
+        catch (Exception ex) { Console.WriteLine($"[WARN] cleanup after {row}: {ex.Message}"); }
+        Pump();
     }
 }

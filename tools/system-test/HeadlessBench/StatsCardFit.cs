@@ -5,7 +5,6 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Layout;
 using Avalonia.VisualTree;
-using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 
@@ -36,21 +35,8 @@ internal static partial class HeadlessBench
         db.SessionDeviceMetadata.Add(NewMetadata(StatsFitSessionId));
         db.SaveChanges();
         SeedSamples(Enumerable.Range(0, LegendSeedSamples)
-            .SelectMany(i => Enumerable.Range(0, StatsFitChannels).Select(ch =>
-            {
-                var sample = NewSample(StatsFitSessionId, start.AddMinutes(5).AddSeconds(i), ch + i * 0.01);
-                return new DataSample
-                {
-                    LoggingSessionID = sample.LoggingSessionID,
-                    DeviceName = sample.DeviceName,
-                    DeviceSerialNo = sample.DeviceSerialNo,
-                    ChannelName = $"AI{ch}",
-                    Type = sample.Type,
-                    Color = sample.Color,
-                    Value = sample.Value,
-                    TimestampTicks = sample.TimestampTicks,
-                };
-            })));
+            .SelectMany(i => Enumerable.Range(0, StatsFitChannels)
+                .Select(ch => NewSample(StatsFitSessionId, start.AddMinutes(5).AddSeconds(i), ch + i * 0.01, $"AI{ch}"))));
         return (long)LegendSeedSamples * StatsFitChannels;
     }
 

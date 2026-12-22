@@ -2,12 +2,13 @@ using System.Diagnostics;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Logger;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 using DesktopApp = Daqifi.Desktop.App;
 
-// The database that a --scripted state finds at the start of the app.
+// The database that a --scripted state finds at the start of the app, and what is stored in it later.
 
 internal static partial class HeadlessBench
 {
@@ -54,6 +55,24 @@ internal static partial class HeadlessBench
                           $"in {sw.Elapsed.TotalSeconds:F1} s -> {DesktopApp.DatabasePath}");
     }
 
+    /// <summary>Stores one session for each of <paramref name="names"/>, with <paramref name="samplesEach"/>
+    /// samples one second apart. The IDs count up from <paramref name="firstId"/>, and
+    /// <paramref name="startOf"/> gives the start of the session with an ID.</summary>
+    private static (int Sessions, long Samples) SeedNamedSessions(
+        LoggingContext db, string[] names, int firstId, int samplesEach, Func<double, DateTime> startOf)
+    {
+        var ids = Enumerable.Range(firstId, names.Length).ToList();
+        foreach (var id in ids)
+        {
+            db.Sessions.Add(NewSession(id, startOf(id), names[id - firstId], samplesEach));
+            db.SessionDeviceMetadata.Add(NewMetadata(id));
+        }
+        db.SaveChanges();
+        SeedSamples(ids.SelectMany(id => Enumerable.Range(0, samplesEach)
+            .Select(i => NewSample(id, startOf(id).AddSeconds(i), i * 0.01))));
+        return (names.Length, (long)names.Length * samplesEach);
+    }
+
     /// <summary>Stores <paramref name="samples"/> through <see cref="SessionSampleWriter"/>, as a
     /// recording does. Their sessions must be saved first.</summary>
     private static void SeedSamples(IEnumerable<DataSample> samples)
@@ -86,14 +105,15 @@ internal static partial class HeadlessBench
         SamplingFrequencyHz = frequencyHz,
     };
 
-    private static DataSample NewSample(int sessionId, DateTime at, double value) => new()
+    private static DataSample NewSample(int sessionId, DateTime at, double value, string channel = SeedChannelName,
+                                        ChannelType type = ChannelType.Analog, string color = "#FF1E88E5") => new()
     {
         LoggingSessionID = sessionId,
         DeviceName = SeedDeviceName,
         DeviceSerialNo = SeedSerial,
-        ChannelName = SeedChannelName,
-        Type = ChannelType.Analog,
-        Color = "#FF1E88E5",
+        ChannelName = channel,
+        Type = type,
+        Color = color,
         Value = value,
         TimestampTicks = at.Ticks,
     };
@@ -109,5 +129,41 @@ internal static partial class HeadlessBench
                 .UseSqlite($"Data source={databasePath}")
                 .ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning))
                 .Options);
+    }
+
+    /// <summary>The database of the app, read or changed without the code of the app.</summary>
+    private static SqliteConnection OpenDatabase()
+    {
+        var connection = new SqliteConnection($"Data source={DesktopApp.DatabasePath};Pooling=False");
+        connection.Open();
+        return connection;
+    }
+
+    private static void ExecuteSql(string sql)
+    {
+        using var connection = OpenDatabase();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    private static List<int> StoredSessionIds()
+    {
+        using var connection = OpenDatabase();
+        using var query = connection.CreateCommand();
+        query.CommandText = "SELECT ID FROM Sessions ORDER BY ID";
+        using var reader = query.ExecuteReader();
+        var ids = new List<int>();
+        while (reader.Read()) { ids.Add(reader.GetInt32(0)); }
+        return ids;
+    }
+
+    private static long StoredSampleCount(int sessionId)
+    {
+        using var connection = OpenDatabase();
+        using var query = connection.CreateCommand();
+        query.CommandText = "SELECT COUNT(*) FROM Samples WHERE LoggingSessionID = $id";
+        query.Parameters.AddWithValue("$id", sessionId);
+        return (long)query.ExecuteScalar()!;
     }
 }

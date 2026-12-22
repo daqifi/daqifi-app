@@ -120,12 +120,7 @@ internal static partial class HeadlessBench
             // Stream. Samples arrive the way the streaming path delivers them — by assigning
             // ActiveSample, which is what raises OnChannelUpdated — so LoggingManager, the live
             // plot and the database writer are all really running when the link goes away.
-            var startedAt = DateTime.Now;
-            for (var i = 0; i < DroppedRunSamples; i++)
-            {
-                device.PushSample(ai, startedAt.AddMilliseconds(i * 10), Math.Sin(i / 8.0));
-                Pump();
-            }
+            PushSamples(device, ai, DroppedRunSamples);
             PumpFor(TimeSpan.FromMilliseconds(500));
 
             // Read the plot BEFORE the drop: this row has to be able to say it was genuinely
@@ -229,16 +224,7 @@ internal static partial class HeadlessBench
             ConnectionManager.Instance.PropertyChanged -= CountNotifications;
             // Nothing here is board state or user state — it is all inside <out> — but the session
             // outlives the row, and the run's shutdown is tidier with the writer drained.
-            try
-            {
-                if (shell.IsLogging)
-                {
-                    shell.IsLogging = false;
-                    PumpUntil(() => !LoggingManager.Instance.Active, TimeSpan.FromSeconds(10));
-                }
-            }
-            catch (Exception ex) { Console.WriteLine($"[WARN] cleanup stop logging: {ex.Message}"); }
-            Pump();
+            EndScriptedRow(shell, "CONN-LOST", device);
         }
     }
 }

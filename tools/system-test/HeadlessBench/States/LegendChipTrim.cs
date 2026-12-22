@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
-using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 
@@ -30,28 +29,11 @@ internal static partial class HeadlessBench
         SeedSamples(Enumerable.Range(0, LegendSeedSamples)
             .SelectMany(i => new[]
             {
-                LongNameSample(start.AddSeconds(i), i * 0.01),
+                NewSample(1, start.AddSeconds(i), i * 0.01, LegendLongName, color: "#FFE53935"),
                 NewSample(1, start.AddSeconds(i), i * 0.02),
             }));
         return (3 + LaneNameSessions.Length, LegendSeedSamples * 2 + SeedStatsCardFit(db, start)
             + SeedLaneNames(db, start) + SeedStatsNameFit(db, start));
-    }
-
-    /// <summary>As <see cref="NewSample"/>, on the long-named channel (ChannelName is init-only).</summary>
-    private static DataSample LongNameSample(DateTime at, double value)
-    {
-        var sample = NewSample(1, at, value);
-        return new DataSample
-        {
-            LoggingSessionID = sample.LoggingSessionID,
-            DeviceName = sample.DeviceName,
-            DeviceSerialNo = sample.DeviceSerialNo,
-            ChannelName = LegendLongName,
-            Type = sample.Type,
-            Color = "#FFE53935",
-            Value = value,
-            TimestampTicks = sample.TimestampTicks,
-        };
     }
 
     /// <summary>

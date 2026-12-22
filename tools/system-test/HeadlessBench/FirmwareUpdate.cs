@@ -44,11 +44,6 @@ internal static partial class HeadlessBench
     /// Ten minutes is the "it hung" line, not an estimate.</summary>
     private static readonly TimeSpan FirmwareRunTimeout = TimeSpan.FromMinutes(10);
 
-    /// <summary>The <c>SelectedIndex</c> of the Devices tab (<c>DaqifiViewModel.DevicesTabIndex</c>,
-    /// which is internal). The prompt lives in the Devices pane, and the user is on that tab when
-    /// they click UPDATE.</summary>
-    private const int DevicesTab = 3;
-
     /// <summary>The argument rules for <c>--fw-update</c>. Null when the arguments are acceptable,
     /// otherwise the line to print before exit 2. Runs before anything opens a port.</summary>
     private static string? CheckFirmwareArgs()
@@ -139,7 +134,7 @@ internal static partial class HeadlessBench
 
             // The user's path to UPDATE: the Devices tab, the device's tile (which selects it), and for
             // a file, the path the drawer's file picker writes.
-            shell.SelectedIndex = DevicesTab;
+            shell.SelectedIndex = DevicesTabIndex;
             OpenDeviceDrawer(devicesPane, device);
             shell.FirmwareFilePath = _fwUpdate == FirmwareLatest ? string.Empty : _fwUpdate!;
             Pump();

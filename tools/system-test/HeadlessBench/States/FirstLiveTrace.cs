@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Daqifi.Desktop;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 
@@ -71,12 +70,7 @@ internal static partial class HeadlessBench
             var subscribed = LoggingManager.Instance.SubscribedChannels;
             var onlyAi0 = ai0.IsActive && !ai1.IsActive
                           && subscribed.Count == 1 && ReferenceEquals(subscribed[0], ai0);
-            var at = DateTime.Now;
-            for (var i = 0; i < FirstTraceSamples; i++)
-            {
-                device.PushSample(ai0, at.AddMilliseconds(i * 10), Math.Sin(i / 6.0));
-                Pump();
-            }
+            PushSamples(device, ai0, FirstTraceSamples);
             PumpFor(TimeSpan.FromMilliseconds(500));
             var points = shell.Plotter.LoggedPoints.Values.Sum(l => l.Count);
             var plotShownStreaming = PlotShown(main, livePlot);
@@ -159,26 +153,9 @@ internal static partial class HeadlessBench
         }
         finally
         {
-            try
-            {
-                if (shell.IsLogging)
-                {
-                    shell.IsLogging = false;
-                    PumpUntil(() => !LoggingManager.Instance.Active, TimeSpan.FromSeconds(10));
-                }
-
-                if (ConnectionManager.Instance.ConnectedDevices.Contains(device))
-                {
-                    ConnectionManager.Instance.Disconnect(device);
-                }
-            }
-            catch (Exception ex) { Console.WriteLine($"[WARN] cleanup after LIVE-FIRST: {ex.Message}"); }
-            Pump();
+            EndScriptedRow(shell, "LIVE-FIRST", device);
         }
     }
-
-    /// <summary>Positions in MainWindow's nav TabControl: 2 is Channels.</summary>
-    private const int ChannelsTabIndex = 2;
 
     /// <summary>Which of the three empty-state buttons are on screen.</summary>
     private sealed record EmptyStateButtonState(bool Choose, bool StartWithAi0, bool Start)

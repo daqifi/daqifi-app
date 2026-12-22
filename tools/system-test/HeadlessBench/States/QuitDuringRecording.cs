@@ -55,12 +55,7 @@ internal static partial class HeadlessBench
             TimeSpan.FromSeconds(15));
         var session = LoggingManager.Instance.Session;
 
-        var startedAt = DateTime.Now;
-        for (var i = 0; i < QuitRunSamples; i++)
-        {
-            device.PushSample(ai, startedAt.AddMilliseconds(i * 10), Math.Sin(i / 8.0));
-            Pump();
-        }
+        PushSamples(device, ai, QuitRunSamples);
         PumpFor(TimeSpan.FromMilliseconds(500));
         var shot = Capture(main, "t1-quit-recording");
 

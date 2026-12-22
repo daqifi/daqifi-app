@@ -5,7 +5,6 @@ using Avalonia.Input;
 using Avalonia.VisualTree;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
-using Microsoft.Data.Sqlite;
 using DesktopApp = Daqifi.Desktop.App;
 
 // The Logged Data NAME box (issue #681).
@@ -37,16 +36,7 @@ internal static partial class HeadlessBench
 
     private static (int Sessions, long Samples) SeedSessionNameBox(LoggingContext db, DateTime start)
     {
-        for (var id = 1; id <= NameBoxSeedNames.Length; id++)
-        {
-            db.Sessions.Add(NewSession(id, start.AddMinutes(id), NameBoxSeedNames[id - 1], NameBoxSeedSamples));
-            db.SessionDeviceMetadata.Add(NewMetadata(id));
-        }
-        db.SaveChanges();
-        SeedSamples(Enumerable.Range(1, NameBoxSeedNames.Length)
-            .SelectMany(id => Enumerable.Range(0, NameBoxSeedSamples)
-                .Select(i => NewSample(id, start.AddMinutes(id).AddSeconds(i), i * 0.01))));
-        return (NameBoxSeedNames.Length, (long)NameBoxSeedNames.Length * NameBoxSeedSamples);
+        return SeedNamedSessions(db, NameBoxSeedNames, 1, NameBoxSeedSamples, start.AddMinutes);
     }
 
     /// <summary>
@@ -444,18 +434,9 @@ internal static partial class HeadlessBench
         PumpFor(PastRenameDebounce);
     }
 
-    /// <summary>One key down and up on the headless window, so the focused control's own key
-    /// handling runs — not a property write that skips it.</summary>
-    private static void PressKey(Window main, Key key, PhysicalKey physical)
-    {
-        main.KeyPress(key, RawInputModifiers.None, physical, null);
-        main.KeyRelease(key, RawInputModifiers.None, physical, null);
-        Pump();
-    }
-
     /// <summary>The name the session's row in the pane's own SessionList shows.</summary>
     private static string? ListedSessionName(Window main, LoggingSession session) =>
-        main.GetVisualDescendants().OfType<ListBox>().FirstOrDefault(l => l.Name == "SessionList")?
+        SessionList(main)?
             .GetVisualDescendants().OfType<ListBoxItem>()
             .FirstOrDefault(item => ReferenceEquals(item.DataContext, session))?
             .GetVisualDescendants().OfType<TextBlock>()
@@ -480,8 +461,7 @@ internal static partial class HeadlessBench
     /// label and so cannot tell an empty name from "Session {ID}" written as text.</summary>
     private static string? StoredSessionName(int sessionId)
     {
-        using var connection = new SqliteConnection($"Data source={DesktopApp.DatabasePath};Pooling=False");
-        connection.Open();
+        using var connection = OpenDatabase();
         using var query = connection.CreateCommand();
         query.CommandText = "SELECT Name FROM Sessions WHERE ID = $id";
         query.Parameters.AddWithValue("$id", sessionId);

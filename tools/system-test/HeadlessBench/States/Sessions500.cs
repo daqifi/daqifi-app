@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.VisualTree;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 
@@ -57,8 +56,7 @@ internal static partial class HeadlessBench
         // is where the binding either resolved or did not. ItemCount is what the ListBox took from
         // the binding; the realised container count is smaller because the list virtualises, so it
         // is asserted as "some rows were built", not as 500.
-        var listBox = main.GetVisualDescendants().OfType<ListBox>()
-            .FirstOrDefault(l => l.Name == "SessionList");
+        var listBox = SessionList(main);
         var boundToPane = listBox?.ItemCount ?? -1;
         var realised = listBox?.ItemsPanelRoot?.Children.Count ?? -1;
         // Newest first (#1225): session N starts N minutes after the seed start, so the last one

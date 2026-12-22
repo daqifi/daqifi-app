@@ -15,9 +15,10 @@ using OxyPlot.Series;
 internal static partial class HeadlessBench
 {
     /// <summary>Positions in MainWindow's nav TabControl, whose SelectedIndex binds
-    /// <c>DaqifiViewModel.SelectedIndex</c>: 0 Live Graph, 1 Logged Data, 2 Channels.</summary>
+    /// <c>DaqifiViewModel.SelectedIndex</c>: 0 Live Graph, 1 Logged Data, 2 Channels, 3 Devices.</summary>
     private const int LiveGraphTabIndex = 0;
     private const int LoggedDataTabIndex = 1;
+    private const int ChannelsTabIndex = 2;
     private const int DevicesTabIndex = 3;
 
     /// <summary>Open the Devices drawer on a device, as clicking its tile does. Also what seeds the
@@ -90,4 +91,17 @@ internal static partial class HeadlessBench
     private static IEnumerable<DataPoint> Drawn(PlotModel model) =>
         model.Series.OfType<LineSeries>()
             .SelectMany(s => s.ItemsSource?.OfType<DataPoint>() ?? s.Points);
+
+    /// <summary>One key down and up on the headless window, so the focused control's own key
+    /// handling runs — not a property write that skips it.</summary>
+    private static void PressKey(Window main, Key key, PhysicalKey physical)
+    {
+        main.KeyPress(key, RawInputModifiers.None, physical, null);
+        main.KeyRelease(key, RawInputModifiers.None, physical, null);
+        Pump();
+    }
+
+    /// <summary>The list of sessions in the Logged Data pane.</summary>
+    private static ListBox? SessionList(Window main) =>
+        main.GetVisualDescendants().OfType<ListBox>().FirstOrDefault(l => l.Name == "SessionList");
 }
