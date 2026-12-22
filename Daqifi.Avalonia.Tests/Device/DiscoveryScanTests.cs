@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop.Device;
 using Xunit;
@@ -61,6 +62,37 @@ public class DiscoveryScanTests
         await finder.Disposed.Task.WaitAsync(Patience);
     }
 
+    /// <summary>
+    /// The dialog stops its scans on the UI thread. When the wait for a wedged pass runs out, the
+    /// dispose waits for the same pass once more, and that wait must not hold the thread.
+    /// </summary>
+    [Fact]
+    public async Task A_stop_does_not_hold_its_thread_while_the_pass_is_wedged()
+    {
+        var passStarted = new TaskCompletionSource();
+        var passCanEnd = new TaskCompletionSource<IReadOnlyList<IDeviceInfo>>();
+        var scan = CreateScan();
+        scan.Start(new FakeFinder(() =>
+        {
+            passStarted.TrySetResult();
+            return passCanEnd.Task;
+        }), Interval, TimeSpan.FromSeconds(1));
+        await passStarted.Task.WaitAsync(Patience);
+
+        var uiThread = new QueuedContext();
+        var stop = Task.CompletedTask;
+        uiThread.Run(() => stop = scan.StopAsync());
+
+        // The wait ran out. What the stop does next on its thread must return before the stop is
+        // done. A dispose that blocks returns only after it.
+        await uiThread.RunNextAsync();
+        Assert.False(stop.IsCompleted);
+
+        await uiThread.RunNextAsync();
+        await stop.WaitAsync(Patience);
+        passCanEnd.SetResult([]);
+    }
+
     /// <summary>The owner is told once the scan is stopped, and the scan can start again.</summary>
     [Fact]
     public async Task A_scan_that_gave_up_can_start_again()
@@ -112,6 +144,24 @@ public class DiscoveryScanTests
         {
             Interlocked.Increment(ref _disposals);
             Disposed.TrySetResult();
+        }
+    }
+
+    /// <summary>A UI thread by hand: work that is posted to it waits until the test runs it.</summary>
+    private sealed class QueuedContext : SynchronizationContext
+    {
+        private readonly Channel<Action> _posted = Channel.CreateUnbounded<Action>();
+
+        public override void Post(SendOrPostCallback d, object? state) => _posted.Writer.TryWrite(() => d(state));
+
+        public async Task RunNextAsync() => Run(await _posted.Reader.ReadAsync().AsTask().WaitAsync(Patience));
+
+        public void Run(Action work)
+        {
+            var previous = Current;
+            SetSynchronizationContext(this);
+            try { work(); }
+            finally { SetSynchronizationContext(previous); }
         }
     }
 }

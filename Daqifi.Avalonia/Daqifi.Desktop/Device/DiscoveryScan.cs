@@ -134,7 +134,8 @@ internal sealed class DiscoveryScan
         finally
         {
             // Also after a timeout: this is what releases the ports and sockets of the inner finder.
-            finder.Dispose();
+            // Dispose would then block for up to one more pass timeout, often on the UI thread.
+            await finder.DisposeAsync();
         }
     }
 
