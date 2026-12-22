@@ -24,9 +24,11 @@ public class LivePlotTrackerTimeTests
 
     [Theory]
     [InlineData(10_000, "0:55.008")]
-    // A board clock that is 0.1% fast is still 1 kHz.
-    [InlineData(9_990, "0:55.008")]
+    // Ticks that are not exact are still 1 kHz.
+    [InlineData(9_998, "0:55.008")]
     [InlineData(100_000, "0:55.008")]
+    // One sample in 3 s, which is 0 Hz when rounded.
+    [InlineData(30_000_000, "0:55.008")]
     // 20 kHz: 50 us apart needs 5 decimals.
     [InlineData(500, "0:55.008")]
     public void The_tracker_time_has_the_decimals_of_the_sample_rate(long ticksPerSample, string expected)
@@ -44,6 +46,19 @@ public class LivePlotTrackerTimeTests
         FeedUpTo(plotter, 550_079_999, 500);
 
         Assert.Equal("0:55.00795", Text(plotter, 55_007.9499));
+    }
+
+    /// <summary>A custom rate just above 1 kHz: 1 ms is not enough, and Logged Data gives 4 decimals too.</summary>
+    [Fact]
+    public void At_1005_Hz_two_samples_do_not_read_the_same()
+    {
+        static long Ticks(int sample) => (long)Math.Round(sample * 10_000_000.0 / 1005);
+        var plotter = new PlotLogger();
+        for (var i = 0; i <= 200; i++) { Log(plotter, Ticks(i)); }
+        plotter.DrainPendingSamples();
+
+        Assert.Equal("0:00.0995", Text(plotter, Ticks(100) / 10_000.0));
+        Assert.Equal("0:00.1005", Text(plotter, Ticks(101) / 10_000.0));
     }
 
     [Theory]

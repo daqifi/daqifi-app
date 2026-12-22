@@ -793,9 +793,10 @@ public partial class PlotLogger : ObservableObject, ILogger
 
         if (double.IsFinite(fastest))
         {
-            // 1% more: a board clock that is a little fast gives 0.9999 ms at 1 kHz, which is less than
-            // a millisecond and would show a fourth decimal.
-            SetTrackerInterval(fastest * 1.01);
+            // The rate setting is in whole hertz, and the ticks are not exact: 0.9999 ms is 1 kHz, not a
+            // rate that needs a fourth decimal. 1005 Hz does need it.
+            var hertz = Math.Max(1, Math.Round(ElapsedTimeFormat.MS_PER_SECOND / fastest));
+            SetTrackerInterval(ElapsedTimeFormat.MS_PER_SECOND / hertz);
         }
     }
 
