@@ -42,8 +42,12 @@ internal sealed class ShellTestDevice : AbstractStreamingDevice
         get { lock (_sent) { return _sent.ToList(); } }
     }
 
+    /// <summary>When set, every message the wrapper sends throws this.</summary>
+    public Exception? SendFailure { get; set; }
+
     protected override void SendMessage(IOutboundMessage<string> message)
     {
+        if (SendFailure is { } failure) { throw failure; }
         lock (_sent) { _sent.Add(message.Data); }
     }
 

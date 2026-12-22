@@ -389,6 +389,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     private Func<bool>? _hasPublishedSample;
 
+    private const string StartsWhenChannelsAreOn = "Turning on the channels. Streaming starts when they are on.";
     private const string NoChannelSelected = "Select at least one channel to stream.";
     public bool ShowChannelSelectionHint => IsConnected && Status == NoChannelSelected;
 
@@ -1562,6 +1563,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private void OnChannelPickedByHand()
     {
         _connectDefault.Cancel();
+        if (Status == StartsWhenChannelsAreOn) { Status = "The channels changed. Tap Start to stream."; }
         _previewWaitsForInput = false;
     }
 
@@ -1619,7 +1621,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         if (_connectDefault.TryQueueStart())
         {
             AppLogger.Instance.AddBreadcrumb("ui", "Tapped Start streaming — waiting for the connect default");
-            Status = "Turning on the channels. Streaming starts when they are on.";
+            Status = StartsWhenChannelsAreOn;
             return;
         }
 
@@ -1953,7 +1955,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Start logging to device — {inputs} channel(s) at {rate} Hz");
         // The power-on that a stream start sends too, for a device connected without it.
         try { device.TurnDeviceOn(); }
-        catch { /* best-effort; the start reports a device that cannot log */ }
+        catch (Exception ex)
+        {
+            // The start reports a device that cannot log.
+            AppLogger.Instance.Warning(ex, "Mobile: the power-on before the log start failed");
+        }
         _ = StartDeviceLogAsync(device, rate, inputs);
     }
 
