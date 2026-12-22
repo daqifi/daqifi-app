@@ -56,9 +56,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private readonly ILogger<FirmwareUpdateService> _firmwareLogger;
 
     #region Private Variables
-    private const int SidePanelWidth = 85;
-    private const int TopToolbarHeight = 30;
-
     [ObservableProperty]
     private bool _isBusy;
     [ObservableProperty]
@@ -162,14 +159,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     public SettingsViewModel AppSettings => _appSettings ??= new SettingsViewModel();
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(FlyoutWidth))]
     private int _width = 800;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(FlyoutHeight))]
     private int _height = 600;
     private int _selectedIndex;
-    private WindowState _viewWindowState;
     private readonly IDialogService _dialogService;
 
     [ObservableProperty]
@@ -245,7 +239,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private CancellationTokenSource? _networkSettingsAppliedCts;
     private CancellationTokenSource? _friendlyNameAppliedCts;
     private DispatcherTimer? _loggingElapsedTimer;
-    private long? _loggingStartedAt;
+    private RunClock? _runClock;
 
     /// <summary>
     /// Reads the Live Graph legend's values 4 times a second, and runs only while a session streams.
@@ -1479,65 +1473,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         set => _streamingFrequencyMemory = value;
     }
 
-    // WPF SystemParameters.WorkArea → the main window's screen working area (DIP-scaled).
-    private static Rect? GetMainWindowWorkArea()
-    {
-        if (GetMainWindow() is not { } main)
-        {
-            return null;
-        }
-
-        var screen = main.Screens.ScreenFromWindow(main) ?? main.Screens.Primary;
-        if (screen == null)
-        {
-            return null;
-        }
-
-        return new Rect(0, 0, screen.WorkingArea.Width / screen.Scaling, screen.WorkingArea.Height / screen.Scaling);
-    }
-
     private static Window? GetMainWindow()
         => Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } main }
             ? main
             : null;
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.FlyoutWidth
-    public double FlyoutWidth
-    {
-        get
-        {
-            if (ViewWindowState == WindowState.Maximized && GetMainWindowWorkArea() is { } workArea)
-            {
-                return workArea.Width - SidePanelWidth;
-            }
-            return Width - SidePanelWidth;
-        }
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.FlyoutHeight
-    public double FlyoutHeight
-    {
-        get
-        {
-            if (ViewWindowState == WindowState.Maximized && GetMainWindowWorkArea() is { } workArea)
-            {
-                return workArea.Height - TopToolbarHeight;
-            }
-            return Height - TopToolbarHeight;
-        }
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ViewWindowState
-    public WindowState ViewWindowState
-    {
-        get => _viewWindowState;
-        set
-        {
-            _viewWindowState = value;
-            OnPropertyChanged("FlyoutWidth");
-            OnPropertyChanged("FlyoutHeight");
-        }
-    }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SelectedLoggingMode
     public string SelectedLoggingMode
@@ -1547,14 +1486,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         {
             if (_selectedLoggingMode != value)
             {
-                // Handle ComboBoxItem content
-                var mode = value;
-                if (value?.Contains("ComboBoxItem") == true)
-                {
-                    mode = value.Split(':').Last().Trim();
-                }
-
-                var isLogToDeviceMode = mode == "Log to Device";
+                var isLogToDeviceMode = value == "Log to Device";
                 var deviceMode = isLogToDeviceMode ? DeviceMode.LogToDevice : DeviceMode.StreamToApp;
 
                 // No mode change during a session (#536). SwitchMode stops each device's stream or
@@ -2079,12 +2011,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         IsAppSettingsOpen || IsNotificationsOpen || IsLiveGraphSettingsOpen || IsLogSummaryOpen;
 
     /// <summary>
-    /// Closes whichever right-side panel is open. MainWindow calls it when the pane is dismissed
-    /// from the view — a click on the scrim, or Escape — so the flags, which drive the pane, agree
-    /// with what is on screen. Unlike <see cref="CloseFlyouts"/> it leaves the Logged Data session
-    /// drawer alone: that one is not in this pane.
-    /// </summary>
-    /// <summary>
     /// Escape from anywhere in the window (#615): closes the open right-side panel and reports
     /// whether there was one, so the key is only consumed when it did something.
     /// </summary>
@@ -2099,6 +2025,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         return true;
     }
 
+    /// <summary>
+    /// Closes whichever right-side panel is open. MainWindow calls it when the pane is dismissed
+    /// from the view — a click on the scrim, or Escape — so the flags, which drive the pane, agree
+    /// with what is on screen. Unlike <see cref="CloseFlyouts"/> it leaves the Logged Data session
+    /// drawer alone: that one is not in this pane.
+    /// </summary>
     public void CloseDrawers()
     {
         IsAppSettingsOpen = false;
@@ -3523,7 +3455,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         set => _isImportingPreviousSessions = value;
     }
 
-    /// <summary>The offer (or a retry after a failure): a short line, Import, and Dismiss.</summary>
     /// <summary>
     /// The refusal with the size it needs, so a user knows whether freeing a little space is enough
     /// (#532). Sizes in the same units as the log list and Windows Explorer.
@@ -3537,6 +3468,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         return $"Not enough disk space to import: it needs about {size}.";
     }
 
+    /// <summary>The offer (or a retry after a failure): a short line, Import, and Dismiss.</summary>
     private Notifications OfferedImportNotice(PreviousVersionImport import, string message) => new()
     {
         Message = message,
@@ -3793,8 +3725,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         foreach (var connectedDevice in ConnectionManager.Instance.ConnectedDevices)
         {
-            var SerailDeviceProperty = connectedDevice.GetType().GetProperty("DeviceVersion");
-            var DeviceVersion = SerailDeviceProperty.GetValue(connectedDevice)?.ToString();
             var latestFirmwareVersion = _firmwareCoordinator.LatestFirmwareVersion;
             // The coordinator's rule (issue #569). FirmwareVersion.Compare sorts a version that does
             // not parse before every release, which would mark an unknown version outdated; Core
@@ -3802,7 +3732,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             if (FirmwareVersion.TryParse(latestFirmwareVersion, out var latestRelease))
             {
                 connectedDevice.IsFirmwareOutdated =
-                    FirmwareUpdateCoordinator.CompareWithRelease(DeviceVersion, latestRelease) == true;
+                    FirmwareUpdateCoordinator.CompareWithRelease(connectedDevice.DeviceVersion, latestRelease) == true;
             }
 
             ConnectedDevices.Add(connectedDevice);
@@ -3866,12 +3796,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             _subscribedDevices.Remove(stale);
         }
 
-        var anyAdded = false;
         foreach (var added in current.Except(_subscribedDevices, ReferenceComparer<IStreamingDevice>.Instance).ToList())
         {
             SubscribeDeviceEvents(added);
             _subscribedDevices.Add(added);
-            anyAdded = true;
         }
 
         RaiseLoggingStateChanged();
@@ -3987,38 +3915,39 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             (IsLogging || (IsLogToDeviceMode ? ActiveChannels.Count : ActiveInputChannels.Count) > 0);
 
     /// <summary>
-    /// How long the current logging session has run, as HH:mm:ss, in either logging mode. The
-    /// hours keep counting past 24, because a session can run for days. Reads 00:00:00 while no
-    /// session runs; the header hides the chip then.
+    /// How long the current logging session has run, as HH:mm:ss, in either logging mode. A stream
+    /// counts from its first sample (#1108). The hours keep counting past 24, because a session can
+    /// run for days. Reads 00:00:00 while no session runs and while
+    /// <see cref="IsWaitingForFirstSample"/>; the header hides the chip then.
     /// </summary>
     public string LoggingElapsed
     {
         get
         {
-            if (_loggingStartedAt is not { } start)
-            {
-                return "00:00:00";
-            }
-
-            var elapsed = LoggingClock.GetElapsedTime(start);
+            var elapsed = _runClock?.Elapsed ?? TimeSpan.Zero;
             return $"{(int)elapsed.TotalHours:D2}:{elapsed.Minutes:D2}:{elapsed.Seconds:D2}";
         }
     }
+
+    /// <summary>
+    /// True while a stream runs and has sent no sample yet (#1108). The header then says that it
+    /// waits, in place of LIVE or REC and the clock, because nothing is recorded. The name is the
+    /// phone's, where only a recording waits.
+    /// </summary>
+    public bool IsWaitingForFirstSample => _runClock?.IsWaiting == true;
 
     /// <summary>How long a stream may run with no sample before the Live Graph says what to do (#860).</summary>
     internal static readonly TimeSpan FirstSampleHintDelay = TimeSpan.FromSeconds(10);
 
     /// <summary>
-    /// Whether the session has run for <see cref="FirstSampleHintDelay"/> on the elapsed clock and
-    /// the plot still has no sample. The Live Graph's STARTING STREAM state then shows a
+    /// Whether the stream has waited for its first sample for <see cref="FirstSampleHintDelay"/> and
+    /// the plot still has none. The Live Graph's STARTING STREAM state then shows a
     /// troubleshooting line in place of "Waiting for the first sample" (#860). Announced on each tick
     /// of the elapsed clock, so it needs no timer of its own; false on the first sample and when the
     /// session stops.
     /// </summary>
     public bool IsFirstSampleOverdue =>
-        _loggingStartedAt is { } start
-        && LoggingClock.GetElapsedTime(start) >= FirstSampleHintDelay
-        && Plotter?.HasPlotData != true;
+        _runClock?.Waited >= FirstSampleHintDelay && Plotter?.HasPlotData != true;
 
     /// <summary>
     /// The Live Graph's line when <see cref="IsFirstSampleOverdue"/>: what to do about a stream that
@@ -4092,20 +4021,29 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // Set while a stream to the app runs; null otherwise.
     private StreamStallWatch? _stallWatch;
 
+    // Every device that sent data in this stream is silent. Only a new frame ends it: a pause of the
+    // tick clears the warning, and no data came (review of PR #1365).
+    private bool _streamIsSilent;
+
     /// <summary>
     /// Judges each streaming device for silence: sets <see cref="StreamStallMessage"/>, and treats a
     /// device as lost after <see cref="StreamStallWatch.LostAfter"/>. Runs on the elapsed clock's tick.
     /// </summary>
+    /// <remarks>
+    /// Not while the devices are still starting: they start one after the other, and one that has not
+    /// had its start command yet must not read as silent.
+    /// </remarks>
     private void CheckForStalledStream()
     {
-        if (_stallWatch is null)
+        if (_stallWatch is null || IsStartingRun)
         {
             return;
         }
 
         var warnings = new List<string>();
         var lost = new List<(IStreamingDevice Device, string Reason)>();
-        foreach (var (device, silentFor) in _stallWatch.Poll(DevicesThatMustSendData()))
+        var judged = _stallWatch.Poll(DevicesThatMustSendData());
+        foreach (var (device, silentFor) in judged)
         {
             var rate = device.RunningStreamingFrequency;
             if (silentFor < StreamStallWatch.WarnAfter(rate))
@@ -4123,6 +4061,26 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                                   "treats its connection as lost."));
             }
         }
+
+        if (_stallWatch.FrameCame)
+        {
+            _streamIsSilent = false;
+            // For a REC that came while the stream was silent: the plot had its data already.
+            if (Plotter?.HasPlotData == true) { OnSampleArrived(); }
+        }
+        else if (judged.Count > 0 && warnings.Count == judged.Count)
+        {
+            _streamIsSilent = true;
+        }
+
+        // Another device sent data, so the STARTING STREAM hint does not speak for these (#1108). Only
+        // the devices of the run: one that connected later was not told to start. They get the warning
+        // and are never treated as lost, as when no device sends.
+        warnings.AddRange(_stallWatch.WithoutFirstFrame()
+            .Where(waiting => _runDevices.Contains(waiting.Device)
+                              && waiting.SilentFor >= StreamStallWatch.WarnAfter(waiting.Device.RunningStreamingFrequency))
+            .Select(waiting => StreamStallWatch.DescribeNoFirstFrame(
+                DeviceLabels.For(waiting.Device), waiting.Device.ConnectionType)));
 
         StreamStallMessage = string.Join(Environment.NewLine, warnings);
         foreach (var (device, reason) in lost)
@@ -4227,24 +4185,39 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         var active = IsLogging;
         if (active && _loggingElapsedTimer == null)
         {
-            _loggingStartedAt = LoggingClock.GetTimestamp();
             _elapsedCountsStream = _isLogging && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
+            // The plot can still hold the last run's trace here, so the wait ends on the plot's next
+            // change to "has data" and not on what it holds now.
+            _runClock = new RunClock(LoggingClock, waitForSample: _elapsedCountsStream);
             _elapsedCountsRecording = IsRecording;
             // Here, before the start commands the devices (ShowRunOn announces IsLogging first).
             _stallWatch = _elapsedCountsStream ? new StreamStallWatch(LoggingClock, ConnectedDevices) : null;
             _loggingElapsedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _loggingElapsedTimer.Tick += OnLoggingElapsedTimerTick;
             _loggingElapsedTimer.Start();
-            OnPropertyChanged(nameof(LoggingElapsed));
+            RaiseRunClockChanged();
         }
         else if (active && IsRecording != _elapsedCountsRecording)
         {
             // Record on or off during a stream (#845): ELAPSED counts the state the header shows,
-            // so a recording's clock starts at zero, as its session does.
-            _loggingStartedAt = LoggingClock.GetTimestamp();
+            // so a recording's clock starts at zero, as its session does. A stream that still waits
+            // for its first sample goes on waiting, and a recording that starts while the stream is
+            // silent has no sample yet, so it waits too.
             _elapsedCountsRecording = IsRecording;
-            OnPropertyChanged(nameof(LoggingElapsed));
-            OnPropertyChanged(nameof(IsFirstSampleOverdue));
+            if (_streamIsSilent && _stallWatch is not null)
+            {
+                // Frames since the last tick came before REC, so they must not end its wait.
+                _stallWatch.Poll(DevicesThatMustSendData());
+                _streamIsSilent = !_stallWatch.FrameCame;
+            }
+
+            if (!IsWaitingForFirstSample)
+            {
+                _runClock?.Restart(waitForSample: IsRecording && _streamIsSilent);
+                RestartElapsedTick();
+            }
+
+            RaiseRunClockChanged();
         }
         else if (!active && _loggingElapsedTimer != null)
         {
@@ -4255,10 +4228,34 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             }
             StopLoggingElapsedTimer();
             _stallWatch = null;
+            _streamIsSilent = false;
             StreamStallMessage = "";
-            OnPropertyChanged(nameof(LoggingElapsed));
-            OnPropertyChanged(nameof(IsFirstSampleOverdue));
+            RaiseRunClockChanged();
         }
+    }
+
+    /// <summary>A sample of this run reached the app: the wait ends and the clock starts (#1108).</summary>
+    private void OnSampleArrived()
+    {
+        if (_runClock?.SampleArrived() == true)
+        {
+            RestartElapsedTick();
+            RaiseRunClockChanged();
+        }
+    }
+
+    /// <summary>Puts the tick on the clock's full seconds, so the header does not show them up to 1 s late.</summary>
+    private void RestartElapsedTick()
+    {
+        _loggingElapsedTimer?.Stop();
+        _loggingElapsedTimer?.Start();
+    }
+
+    private void RaiseRunClockChanged()
+    {
+        OnPropertyChanged(nameof(IsWaitingForFirstSample));
+        OnPropertyChanged(nameof(LoggingElapsed));
+        OnPropertyChanged(nameof(IsFirstSampleOverdue));
     }
 
     private void StopLoggingElapsedTimer()
@@ -4271,7 +4268,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _loggingElapsedTimer.Stop();
         _loggingElapsedTimer.Tick -= OnLoggingElapsedTimerTick;
         _loggingElapsedTimer = null;
-        _loggingStartedAt = null;
+        _runClock = null;
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OnSdLoggingTimerTick
@@ -4345,6 +4342,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     private void OnPlotChanged(object? sender, PropertyChangedEventArgs args)
     {
+        // The plot gets data only on its render tick, so this is on the UI thread.
+        if (args.PropertyName == nameof(PlotLogger.HasPlotData) && Plotter.HasPlotData) { OnSampleArrived(); }
+
         if (args.PropertyName != nameof(PlotLogger.PlotModel)) { return; }
         // The render tick runs on the UI thread, but a new acquisition can clear its
         // predecessor's plot on a worker. The bound collection belongs to the UI.
@@ -4359,21 +4359,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateUi
     public async void UpdateUi(object? sender, PropertyChangedEventArgs args)
     {
-
         switch (args.PropertyName)
         {
-            case "SubscribedProfiles":
-
-                if (LoggingManager.Instance.SubscribedProfiles.Count == 0)
-                { Profiles.Clear(); }
-                foreach (var connectedProfiles in LoggingManager.Instance.SubscribedProfiles)
-                {
-                    if (Profiles.All(x => x.ProfileId != connectedProfiles.ProfileId))
-                    {
-                        Profiles.Add(connectedProfiles);
-                    }
-                }
-                break;
             case "ConnectedDevices":
                 // Every change of the list starts with no run closed by it; see _runClosedByDeviceLoss.
                 _runClosedByDeviceLoss = null;
@@ -4905,21 +4892,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.ShowFirmwareError
     void IFirmwareUpdateHost.ShowFirmwareError(string message)
-    {
-        void ShowDialog()
-        {
-            var errorDialogViewModel = new ErrorDialogViewModel(message);
-            _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, errorDialogViewModel);
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            ShowDialog();
-            return;
-        }
-
-        Dispatcher.UIThread.Invoke(ShowDialog);
-    }
+        => ShowDialogOnUiThread<ErrorDialog>(new ErrorDialogViewModel(message));
 
     /// <summary>
     /// Presents the firmware-update success dialog on the UI thread and closes the firmware flyout.
@@ -4928,20 +4901,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.ShowFirmwareUpdateSucceeded
     void IFirmwareUpdateHost.ShowFirmwareUpdateSucceeded(string message)
     {
-        void ShowDialog()
-        {
-            var successDialogViewModel = new SuccessDialogViewModel(message);
-            _ = _dialogService.ShowDialogAsync<SuccessDialog>(this, successDialogViewModel);
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            ShowDialog();
-            CloseFlyouts();
-            return;
-        }
-
-        Dispatcher.UIThread.Invoke(ShowDialog);
+        ShowDialogOnUiThread<SuccessDialog>(new SuccessDialogViewModel(message));
         CloseFlyouts();
     }
 
@@ -5143,21 +5103,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowUploadSuccessMessage
     private void ShowUploadSuccessMessage(string firmwareLabel)
     {
-        void ShowDialog()
-        {
-            var successDialogViewModel =
-                new SuccessDialogViewModel($"{firmwareLabel} update completed successfully.");
-            _ = _dialogService.ShowDialogAsync<SuccessDialog>(this, successDialogViewModel);
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            ShowDialog();
-            CloseFlyouts();
-            return;
-        }
-
-        Dispatcher.UIThread.Invoke(ShowDialog);
+        ShowDialogOnUiThread<SuccessDialog>(
+            new SuccessDialogViewModel($"{firmwareLabel} update completed successfully."));
         CloseFlyouts();
     }
 
@@ -5168,22 +5115,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowWifiFlashFailedDialog
     private void ShowWifiFlashFailedDialog()
-    {
-        void ShowDialog()
-        {
-            var errorDialogViewModel = new ErrorDialogViewModel(
-                "WiFi firmware flash failed. Disconnect the device, ensure power is cycled, and try again.");
-            _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, errorDialogViewModel);
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            ShowDialog();
-            return;
-        }
-
-        Dispatcher.UIThread.Invoke(ShowDialog);
-    }
+        => ShowDialogOnUiThread<ErrorDialog>(new ErrorDialogViewModel(
+            "WiFi firmware flash failed. Disconnect the device, ensure power is cycled, and try again."));
 
     /// <summary>
     /// User-facing message for a WiFi flash that completed but whose post-flash serial reconnect timed
@@ -5198,13 +5131,16 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </param>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowWifiFirmwareInstalledPowerCycleDialog
     private void ShowWifiFirmwareInstalledPowerCycleDialog(FirmwareUpdateState failedState)
+        => ShowDialogOnUiThread<ErrorDialog>(new ErrorDialogViewModel(
+            FirmwareFailureClassifier.BuildInstalledButNotReconnectedMessage(failedState)));
+
+    /// <summary>
+    /// Shows a dialog from any thread and does not wait for the user to close it. Firmware runs
+    /// report their result from a worker thread.
+    /// </summary>
+    private void ShowDialogOnUiThread<TDialog>(object dialogViewModel) where TDialog : Window
     {
-        void ShowDialog()
-        {
-            var dialogViewModel = new ErrorDialogViewModel(
-                FirmwareFailureClassifier.BuildInstalledButNotReconnectedMessage(failedState));
-            _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, dialogViewModel);
-        }
+        void ShowDialog() => _ = _dialogService.ShowDialogAsync<TDialog>(this, dialogViewModel);
 
         if (Dispatcher.UIThread.CheckAccess())
         {

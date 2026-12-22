@@ -21,7 +21,8 @@ namespace Daqifi.Desktop.Device;
 /// </para>
 /// <para>
 /// A device is judged only after it sent its first frame under this watch. Before that, the stream
-/// is still starting, and the Live Graph's STARTING STREAM state (#860) speaks for it.
+/// is still starting, and the Live Graph's STARTING STREAM state (#860) speaks for it. That state goes
+/// when one device sends data, so <see cref="WithoutFirstFrame"/> gives the devices that did not (#1108).
 /// </para>
 /// <para>
 /// When no poll ran for <see cref="PauseGap"/>, the app was not running (a computer that slept, for
@@ -56,6 +57,7 @@ internal sealed class StreamStallWatch
     private readonly TimeProvider _clock;
     private readonly Dictionary<IStreamingDevice, Watched> _devices = new(ReferenceEqualityComparer.Instance);
     private long _lastPollAt;
+    private bool _anyDeviceSentFrame;
 
     /// <summary>
     /// Starts a watch for a stream that is starting, and records the frame count of each of
@@ -109,11 +111,24 @@ internal sealed class StreamStallWatch
     public static string DescribeOnlyDevice(ConnectionType connectionType, TimeSpan silentFor) =>
         $"No data for {Seconds(silentFor)} s. {NextStep(connectionType)}";
 
+    /// <summary>
+    /// The warning for a device that sent nothing while another device sends data, for example
+    /// "Waiting for the first data from Nq1 E898. Check the WiFi connection."
+    /// </summary>
+    public static string DescribeNoFirstFrame(string deviceLabel, ConnectionType connectionType) =>
+        $"Waiting for the first data from {deviceLabel}. {NextStep(connectionType)}";
+
     private static string Seconds(TimeSpan silentFor) =>
         ((int)silentFor.TotalSeconds).ToString(CultureInfo.CurrentCulture);
 
     private static string NextStep(ConnectionType connectionType) =>
         connectionType == ConnectionType.Wifi ? "Check the WiFi connection." : "Check the USB cable.";
+
+    /// <summary>
+    /// True when a device sent a frame between the last two calls of <see cref="Poll"/>. A silence of
+    /// zero does not say that: a pause of the polls resets the silence, and no frame came.
+    /// </summary>
+    public bool FrameCame { get; private set; }
 
     /// <summary>
     /// Reads the frame count of each device in <paramref name="streaming"/> and reports how long
@@ -127,6 +142,8 @@ internal sealed class StreamStallWatch
         var now = _clock.GetTimestamp();
         var paused = _clock.GetElapsedTime(_lastPollAt, now) >= PauseGap;
         _lastPollAt = now;
+        var firstFrameWasBefore = _anyDeviceSentFrame;
+        FrameCame = false;
 
         var seen = new HashSet<IStreamingDevice>(ReferenceEqualityComparer.Instance);
         var judged = new List<(IStreamingDevice, TimeSpan)>();
@@ -147,8 +164,10 @@ internal sealed class StreamStallWatch
             if (count != watched.FrameCount)
             {
                 watched = new Watched(count, now, HasSentFrame: true);
+                _anyDeviceSentFrame = true;
+                FrameCame = true;
             }
-            else if (paused)
+            else if (paused || (!watched.HasSentFrame && !firstFrameWasBefore))
             {
                 watched = watched with { HeardAt = now };
             }
@@ -168,8 +187,23 @@ internal sealed class StreamStallWatch
             _devices.Remove(gone);
         }
 
+        // One that is not in the list has nothing to send, so its wait starts when it joins.
+        foreach (var idle in _devices.Where(pair => !seen.Contains(pair.Key)).Select(pair => pair.Key).ToList())
+        {
+            _devices[idle] = _devices[idle] with { HeardAt = now };
+        }
+
         return judged;
     }
+
+    /// <summary>
+    /// The devices that sent no frame, and how long each has been silent at the last
+    /// <see cref="Poll"/> while another device sent data. The time counts from the poll that saw the
+    /// first frame of the stream, so it is zero for all of them while no device sends.
+    /// </summary>
+    public IEnumerable<(IStreamingDevice Device, TimeSpan SilentFor)> WithoutFirstFrame() =>
+        _devices.Where(pair => !pair.Value.HasSentFrame)
+            .Select(pair => (pair.Key, _clock.GetElapsedTime(pair.Value.HeardAt, _lastPollAt)));
 
     /// <summary>A device's frame count at the last poll, and when it last changed.</summary>
     private readonly record struct Watched(long FrameCount, long HeardAt, bool HasSentFrame);

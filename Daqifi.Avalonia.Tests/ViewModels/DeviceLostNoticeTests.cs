@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Avalonia.Controls;
+using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device;
@@ -112,7 +113,7 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
     public DeviceLostNoticeShellTests()
     {
         Daqifi.Desktop.App.InitializeMobile();
-        _viewModel = new DaqifiViewModel(_dialogs, firmwareDownloadService: new DroppedDeviceSessionStopTests.OfflineDownloadService());
+        _viewModel = new DaqifiViewModel(_dialogs, firmwareDownloadService: new FakeFirmwareDownloadService());
     }
 
     public void Dispose()

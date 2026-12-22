@@ -20,7 +20,6 @@
         Width="{Binding Width, Mode=TwoWay}"
         MinWidth="720"
         MinHeight="480"
-        WindowState="{Binding ViewWindowState, Mode=OneWayToSource}"
         Background="{DynamicResource Surface}">
 
     <!--
@@ -382,9 +381,8 @@
              former MahApps flyouts; VM booleans stay the source of truth. -->
         <!-- Fixed narrow drawer width to match the original MahApps flyouts, which
              rendered as a ~260-320px right-side drawer over the still-visible content.
-             (The ported VM FlyoutWidth = Width - SidePanelWidth is near-full-width; a
-             SplitView consumes OpenPaneLength literally, unlike a MahApps Flyout, so
-             binding it produced a full-bleed panel that hid the pane — see #5.) -->
+             Do not derive it from the window width: a SplitView takes OpenPaneLength
+             literally, so that gives a full-bleed panel that hides the pane (#5). -->
         <!--
             All four right-side panels live in this one pane since #615 — the settings drawer
             used to be a separate Grid overlay with its own scrim and no motion, so it looked and
@@ -645,26 +643,35 @@
                                 <!-- A recording runs (#1265): the header's red dot and clock, seen from
                                      every pane. In the space under the label, so no tab moves. The
                                      dot has the name: the peer of a TextBlock reads only its text. -->
-                                <StackPanel x:Name="RailRecording"
-                                            Orientation="Horizontal"
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Bottom"
-                                            Margin="0,0,0,1"
-                                            IsVisible="{Binding IsRecording}">
-                                    <Ellipse Width="6" Height="6"
-                                             Fill="{DynamicResource StatusRed}"
-                                             Margin="0,0,4,0"
-                                             VerticalAlignment="Center"
-                                             AutomationProperties.Name="Recording"
-                                             AutomationProperties.ControlTypeOverride="Image"
-                                             AutomationProperties.AccessibilityView="Content"/>
-                                    <TextBlock Text="{Binding LoggingElapsed}"
-                                               FontFamily="{DynamicResource MonoFontFamily}"
+                                <Panel x:Name="RailRecording"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Bottom"
+                                       Margin="0,0,0,1"
+                                       IsVisible="{Binding IsRecording}">
+                                    <StackPanel Orientation="Horizontal"
+                                                IsVisible="{Binding !IsWaitingForFirstSample}">
+                                        <Ellipse Width="6" Height="6"
+                                                 Fill="{DynamicResource StatusRed}"
+                                                 Margin="0,0,4,0"
+                                                 VerticalAlignment="Center"
+                                                 AutomationProperties.Name="Recording"
+                                                 AutomationProperties.ControlTypeOverride="Image"
+                                                 AutomationProperties.AccessibilityView="Content"/>
+                                        <TextBlock Text="{Binding LoggingElapsed}"
+                                                   FontFamily="{DynamicResource MonoFontFamily}"
+                                                   FontSize="10"
+                                                   Foreground="{DynamicResource TextSecondary}"
+                                                   VerticalAlignment="Center"
+                                                   AutomationProperties.AutomationId="RailRecordingText"/>
+                                    </StackPanel>
+                                    <!-- No sample yet, so nothing is recorded (#1108). -->
+                                    <TextBlock Text="WAITING"
+                                               IsVisible="{Binding IsWaitingForFirstSample}"
                                                FontSize="10"
-                                               Foreground="{DynamicResource TextSecondary}"
-                                               VerticalAlignment="Center"
-                                               AutomationProperties.AutomationId="RailRecordingText"/>
-                                </StackPanel>
+                                               Foreground="{DynamicResource StatusAmber}"
+                                               AutomationProperties.AutomationId="RailWaitingText"
+                                               AutomationProperties.Name="Recording waits for the first sample"/>
+                                </Panel>
                             </Panel>
                         </local:InvokableTabItem.Header>
                         <ContentControl Content="{Binding}">
