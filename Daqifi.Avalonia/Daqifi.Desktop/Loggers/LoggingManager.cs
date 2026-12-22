@@ -1726,11 +1726,13 @@ public partial class LoggingManager : ObservableObject
             return;
         }
 
+        // The session open now is listed when it stops, not before.
+        var recording = RecordingSessionId();
         using var context = _loggingContext.CreateDbContext();
         var written = context.Sessions
             .AsNoTracking()
             .Include(session => session.DeviceMetadata)
-            .Where(session => writtenIds.Contains(session.ID))
+            .Where(session => writtenIds.Contains(session.ID) && session.RecordingId != recording)
             .OrderBy(session => session.ID)
             .ToList();
         SetDurations(context, written);

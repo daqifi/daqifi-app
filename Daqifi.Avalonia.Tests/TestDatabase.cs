@@ -82,6 +82,17 @@ internal static class TestDatabase
         new DbContextOptionsBuilder<LoggingContext>().UseSqlite(connection).Options;
 
     /// <summary>
+    /// The same session with the identity of the row that the database holds at its ID, as a session
+    /// that the list loaded has. The plot opens no other (<c>SessionDataRepository.IsStillStored</c>).
+    /// </summary>
+    internal static LoggingSession AsStored(this LoggingSession session, string databasePath)
+    {
+        using var context = Contexts(databasePath).CreateDbContext();
+        session.RecordingId = context.Sessions.Where(s => s.ID == session.ID).Select(s => s.RecordingId).SingleOrDefault();
+        return session;
+    }
+
+    /// <summary>
     /// The registration that another running window holds (<see cref="DatabaseMigrator.RegisterWindow"/>).
     /// A process holds only one of its own, so this adds the file, as another process does. Dispose it
     /// as the end of that window.

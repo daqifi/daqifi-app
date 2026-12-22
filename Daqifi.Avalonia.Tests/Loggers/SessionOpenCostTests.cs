@@ -72,7 +72,7 @@ public sealed class SessionOpenCostTests : IDisposable
         var path = Seed("header", ShortFrames);
         using var logger = Logger(TestDatabase.Contexts(path));
 
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session") { SampleCount = stored });
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session") { SampleCount = stored }.AsStored(path));
 
         Assert.Equal(expected, logger.CurrentSessionSampleCount);
         Assert.Equal(Channels, logger.PlotModel.Series.Count);
@@ -83,7 +83,7 @@ public sealed class SessionOpenCostTests : IDisposable
     {
         var contexts = new CountingContexts(path);
         using var logger = Logger(contexts);
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session") { SampleCount = frames * Channels });
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session") { SampleCount = frames * Channels }.AsStored(path));
         Assert.Equal(Channels, logger.PlotModel.Series.Count);
         return contexts.Instructions;
     }

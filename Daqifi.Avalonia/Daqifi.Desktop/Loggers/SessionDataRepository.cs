@@ -331,6 +331,18 @@ public sealed class SessionDataRepository
     }
 
     /// <summary>
+    /// Whether the database still holds this recording at its ID. Ask it after the reads, before their
+    /// result is shown. The reads are by ID, which another window can delete and give to a new recording;
+    /// a <see cref="LoggingSession.RecordingId"/> is given once. So a yes proves that every read before
+    /// this call was from this recording. A session with no identity is never a match.
+    /// </summary>
+    internal bool IsStillStored(LoggingSession session)
+    {
+        using var context = _loggingContext.CreateDbContext();
+        return context.Sessions.Any(s => s.ID == session.ID && s.RecordingId != null && s.RecordingId == session.RecordingId);
+    }
+
+    /// <summary>
     /// The number of the session's sample rows that can be placed on a time axis (#237). This reads
     /// the whole session index (about 1.5 s for 9.6 million rows), so a caller must use the stored
     /// <see cref="LoggingSession.SampleCount"/> when it has one (#1136).

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop.Channel;
@@ -160,6 +161,68 @@ public sealed class DeleteReplacedSessionTests : IDisposable
 
         Assert.Equal("New", StoredName(replaced.ID));
         Assert.Equal(10L, Scalar($"SELECT SamplingFrequencyHz FROM SessionDeviceMetadata WHERE LoggingSessionID = {replaced.ID}"));
+    }
+
+    /// <summary>
+    /// Another window deletes a recording, and an import there gets its ID. This window still lists the
+    /// old recording. To open it must not show the data of the other board under the old name.
+    /// </summary>
+    [Fact]
+    public async Task AnOldEntry_WhenAnotherWindowReplacedItsRecording_DoesNotOpenTheNewOne()
+    {
+        var listed = await ImportCsv("board-4104", "7E2815914104", samples: 3);
+        Repository().DeleteSession(listed);
+        await Repository().WhenDeletedSamplesRemoved();
+        Assert.Equal(listed.ID, (await ImportCsv("board-9107", "7E2815919107", samples: 2)).ID);
+        using var logger = PlotLogger();
+        var gone = new List<int>();
+        logger.RecordingGone += gone.Add;
+
+        logger.DisplayLoggingSession(listed);
+
+        Assert.False(logger.HasSessionData);
+        Assert.Null(logger.CurrentSession);
+        Assert.Empty(logger.LegendItems);
+        Assert.Equal([listed.ID], gone);
+    }
+
+    /// <summary>The same, when the recording is replaced while the plot shows it: a zoom reads by ID.</summary>
+    [Fact]
+    public async Task AZoom_AfterAnotherWindowReplacedTheRecording_ClearsThePlot()
+    {
+        var listed = await ImportCsv("board-4104", "7E2815914104", samples: 3);
+        using var logger = PlotLogger();
+        var gone = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        logger.RecordingGone += id => gone.TrySetResult(id);
+        logger.DisplayLoggingSession(listed);
+        Assert.Same(listed, logger.CurrentSession);
+
+        Repository().DeleteSession(listed);
+        await Repository().WhenDeletedSamplesRemoved();
+        await ImportCsv("board-9107", "7E2815919107", samples: 2);
+        typeof(DatabaseLogger).GetMethod("FetchViewportDataFromDb", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(logger, [0.0, 1000.0]);
+
+        Assert.Equal(listed.ID, await gone.Task.WaitAsync(TimeSpan.FromSeconds(60)));
+        Assert.Null(logger.CurrentSession);
+        Assert.False(logger.HasSessionData);
+    }
+
+    /// <summary>
+    /// The list reads again what is stored at an ID, and that is the recording this window makes now:
+    /// it is listed when it stops.
+    /// </summary>
+    [Fact]
+    public void ANewReadOfTheList_LeavesOutTheRecordingOpenNow()
+    {
+        var window = Window();
+        window.Active = true;
+        var id = window.Session.ID;
+        window.LoggingSessions.Add(new LoggingSession(id, "Deleted in another window"));
+
+        window.ApplyPersistedSessionChanges([id], [id]);
+
+        Assert.Empty(window.LoggingSessions);
     }
 
     /// <summary>A recording that another writer deleted and nothing replaced: nothing to delete.</summary>
@@ -383,6 +446,15 @@ public sealed class DeleteReplacedSessionTests : IDisposable
             .ImportFromFileAsync(path);
         Assert.True(result.SessionPersisted);
         return result.Session;
+    }
+
+    /// <summary>The Logged Data plot. It has no UI thread here, so its actions run at once.</summary>
+    private DatabaseLogger PlotLogger()
+    {
+        var logger = new DatabaseLogger(TestDatabase.Contexts(DatabasePath));
+        typeof(DatabaseLogger).GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(logger, (Action<Action>)(action => action()));
+        return logger;
     }
 
     private List<string> StoredSerials(int id)
