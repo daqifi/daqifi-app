@@ -639,10 +639,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </summary>
     /// <remarks>
     /// A read-through, not a cached copy. The rate is the device's to change and it does change it:
-    /// <c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c> lowers the rate of each
+    /// <c>StreamRate.PrepareStart</c> lowers the rate of each
     /// start to what the enabled channel set can sustain (7746 Hz for one analog input on the
     /// bench Nq1, against a 22000 Hz advertised ceiling), and
-    /// <c>ClampRateToAdvertisedCeiling</c> lowers it when a re-described device moves that ceiling.
+    /// <c>StreamRate.HoldToCeiling</c> lowers it when a re-described device moves that ceiling.
     /// A copy written only by this setter therefore stated the rate the user last asked for while
     /// the session recorded at another one (issue #282). The lowered rate is
     /// <c>RunningStreamingFrequency</c>, and after the stop the chip shows the rate set again

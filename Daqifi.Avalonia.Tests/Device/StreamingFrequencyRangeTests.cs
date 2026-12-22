@@ -39,12 +39,6 @@ public class StreamingFrequencyRangeTests
         /// reaches it the way the real subclasses do rather than through reflection.
         /// </summary>
         public void Sync(DaqifiDevice coreDevice) => SyncFromCoreDevice(coreDevice);
-
-        /// <summary>
-        /// The re-clamp both acquisition paths run immediately before handing the rate to Core.
-        /// Reached the same way the base class's own subclasses reach it.
-        /// </summary>
-        public void ClampForHandoff() => Rate.HoldToCeiling();
     }
 
     private static TestDevice DeviceAdvertising(int maxSamplingRate)
@@ -225,7 +219,7 @@ public class StreamingFrequencyRangeTests
         var raised = new List<string?>();
         device.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
 
-        device.ClampForHandoff();
+        device.Rate.HoldToCeiling();
 
         Assert.Equal(["StreamingFrequency", "RunningStreamingFrequency"], raised);
     }
@@ -280,7 +274,7 @@ public class StreamingFrequencyRangeTests
         // besides. Acquisition starting in that window must not hand Core the old rate.
         device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
 
-        device.ClampForHandoff();
+        device.Rate.HoldToCeiling();
 
         Assert.Equal(1000, device.StreamingFrequency);
 
@@ -296,7 +290,7 @@ public class StreamingFrequencyRangeTests
         var device = DeviceAdvertising(1000);
         device.StreamingFrequency = 250;
 
-        device.ClampForHandoff();
+        device.Rate.HoldToCeiling();
 
         Assert.Equal(250, device.StreamingFrequency);
     }

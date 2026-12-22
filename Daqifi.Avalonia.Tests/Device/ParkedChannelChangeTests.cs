@@ -711,7 +711,7 @@ public sealed class ParkedChannelChangeTests
         device.AddChannel(device.AddAnalogInput(0, "AI0"));
         device.SwitchMode(DeviceMode.LogToDevice);
 
-        var limit = StreamRate.CapabilityRefreshTimeout;
+        var limit = StreamRate.BusyLimit;
         var releaseTheDevice = await HoldTheDeviceAsync(device);
         try
         {

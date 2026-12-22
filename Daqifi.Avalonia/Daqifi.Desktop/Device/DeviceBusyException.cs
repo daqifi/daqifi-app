@@ -2,9 +2,8 @@ namespace Daqifi.Desktop.Device;
 
 /// <summary>
 /// Thrown when a start is refused because the device did not answer the capability read within
-/// <see cref="StreamRate.CapabilityRefreshTimeout"/>, or did not come free for the
-/// commands Core parked to go out first — almost always because another operation, such as an SD
-/// card download, owns the device (#547).
+/// <see cref="StreamRate.BusyLimit"/>, or did not come free for the commands Core parked to go out
+/// first — almost always because another operation, such as an SD card download, owns the device (#547).
 /// </summary>
 /// <remarks>
 /// <para>

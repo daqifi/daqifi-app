@@ -53,17 +53,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public abstract ConnectionType ConnectionType { get; }
 
     /// <summary>
-    /// The rate in Hz a device starts at before the user or a profile chooses one (#770).
+    /// The rate in Hz a device starts at before the user or a profile chooses one (#770). At 1 Hz, as
+    /// upstream has it, the first live graph of a new user looks frozen.
     /// </summary>
-    /// <remarks>
-    /// Upstream started every device at 1 Hz, so a new user's first live graph drew one point a
-    /// second and looked frozen. 100 Hz moves smoothly and every Nyquist runs it. The value is not
-    /// a promise: the board-table ceiling a device starts with (1000 Hz) holds it, hydration lowers
-    /// it to a smaller advertised maximum (<see cref="StreamRate.HoldToCeiling"/>), and the
-    /// start lowers it to what the enabled channels can sustain
-    /// (<see cref="StreamRate.HoldToCurrentConfigurationCap(CoreStreamingDevice)"/>). An applied profile
-    /// assigns its own rate over it. The mobile shell starts at the same value.
-    /// </remarks>
     // Downstream-only: no upstream counterpart.
     public const int DefaultStreamingFrequency = 100;
 
@@ -1851,7 +1843,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // One busy-device deadline for the whole wait, the #547 limit: this runs on the UI
             // thread, and settling the channel commands and reading the cap are two waits for the
             // same thing, the device coming free (second review of PR #706).
-            using var busyDeadline = new CancellationTokenSource(StreamRate.CapabilityRefreshTimeout);
+            using var busyDeadline = new CancellationTokenSource(StreamRate.BusyLimit);
 
             // Channel switches Core parked behind another operation go out first, so the log starts
             // with the channels the user selected (review of PR #706). Core's start logs the
@@ -1860,12 +1852,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // sets the digital port enable from its digital set (daqifi-core#1100).
             SettleParkedCommands(coreDevice, busyDeadline);
 
-            // Against the ceiling in force now, not the one in force when the rate was chosen.
-            Rate.HoldToCeiling();
-            coreDevice.SampleRateHz = StreamingFrequency;
-            // ...and then under what this channel set can actually sustain, which the ceiling
-            // above says nothing about. A start over that cap is refused, not clamped (#272).
-            Rate.HoldToCurrentConfigurationCap(coreDevice, busyDeadline);
+            Rate.PrepareStart(coreDevice, busyDeadline);
 
             // The board writes raw counts and does not know the scaling, so the record of the log
             // keeps the expressions that are on now (#1345). An expression that is refused is not
@@ -1941,7 +1928,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
         catch (OperationCanceledException ex) when (busyDeadline.IsCancellationRequested)
         {
-            throw new DeviceBusyException(StreamRate.CapabilityRefreshTimeout, ex);
+            throw new DeviceBusyException(StreamRate.BusyLimit, ex);
         }
     }
 
@@ -2259,14 +2246,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         var coreStreamingDevice = GetConnectedCoreDevice(CoreDeviceForStreaming);
 
-        // Against the ceiling in force now, not the one in force when the rate was chosen.
-        Rate.HoldToCeiling();
-        coreStreamingDevice.SampleRateHz = StreamingFrequency;
-        // ...and then under what this channel set can actually sustain, which the ceiling above
-        // says nothing about. A start over that cap is refused, not clamped, and the session
-        // produces no samples at all (#272). Runs before StartStreaming below: the document read
-        // is a text exchange and must not overlap the stream.
-        Rate.HoldToCurrentConfigurationCap(coreStreamingDevice);
+        using (var busyDeadline = new CancellationTokenSource(StreamRate.BusyLimit))
+        {
+            Rate.PrepareStart(coreStreamingDevice, busyDeadline);
+        }
 
         // A session must never anchor its time axis on prior-session data (issue #573). Core owns
         // that now: StartStreaming below re-anchors its timestamp reconstruction and re-arms its

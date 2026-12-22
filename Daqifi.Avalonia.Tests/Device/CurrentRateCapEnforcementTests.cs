@@ -644,8 +644,8 @@ public class CurrentRateCapEnforcementTests
         {
             Assert.InRange(
                 stopwatch.Elapsed,
-                StreamRate.CapabilityRefreshTimeout - TimeSpan.FromMilliseconds(100),
-                StreamRate.CapabilityRefreshTimeout + LimitSlack);
+                StreamRate.BusyLimit - TimeSpan.FromMilliseconds(100),
+                StreamRate.BusyLimit + LimitSlack);
             var busy = Assert.IsType<DeviceBusyException>(refusal);
             Assert.IsAssignableFrom<OperationCanceledException>(busy.InnerException);
             Assert.Contains("did not answer within 5 s", busy.Message, StringComparison.Ordinal);
@@ -687,7 +687,7 @@ public class CurrentRateCapEnforcementTests
         stopwatch.Stop();
 
         Assert.True(
-            stopwatch.Elapsed < StreamRate.CapabilityRefreshTimeout + LimitSlack,
+            stopwatch.Elapsed < StreamRate.BusyLimit + LimitSlack,
             $"The start waited {stopwatch.Elapsed.TotalMilliseconds:0} ms for a read that never answers.");
         Assert.True(start.EveryDeviceRefused);
         Assert.IsType<DeviceBusyException>(Assert.Single(start.Refusals).Exception);
@@ -733,7 +733,7 @@ public class CurrentRateCapEnforcementTests
     {
         const int coresFirstReplyWaitMs = 3000; // DaqifiDevice.CapabilityDocumentResponseTimeoutMs, Core 1.9.1
         Assert.True(
-            StreamRate.CapabilityRefreshTimeout >= TimeSpan.FromMilliseconds(coresFirstReplyWaitMs + 1500));
+            StreamRate.BusyLimit >= TimeSpan.FromMilliseconds(coresFirstReplyWaitMs + 1500));
     }
 
     /// <summary>
@@ -965,12 +965,12 @@ public class CurrentRateCapEnforcementTests
         /// <summary>Stands in for what <c>Connect()</c> assigns after opening the transport.</summary>
         public void AttachCore(DaqifiStreamingDevice coreDevice) => CoreDevice = coreDevice;
 
-        /// <summary>
-        /// The cap step both acquisition paths run immediately after handing the rate to Core.
-        /// Reached the same way the base class's own subclasses reach it.
-        /// </summary>
-        public void HoldRateForHandoff(DaqifiStreamingDevice coreDevice) =>
-            Rate.HoldToCurrentConfigurationCap(coreDevice);
+        /// <summary>The rate step that each start runs.</summary>
+        public void HoldRateForHandoff(DaqifiStreamingDevice coreDevice)
+        {
+            using var busyDeadline = new CancellationTokenSource(StreamRate.BusyLimit);
+            Rate.PrepareStart(coreDevice, busyDeadline);
+        }
     }
     #endregion
 }

@@ -90,7 +90,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     /// Reading the device live is only half of it: a read with nothing announcing it is a value
     /// the screen never re-reads. <see cref="SelectedTile"/> announces this, but a drawer left open
     /// on one device never changes tile — and the rate moves underneath it, because
-    /// <c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c> lowers it at the start of
+    /// <c>StreamRate.PrepareStart</c> lowers it at the start of
     /// every session to what the enabled channel set can sustain (issue #282). So the selected
     /// device's own <c>StreamingFrequency</c> notification is followed too, in
     /// <see cref="OnSelectedDeviceStateChanged"/>.
