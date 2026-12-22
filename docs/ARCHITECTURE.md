@@ -229,7 +229,9 @@ missing part is there:
 | --- | --- |
 | The live graph | `PlotLogger`, `LiveGraphPane.axaml` (desktop), `LivePlot`, `ChannelSeries` (phone) |
 | The graph of a recorded session | `DatabaseLogger` (desktop), `LoggedSessionsMobileViewModel` (phone) |
+| The list of recorded sessions: search, show, export, delete | `LoggedDataViewModel`, `LoggingSessionListViewModel` (desktop), `LoggedSessionsMobileViewModel` (phone) |
 | Start, stop and record; the logging mode | `LoggingRun`, `LoggingDevices`, `LoggingManager`, `MobileShellViewModel` |
+| The sample rate and the limits of the board | `StreamRate`; `DaqifiSettings` keeps the last rate of each board |
 | Channel settings and scaling | `ChannelsPaneViewModel`, `AbstractChannel`, `ScaleExpressionReader` |
 | Digital outputs and PWM | `DigitalOutputs`, `DigitalChannel` |
 | Profiles | `ProfilesPaneViewModel`, `ProfileLibrary`, `ProfileXmlStore` |

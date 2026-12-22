@@ -254,13 +254,13 @@ internal static partial class AvaloniaCapture
 
         SelectTab("AppLogsTab");
         var sessions = Enumerable.Range(1, 6).Select(i => new LoggingSession { ID = -i, Name = $"Session {i}" }).ToList();
-        foreach (var session in sessions) { vm.LoggingSessions.Add(session); }
+        foreach (var session in sessions) { vm.LoggedData.LoggingSessions.Add(session); }
         Pump();
         CheckOverlayQuestion("desktop Logged Data, delete a session", main, logged,
             () => ButtonIn(logged, "DeleteSessionButton"), vm.ConfirmOverlay);
         CheckOverlayQuestion("desktop Logged Data, delete all", main, logged,
-            () => ButtonFor(logged, vm.DeleteAllLoggingSessionCommand), vm.ConfirmOverlay);
-        foreach (var session in sessions) { vm.LoggingSessions.Remove(session); }
+            () => ButtonFor(logged, vm.LoggedData.DeleteAllLoggingSessionCommand), vm.ConfirmOverlay);
+        foreach (var session in sessions) { vm.LoggedData.LoggingSessions.Remove(session); }
 
         SelectTab(DeviceLogsTabId);
         var logs = vm.DeviceLogsViewModel;

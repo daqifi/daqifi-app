@@ -14,6 +14,7 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.WiFiDevice;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using static Daqifi.Desktop.Channel.StreamedInputs;
@@ -1283,14 +1284,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     /// <summary>
-    /// Logs <paramref name="ex"/> with its stack trace and returns <see cref="MobileFailureText.DescribeFailure"/> for
+    /// Logs <paramref name="ex"/> with its stack trace and returns <see cref="FailureText.Describe"/> for
     /// it (#1177). A known device or network condition is a warning; an exception that
-    /// <see cref="MobileFailureText.DescribeFailure"/> does not know is an error, which Sentry reports.
+    /// <see cref="FailureText.Describe"/> does not know is an error, which Sentry reports.
     /// </summary>
     private static string ReportFailure(string context, Exception ex)
     {
-        var reason = MobileFailureText.DescribeFailure(ex);
-        if (reason == MobileFailureText.UnexpectedFailure) { AppLogger.Instance.Error(ex, context); }
+        var reason = FailureText.Describe(ex);
+        if (reason == FailureText.Unexpected) { AppLogger.Instance.Error(ex, context); }
         else { AppLogger.Instance.Warning(ex, context); }
         return reason;
     }
@@ -1656,7 +1657,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     /// <remarks>
     /// The device reads its capability document before it starts and blocks on that read
-    /// (<c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c>, up to the 5 s limit of
+    /// (<c>StreamRate.PrepareStart</c>, up to the 5 s limit of
     /// #547). On the UI thread, that froze the app on every start (#887; the desktop measured
     /// 1.5 s on the first start after a connect and 0.4 s on every later start, #871). So the
     /// default sends the work to the thread pool when it runs on Avalonia's own synchronization
@@ -1855,7 +1856,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     private static string WithLoweredRate(string status, AbstractStreamingDevice device, int requestedRate) =>
         device.RunningStreamingFrequency < requestedRate
-            ? $"{status.TrimEnd('.')}. {AbstractStreamingDevice.DescribeLoweredRate(requestedRate, device.RunningStreamingFrequency)}"
+            ? $"{status.TrimEnd('.')}. {StreamRate.DescribeLowered(requestedRate, device.RunningStreamingFrequency)}"
             : status;
 
     /// <summary>

@@ -20,12 +20,11 @@ namespace Daqifi.Desktop.Device;
 public sealed record DeviceCommandRefusal(IStreamingDevice Device, string DeviceName, Exception Exception)
 {
     /// <summary>
-    /// The one-line sentence shown to the user. Core's own exception messages are already written
-    /// for a person ("Device is not connected.", "No SD card is installed in the device.",
-    /// "SD Card logging is only available when connected via USB"), so this names the device and
-    /// hands the message through rather than maintaining a second copy of Core's taxonomy.
+    /// The sentence shown to the user: the device, what occurred and what to do. Not Core's own text,
+    /// which is written for a developer ("StartStreaming cannot run because the device's message
+    /// reader is stopped …", #1439). The app log has it, with the exception.
     /// </summary>
-    public string Description => $"{DeviceName}: {Exception.Message}";
+    public string Description => $"{DeviceName}: {FailureText.DescribeWithDetails(Exception)}";
 }
 
 /// <summary>
