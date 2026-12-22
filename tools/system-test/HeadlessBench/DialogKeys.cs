@@ -124,7 +124,7 @@ internal static partial class HeadlessBench
                  {
                      (MessageBoxButton.OK, null, MessageBoxResult.OK, MessageBoxResult.OK),
                      (MessageBoxButton.OK, "Open", MessageBoxResult.Yes, MessageBoxResult.OK),
-                     (MessageBoxButton.OKCancel, null, MessageBoxResult.OK, MessageBoxResult.Cancel),
+                     (MessageBoxButton.OKCancel, null, MessageBoxResult.Cancel, MessageBoxResult.Cancel),
                      (MessageBoxButton.YesNo, null, MessageBoxResult.Yes, null),
                      (MessageBoxButton.YesNoCancel, null, MessageBoxResult.Yes, MessageBoxResult.Cancel),
                  })

@@ -171,8 +171,11 @@ Keep the `// @port:` markers: see [CONTRIBUTING.md](../CONTRIBUTING.md).
 Set `x:DataType` and `x:CompileBindings="True"` on each new view. They are off by default, and a
 wrong name in a binding then shows an empty control and no build error.
 
-Set `BusyCover.IsCover` on a cover that shows while a pane is busy. A cover that only draws over the pane
-does not stop Tab and Enter.
+Set `BusyCover.IsCover` on a cover that shows while a pane is busy, and `BusyCover.IsQuestion` on a yes/no
+question. A cover that only draws over the pane does not stop Tab and Enter. Give the safe answer of a
+question `IsCancel="True"`: it gets the focus. If the question covers its pane, set
+`KeyboardNavigation.TabNavigation="Cycle"` on it: the bars of the window stay on, and Tab must not go there.
+A question that goes off the screen with its page is answered no.
 
 Avalonia moves a `PropertyChanged` from a different thread to the UI thread. It does not do this for
 `CollectionChanged`. Change a bound collection only on the UI thread.

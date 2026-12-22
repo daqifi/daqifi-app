@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Logger;
@@ -132,7 +133,7 @@ public partial class StorageMobileView : UserControl
         ShowAppLogs();
         if (AppLogsHost.DataContext is LoggedSessionsMobileViewModel vm)
         {
-            _ = vm.OpenImportedSessionAsync(session);
+            _ = vm.OpenImportedSessionAsync(session, () => AppLogsHost.IsAttachedToVisualTree() && AppLogsHost.IsEffectivelyVisible);
         }
     }
 
@@ -147,9 +148,7 @@ public partial class StorageMobileView : UserControl
         // own DataContext, and nothing bridges the two (#463). Without this the user comes back to
         // "NO LOGGED SESSIONS" and is told the import produced nothing, when it produced a session
         // that is already persisted. Reload is safe to re-run — it reads GetLoggingSessionsSnapshot,
-        // which purges nothing — and it is also what drops a viewer or confirm
-        // overlay left open before the pivot, which LoggedSessionsMobileViewModel.Reload's own
-        // comment already assumes happens on this path.
+        // which purges nothing.
         Refresh();
     }
 

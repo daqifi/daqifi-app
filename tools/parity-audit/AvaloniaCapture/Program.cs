@@ -222,6 +222,7 @@ internal static partial class AvaloniaCapture
             // After the dialogs, so that no screen above is downstream of the posed notice.
             CheckRecordingNoticeFits(desktop.MainWindow);
             CheckRecordingShowsOnEveryPane(desktop.MainWindow);
+            CheckDesktopQuestions(desktop.MainWindow); // QuestionsHoldInput.cs (#1425)
             VerifyExpectedScreens();
         }
         finally
@@ -1827,10 +1828,12 @@ internal static partial class AvaloniaCapture
         CheckSdCardBusyCardInView(mobile, host); // SdCardBusyCardInView.cs (#1347)
         CheckChannelsScanGoesToLiveGraph(mobile);
         CheckDeviceLogsFolderShows(mobile, host);
+        CheckPhoneQuestions(mobile, host); // QuestionsHoldInput.cs (#1425)
         CheckSdCardOutcomeShows(mobile, host);
         CheckImportNoticeTitleShows(mobile, host); // ImportNoticeTitleShows.cs (#1346)
         CheckWebLinkAnswerInView(mobile, host); // WebLinkAnswerInView.cs (#1417)
         CheckPhoneBusyCovers(mobile, host); // BusyCoverBlocksInput.cs (#1404)
+        CheckSessionViewerClosesOnLeave(mobile, host); // SessionViewerClosesOnLeave.cs (#1392)
         // After the last mobile capture: see NotificationBadgeClear.cs (#1305).
         CheckNotificationBadgeClear(mobile, host);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
