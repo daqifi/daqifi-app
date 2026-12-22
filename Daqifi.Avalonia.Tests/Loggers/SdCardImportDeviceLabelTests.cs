@@ -151,6 +151,22 @@ public sealed class SdCardImportDeviceLabelTests : IDisposable
         Assert.Null(RowOf(result.Session.ID).DeviceLabel);
     }
 
+    /// <summary>"Unknown" is what an import stores for no serial, so it is no board, also when a file says it.</summary>
+    [Fact]
+    public async Task A_file_whose_serial_is_the_word_Unknown_stores_no_label()
+    {
+        Stored(1, "Unknown", "Pump");
+        var path = Path.Combine(_directory, "log_20261221_101500.csv");
+        File.WriteAllText(path,
+            "# Device: Nyquist 1\n# Serial Number: Unknown\n# Timestamp Tick Rate: 50000000 Hz\nain0_ts,ain0_val\n1000,100\n");
+
+        var result = await ImportFile(path);
+
+        var row = RowOf(result.Session.ID);
+        Assert.Equal("Unknown", row.DeviceSerialNo);
+        Assert.Null(row.DeviceLabel);
+    }
+
     #endregion
 
     #region Helpers

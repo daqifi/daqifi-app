@@ -1,6 +1,7 @@
 // Avalonia-only: no upstream counterpart, so no @port marker.
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using Daqifi.Core.Device;
 
 namespace Daqifi.Desktop.Device;
@@ -69,6 +70,13 @@ public static class DeviceSerials
     /// (<c>"%016llX"</c>), which is also the width <see cref="DeviceIdentity.FormatSerialHex"/> writes.
     /// </summary>
     private const int HexWidth = 16;
+
+    /// <summary>
+    /// Whether a stored serial names one device. An SD import stores "Unknown" for a log that states no
+    /// serial, so two sessions with that word can be of two devices (#1431).
+    /// </summary>
+    public static bool NamesADevice([NotNullWhen(true)] string? serial) =>
+        !string.IsNullOrWhiteSpace(serial) && !string.Equals(serial, "Unknown", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether two STORED serial numbers name the same device.

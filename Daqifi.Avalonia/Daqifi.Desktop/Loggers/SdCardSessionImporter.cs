@@ -157,7 +157,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// </summary>
     private string? KnownLabelOf(string? serial, IReadOnlyCollection<IStreamingDevice>? connectedDevices)
     {
-        if (string.IsNullOrWhiteSpace(serial))
+        if (!DeviceSerials.NamesADevice(serial))
         {
             return null;
         }
