@@ -165,6 +165,72 @@ public sealed class DeviceLogsStaleListTests : IDisposable
         Assert.Equal(before, device.SdCardListings);
     }
 
+    /// <summary>
+    /// #1307: during a recording to the card no row can be imported, so the busy page replaces the
+    /// list at once, with no click on IMPORT. The stop brings the list back.
+    /// </summary>
+    [Fact]
+    public async Task A_recording_to_the_card_shows_the_busy_page_until_it_stops()
+    {
+        var (vm, device) = await PaneOnDevice();
+        var refreshChanges = 0;
+        vm.RefreshFilesCommand.CanExecuteChanged += (_, _) => refreshChanges++;
+
+        device.StartSdCardLogging();
+
+        Assert.True(vm.HasSdCardBusy);
+        Assert.False(vm.HasFiles);
+        Assert.Contains("logging", vm.SdCardErrorGuidance, StringComparison.OrdinalIgnoreCase);
+        Assert.False(vm.RefreshFilesCommand.CanExecute(null));
+        Assert.True(refreshChanges > 0);
+
+        device.StopSdCardLogging();
+        await vm.StaleRefreshTask!;
+
+        Assert.False(vm.HasSdCardBusy);
+        Assert.True(vm.HasFiles);
+        Assert.True(vm.RefreshFilesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task A_recording_that_started_while_the_list_was_hidden_shows_the_busy_page_on_the_next_visit()
+    {
+        var (vm, device) = await PaneOnDevice();
+        vm.SetViewVisible(false);
+        device.StartSdCardLogging();
+        var before = device.SdCardListings;
+
+        vm.SetViewVisible(true);
+
+        Assert.True(vm.HasSdCardBusy);
+        Assert.Equal(before, device.SdCardListings);
+    }
+
+    /// <summary>
+    /// Over WiFi the app does not list the card on its own (#815). The busy page shows there too,
+    /// not the prompt to refresh, and the prompt comes back at the stop.
+    /// </summary>
+    [Fact]
+    public void Over_WiFi_the_busy_page_replaces_the_refresh_prompt()
+    {
+        var device = new RecordingStreamingDevice("AAAA0001", ConnectionType.Wifi)
+        {
+            AnnouncesSdCardLogging = true, SupportsSdOverWifi = true,
+        };
+        Register(device);
+        var vm = OpenPane();
+        Assert.True(vm.HasWifiRefreshPrompt);
+
+        device.StartSdCardLogging();
+        Assert.True(vm.HasSdCardBusy);
+        Assert.False(vm.HasWifiRefreshPrompt);
+
+        device.StopSdCardLogging();
+        Assert.False(vm.HasSdCardBusy);
+        Assert.True(vm.HasWifiRefreshPrompt);
+        Assert.Equal(0, device.SdCardListings);
+    }
+
     /// <summary>The issue's repro as reported: the tab is opened only after logging stopped.</summary>
     [Fact]
     public async Task A_list_that_went_stale_while_hidden_is_listed_when_it_becomes_visible()
