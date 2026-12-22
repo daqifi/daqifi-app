@@ -91,6 +91,20 @@ public class SdCardFailureClassifierTests
         Assert.False(failure.IsCardUnavailable);
     }
 
+    /// <summary>#1439: the panel showed only the technical text. It is now the last part of the text.</summary>
+    [Fact]
+    public void The_technical_text_of_an_error_comes_after_plain_words()
+    {
+        const string technical = "-200,\"Execution error\"";
+
+        Assert.Equal($"The device did not complete the operation. Details: {technical}",
+            SdCardFailureClassifier.Classify(new SdCardOperationException("list failed", [], technical)).StatusMessage);
+        Assert.Equal($"The device reported an error of the SD card. Details: {technical}",
+            SdCardFailureClassifier.Classify(new SdCardFilesystemException([], technical, technical)).StatusMessage);
+        Assert.Equal($"An unexpected error occurred. Details: {technical}",
+            SdCardFailureClassifier.Classify(new InvalidOperationException(technical)).StatusMessage);
+    }
+
     public static TheoryData<Exception, string> NotACardFault => new()
     {
         { new SdCardAmbiguousTransferException("log.bin", bytesReceived: 4096), SdCardFailureClassifier.SHORT_TRANSFER_GUIDANCE },
@@ -388,7 +402,7 @@ public class SdCardFailureClassifierTests
         var failure = SdCardFailureClassifier.Classify(new InvalidDataException(refusal));
 
         Assert.True(failure.IsExpectedDeviceCondition);
-        Assert.Equal(refusal, failure.StatusMessage);
+        Assert.Equal($"{SdCardLogParseFailureClassifier.EXPLANATION} Details: {refusal}", failure.StatusMessage);
         Assert.Equal(SdCardLogParseFailureClassifier.MALFORMED_LOG_GUIDANCE, failure.Guidance);
         Assert.NotEqual(SdCardFailureClassifier.UNEXPECTED_FAILURE_GUIDANCE, failure.Guidance);
     }

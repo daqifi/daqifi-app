@@ -850,7 +850,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     {
         if (parseFailure != null)
         {
-            _logger.Warning(ex, $"{context}. {parseFailure.Explanation}");
+            _logger.Warning(ex, $"{context}. {parseFailure.Details}");
         }
         else if (SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { IsExpectedDeviceCondition: true } diskFull)
         {

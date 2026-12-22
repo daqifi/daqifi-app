@@ -14,6 +14,7 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.WiFiDevice;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using static Daqifi.Desktop.Channel.StreamedInputs;
@@ -56,6 +57,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // The status of the last lost connection. While the status line shows it, the plot card gives
     // the same instruction (#1283).
     private string? _lostConnectionStatus;
+    // The serial of the device that dropped while it logged to its SD card, until the next connect:
+    // the app then says where the log is (#1439).
+    private string? _lostWhileLogging;
 
     /// <summary>
     /// The clock the silent-stream watchdog measures silence with. A seam only so the tests can
@@ -1283,14 +1287,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     /// <summary>
-    /// Logs <paramref name="ex"/> with its stack trace and returns <see cref="MobileFailureText.DescribeFailure"/> for
+    /// Logs <paramref name="ex"/> with its stack trace and returns <see cref="FailureText.Describe"/> for
     /// it (#1177). A known device or network condition is a warning; an exception that
-    /// <see cref="MobileFailureText.DescribeFailure"/> does not know is an error, which Sentry reports.
+    /// <see cref="FailureText.Describe"/> does not know is an error, which Sentry reports.
     /// </summary>
     private static string ReportFailure(string context, Exception ex)
     {
-        var reason = MobileFailureText.DescribeFailure(ex);
-        if (reason == MobileFailureText.UnexpectedFailure) { AppLogger.Instance.Error(ex, context); }
+        var reason = FailureText.Describe(ex);
+        if (reason == FailureText.Unexpected) { AppLogger.Instance.Error(ex, context); }
         else { AppLogger.Instance.Warning(ex, context); }
         return reason;
     }
@@ -1383,6 +1387,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // Short: it is right under the device bar, which shows the firmware and the address, and at
         // two lines the channel boxes do not move when Start changes it. The Device sheet has the serial.
         Status = $"Connected: {device.ShortLabel}  •  Tap Start, or pick channels and a rate first.";
+        if (_lostWhileLogging is { } logged && DeviceSerials.SameDevice(logged, device.DeviceSerialNo))
+        {
+            Status = $"Connected: {device.ShortLabel}. {DeviceLostNotice.SdCardLogEndedText}";
+        }
+        _lostWhileLogging = null;
     }
 
     /// <summary>
@@ -2740,6 +2749,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         var lost = _connected;
         var name = lost?.ShortLabel ?? "device";
         var what = reason is null ? $"Lost connection to {name}" : $"{name} {reason}";
+        // Read before ForgetConnectedDevice. The device writes this log itself, so it can go on.
+        var logged = IsLoggingToDevice;
+        _lostWhileLogging = logged ? lost?.DeviceSerialNo : null;
 
         EndRecording($"{what}, so the recording stopped.");
         StopCountingSamples();
@@ -2750,7 +2762,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         AppLogger.Instance.AddBreadcrumb(
             "device", $"Connection lost: {name}", BreadcrumbLevel.Error);
-        _lostConnectionStatus = $"{what}. {_reconnectHint}";
+        _lostConnectionStatus = $"{what}. {_reconnectHint}{(logged ? $" {DeviceLostNotice.SdCardLogText}" : "")}";
         Status = _lostConnectionStatus;
     }
 
