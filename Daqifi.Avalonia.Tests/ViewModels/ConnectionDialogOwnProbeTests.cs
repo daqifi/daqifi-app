@@ -53,6 +53,47 @@ public sealed class ConnectionDialogOwnProbeTests
     }
 
     /// <summary>
+    /// A port that the scan did not report can be held by another program. The dialog says after about
+    /// 1 s that the port is in use, says "Connecting" again when the port opens, and shows no text
+    /// after the attempt. An access denial is not "in use": it can be a missing permission on Linux.
+    /// </summary>
+    [Theory]
+    [InlineData(SerialPortConnectFailure.InUse, true)]
+    [InlineData(SerialPortConnectFailure.InUse, false)]
+    [InlineData(SerialPortConnectFailure.AccessDenied, false)]
+    public async Task A_long_wait_says_that_the_port_is_in_use(SerialPortConnectFailure reason, bool opensAfterTheText)
+    {
+        const string connecting = $"Connecting to {PortName}…";
+        const string inUse = $"{PortName} is in use. Retrying…";
+        var port = new Port(reason) { ClosesAfter = Timeout.InfiniteTimeSpan };
+        var (viewModel, _) = await ScanningDialog(port);
+        var device = port.Device();
+        var texts = new List<string?>();
+        viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(ConnectionDialogViewModel.ConnectingText)) { return; }
+
+            texts.Add(viewModel.ConnectingText);
+            if (opensAfterTheText && viewModel.ConnectingText == inUse) { port.ClosesAfter = TimeSpan.Zero; }
+        };
+        try
+        {
+            await viewModel.ConnectSerialCommand.ExecuteAsync(new[] { device });
+
+            string?[] expected = opensAfterTheText ? [connecting, inUse, connecting, null]
+                : reason == SerialPortConnectFailure.InUse ? [connecting, inUse, null]
+                : [connecting, null];
+            Assert.Equal(expected, texts);
+            Assert.Null(device.PortStillInUseChanged);
+        }
+        finally
+        {
+            device.Disconnect();
+            viewModel.Close();
+        }
+    }
+
+    /// <summary>
     /// A port that the scan found open in another program gets the message after the short limit, also
     /// while the scan runs. Until then the dialog says that it connects.
     /// </summary>
@@ -202,7 +243,7 @@ public sealed class ConnectionDialogOwnProbeTests
         private readonly System.Diagnostics.Stopwatch _sinceFirstRefusal = new();
 
         /// <summary>How long after its first refused open the port is free, or infinite for never.</summary>
-        public TimeSpan ClosesAfter { get; init; }
+        public TimeSpan ClosesAfter { get; set; }
 
         public int RefusedOpens { get; private set; }
 

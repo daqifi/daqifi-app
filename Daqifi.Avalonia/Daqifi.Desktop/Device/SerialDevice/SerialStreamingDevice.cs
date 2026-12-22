@@ -105,6 +105,13 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
     /// </remarks>
     internal static readonly TimeSpan OwnScanPortInUseRetryLimit = TimeSpan.FromSeconds(2.5);
 
+    /// <summary>
+    /// Told <c>true</c> when a connect still tries after <see cref="DefaultPortInUseRetryLimit"/>
+    /// because its port is in use, and <c>false</c> when the port then opens. Called on the thread of
+    /// the connect.
+    /// </summary>
+    internal Action<bool>? PortStillInUseChanged { get; set; }
+
     private static readonly TimeSpan PortInUseRetryInterval = TimeSpan.FromMilliseconds(100);
 
     private string? _portBusyHint;
@@ -197,6 +204,7 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
     private void OpenPort(CoreStreamingDevice coreDevice)
     {
         var elapsed = Stopwatch.StartNew();
+        var toldInUse = false;
         for (var attempt = 1; ; attempt++)
         {
             try
@@ -208,12 +216,21 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
                         $"Opened {PortName} on attempt {attempt}, {elapsed.ElapsedMilliseconds} ms after the first: the port was in use");
                 }
 
+                if (toldInUse) { PortStillInUseChanged?.Invoke(false); }
                 return;
             }
             catch (SerialPortConnectException ex) when (
                 ex.Reason is SerialPortConnectFailure.InUse or SerialPortConnectFailure.AccessDenied
                 && elapsed.Elapsed < PortInUseRetryLimit)
             {
+                // Not for AccessDenied: on Linux that can also be a user with no permission.
+                if (!toldInUse && ex.Reason == SerialPortConnectFailure.InUse
+                    && elapsed.Elapsed >= DefaultPortInUseRetryLimit)
+                {
+                    toldInUse = true;
+                    PortStillInUseChanged?.Invoke(true);
+                }
+
                 Thread.Sleep(PortInUseRetryInterval);
             }
         }

@@ -1018,12 +1018,25 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// </summary>
     private sealed class ConnectingNotice(ConnectionDialogViewModel owner) : IDisposable
     {
+        private string? _target;
+
         public string? Text { get; private set; }
 
         /// <summary>Names the device the connect moved on to (a multi-select list connects in turn).</summary>
         public void Show(string target)
         {
-            Text = $"Connecting to {target}…";
+            _target = target;
+            ShowPortInUse(null);
+        }
+
+        /// <summary>
+        /// Says that <paramref name="portName"/> is in use while the connect tries again, or, with
+        /// null, that the connect goes on (#1331). It names no other program: the port can be held by
+        /// this app's own scan.
+        /// </summary>
+        public void ShowPortInUse(string? portName)
+        {
+            Text = portName is null ? $"Connecting to {_target}…" : $"{portName} is in use. Retrying…";
             owner.ShowLatestConnectingNotice();
         }
 
@@ -1052,7 +1065,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         foreach (var device in selectedDevices)
         {
             connecting.Show(DeviceLabels.ForDiscovery(device));
-            var result = await _connectDevice(device);
+            var result = await ConnectSerialDeviceAsync(device, connecting);
             if (result.IsConnected) { continue; }
 
             if (result.WasCancelledByUser)
@@ -1081,6 +1094,27 @@ public partial class ConnectionDialogViewModel : ObservableObject
         }
 
         RaiseCloseRequested();
+    }
+
+    /// <summary>
+    /// Connects one USB device. While its port stays in use, <paramref name="connecting"/> says so.
+    /// </summary>
+    private async Task<ConnectionAttemptResult> ConnectSerialDeviceAsync(
+        IStreamingDevice device, ConnectingNotice connecting)
+    {
+        if (device is not SerialStreamingDevice serial) { return await _connectDevice(device); }
+
+        serial.PortStillInUseChanged = inUse =>
+            _marshalToUiThread(() => connecting.ShowPortInUse(inUse ? serial.PortName : null));
+        try
+        {
+            return await _connectDevice(device);
+        }
+        finally
+        {
+            // The device outlives the dialog.
+            serial.PortStillInUseChanged = null;
+        }
     }
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.ConnectManualSerialAsync
@@ -1116,7 +1150,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         ManualSerialDevice = new SerialStreamingDevice(portName);
         await StopSerialDiscoveryForConnectAsync([ManualSerialDevice]);
 
-        var result = await _connectDevice(ManualSerialDevice);
+        var result = await ConnectSerialDeviceAsync(ManualSerialDevice, connecting);
 
         // Post-connect check covers failures the pre-flight enumeration cannot catch — most notably
         // "port exists but is held by another process", which SerialStreamingDevice.Connect
