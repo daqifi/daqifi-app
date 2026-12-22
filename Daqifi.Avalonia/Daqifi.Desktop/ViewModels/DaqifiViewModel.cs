@@ -36,7 +36,6 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Daqifi.Core.Device.Network;
 using Daqifi.Core.Device.SdCard;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
@@ -71,19 +70,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsAnyDrawerOpen))]
     private bool _isLiveGraphSettingsOpen;
-    [ObservableProperty]
-    private bool _networkSettingsApplied;
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasNetworkSettingsError))]
-    private string? _networkSettingsError;
-
-    /// <summary>
-    /// True when <see cref="NetworkSettingsError"/> has a message to display.
-    /// Used to toggle visibility of the inline error row in the Devices drawer.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.HasNetworkSettingsError
-    public bool HasNetworkSettingsError => !string.IsNullOrEmpty(NetworkSettingsError);
-
     /// <summary>
     /// Staged edit buffer for the NAME field in the Devices drawer, seeded from the selected
     /// device's current <see cref="IStreamingDevice.FriendlyName"/> when the drawer opens
@@ -169,7 +155,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(UpdateWifiFirmwareOnlyCommand))]
     // Issue #643: the drawer commands that talk to the device need a selected device.
-    [NotifyCanExecuteChangedFor(nameof(UpdateNetworkConfigurationCommand))]
     [NotifyCanExecuteChangedFor(nameof(SetFriendlyNameCommand))]
     [NotifyCanExecuteChangedFor(nameof(BrowseForFirmwareCommand))]
     // The RATE chip reads the selected device's rate, so selecting a different device moves it.
@@ -236,7 +221,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // lives in the coordinator (issue #592). Created during window init; null in non-window-init
     // construction paths, so callers null-check it exactly as the previous monitor field was.
     private DiskSpaceMonitorCoordinator? _diskSpaceCoordinator;
-    private CancellationTokenSource? _networkSettingsAppliedCts;
     private CancellationTokenSource? _friendlyNameAppliedCts;
     private DispatcherTimer? _loggingElapsedTimer;
     private RunClock? _runClock;
@@ -1675,6 +1659,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         _dialogService = dialogService ?? throw new ArgumentNullException(nameof(dialogService));
         _loggingContextFactory = loggingContextFactory;
+        NetworkSettings = new NetworkSettingsEditor(() => IsDeviceSetupLockedByRun, resultFollowsBoxes: false);
 
         // Firmware update orchestration and version-checking live in the coordinator (issue #592).
         // The view model is the composition root: it builds the production service defaults here when
@@ -2446,178 +2431,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
     }
 
-    /// <summary>The drawer's SSID box: the selected device's <see cref="NetworkConfiguration.Ssid"/>.</summary>
-    /// <remarks>
-    /// The drawer used to bind straight to the device's <see cref="NetworkConfiguration"/>, a Core
-    /// class with no change notification, so nothing could check a value as it was typed (issue
-    /// #700). These three properties write to the same object, then check it again.
-    /// </remarks>
+    /// <summary>The NETWORK settings of the selected device in the Devices drawer.</summary>
     // Downstream-only: no upstream counterpart.
-    public string NetworkSsid
-    {
-        get => SelectedDevice?.NetworkConfiguration.Ssid ?? string.Empty;
-        set => EditNetworkConfiguration(configuration => configuration.Ssid = value ?? string.Empty);
-    }
-
-    /// <summary>The drawer's PASSWORD box: the selected device's <see cref="NetworkConfiguration.Password"/>.</summary>
-    // Downstream-only: no upstream counterpart.
-    public string NetworkPassword
-    {
-        get => SelectedDevice?.NetworkConfiguration.Password ?? string.Empty;
-        set => EditNetworkConfiguration(configuration => configuration.Password = value ?? string.Empty);
-    }
-
-    /// <summary>The drawer's SECURITY box. The password rule depends on it.</summary>
-    // Downstream-only: no upstream counterpart.
-    public WifiSecurityType NetworkSecurityType
-    {
-        get => SelectedDevice?.NetworkConfiguration.SecurityType ?? WifiSecurityType.WpaPskPhrase;
-        set => EditNetworkConfiguration(configuration => configuration.SecurityType = value);
-    }
-
-    /// <summary>Why the device cannot take the SSID in the box, or null (issue #700). Shown only
-    /// after the user edits the settings (issue #985).</summary>
-    // Downstream-only: no upstream counterpart.
-    public string? NetworkSsidError => _isNetworkConfigurationEdited ? NetworkSsidProblem : null;
-
-    /// <summary>Why the device cannot take the password in the box, or null (issue #700). Shown
-    /// only after the user edits the settings (issue #985).</summary>
-    // Downstream-only: no upstream counterpart.
-    public string? NetworkPasswordError => _isNetworkConfigurationEdited ? NetworkPasswordProblem : null;
-
-    private string? NetworkSsidProblem =>
-        SelectedDevice is { } device ? WifiSettingsRule.DescribeSsid(device.NetworkConfiguration.Ssid) : null;
-
-    private string? NetworkPasswordProblem =>
-        SelectedDevice is { NetworkConfiguration: var configuration }
-            ? WifiSettingsRule.DescribePassword(configuration.Password, configuration.SecurityType)
-            : null;
-
-    /// <summary>
-    /// True after the user edits SECURITY, SSID or PASSWORD in this drawer (issue #985). The device
-    /// never sends its password back, so for a WPA network the PASSWORD box is always empty when
-    /// the drawer opens. The rule lines wait for an edit, so the drawer does not open on a red
-    /// error. APPLY reads the rule at all times.
-    /// </summary>
-    private bool _isNetworkConfigurationEdited;
-
-    /// <summary>The drawer opens with no rule line (issue #985). Called when it opens.</summary>
-    // Downstream-only: no upstream counterpart.
-    public void HideNetworkSettingsErrors()
-    {
-        _isNetworkConfigurationEdited = false;
-        RaiseNetworkConfigurationChanged();
-    }
-
-    private void EditNetworkConfiguration(Action<NetworkConfiguration> edit)
-    {
-        if (SelectedDevice is not { } device) return;
-        edit(device.NetworkConfiguration);
-        _isNetworkConfigurationEdited = true;
-        RaiseNetworkConfigurationChanged();
-    }
-
-    /// <summary>Makes the NETWORK boxes, their rule lines and APPLY read the selected device's
-    /// settings again. Call on the UI thread: APPLY's button reacts to the command at once.</summary>
-    private void RaiseNetworkConfigurationChanged()
-    {
-        OnPropertyChanged(nameof(NetworkSsid));
-        OnPropertyChanged(nameof(NetworkPassword));
-        OnPropertyChanged(nameof(NetworkSecurityType));
-        OnPropertyChanged(nameof(NetworkSsidError));
-        OnPropertyChanged(nameof(NetworkPasswordError));
-        UpdateNetworkConfigurationCommand.NotifyCanExecuteChanged();
-    }
-
-    [RelayCommand(CanExecute = nameof(CanUpdateNetworkConfiguration))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateNetworkConfiguration
-    public async Task UpdateNetworkConfiguration()
-    {
-        ResetNetworkSettingsStatus();
-
-        // The button is disabled during a run (#699); this is the backstop for any other route. The
-        // apply stops the device's stream first and nothing starts it again, so it would end the
-        // recording while the toggle still read LOGGING ON.
-        if (IsDeviceSetupLockedByRun)
-        {
-            NetworkSettingsError = NetworkSettingsLockedByRunMessage;
-            return;
-        }
-
-        // Guard the happy-path below: a device can disappear while the drawer
-        // is open (disconnect, tab switch, etc.), and the underlying
-        // UpdateNetworkConfiguration() throws when the connection is gone.
-        var device = SelectedDevice;
-        if (device == null)
-        {
-            NetworkSettingsError = "Select a device before applying WiFi settings.";
-            return;
-        }
-        if (!device.IsConnected)
-        {
-            NetworkSettingsError = "Cannot apply WiFi settings — the device is not connected.";
-            return;
-        }
-
-        // APPLY is already disabled for settings the device cannot take (CanUpdateNetworkConfiguration);
-        // ApplyAsync checks them again for a caller that executes the command without asking.
-        var failure = await WifiSettingsRule.ApplyAsync(device, _appLogger);
-        if (failure is null)
-        {
-            _ = ShowNetworkSettingsAppliedStatusAsync();
-        }
-        else
-        {
-            NetworkSettingsError = failure;
-        }
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ResetNetworkSettingsStatus
-    private void ResetNetworkSettingsStatus()
-    {
-        CancelAndDisposeNetworkSettingsCts();
-        NetworkSettingsApplied = false;
-        NetworkSettingsError = null;
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowNetworkSettingsAppliedStatusAsync
-    private async Task ShowNetworkSettingsAppliedStatusAsync()
-    {
-        CancelAndDisposeNetworkSettingsCts();
-        _networkSettingsAppliedCts = new CancellationTokenSource();
-        var token = _networkSettingsAppliedCts.Token;
-
-        NetworkSettingsApplied = true;
-        try
-        {
-            await Task.Delay(TimeSpan.FromSeconds(3), token);
-            NetworkSettingsApplied = false;
-        }
-        catch (TaskCanceledException) { }
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CancelAndDisposeNetworkSettingsCts
-    private void CancelAndDisposeNetworkSettingsCts()
-    {
-        var cts = _networkSettingsAppliedCts;
-        if (cts == null)
-        {
-            return;
-        }
-        _networkSettingsAppliedCts = null;
-        try
-        {
-            cts.Cancel();
-        }
-        finally
-        {
-            cts.Dispose();
-        }
-    }
+    public NetworkSettingsEditor NetworkSettings { get; }
 
     /// <summary>
     /// Sets and persists the selected device's friendly name from <see cref="PendingFriendlyName"/>.
-    /// Mirrors <see cref="UpdateNetworkConfiguration"/>'s guard/status-feedback shape.
+    /// Its guards and result line work as those of <see cref="NetworkSettingsEditor"/>.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SetFriendlyName
     [RelayCommand(CanExecute = nameof(CanSetFriendlyName))]
@@ -2711,16 +2531,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private bool CanUseDeviceCommands() => DeviceCommandAvailability.IsAvailable(SelectedDevice);
 
     /// <summary>
-    /// APPLY NETWORK SETTINGS: <see cref="CanUseDeviceCommands"/>, no run (#699), and settings the
-    /// device can take as typed (#700), so it cannot save and apply a changed or partial SSID or
-    /// password and then say "Settings applied".
-    /// </summary>
-    // Downstream-only: no upstream counterpart.
-    private bool CanUpdateNetworkConfiguration() =>
-        CanUseDeviceCommands() && !IsDeviceSetupLockedByRun
-        && NetworkSsidProblem is null && NetworkPasswordProblem is null;
-
-    /// <summary>
     /// True while a run is ON or starting (issue #699): a recording, a live preview, a device that
     /// logs to its SD card, or a start that waits for the devices. APPLY NETWORK SETTINGS, the
     /// firmware UPDATE and FLASH WIFI each stop the device's stream or SD log first, and nothing
@@ -2729,9 +2539,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </summary>
     // Downstream-only: no upstream counterpart.
     public bool IsDeviceSetupLockedByRun => IsLogging || IsStartingRun;
-
-    /// <summary>Why APPLY NETWORK SETTINGS is refused during a run (#699).</summary>
-    internal const string NetworkSettingsLockedByRunMessage = "Stop streaming before you change the network settings.";
 
     /// <summary>Why the firmware UPDATE and FLASH WIFI are refused during a run (#699).</summary>
     internal const string FirmwareLockedByRunMessage = "Stop streaming before you update the firmware.";
@@ -2768,7 +2575,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
 
         OnPropertyChanged(nameof(IsDeviceSetupLockedByRun));
-        UpdateNetworkConfigurationCommand.NotifyCanExecuteChanged();
+        NetworkSettings.ApplyCommand.NotifyCanExecuteChanged();
         UploadFirmwareCommand.NotifyCanExecuteChanged();
         UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged();
     }
@@ -2790,7 +2597,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // Downstream-only: no upstream counterpart.
     internal void ApplyFirmwareUpdateState()
     {
-        UpdateNetworkConfigurationCommand.NotifyCanExecuteChanged();
+        NetworkSettings.ApplyCommand.NotifyCanExecuteChanged();
         SetFriendlyNameCommand.NotifyCanExecuteChanged();
         BrowseForFirmwareCommand.NotifyCanExecuteChanged();
 
@@ -2809,7 +2616,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </remarks>
     private void ClearDrawerStatusLines()
     {
-        ResetNetworkSettingsStatus();
+        NetworkSettings.ClearResult();
         CancelAndDisposeFriendlyNameAppliedCts();
         FriendlyNameApplied = false;
         FriendlyNameError = _pendingFriendlyNameDirty ? FriendlyNameRule.Describe(TrimmedPendingFriendlyName) : null;
@@ -2881,9 +2688,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             newNotifier.PropertyChanged += OnSelectedDeviceNetworkConfigurationChanged;
         }
 
-        // The user's edit was to the other device's settings (#985).
-        _isNetworkConfigurationEdited = false;
-        RaiseNetworkConfigurationChanged();
+        NetworkSettings.Device = newValue;
 
         // A failed update belongs to the device it ran on (#1180).
         OnPropertyChanged(nameof(SelectedDeviceFirmwareUpdateFailed));
@@ -2904,11 +2709,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         if (Dispatcher.UIThread.CheckAccess())
         {
-            RaiseNetworkConfigurationChanged();
+            NetworkSettings.Refresh();
         }
         else
         {
-            Dispatcher.UIThread.Post(RaiseNetworkConfigurationChanged);
+            Dispatcher.UIThread.Post(NetworkSettings.Refresh);
         }
     }
 
@@ -5194,8 +4999,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _diskSpaceCoordinator?.Dispose();
         _diskSpaceCoordinator = null;
 
-        // Transient WiFi-settings "applied" status timer.
-        CancelAndDisposeNetworkSettingsCts();
+        NetworkSettings.Dispose();
 
         // Transient device-name "applied" status timer.
         CancelAndDisposeFriendlyNameAppliedCts();

@@ -71,15 +71,15 @@ public class DeviceSetupDuringRunTests : IDisposable
         Assert.True(LoggingManager.Instance.Active);
         _device.Commands.Clear();
 
-        Assert.False(_viewModel.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.False(_viewModel.NetworkSettings.ApplyCommand.CanExecute(null));
 
         // Executed anyway, as a route that does not read CanExecute would.
-        await _viewModel.UpdateNetworkConfigurationCommand.ExecuteAsync(null);
+        await _viewModel.NetworkSettings.ApplyCommand.ExecuteAsync(null);
 
         Assert.Equal(0, _device.UpdateNetworkConfigurationCalls);
         Assert.Empty(_device.Commands);
-        Assert.False(_viewModel.NetworkSettingsApplied);
-        Assert.Equal(DaqifiViewModel.NetworkSettingsLockedByRunMessage, _viewModel.NetworkSettingsError);
+        Assert.False(_viewModel.NetworkSettings.Applied);
+        Assert.Equal(NetworkSettingsEditor.LockedByRunMessage, _viewModel.NetworkSettings.Error);
 
         // The run is untouched, and the app still says so.
         Assert.True(_viewModel.IsLogging);
@@ -96,7 +96,7 @@ public class DeviceSetupDuringRunTests : IDisposable
         _viewModel.ToggleStreamCommand.Execute(null);
         Assert.True(_viewModel.IsPreviewing);
 
-        Assert.False(_viewModel.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.False(_viewModel.NetworkSettings.ApplyCommand.CanExecute(null));
         Assert.True(_viewModel.IsDeviceSetupLockedByRun);
     }
 
@@ -111,8 +111,8 @@ public class DeviceSetupDuringRunTests : IDisposable
         Assert.True(_viewModel.IsLogging);
         Assert.False(LoggingManager.Instance.Active);
 
-        Assert.False(_viewModel.UpdateNetworkConfigurationCommand.CanExecute(null));
-        await _viewModel.UpdateNetworkConfigurationCommand.ExecuteAsync(null);
+        Assert.False(_viewModel.NetworkSettings.ApplyCommand.CanExecute(null));
+        await _viewModel.NetworkSettings.ApplyCommand.ExecuteAsync(null);
 
         Assert.Equal(0, _device.UpdateNetworkConfigurationCalls);
         Assert.True(_device.IsLoggingToSdCard);
@@ -126,18 +126,18 @@ public class DeviceSetupDuringRunTests : IDisposable
     public async Task Apply_network_settings_works_again_when_the_run_ends()
     {
         _viewModel.IsLogging = true;
-        await _viewModel.UpdateNetworkConfigurationCommand.ExecuteAsync(null);
-        Assert.Equal(DaqifiViewModel.NetworkSettingsLockedByRunMessage, _viewModel.NetworkSettingsError);
+        await _viewModel.NetworkSettings.ApplyCommand.ExecuteAsync(null);
+        Assert.Equal(NetworkSettingsEditor.LockedByRunMessage, _viewModel.NetworkSettings.Error);
 
         _viewModel.IsLogging = false;
 
-        Assert.True(_viewModel.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.True(_viewModel.NetworkSettings.ApplyCommand.CanExecute(null));
         Assert.False(_viewModel.IsDeviceSetupLockedByRun);
-        await _viewModel.UpdateNetworkConfigurationCommand.ExecuteAsync(null);
+        await _viewModel.NetworkSettings.ApplyCommand.ExecuteAsync(null);
 
         Assert.Equal(1, _device.UpdateNetworkConfigurationCalls);
-        Assert.Null(_viewModel.NetworkSettingsError);
-        Assert.True(_viewModel.NetworkSettingsApplied);
+        Assert.Null(_viewModel.NetworkSettings.Error);
+        Assert.True(_viewModel.NetworkSettings.Applied);
     }
 
     /// <summary>
@@ -185,7 +185,7 @@ public class DeviceSetupDuringRunTests : IDisposable
     public void The_lock_is_announced_when_a_run_starts_and_ends()
     {
         var raised = new Dictionary<string, int> { ["apply"] = 0, ["update"] = 0, ["wifi"] = 0 };
-        _viewModel.UpdateNetworkConfigurationCommand.CanExecuteChanged += (_, _) => raised["apply"]++;
+        _viewModel.NetworkSettings.ApplyCommand.CanExecuteChanged += (_, _) => raised["apply"]++;
         _viewModel.UploadFirmwareCommand.CanExecuteChanged += (_, _) => raised["update"]++;
         _viewModel.UpdateWifiFirmwareOnlyCommand.CanExecuteChanged += (_, _) => raised["wifi"]++;
         var announced = new List<string?>();
@@ -216,12 +216,12 @@ public class DeviceSetupDuringRunTests : IDisposable
         _viewModel.IsStartingRun = true;
 
         Assert.True(_viewModel.IsDeviceSetupLockedByRun);
-        Assert.False(_viewModel.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.False(_viewModel.NetworkSettings.ApplyCommand.CanExecute(null));
         Assert.False(_viewModel.UploadFirmwareCommand.CanExecute(null));
         Assert.Contains(nameof(DaqifiViewModel.IsDeviceSetupLockedByRun), announced);
 
         _viewModel.IsStartingRun = false;
 
-        Assert.True(_viewModel.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.True(_viewModel.NetworkSettings.ApplyCommand.CanExecute(null));
     }
 }
