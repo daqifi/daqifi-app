@@ -223,7 +223,7 @@ public sealed class SdRecordingOutcomeNoticeTests : IDisposable
         Assert.False(_viewModel.HasRecordingOutcome);
         Assert.Same(_device, logs.SelectedDevice);
 
-        // The pane shows: its view reports it, as DeviceLogsVisibility does.
+        // The pane shows: its view reports it, as ViewVisibility does.
         logs.SetViewVisible(true);
         await (logs.InitialRefreshTask ?? logs.StaleRefreshTask)!;
         Assert.Equal(1, _device.SdCardListings);

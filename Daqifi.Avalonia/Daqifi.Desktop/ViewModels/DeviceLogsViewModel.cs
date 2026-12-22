@@ -757,7 +757,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         UiThread.RunOrPost(Apply);
     }
 
-    /// <summary>Whether a view showing this list is on screen. Set by <c>DeviceLogsVisibility</c>.</summary>
+    /// <summary>Whether a view showing this list is on screen. Set by <c>ViewVisibility</c>.</summary>
     private bool _isViewVisible;
 
     /// <summary>
