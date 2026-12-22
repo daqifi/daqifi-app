@@ -1822,6 +1822,7 @@ internal static partial class AvaloniaCapture
         // screen is captured after it.
         // In its own windows, with its own view-models: see PhoneControlsAligned.cs (#1289).
         CheckPhoneControlsAligned();
+        CheckPhoneHeadersFit();
         CheckProfileAnswerInView(); // ProfileAnswerInView.cs
         CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
