@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using Avalonia.Controls;
+using Avalonia.Controls.Platform;
 using Avalonia.Interactivity;
 
 namespace Daqifi.Avalonia.Services;
@@ -11,8 +12,9 @@ namespace Daqifi.Avalonia.Services;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Avalonia 12.2.1 sets <c>WM_TRANSIENT_FOR</c> on a dialog, but not <c>_NET_WM_STATE_MODAL</c>. When the
-/// user clicks the blocked owner, it asks for the dialog to be active, with the time of an older click.
+/// Avalonia 12.2.1 sets <c>WM_TRANSIENT_FOR</c> on a dialog, but not <c>_NET_WM_STATE_MODAL</c>, and it gives
+/// each window the type <c>NORMAL</c>. GNOME ignores the modal state of a window that does not have the type
+/// <c>DIALOG</c>, so this sets the two. When the user clicks the blocked owner, it asks for the dialog to be active, with the time of an older click.
 /// GNOME refuses such a request, because it looks like an app that steals the focus. The owner gets no
 /// <c>Activated</c> event in this state, so the app cannot correct it there.
 /// </para>
@@ -34,7 +36,10 @@ internal static partial class LinuxModalDialogs
     // Before the window shows: the window manager reads the state at that moment.
     private static void OnWindowShowing(Window window, RoutedEventArgs e)
     {
-        if (window.IsDialog && window.TryGetPlatformHandle() is { HandleDescriptor: "XID" } handle) { SetModal(handle.Handle); }
+        if (!window.IsDialog || window.TryGetPlatformHandle() is not { HandleDescriptor: "XID" } handle) { return; }
+
+        X11Properties.SetNetWmWindowType(window, X11NetWmWindowType.Dialog);
+        SetModal(handle.Handle);
     }
 
     private static void SetModal(nint window)
