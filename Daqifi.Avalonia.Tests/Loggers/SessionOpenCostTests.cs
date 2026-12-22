@@ -1,5 +1,4 @@
 using System.Data.Common;
-using System.Reflection;
 using Daqifi.Desktop.Logger;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -100,9 +99,6 @@ public sealed class SessionOpenCostTests : IDisposable
     private static DatabaseLogger Logger(IDbContextFactory<LoggingContext> contexts)
     {
         var logger = new DatabaseLogger(contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
         return logger;
     }
 

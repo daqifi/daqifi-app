@@ -44,10 +44,8 @@ public class BootloaderWatcherFlashStateTests
     /// <summary>
     /// Starts the watcher and lets it grab one bootloader, returning once the hold is established.
     ///
-    /// The wait is on the fake hold's own call count rather than on <c>watcher.Bootloaders</c>: the
-    /// bound collection is mutated through <c>Dispatcher.UIThread</c>, which outside a running Avalonia
-    /// app binds to whichever thread touched it first and is never pumped, so the row may legitimately
-    /// never appear in a test host. Nothing here depends on the UI projection.
+    /// The wait is on the fake hold rather than on <c>watcher.Bootloaders</c>: nothing in this class
+    /// depends on the list that the user sees. <see cref="BootloaderWatcherListTests"/> covers the list.
     /// </summary>
     private async Task<BootloaderWatcher> CreateStartedWatcherHoldingAsync(string devicePath)
     {
