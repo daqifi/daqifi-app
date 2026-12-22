@@ -45,6 +45,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         {
             CurrentMode = LoggingMode.Stream,
             SessionSaveWait = TimeSpan.FromMilliseconds(500),
+            MarshalToUiThread = action => action(),
         };
         _writer = new DatabaseLogger(_writerContexts);
         typeof(DatabaseLogger)
@@ -120,6 +121,44 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         new LoggingManager(_contexts, Path.Combine(_directory, "profiles.xml")).LoadPersistedLoggingSessions();
 
         Assert.Equal(3, StoredCount(session.ID));
+    }
+
+    /// <summary>
+    /// #1315: a database that could not switch to WAL stays in the "delete" journal mode, where a
+    /// commit must wait for each reader. The save's commit did not wait: it failed at once with
+    /// "database is locked", and the session kept no count until the next start.
+    /// </summary>
+    [Fact]
+    public async Task A_reader_in_a_database_that_is_not_in_WAL_mode_delays_the_count_and_does_not_lose_it()
+    {
+        _manager.SessionSaveWait = TimeSpan.FromSeconds(60);
+        _manager.IsPreview = false;
+        _manager.Active = true;
+        var session = _manager.Session;
+        Sample(1);
+        Sample(2);
+        Assert.True(_writer.WaitForIdle(TimeSpan.FromSeconds(60)), "The writer did not finish.");
+
+        // An open read, as an export or the Logged Data pane holds it.
+        await using var reader = _contexts.CreateDbContext();
+        var connection = reader.Database.GetDbConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA journal_mode;";
+        Assert.Equal("delete", await command.ExecuteScalarAsync());
+        command.CommandText = "BEGIN; SELECT COUNT(*) FROM Samples;";
+        Assert.Equal(2L, await command.ExecuteScalarAsync());
+
+        _manager.Active = false; // STOP
+        await Task.Delay(1500); // the save has counted, and its commit waits for the reader
+        Assert.False(_manager.LastSessionSave.IsCompleted, "The save did not wait for the reader.");
+
+        command.CommandText = "ROLLBACK;";
+        await command.ExecuteNonQueryAsync();
+
+        Assert.Equal(2, await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(60)));
+        Assert.Equal(2, StoredCount(session.ID));
+        Assert.Equal(2, session.SampleCount);
     }
 
     /// <summary>The suite's SQLite factory with a switch that makes each create fail.</summary>

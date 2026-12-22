@@ -46,6 +46,7 @@ public sealed class StreamPreviewTests : IDisposable
         var path = Path.Combine(_directory, "DAQiFiDatabase.db");
         _contexts = TestDatabase.Contexts(path);
         DatabaseMigrator.ApplyMigrations(_contexts, path);
+        DatabaseMigrator.EnableWriteAheadLog(path); // as the app does at its start
         _manager = new LoggingManager(_contexts, Path.Combine(_directory, "profiles.xml"))
         {
             CurrentMode = LoggingMode.Stream,

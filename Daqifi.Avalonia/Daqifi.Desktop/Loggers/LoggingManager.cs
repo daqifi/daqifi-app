@@ -1914,12 +1914,12 @@ public partial class LoggingManager : ObservableObject
             using var context = _loggingContext.CreateDbContext();
             var count = context.Samples.LongCount(s => s.LoggingSessionID == session.ID);
 
-            var tracked = context.Sessions.FirstOrDefault(s => s.ID == session.ID);
-            if (tracked != null)
-            {
-                tracked.SampleCount = count;
-                context.SaveChanges();
-            }
+            // A plain UPDATE, not SaveChanges. SaveChanges reads a row back ("RETURNING"), and then the
+            // library does not wait when the commit finds the database locked: the save failed at once
+            // and the count was lost. That occurs in a database that could not switch to WAL (#1315).
+            context.Sessions
+                .Where(s => s.ID == session.ID)
+                .ExecuteUpdate(setters => setters.SetProperty(s => s.SampleCount, (long?)count));
 
             // The desktop list shows the row from the stop on, so it reads the duration here (#1220).
             TimeSpan? duration = LoadDurations(context, [session.ID]).TryGetValue(session.ID, out var d) ? d : null;
