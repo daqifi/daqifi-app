@@ -118,8 +118,8 @@ call returns. `ParkedCommandFollower` tells the app when the command has gone ou
 2. `DeviceLogsViewModel` shows the files of the card, on the desktop and on the phone. It starts the
    import, the CSV export and the delete on a pool thread.
 3. `SdCardFileDownloader` gets the file. It adds a stall limit and sees a lost device.
-4. `SdCardSessionImporter` parses the file with Core and writes a session to the database. On the
-   desktop it also imports a file from the disk (`DaqifiViewModel`).
+4. `SdCardSessionImporter` parses the file with Core, and `ImportedSessionStore` writes the session to
+   the database. On the desktop it also imports a file from the disk (`DaqifiViewModel`).
 5. `SdCardCsvExporter` does the same import into a private database, and then the usual export. There
    is only one set of import rules and one set of export rules.
 6. `SdCardFailureClassifier` and `SdCardImportReport.cs` make the text that the user reads.
@@ -221,7 +221,7 @@ and the app issue for the reason before you delete one: `ParkedCommandFollower` 
 | The search for a board | `ConnectionDialogViewModel`, `DiscoveryScan` (desktop), `DiscoverySweep` (phone) |
 | What happens on a lost connection | `ConnectionManager`, `UsbReplugReconnector`, `StreamStallWatch` |
 | WiFi settings of the board | `NetworkSettingsEditor`, `WifiSettingsRule` |
-| SD card import and texts | `SdCardSessionImporter`, `SdCardImportReport.cs`, `SdCardFailureClassifier` |
+| SD card import and texts | `SdCardSessionImporter`, `ImportedSessionStore`, `SdCardImportReport.cs`, `SdCardFailureClassifier` |
 | CSV export | `ExportDialogViewModel`, `OptimizedLoggingSessionExporter`, `CsvColumnHeaders` |
 | Messages in the bell | `NotificationCenter`, `MobileNotificationsViewModel` |
 | Firmware update, app update | `FirmwareUpdateCoordinator`, `AppUpdateViewModel`, `VelopackAppUpdateService` |

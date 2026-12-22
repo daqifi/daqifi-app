@@ -1,4 +1,5 @@
 using Daqifi.Core.Device.SdCard;
+using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
 using Microsoft.EntityFrameworkCore;
@@ -9,7 +10,7 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 /// <summary>
 /// What an import leaves in the database, and what it tells the user, when the database refuses one
 /// of its writes. A SQLite trigger refuses the write. The SD import and the import of a CSV export
-/// use the same writes, so each rule that both have is tested for both.
+/// use the same writes (<see cref="ImportedSessionStore"/>), so each rule that both have is tested for both.
 /// </summary>
 public sealed class ImportDatabaseFaultTests : IDisposable
 {
@@ -153,6 +154,24 @@ public sealed class ImportDatabaseFaultTests : IDisposable
         var channel = Assert.Single(Assert.Single(DeviceRows()).ReadChannels());
         Assert.Equal(!rawCounts, channel.Scaled);
         Assert.Equal(3, SampleCount());
+    }
+
+    /// <summary>The user stopped the import while a full batch waited: that batch is not written.</summary>
+    [Fact]
+    public void A_cancelled_import_commits_no_batch()
+    {
+        var store = new ImportedSessionStore(TestDatabase.Contexts(DatabasePath), _log);
+        var session = store.Create("SD Import - log", new DateTime(2026, 12, 22));
+        var batch = new List<DataSample>
+        {
+            new() { LoggingSessionID = session.ID, ChannelName = "AI0", DeviceName = "Nq1", DeviceSerialNo = "S1", Color = "#FFFFFFFF" },
+        };
+
+        Assert.Throws<OperationCanceledException>(
+            () => store.CommitBatch(session, batch, new CancellationToken(canceled: true), rawCounts: true));
+
+        Assert.Equal(0, SampleCount());
+        Assert.False(Assert.Single(Sessions()).AnalogValuesAreRawCounts);
     }
 
     private Task<SdCardImportResult> Import(bool csv, int readings)

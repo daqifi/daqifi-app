@@ -57,7 +57,6 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// the number and quietly testing nothing if it ever changes.
     /// </summary>
     internal const int BatchSize = 1000;
-    private readonly IDbContextFactory<LoggingContext> _loggingContext;
     private readonly IAppLogger _logger;
     private readonly SdCardLogChannelStore _channelStore;
     private readonly ImportedSessionStore _sessions;
@@ -88,7 +87,6 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         IAppLogger? logger = null,
         SdCardLogChannelStore? channelStore = null)
     {
-        _loggingContext = loggingContext;
         _logger = logger ?? AppLogger.Instance;
         _downloader = new SdCardFileDownloader(_logger, downloadStallTimeout);
         _channelStore = channelStore ?? SdCardLogChannelStore.Default;
@@ -396,19 +394,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             $"TimestampFreq={logSession.TimestampFrequencyHz} Hz " +
             $"(source: {logSession.TimestampFrequencySource})");
 
-        // Held until this method returns: while it is, no copy of the app's startup cleanup flags
-        // the Importing row below as abandoned (#510; see ImportLease).
-        string? databasePath;
-        using (var context = _loggingContext.CreateDbContext())
-        {
-            databasePath = context.Database.GetDbConnection().DataSource;
-        }
-
-        using var lease = ImportLease.HoldLive(databasePath);
-
-        // Create the logging session in the database. It is committed before a single sample is
-        // parsed, and marked SessionStatus.Importing until this method decides otherwise.
-        var session = CreateSession(logSession);
+        using var lease = _sessions.HoldLease();
+        var session = _sessions.Create(
+            $"SD Import - {Path.GetFileNameWithoutExtension(logSession.FileName)}", logSession.CreatedDate ?? DateTime.Now);
 
         // Only Fallback is worth a warning, and only Fallback is actually a problem: it is the
         // one outcome where the frequency is a guess rather than something the file or the
@@ -497,14 +485,14 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 : truncated || skipped > 0 ? "No complete readings could be recovered" : "The log contained no samples";
 
             sessionPersisted = false;
-            outcomeGuidance = SdCardImportGuidance.NothingStored(whyEmpty, entryRemoved: _sessions.RemoveSessions([session.ID]));
+            outcomeGuidance = SdCardImportGuidance.NothingStored(whyEmpty, entryRemoved: _sessions.Remove(session));
         }
         else
         {
             // Record the sample count on the session so the list view can show it without falling
             // back to the lazy backfill on the next reload — we already have the exact count
             // locally — and, in the same write, retire the Importing marker.
-            sessionPersisted = _sessions.FinalizeSession(
+            sessionPersisted = _sessions.Finish(
                 session, samplesProcessed, SessionStatus.Complete, SessionNameFor(session, analogSource), rawCounts);
 
             if (rawCounts)
@@ -864,7 +852,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             }
         }
 
-        async Task FlushAsync(bool onlyIfFull)
+        void Flush(bool onlyIfFull)
         {
             if (batch.Count == 0 || (onlyIfFull && batch.Count < BatchSize))
             {
@@ -885,7 +873,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             }
 
             var rawCounts = RawCounts();
-            await _sessions.FlushBatchAsync(batch, ct, rawCounts == persistedRawCounts ? null : (session.ID, rawCounts), scaledList);
+            _sessions.CommitBatch(session, batch, ct, rawCounts == persistedRawCounts ? null : rawCounts, scaledList);
             persistedRawCounts = rawCounts;
             // Only a committed row puts its channel in the list (#1158): a channel whose rows are
             // still in the buffer when an import stops has no row, and a listed channel with no row
@@ -1014,7 +1002,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     digitalBitsSeen |= entry.DigitalData & digitalPortMask;
                 }
 
-                await FlushAsync(onlyIfFull: true);
+                Flush(onlyIfFull: true);
             }
 
             if (digitalOnlyEntries > 0)
@@ -1041,13 +1029,13 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     if (WritesDigital(entry))
                     {
                         AddDigitalSamples(entry, bitsSet);
-                        await FlushAsync(onlyIfFull: true);
+                        Flush(onlyIfFull: true);
                     }
                 }
             }
 
             // Flush remaining samples
-            await FlushAsync(onlyIfFull: false);
+            Flush(onlyIfFull: false);
             _sessions.ListChannels(session, ChannelList(
                 session.ID, deviceSerialNo, deviceName, committedChannels, inputOf, scaledChannels, RateOf(logSession, rate)));
         }
@@ -1072,7 +1060,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 _logger.Information(
                     $"SD card import of '{logSession.FileName}' was cancelled after {samplesProcessed} samples; " +
                     $"removing session {session.ID}");
-                _sessions.RemoveSessions([session.ID]);
+                _sessions.Remove(session);
             }
             else if (samplesProcessed == 0)
             {
@@ -1081,7 +1069,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 LogImportFailure(ex, parseFailure,
                     $"SD card import of '{logSession.FileName}' failed before any sample was written; " +
                     $"removing session {session.ID}");
-                _sessions.RemoveSessions([session.ID]);
+                _sessions.Remove(session);
             }
             else
             {
@@ -1090,7 +1078,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     $"session {session.ID} keeps them and is flagged as an incomplete import");
                 _sessions.ListChannels(session, ChannelList(
                     session.ID, deviceSerialNo, deviceName, committedChannels, inputOf, scaledChannels, RateOf(logSession, rate)));
-                _sessions.FinalizeSession(
+                _sessions.Finish(
                     session, samplesProcessed, SessionStatus.ImportFailed, SessionNameFor(session, analogSource), RawCounts());
             }
 
@@ -1154,48 +1142,12 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     }
 
     /// <summary>
-    /// Commits the <c>Sessions</c> row this import will write into.
-    /// </summary>
-    /// <remarks>
-    /// Two imports of one file produce the same session name, and nothing here deduplicates them:
-    /// re-importing a file adds a second session rather than replacing the first. That is the
-    /// behaviour the app has always shipped — the UI offers no overwrite — and the session a given
-    /// import owns is the only row it ever touches.
-    /// </remarks>
-    // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.CreateSession
-    private LoggingSession CreateSession(SdCardLogSession logSession)
-    {
-        using var context = _loggingContext.CreateDbContext();
-
-        var sessionName = $"SD Import - {Path.GetFileNameWithoutExtension(logSession.FileName)}";
-
-        // Shared with LoggingManager.OnActiveChanged. This used to be MAX(Sessions.ID) + 1, the
-        // narrow version LoggingManager's own comment warns against: it can hand out an ID orphan
-        // rows in Samples or SessionDeviceMetadata still reference, and the composite PK on
-        // SessionDeviceMetadata then rejects the insert.
-        var newId = SessionIdAllocator.NextSessionId(context);
-
-        var session = new LoggingSession(newId, sessionName)
-        {
-            SessionStart = logSession.CreatedDate ?? DateTime.Now,
-
-            // Committed BEFORE a single sample is parsed, so from this moment until the import
-            // finishes the row must not read as a finished session. Everything that reads the
-            // Sessions table keys off this: the startup purge leaves the row alone while it says
-            // Importing, and startup flags any row still saying it as failed.
-            Status = SessionStatus.Importing
-        };
-
-        context.Sessions.Add(session);
-        context.SaveChanges();
-
-        return session;
-    }
-
-    /// <summary>
     /// The device row of an import, or <c>null</c> with no channel to list. <paramref name="inputOf"/>
-    /// gives the input of each name. A channel in <paramref name="scaledChannels"/> has the mark that a recording
-    /// to the app gives a scaled channel, so its CSV header and its unit are the same (#1345).
+    /// gives the input of each name. A channel in <paramref name="scaledChannels"/> has the mark that a
+    /// recording to the app gives a scaled channel, so its CSV header and its unit are the same (#1345).
+    /// The log states its timestamp clock, not the rate it was recorded at, so the rate comes from the
+    /// steps between its timestamps (<see cref="ImportedSampleRate"/>, #1214); 0 when they are not
+    /// regular, which every reader takes as not known.
     /// </summary>
     private static SessionDeviceMetadata? ChannelList(
         int sessionId, string deviceSerialNo, string deviceName,
