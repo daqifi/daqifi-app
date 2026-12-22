@@ -121,18 +121,19 @@ internal sealed class SdCardLogProgress : IProgress<ImportProgress>, IDisposable
             return ($"{_verb} {log}...\n{latest.SamplesProcessed:N0} samples", null);
         }
 
-        // The size is the card's own; a transfer that brings more must not pass 100 %.
-        var received = Math.Min(bytes, _size ?? bytes);
+        // The log can be longer than the card's list said (it grew after the listing). Then its size
+        // is not known: the bar never passes 100 %, and a stall is still seen.
+        var size = bytes > _size ? null : _size;
         // From the start when the size is known, so that Cancel does not move at the first byte.
-        var amount = received > 0 || _size is not null ? "\n" + Amount(received, _size) : "";
-        if (received != _size && quiet >= QuietTime)
+        var amount = bytes > 0 || size is not null ? "\n" + Amount(bytes, size) : "";
+        if (bytes != size && quiet >= QuietTime)
         {
             return ($"Waiting for the SD card{(_place is null ? "" : $" ({_place})")}...{amount}", null);
         }
 
         // The bar is a real one only while bytes arrive.
         return ($"Downloading {log}...{amount}",
-            received > 0 && _size is { } size ? (int)(100.0 * received / size) : null);
+            bytes > 0 && size is { } total ? (int)(100.0 * bytes / total) : null);
     }
 
     /// <summary>"2.1 of 7.5 MB", in the units of <see cref="SdCardFile.SizeDisplay"/>. Always the same

@@ -66,14 +66,28 @@ public sealed class SdCardLogProgressTests : IDisposable
         Assert.Equal(($"Downloading {Log}...\n{2.1:0.0} MB", null), Tick());
     }
 
+    /// <summary>
+    /// The log grew after the listing, so its size is not known: the bar never passes 100 %, and a
+    /// stall is still a stall (review of PR #1367).
+    /// </summary>
     [Fact]
-    public void More_bytes_than_the_list_said_stop_at_one_hundred_percent()
+    public void More_bytes_than_the_list_said_make_the_size_unknown()
     {
         var progress = Start(1000);
 
         progress.Report(ImportProgress.Downloading(1016));
+        Assert.Equal(($"Downloading {Log}...\n1016 B", null), Tick());
 
-        Assert.Equal(($"Downloading {Log}...\n1000 of 1000 B", 100), Tick());
+        _clock.Advance(SdCardLogProgress.QuietTime);
+        Assert.Equal(("Waiting for the SD card...\n1016 B", null), Tick());
+
+        progress.Report(ImportProgress.Downloading(1020));
+        Assert.Equal(($"Downloading {Log}...\n1020 B", null), Tick());
+
+        _clock.Advance(SdCardLogProgress.QuietTime);
+        Tick();
+        progress.Report(new ImportProgress(0, null));
+        Assert.Equal(($"Importing {Log}...\n0 samples", null), Tick());
     }
 
     [Fact]
