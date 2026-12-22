@@ -2,7 +2,6 @@ using System.ComponentModel;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
-using Microsoft.EntityFrameworkCore;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using Xunit;
 
@@ -774,7 +773,7 @@ public sealed class ParkedChannelChangeTests
     {
         using var device = new CoreBackedBenchDevice(analogInputs: 1);
         var channel = device.AddAnalogInput(0, "AI0");
-        var manager = new LoggingManager(new NoDatabase());
+        var manager = new LoggingManager(new UnusedContextFactory());
 
         var releaseTheDevice = await HoldTheDeviceAsync(device);
         device.AddChannel(channel);
@@ -786,13 +785,6 @@ public sealed class ParkedChannelChangeTests
         await releaseTheDevice();
 
         Assert.Empty(manager.SubscribedChannels);
-    }
-
-    /// <summary>Nothing on the subscribe path may touch the database.</summary>
-    private sealed class NoDatabase : IDbContextFactory<LoggingContext>
-    {
-        public LoggingContext CreateDbContext() =>
-            throw new InvalidOperationException("Channel subscription must not touch the database.");
     }
 
     /// <summary>

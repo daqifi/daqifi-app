@@ -200,10 +200,7 @@ public sealed class ConnectionDialogOwnProbeTests
         var closed = new TaskCompletionSource();
         viewModel.CloseRequested += (_, _) => closed.TrySetResult();
 
-        var start = typeof(ConnectionDialogViewModel).GetMethod(
-            "StartSerialDiscovery", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(start);
-        start.Invoke(viewModel, null);
+        viewModel.StartSerialDiscovery();
         await port.ProbeStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
         return (viewModel, closed);
     }

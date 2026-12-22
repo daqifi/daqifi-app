@@ -67,12 +67,7 @@ public class MobileLoggedDataStatusBannerTests
     {
         var appLogs = new LoggedSessionsMobileViewModel(() => Array.Empty<LoggingSession>(),
             action => { action(); return Task.CompletedTask; });
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        while (!appLogs.Loaded || appLogs.IsBusy)
-        {
-            Assert.True(DateTime.UtcNow < deadline, "the APP LOGS load never finished");
-            await Task.Delay(10);
-        }
+        await Eventually.True(() => appLogs.Loaded && !appLogs.IsBusy);
 
         appLogs.StatusMessage = "Exported 1 session to Session 5.csv.";
         appLogs.DismissStatusCommand.Execute(null);

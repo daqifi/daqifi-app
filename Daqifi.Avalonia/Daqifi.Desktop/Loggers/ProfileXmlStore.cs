@@ -319,6 +319,11 @@ internal sealed class ProfileXmlStore
                     IsChannelActive = (bool)c.Element("IsActive"),
                     // Absent in files saved before PR #678's review; activation then matches by name.
                     Index = (int?)c.Element("Index"),
+                    // Absent in files saved before #999; activation then changes no setting. An
+                    // older version ignores the element.
+                    Settings = c.Element(ChannelSettingsElement) is { } settings
+                        ? ChannelUserSettings.FromXml(ReadChannelName(c), settings)
+                        : null,
                     SerialNo = ReadDeviceSerial(d)
                 }).ToList() ?? []
             }).ToList() ?? [])
@@ -340,6 +345,12 @@ internal sealed class ProfileXmlStore
         var isDigital = ((string?)channel.Element("Type"))?.TrimStart().StartsWith("Digital", StringComparison.Ordinal) == true;
         return $"{(isDigital ? "DIO" : "AI")}{index}";
     }
+
+    /// <summary>
+    /// The element that holds the scaling and the colour of a profile channel (issue #999). Its name
+    /// is in <c>&lt;Name&gt;</c>, where each version of the app reads it.
+    /// </summary>
+    private const string ChannelSettingsElement = "Settings";
 
     /// <summary>
     /// The element that holds a profile device's serial in the hex form the app shows (issue #553).
@@ -418,7 +429,11 @@ internal sealed class ProfileXmlStore
                             new XElement("Type", XmlText(channel.Type)),
                             new XElement("IsActive", channel.IsChannelActive),
                             // Left out when unknown, so a file stays in the shape older readers know.
-                            channel.Index is int index ? new XElement("Index", index) : null
+                            channel.Index is int index ? new XElement("Index", index) : null,
+                            channel.Settings is { } settings
+                                ? new XElement(ChannelSettingsElement,
+                                    (settings with { ScaleExpression = XmlText(settings.ScaleExpression) }).ToXmlAttributes())
+                                : null
                         )
                     ),
                     new XElement("SamplingFrequency", device.SamplingFrequency)

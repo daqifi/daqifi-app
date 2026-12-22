@@ -265,16 +265,9 @@ public sealed class MobileDeleteAfterRefreshTests : IDisposable
     private Task WaitUntilIdleAsync(LoggedSessionsMobileViewModel appLogs) =>
         WaitUntilAsync(() => !appLogs.IsBusy, "the list never went idle");
 
-    /// <summary>Polls <paramref name="condition"/> on the UI thread until it holds.</summary>
-    private async Task WaitUntilAsync(Func<bool> condition, string failure)
-    {
-        var deadline = DateTime.UtcNow + Timeout;
-        while (!await _ui.Get(condition))
-        {
-            Assert.True(DateTime.UtcNow < deadline, failure);
-            await Task.Delay(10);
-        }
-    }
+    /// <summary>Waits until <paramref name="condition"/>, read on the UI thread, holds.</summary>
+    private Task WaitUntilAsync(Func<bool> condition, string failure) =>
+        Eventually.True(() => _ui.Get(condition), failure);
 
     private Task<List<int>> ListedIdsAsync(LoggedSessionsMobileViewModel appLogs) =>
         _ui.Get(() => appLogs.Sessions.Select(s => s.ID).OrderBy(id => id).ToList());

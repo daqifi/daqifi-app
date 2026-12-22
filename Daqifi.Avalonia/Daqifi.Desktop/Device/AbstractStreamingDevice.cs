@@ -993,7 +993,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // Blocking on Core's async initialization is safe because Connect() is invoked
             // from Task.Run by ConnectionManager (see remarks).
             coreDevice.InitializeAsync().GetAwaiter().GetResult();
-            VerifyConnectedIdentity(coreDevice.Metadata);
 
             // Re-read Core's metadata now that initialization is complete. The only other hydrate
             // runs from ChannelsPopulated, which Core raises while waiting for the device's first
@@ -1027,18 +1026,19 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
         catch (Exception ex)
         {
-            LastConnectError = ex;
-            LogConnectFailure(ex);
+            LastConnectError = ToConnectError(ex);
+            LogConnectFailure(LastConnectError);
             CleanupConnection();
             return false;
         }
     }
 
     /// <summary>
-    /// Check the first status against the identity selected in discovery before adopting
-    /// the channel set, which can itself send a disable-all command (#1097).
+    /// The error that <see cref="LastConnectError"/> keeps and <see cref="LogConnectFailure"/> logs
+    /// for an exception that a connect caught. A transport can replace a Core exception with one
+    /// that carries what its callers need.
     /// </summary>
-    protected virtual void VerifyConnectedIdentity(DeviceMetadata metadata) { }
+    protected virtual Exception ToConnectError(Exception ex) => ex;
 
     /// <summary>
     /// Why the last <see cref="Connect"/> failed: the exception it caught, or <c>null</c> when it
@@ -2108,9 +2108,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                 .Where(channel => channel is { IsAnalog: true, AppliesScaling: true })
                 .ToDictionary(channel => channel.Index, channel => channel.ScaleExpression);
 
-            // The names are copied here too: Core waits for the board to confirm the start, and the
-            // user can rename a channel in that time (#1355).
+            // The names and the colours are copied here too: Core waits for the board to confirm the
+            // start, and the user can change them in that time (#1355, #1378).
             var namesAtStart = channels.ToDictionary(channel => channel, channel => channel.Name, ReferenceEqualityComparer.Instance);
+            var colorsAtStart = channels.ToDictionary(channel => channel, channel => channel.ChannelColorText, ReferenceEqualityComparer.Instance);
 
             // The Core package resumes StartSdCardLoggingAsync continuations on the caller's
             // synchronization context. Running it on the thread pool prevents UI deadlocks.
@@ -2124,10 +2125,13 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                     (channel.IsAnalog ? recording.AnalogChannelNumbers : recording.DigitalChannelNumbers).Contains(channel.Index)),
                     channel => namesAtStart[channel])
                 .ToDictionary(entry => entry.Key.PhysicalName, entry => entry.Value);
+            var colors = channels
+                .Where(channel => names.ContainsKey(channel.PhysicalName) && !string.IsNullOrEmpty(colorsAtStart[channel]))
+                .ToDictionary(channel => channel.PhysicalName, channel => colorsAtStart[channel]!);
             SdCardLogChannelStore.Default.Record(
                 DeviceSerialNo,
                 recording.FileName,
-                new SdCardLogChannels(recording.AnalogChannelNumbers, recording.DigitalChannelNumbers, scales, names));
+                new SdCardLogChannels(recording.AnalogChannelNumbers, recording.DigitalChannelNumbers, scales, names, colors));
 
             IsLoggingToSdCard = coreDevice.IsLoggingToSdCard;
             IsStreaming = true; // We're streaming to SD card

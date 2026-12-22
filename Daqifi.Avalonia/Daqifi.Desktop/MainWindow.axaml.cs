@@ -135,7 +135,6 @@ public partial class MainWindow : Window
                     }
                     else
                     {
-                        // SetCurrentValue keeps the WindowState binding to the view model.
                         SetCurrentValue(WindowStateProperty, WindowState.Maximized);
                     }
                 }

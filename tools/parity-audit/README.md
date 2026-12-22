@@ -846,8 +846,8 @@ shows or when the bar does not move.
 
 At the end of the mobile phase, `sd-card-busy-card-in-view` (#1347) holds the DAQiFi SD CARD page to
 the same rules, because both pages show the same `MobileBusyCard`. It poses the messages of
-an import, a CSV export and a refresh, from 412x915 down to 220x220. These have no percentage, so the bar
-must move. A small pane can show the first word ("Importing…") and not the message, but no text may be cut.
+an import, a CSV export and a refresh, from 412x915 down to 220x220. While a log arrives from the card
+the bar must be filled to its percentage (#1252). The other messages have none, so the bar must move. A small pane can show the first word ("Importing…") and not the message, but no text may be cut.
 
 `mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were
 re-recorded 2026-11-29 for the Live Graph tablet layout (#742). The phone stream screen's column
