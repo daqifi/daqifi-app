@@ -7,7 +7,6 @@ using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
 using Daqifi.Desktop.ViewModels;
-using EFCore.BulkExtensions;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using DesktopApp = Daqifi.Desktop.App;
@@ -53,10 +52,9 @@ internal static partial class HeadlessBench
             db.SessionDeviceMetadata.Add(NewMetadata(id));
         }
         db.SaveChanges();
-        db.BulkInsert(Enumerable.Range(0, ReuseSeedNames.Length)
+        SeedSamples(Enumerable.Range(0, ReuseSeedNames.Length)
             .SelectMany(id => Enumerable.Range(0, ReuseSeedSamples)
-                .Select(i => NewSample(id, start.AddMinutes(id).AddSeconds(i), i * 0.01)))
-            .ToList());
+                .Select(i => NewSample(id, start.AddMinutes(id).AddSeconds(i), i * 0.01))));
         return (ReuseSeedNames.Length, (long)ReuseSeedNames.Length * ReuseSeedSamples);
     }
 

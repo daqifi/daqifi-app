@@ -5,7 +5,6 @@ using Avalonia.Input;
 using Avalonia.VisualTree;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
-using EFCore.BulkExtensions;
 using Microsoft.Data.Sqlite;
 using DesktopApp = Daqifi.Desktop.App;
 
@@ -47,10 +46,9 @@ internal static partial class HeadlessBench
             db.SessionDeviceMetadata.Add(NewMetadata(id));
         }
         db.SaveChanges();
-        db.BulkInsert(Enumerable.Range(1, NameBoxSeedNames.Length)
+        SeedSamples(Enumerable.Range(1, NameBoxSeedNames.Length)
             .SelectMany(id => Enumerable.Range(0, NameBoxSeedSamples)
-                .Select(i => NewSample(id, start.AddMinutes(id).AddSeconds(i), i * 0.01)))
-            .ToList());
+                .Select(i => NewSample(id, start.AddMinutes(id).AddSeconds(i), i * 0.01))));
         return (NameBoxSeedNames.Length, (long)NameBoxSeedNames.Length * NameBoxSeedSamples);
     }
 

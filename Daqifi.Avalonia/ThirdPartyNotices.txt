@@ -102,30 +102,6 @@ Packages: Microsoft.EntityFrameworkCore, Microsoft.EntityFrameworkCore.*, Micros
 
 ========================================
 
-EFCore.BulkExtensions
-License: EFCore.BulkExtensions Dual License Agreement
-Copyright (c) 2017-present: borisdj (Boris Djurdjevic)
-https://github.com/borisdj/EFCore.BulkExtensions/blob/master/LICENSE.txt
-Packages: EFCore.BulkExtensions.*
-
-========================================
-
-NetTopologySuite
-License: BSD-3-Clause
-Copyright (C) 2005-2018 NetTopologySuite team
-https://github.com/NetTopologySuite/NetTopologySuite
-Packages: NetTopologySuite, NetTopologySuite.*
-
-========================================
-
-MedallionTopologicalSort
-License: MIT
-Copyright (c) 2019 madelson
-https://github.com/madelson/MedallionTopologicalSort
-Packages: MedallionTopologicalSort
-
-========================================
-
 SQLitePCLRaw
 License: Apache-2.0
 Copyright 2014-2026 SourceGear, LLC

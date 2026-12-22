@@ -75,9 +75,8 @@ public class MobileAboutTests
         };
         foreach (var license in named)
         {
-            // The ones without a standard text: public domain, and a license that the component's
-            // own link gives.
-            if (license is "Public domain" or "EFCore.BulkExtensions Dual License Agreement") { continue; }
+            // The public domain has no license text.
+            if (license is "Public domain") { continue; }
 
             var keys = textFor.Keys.Where(key => Regex.IsMatch(license, $@"(^|\W){Regex.Escape(key)}(\W|$)")).ToList();
             Assert.True(keys.Count > 0, $"The license \"{license}\" has no full text on the page. Add it to ThirdPartyNotices.txt.");

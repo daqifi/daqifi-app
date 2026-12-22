@@ -165,8 +165,8 @@ The first three, `session-name-box`, `session-id-reuse` and `session-list-keys` 
 caller of `LoggingManager.ReloadPersistedLoggingSessions` is `DaqifiViewModel`'s one-time init:
 seeding afterwards would be the rig adding rows to a list the app had finished loading, which is
 the opposite of the state being scripted. The schema comes from the app's own
-`DatabaseMigrator`, and the samples go in through `BulkInsert` — the call `SessionSampleWriter`
-makes in production.
+`DatabaseMigrator`, and the samples go in through `SessionSampleWriter`, the writer that stores
+a recording.
 
 The last five seed nothing and register a `ScriptedDevice` through
 **`ConnectionManager.Instance.Connect`**, which is where every desktop connect path ends up —

@@ -3,7 +3,6 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
-using EFCore.BulkExtensions;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 // The names of the digital lanes in Logged Data (issue #1278), kept out of Program.cs like
@@ -38,7 +37,7 @@ internal static partial class HeadlessBench
             db.Sessions.Add(NewSession(id, start.AddMinutes(id), $"{digital} digital channels", samples.Count));
             db.SessionDeviceMetadata.Add(NewMetadata(id));
             db.SaveChanges();
-            db.BulkInsert(samples);
+            SeedSamples(samples);
             seeded += samples.Count;
         }
         return seeded;

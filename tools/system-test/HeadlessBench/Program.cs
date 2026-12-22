@@ -14,12 +14,12 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.View;
 using Daqifi.Desktop.ViewModels;
-using EFCore.BulkExtensions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using OxyPlot;
@@ -1253,9 +1253,8 @@ internal static partial class HeadlessBench
     /// </summary>
     /// <remarks>
     /// <para>Schema comes from the app's own migrator, and the samples go in through
-    /// <c>BulkInsert</c> — the same call <c>SessionSampleWriter</c> makes in production — so the
-    /// rows the app reads back are shaped by the app's own write path rather than by this rig's
-    /// idea of the schema.</para>
+    /// <see cref="SeedSamples"/>, so the rows the app reads back are shaped by the app's own write
+    /// path rather than by this rig's idea of the schema.</para>
     /// <para>Every seeded session gets at least one sample on purpose:
     /// <c>LoggingManager.LoadPersistedLoggingSessions</c> DELETES sample-less sessions at startup
     /// as litter from an abandoned run, so a 500-session seed with no samples would arrive as a
@@ -1298,8 +1297,8 @@ internal static partial class HeadlessBench
                     db.SessionDeviceMetadata.Add(NewMetadata(i));
                 }
                 db.SaveChanges();
-                db.BulkInsert(Enumerable.Range(1, SeededSessionCount)
-                    .Select(i => NewSample(i, start.AddMinutes(i), i / 100.0)).ToList());
+                SeedSamples(Enumerable.Range(1, SeededSessionCount)
+                    .Select(i => NewSample(i, start.AddMinutes(i), i / 100.0)));
                 sessions = SeededSessionCount;
                 samples = SeededSessionCount;
                 break;
@@ -1308,9 +1307,9 @@ internal static partial class HeadlessBench
                 db.Sessions.Add(NewSession(1, start, "Ten-hour session", TenHourSampleCount));
                 db.SessionDeviceMetadata.Add(NewMetadata(1, TenHourRateHz));
                 db.SaveChanges();
-                db.BulkInsert(Enumerable.Range(0, TenHourSampleCount)
+                SeedSamples(Enumerable.Range(0, TenHourSampleCount)
                     .Select(i => NewSample(1, start.AddSeconds(i / (double)TenHourRateHz),
-                                           Math.Sin(i / 500.0))).ToList());
+                                           Math.Sin(i / 500.0))));
                 sessions = 1;
                 samples = TenHourSampleCount;
                 break;
@@ -1319,8 +1318,8 @@ internal static partial class HeadlessBench
                 db.Sessions.Add(NewSession(1, start, "Export target", ExportSampleCount));
                 db.SessionDeviceMetadata.Add(NewMetadata(1));
                 db.SaveChanges();
-                db.BulkInsert(Enumerable.Range(0, ExportSampleCount)
-                    .Select(i => NewSample(1, start.AddSeconds(i), i * 0.001)).ToList());
+                SeedSamples(Enumerable.Range(0, ExportSampleCount)
+                    .Select(i => NewSample(1, start.AddSeconds(i), i * 0.001)));
                 sessions = 1;
                 samples = ExportSampleCount;
                 break;
@@ -1347,6 +1346,18 @@ internal static partial class HeadlessBench
 
         Console.WriteLine($"[OK]   seeded '{_scripted}': {sessions} session(s), {samples} sample(s) " +
                           $"in {sw.Elapsed.TotalSeconds:F1} s -> {DesktopApp.DatabasePath}");
+    }
+
+    /// <summary>Stores <paramref name="samples"/> through <see cref="SessionSampleWriter"/>, as a
+    /// recording does. Their sessions must be saved first.</summary>
+    private static void SeedSamples(IEnumerable<DataSample> samples)
+    {
+        using var writer = new SessionSampleWriter(new SeedContextFactory(DesktopApp.DatabasePath), AppLogger.Instance);
+        foreach (var sample in samples) { writer.Add(sample); }
+        if (!writer.WaitForIdle(TimeSpan.FromMinutes(1)))
+        {
+            throw new TimeoutException("the seeded samples were not in the database after 1 min; the app log says why");
+        }
     }
 
     private static LoggingSession NewSession(int id, DateTime startedAt, string name, long? sampleCount) => new()

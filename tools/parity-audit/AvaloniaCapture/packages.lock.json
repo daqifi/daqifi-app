@@ -172,27 +172,6 @@
           "System.Management": "10.0.16"
         }
       },
-      "EFCore.BulkExtensions.Core": {
-        "type": "Transitive",
-        "resolved": "10.0.2",
-        "contentHash": "t6TWOgucRF0ntMafNSrMjSp7jLsq1natdedM+sKssHFC/rb+ecSKgsiSM1s2xIOGtddd8s8TLyNGr6O/RaM4qw==",
-        "dependencies": {
-          "MedallionTopologicalSort": "1.0.0",
-          "Microsoft.EntityFrameworkCore": "10.0.15",
-          "Microsoft.EntityFrameworkCore.Relational": "10.0.15",
-          "NetTopologySuite": "2.6.0"
-        }
-      },
-      "EFCore.BulkExtensions.Sqlite": {
-        "type": "Transitive",
-        "resolved": "10.0.2",
-        "contentHash": "J1qSVMCFHpJvmYPKq4ajEBvXRl+cX7zibPaKQgIw1SrmrK8CvIYNF5jun00jMLR/cW5ln5ed1jTs/BHARhT5Cw==",
-        "dependencies": {
-          "EFCore.BulkExtensions.Core": "10.0.2",
-          "Microsoft.EntityFrameworkCore.Sqlite.Core": "10.0.3",
-          "NetTopologySuite.IO.SpatiaLite": "2.0.0"
-        }
-      },
       "Google.Protobuf": {
         "type": "Transitive",
         "resolved": "3.37.0",
@@ -231,11 +210,6 @@
         "type": "Transitive",
         "resolved": "2.6.4",
         "contentHash": "UcGvtnXFcatwHBXr+ei8GEXvg//wjGmDGQ6Xvb+7M4vHjURAhSLIJ+dSZv0BnAhQEpNlH8G4P7JxYnMH8Aph4g=="
-      },
-      "MedallionTopologicalSort": {
-        "type": "Transitive",
-        "resolved": "1.0.0",
-        "contentHash": "dcAqM8TcyZQ/T466CvqNMUUn/G0FQE+4R7l62ngXH7hLFP9yA7yoP/ySsLgiXx3pGUQC3J+cUvXmJOOR/eC+oQ=="
       },
       "MicroCom.Runtime": {
         "type": "Transitive",
@@ -488,19 +462,6 @@
         "contentHash": "0Cf9SPiKT8bMZ72A2hbK1VxHrchr7QQuz88M4a3LRNTnlZ4/6eTod3tXs1OGLPh//+CTWnlklzCPN7Sub0GuRQ==",
         "dependencies": {
           "NCalc.Core": "7.7.0"
-        }
-      },
-      "NetTopologySuite": {
-        "type": "Transitive",
-        "resolved": "2.6.0",
-        "contentHash": "1B1OTacTd4QtFyBeuIOcThwSSLUdRZU3bSFIwM8vk36XiZlBMi3K36u74e4OqwwHRHUuJC1PhbDx4hyI266X1Q=="
-      },
-      "NetTopologySuite.IO.SpatiaLite": {
-        "type": "Transitive",
-        "resolved": "2.0.0",
-        "contentHash": "nT8ep51zgrTPEtRG+Cxeoi585uFlzmCmJz+xl35ima1xWCk4KuRuLtCEswy8RQkApmeaawAAfsTsa83sgmT4xw==",
-        "dependencies": {
-          "NetTopologySuite": "[2.0.0, 3.0.0-A)"
         }
       },
       "Newtonsoft.Json": {
@@ -839,7 +800,6 @@
           "Avalonia.Themes.Fluent": "[12.2.1, )",
           "CommunityToolkit.Mvvm": "[8.4.2, )",
           "Daqifi.Core": "[2.2.0, )",
-          "EFCore.BulkExtensions.Sqlite": "[10.0.2, )",
           "Microsoft.Data.Sqlite": "[10.0.16, )",
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Microsoft.EntityFrameworkCore.Sqlite": "[10.0.16, )",

@@ -8,7 +8,6 @@ using Avalonia.VisualTree;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
-using EFCore.BulkExtensions;
 
 // The Logged Data VISIBLE RANGE card (issue #1148), kept out of Program.cs like LegendChipTrim.cs.
 // It runs in the legend-chip-trim state, which seeds this second, 16-channel session for it.
@@ -36,7 +35,7 @@ internal static partial class HeadlessBench
         db.Sessions.Add(NewSession(StatsFitSessionId, start.AddMinutes(5), "Sixteen channels", LegendSeedSamples * StatsFitChannels));
         db.SessionDeviceMetadata.Add(NewMetadata(StatsFitSessionId));
         db.SaveChanges();
-        db.BulkInsert(Enumerable.Range(0, LegendSeedSamples)
+        SeedSamples(Enumerable.Range(0, LegendSeedSamples)
             .SelectMany(i => Enumerable.Range(0, StatsFitChannels).Select(ch =>
             {
                 var sample = NewSample(StatsFitSessionId, start.AddMinutes(5).AddSeconds(i), ch + i * 0.01);
@@ -51,8 +50,7 @@ internal static partial class HeadlessBench
                     Value = sample.Value,
                     TimestampTicks = sample.TimestampTicks,
                 };
-            }))
-            .ToList());
+            })));
         return (long)LegendSeedSamples * StatsFitChannels;
     }
 

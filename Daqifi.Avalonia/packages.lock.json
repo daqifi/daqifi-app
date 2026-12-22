@@ -59,17 +59,6 @@
           "System.Management": "10.0.16"
         }
       },
-      "EFCore.BulkExtensions.Sqlite": {
-        "type": "Direct",
-        "requested": "[10.0.2, )",
-        "resolved": "10.0.2",
-        "contentHash": "J1qSVMCFHpJvmYPKq4ajEBvXRl+cX7zibPaKQgIw1SrmrK8CvIYNF5jun00jMLR/cW5ln5ed1jTs/BHARhT5Cw==",
-        "dependencies": {
-          "EFCore.BulkExtensions.Core": "10.0.2",
-          "Microsoft.EntityFrameworkCore.Sqlite.Core": "10.0.3",
-          "NetTopologySuite.IO.SpatiaLite": "2.0.0"
-        }
-      },
       "Microsoft.Data.Sqlite": {
         "type": "Direct",
         "requested": "[10.0.16, )",
@@ -229,17 +218,6 @@
         "resolved": "12.2.1",
         "contentHash": "WhPe2SUMWr04Pn8DSalcrPbU7dUDEckoTA5tzrylL9rzj0Dn+gpVyD5t5jUqpcwn1f4mRtwlHzx1S1sg9+gTjQ=="
       },
-      "EFCore.BulkExtensions.Core": {
-        "type": "Transitive",
-        "resolved": "10.0.2",
-        "contentHash": "t6TWOgucRF0ntMafNSrMjSp7jLsq1natdedM+sKssHFC/rb+ecSKgsiSM1s2xIOGtddd8s8TLyNGr6O/RaM4qw==",
-        "dependencies": {
-          "MedallionTopologicalSort": "1.0.0",
-          "Microsoft.EntityFrameworkCore": "10.0.15",
-          "Microsoft.EntityFrameworkCore.Relational": "10.0.15",
-          "NetTopologySuite": "2.6.0"
-        }
-      },
       "Google.Protobuf": {
         "type": "Transitive",
         "resolved": "3.37.0",
@@ -254,11 +232,6 @@
         "type": "Transitive",
         "resolved": "2.14.1",
         "contentHash": "lQKvtaTDOXnoVJ20ibTuSIOf2i0uO0MPbDhd1jm238I+U/2ZnRENj0cktKZhtchBMtCUSRQ5v4xBCUbKNmyVMw=="
-      },
-      "MedallionTopologicalSort": {
-        "type": "Transitive",
-        "resolved": "1.0.0",
-        "contentHash": "dcAqM8TcyZQ/T466CvqNMUUn/G0FQE+4R7l62ngXH7hLFP9yA7yoP/ySsLgiXx3pGUQC3J+cUvXmJOOR/eC+oQ=="
       },
       "MicroCom.Runtime": {
         "type": "Transitive",
@@ -557,19 +530,6 @@
         "contentHash": "aOMGf/CEE+4smPliQGtRoph7EzBGfKDSiKig6tvU7jxlbKoJdb273bNpB7wBmv2EWleBjB/BjHNmbpHz79J5KQ==",
         "dependencies": {
           "NCalc.Domain": "7.7.0"
-        }
-      },
-      "NetTopologySuite": {
-        "type": "Transitive",
-        "resolved": "2.6.0",
-        "contentHash": "1B1OTacTd4QtFyBeuIOcThwSSLUdRZU3bSFIwM8vk36XiZlBMi3K36u74e4OqwwHRHUuJC1PhbDx4hyI266X1Q=="
-      },
-      "NetTopologySuite.IO.SpatiaLite": {
-        "type": "Transitive",
-        "resolved": "2.0.0",
-        "contentHash": "nT8ep51zgrTPEtRG+Cxeoi585uFlzmCmJz+xl35ima1xWCk4KuRuLtCEswy8RQkApmeaawAAfsTsa83sgmT4xw==",
-        "dependencies": {
-          "NetTopologySuite": "[2.0.0, 3.0.0-A)"
         }
       },
       "Optris.Icons.Avalonia": {
