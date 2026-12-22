@@ -366,7 +366,7 @@ public partial class ConnectionManager : ObservableObject
         if (e.PropertyName is nameof(IStreamingDevice.FriendlyName) or nameof(IStreamingDevice.DeviceSerialNo)
             or nameof(IStreamingDevice.DeviceType) or nameof(IStreamingDevice.DevicePartNumber))
         {
-            MarshalToUiThread(NameDevicesApart);
+            UiThread.RunOrPost(NameDevicesApart);
         }
     }
 

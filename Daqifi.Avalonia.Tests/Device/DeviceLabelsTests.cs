@@ -96,7 +96,7 @@ public class DeviceLabelsTests
     [Fact]
     public void Two_connected_devices_with_one_name_are_told_apart_while_both_are_connected()
     {
-        var manager = new ConnectionManager(() => [], _ => { }, action => action());
+        var manager = new ConnectionManager(() => [], _ => { });
         var first = new SerialStreamingDevice("COM8") { DeviceSerialNo = BenchSerial, FriendlyName = "Kiln rig" };
         var second = new SerialStreamingDevice("COM9") { DeviceSerialNo = "4660", FriendlyName = "Kiln rig" };
         var raised = new List<string>();

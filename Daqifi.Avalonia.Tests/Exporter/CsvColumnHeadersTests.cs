@@ -238,6 +238,33 @@ public sealed class CsvColumnHeadersTests : IDisposable
     }
 
     /// <summary>
+    /// PR #1395 review: two boards with one name and one serial tail get the full serial, and the name
+    /// of the third board looks like the label of the first one.
+    /// </summary>
+    [Fact]
+    public async Task A_name_that_looks_like_a_made_label_stays_its_own_device_in_the_file()
+    {
+        (string Serial, string Name)[] boards =
+        [
+            ("7E2815916200E898", "Rig"), ("7E2815916201E898", "Rig"), ("7E2815916200E899", "Rig (7E2815916200E898)"),
+        ];
+        var channels = boards.Select(b => Analog("", b.Serial, "AI0")).ToList();
+        var metadata = boards
+            .Select(b => new SessionDeviceMetadata { DeviceSerialNo = b.Serial, DeviceName = "Nq1", DeviceLabel = b.Name }).ToArray();
+        var core = new StringWriter();
+
+        await new CsvExporter().ExportAsync(new HeaderOnlySource(channels), core, new CsvExportOptions
+        {
+            ColumnHeader = CsvColumnHeaders.For(channels, metadata, analogUnit: null),
+        });
+
+        var file = CsvExportFile.FromHeader(core.ToString().Split(Environment.NewLine)[0]);
+        Assert.NotNull(file);
+        Assert.Equal(3, file.Columns.Select(c => c.Device).Distinct().Count());
+        Assert.All(file.Columns, c => Assert.Equal("AI0", c.Name));
+    }
+
+    /// <summary>
     /// Through the production exporter and a real database: the stored channel record reaches the
     /// header, the time column keeps Core's header, and each absolute time carries its UTC offset,
     /// so the file still says which zone it uses. The data rows are the ones Core writes, byte for
