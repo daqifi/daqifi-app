@@ -883,7 +883,7 @@ public sealed class MobileShellRecordTests : IDisposable
     [InlineData("Text=\"{Binding StreamButtonText, Converter={x:Static converters:UpperCaseConverter.Instance}}\"")]
     [InlineData("AutomationProperties.Name=\"{Binding StreamButtonText}\"")]
     [InlineData("IsVisible=\"{Binding IsWaitingForFirstSample}\"")]
-    [InlineData("IsVisible=\"{Binding ShowChannelSelectionHint}\"")]
+    [InlineData("Classes.needsInput=\"{Binding ShowChannelSelectionHint}\"")]
     [InlineData("IsVisible=\"{Binding ShowRecordingIndicator}\"")]
     [InlineData("IsVisible=\"{Binding HasRecordingOutcome}\"")]
     [InlineData("Text=\"{Binding RecordingOutcome}\"")]
@@ -1194,6 +1194,33 @@ public sealed class MobileShellRecordTests : IDisposable
         _shell.PollActiveSamples();
         Assert.True(_shell.IsWaitingForFirstSample);
         Assert.False(_shell.ShowRecordingIndicator);
+    }
+
+    /// <summary>
+    /// #1387: the status is under Start before a stream and at the end of the page during one. A
+    /// landscape stream hides the end of the page, so the answer to REC with no input is under Start.
+    /// </summary>
+    [Fact]
+    public void The_status_is_under_Start_except_during_a_stream_that_has_an_input()
+    {
+        using (var disconnected = new MobileShellViewModel()) { Assert.False(disconnected.ShowStatusUnderStart); }
+        Assert.True(_shell.ShowStatusUnderStart);
+
+        StartStream();
+        PublishStreamSample();
+        Assert.False(_shell.ShowStatusUnderStart);
+
+        // Core refuses a channel change during a stream. Only a status frame can empty the set.
+        _core.PopulateChannelsFromStatus(new DaqifiOutMessage
+        {
+            AnalogInPortNum = AnalogPorts,
+            AnalogInRes = 65535,
+            AnalogInPortEnabled = Google.Protobuf.ByteString.CopyFrom(0x00, 0x00),
+        });
+        _shell.ToggleRecordingCommand.Execute(null);
+        Assert.True(_shell.IsStreaming);
+        Assert.True(_shell.ShowChannelSelectionHint);
+        Assert.True(_shell.ShowStatusUnderStart);
     }
 
     /// <summary>
@@ -1682,19 +1709,12 @@ public sealed class MobileShellRecordTests : IDisposable
     private async Task<LoggedSessionsMobileViewModel> OpenAppLogsAsync(CommittedSessions database)
     {
         var appLogs = await _ui.Get(() => new LoggedSessionsMobileViewModel(database.Read, _ui.Run));
-        var deadline = DateTime.UtcNow + SendTimeout;
-        while (true)
-        {
-            var (loaded, busy, failed, message) =
-                await _ui.Get(() => (appLogs.Loaded, appLogs.IsBusy, appLogs.LoadFailed, appLogs.StatusMessage));
-            if (loaded && !busy)
-            {
-                Assert.False(failed, message);
-                return appLogs;
-            }
-            Assert.True(DateTime.UtcNow < deadline, "Arrangement: the first APP LOGS load never finished.");
-            await Task.Delay(10);
-        }
+        await Eventually.True(
+            () => _ui.Get(() => appLogs.Loaded && !appLogs.IsBusy),
+            "Arrangement: the first APP LOGS load never finished.");
+        var (failed, message) = await _ui.Get(() => (appLogs.LoadFailed, appLogs.StatusMessage));
+        Assert.False(failed, message);
+        return appLogs;
     }
 
     /// <summary>The listed session names, read on the UI thread.</summary>
@@ -1728,16 +1748,15 @@ public sealed class MobileShellRecordTests : IDisposable
     /// </summary>
     private async Task WaitUntilListedAsync(LoggedSessionsMobileViewModel appLogs, string session)
     {
-        var deadline = DateTime.UtcNow + SendTimeout;
-        while (true)
-        {
-            var (names, busy) = await _ui.Get(() => (appLogs.Sessions.Select(s => s.Name).ToList(), appLogs.IsBusy));
-            if (!busy && names.Contains(session)) { return; }
-            Assert.True(
-                DateTime.UtcNow < deadline,
-                $"APP LOGS never listed {session} after the save was confirmed; it lists: {string.Join(", ", names)}.");
-            await Task.Delay(10);
-        }
+        List<string> listed = [];
+        await Eventually.True(
+            () => _ui.Get(() =>
+            {
+                listed = appLogs.Sessions.Select(s => s.Name).ToList();
+                return !appLogs.IsBusy && listed.Contains(session);
+            }),
+            $"APP LOGS never listed {session} after the save was confirmed.",
+            saw: () => string.Join(", ", listed));
     }
 
     /// <summary>

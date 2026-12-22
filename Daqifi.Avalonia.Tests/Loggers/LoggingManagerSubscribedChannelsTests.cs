@@ -1,6 +1,5 @@
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
-using Microsoft.EntityFrameworkCore;
 using Xunit;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -95,19 +94,6 @@ public class LoggingManagerSubscribedChannelsTests
         public override bool IsDigital => false;
 
         public override bool IsAnalog => true;
-    }
-
-    /// <summary>
-    /// Stands in for the EF context factory the production singleton resolves from
-    /// <c>App.ServiceProvider</c>. It throws rather than returning a context: nothing on the
-    /// subscribe/unsubscribe path may touch the database, and if that ever changes these tests
-    /// should say so out loud instead of quietly opening a SQLite file.
-    /// </summary>
-    private sealed class UnusedContextFactory : IDbContextFactory<LoggingContext>
-    {
-        public LoggingContext CreateDbContext() =>
-            throw new InvalidOperationException(
-                "Channel subscription must not touch the database.");
     }
 
     /// <summary>

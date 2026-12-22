@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Reflection;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
@@ -54,9 +53,6 @@ public sealed class StreamPreviewTests : IDisposable
             SessionSaveWait = HangGuard
         };
         _writer = new DatabaseLogger(_contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(_writer, (Action<Action>)(action => action()));
         _manager.AddLogger(_plot);
         _manager.AddLogger(_writer);
         _manager.Subscribe(_channel);
@@ -338,7 +334,7 @@ public sealed class StreamPreviewTests : IDisposable
 
         stop.Cancel();
         await publisher.WaitAsync(TimeSpan.FromSeconds(10));
-        await WaitUntilSaved();
+        await Eventually.True(() => !_manager.IsSavingSession, saw: () => $"writer busy={_writer.HasUnsavedSamples}");
 
         using var context = _contexts.CreateDbContext();
         foreach (var session in context.Sessions.ToList())
@@ -545,18 +541,6 @@ public sealed class StreamPreviewTests : IDisposable
     }
 
     #endregion
-
-    /// <summary>Waits until every stopped session's save has ended and the writer holds no sample.</summary>
-    private async Task WaitUntilSaved()
-    {
-        var deadline = DateTime.UtcNow + HangGuard;
-        while (_manager.IsSavingSession)
-        {
-            Assert.True(DateTime.UtcNow < deadline,
-                $"A stopped session's save did not end; writer busy={_writer.HasUnsavedSamples}");
-            await Task.Delay(20);
-        }
-    }
 
     private sealed class CountingLogger : ILogger
     {

@@ -445,35 +445,35 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     [Fact]
     public void The_outcomes_say_what_was_written()
     {
-        var empty = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false, Result(persisted: false, samples: 0));
+        var empty = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: false, Result(persisted: false, samples: 0));
         Assert.False(empty.IsFailure);
         Assert.Equal($"{TheFile} holds no samples, so no CSV was written.", empty.Message);
 
-        var nan = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false,
+        var nan = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: false,
             Result(persisted: false, samples: 0, dropped: 5));
         Assert.False(nan.IsFailure);
         Assert.Equal($"Every reading in {TheFile} was NaN (it had no numeric value), so no CSV was written.", nan.Message);
 
         // The samples were read but the private session could not be finished: this computer's fault.
-        var unfinished = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false,
+        var unfinished = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: false,
             Result(persisted: false, samples: 24, guidance: "The samples were imported, but the session could not be recorded as finished."));
         Assert.True(unfinished.IsFailure);
         Assert.Equal("Export Failed", unfinished.Title);
         Assert.StartsWith($"Could not export {TheFile}. Its samples were read, but this computer could not finish", unfinished.Message);
         Assert.DoesNotContain("session", unfinished.Message);
 
-        var unwritten = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false, Result(persisted: true, samples: 24));
+        var unwritten = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: false, Result(persisted: true, samples: 24));
         Assert.True(unwritten.IsFailure);
         Assert.StartsWith("Could not write a.csv. Nothing was saved.", unwritten.Message);
 
-        var raw = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: true,
+        var raw = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: true,
             Result(persisted: true, samples: 24, channels: 2, guidance: SdCardImportGuidance.CalibrationUnknownRawCounts));
         Assert.False(raw.IsFailure);
         Assert.Equal(
             $"Exported {TheFile} to a.csv — 24 samples from 2 channels.\n\n{SdCardImportGuidance.CalibrationUnknownRawCounts}",
             raw.Message);
 
-        var lost = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false,
+        var lost = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: false,
             Result(persisted: true, samples: 24), earlierContentLost: true);
         Assert.True(lost.IsFailure);
         Assert.StartsWith("Could not write a.csv, and its earlier content could not be put back.", lost.Message);

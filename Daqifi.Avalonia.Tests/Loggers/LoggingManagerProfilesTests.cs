@@ -3,7 +3,6 @@ using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
-using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Loggers;
@@ -50,16 +49,6 @@ public sealed class LoggingManagerProfilesTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
-    }
-
-    /// <summary>
-    /// Profile persistence is XML, not the database. Any attempt to open a context here is a
-    /// mistake worth failing on rather than quietly satisfying.
-    /// </summary>
-    private sealed class UnusedContextFactory : IDbContextFactory<LoggingContext>
-    {
-        public LoggingContext CreateDbContext() =>
-            throw new InvalidOperationException("Profile persistence must not touch the database.");
     }
 
     private LoggingManager NewManager(string? profilePath = null) =>

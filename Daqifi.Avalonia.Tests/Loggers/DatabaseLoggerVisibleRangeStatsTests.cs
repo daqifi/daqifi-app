@@ -11,8 +11,7 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 
 /// <summary>
 /// How <see cref="DatabaseLogger"/> feeds <see cref="VisibleRangeStats"/>: which points it reads, for
-/// which series, over which range. Uses the synchronous-marshal seam described on
-/// <c>DatabaseLoggerSessionOpenTests</c>, and a real (throwaway) SQLite session.
+/// which series, over which range. Uses a real (throwaway) SQLite session.
 /// </summary>
 public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
 {
@@ -483,9 +482,6 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
     private DatabaseLogger Logger()
     {
         var logger = new DatabaseLogger(TestDatabase.Contexts(DatabasePath));
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
         return logger;
     }
 

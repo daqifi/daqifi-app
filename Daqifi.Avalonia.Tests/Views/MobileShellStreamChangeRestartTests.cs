@@ -256,7 +256,7 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
 
         Assert.False(_shell.IsStreaming);
         Assert.Empty(ActiveAnalogIndexes());
-        Assert.Equal("Select at least one channel to stream.", _shell.Status);
+        Assert.Equal("Select at least one input below or on the Channels tab.", _shell.Status);
         Assert.True(_transport.WaitForSentText("SYSTem:StopStreamData", SendTimeout));
         Assert.DoesNotContain("SYSTem:StartStreamData", _transport.SentText, StringComparison.Ordinal);
         Assert.True(ChannelsTab.IsWaitingForInput, "The Channels tab does not say why the stream stopped.");
@@ -570,7 +570,7 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
         Assert.False(profile.IsProfileActive);
         Assert.False(_shell.IsStreaming);
         Assert.Empty(ActiveAnalogIndexes());
-        Assert.Equal("Select at least one channel to stream.", _shell.Status);
+        Assert.Equal("Select at least one input below or on the Channels tab.", _shell.Status);
     }
 
     /// <summary>A refused stop leaves the profile off and the device as it was, and the tab says why.</summary>

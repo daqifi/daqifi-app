@@ -29,8 +29,8 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 /// <c>Dispatcher.UIThread.Invoke</c>, which outside a running Avalonia app binds to whichever thread
 /// touches it FIRST and is never pumped — so three tests written here passed in isolation and hung the
 /// whole run when another class got there first (11 s to a testhost blocked indefinitely at 0.6% CPU).
-/// They were deleted rather than left as a suite-wide hang. <c>DatabaseLogger</c> now carries a private
-/// UI-marshal seam, and those tests live in <c>DatabaseLoggerSessionOpenTests</c>, which owns
+/// They were deleted rather than left as a suite-wide hang. <c>DatabaseLogger</c> now uses
+/// <c>UiThread</c>, which runs inline without an app, and those tests live in <c>DatabaseLoggerSessionOpenTests</c>, which owns
 /// <c>IsSessionOpen</c>. Do not re-add them here.</item>
 /// </list>
 ///

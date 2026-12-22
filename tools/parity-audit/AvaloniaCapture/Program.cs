@@ -1749,6 +1749,7 @@ internal static partial class AvaloniaCapture
         CheckIpRowHoldsStill(mobile, host);
         CheckConnectionLayout(mobile, host);
         CheckDeviceBarNamesFit(mobile, host);
+        CheckPhoneStatusInView(mobile, host);
         CheckLegendKeepsTraces(mobile, host);
         // Split screen and pop-up windows: see SmallWindowControls.cs (#1302).
         CheckSmallWindowControls(mobile, host);

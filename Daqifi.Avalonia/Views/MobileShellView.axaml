@@ -364,6 +364,22 @@
 			<Setter Property="Grid.Row" Value="2"/>
 			<Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
 		</Style>
+		<!-- Connected with no stream, the status is under the Start button and not at the end of the
+		     page. Two lines hold most texts, so the channel boxes seldom move when the text changes. -->
+		<Style Selector="TextBlock.startStatus">
+			<Setter Property="IsVisible" Value="False"/>
+			<Setter Property="MinHeight" Value="{DynamicResource MinHeightStatusStreaming}"/>
+			<Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+		</Style>
+		<Style Selector="TextBlock.startStatus.needsInput">
+			<Setter Property="Foreground" Value="{DynamicResource StatusAmber}"/>
+		</Style>
+		<Style Selector="Border.shellRoot.statusUnderStart TextBlock.startStatus">
+			<Setter Property="IsVisible" Value="True"/>
+		</Style>
+		<Style Selector="Border.shellRoot.statusUnderStart Grid.belowPlot">
+			<Setter Property="IsVisible" Value="False"/>
+		</Style>
 		<!-- The no-data warning (#1152) is amber in portrait too, as in the landscape plot strip and
 		     on the desktop (#1183). While streaming, the status keeps the height of two lines, which
 		     hold the warning on a 320 dp phone at 1.3x text, so the plot card above does not get
@@ -541,6 +557,7 @@
 
 	<Panel>
 	<Border Classes="shellRoot" Classes.disconnected="{Binding !IsConnected}" Classes.connected="{Binding IsConnected}" Classes.streaming="{Binding IsStreaming}"
+	        Classes.statusUnderStart="{Binding ShowStatusUnderStart}"
 	        Background="{DynamicResource Surface}">
 		<!-- Scroll so the bottom-docked connect actions (IP row + USB-OTG button) stay
 		     reachable when the viewport is short — e.g. phone landscape, where an
@@ -713,11 +730,13 @@
 				</Grid>
 				</Grid>
 
-				<!-- An empty selection must explain the failed Start above the channel list (#1061). -->
-				<TextBlock IsVisible="{Binding ShowChannelSelectionHint}"
-				           Text="Select at least one input below or on the Channels tab."
-				           FontSize="{DynamicResource FontSizeLabel}" TextWrapping="Wrap"
-				           Foreground="{DynamicResource StatusAmber}" Margin="0,0,0,10" />
+				<!-- The status with a device connected and no stream (#1387): the answer to a tap on Start,
+				     where the user looks. The status line at the end of the page was one screen below it.
+				     Amber when no input is selected (#1061). -->
+				<TextBlock Classes="startStatus" Classes.needsInput="{Binding ShowChannelSelectionHint}"
+				           Text="{Binding Status}"
+				           TextWrapping="Wrap" LineHeight="{DynamicResource LineHeightLabel}"
+				           FontSize="{DynamicResource FontSizeLabel}" Margin="0,0,0,10" />
 
 				<!-- What the last recording produced (#597): the saved session and where to find it,
 				     or why nothing was kept. Stays until the next stream starts, and through a
