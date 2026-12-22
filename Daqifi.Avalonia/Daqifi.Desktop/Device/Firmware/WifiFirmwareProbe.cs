@@ -29,7 +29,6 @@ public sealed class WifiFirmwareProbe
 {
     private readonly ConnectionManager _connectionManager;
     private readonly ObservableCollection<Notifications> _notifications;
-    private readonly Action _refreshNotificationCount;
     private readonly Func<bool> _isDebugModeEnabled;
     private readonly Func<bool> _isFirmwareUploading;
     private readonly Action _probeResultApplied;
@@ -89,7 +88,6 @@ public sealed class WifiFirmwareProbe
 
     /// <param name="connectionManager">Where the connected devices, and the device being updated, are read.</param>
     /// <param name="notifications">The shell's notification list, which holds the WiFi module notices.</param>
-    /// <param name="refreshNotificationCount">Re-syncs the shell's notification badge after a notice is added or removed.</param>
     /// <param name="isDebugModeEnabled">The probe is debug-gated: it does nothing while this is false.</param>
     /// <param name="isFirmwareUploading">The probe never runs, or keeps running, while a flash is in progress.</param>
     /// <param name="probeResultApplied">Runs after a device's result lands, so the FLASH WIFI button re-evaluates.</param>
@@ -99,7 +97,6 @@ public sealed class WifiFirmwareProbe
     public WifiFirmwareProbe(
         ConnectionManager connectionManager,
         ObservableCollection<Notifications> notifications,
-        Action refreshNotificationCount,
         Func<bool> isDebugModeEnabled,
         Func<bool> isFirmwareUploading,
         Action probeResultApplied,
@@ -109,7 +106,6 @@ public sealed class WifiFirmwareProbe
     {
         _connectionManager = connectionManager;
         _notifications = notifications;
-        _refreshNotificationCount = refreshNotificationCount;
         _isDebugModeEnabled = isDebugModeEnabled;
         _isFirmwareUploading = isFirmwareUploading;
         _probeResultApplied = probeResultApplied;
@@ -436,8 +432,6 @@ public sealed class WifiFirmwareProbe
             Message = message,
             IsWifiFirmwareUpdate = true
         });
-
-        _refreshNotificationCount();
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.RemoveWifiNotification
@@ -456,7 +450,6 @@ public sealed class WifiFirmwareProbe
         if (notificationToRemove != null)
         {
             _notifications.Remove(notificationToRemove);
-            _refreshNotificationCount();
         }
     }
 }

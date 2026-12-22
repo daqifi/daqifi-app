@@ -163,7 +163,6 @@ public class SerialIdentityCasingTests : IDisposable
         CreateCoordinator().RemoveFirmwareNotification(Device("SN-0001"));
 
         Assert.Empty(_host.Notifications);
-        Assert.True(_host.NotificationCountRefreshed, "the notification badge was not re-synced.");
     }
 
     /// <summary>
