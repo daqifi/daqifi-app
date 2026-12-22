@@ -352,7 +352,7 @@ public partial class LoggingManager : ObservableObject
             }
             else
             {
-                DeleteLoggingSessionIfPresent(Session.ID);
+                DeleteLoggingSessionIfPresent(Session);
             }
         }
     }
@@ -470,7 +470,7 @@ public partial class LoggingManager : ObservableObject
             // A channel was renamed, added or removed, or its scaling changed, while the row was
             // saved, so its channel list does not describe the samples (#1003, #1276). This start
             // saves its own row.
-            DeleteLoggingSessionIfPresent(prepared.ID);
+            DeleteLoggingSessionIfPresent(prepared);
             row = null;
         }
 
@@ -563,7 +563,7 @@ public partial class LoggingManager : ObservableObject
     {
         if (Interlocked.Exchange(ref _preparedSessionRow, null)?.Session is { } unused)
         {
-            DeleteLoggingSessionIfPresent(unused.ID);
+            DeleteLoggingSessionIfPresent(unused);
         }
     }
 
@@ -1703,61 +1703,44 @@ public partial class LoggingManager : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Deletes the row of a session that got no samples, if the row is still in the database.
+    /// </summary>
+    /// <remarks>
+    /// The row must still be this recording, as in <see cref="SessionDataRepository.DeleteSession"/>.
+    /// A second window removes an empty row when it starts, and its next recording gets the ID. A
+    /// delete by ID alone removed that recording.
+    /// </remarks>
     // @port: Daqifi.Desktop.Logger.LoggingManager.DeleteLoggingSessionIfPresent
-    private void DeleteLoggingSessionIfPresent(int sessionId)
+    private void DeleteLoggingSessionIfPresent(LoggingSession session)
     {
-        var existingSession = LoggingSessions.FirstOrDefault(session => session.ID == sessionId);
-        if (existingSession != null)
+        var listed = LoggingSessions.FirstOrDefault(s => s.RecordingId == session.RecordingId);
+        if (listed != null)
         {
-            LoggingSessions.Remove(existingSession);
+            LoggingSessions.Remove(listed);
         }
 
         try
         {
             using var context = _loggingContext.CreateDbContext();
-            var connection = context.Database.GetDbConnection();
-            connection.Open();
+            using var transaction = context.Database.BeginTransaction();
 
-            using var transaction = connection.BeginTransaction();
-
-            using (var cmd = connection.CreateCommand())
+            // The check and the delete are one statement. SQL never finds a missing identity equal.
+            if (context.Database.ExecuteSql(
+                    $"DELETE FROM Sessions WHERE ID = {session.ID} AND RecordingId = {session.RecordingId}") == 0)
             {
-                cmd.Transaction = transaction;
-                cmd.CommandText = "DELETE FROM Samples WHERE LoggingSessionID = @id";
-                var param = cmd.CreateParameter();
-                param.ParameterName = "@id";
-                param.Value = sessionId;
-                cmd.Parameters.Add(param);
-                cmd.ExecuteNonQuery();
+                AppLogger.Information($"Empty session {session.ID} was not deleted: its row is not in the database any more.");
+                return;
             }
 
-            using (var cmd = connection.CreateCommand())
-            {
-                cmd.Transaction = transaction;
-                cmd.CommandText = "DELETE FROM SessionDeviceMetadata WHERE LoggingSessionID = @id";
-                var param = cmd.CreateParameter();
-                param.ParameterName = "@id";
-                param.Value = sessionId;
-                cmd.Parameters.Add(param);
-                cmd.ExecuteNonQuery();
-            }
-
-            using (var cmd = connection.CreateCommand())
-            {
-                cmd.Transaction = transaction;
-                cmd.CommandText = "DELETE FROM Sessions WHERE ID = @id";
-                var param = cmd.CreateParameter();
-                param.ParameterName = "@id";
-                param.Value = sessionId;
-                cmd.Parameters.Add(param);
-                cmd.ExecuteNonQuery();
-            }
-
+            // The foreign keys delete these too, but only on a connection that has them on.
+            context.Database.ExecuteSql($"DELETE FROM SessionDeviceMetadata WHERE LoggingSessionID = {session.ID}");
+            context.Database.ExecuteSql($"DELETE FROM Samples WHERE LoggingSessionID = {session.ID}");
             transaction.Commit();
         }
         catch (Exception ex)
         {
-            AppLogger.Error(ex, $"Failed to delete logging session {sessionId}");
+            AppLogger.Error(ex, $"Failed to delete logging session {session.ID}");
         }
     }
 
