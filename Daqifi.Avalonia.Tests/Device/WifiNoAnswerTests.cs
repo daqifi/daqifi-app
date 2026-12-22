@@ -17,7 +17,10 @@ public sealed class WifiNoAnswerTests
     public async Task A_board_that_accepts_and_sends_nothing_did_not_answer()
     {
         using var board = new SilentLoopbackBoard();
-        var device = new DaqifiStreamingDevice(IPAddress.Loopback, board.Port, "Mute board");
+        var device = new DaqifiStreamingDevice(IPAddress.Loopback, board.Port, "Mute board")
+        {
+            ChannelPopulationTimeout = SilentLoopbackBoard.StatusWait,
+        };
 
         Assert.False(await Task.Run(device.Connect));
 
@@ -39,12 +42,16 @@ public sealed class WifiNoAnswerTests
         string identityReply, bool readable)
     {
         using var board = new SilentLoopbackBoard(identityReply);
-        var device = new DaqifiStreamingDevice(IPAddress.Loopback, board.Port, "Talking board");
+        var device = new DaqifiStreamingDevice(IPAddress.Loopback, board.Port, "Talking board")
+        {
+            ChannelPopulationTimeout = SilentLoopbackBoard.StatusWait,
+        };
 
         Assert.False(await Task.Run(device.Connect));
 
         Assert.True(device.LastConnectOpenedLink);
         var timeout = Assert.IsType<ChannelPopulationTimeoutException>(device.LastConnectError);
+        Assert.Contains($"within {SilentLoopbackBoard.StatusWait.TotalSeconds:0.#}s.", timeout.Message, StringComparison.Ordinal);
         Assert.Equal(readable, timeout.IsDeviceResponding);
         Assert.Equal(readable ? 0 : 1, timeout.UnreadableResponseLines);
         Assert.False(WifiNoAnswer.IsConnectFailure(device));
