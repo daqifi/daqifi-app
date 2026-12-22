@@ -617,19 +617,8 @@ public partial class LoggingManager : ObservableObject
     }
 
     /// <summary>
-    /// Keeps other windows from removing a session row of this process that has no samples yet
-    /// (<see cref="RemoveAbandonedEmptySessions"/>). Taken with the first row and held until the process
-    /// ends, a crash included, when the system releases it. So there is no moment to get wrong between
-    /// the first row and the last sample that the writer stores. Internal so that a test can dispose it,
-    /// as the end of the process does.
-    /// </summary>
-    internal IDisposable? _recordingLease;
-    private object? _recordingLeaseLock;
-
-    /// <summary>
-    /// Saves a new session row and its device metadata. Apart from <see cref="_recordingLease"/>, it only
-    /// reads this object (the subscribed channels, a snapshot), so it can run on any thread. It never
-    /// throws.
+    /// Saves a new session row and its device metadata. It only reads this object (the subscribed
+    /// channels, a snapshot) and sets nothing on it, so it can run on any thread. It never throws.
     /// </summary>
     private SessionRow CreateSessionRow()
     {
@@ -637,9 +626,6 @@ public partial class LoggingManager : ObservableObject
         {
             using (var context = _loggingContext.CreateDbContext())
             {
-                LazyInitializer.EnsureInitialized(ref _recordingLease, ref _recordingLeaseLock,
-                    () => ImportLease.HoldRecording(context.Database.GetDbConnection().DataSource));
-
                 // Shared with SdCardSessionImporter — see SessionIdAllocator for why the ID has to
                 // clear all three related tables and not just Sessions.
                 var newId = SessionIdAllocator.NextSessionId(context);
@@ -1274,7 +1260,7 @@ public partial class LoggingManager : ObservableObject
         // One-time backfill: any session created before the SampleCount column
         // existed (or whose count was lost mid-run) gets counted in a single
         // GROUP BY query, then UPDATEd. Subsequent loads pay no cost.
-        BackfillMissingSampleCounts(context, otherWindowsCanRecord: true);
+        BackfillMissingSampleCounts(context);
 
         var sessions = context.Sessions
             .AsNoTracking()
@@ -1292,31 +1278,49 @@ public partial class LoggingManager : ObservableObject
     /// <remarks>
     /// A recording saves its row before its first sample, so the row of a live run in another window
     /// looks the same. Removing that one lost the recording: its ID went to the next recording, and the
-    /// samples of the run went into that one. So this removes rows only when no window that recorded
-    /// still runs (<see cref="ImportLease.TryReclaimRecordings"/>); otherwise a later start does it. No
-    /// list shows an empty row meanwhile. An import also saves its row first, and
-    /// <see cref="SessionStatus.Importing"/> marks that row.
+    /// samples of the run went into that one. An import also saves its row first. So only rows with no
+    /// writer left go (<see cref="RecordingsWithNoWriter"/>); the others wait for a later start. No list
+    /// shows an empty row meanwhile.
     /// </remarks>
     private void RemoveAbandonedEmptySessions(LoggingContext context)
     {
         try
         {
-            using var lease = ImportLease.TryReclaimRecordings(context.Database.GetDbConnection().DataSource);
-            if (lease is null)
-            {
-                AppLogger.Information("Another window records or recorded; empty sessions are removed at a later start.");
-                return;
-            }
+            var ended = RecordingsWithNoWriter(context, context.Sessions
+                .Where(s => !context.Samples.Any(sample => sample.LoggingSessionID == s.ID)));
+            if (ended.Count == 0) { return; }
 
             context.Sessions
-                .Where(session => session.Status != SessionStatus.Importing
-                                  && !context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
+                .Where(s => ended.Contains(s.RecordingId)
+                            && !context.Samples.Any(sample => sample.LoggingSessionID == s.ID))
                 .ExecuteDelete();
         }
         catch (Exception ex)
         {
             AppLogger.Error(ex, "Failed to remove empty sessions on startup.");
         }
+    }
+
+    /// <summary>
+    /// The identities of those <paramref name="sessions"/> that nothing writes to any more: no import
+    /// owns the row, this process did not create it for a recording, and no other window is open.
+    /// With another window open there are none, because only that window knows if it still records.
+    /// </summary>
+    private List<Guid?> RecordingsWithNoWriter(LoggingContext context, IQueryable<LoggingSession> sessions)
+    {
+        // Read the rows first, and the identities and the windows second. A row that this process
+        // creates has its identity recorded before it is saved, and a window is registered before it
+        // saves one, so any row this query sees is checked.
+        var ended = sessions
+            .Where(s => s.Status != SessionStatus.Importing)
+            .Select(s => s.RecordingId)
+            .ToList()
+            .Where(recording => recording is { } id && !_recordingsCreatedHere.ContainsKey(id))
+            .ToList();
+
+        return ended.Count > 0 && DatabaseMigrator.AnotherWindowCanWrite(context.Database.GetDbConnection().DataSource)
+            ? []
+            : ended;
     }
 
     /// <summary>
@@ -1399,7 +1403,7 @@ public partial class LoggingManager : ObservableObject
     public ObservableCollection<LoggingSession> GetLoggingSessionsSnapshot()
     {
         using var context = _loggingContext.CreateDbContext();
-        BackfillMissingSampleCounts(context, otherWindowsCanRecord: false); // the phone has one process
+        BackfillMissingSampleCounts(context);
         var sessions = context.Sessions
             .AsNoTracking()
             .Include(session => session.DeviceMetadata)
@@ -1660,40 +1664,22 @@ public partial class LoggingManager : ObservableObject
     /// is too low, and nothing repairs a low count. So three kinds of row wait (#1181). A row that this
     /// process created for a recording gets its count from this process when the recording stops.
     /// A row that an import writes (<see cref="SessionStatus.Importing"/>) gets its count when the
-    /// import ends. While another window that recorded still runs, every row waits for a later start.
-    /// What is left is a row whose writer has ended, for example a recording that a force-stop or a
-    /// crash cut.
+    /// import ends. While another window is open, every row waits for a later start, because that
+    /// window can record into it. What is left (<see cref="RecordingsWithNoWriter"/>) is a row whose
+    /// writer has ended, for example a recording that a force-stop or a crash cut.
     /// </remarks>
     // @port: Daqifi.Desktop.Logger.LoggingManager.BackfillMissingSampleCounts
-    private void BackfillMissingSampleCounts(LoggingContext context, bool otherWindowsCanRecord)
+    private void BackfillMissingSampleCounts(LoggingContext context)
     {
         try
         {
-            // Read the rows first and our own identities second: a row that this process creates
-            // has its identity recorded before it is saved, so any row this query sees is checked.
-            var sessionsMissingCount = context.Sessions
-                .AsNoTracking()
-                .Where(s => s.SampleCount == null && s.Status != SessionStatus.Importing)
-                .Select(s => s.RecordingId)
-                .ToList()
-                .Where(recording => recording is { } id && !_recordingsCreatedHere.ContainsKey(id))
-                .ToList();
-
-            if (sessionsMissingCount.Count == 0) { return; }
-
-            if (otherWindowsCanRecord)
-            {
-                // After the read: the lease proves that each process that saved one of these rows has
-                // ended. So it need not be held during the count, which can take long, and a recording
-                // that starts in another window does not wait for it.
-                using var lease = ImportLease.TryReclaimRecordings(context.Database.GetDbConnection().DataSource);
-                if (lease is null) { return; }
-            }
+            var ended = RecordingsWithNoWriter(context, context.Sessions.Where(s => s.SampleCount == null));
+            if (ended.Count == 0) { return; }
 
             // One UPDATE that counts and writes together, and only while the row still has no count
             // and no import owns it. A count that another writer saved after the read above stays.
             context.Sessions
-                .Where(s => sessionsMissingCount.Contains(s.RecordingId)
+                .Where(s => ended.Contains(s.RecordingId)
                             && s.SampleCount == null
                             && s.Status != SessionStatus.Importing)
                 .ExecuteUpdate(setters => setters.SetProperty(

@@ -93,6 +93,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         var session = _manager.Session;
 
         // A second window that starts now must not count this recording as 0: nothing repairs that.
+        var thisWindow = TestDatabase.RegisterAsAnotherWindow(Path.Combine(_directory, "DAQiFiDatabase.db"));
         NewWindow().LoadPersistedLoggingSessions();
         Assert.Null(StoredCount(session.ID));
 
@@ -126,7 +127,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         Assert.Null(StoredCount(session.ID));
 
         // This process ends. The next load is the next start: a new process, so a new manager.
-        _manager._recordingLease!.Dispose();
+        thisWindow.Dispose();
         NewWindow().LoadPersistedLoggingSessions();
 
         Assert.Equal(3, StoredCount(session.ID));
@@ -146,6 +147,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
     [InlineData(true)]
     public async Task A_second_window_that_starts_leaves_the_row_of_a_run_with_no_samples_yet(bool rowOnlyPrepared)
     {
+        using var thisWindow = TestDatabase.RegisterAsAnotherWindow(Path.Combine(_directory, "DAQiFiDatabase.db"));
         if (rowOnlyPrepared) { _manager.PrepareApplicationSession(); }
         else { _manager.Active = true; }
 
@@ -168,6 +170,45 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         Assert.Equal(2, await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(60)));
         Assert.Equal(2, StoredCount(session.ID));
         second.Active = false;
+    }
+
+    /// <summary>
+    /// A second window lists the recording that this one still makes, and the user deletes it there.
+    /// Before, the row and its ID went, and the next recording of the second window got the ID and the
+    /// later samples of this window. The delete is refused until this window has saved the recording.
+    /// </summary>
+    [Fact]
+    public async Task A_second_window_cannot_delete_a_recording_that_this_one_still_makes()
+    {
+        _manager.Active = true;
+        var session = _manager.Session;
+        Sample(1);
+        Assert.True(_writer.WaitForIdle(TimeSpan.FromSeconds(60)), "The writer did not finish.");
+
+        using var thisWindow = TestDatabase.RegisterAsAnotherWindow(Path.Combine(_directory, "DAQiFiDatabase.db"));
+        var repository = new SessionDataRepository(_contexts, new RecordingAppLogger());
+        var listed = Assert.Single(NewWindow().LoadPersistedLoggingSessions());
+        var refusal = Record.Exception(() => repository.DeleteSession(listed));
+
+        await DeletedSamplePurge.Request(_contexts, new RecordingAppLogger());
+        var second = NewWindow();
+        second.Active = true;
+        Sample(2);
+        Assert.True(_writer.WaitForIdle(TimeSpan.FromSeconds(60)), "The writer did not finish.");
+
+        using (var context = _contexts.CreateDbContext())
+        {
+            Assert.Equal(0, context.Samples.Count(s => s.LoggingSessionID == second.Session.ID));
+            Assert.Equal(2, context.Samples.Count(s => s.LoggingSessionID == session.ID));
+        }
+        Assert.IsType<SessionNotFinishedException>(refusal);
+        second.Active = false;
+
+        // Saved, so it can go, also while the first window stays open.
+        _manager.Active = false;
+        Assert.Equal(2, await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(60)));
+        repository.DeleteSession(listed);
+        Assert.Empty(NewWindow().LoadPersistedLoggingSessions());
     }
 
     /// <summary>

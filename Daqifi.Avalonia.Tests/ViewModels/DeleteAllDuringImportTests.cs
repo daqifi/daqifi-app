@@ -192,7 +192,7 @@ public class DeleteAllDuringImportTests
 
         public LoggingSession SelectedLoggingSession { set { } }
 
-        public int? DisplayedSessionId => null;
+        public LoggingSession? DisplayedSession => null;
 
         public bool IsLoggingSessionSettingsOpen { set { } }
 

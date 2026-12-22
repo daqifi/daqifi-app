@@ -121,16 +121,16 @@ public sealed class DeleteReplacedSessionTests : IDisposable
     }
 
     /// <summary>
-    /// An empty row stays while any window can still write into it. After a crash the lease is gone, so
-    /// the next start removes the row. A recording with samples always stays.
+    /// An empty row stays while another window can still write into it. After a crash the registration
+    /// of that window is gone, so the next start removes the row. A recording with samples always stays.
     /// </summary>
     [Fact]
-    public void AnEmptyRow_IsRemovedAtAStart_OnlyWhenNoWindowHoldsTheLease()
+    public void AnEmptyRow_IsRemovedAtAStart_OnlyWhenNoOtherWindowIsOpen()
     {
         Store(new LoggingSession(1, "Kept") { SessionStart = OldStart }, samples: 2);
         Store(new LoggingSession(2, "Empty") { SessionStart = OldStart }, samples: 0);
 
-        using (ImportLease.HoldRecording(DatabasePath))
+        using (TestDatabase.RegisterAsAnotherWindow(DatabasePath))
         {
             Assert.Equal("Kept", Assert.Single(Window().LoadPersistedLoggingSessions()).Name);
             Assert.Equal("Empty", StoredName(2));

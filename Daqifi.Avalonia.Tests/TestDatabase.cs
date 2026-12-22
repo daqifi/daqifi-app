@@ -81,6 +81,19 @@ internal static class TestDatabase
     internal static DbContextOptions<LoggingContext> Options(SqliteConnection connection) =>
         new DbContextOptionsBuilder<LoggingContext>().UseSqlite(connection).Options;
 
+    /// <summary>
+    /// The registration that another running window holds (<see cref="DatabaseMigrator.RegisterWindow"/>).
+    /// A process holds only one of its own, so this adds the file, as another process does. Dispose it
+    /// as the end of that window.
+    /// </summary>
+    internal static FileStream RegisterAsAnotherWindow(string databasePath)
+    {
+        var directory = DatabaseMigrator.WindowLocksDirectory(databasePath);
+        Directory.CreateDirectory(directory);
+        return new FileStream(Path.Combine(directory, Guid.NewGuid().ToString("N") + ".lock"),
+            FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, bufferSize: 1, FileOptions.DeleteOnClose);
+    }
+
     private sealed class TestContextFactory(string databasePath) : IDbContextFactory<LoggingContext>
     {
         public LoggingContext CreateDbContext() => new(Options(databasePath));
