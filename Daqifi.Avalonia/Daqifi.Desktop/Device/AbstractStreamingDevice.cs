@@ -2169,6 +2169,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                 .Where(channel => channel is { IsAnalog: true, AppliesScaling: true })
                 .ToDictionary(channel => channel.Index, channel => channel.ScaleExpression);
 
+            // The names are copied here too: Core waits for the board to confirm the start, and the
+            // user can rename a channel in that time (#1355).
+            var namesAtStart = channels.ToDictionary(channel => channel, channel => channel.Name, ReferenceEqualityComparer.Instance);
+
             // The Core package resumes StartSdCardLoggingAsync continuations on the caller's
             // synchronization context. Running it on the thread pool prevents UI deadlocks.
             var recording = Task.Run(() => coreDevice.StartSdCardLoggingAsync(format: SdCardLogFormat)).GetAwaiter().GetResult();
@@ -2176,9 +2180,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // The log does not say which channels it holds (daqifi-nyquist-firmware#1377), so the
             // import reads them back from here by the file name the device gave the log (#777).
             // Core reports the set the log started with (daqifi-core#1100). Each channel of the set gets
-            // the name that a recording to the app gives it now, so two equal names stay apart (#670).
+            // the name that a recording to the app gives it, so two equal names stay apart (#670).
             var names = LoggingManager.RecordedNamesFor(channels.Where(channel =>
-                    (channel.IsAnalog ? recording.AnalogChannelNumbers : recording.DigitalChannelNumbers).Contains(channel.Index)))
+                    (channel.IsAnalog ? recording.AnalogChannelNumbers : recording.DigitalChannelNumbers).Contains(channel.Index)),
+                    channel => namesAtStart[channel])
                 .ToDictionary(entry => entry.Key.PhysicalName, entry => entry.Value);
             SdCardLogChannelStore.Default.Record(
                 DeviceSerialNo,

@@ -801,9 +801,21 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         ai5.Name = ai7.Name = "Motor temp";
         device.SwitchMode(DeviceMode.LogToDevice);
 
-        await Task.Run(device.StartSdCardLogging).WaitAsync(TimeSpan.FromSeconds(30));
-        ai5.Name = "Pump";
+        // The user renames an input after the start command and before the board confirms it. The
+        // log keeps the names it started with (#1355).
+        var renamed = 0;
+        device.AfterSend = command =>
+        {
+            if (command.StartsWith("SYSTem:StartStreamData", StringComparison.Ordinal))
+            {
+                ai5.Name = "Pump";
+                renamed++;
+            }
+        };
 
+        await Task.Run(device.StartSdCardLogging).WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(1, renamed);
         Assert.Single(device.Sent, command => command.StartsWith("DIO:PORt:ENAble", StringComparison.Ordinal));
         var fileName = Regex.Match(string.Join('\n', device.Sent), @"log_\d{8}_\d{6}\.bin").Value;
         var recorded = SdCardLogChannelStore.Default.Find(device.DeviceSerialNo, fileName);
