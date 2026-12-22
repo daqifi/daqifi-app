@@ -24,7 +24,7 @@ internal static partial class AvaloniaCapture
 
         var before = vm.SelectedIndex;
         var session = new LoggingSession { ID = -1, Name = "Session 1" };
-        vm.LoggingSessions.Add(session);
+        vm.LoggedData.LoggingSessions.Add(session);
         for (var pane = 0; pane < 5; pane++)
         {
             vm.SelectedIndex = pane;
@@ -32,7 +32,7 @@ internal static partial class AvaloniaCapture
             CheckToolTips($"desktop pane {pane}", main);
         }
 
-        vm.LoggingSessions.Remove(session);
+        vm.LoggedData.LoggingSessions.Remove(session);
         vm.SelectedIndex = before;
         Pump();
 
