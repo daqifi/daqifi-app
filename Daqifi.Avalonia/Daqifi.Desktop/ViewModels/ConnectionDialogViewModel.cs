@@ -325,6 +325,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSerialDiscoveryScanning))]
+    [NotifyPropertyChangedFor(nameof(WiFiTabUsbPortHint))]
     private string? _serialDiscoveryError;
 
     /// <summary>
@@ -335,7 +336,19 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// </summary>
     // Downstream-only: no upstream counterpart.
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(WiFiTabUsbPortHint))]
     private string? _serialPortBusyHint;
+
+    /// <summary>
+    /// <see cref="SerialPortBusyHint"/> for the WiFi tab, or null. The dialog opens on that tab, and
+    /// a USB device that the search cannot open does not move it to the USB tab, so without this the
+    /// user sees an empty WiFi list and no reason (#885). Null while a WiFi device is listed, and
+    /// while the USB tab does not show the hint either. It is a hint and not a move to the USB tab,
+    /// because the busy port can belong to a device that is not a DAQiFi device.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public string? WiFiTabUsbPortHint =>
+        AvailableWiFiDevices.Count == 0 && IsSerialDiscoveryScanning ? SerialPortBusyHint : null;
 
     /// <summary>
     /// True after one full USB scan pass found no device and no other program has a port open. The
@@ -484,8 +497,17 @@ public partial class ConnectionDialogViewModel : ObservableObject
         SelectedHidDevices.CollectionChanged += (_, _) => ConnectHidCommand.NotifyCanExecuteChanged();
 
         // Each tab's "Scanning…" overlay is computed from its list, so the list changing is what re-raises it.
-        AvailableWiFiDevices.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsWiFiDiscoveryScanning));
-        AvailableSerialDevices.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsSerialDiscoveryScanning));
+        // The WiFi tab's USB hint depends on both lists.
+        AvailableWiFiDevices.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(IsWiFiDiscoveryScanning));
+            OnPropertyChanged(nameof(WiFiTabUsbPortHint));
+        };
+        AvailableSerialDevices.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(IsSerialDiscoveryScanning));
+            OnPropertyChanged(nameof(WiFiTabUsbPortHint));
+        };
 
         // The watcher holds bootloaders app-wide, so its list may already be populated before the dialog
         // opens. (Bootloaders is a ReadOnlyObservableCollection — its CollectionChanged is an explicit
