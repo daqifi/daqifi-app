@@ -93,7 +93,7 @@ public sealed class PreviousVersionImportOfferTests : IDisposable
 
         using (new FileStream(OldProfiles, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            await viewModel.ImportPreviousSessionsAsync(import);
+            await viewModel.PreviousVersionImportOffer.ImportAsync(import);
         }
 
         var retry = Assert.Single(viewModel.NotificationList);
@@ -123,7 +123,7 @@ public sealed class PreviousVersionImportOfferTests : IDisposable
         var viewModel = NewViewModel();
         using (new FileStream(OldProfiles, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            await viewModel.ImportPreviousSessionsAsync(import);
+            await viewModel.PreviousVersionImportOffer.ImportAsync(import);
         }
         viewModel.AddAppNotification("A later notice.");
 
@@ -143,7 +143,7 @@ public sealed class PreviousVersionImportOfferTests : IDisposable
         var viewModel = NewViewModel();
         using (new FileStream(OldProfiles, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            await viewModel.ImportPreviousSessionsAsync(import);
+            await viewModel.PreviousVersionImportOffer.ImportAsync(import);
         }
 
         Assert.Single(viewModel.NotificationList).Dismiss!.Execute(null);

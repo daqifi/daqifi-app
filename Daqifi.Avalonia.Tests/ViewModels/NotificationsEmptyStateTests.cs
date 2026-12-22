@@ -20,10 +20,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 ///
 /// <para>That last point is the one with teeth. <c>HasNotifications</c> is computed, so if it fails
 /// to notify the flyout keeps whichever half it drew first — an empty state stranded over a list
-/// that has items in it, which is a worse bug than the blank panel this issue is about. It is
-/// deliberately NOT derived from <c>NotificationCount</c>: several sites add to the list without
-/// touching that property, so it can lag the list's own Count
-/// (<see cref="AddingWithoutTouchingNotificationCount_StillNotifies"/> is that case).</para>
+/// that has items in it, which is a worse bug than the blank panel this issue is about.</para>
 /// </summary>
 [Collection(AppHostCollection.Name)]
 public class NotificationsEmptyStateTests
@@ -109,23 +106,22 @@ public class NotificationsEmptyStateTests
     }
 
     /// <summary>
-    /// The reason this is wired to CollectionChanged and not to <c>NotificationCount</c>. The
-    /// WiFi-firmware guard in <c>UpdateWifiFirmwareOnly</c> adds a notification and returns without
-    /// ever assigning <c>NotificationCount</c>; had the flag hung off that property, the flyout
-    /// would have gone on showing "NO NOTIFICATIONS" over a list with a message in it.
+    /// The badge follows the list itself. The WiFi flash that finds no connected device, and the
+    /// firmware code, change the list and do not report a count; the badge kept the old number.
     /// </summary>
     [Fact]
-    public void AddingWithoutTouchingNotificationCount_StillNotifies()
+    public void TheBadge_FollowsEveryChangeOfTheList()
     {
         var viewModel = NewViewModel();
-        var countBefore = viewModel.NotificationCount;
-        var raised = WatchHasNotifications(viewModel);
+        var raised = new List<string?>();
+        viewModel.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
 
         viewModel.NotificationList.Add(ANotification("Please connect device Nq1-GHOST before updating WiFi firmware."));
 
-        Assert.Equal(countBefore, viewModel.NotificationCount);   // the stale half
-        Assert.True(viewModel.HasNotifications);                  // the half the flyout binds
-        Assert.NotEmpty(raised);
+        Assert.Equal(1, viewModel.NotificationCount);
+        Assert.Equal("Notifications, 1 unread", viewModel.NotificationsButtonName);
+        Assert.Contains(nameof(DaqifiViewModel.NotificationCount), raised);
+        Assert.Contains(nameof(DaqifiViewModel.NotificationsButtonName), raised);
     }
 
     /// <summary>
