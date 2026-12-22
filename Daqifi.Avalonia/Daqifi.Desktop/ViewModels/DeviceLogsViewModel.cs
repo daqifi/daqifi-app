@@ -71,7 +71,31 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(IsBusyBarMoving))]
     [NotifyCanExecuteChangedFor(nameof(RefreshFilesCommand))]
     [NotifyCanExecuteChangedFor(nameof(DeleteFileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportFileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportAllFilesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportFileToCsvCommand))]
     private bool _isBusy;
+
+    /// <summary>
+    /// An import or an export starts only on an idle pane (#1404). <see cref="IsBusy"/> covers the
+    /// pane, and a second operation behind the cover would share its text and its Cancel.
+    /// </summary>
+    private bool IsIdle => !IsBusy;
+
+    /// <summary>
+    /// Refuses a start that did not ask <see cref="IsIdle"/>, and says why. The buttons are off
+    /// then, so this is for a caller of the command itself.
+    /// </summary>
+    private async Task<bool> RefuseWhileBusy()
+    {
+        if (!IsBusy) return false;
+
+        await ReportImportOutcome(new SdCardOutcome(
+            "SD Card In Use",
+            "The app is busy with the SD card. Wait until it finishes, or cancel it, and then try again.",
+            IsFailure: false));
+        return true;
+    }
 
     /// <summary>How much of a log has arrived from the card (#1252); null when that is not known.</summary>
     [ObservableProperty]
@@ -1155,7 +1179,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         return sb.ToString();
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ImportFile
     private async Task ImportFile(SdCardFile? file)
     {
@@ -1163,6 +1187,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // it or misattribute a failure to a different device's drawer.
         var device = SelectedDevice;
         if (file == null || device == null || !CanAccessSdCard) return;
+        if (await RefuseWhileBusy()) return;
 
         // A notice from the previous import is cleared before this one starts: the mobile head shows
         // it inline rather than in a modal the user has to dismiss, so leaving it up would have the
@@ -1237,7 +1262,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ImportAllFiles
     private async Task ImportAllFiles()
     {
@@ -1246,6 +1271,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // HasFiles, not only CanAccessSdCard: after a card-wide failure the old rows can still be in
         // DeviceFiles under the error panel, and a second batch would only fail the same way (#815).
         if (device == null || !HasFiles) return;
+        if (await RefuseWhileBusy()) return;
 
         var filesToImport = DeviceFiles.ToList();
         var outcome = new ImportAllOutcome { TotalCount = filesToImport.Count };
@@ -1389,12 +1415,13 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// WiFi SD defect (<see cref="CanAccessSdCard"/>). No <see cref="SessionStoreGate"/> claim: the
     /// app's session store is not touched. A failure is classified and reported as an import's is.
     /// </remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ExportFileToCsv(SdCardFile? file)
     {
         // Snapshot the device up front (see ImportFile).
         var device = SelectedDevice;
         if (file == null || device == null || !CanAccessSdCard) return;
+        if (await RefuseWhileBusy()) return;
 
         ClearImportOutcome();
 
@@ -1419,6 +1446,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         var showDialog = true;
         using (destination)
         {
+            // An import can start behind a save dialog that does not hold the app's window.
+            if (CanCancelBusyOperation && await RefuseWhileBusy()) return;
+
             try
             {
                 var ct = BeginCancellableBusy();
