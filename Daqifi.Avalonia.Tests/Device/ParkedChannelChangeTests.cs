@@ -385,10 +385,12 @@ public sealed class ParkedChannelChangeTests
         device.UiThread = ui;
 
         var seen = new List<bool>();
+        var seenOffUiThread = false;
         ((INotifyPropertyChanged)ai0).PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(AbstractChannel.IsActive))
             {
+                seenOffUiThread |= !ui.IsCurrent;
                 seen.Add(ai0.IsActive);
             }
         };
@@ -430,6 +432,7 @@ public sealed class ParkedChannelChangeTests
         await device.WhenChannelChangesSentAsync().WaitAsync(Patience);
         Assert.True(ai0.IsActive, "The re-enable never went out.");
         ui.RunPosted();
+        Assert.False(seenOffUiThread, "A change of AI0 was announced off the UI thread.");
         Assert.True(seen.Count > 0 && seen[^1], $"The tile last read AI0 as [{string.Join(", ", seen)}].");
         Assert.Equal("1", device.LastAdcMask());
     }
