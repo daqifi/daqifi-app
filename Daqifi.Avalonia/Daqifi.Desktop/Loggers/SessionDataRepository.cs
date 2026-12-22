@@ -331,6 +331,18 @@ public sealed class SessionDataRepository
     }
 
     /// <summary>
+    /// Whether the database still holds this recording at its ID. Ask it after the reads, before their
+    /// result is shown. The reads are by ID, which another window can delete and give to a new recording;
+    /// a <see cref="LoggingSession.RecordingId"/> is given once. So a yes proves that every read before
+    /// this call was from this recording. A session with no identity is never a match.
+    /// </summary>
+    internal bool IsStillStored(LoggingSession session)
+    {
+        using var context = _loggingContext.CreateDbContext();
+        return context.Sessions.Any(s => s.ID == session.ID && s.RecordingId != null && s.RecordingId == session.RecordingId);
+    }
+
+    /// <summary>
     /// The number of the session's sample rows that can be placed on a time axis (#237). This reads
     /// the whole session index (about 1.5 s for 9.6 million rows), so a caller must use the stored
     /// <see cref="LoggingSession.SampleCount"/> when it has one (#1136).
@@ -772,39 +784,45 @@ public sealed class SessionDataRepository
     /// fast because it leaves rows out (97% of a 10-minute 16-channel session), so a pulse of one sample
     /// is mostly not in it. A viewer shows that picture first and this one after it.
     /// </summary>
-    /// <param name="sessionId">The session to read.</param>
+    /// <param name="session">The session to read.</param>
     /// <param name="firstTime">The time of X = 0, which <see cref="LoadSampledData"/> returned.</param>
     /// <param name="holdsValue">The channels to read, and whether the line of each holds its value (digital).</param>
     /// <param name="parts">The number of parts of the time range.</param>
     /// <param name="cancellationToken">Stops the read, which takes some seconds for a long session.</param>
-    /// <returns>Null when the session is gone.</returns>
+    /// <returns>Null when the database does not hold this recording any more (<see cref="IsStillStored"/>).</returns>
     internal SampleEnvelope? LoadEnvelope(
-        int sessionId, DateTime firstTime,
+        LoggingSession session, DateTime firstTime,
         IReadOnlyDictionary<(string deviceSerial, string channelName), bool> holdsValue, int parts,
         CancellationToken cancellationToken)
     {
-        var rates = LoadSessionDeviceFrequency(sessionId);
+        var rates = LoadSessionDeviceFrequency(session.ID);
         using var context = _loggingContext.CreateDbContext();
         var connection = context.Database.GetDbConnection();
         connection.Open();
-        using var snapshot = TryBeginSessionSnapshot(connection, sessionId);
+        using var snapshot = TryBeginSessionSnapshot(connection, session.ID);
         if (snapshot is null) { return null; }
 
-        var lastTicks = FirstTicks(context.Samples.AsNoTracking().Where(s => s.LoggingSessionID == sessionId
+        var lastTicks = FirstTicks(context.Samples.AsNoTracking().Where(s => s.LoggingSessionID == session.ID
             && s.TimestampTicks >= MIN_READABLE_TICKS && s.TimestampTicks <= MAX_READABLE_TICKS), descending: true);
-        return lastTicks is null ? null : ReadEnvelope(connection, sessionId, firstTime.Ticks, lastTicks.Value,
+        if (lastTicks is null) { return null; }
+
+        var envelope = ReadEnvelope(connection, session.ID, firstTime.Ticks, lastTicks.Value,
             firstTime.Ticks, holdsValue, rates, parts, cancellationToken);
+        return IsStillStored(session) ? envelope : null;
     }
 
     /// <summary>
     /// The read of <see cref="LoadEnvelope"/> for a part of a session, from <paramref name="fromTicks"/>
     /// to <paramref name="toTicks"/> (included). About 0.3 s for a million rows on a desktop. It holds
-    /// only the reduced points in memory.
+    /// only the reduced points in memory. The means are those of the samples from
+    /// <paramref name="meansFrom"/> to <paramref name="meansTo"/> on the X axis: a zoom also reads a little
+    /// next to the visible range, for the ends of the line, and a pulse there is not in the visible mean.
     /// </summary>
     internal static SampleEnvelope ReadEnvelope(
         DbConnection connection, int sessionId, long fromTicks, long toTicks, long originTicks,
         IReadOnlyDictionary<(string deviceSerial, string channelName), bool> holdsValue,
-        IReadOnlyDictionary<string, int> rates, int parts, CancellationToken cancellationToken)
+        IReadOnlyDictionary<string, int> rates, int parts, CancellationToken cancellationToken,
+        double meansFrom = double.NegativeInfinity, double meansTo = double.PositiveInfinity)
     {
         var envelopes = holdsValue.ToDictionary(channel => channel.Key, channel => new ChannelEnvelope(
             channel.Value, rates.TryGetValue(channel.Key.deviceSerial, out var hz) && hz > 0 ? new(hz) : null));
@@ -830,8 +848,9 @@ public sealed class SessionDataRepository
             {
                 if (n % 1024 == 0) { cancellationToken.ThrowIfCancellationRequested(); }
 
-                rows.Read(reader, out var ticks, out var value)
-                    ?.Add((ticks - fromTicks) / partTicks, new DataPoint((ticks - originTicks) / 10000.0, value));
+                var channel = rows.Read(reader, out var ticks, out var value);
+                var x = (ticks - originTicks) / 10000.0;
+                channel?.Add((ticks - fromTicks) / partTicks, new DataPoint(x, value), x >= meansFrom && x <= meansTo);
             }
         }
 
@@ -859,7 +878,7 @@ public sealed class SessionDataRepository
 
         public List<PartMean> Means { get; } = [];
 
-        public void Add(long part, DataPoint point)
+        public void Add(long part, DataPoint point, bool isInMean)
         {
             if (_part < 0)
             {
@@ -878,7 +897,7 @@ public sealed class SessionDataRepository
             }
 
             _bucket.Add(point);
-            _mean.Add(point);
+            if (isInMean) { _mean.Add(point); }
             _last = point;
         }
 
@@ -1393,6 +1412,10 @@ public sealed class SessionDataRepository
     /// The stored row with the session's ID is gone, holds another recording (another
     /// <see cref="LoggingSession.RecordingId"/>), or either side has no identity. Nothing was deleted.
     /// </exception>
+    /// <exception cref="SessionNotFinishedException">
+    /// The recording has no saved end, and another window is open that can still record it. Nothing was
+    /// deleted.
+    /// </exception>
     /// <exception cref="Exception">Rethrown when the delete transaction fails.</exception>
     // @port: Daqifi.Desktop.Logger.SessionDataRepository.DeleteSession
     public void DeleteSession(LoggingSession session)
@@ -1423,13 +1446,21 @@ public sealed class SessionDataRepository
             using (var cmd = connection.CreateCommand())
             {
                 cmd.Transaction = transaction;
-                cmd.CommandText = "SELECT RecordingId FROM Sessions WHERE ID = @id";
+                cmd.CommandText = "SELECT RecordingId, SampleCount FROM Sessions WHERE ID = @id";
                 AddParameter(cmd, "@id", session.ID);
                 using var reader = cmd.ExecuteReader();
                 var stored = reader.Read() && !reader.IsDBNull(0) ? reader.GetGuid(0) : (Guid?)null;
                 if (stored is null || session.RecordingId is null || stored != session.RecordingId)
                 {
                     throw new SessionReplacedException(session.ID);
+                }
+
+                // A recording has no sample count until its window saved the last sample. Another window
+                // can still write to such a row: a delete would lose the rest of its samples, or put
+                // them into the next recording that gets the ID.
+                if (reader.IsDBNull(1) && DatabaseMigrator.AnotherWindowCanWrite(connection.DataSource))
+                {
+                    throw new SessionNotFinishedException(session.ID);
                 }
             }
 
@@ -1455,7 +1486,7 @@ public sealed class SessionDataRepository
 
             transaction.Commit();
         }
-        catch (SessionReplacedException)
+        catch (Exception ex) when (ex is SessionReplacedException or SessionNotFinishedException)
         {
             // Nothing was deleted (the transaction rolls back unused). Expected, not a fault: the
             // caller tells the user and shows what is stored now.

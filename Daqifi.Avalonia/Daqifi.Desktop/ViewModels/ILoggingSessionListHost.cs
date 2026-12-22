@@ -34,10 +34,10 @@ public interface ILoggingSessionListHost
     LoggingSession SelectedLoggingSession { set; }
 
     /// <summary>
-    /// The ID of the session the logged-data plot shows, or null when no session is open. A single
-    /// delete clears the plot when it deletes this session (#998). Downstream addition.
+    /// The session the logged-data plot shows, or null when no session is open. The list clears the plot
+    /// when this session is deleted (#998) or replaced by another recording. Downstream addition.
     /// </summary>
-    int? DisplayedSessionId { get; }
+    LoggingSession? DisplayedSession { get; }
 
     /// <summary>
     /// Opens or closes the session drawer, which shows <see cref="SelectedLoggingSession"/>. A single

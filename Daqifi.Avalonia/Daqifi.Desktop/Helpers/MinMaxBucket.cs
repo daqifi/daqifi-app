@@ -46,6 +46,7 @@ internal struct MinMaxBucket
         var (earlier, later) = _lowest.X <= _highest.X ? (_lowest, _highest) : (_highest, _lowest);
         output.Add(earlier);
         if (later.Y != earlier.Y) { output.Add(later); }
-        if (holdsValue && _lastChange.X > later.X) { output.Add(_lastChange); }
+        // The value and not only the time: the change back can have the timestamp of the pulse.
+        if (holdsValue && (_lastChange.X > later.X || _lastChange.Y != later.Y)) { output.Add(_lastChange); }
     }
 }

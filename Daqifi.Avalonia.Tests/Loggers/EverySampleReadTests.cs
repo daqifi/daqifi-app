@@ -1,7 +1,5 @@
-using System.Collections.Concurrent;
 using System.Reflection;
 using Daqifi.Avalonia.Views.Mobile;
-using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Microsoft.Data.Sqlite;
@@ -33,7 +31,7 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
         /// <summary>The mean of all samples of the analog channel.</summary>
         public static readonly double AnalogMean = Enumerable.Range(0, Samples).Average(AnalogValue);
 
-        private static double AnalogValue(int i) => Pulses.Contains(i) ? 6.0 : 1.01 + i % 9 * 0.01;
+        public static double AnalogValue(int i) => Pulses.Contains(i) ? 6.0 : 1.01 + i % 9 * 0.01;
 
         private readonly string _directory =
             Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "every-sample-" + Guid.NewGuid().ToString("N"));
@@ -61,12 +59,14 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
     [Fact]
     public async Task The_desktop_plot_shows_each_pulse_after_the_read_of_every_sample()
     {
-        using var logger = OpenOnDesktop(out var ui);
+        using var contexts = new HeldContexts(session.Database);
+        using var logger = OpenOnDesktop(contexts);
         AssertPulses(LongSession.Pulses, Points(logger.PlotModel, Analog), shown: false);
         AssertPulses(LongSession.Pulses, Points(logger.PlotModel, Digital), shown: false);
         Assert.True(logger.IsRefiningData);
 
-        await ui.RunUntil(() => !logger.IsRefiningData);
+        contexts.LetGo();
+        await ReadEnds(logger);
 
         AssertPulses(LongSession.Pulses, Points(logger.PlotModel, Analog), shown: true);
         AssertPulses(LongSession.Pulses, Points(logger.PlotModel, Digital), shown: true);
@@ -74,9 +74,7 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
         Assert.Equal(string.Empty, logger.PlotModel.Subtitle);
 
         // The statistics have the pulse, and a mean of all samples: not of the lowest and highest of each part.
-        ((IPlotModel)logger.PlotModel).Update(true);
-        logger.RefreshVisibleRangeStats();
-        var stats = logger.LegendItems.Single(item => item.ChannelName == "AI0").VisibleStats;
+        var stats = StatsOf(logger, "AI0");
         Assert.Equal(6.0, stats.Max);
         Assert.Equal(LongSession.AnalogMean, stats.Mean, 6);
         Assert.False(stats.IsExact);
@@ -85,20 +83,21 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
     [Fact]
     public async Task A_zoom_on_the_desktop_shows_each_pulse_at_once_and_then_with_every_sample_next_to_it()
     {
-        using var logger = OpenOnDesktop(out var ui);
-        await ui.RunUntil(() => !logger.IsRefiningData);
+        using var contexts = new HeldContexts(session.Database);
+        using var logger = OpenOnDesktop(contexts);
+        contexts.LetGo();
+        await ReadEnds(logger);
         double from = 7_000, to = 23_000;
         var inView = LongSession.Pulses.Where(p => p >= from && p <= to).ToArray();
         Assert.Equal(2, inView.Length);
 
-        logger.PlotModel.Axes.First(a => a.Key == "Time").Zoom(from, to);
-        ((IPlotModel)logger.PlotModel).Update(true);
-        typeof(DatabaseLogger).GetMethod("UpdateMainPlotViewport", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(logger, [true]);
+        contexts.Hold();
+        Zoom(logger, from, to);
         AssertPulses(inView, Points(logger.PlotModel, Analog), shown: true);
         Assert.True(logger.IsRefiningData);
 
-        await ui.RunUntil(() => !logger.IsRefiningData);
+        contexts.LetGo();
+        await ReadEnds(logger);
 
         foreach (var channel in new[] { Analog, Digital })
         {
@@ -109,62 +108,186 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
         }
     }
 
-    [Fact]
-    public async Task The_phone_plot_shows_each_pulse_after_the_read_of_every_sample()
+    /// <summary>A zoom also reads a little next to the visible range. A pulse there is not in the mean.</summary>
+    [Theory]
+    [InlineData(1, 6_000, false)]
+    [InlineData(0, 6_000, true)]
+    [InlineData(-1, 6_000, true)]
+    [InlineData(1, 200_000, false)] // so wide that the zoom reads no more
+    public async Task The_visible_mean_has_only_the_visible_samples(int startsAfterPulse, int width, bool hasPulse)
     {
-        var repository = new SessionDataRepository(TestDatabase.Contexts(session.Database), new RecordingAppLogger());
-        var viewer = new LoggedSessionsMobileViewModel(static () => [], static action => { action(); return Task.CompletedTask; });
-        var built = viewer.BuildSessionPlot(repository, new LoggingSession(1, "Session 1"), CancellationToken.None)!.Value;
-        AssertPulses(LongSession.Pulses, Points(built.model, Analog), shown: false);
-        var before = Points(built.model, Analog).Count;
+        using var contexts = new HeldContexts(session.Database);
+        using var logger = OpenOnDesktop(contexts);
+        contexts.LetGo();
+        await ReadEnds(logger);
+        double from = LongSession.Pulses[0] + startsAfterPulse, to = from + width;
 
-        var draw = await Task.Run(() => LoggedSessionsMobileViewModel.ReadEverySample(
-            repository, 1, built.sampledFrom!.Value, built.model, CancellationToken.None));
-        AssertPulses(LongSession.Pulses, Points(built.model, Analog), shown: false);
-        draw();
+        Zoom(logger, from, to);
+        await ReadEnds(logger);
 
-        AssertPulses(LongSession.Pulses, Points(built.model, Analog), shown: true);
-        AssertPulses(LongSession.Pulses, Points(built.model, Digital), shown: true);
-        // The phone draws about as many points as before, so a pan stays as fast.
-        Assert.InRange(Points(built.model, Analog).Count, 1, before);
+        var stats = StatsOf(logger, "AI0");
+        var visible = Enumerable.Range((int)from, width + 1).Select(LongSession.AnalogValue).ToList();
+        if (width > 10_000)
+        {
+            Assert.Equal(visible.Average(), stats.Mean, 4);
+        }
+        else
+        {
+            Assert.Equal(hasPulse ? 6.0 : 1.09, stats.Max, 9);
+            Assert.Equal(visible.Average(), stats.Mean, 9);
+        }
+    }
+
+    /// <summary>
+    /// An SD log can have two readings of a channel with one timestamp. The fast load keeps the first, also
+    /// when it reads every row, as it does with these 120,000.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_pulse_with_the_timestamp_of_the_sample_before_it_shows(bool sameTime)
+    {
+        const int pulse = 110_001;
+        var directory = Directory.CreateTempSubdirectory("daqifi-every-sample-").FullName;
+        try
+        {
+            var path = CreateDatabase(directory);
+            Insert(path, 1, 1000, Enumerable.Range(0, 120_000).Select(i =>
+                (Analog, Start + (sameTime && i == pulse ? i - 1 : i) * 10_000L, i == pulse ? 6.0 : 1.0)));
+            using var contexts = new HeldContexts(path);
+            using var logger = OpenOnDesktop(contexts, path);
+            contexts.LetGo();
+            await ReadEnds(logger);
+            Assert.Contains(Points(logger.PlotModel, Analog), p => p.Y == 6);
+            Assert.Equal(6, StatsOf(logger, "AI0").Max);
+
+            var (model, draw) = OpenOnPhone(path);
+            draw!();
+            Assert.Contains(Points(model, Analog), p => p.Y == 6);
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { /* best-effort cleanup */ }
+        }
     }
 
     [Fact]
-    public async Task Another_session_stops_the_read_and_a_purge_waits_for_it()
+    public void The_phone_plot_shows_each_pulse_after_the_read_of_every_sample()
     {
-        using var logger = OpenOnDesktop(out var ui);
+        var (model, draw) = OpenOnPhone(session.Database);
+        AssertPulses(LongSession.Pulses, Points(model, Analog), shown: false);
+        var before = Points(model, Analog).Count;
+        draw!();
+
+        AssertPulses(LongSession.Pulses, Points(model, Analog), shown: true);
+        AssertPulses(LongSession.Pulses, Points(model, Digital), shown: true);
+        // The phone draws about as many points as before, so a pan stays as fast.
+        Assert.InRange(Points(model, Analog).Count, 1, before);
+    }
+
+    [Fact]
+    public async Task A_plot_that_is_cleared_stays_empty_and_a_purge_waits_for_the_read()
+    {
+        using var contexts = new HeldContexts(session.Database);
+        using var logger = OpenOnDesktop(contexts);
         logger.ClearPlot();
         Assert.False(logger.IsRefiningData);
-        await ui.RunUntilIdle(EnvelopeRead(logger));
+        contexts.LetGo();
+        await EnvelopeRead(logger);
         Assert.Empty(logger.PlotModel.Series);
 
-        using var purged = OpenOnDesktop(out ui);
+        contexts.Hold();
+        using var purged = OpenOnDesktop(contexts);
+        contexts.LetGo();
         purged.SuspendConsumer();
         Assert.True(EnvelopeRead(purged).IsCompleted);
         purged.ResumeConsumer();
 
         // The purge can fail, and the session is then still open: the plot must not say that it is complete.
-        await ui.RunUntil(() => !purged.IsRefiningData);
+        await ReadEnds(purged);
         // On a slow test machine, the read can end before the purge stops it.
-        var stopped = await (Task<SessionDataRepository.SampleEnvelope?>)EnvelopeRead(purged) is null;
+        var stopped = await EnvelopeRead(purged) is null;
         Assert.Equal(stopped, purged.PlotModel.Subtitle.Contains("Short pulses can be missing", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task The_same_recording_opened_again_during_the_read_shows_each_pulse_once_it_is_read()
+    public async Task The_same_recording_opened_again_during_the_read_shows_each_pulse()
     {
-        using var logger = OpenOnDesktop(out var ui);
+        using var contexts = new HeldContexts(session.Database);
+        using var logger = OpenOnDesktop(contexts);
         var first = EnvelopeRead(logger);
-        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
-        Assert.True(logger.IsRefiningData);
-        await ui.RunUntil(() => !logger.IsRefiningData);
-        await ui.RunUntilIdle(first);
+        contexts.Open(() => logger.DisplayLoggingSession(new LoggingSession(1, "Session 1").AsStored(session.Database)));
+        contexts.LetGo();
+        Assert.Null(await first);
+        await ReadEnds(logger);
 
         Assert.Equal(2, logger.PlotModel.Series.Count);
         Assert.Equal(2, logger.MinimapPlotModel.Series.Count);
         AssertPulses(LongSession.Pulses, Points(logger.PlotModel, Analog), shown: true);
         AssertPulses(LongSession.Pulses, Points(logger.PlotModel, Digital), shown: true);
         Assert.Equal(string.Empty, logger.PlotModel.Subtitle);
+    }
+
+    /// <summary>
+    /// Another window deletes the recording and stores a new one at its ID (#1385) while the app reads every
+    /// sample: before the read opens its first connection, its second one, and the one that looks for it.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task A_recording_that_is_replaced_during_the_read_leaves_the_plot(int beforeConnection)
+    {
+        var directory = Directory.CreateTempSubdirectory("daqifi-every-sample-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "test.db");
+            File.Copy(session.Database, path);
+            using var contexts = new HeldContexts(path);
+            var connections = 0;
+            var replaced = false;
+            contexts.BeforeConnection = () =>
+            {
+                if (Interlocked.Increment(ref connections) != beforeConnection) { return; }
+
+                Replace(path);
+                replaced = true;
+            };
+            using var logger = OpenOnDesktop(contexts, path);
+            var gone = new List<int>();
+            logger.RecordingGone += gone.Add;
+            Assert.NotEmpty(logger.PlotModel.Series);
+
+            contexts.LetGo();
+            await ReadEnds(logger);
+
+            Assert.True(replaced);
+            Assert.Equal([1], gone);
+            Assert.Null(logger.CurrentSession);
+            Assert.Empty(logger.PlotModel.Series);
+            Assert.False(logger.HasSessionData);
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { /* best-effort cleanup */ }
+        }
+    }
+
+    [Fact]
+    public void The_phone_does_not_draw_a_recording_that_was_replaced_during_the_read()
+    {
+        var directory = Directory.CreateTempSubdirectory("daqifi-every-sample-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "test.db");
+            File.Copy(session.Database, path);
+            var (_, draw) = OpenOnPhone(path, beforeRead: () => Replace(path));
+            Assert.Null(draw);
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { /* best-effort cleanup */ }
+        }
     }
 
     /// <summary>A recording that runs writes to the same database while the app reads a finished one.</summary>
@@ -177,7 +300,7 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
             var path = Path.Combine(directory, "test.db");
             File.Copy(session.Database, path);
             var repository = new SessionDataRepository(TestDatabase.Contexts(path), new RecordingAppLogger());
-            var read = Task.Run(() => repository.LoadEnvelope(1, new DateTime(Start),
+            var read = Task.Run(() => repository.LoadEnvelope(Stored(path), new DateTime(Start),
                 new Dictionary<(string, string), bool> { [Analog] = false, [Digital] = true }, 3000, CancellationToken.None));
 
             var recorded = 1;
@@ -205,7 +328,7 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
     {
         var repository = new SessionDataRepository(TestDatabase.Contexts(session.Database), new RecordingAppLogger());
         Assert.Throws<OperationCanceledException>(() => repository.LoadEnvelope(
-            1, new DateTime(Start), new Dictionary<(string, string), bool> { [Analog] = false }, 3000, new CancellationToken(true)));
+            Stored(session.Database), new DateTime(Start), new Dictionary<(string, string), bool> { [Analog] = false }, 3000, new CancellationToken(true)));
     }
 
     /// <summary>Random sessions, each compared with a plain search of all its rows.</summary>
@@ -238,7 +361,7 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
             var repository = new SessionDataRepository(contexts, new RecordingAppLogger());
             const int parts = 137;
             var envelope = repository.LoadEnvelope(
-                1, new DateTime(Start), channels.ToDictionary(c => c, c => c.Item2 == "DIO0"), parts, CancellationToken.None)!;
+                Stored(path), new DateTime(Start), channels.ToDictionary(c => c, c => c.Item2 == "DIO0"), parts, CancellationToken.None)!;
 
             var all = channels.ToDictionary(c => c, c => rows.Where(r => r.Channel == c)
                 .Select(r => new DataPoint((r.Ticks - Start) / 10000.0, r.Value)).ToList());
@@ -272,49 +395,102 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
         }
     }
 
-    private DatabaseLogger OpenOnDesktop(out UiQueue ui)
+    /// <summary>Opens the first picture. The read of every sample waits until <paramref name="contexts"/> lets it go.</summary>
+    private DatabaseLogger OpenOnDesktop(HeldContexts contexts, string? path = null)
     {
-        ui = new UiQueue();
-        var logger = new DatabaseLogger(TestDatabase.Contexts(session.Database)) { UiThread = ui };
-        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
+        var logger = new DatabaseLogger(contexts);
+        contexts.Open(() => logger.DisplayLoggingSession(Stored(path ?? session.Database)));
         return logger;
     }
 
-    /// <summary>Stands in for the UI thread: the work of a background read waits until the test runs it.</summary>
-    private sealed class UiQueue : UiThread
+    /// <summary>The first picture of the phone, and the change that the read of every sample makes to it.</summary>
+    private static (PlotModel Model, Action? Draw) OpenOnPhone(string path, Action? beforeRead = null)
     {
-        private readonly int _testThread = Environment.CurrentManagedThreadId;
-        private readonly ConcurrentQueue<Action> _waiting = new();
-
-        public override bool IsCurrent => Environment.CurrentManagedThreadId == _testThread;
-
-        public override void Post(Action action) => _waiting.Enqueue(action);
-
-        public override void Invoke(Action action)
-        {
-            if (IsCurrent) { action(); } else { Post(action); }
-        }
-
-        public async Task RunUntil(Func<bool> done)
-        {
-            var end = DateTime.UtcNow + TimeSpan.FromSeconds(60);
-            while (!done())
-            {
-                Assert.True(DateTime.UtcNow < end, "the read did not finish");
-                if (_waiting.TryDequeue(out var action)) { action(); } else { await Task.Delay(5); }
-            }
-        }
-
-        public async Task RunUntilIdle(Task read)
-        {
-            await read;
-            await Task.Delay(50);
-            while (_waiting.TryDequeue(out var action)) { action(); }
-        }
+        var repository = new SessionDataRepository(TestDatabase.Contexts(path), new RecordingAppLogger());
+        var viewer = new LoggedSessionsMobileViewModel(static () => [], static action => { action(); return Task.CompletedTask; });
+        var opened = Stored(path);
+        var built = viewer.BuildSessionPlot(repository, opened, CancellationToken.None)!.Value;
+        beforeRead?.Invoke();
+        return (built.model, LoggedSessionsMobileViewModel.ReadEverySample(
+            repository, opened, built.sampledFrom!.Value, built.model, CancellationToken.None));
     }
 
-    private static Task EnvelopeRead(DatabaseLogger logger) => (Task)typeof(DatabaseLogger)
-        .GetField("_envelopeRead", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(logger)!;
+    private static LoggingSession Stored(string path) => new LoggingSession(1, "Session 1").AsStored(path);
+
+    private static void Replace(string path)
+    {
+        using (var connection = new SqliteConnection(TestDatabase.ConnectionString(path)))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM Samples WHERE LoggingSessionID = 1; " +
+                "DELETE FROM SessionDeviceMetadata WHERE LoggingSessionID = 1; DELETE FROM Sessions WHERE ID = 1";
+            command.ExecuteNonQuery();
+        }
+
+        Insert(path, 1, 1000, Enumerable.Range(0, 10).Select(i => (Analog, Start + i * 10_000L, 3.0)));
+    }
+
+    private static void Zoom(DatabaseLogger logger, double from, double to)
+    {
+        logger.PlotModel.Axes.First(a => a.Key == PlotModelFactory.TIME_AXIS_KEY).Zoom(from, to);
+        ((IPlotModel)logger.PlotModel).Update(true);
+        typeof(DatabaseLogger).GetMethod("UpdateMainPlotViewport", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(logger, [true]);
+    }
+
+    private static VisibleRangeStats StatsOf(DatabaseLogger logger, string channel)
+    {
+        ((IPlotModel)logger.PlotModel).Update(true);
+        logger.RefreshVisibleRangeStats();
+        return logger.LegendItems.Single(item => item.ChannelName == channel).VisibleStats;
+    }
+
+    private static Task ReadEnds(DatabaseLogger logger) =>
+        Eventually.True(() => !logger.IsRefiningData, "The read of the samples did not finish.");
+
+    private static Task<SessionDataRepository.SampleEnvelope?> EnvelopeRead(DatabaseLogger logger) =>
+        (Task<SessionDataRepository.SampleEnvelope?>)typeof(DatabaseLogger)
+            .GetField("_envelopeRead", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(logger)!;
+
+    /// <summary>
+    /// The contexts of a database, where a background read waits for its connection until the test lets it
+    /// go. So a test sees the plot as it is before that read, and there is no race with it.
+    /// </summary>
+    private sealed class HeldContexts(string path) : IDbContextFactory<LoggingContext>, IDisposable
+    {
+        private readonly ManualResetEventSlim _letGo = new();
+        private readonly ThreadLocal<bool> _isOpening = new();
+
+        /// <summary>Runs before each connection of a background read.</summary>
+        public Action? BeforeConnection { get; set; }
+
+        /// <summary>Runs <paramref name="open"/>, whose own reads on this thread do not wait.</summary>
+        public void Open(Action open)
+        {
+            _isOpening.Value = true;
+            try { open(); }
+            finally { _isOpening.Value = false; }
+        }
+
+        public void Hold() => _letGo.Reset();
+
+        public void LetGo() => _letGo.Set();
+
+        public LoggingContext CreateDbContext()
+        {
+            if (!_isOpening.Value)
+            {
+                _letGo.Wait(TimeSpan.FromSeconds(60));
+                BeforeConnection?.Invoke();
+            }
+
+            return TestDatabase.Contexts(path).CreateDbContext();
+        }
+
+        // A test that failed can have a read that still waits.
+        public void Dispose() => _letGo.Set();
+    }
 
     private static List<DataPoint> Points(PlotModel model, (string, string) channel) =>
         Drawn(model.Series.OfType<LineSeries>().Single(s => channel.Equals(s.Tag)));

@@ -58,7 +58,6 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     private bool _viewportDirty;
     private DispatcherTimer _viewportThrottleTimer;
     private DispatcherTimer _settleTimer;
-    private int? _currentSessionId;
     private CancellationTokenSource? _fetchCts;
 
     /// <summary>Stops the read of every sample of the open session; null when none runs.</summary>
@@ -421,7 +420,6 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         UiThread.Invoke(() =>
         {
             _firstTime = null;
-            _currentSessionId = null;
             _lastViewportMin = double.NaN;
             _lastViewportMax = double.NaN;
             _fetchCts?.Cancel();
@@ -488,7 +486,6 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             // report a database error as a session that opened and turned out to be empty (#262
             // review). Both success paths set it inside a Dispatcher.Invoke they already make.
             ClearPlot();
-            _currentSessionId = session.ID;
 
             var tempSeriesList = new List<LineSeries>();
             var tempLegendItemsList = new List<LoggedSeriesLegendItem>();
@@ -510,6 +507,18 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             var localPoints = initial.Points;
             var localFirstTime = initial.FirstTime;
             var readWholeSession = initial.ReadWholeSession;
+
+            // The header shows the stored count of a finished session. Only a session that has none
+            // (one that is still recording, or one that did not stop cleanly) pays for a COUNT of
+            // its rows, which takes 1.5 s or more on a 10-minute 16-channel session (#1136).
+            var sampleCount = initial.IsEmpty ? 0 : session.SampleCount ?? _sessionDataRepository.CountReadableSamples(session.ID);
+
+            // After the last read of this phase; see IsStillStored.
+            if (!_sessionDataRepository.IsStillStored(session))
+            {
+                LeaveRecordingThatIsGone(session);
+                return;
+            }
 
             if (initial.IsEmpty)
             {
@@ -552,11 +561,6 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             // Snapshot channel keys before the swap — after the swap, localPoints
             // becomes UI-owned and must not be accessed from this background thread.
             var channelKeys = localPoints.Keys.ToList();
-
-            // The header shows the stored count of a finished session. Only a session that has none
-            // (one that is still recording, or one that did not stop cleanly) pays for a COUNT of
-            // its rows, which takes 1.5 s or more on a 10-minute 16-channel session (#1136).
-            var sampleCount = session.SampleCount ?? _sessionDataRepository.CountReadableSamples(session.ID);
 
             // Show the initial data immediately — swap local data to shared state on UI thread
             var initialGaps = LoggedPlotGaps.Find(localPoints, localDeviceFrequency);
@@ -609,9 +613,18 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 // load at INITIAL_LOAD_POINTS, so its value spread may be missing
                 // extrema from later rows — rebuild each channel as an exact
                 // min/max vertical segment aggregated in SQL over all rows.
-                if (phase2FirstTime == null)
+                var spreadPoints = phase2FirstTime == null
+                    ? SessionDataRepository.LoadSingleTickValueSpread(_loggingContext, session.ID, channelKeys)
+                    : null;
+
+                if (!_sessionDataRepository.IsStillStored(session))
                 {
-                    var spreadPoints = SessionDataRepository.LoadSingleTickValueSpread(_loggingContext, session.ID, channelKeys);
+                    LeaveRecordingThatIsGone(session);
+                    return;
+                }
+
+                if (spreadPoints != null)
+                {
                     var spreadMinimapData = PrepareMinimapData(tempSeriesList, spreadPoints, new LoggedPlotGaps());
                     UiThread.Invoke(() =>
                     {
@@ -660,10 +673,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     _lastViewportMax = double.NaN;
                     PlotModel.InvalidatePlot(true);
 
-                    if (coverage is { ReadEveryRow: false })
-                    {
-                        ReadEverySample(session.ID, phase2FirstTime.Value, tempSeriesList);
-                    }
+                    // Also when the seeks read every row: they keep only the first of the readings of a
+                    // channel that have one timestamp, and an SD log can have such readings.
+                    ReadEverySample(session, phase2FirstTime.Value, tempSeriesList);
                 });
             }
         }
@@ -679,19 +691,22 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// plot shows a part of the samples and can miss a short pulse, and <see cref="IsRefiningData"/> is
     /// true. Call it on the UI thread.
     /// </summary>
-    private void ReadEverySample(int sessionId, DateTime firstTime, List<LineSeries> seriesList)
+    private void ReadEverySample(LoggingSession session, DateTime firstTime, List<LineSeries> seriesList)
     {
         // Two opens at the same time: the read of the first one is of no use.
         _envelopeCts?.Cancel();
         var cts = _envelopeCts = new CancellationTokenSource();
         var holdsValue = HoldsValue(seriesList);
         IsRefiningData = true;
+        var isGone = false;
         var read = Task.Run(() =>
         {
             try
             {
-                return _sessionDataRepository.LoadEnvelope(
-                    sessionId, firstTime, holdsValue, SessionDataRepository.SAMPLED_POINTS_PER_CHANNEL, cts.Token);
+                var envelope = _sessionDataRepository.LoadEnvelope(
+                    session, firstTime, holdsValue, SessionDataRepository.SAMPLED_POINTS_PER_CHANNEL, cts.Token);
+                isGone = envelope is null;
+                return envelope;
             }
             catch (OperationCanceledException)
             {
@@ -715,6 +730,12 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 if (_envelopeCts != cts) { return; }
 
                 _envelopeCts = null;
+                if (isGone)
+                {
+                    LeaveRecordingThatIsGone(session);
+                    return;
+                }
+
                 if (envelope is null || minimapData is null)
                 {
                     IsRefiningData = _fetchCts is not null;
@@ -743,6 +764,20 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     private static Dictionary<(string deviceSerial, string channelName), bool> HoldsValue(IEnumerable<LineSeries> seriesList) =>
         seriesList.Where(series => series.Tag is (string, string))
             .ToDictionary(series => ((string, string))series.Tag, series => series is ChannelLineSeries { IsDigital: true });
+
+    /// <summary>
+    /// Raised with the session ID, on any thread, when the plot found that the recording it must show is
+    /// not in the database any more: another window deleted it, and its ID can hold a new recording. The
+    /// plot is empty then. Downstream addition.
+    /// </summary>
+    internal event Action<int>? RecordingGone;
+
+    private void LeaveRecordingThatIsGone(LoggingSession session)
+    {
+        _appLogger.Warning($"Session {session.ID} is not the recording that the list shows any more, so its data is not shown.");
+        ClearPlot();
+        RecordingGone?.Invoke(session.ID);
+    }
 
     /// <summary>
     /// Prepares downsampled minimap series data from the given point dictionary on the background thread.
@@ -1114,7 +1149,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.FetchViewportDataFromDb
     private void FetchViewportDataFromDb(double visibleMin, double visibleMax)
     {
-        if (!_currentSessionId.HasValue || !_firstTime.HasValue)
+        if (CurrentSession is not { } session || !_firstTime.HasValue)
         {
             return;
         }
@@ -1125,7 +1160,6 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         _fetchCts = new CancellationTokenSource();
         var ct = _fetchCts.Token;
 
-        var sessionId = _currentSessionId.Value;
         var firstTimeTicks = _firstTime.Value.Ticks;
         var holdsValue = HoldsValue(PlotModel.Series.OfType<LineSeries>());
         var rates = _sessionDeviceFrequencyHz;
@@ -1149,7 +1183,15 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 var connection = context.Database.GetDbConnection();
                 connection.Open();
                 window = SessionDataRepository.ReadEnvelope(
-                    connection, sessionId, minTicks, maxTicks, firstTimeTicks, holdsValue, rates, MAIN_PLOT_BUCKET_COUNT, ct);
+                    connection, session.ID, minTicks, maxTicks, firstTimeTicks, holdsValue, rates, MAIN_PLOT_BUCKET_COUNT, ct,
+                    meansFrom: visibleMin, meansTo: visibleMax);
+
+                if (!_sessionDataRepository.IsStillStored(session))
+                {
+                    ct.ThrowIfCancellationRequested(); // the plot shows something else already
+                    LeaveRecordingThatIsGone(session);
+                    return;
+                }
             }
             catch (OperationCanceledException)
             {

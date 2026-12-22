@@ -516,7 +516,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 catch (Exception ex)
                 {
                     _appLogger.Error(ex, "Mobile: export save-picker failed");
-                    StatusMessage = "Unable to open the export picker.";
+                    StatusMessage = "Couldn't open the file picker. Nothing was exported. Try again.";
                     return;
                 }
                 // Null is only ever a cancel now: no picked file is refused for lacking a path.
@@ -554,7 +554,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 catch (Exception ex)
                 {
                     _appLogger.Error(ex, "Mobile: export folder-picker failed");
-                    StatusMessage = "Unable to open the folder picker.";
+                    StatusMessage = "Couldn't open the folder picker. Nothing was exported. Try again.";
                     return;
                 }
                 if (folder is null) { return; }
@@ -833,8 +833,17 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             if (built?.sampledFrom is { } firstTime)
             {
                 var model = built.Value.model;
-                var draw = await Task.Run(() => ReadEverySample(repo, session.ID, firstTime, model, cts.Token), cts.Token);
-                await Dispatcher.UIThread.InvokeAsync(() => { if (token == _viewToken) { draw(); } });
+                var draw = await Task.Run(() => ReadEverySample(repo, session, firstTime, model, cts.Token), cts.Token);
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    if (token != _viewToken) { return; }
+
+                    if (draw is not null) { draw(); return; }
+
+                    ViewerChannels.Clear();
+                    SessionPlotModel = null;
+                    ViewerStatus = SessionGone;
+                });
             }
         }
         catch (OperationCanceledException)
@@ -865,6 +874,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         }
     }
 
+    /// <summary>The viewer's status when the recording was deleted while the viewer read its samples.</summary>
+    internal const string SessionGone = "This session is no longer stored. Close it and tap Refresh.";
+
     /// <summary>The notice over a plot that shows only a part of the samples, after the read of all failed.</summary>
     internal const string NotEverySampleRead =
         "Not all samples could be read. Short pulses can be missing. Close the session and open it again.";
@@ -879,15 +891,17 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>
     /// Reads every sample of a session whose first picture holds only a part of them
     /// (<see cref="SessionDataRepository.LoadEnvelope"/>), so that a pulse of one sample shows too.
-    /// Returns the change to the plot, which the caller runs on the UI thread. The zoom stays as it is.
+    /// Returns the change to the plot, which the caller runs on the UI thread, or null when this recording
+    /// is not stored any more. The zoom stays as it is.
     /// </summary>
-    internal static Action ReadEverySample(
-        SessionDataRepository repo, int sessionId, DateTime firstTime, PlotModel model, CancellationToken ct)
+    internal static Action? ReadEverySample(
+        SessionDataRepository repo, LoggingSession session, DateTime firstTime, PlotModel model, CancellationToken ct)
     {
         var lines = model.Series.OfType<ChannelLineSeries>().ToDictionary(line => ((string, string))line.Tag);
         var envelope = repo.LoadEnvelope(
-                sessionId, firstTime, lines.ToDictionary(line => line.Key, line => line.Value.IsDigital), VIEWER_PARTS, ct)
-            ?? throw new InvalidOperationException("The session is no longer stored.");
+            session, firstTime, lines.ToDictionary(line => line.Key, line => line.Value.IsDigital), VIEWER_PARTS, ct);
+        if (envelope is null) { return null; }
+
         var drawn = lines.ToDictionary(line => line.Value, line => envelope.Gaps.Apply(line.Key, envelope.Points[line.Key]));
         return () =>
         {
@@ -988,7 +1002,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             }
 
             var firstTime = repo.LoadSampledData(sessionId, initial.Channels.Count, points, out coverage);
-            sampledFrom = coverage is { ReadEveryRow: false } ? firstTime : null;
+            sampledFrom = firstTime;
             if (firstTime is null && _factory is not null)
             {
                 // Degenerate case: every sample shares one timestamp, so LoadSampledData can't

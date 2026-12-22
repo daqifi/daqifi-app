@@ -112,7 +112,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     public async Task A_registered_window_stops_a_migration_before_its_backup()
     {
         StartUpWithSamples();
-        using var otherWindow = RegisterAsAnotherWindow(DatabasePath);
+        using var otherWindow = TestDatabase.RegisterAsAnotherWindow(DatabasePath);
         var migration = new WriteThenFailContexts(this);
         var waitingCalls = 0;
 
@@ -136,7 +136,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     public async Task The_migration_goes_on_when_the_other_window_closes()
     {
         StartUpWithSamples();
-        var otherWindow = RegisterAsAnotherWindow(DatabasePath);
+        var otherWindow = TestDatabase.RegisterAsAnotherWindow(DatabasePath);
 
         await Task.Run(() => DatabaseMigrator.ApplyMigrations(
             TestDatabase.Contexts(DatabasePath),
@@ -229,7 +229,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     public async Task A_window_on_another_data_directory_does_not_stop_the_migration()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(OtherDataDirectoryDatabasePath)!);
-        using var otherWindow = RegisterAsAnotherWindow(OtherDataDirectoryDatabasePath);
+        using var otherWindow = TestDatabase.RegisterAsAnotherWindow(OtherDataDirectoryDatabasePath);
         DatabaseMigrator.RegisterWindow(OtherDataDirectoryDatabasePath).Dispose();
 
         await Task.Run(() => DatabaseMigrator.ApplyMigrations(
@@ -247,7 +247,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     {
         StartUpWithSamples();
         DatabaseMigrator.RegisterWindow(DatabasePath).Dispose();
-        using var otherWindow = RegisterAsAnotherWindow(DatabasePath);
+        using var otherWindow = TestDatabase.RegisterAsAnotherWindow(DatabasePath);
 
         var refused = Assert.Throws<DatabaseReplacementException>(
             () => DatabaseMigrator.ReplaceWithEmptyDatabase(TestDatabase.Contexts(DatabasePath), DatabasePath));
@@ -277,7 +277,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     public void A_corrupt_database_is_not_quarantined_while_another_window_is_registered()
     {
         File.WriteAllText(DatabasePath, "this is not a SQLite database, and it is long enough to have a header");
-        using var otherWindow = RegisterAsAnotherWindow(DatabasePath);
+        using var otherWindow = TestDatabase.RegisterAsAnotherWindow(DatabasePath);
 
         Assert.Throws<SqliteException>(() => DatabaseMigrator.PrepareMigration(TestDatabase.Contexts(DatabasePath), DatabasePath));
 
@@ -406,15 +406,6 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
         DeviceSerialNo = "SN0001",
         Color = "#FF2196F3"
     };
-
-    /// <summary>The registration file that a running window holds, from another process.</summary>
-    private static FileStream RegisterAsAnotherWindow(string databasePath)
-    {
-        var directory = DatabaseMigrator.WindowLocksDirectory(databasePath);
-        Directory.CreateDirectory(directory);
-        return new FileStream(Path.Combine(directory, Guid.NewGuid().ToString("N") + ".lock"),
-            FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, bufferSize: 1, FileOptions.DeleteOnClose);
-    }
 
     /// <summary>The exclusive lock that a migration holds, from another process.</summary>
     private static FileStream MigrateAsAnotherProcess(string databasePath) => new(
