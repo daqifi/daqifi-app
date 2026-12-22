@@ -119,7 +119,7 @@ public sealed partial class LivePlot : Control
     private static readonly Pen CursorPen = new(new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF)), 1);
     private static readonly IBrush CursorLabelFill = new SolidColorBrush(Color.FromRgb(0x1E, 0x2A, 0x33));
     private static readonly Dictionary<uint, IBrush> SeriesBrushes = [];
-    private static readonly Dictionary<uint, IBrush> DigitalTextBrushes = [];
+    private static readonly Dictionary<uint, IBrush> TextBrushes = [];
     private static readonly Dictionary<uint, Pen> SeriesPens = [];
 
     private static IBrush BrushFor(uint argb)
@@ -133,17 +133,16 @@ public sealed partial class LivePlot : Control
     }
 
     /// <summary>
-    /// The brush for the name and the reading of a series. The default colours of the digital inputs
-    /// are bright enough for a trace, but not all are for small text: DIO4 had a contrast of 2.5:1
-    /// (review of PR #1338). The analog legend keeps the colours of its traces.
+    /// The brush for the name and the reading of a series. The default colours are bright enough for a
+    /// trace, but not all are for small text: DIO4 had a contrast of 2.5:1 (review of PR #1338), and
+    /// AI1 3.6:1 (#1351). The traces keep the colours of the channels.
     /// </summary>
-    private static IBrush TextBrushFor(ChannelSeries series)
+    internal static IBrush TextBrushFor(ChannelSeries series)
     {
-        if (!series.IsDigital) { return BrushFor(series.ColorArgb); }
-        if (!DigitalTextBrushes.TryGetValue(series.ColorArgb, out var brush))
+        if (!TextBrushes.TryGetValue(series.ColorArgb, out var brush))
         {
             brush = new SolidColorBrush(LegibleText(Color.FromUInt32(series.ColorArgb)));
-            DigitalTextBrushes[series.ColorArgb] = brush;
+            TextBrushes[series.ColorArgb] = brush;
         }
         return brush;
     }
