@@ -674,7 +674,9 @@ internal static partial class AvaloniaCapture
     // shell at 1.3x text at the A16's 384 x 800 and at 640 x 360, then renames AI15 to PWMOUT at
     // 360 x 740, and reads LivePlot.TracesHeight. In that order, because the legend's column width
     // only grows while one series list is shown. Then it streams one digital input with no analog one,
-    // which was an empty grey box (#1313). It saves no screen, and it puts the view model,
+    // which was an empty grey box (#1313), and sets of digital inputs with gaps in their numbers: each
+    // must have its name in the legend or at its lane (review of PR #1338, LivePlot.NamedLanes). It
+    // saves no screen, and it puts the view model,
     // the text size and the window size back.
     private static void CheckLegendKeepsTraces(MobileMainView mobile, Window host)
     {
@@ -714,18 +716,34 @@ internal static partial class AvaloniaCapture
                     $"{width}x{height}{(width == 360 ? " (PWMOUT)" : "")} {plot.TracesHeight:0} px"));
             }
 
-            vm.Series.Clear();
-            var digital = new ChannelSeries("DIO5", 0xFF1976D2, 100, isDigital: true);
-            for (var k = 0; k < 100; k++) { digital.Append(k / 10 % 2, k * 0.01); }
-            vm.Series.Add(digital);
-            Encode(host);
-            ok &= plot.TracesHeight >= 1;
-            seen.Add(string.Create(CultureInfo.InvariantCulture, $"DIO5 alone {plot.TracesHeight:0} px"));
+            var redraw = typeof(MobileShellView).GetMethod("RedrawPlot", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            foreach (var (analog, digital) in new[] { (0, 1), (0, 14), (4, 4), (16, 14) })
+            {
+                vm.Series.Clear();
+                for (var i = 0; i < analog; i++) { vm.Series.Add(Seeded($"AI{i}", i)); }
+                for (var i = 0; i < digital; i++)
+                {
+                    // DIO1, DIO2, DIO4, DIO5, DIO7, ...
+                    var series = new ChannelSeries($"DIO{1 + i + i / 2}", 0xFF1976D2, 100, isDigital: true);
+                    for (var k = 0; k < 100; k++) { series.Append(k / 10 % 2, k * 0.01); }
+                    vm.Series.Add(series);
+                }
+                foreach (var (width, height) in new[] { (384, 800), (820, 360), (640, 360), (360, 740) })
+                {
+                    Resize(host, width, height);
+                    // The first redraw can ask for a higher plot, and the second one draws it.
+                    for (var k = 0; k < 3; k++) { redraw.Invoke(shell, [true]); Pump(); Encode(host); }
+                    ok &= plot.TracesHeight >= 1 && plot.NamedLanes == digital;
+                    seen.Add(string.Create(CultureInfo.InvariantCulture,
+                        $"{width}x{height} {analog} AI + {digital} DIO {plot.TracesHeight:0} px, {plot.NamedLanes} named"));
+                }
+            }
         }
         finally
         {
             Daqifi.Avalonia.Services.FontScale.ApplyToApplication(1.0);
             vm.IsStreaming = false;
+            plot.MinHeight = 0;
             vm.Series.Clear();
             vm.IsConnected = false;
             vm.ConnectedDeviceName = "";
@@ -735,7 +753,7 @@ internal static partial class AvaloniaCapture
 
         if (!ok) { _failed = true; }
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} at 1.3x, 16 channels: traces " +
-                          $"{string.Join(", ", seen)} (each must be at least 1 px)");
+                          $"{string.Join(", ", seen)} (each must be at least 1 px, and have the name of each digital input)");
     }
 
     // ---- Mobile: the landscape rate row follows an in-place text-size change (#982 review) ----

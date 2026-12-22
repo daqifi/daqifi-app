@@ -65,6 +65,8 @@ public sealed partial class LivePlot : Control
     /// DrawLegend). At 16 analog and 16 digital inputs on a phone, the names took the lanes to 5 px.
     /// </summary>
     private const double MinimumLaneHeight = 8;
+    /// <summary>The most columns of names beside the lanes (see DrawLaneNames).</summary>
+    private const int MaximumLaneNameColumns = 2;
     /// <summary>The largest part of the width that a legend at the side can take (#982).</summary>
     internal const double MaximumSideLegendShare = 0.4;
     /// <summary>
@@ -238,6 +240,21 @@ public sealed partial class LivePlot : Control
     /// </summary>
     public double ChromeHeight { get; private set; }
 
+    /// <summary>
+    /// The least height of the control that puts a name on each lane when the legend has no room for
+    /// the digital inputs (#1313); 0 when it does not matter. The shell gives it to the control. It
+    /// only grows while the channels, the width and the text sizes stay the same: a higher plot can
+    /// have another legend, and the height must not go up and down with it.
+    /// </summary>
+    public double LeastHeight { get; private set; }
+    private (double, double, double, bool) _leastHeightFor;
+
+    /// <summary>
+    /// How many digital inputs had their name in the last render, in the legend or at their lane. The
+    /// capture harness reads it (review of PR #1338).
+    /// </summary>
+    public int NamedLanes { get; private set; }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -348,6 +365,7 @@ public sealed partial class LivePlot : Control
             _legendValueWidth = 0;
             _laneLegendColumnWidth = 0;
             _laneLegendValueWidth = 0;
+            LeastHeight = 0;
             // The held copies are of the old channel set (#1230).
             Unfreeze();
             EndPendingTouch();
@@ -378,13 +396,25 @@ public sealed partial class LivePlot : Control
         var refreshReadouts = unitsChanged || cursorChanged || _captionText == null || SampleCount < _captionSamples
             || Stopwatch.GetElapsedTime(_readoutsAt, now).TotalMilliseconds >= ReadoutIntervalMs;
         if (refreshReadouts) { _readoutsAt = now; }
-        var (legendBottom, plotRight) = DrawLegend(ctx, series, lanes, w, h - captionHeight, timeLabelHeight + unitRowHeight,
+        var (legendBottom, plotRight, lanesInLegend) = DrawLegend(ctx, series, lanes, w, h - captionHeight, timeLabelHeight + unitRowHeight,
             refreshReadouts);
         var plotTop = legendBottom + (showVolts ? unitRowHeight : 0);
         var plotBottom = Math.Max(plotTop, h - captionHeight - timeLabelHeight);
         var plotHeight = plotBottom - plotTop;
         TracesHeight = plotHeight;
         ChromeHeight = h - plotHeight;
+        var band = lanes > 0 ? DigitalLanes.Band(lanes, analogUsed) : 0;
+        NamedLanes = lanesInLegend ? lanes : 0;
+        if (_leastHeightFor != (w, LegendFontSize, axisSize, LegendAtSide))
+        {
+            _leastHeightFor = (w, LegendFontSize, axisSize, LegendAtSide);
+            LeastHeight = 0;
+        }
+        if (lanes > 0 && !lanesInLegend)
+        {
+            LeastHeight = Math.Max(LeastHeight, Math.Ceiling(
+                ChromeHeight + DigitalLanes.LeastHeight(lanes, MaximumLaneNameColumns, axisSize) / band) + 1);
+        }
 
         // Samples acquired — every sample the device has delivered, not the subset this control
         // drew (see the SampleCount remarks, and #120). "acquired" is spelled out because the trace
@@ -435,7 +465,6 @@ public sealed partial class LivePlot : Control
         // formatter from #785 so that close ticks never share a label.
         // The lanes of the digital inputs are a band at the bottom, or the whole plot when there is no
         // analog input, which then has no axis (#1313).
-        var band = lanes > 0 ? DigitalLanes.Band(lanes, analogUsed) : 0;
         var lanesTop = plotBottom - plotHeight * band;
         var laneHeight = lanes > 0 ? plotHeight * band / lanes : 0;
         var analogHeight = lanes > 0 ? plotHeight * Math.Max(0, 1 - band - DigitalLanes.GAP) : plotHeight;
@@ -453,7 +482,7 @@ public sealed partial class LivePlot : Control
         }
 
         var plotLeft = gutter;
-        if (lanes > 0) { plotRight -= DrawLaneNames(ctx, series, lanes, w, plotRight, lanesTop, laneHeight); }
+        if (lanes > 0) { plotRight -= DrawLaneNames(ctx, series, lanes, lanesInLegend, w, plotRight, lanesTop, laneHeight); }
         var plotWidth = Math.Max(1, plotRight - plotLeft);
         var plotArea = new Rect(plotLeft, plotTop, plotWidth, plotHeight);
         ctx.FillRectangle(PlotAreaFill, plotArea);
@@ -630,39 +659,56 @@ public sealed partial class LivePlot : Control
     /// returns the width that the names take. See <see cref="DigitalLanes.FitLabels"/>
     /// for lanes that are lower than a name.
     /// </summary>
-    private double DrawLaneNames(DrawingContext ctx, IReadOnlyList<ChannelSeries> series, int lanes, double width,
-        double right, double top, double laneHeight)
+    /// <remarks>
+    /// When the legend leaves out the digital inputs (not <paramref name="inLegend"/>), nothing else
+    /// says which lane is which. Each lane then has its name and its reading here, and the names of low
+    /// lanes are in two columns, so that no two overlap (review of PR #1338).
+    /// </remarks>
+    private double DrawLaneNames(DrawingContext ctx, IReadOnlyList<ChannelSeries> series, int lanes, bool inLegend,
+        double width, double right, double top, double laneHeight)
     {
         var (size, every) = DigitalLanes.FitLabels(lanes, lanes * laneHeight, AxisFontSize);
+        var columns = inLegend ? 1 : Math.Min(every, MaximumLaneNameColumns);
+        var reading = inLegend ? 0 : Text(" HIGH", size, AxisText).WidthIncludingTrailingWhitespace;
         var room = Math.Floor(Math.Min(DigitalLanes.MAX_LABEL_WIDTH, width * DigitalLanes.MAX_LABEL_SHARE));
+        if (columns > 1) { room = Math.Min(room, Math.Floor(width * MaximumSideLegendShare / columns - reading)); }
         var widest = 0.0;
         // First the width of all names, so that it does not change with the names that are drawn.
         foreach (var s in series)
         {
             if (s.IsDigital) { widest = Math.Max(widest, Math.Min(room, Text(s.Name, size, BrushFor(s.ColorArgb)).Width)); }
         }
+        var columnWidth = widest + reading + Inset;
         var lane = 0;
-        foreach (var s in series)
+        for (var si = 0; si < series.Count; si++)
         {
+            var s = series[si];
             if (!s.IsDigital) { continue; }
-            if (lane % every == 0)
+            if (lane % every < columns)
             {
                 var brush = BrushFor(s.ColorArgb);
                 var name = Text(s.Name, size, brush);
                 if (name.Width > room) { name = Text(s.Name, size, brush, room); }
-                DrawText(ctx, name, new Point(right - widest, top + (lane + 0.5) * laneHeight - name.Height / 2));
+                var at = new Point(right + Inset - (columns - lane % every) * columnWidth,
+                    top + (lane + 0.5) * laneHeight - name.Height / 2);
+                DrawText(ctx, name, at);
+                if (!inLegend)
+                {
+                    DrawText(ctx, Text(_legendValueTexts[si], size, brush), at + new Point(name.Width, 0));
+                    NamedLanes++;
+                }
             }
             lane++;
         }
-        return widest + Inset;
+        return columns * columnWidth;
     }
 
     /// <summary>
     /// Draws the legend — each channel's name and latest value with its unit, in the trace's
     /// colour. In a strip along the top, in as many columns as fit; with <see cref="LegendAtSide"/>,
     /// in columns at the right, as many rows as <paramref name="height"/> holds. Returns the bottom
-    /// of the strip (the top inset for a legend at the side) and the right edge that the traces can
-    /// use.
+    /// of the strip (the top inset for a legend at the side), the right edge that the traces can use,
+    /// and whether the digital inputs are in the legend.
     /// </summary>
     /// <remarks>
     /// The widest label sets the column width, which only grows while one series list is shown, so
@@ -674,11 +720,11 @@ public sealed partial class LivePlot : Control
     /// columns of their own, because "DIO15 HIGH" is narrower than a voltage. The digital inputs are
     /// left out where they leave no room: when the columns at the side fit only without them, or when
     /// their rows and the axes (<paramref name="axisRows"/>) leave lanes lower than
-    /// <see cref="MinimumLaneHeight"/>. The lanes have names and show the levels, and the analog
-    /// readings are nowhere else (#1313).
+    /// <see cref="MinimumLaneHeight"/>. The names at the lanes then have the readings too, and the
+    /// analog readings are nowhere else (#1313).
     /// </para>
     /// </remarks>
-    private (double Bottom, double PlotRight) DrawLegend(DrawingContext ctx, IReadOnlyList<ChannelSeries> series,
+    private (double Bottom, double PlotRight, bool HasLanes) DrawLegend(DrawingContext ctx, IReadOnlyList<ChannelSeries> series,
         int lanes, double width, double height, double axisRows, bool refreshValues)
     {
         var available = Math.Max(1, width - 2 * Inset);
@@ -747,11 +793,12 @@ public sealed partial class LivePlot : Control
                 {
                     DrawLabel(i, left + i / rows * columnWidth, LegendTop + i % rows * lineHeight, columnWidth);
                 }
-                return (LegendTop, left - LegendColumnGap);
+                return (LegendTop, left - LegendColumnGap, count > analog);
             }
         }
 
         var bottom = LegendTop;
+        var hasLanes = false;
         if (analog > 0)
         {
             var columnWidth = LegendColumnWidth(_legendColumnWidth, _legendValueWidth, available, analog,
@@ -769,9 +816,10 @@ public sealed partial class LivePlot : Control
             if (band >= lanes * MinimumLaneHeight)
             {
                 DrawRows(analog, lanes, columns, columnWidth);
+                hasLanes = true;
             }
         }
-        return (bottom, width - Inset);
+        return (bottom, width - Inset, hasLanes);
 
         // A strip fills each row from left to right.
         void DrawRows(int first, int count, int columns, double columnWidth)

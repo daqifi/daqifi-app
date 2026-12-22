@@ -83,4 +83,17 @@ public class LivePlotDigitalTests
         Assert.Equal(size, fit.FontSize, 6);
         Assert.Equal(every, fit.Every);
     }
+
+    /// <summary>Review of PR #1338: the plot asks for this height, so that two columns have all names.</summary>
+    [Theory]
+    [InlineData(16, 11)]
+    [InlineData(16, 14.3)]
+    [InlineData(4, 9)]
+    public void The_least_height_gives_each_lane_a_name_in_two_columns(int lanes, double fontSize)
+    {
+        var least = DigitalLanes.LeastHeight(lanes, 2, fontSize);
+
+        Assert.InRange(DigitalLanes.FitLabels(lanes, least + 0.1, fontSize).Every, 1, 2);
+        Assert.Equal(3, DigitalLanes.FitLabels(lanes, least - 1, fontSize).Every);
+    }
 }

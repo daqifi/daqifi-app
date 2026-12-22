@@ -156,6 +156,8 @@ public partial class MobileShellView : UserControl
         // The whole REC row: REC with its elapsed time, and the recording result beside it while a
         // landscape stream shows one (#1144). Measuring REC alone let the warning run under the result.
         Plot.CaptionEndInset = RecRow.Bounds.Width > 0 ? RecRow.Bounds.Width + RecRow.Margin.Right + 8 : 0;
+        // Many digital inputs at large text: the plot is higher then, and the page scrolls (#1313).
+        Plot.MinHeight = Plot.LeastHeight;
         Plot.InvalidateVisual();
         // The plot's legend and axes are known after a render, which no layout pass follows.
         FitStreamPlotFloor();
