@@ -757,8 +757,11 @@ public partial class PlotLogger : ObservableObject, ILogger
         return drained;
     }
 
-    /// <summary>How many of a line's newest samples give the time between two samples.</summary>
-    private const int TRACKER_INTERVAL_SAMPLES = 100;
+    /// <summary>The time between two samples comes from this many blocks of a line's newest samples.</summary>
+    private const int TRACKER_INTERVAL_BLOCKS = 10;
+
+    /// <summary>The number of sample intervals in one of those blocks.</summary>
+    private const int TRACKER_INTERVAL_BLOCK_SIZE = 10;
 
     /// <summary>
     /// Sets the time between two samples of the fastest line, so that the tracker shows
@@ -774,20 +777,26 @@ public partial class PlotLogger : ObservableObject, ILogger
         }
 
         var fastest = double.PositiveInfinity;
+        Span<double> blocks = stackalloc double[TRACKER_INTERVAL_BLOCKS];
         foreach (var points in LoggedPoints.Values)
         {
-            // The newest samples of the line, back to a gap marker (NaN X).
-            var last = points.Count - 1;
-            var first = last;
-            while (first > 0 && last - first < TRACKER_INTERVAL_SAMPLES && !double.IsNaN(points[first - 1].X))
+            // The median block: a gap, or a reading that the channel's scale rejected, makes one block
+            // longer and must not change the result.
+            var size = Math.Min(TRACKER_INTERVAL_BLOCK_SIZE, points.Count - 1);
+            var used = 0;
+            for (var end = points.Count - 1; size > 0 && end >= size && used < blocks.Length; end -= size)
             {
-                first--;
+                // False for NaN: a gap marker at an end of the block.
+                if ((points[end].X - points[end - size].X) / size is > 0 and var interval)
+                {
+                    blocks[used++] = interval;
+                }
             }
 
-            // False for NaN: one sample, or a marker at the end.
-            if (first < last && (points[last].X - points[first].X) / (last - first) is > 0 and var interval)
+            if (used > 0)
             {
-                fastest = Math.Min(fastest, interval);
+                blocks[..used].Sort();
+                fastest = Math.Min(fastest, blocks[(used - 1) / 2]);
             }
         }
 

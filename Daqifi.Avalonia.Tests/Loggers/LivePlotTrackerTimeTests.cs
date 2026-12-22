@@ -48,17 +48,41 @@ public class LivePlotTrackerTimeTests
         Assert.Equal("0:55.00795", Text(plotter, 55_007.9499));
     }
 
-    /// <summary>A custom rate just above 1 kHz: 1 ms is not enough, and Logged Data gives 4 decimals too.</summary>
-    [Fact]
-    public void At_1005_Hz_two_samples_do_not_read_the_same()
+    /// <summary>
+    /// A custom rate just above 1 kHz: 1 ms is not enough, and the tracker must read as in Logged Data.
+    /// A scale can reject a reading (Sqrt of a negative input). The line then has one sample less and
+    /// no gap marker, and that must not take a decimal away.
+    /// </summary>
+    [Theory]
+    [InlineData(new int[0])]
+    [InlineData(new[] { 150 })]
+    [InlineData(new[] { 115, 150, 151, 152, 199 })]
+    public void At_1005_Hz_two_samples_do_not_read_the_same(int[] rejected)
     {
         static long Ticks(int sample) => (long)Math.Round(sample * 10_000_000.0 / 1005);
         var plotter = new PlotLogger();
-        for (var i = 0; i <= 200; i++) { Log(plotter, Ticks(i)); }
+        foreach (var i in Enumerable.Range(0, 201).Except(rejected)) { Log(plotter, Ticks(i)); }
         plotter.DrainPendingSamples();
+        var logged = new PlotModelFactory().CreateMainPlotModel();
+        PlotModelFactory.SetTrackerSampleRate(logged, new Dictionary<string, int> { ["SN-1"] = 1005 });
+        logged.Culture = CultureInfo.InvariantCulture;
+        var loggedAxis = logged.Axes.Single(a => a.Key == PlotModelFactory.TIME_AXIS_KEY);
 
         Assert.Equal("0:00.0995", Text(plotter, Ticks(100) / 10_000.0));
         Assert.Equal("0:00.1005", Text(plotter, Ticks(101) / 10_000.0));
+        Assert.Equal(loggedAxis.GetValue(Ticks(100) / 10_000.0), Text(plotter, Ticks(100) / 10_000.0));
+    }
+
+    /// <summary>A slow stream must not show 7 decimals until it has a full block of samples.</summary>
+    [Fact]
+    public void Two_samples_are_enough()
+    {
+        var plotter = new PlotLogger();
+        Log(plotter, 0);
+        Log(plotter, 9_999_999);
+        plotter.DrainPendingSamples();
+
+        Assert.Equal("0:01.000", Text(plotter, 999.9999));
     }
 
     [Theory]
