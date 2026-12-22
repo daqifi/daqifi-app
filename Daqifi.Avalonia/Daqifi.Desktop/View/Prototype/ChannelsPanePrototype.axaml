@@ -91,6 +91,10 @@
                 <Setter Property="Background" Value="#141821"/>
                 <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
             </Style>
+            <!-- As the shared theme in Shell.axaml: a recording turns CLEAR ALL off (#1307). -->
+            <Style Selector="^:disabled">
+                <Setter Property="Opacity" Value="0.4"/>
+            </Style>
         </ControlTheme>
 
         <!-- Defined before ChannelTileTemplate: a StaticResource inside a template cannot

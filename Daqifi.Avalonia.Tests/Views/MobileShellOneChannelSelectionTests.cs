@@ -251,7 +251,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
         Assert.True(_shell.IsStreaming, $"Streaming did not start ({_shell.Status}).");
         Assert.StartsWith("Streaming 1 channel @", _shell.Status, StringComparison.Ordinal);
-        Assert.Empty(_shell.Series);   // the live plot draws analog inputs only
+        Assert.Equal("DIO0", Assert.Single(_shell.Series).Name);   // the live plot draws it too (#1313)
         Digital(0).ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
         Assert.Equal(1, _shell.TotalSamples);
 
@@ -266,7 +266,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
     /// <summary>Review of PR #841: with AI0 and DIO0 active, the start summary counts both.</summary>
     [Fact]
-    public void An_analog_and_a_digital_input_both_stream_and_only_the_analog_one_is_plotted()
+    public void An_analog_and_a_digital_input_both_stream_and_both_are_plotted()
     {
         Connect();
         _shell.SelectNoChannelsCommand.Execute(null);
@@ -277,7 +277,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
         Assert.True(_shell.IsStreaming, $"Streaming did not start ({_shell.Status}).");
         Assert.StartsWith("Streaming 2 channels @", _shell.Status, StringComparison.Ordinal);
-        Assert.Equal("AI0", Assert.Single(_shell.Series).Name);
+        Assert.Equal(["AI0", "DIO0"], _shell.Series.Select(s => s.Name));
         Digital(0).ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
         Analog(0).ActiveSample = new DataSample { Value = 2, TimestampTicks = 2 };
         Assert.Equal(2, _shell.TotalSamples);
@@ -285,10 +285,10 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
     /// <summary>
     /// DIO0 shares index 0 with AI0. With both streaming, a DIO0 sample is counted but must never
-    /// be drawn on the AI0 trace: the series holds AI0's values only.
+    /// be drawn on the AI0 trace: each series holds the values of its own input only.
     /// </summary>
     [Fact]
-    public void With_AI0_and_DIO0_streaming_only_AI0_is_plotted_and_DIO0_is_counted()
+    public void With_AI0_and_DIO0_streaming_each_has_its_own_trace_and_both_are_counted()
     {
         Connect();
         _shell.SelectNoChannelsCommand.Execute(null);
@@ -302,13 +302,16 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         _clock.Advance(TimeSpan.FromMilliseconds(50));
         _shell.PollActiveSamples();
 
-        var series = Assert.Single(_shell.Series);
-        Assert.Equal("AI0", series.Name);
-        var points = new double[series.Capacity];
-        var times = new double[series.Capacity];
-        var count = series.CopyTo(points, times);
-        Assert.Equal([2.5], points.Take(count));
+        Assert.Equal(["AI0", "DIO0"], _shell.Series.Select(s => s.Name));
+        Assert.Equal([2.5], Points(_shell.Series[0]));
+        Assert.Equal([1], Points(_shell.Series[1]));
         Assert.Equal(2, _shell.TotalSamples);
+
+        static double[] Points(Daqifi.Avalonia.Services.ChannelSeries series)
+        {
+            var points = new double[series.Capacity];
+            return points[..series.CopyTo(points, new double[series.Capacity])];
+        }
     }
 
     /// <summary>

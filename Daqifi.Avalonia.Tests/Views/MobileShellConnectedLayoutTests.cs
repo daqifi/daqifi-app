@@ -83,7 +83,14 @@ public class MobileShellConnectedLayoutTests
         var scroller = root.Descendants()
             .Single(element => element.Name.LocalName == "ScrollViewer"
                 && element.Parent?.Attribute("Classes")?.Value == "shellRoot");
-        Assert.Equal("20,0", scroller.Attribute("Padding")?.Value);
+        // In styles, because a small window has smaller margins (#1302). A local value beats both.
+        Assert.Equal("ShellScroll", scroller.Attributes().Single(attribute => attribute.Name.LocalName == "Name").Value);
+        Assert.Null(scroller.Attribute("Padding"));
+        string? ScrollerPadding(string selector) => root.Descendants()
+            .Single(element => element.Name.LocalName == "Style" && element.Attribute("Selector")?.Value == selector)
+            .Elements().Single(setter => setter.Attribute("Property")?.Value == "Padding").Attribute("Value")?.Value;
+        Assert.Equal("20,0", ScrollerPadding("ScrollViewer#ShellScroll"));
+        Assert.Equal("12,0", ScrollerPadding("views|MobileShellView.tight ScrollViewer#ShellScroll"));
 
         var shellPaddings = root.Descendants()
             .Where(element => element.Name.LocalName == "Style"
