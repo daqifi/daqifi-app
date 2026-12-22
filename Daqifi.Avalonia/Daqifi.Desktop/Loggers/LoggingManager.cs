@@ -3,6 +3,7 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Models;
@@ -13,7 +14,6 @@ using System.Collections.ObjectModel;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using CommunityToolkit.Mvvm.ComponentModel;
-using Avalonia.Threading;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.Logger;
@@ -735,22 +735,8 @@ public partial class LoggingManager : ObservableObject
     /// </summary>
     internal TimeSpan SessionSaveWait { get; set; } = TimeSpan.FromSeconds(10);
 
-    /// <summary>
-    /// How a session save puts its result on the UI thread. A seam for the tests, as in
-    /// <see cref="DatabaseLogger"/>: they run no UI thread, so the blocking call never returned there
-    /// and each save kept a pool thread until the process ended (#1315). The app never sets it.
-    /// </summary>
-    internal Action<Action> MarshalToUiThread { get; set; } = static action =>
-    {
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            action();
-        }
-        else
-        {
-            Dispatcher.UIThread.Invoke(action);
-        }
-    };
+    /// <summary>How a session save puts its result on the UI thread.</summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
 
     /// <summary>
     /// True after logging stops until the session is fully saved: its buffered samples written and
@@ -1641,8 +1627,8 @@ public partial class LoggingManager : ObservableObject
 
             // Marshal the in-memory mutation onto the UI thread so the
             // PropertyChanged notification fires on the dispatcher and
-            // bindings update safely (WPF Application.Current.Dispatcher -> Dispatcher.UIThread).
-            MarshalToUiThread(() =>
+            // bindings update safely.
+            UiThread.Invoke(() =>
             {
                 session.SampleCount = count;
                 session.Duration = duration;

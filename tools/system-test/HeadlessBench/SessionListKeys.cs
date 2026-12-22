@@ -633,7 +633,8 @@ internal static partial class HeadlessBench
 
         public override bool IsCurrent => _original.IsCurrent;
 
-        public override void Post(Action action) => _original.Post(action);
+        public override void Post(Action action, DispatcherPriority priority = default) =>
+            _original.Post(action, priority);
 
         public override Task InvokeAsync(Action action, DispatcherPriority priority = default) =>
             _original.InvokeAsync(action, priority);

@@ -36,7 +36,8 @@ public class MobileAboutTests
 
     [Fact]
     public void Support_is_the_page_the_desktop_help_button_opens() =>
-        Assert.Contains($"\"{MobileAboutViewModel.SupportUri}\"", Read("Daqifi.Avalonia/Daqifi.Desktop/ViewModels/DaqifiViewModel.cs"));
+        Assert.Contains("OpenHelp() => _ = WebLink.OpenAsync(MobileAboutViewModel.SupportUri.AbsoluteUri);",
+            Read("Daqifi.Avalonia/Daqifi.Desktop/ViewModels/DaqifiViewModel.cs"));
 
     [Fact]
     public void The_licenses_page_reads_the_embedded_notices()

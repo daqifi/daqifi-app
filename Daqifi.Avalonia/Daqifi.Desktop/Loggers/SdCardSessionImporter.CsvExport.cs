@@ -151,14 +151,20 @@ public partial class SdCardSessionImporter
                     }
 
                     var column = file.Columns[c];
+                    var channel = $"{SerialOf(column)}\n{column.Name}";
+                    if (!channelColors.TryGetValue(channel, out var color))
+                    {
+                        channelColors[channel] = color = SdCardSampleWriter.ColorFor(
+                            column.Type, ChannelOrder.InputNumber(column.Input) ?? ChannelOrder.InputNumber(column.Name) ?? c);
+                    }
+
                     batch.Add(new DataSample
                     {
                         LoggingSessionID = session.ID,
                         ChannelName = column.Name,
                         DeviceName = DeviceOf(column),
                         DeviceSerialNo = SerialOf(column),
-                        Color = ColorFor(channelColors, $"{SerialOf(column)}\n{column.Name}", column.Type,
-                            ChannelOrder.InputNumber(column.Input) ?? ChannelOrder.InputNumber(column.Name) ?? c),
+                        Color = color,
                         Type = column.Type,
                         Value = value,
                         TimestampTicks = ticks,
@@ -178,7 +184,7 @@ public partial class SdCardSessionImporter
         }
         catch (Exception ex)
         {
-            // As WriteSamplesAsync: keep what was committed and flag it, or leave nothing.
+            // As EndUnfinished: keep what was committed and flag it, or leave nothing.
             if (written == 0)
             {
                 LogImportFailure(ex, null,

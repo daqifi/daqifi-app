@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Daqifi.Core.Device;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
@@ -375,6 +376,51 @@ public sealed class ReconnectChannelSetTests : IDisposable
 
         Assert.Equal(["AI1"], ActiveNames(again));
         Assert.Equal(["AI1"], SubscribedNames(again));
+    }
+
+    /// <summary>
+    /// Several boards can leave at the same time, each on its own thread. Each release must find all
+    /// the channels of its own board in the logger and none of another board, also while the other
+    /// releases change the list. The boards have the same channel names.
+    /// </summary>
+    [Fact]
+    public void Boards_that_leave_at_the_same_time_each_release_their_own_channels()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        var logger = LoggingManager.Instance;
+        var released = new ConcurrentBag<(int Thread, IChannel Channel)>();
+        var manager = new ConnectionManager(
+            () => logger.SubscribedChannels,
+            channel => { released.Add((Environment.CurrentManagedThreadId, channel)); logger.Unsubscribe(channel); });
+        var stays = Board("SN-STAYS");
+        var leaving = Enumerable.Range(0, 4).Select(i => Board($"SN-LEAVES-{i}")).ToList();
+        try
+        {
+            foreach (var channel in stays.DataChannels) { logger.Subscribe(channel); }
+            for (var round = 0; round < 25; round++)
+            {
+                foreach (var channel in leaving.SelectMany(b => b.DataChannels)) { logger.Subscribe(channel); }
+                released.Clear();
+                using var together = new Barrier(leaving.Count);
+                var threads = leaving.Select(board => new Thread(() =>
+                {
+                    together.SignalAndWait();
+                    manager.ReleaseChannels(board);
+                })).ToList();
+                threads.ForEach(t => t.Start());
+                threads.ForEach(t => t.Join());
+
+                Assert.Equal(
+                    leaving.Select(b => $"{b.DeviceSerialNo}: {b.DataChannels.Count}").Order(),
+                    released.GroupBy(r => r.Thread)
+                        .Select(g => $"{Assert.Single(g.Select(r => r.Channel.DeviceSerialNo).Distinct())}: {g.Count()}").Order());
+                Assert.Equal(stays.DataChannels, logger.SubscribedChannels.Where(c => c.DeviceSerialNo!.StartsWith("SN-", StringComparison.Ordinal)));
+            }
+        }
+        finally
+        {
+            foreach (var channel in leaving.Append(stays).SelectMany(b => b.DataChannels)) { logger.Unsubscribe(channel); }
+        }
     }
 
     /// <summary>

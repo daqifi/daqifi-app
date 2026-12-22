@@ -4,6 +4,8 @@
 // the correspondence map.
 
 using System.Globalization;
+using Daqifi.Avalonia.Services;
+using Daqifi.Avalonia.Views.Mobile; // MobileAboutViewModel.SupportUri: one support page for both heads
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Configuration;
@@ -56,8 +58,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     #region Private Variables
     [ObservableProperty]
-    private bool _isBusy;
-    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ImportSdCardLogFileCommand))]
     private bool _isLoggedDataBusy;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsAnyDrawerOpen))]
@@ -212,7 +213,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     internal WifiFirmwareProbe WifiFirmwareProbe { get; }
 
     private readonly LoggingSessionListViewModel _loggingSessionList;
-    private ConnectionDialogViewModel? _connectionDialogViewModel;
     private string _selectedLoggingMode = "Stream to App";
     private bool _isLogToDeviceMode;
     private SdCardLogFormat _selectedSdCardLogFormat = SdCardLogFormat.Protobuf;
@@ -1702,6 +1702,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             App.DatabasePath,
             _appLogger);
 
+        FileImport = new SdCardLogFileImport(
+            _sessionStore,
+            reason => { LoggedDataBusyReason = reason ?? string.Empty; IsLoggedDataBusy = reason is not null; },
+            _appLogger);
+
         // Track device-side logging/streaming state so the toggle and the Live Graph
         // overlay reflect what's *actually* happening, not just what the user clicked.
         // This catches cases like reconnecting to a device that's still SD-logging from
@@ -1933,23 +1938,19 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private async Task ShowConnectionDialogAsync()
     {
         var dialogVm = new ConnectionDialogViewModel();
-        _connectionDialogViewModel = dialogVm;
         try
         {
             dialogVm.StartConnectionFinders();
             // Awaited (WPF ShowDialog blocked here): the finally below must run only after
-            // the dialog closes — it releases the VM field and unsubscribes the watcher.
+            // the dialog closes — it unsubscribes the watcher.
             await _dialogService.ShowDialogAsync<ConnectionDialog>(this, dialogVm);
         }
         finally
         {
-            // Release the field reference before closing so the closed VM can be collected and a Close()
-            // side effect can't re-enter through the field. Guarantee the dialog unsubscribes from the
-            // app-global watcher's collection even if the dialog threw before its window opened (otherwise
-            // the lifetime singleton would permanently root the VM). Close() is idempotent, so the normal
-            // window-Closing path that already called it is unaffected; best-effort so it can't mask an
-            // exception from the show attempt.
-            _connectionDialogViewModel = null;
+            // Guarantee the dialog unsubscribes from the app-global watcher's collection even if the
+            // dialog threw before its window opened (otherwise the lifetime singleton would permanently
+            // root the VM). Close() is idempotent, so the normal window-Closing path that already called
+            // it is unaffected; best-effort so it can't mask an exception from the show attempt.
             try
             {
                 dialogVm.Close();
@@ -2993,7 +2994,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ExportAllLoggingSession
     private Task ExportAllLoggingSession() => _loggingSessionList.ExportAllSessionsAsync();
 
-    [RelayCommand]
+    private bool CanImportSdCardLogFile => !IsLoggedDataBusy;
+
+    [RelayCommand(CanExecute = nameof(CanImportSdCardLogFile))]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ImportSdCardLogFile
     private async Task ImportSdCardLogFile()
     {
@@ -3019,93 +3022,27 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             var selectedPath = files.Count > 0 ? files[0].TryGetLocalPath() : null;
             if (selectedPath == null) return;
 
-            // Claimed for the whole import, so it never overlaps DELETE ALL's purge (#682).
-            using var claim = _sessionStore.TryBeginImport();
-            if (claim is null)
-            {
-                await ShowMessage("Cannot Import", SessionStoreGate.WaitForDeleteAll, MessageBoxButton.OK);
-                return;
-            }
-
-            IsLoggedDataBusy = true;
-            LoggedDataBusyReason = $"Importing {System.IO.Path.GetFileName(selectedPath)}...";
-
-            var loggingContext = App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
-            var importer = new SdCardSessionImporter(loggingContext);
-
-            var progress = new Progress<ImportProgress>(p =>
-            {
-                LoggedDataBusyReason = $"Importing... {p.SamplesProcessed:N0} samples";
-            });
-
-            var result = await Task.Run(() =>
-                importer.ImportFromFileAsync(selectedPath, progress, CancellationToken.None));
-
-            if (result.SessionPersisted)
-            {
-                Dispatcher.UIThread.Invoke(() =>
-                {
-                    LoggingManager.Instance.AddImportedSession(result.Session);
-                });
-            }
-
-            // The sample count and any recovery warnings must agree with device imports.
-            var outcome = SdCardImportReport.DescribeImport(System.IO.Path.GetFileName(selectedPath), result);
-            await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK);
-        }
-        catch (OperationCanceledException)
-        {
-            // User cancelled — do nothing
-        }
-        catch (Exception ex) when (SdCardLogParseFailureClassifier.Classify(ex) is { } parseFailure)
-        {
-            // The parser refused the file. Two things follow from that, and the generic handler
-            // below got both wrong (#515).
-            //
-            // The user is shown the parser's own sentence, which names the offending row and says
-            // what is wrong with it. "Please verify the file is a valid SD card log file" is the
-            // one thing a user cannot check by eye, and it replaced an explanation the app was
-            // already holding.
-            //
-            // And it is logged at Warning, so it raises no Sentry issue: picking a hand-edited,
-            // truncated or non-firmware file is an expected condition, not a fault in this app.
-            // Note the import can still reach here having logged its own Warning from
-            // SdCardSessionImporter — the parse is lazy, so the refusal surfaces mid-write — and
-            // this line is the one that says what the user was told about it.
-            _appLogger.Warning(ex, $"SD card log file import refused: {parseFailure.Explanation}");
-            await ShowMessage("Import Failed", parseFailure.BuildUserMessage(), MessageBoxButton.OK);
-        }
-        catch (Exception ex) when (SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { } storageFault)
-        {
-            // The session could not be saved on this computer: a full disk, or the database
-            // refused the write. The generic handler below told the user to verify the file, which
-            // is not the problem (#698). The sentence comes from the classifier the DEVICE LOGS
-            // import uses, so the two import paths say the same thing for one fault. Only a full
-            // disk is an expected condition (Warning, no Sentry issue).
-            if (storageFault.IsExpectedDeviceCondition)
-            {
-                _appLogger.Warning(ex, $"SD card log file import could not be saved: {storageFault.Guidance}");
-            }
-            else
-            {
-                _appLogger.Error(ex, "Error importing SD card log file");
-            }
-
-            await ShowMessage("Import Failed", storageFault.Guidance, MessageBoxButton.OK);
+            await ImportLogFileAsync(selectedPath);
         }
         catch (Exception ex)
         {
+            // The picker failed: the import handles its own faults.
             _appLogger.Error(ex, "Error importing SD card log file");
             await ShowMessage("Import Failed",
                 "Failed to import the selected file. Please verify the file is a valid SD card log file and try again.",
                 MessageBoxButton.OK);
         }
-        finally
-        {
-            IsLoggedDataBusy = false;
-            LoggedDataBusyReason = string.Empty;
-        }
     }
+
+    /// <summary>Imports the file that the user picked, and tells the user the result.</summary>
+    internal async Task ImportLogFileAsync(string path)
+    {
+        var outcome = await FileImport.ImportAsync(path);
+        await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK);
+    }
+
+    /// <summary>The import of a file from the disk.</summary>
+    internal SdCardLogFileImport FileImport { get; }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.GetLoggingContextFactory
     private IDbContextFactory<LoggingContext> GetLoggingContextFactory()
@@ -3169,17 +3106,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OpenHelp
-    private void OpenHelp()
-    {
-        try
-        {
-            Daqifi.Desktop.Helpers.ExternalLaunch.OpenUri("https://www.daqifi.com/support");
-        }
-        catch (Exception ex)
-        {
-            _appLogger.Error(ex, "Error opening help URL");
-        }
-    }
+    private void OpenHelp() => _ = WebLink.OpenAsync(MobileAboutViewModel.SupportUri.AbsoluteUri);
 
     #region Firmware version checking methods
 
@@ -3315,7 +3242,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         try
         {
-            await _messageBoxService.ShowAsync(message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            await MessageBox.ShowAsync(message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch (Exception ex)
         {
@@ -4305,10 +4232,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // mechanism); MessageBoxButton.OK maps to MessageBoxButton.OK.
     public async Task<MessageBoxResult> ShowMessage(string title, string message, MessageBoxButton button)
     {
-        return await _messageBoxService.ShowAsync(message, title, button, MessageBoxImage.Information);
+        return await MessageBox.ShowAsync(message, title, button, MessageBoxImage.Information);
     }
 
-    private static readonly IMessageBoxService _messageBoxService = new AvaloniaMessageBoxService();
+    /// <summary>The app's message box. A test puts its own here to read what the user is told.</summary>
+    internal IMessageBoxService MessageBox { get; set; } = new AvaloniaMessageBoxService();
 
     /// <summary>
     /// What installing an update would cut off right now, since installing restarts the app.
@@ -4408,7 +4336,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         async (message, title) =>
         {
             IsNotificationsOpen = false;
-            return await _messageBoxService.ShowAsync(message, title, MessageBoxButton.OKCancel, MessageBoxImage.Question)
+            return await MessageBox.ShowAsync(message, title, MessageBoxButton.OKCancel, MessageBoxImage.Question)
                    == MessageBoxResult.OK;
         },
         _notificationCenter.NewSlot().Show,
@@ -5035,7 +4963,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         try
         {
-            await _messageBoxService.ShowAsync(message, title, MessageBoxButton.OK, MessageBoxImage.Information);
+            await MessageBox.ShowAsync(message, title, MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex)
         {

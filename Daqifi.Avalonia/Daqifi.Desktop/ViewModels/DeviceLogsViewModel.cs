@@ -17,6 +17,7 @@ using Daqifi.Desktop.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile; // StorageExportWriter: a picked file can have no path (#587)
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
@@ -71,7 +72,31 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(IsBusyBarMoving))]
     [NotifyCanExecuteChangedFor(nameof(RefreshFilesCommand))]
     [NotifyCanExecuteChangedFor(nameof(DeleteFileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportFileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportAllFilesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportFileToCsvCommand))]
     private bool _isBusy;
+
+    /// <summary>
+    /// An import or an export starts only on an idle pane (#1404). <see cref="IsBusy"/> covers the
+    /// pane, and a second operation behind the cover would share its text and its Cancel.
+    /// </summary>
+    private bool IsIdle => !IsBusy;
+
+    /// <summary>
+    /// Refuses a start that did not ask <see cref="IsIdle"/>, and says why. The buttons are off
+    /// then, so this is for a caller of the command itself.
+    /// </summary>
+    private async Task<bool> RefuseWhileBusy()
+    {
+        if (!IsBusy) return false;
+
+        await ReportImportOutcome(new SdCardOutcome(
+            "SD Card In Use",
+            "The app is busy with the SD card. Wait until it finishes, or cancel it, and then try again.",
+            IsFailure: false));
+        return true;
+    }
 
     /// <summary>How much of a log has arrived from the card (#1252); null when that is not known.</summary>
     [ObservableProperty]
@@ -857,7 +882,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// </remarks>
     private void RefreshIfStale()
     {
-        if (_disposed || !_filesStale || !_isViewVisible || IsBusy || !CanAccessSdCard)
+        if (_disposed || !_filesStale || !_isViewVisible || IsBusy || _isSaveDialogOpen || !CanAccessSdCard)
         {
             return;
         }
@@ -1108,12 +1133,31 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             _logger.Warning($"Failed to copy diagnostic info to clipboard: {ex.Message}");
         }
 
-        // The phone's notice says both. A dialog on the desktop is only for the failure.
+        if (copied) { _ = ShowDiagnosticsCopiedAsync(); }
+
+        // The phone's notice says both. The desktop says "Copied" on the button, and a dialog is only
+        // for the failure.
         await ReportImportOutcome(
             copied
                 ? new SdCardOutcome("Copied", "Paste the diagnostics into your message to support.", IsFailure: false)
                 : new SdCardOutcome("Copy Failed", "The diagnostics were not copied. Try again, or send a screenshot of this page to support.", IsFailure: true),
             showDialog: !copied);
+    }
+
+    /// <summary>True for three seconds after a copy: the desktop button then says "Copied", as Copy
+    /// device info does.</summary>
+    [ObservableProperty]
+    private bool _diagnosticsCopied;
+
+    // The timer of an earlier copy must not hide the "Copied" of a later one.
+    private int _diagnosticsCopiedCount;
+
+    private async Task ShowDiagnosticsCopiedAsync()
+    {
+        var count = ++_diagnosticsCopiedCount;
+        DiagnosticsCopied = true;
+        await Task.Delay(TimeSpan.FromSeconds(3), BusyClock);
+        if (count == _diagnosticsCopiedCount) { DiagnosticsCopied = false; }
     }
 
     /// <summary>
@@ -1122,27 +1166,13 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     internal Func<string, Task<bool>> CopyText { get; set; } = static async text =>
     {
         // WPF Clipboard.SetText → async clipboard of the TopLevel that shows the app.
-        if (TopLevel.GetTopLevel(ClipboardHost(Application.Current?.ApplicationLifetime))?.Clipboard is not { } clipboard)
+        if (TopLevel.GetTopLevel(WebLink.MainControl(Application.Current?.ApplicationLifetime))?.Clipboard is not { } clipboard)
         {
             return false;
         }
 
         await clipboard.SetTextAsync(text);
         return true;
-    };
-
-    /// <summary>
-    /// The control whose TopLevel owns the clipboard and the save picker: the main window on the
-    /// desktop, the main view on a phone. The phone runs under <see cref="ISingleViewApplicationLifetime"/>, which has no
-    /// main window, so Copy diagnostics copied nothing there before (#853). The lifetime interfaces
-    /// cannot be implemented outside Avalonia and the test project runs no Avalonia platform, so no
-    /// unit test reaches this; the phone copy is checked on a device.
-    /// </summary>
-    private static Control? ClipboardHost(IApplicationLifetime? lifetime) => lifetime switch
-    {
-        IClassicDesktopStyleApplicationLifetime { MainWindow: { } main } => main,
-        ISingleViewApplicationLifetime { MainView: { } view } => view,
-        _ => null,
     };
 
     /// <summary>
@@ -1164,7 +1194,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         return sb.ToString();
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ImportFile
     private async Task ImportFile(SdCardFile? file)
     {
@@ -1172,6 +1202,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // it or misattribute a failure to a different device's drawer.
         var device = SelectedDevice;
         if (file == null || device == null || !CanAccessSdCard) return;
+        if (await RefuseWhileBusy()) return;
 
         // A notice from the previous import is cleared before this one starts: the mobile head shows
         // it inline rather than in a modal the user has to dismiss, so leaving it up would have the
@@ -1246,7 +1277,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ImportAllFiles
     private async Task ImportAllFiles()
     {
@@ -1255,6 +1286,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // HasFiles, not only CanAccessSdCard: after a card-wide failure the old rows can still be in
         // DeviceFiles under the error panel, and a second batch would only fail the same way (#815).
         if (device == null || !HasFiles) return;
+        if (await RefuseWhileBusy()) return;
 
         var filesToImport = DeviceFiles.ToList();
         var outcome = new ImportAllOutcome { TotalCount = filesToImport.Count };
@@ -1385,6 +1417,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// The save dialog of a CSV export is open. An automatic listing waits for its end, or the export
+    /// that the user just gave a file would be refused (review of PR #1416).
+    /// </summary>
+    private bool _isSaveDialogOpen;
+
+    /// <summary>
     /// Writes one SD card log straight to a CSV file the user picks, with no session in the app
     /// (#334). The columns are named, scaled and labelled as an import and an export of the log
     /// would name them (see <see cref="SdCardCsvExporter"/>).
@@ -1394,29 +1432,38 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// WiFi SD defect (<see cref="CanAccessSdCard"/>). No <see cref="SessionStoreGate"/> claim: the
     /// app's session store is not touched. A failure is classified and reported as an import's is.
     /// </remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ExportFileToCsv(SdCardFile? file)
     {
         // Snapshot the device up front (see ImportFile).
         var device = SelectedDevice;
         if (file == null || device == null || !CanAccessSdCard) return;
+        if (await RefuseWhileBusy()) return;
 
         ClearImportOutcome();
 
         IStorageFile? destination;
+        _isSaveDialogOpen = true;
         try
         {
             destination = await PickCsvFile(SuggestedCsvName(file));
+            _isSaveDialogOpen = false;
         }
         catch (Exception ex)
         {
+            _isSaveDialogOpen = false;
+            RefreshIfStale();
             _logger.Error(ex, "Problem showing the SD card CSV export file picker.");
             await ReportImportOutcome(new SdCardOutcome(
                 "Export Failed", "Could not open the save dialog. Please try again.", IsFailure: true));
             return;
         }
 
-        if (destination == null) return; // the user backed out of the picker
+        if (destination == null) // the user backed out of the picker
+        {
+            RefreshIfStale();
+            return;
+        }
 
         // Reported after EndBusy, as in ImportFile.
         SdCardOutcome? report = null;
@@ -1424,6 +1471,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         var showDialog = true;
         using (destination)
         {
+            // The user can start something behind a save dialog that does not hold the app's window.
+            if (await RefuseWhileBusy()) return;
+
             try
             {
                 var ct = BeginCancellableBusy();
@@ -1709,7 +1759,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     private static async Task<IStorageFile?> PickCsvFileAsync(string suggestedName)
     {
-        if (TopLevel.GetTopLevel(ClipboardHost(Application.Current?.ApplicationLifetime)) is not { } top)
+        if (TopLevel.GetTopLevel(WebLink.MainControl(Application.Current?.ApplicationLifetime)) is not { } top)
         {
             return null;
         }

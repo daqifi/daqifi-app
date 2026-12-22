@@ -218,6 +218,7 @@ internal static partial class AvaloniaCapture
             // function of exactly the sequence that produced their baselines — the run order is
             // part of what a byte-identity manifest is measuring.
             CaptureDialogs();
+            CheckFirmwareBusyCover(); // BusyCoverBlocksInput.cs (#1404)
             // After the dialogs, so that no screen above is downstream of the posed notice.
             CheckRecordingNoticeFits(desktop.MainWindow);
             CheckRecordingShowsOnEveryPane(desktop.MainWindow);
@@ -1799,6 +1800,7 @@ internal static partial class AvaloniaCapture
             CheckSessionPlotHeightInLandscape(mobile, host);
             CheckStatusBannerFits(mobile, host);
             CheckLoggedDataResultInView(mobile, host); // LoggedDataResultInView.cs (#1123)
+            CheckLoggedDataListRows(); // LoggedDataListRows.cs (#1409)
             CheckBusyOverlayInView(mobile, host); // BusyOverlayInView.cs (#1327)
             CheckSessionQuestionsFit(mobile, host); // ConfirmQuestionFits.cs
         }
@@ -1827,6 +1829,8 @@ internal static partial class AvaloniaCapture
         CheckDeviceLogsFolderShows(mobile, host);
         CheckSdCardOutcomeShows(mobile, host);
         CheckImportNoticeTitleShows(mobile, host); // ImportNoticeTitleShows.cs (#1346)
+        CheckWebLinkAnswerInView(mobile, host); // WebLinkAnswerInView.cs (#1417)
+        CheckPhoneBusyCovers(mobile, host); // BusyCoverBlocksInput.cs (#1404)
         // After the last mobile capture: see NotificationBadgeClear.cs (#1305).
         CheckNotificationBadgeClear(mobile, host);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
@@ -2663,6 +2667,7 @@ internal static partial class AvaloniaCapture
 
         CheckSdRowButtonsFit(main, logs);
         CheckRowButtonsClearOfScrollBar(main, vm, logs);
+        CheckDesktopBusyCovers(main, vm, logs); // BusyCoverBlocksInput.cs (#1404)
         CheckSdListKeepsItsPlace(main, logs);
 
         // Put the window back the way the desktop sweep left it, for the reason CaptureDesktop

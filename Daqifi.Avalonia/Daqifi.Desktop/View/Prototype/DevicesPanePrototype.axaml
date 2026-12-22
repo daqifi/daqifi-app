@@ -977,8 +977,11 @@
                                                TextWrapping="Wrap"
                                                VerticalAlignment="Center"/>
                                 </StackPanel>
+                                <!-- Tag, not NavigateUri: with it the button opens the address itself, and says
+                                     nothing when it cannot (#1417). -->
                                 <HyperlinkButton Content="{Binding FirmwareReleaseNotesText}"
-                                                 NavigateUri="{Binding FirmwareReleaseNotesUri}"
+                                                 Tag="{Binding FirmwareReleaseNotesUri}"
+                                                 Click="OnFirmwareReleaseNotesClick"
                                                  IsVisible="{Binding FirmwareReleaseNotesUri, Converter={x:Static ObjectConverters.IsNotNull}}"
                                                  FontSize="11"
                                                  Padding="0"

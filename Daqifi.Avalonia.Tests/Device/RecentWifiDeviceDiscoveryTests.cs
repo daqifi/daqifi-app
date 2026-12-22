@@ -28,8 +28,6 @@ namespace Daqifi.Avalonia.Tests.Device;
 [Collection(ConnectionManagerSingletonCollection.Name)]
 public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
 {
-    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
-
     private static readonly RecentWifiDevice Recent =
         new("9090539562006014104", "Nyquist 1 E898", "192.168.1.30", 9760, new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc));
 
@@ -190,14 +188,15 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
         {
             viewModel.StartWiFiDiscovery();
 
-            Assert.True(await WaitUntilAsync(() => { lock (viewModel) { return viewModel.AvailableWiFiDevices.Count > 0; } }),
+            await Eventually.True(
+                () => viewModel.UiThread.Read(() => viewModel.AvailableWiFiDevices.Count > 0),
                 "The recent board was never listed.");
-            lock (viewModel)
+            viewModel.UiThread.Invoke(() =>
             {
                 var listed = Assert.Single(viewModel.AvailableWiFiDevices);
                 Assert.Equal(Board.SerialNumber, listed.DeviceSerialNo);
                 Assert.Equal("192.168.1.30", listed.IpAddress);
-            }
+            });
         }
         finally
         {
@@ -213,8 +212,8 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
         {
             viewModel.StartWiFiDiscovery();
 
-            Assert.True(await WaitUntilAsync(() => Volatile.Read(ref passes.Count) >= 3), "The recent board was not asked.");
-            lock (viewModel) { Assert.Empty(viewModel.AvailableWiFiDevices); }
+            await Eventually.True(() => Volatile.Read(ref passes.Count) >= 3, "The recent board was not asked.");
+            viewModel.UiThread.Invoke(() => Assert.Empty(viewModel.AvailableWiFiDevices));
         }
         finally
         {
@@ -244,7 +243,7 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
         {
             shell.ScanCommand.Execute(null);
 
-            Assert.True(await WaitUntilAsync(() => { lock (gate) { return shell.Devices.Count > 0; } }), "The recent board was never listed.");
+            await Eventually.True(() => { lock (gate) { return shell.Devices.Count > 0; } }, "The recent board was never listed.");
             lock (gate) { Assert.Equal("192.168.1.30", Assert.Single(shell.Devices).Ip); }
         }
         finally
@@ -290,30 +289,13 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
     {
         var count = new PassCount();
         passes = count;
-        var viewModel = new ConnectionDialogViewModel(null!);
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => { lock (viewModel) { action(); } }));
+        var viewModel = new ConnectionDialogViewModel(null!) { UiThread = new TestUiThread() };
         SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new UnicastOnlyFinder(reply, count)));
         SetPrivateField(viewModel, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
         SetPrivateField(viewModel, "_wifiScanInterval", TimeSpan.FromMilliseconds(10));
         SetPrivateField(viewModel, "_wifiPassTimeout", TimeSpan.FromMilliseconds(40));
         SetPrivateField(viewModel, "_recentWifiDevices", (Func<IReadOnlyList<RecentWifiDevice>>)(() => [Recent]));
         return viewModel;
-    }
-
-    /// <summary>
-    /// Awaits between checks and does not sleep (#1179). The scan is a <c>Task.Run</c> from this pool
-    /// thread, so it waits in this thread's queue; on a busy pool, a sleep kept it there to the limit.
-    /// </summary>
-    private static async Task<bool> WaitUntilAsync(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow + Wait;
-        while (DateTime.UtcNow < deadline)
-        {
-            if (condition()) { return true; }
-            await Task.Delay(10);
-        }
-
-        return condition();
     }
 
     private static void SetPrivateField(ConnectionDialogViewModel viewModel, string fieldName, object? value)

@@ -126,7 +126,8 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
 
         await TapAi1WhileCoreParksTheEnableAsync(whileWaiting: () => { });
 
-        await WaitUntil(() => _shell.IsStreaming);
+        // The start sets the status last.
+        await Eventually.True(() => _shell.IsStreaming && _shell.Status.StartsWith("Streaming", StringComparison.Ordinal));
         Assert.Equal([0, 1], ActiveAnalogIndexes());
         Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
         Assert.StartsWith("Streaming 2 channels @", _shell.Status, StringComparison.Ordinal);
@@ -155,7 +156,8 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             Assert.False(_shell.IsStreaming, "The tap started a stream before the change went out.");
         });
 
-        await WaitUntil(() => _shell.IsStreaming);
+        // The start sets the status last.
+        await Eventually.True(() => _shell.IsStreaming && _shell.Status.StartsWith("Streaming", StringComparison.Ordinal));
         Assert.False(_shell.IsWaitingForChannelChange);
         Assert.True(_shell.StreamToggleCommand.CanExecute(null));
         Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
@@ -233,7 +235,7 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             Assert.False(_shell.IsStreaming);
 
             await holdB.ReleaseAsync();
-            await WaitUntil(() => _shell.IsStreaming);
+            await Eventually.True(() => _shell.IsStreaming);
             Assert.False(_shell.IsWaitingForChannelChange);
             Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
         }
@@ -345,9 +347,8 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             held.Enqueue(() => done.SetResult(work()));
             return done.Task;
         };
-        var posts = new Queue<Action>();
-        SetPaneField("_marshalToUiThread", action => action());
-        SetPaneField("_postToUiThread", posts.Enqueue);
+        var ui = new TestUiThread { IsThisThread = true };
+        ChannelsTab.UiThread = ui;
 
         var previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(null); // so that the end of a held start runs inline
@@ -362,7 +363,7 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             while (held.TryDequeue(out var endStart))
             {
                 endStart();
-                while (posts.TryDequeue(out var post)) { post(); }
+                ui.RunPosted();
             }
 
             Assert.Equal([taps[^1]], shown);
@@ -378,14 +379,6 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
     }
 
     /// <summary>The test project pumps no dispatcher, so the pane's posted work runs through the test.</summary>
-    private void SetPaneField(string name, Action<Action> run)
-    {
-        var field = typeof(ChannelsPaneViewModel).GetField(
-            name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        Assert.NotNull(field);
-        field.SetValue(ChannelsTab, run);
-    }
-
     /// <summary>#1340: Stop after the stream started again stays a stop.</summary>
     [Fact]
     public void Nothing_starts_after_Stop()
@@ -447,7 +440,7 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             await hold.ReleaseAsync();
         }
 
-        await WaitUntil(() => _shell.IsStreaming);
+        await Eventually.True(() => _shell.IsStreaming);
         Assert.Equal([1], ActiveAnalogIndexes());
         Assert.Equal("AI1", Assert.Single(_shell.Series).Name);
         AssertOneStopThenOneStart();
@@ -693,16 +686,6 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
                 await _release.Task.ConfigureAwait(false);
             });
             Assert.True(_holding.Task.Wait(SendTimeout), "Arrangement: the device was not held.");
-        }
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow + SendTimeout;
-        while (!condition())
-        {
-            Assert.True(DateTime.UtcNow < deadline, "Timed out waiting for the condition.");
-            await Task.Delay(20);
         }
     }
 
