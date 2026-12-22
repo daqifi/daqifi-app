@@ -94,7 +94,7 @@ internal static partial class HeadlessBench
         PumpFor(TimeSpan.FromMilliseconds(500));
 
         var seeded = Enumerable.Range(1, KeysSeedNames.Length)
-            .Select(id => shell.LoggingSessions.FirstOrDefault(s => s.ID == id && s.Name == KeysSeedNames[id - 1]))
+            .Select(id => shell.LoggedData.LoggingSessions.FirstOrDefault(s => s.ID == id && s.Name == KeysSeedNames[id - 1]))
             .ToArray();
         var list = main.GetVisualDescendants().OfType<ListBox>().FirstOrDefault(l => l.Name == "SessionList");
         var search = main.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(t => t.Name == "SessionSearchBox");
@@ -183,7 +183,7 @@ internal static partial class HeadlessBench
 
         // The controls first, so the checks below cannot pass on a box that does nothing. The list
         // is newest first (#1225): session N starts N days after the seed start.
-        var live = shell.VisibleLoggingSessions;
+        var live = shell.LoggedData.VisibleLoggingSessions;
         var newestFirst = Listed(list).Select(s => s.ID).SequenceEqual([4, 3, 2, 1]);
         var allBefore = Listed(list).Count == 4 && newestFirst && ReferenceEquals(list.ItemsSource, live);
         var clearHiddenBefore = !ClearShown();
@@ -204,7 +204,7 @@ internal static partial class HeadlessBench
 
         // 2. Escape empties the box and gives the list back.
         PressKey(main, Key.Escape, PhysicalKey.Escape);
-        var escOk = search.Text == string.Empty && shell.SessionSearchText == string.Empty
+        var escOk = search.Text == string.Empty && shell.LoggedData.SessionSearchText == string.Empty
                     && ReferenceEquals(list.ItemsSource, live) && Listed(list).Count == 4 && !ClearShown();
         ok &= escOk;
         evidence.Add($"Escape: box '{search.Text}', {Describe(list)}, live collection={ReferenceEquals(list.ItemsSource, live)}, " +
@@ -259,7 +259,7 @@ internal static partial class HeadlessBench
         PumpFor(TimeSpan.FromMilliseconds(300));
         var second = list.SelectedItem as LoggingSession;
         var moved = second is not null && !ReferenceEquals(second, first) && ReferenceEquals(FocusedRow(list), second);
-        var notOpened = ReferenceEquals(shell.DbLogger.CurrentSession, openBefore) && !shell.IsLoggedDataBusy;
+        var notOpened = ReferenceEquals(shell.DbLogger.CurrentSession, openBefore) && !shell.LoggedData.IsLoggedDataBusy;
         evidence.Add($"Down: highlighted '{second?.Name}', open session still '{shell.DbLogger.CurrentSession?.Name ?? "none"}' " +
                      $"(unchanged={notOpened})");
 
@@ -267,7 +267,7 @@ internal static partial class HeadlessBench
         // second load: the busy overlay stops a second click, and a key must not get past it.
         // Counted as the load command's runs: each run gets a new ExecutionTask. IsLoggedDataBusy
         // cannot count them, as a second load sets it to the true it already is, which raises nothing.
-        var display = shell.DisplayLoggingSessionCommand;
+        var display = shell.LoggedData.DisplayLoggingSessionCommand;
         // Distinct tasks, as the command can report the same task more than once.
         var runs = new HashSet<Task>();
         void CountLoads(object? _, System.ComponentModel.PropertyChangedEventArgs e)
@@ -286,7 +286,7 @@ internal static partial class HeadlessBench
             main.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             main.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             heldFirst = PumpUntil(() => hold.Held >= 1, KeysStepTimeout);
-            busyAtSecond = shell.IsLoggedDataBusy;
+            busyAtSecond = shell.LoggedData.IsLoggedDataBusy;
             main.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             main.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
             // Time for a second load, if the key started one, to reach the hold too.
@@ -297,15 +297,15 @@ internal static partial class HeadlessBench
         {
             hold.Release();
         }
-        var opened = PumpUntil(() => ReferenceEquals(shell.DbLogger.CurrentSession, second) && !shell.IsLoggedDataBusy,
+        var opened = PumpUntil(() => ReferenceEquals(shell.DbLogger.CurrentSession, second) && !shell.LoggedData.IsLoggedDataBusy,
                                KeysStepTimeout);
         PumpFor(TimeSpan.FromMilliseconds(300));
         display.PropertyChanged -= CountLoads;
         var loads = runs.Count;
-        var once = heldFirst && busyAtSecond && loads == 1 && !shell.IsLoggedDataBusy;
+        var once = heldFirst && busyAtSecond && loads == 1 && !shell.LoggedData.IsLoggedDataBusy;
         evidence.Add($"Enter, then Enter again while the load is held (held={heldFirst}, busy at the second={busyAtSecond}, " +
                      $"loads at the hold {heldLoads}): open session '{shell.DbLogger.CurrentSession?.Name ?? "none"}' " +
-                     $"(the highlighted one={opened}), loads started {loads}, busy after={shell.IsLoggedDataBusy}");
+                     $"(the highlighted one={opened}), loads started {loads}, busy after={shell.LoggedData.IsLoggedDataBusy}");
         var shot = Capture(main, "t1-keys-enter");
 
         // Enter on a row's focused action button stays that button's: the cog opens the settings of
@@ -316,11 +316,11 @@ internal static partial class HeadlessBench
         Pump();
         PressKey(main, Key.Enter, PhysicalKey.Enter);
         PumpFor(TimeSpan.FromMilliseconds(400));
-        var cogOk = cog is not null && shell.IsLoggingSessionSettingsOpen && ReferenceEquals(shell.SelectedLoggingSession, first)
-                    && ReferenceEquals(shell.DbLogger.CurrentSession, second) && !shell.IsLoggedDataBusy;
-        evidence.Add($"Enter on the cog of '{first?.Name}' (found={cog is not null}): drawer open={shell.IsLoggingSessionSettingsOpen} " +
-                     $"on '{shell.SelectedLoggingSession?.Name}', open session still '{shell.DbLogger.CurrentSession?.Name ?? "none"}'");
-        shell.CloseLoggedSessionSettingsCommand.Execute(null);
+        var cogOk = cog is not null && shell.LoggedData.IsLoggingSessionSettingsOpen && ReferenceEquals(shell.LoggedData.SelectedLoggingSession, first)
+                    && ReferenceEquals(shell.DbLogger.CurrentSession, second) && !shell.LoggedData.IsLoggedDataBusy;
+        evidence.Add($"Enter on the cog of '{first?.Name}' (found={cog is not null}): drawer open={shell.LoggedData.IsLoggingSessionSettingsOpen} " +
+                     $"on '{shell.LoggedData.SelectedLoggingSession?.Name}', open session still '{shell.DbLogger.CurrentSession?.Name ?? "none"}'");
+        shell.LoggedData.CloseLoggedSessionSettingsCommand.Execute(null);
         Pump();
 
         Step(1, "LOGGED-KEYS", "enter", inList && moved && notOpened && opened && once && cogOk, string.Join("; ", evidence), shot);
@@ -337,9 +337,9 @@ internal static partial class HeadlessBench
         var question = shell.ConfirmOverlay.Message;
         var storedWhileAsking = StoredSessionIds().Contains(tank.ID);
         shell.ConfirmOverlay.NegativeCommand.Execute(null);
-        PumpUntil(() => !shell.ConfirmOverlay.IsOpen && !shell.IsLoggedDataBusy, KeysStepTimeout);
+        PumpUntil(() => !shell.ConfirmOverlay.IsOpen && !shell.LoggedData.IsLoggedDataBusy, KeysStepTimeout);
         PumpFor(TimeSpan.FromMilliseconds(200));
-        var kept = shell.LoggingSessions.Contains(tank) && StoredSessionIds().Contains(tank.ID);
+        var kept = shell.LoggedData.LoggingSessions.Contains(tank) && StoredSessionIds().Contains(tank.ID);
         var rowFocused = ReferenceEquals(FocusedRow(list), tank);
         var cancelOk = rowFocused && asked && question == $"Are you sure you want to delete {tank.Name}?" && storedWhileAsking && kept;
         evidence.Add($"Delete on '{tank.Name}': asked={asked} '{question}', still stored while asking={storedWhileAsking}; " +
@@ -358,7 +358,7 @@ internal static partial class HeadlessBench
         {
             message.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null); // closes it, so no release
         }
-        PumpUntil(() => main.OwnedWindows.Count == 0 && !shell.IsLoggedDataBusy, KeysStepTimeout);
+        PumpUntil(() => main.OwnedWindows.Count == 0 && !shell.LoggedData.IsLoggedDataBusy, KeysStepTimeout);
         PumpFor(TimeSpan.FromMilliseconds(200));
         ExecuteSql("DROP TRIGGER bench_no_delete");
         var keptFocus = ReferenceEquals(FocusedRow(list), tank);
@@ -372,7 +372,7 @@ internal static partial class HeadlessBench
         var askedAgain = PumpUntil(() => shell.ConfirmOverlay.IsOpen, KeysStepTimeout);
         var questionAgain = shell.ConfirmOverlay.Message;
         shell.ConfirmOverlay.AffirmativeCommand.Execute(null);
-        var gone = PumpUntil(() => !shell.IsLoggedDataBusy && !shell.LoggingSessions.Contains(tank)
+        var gone = PumpUntil(() => !shell.LoggedData.IsLoggedDataBusy && !shell.LoggedData.LoggingSessions.Contains(tank)
                                    && !StoredSessionIds().Contains(tank.ID), KeysStepTimeout);
         var othersKept = StoredSessionIds().SequenceEqual(othersBefore);
         var acceptOk = askedAgain && questionAgain == $"Are you sure you want to delete {tank.Name}?" && gone && othersKept;
@@ -404,7 +404,7 @@ internal static partial class HeadlessBench
             }
         }
         // A nested confirmation must return focus to the drawer on cancel.
-        var delete = drawer.GetVisualDescendants().OfType<Button>().Single(b => b.Command == shell.DeleteLoggingSessionCommand);
+        var delete = drawer.GetVisualDescendants().OfType<Button>().Single(b => b.Command == shell.LoggedData.DeleteLoggingSessionCommand);
         for (var i = 0; i < 8 && !delete.IsFocused; i++)
         {
             PressKey(main, Key.Tab, PhysicalKey.Tab);
@@ -427,12 +427,12 @@ internal static partial class HeadlessBench
         var restored = !drawer.IsVisible && ReferenceEquals(FocusedRow(list), pump) && search.Text == "Pump";
 
         // A real filter change from outside the drawer must not leave actions without a target.
-        shell.OpenLoggingSessionSettingsCommand.Execute(pump);
+        shell.LoggedData.OpenLoggingSessionSettingsCommand.Execute(pump);
         Pump();
-        shell.SessionSearchText = "missing";
+        shell.LoggedData.SessionSearchText = "missing";
         PumpFor(TimeSpan.FromMilliseconds(200));
-        var cleared = !drawer.IsVisible && shell.SelectedLoggingSession is null;
-        shell.ClearSessionSearchCommand.Execute(null);
+        var cleared = !drawer.IsVisible && shell.LoggedData.SelectedLoggingSession is null;
+        shell.LoggedData.ClearSessionSearchCommand.Execute(null);
         Pump();
         Step(1, "LOGGED-KEYS", "drawer", inside && cancelOk && restored && cleared,
             $"Tab always inside={inside}, cancel stays inside={cancelOk}, Escape restores row and keeps search={restored}, lost selection closes drawer={cleared}", null);
@@ -447,14 +447,14 @@ internal static partial class HeadlessBench
 
         search.Focus();
         Click(main, RowButton("Session settings"));
-        var opened = shell.IsLoggingSessionSettingsOpen;
-        var delete = drawer.GetVisualDescendants().OfType<Button>().Single(b => b.Command == shell.DeleteLoggingSessionCommand);
+        var opened = shell.LoggedData.IsLoggingSessionSettingsOpen;
+        var delete = drawer.GetVisualDescendants().OfType<Button>().Single(b => b.Command == shell.LoggedData.DeleteLoggingSessionCommand);
         Click(main, delete);
         var asked = shell.ConfirmOverlay.IsOpen;
         Click(main, main.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ConfirmCancelButton"));
         var deleteOk = asked && delete.IsFocused && !HasFocusRing(delete);
         Click(main, drawer.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Close"));
-        var mouseOk = opened && !shell.IsLoggingSessionSettingsOpen && row.IsFocused && !HasFocusRing(row);
+        var mouseOk = opened && !shell.LoggedData.IsLoggingSessionSettingsOpen && row.IsFocused && !HasFocusRing(row);
         var shot = Capture(main, "t1-keys-focus-ring");
 
         search.Focus();
@@ -462,15 +462,15 @@ internal static partial class HeadlessBench
         PressKey(main, Key.Delete, PhysicalKey.Delete);
         PumpUntil(() => shell.ConfirmOverlay.IsOpen, KeysStepTimeout);
         PressKey(main, Key.Enter, PhysicalKey.Enter);
-        PumpUntil(() => !shell.ConfirmOverlay.IsOpen && !shell.IsLoggedDataBusy, KeysStepTimeout);
+        PumpUntil(() => !shell.ConfirmOverlay.IsOpen && !shell.LoggedData.IsLoggedDataBusy, KeysStepTimeout);
         PumpFor(TimeSpan.FromMilliseconds(200));
         var cancelOk = row.IsFocused && HasFocusRing(row);
         PressKey(main, Key.F2, PhysicalKey.F2);
         PumpFor(TimeSpan.FromMilliseconds(250));
-        var reopened = shell.IsLoggingSessionSettingsOpen;
+        var reopened = shell.LoggedData.IsLoggingSessionSettingsOpen;
         PressKey(main, Key.Escape, PhysicalKey.Escape);
         PumpFor(TimeSpan.FromMilliseconds(250));
-        var keyboardOk = reopened && !shell.IsLoggingSessionSettingsOpen && row.IsFocused && HasFocusRing(row);
+        var keyboardOk = reopened && !shell.LoggedData.IsLoggingSessionSettingsOpen && row.IsFocused && HasFocusRing(row);
 
         Step(1, "LOGGED-KEYS", "focus-ring", deleteOk && mouseOk && cancelOk && keyboardOk,
             $"Mouse: focus returns without a rectangle to DELETE={deleteOk}, the row={mouseOk}; " +
@@ -486,12 +486,12 @@ internal static partial class HeadlessBench
         Pump();
         var searched = Listed(list) is [var only] && ReferenceEquals(only, pump);
         FocusRow(list, pump);
-        var closedBefore = !shell.IsLoggingSessionSettingsOpen;
+        var closedBefore = !shell.LoggedData.IsLoggingSessionSettingsOpen;
         PressKey(main, Key.F2, PhysicalKey.F2);
         PumpFor(TimeSpan.FromMilliseconds(400));
         var box = main.GetVisualDescendants().OfType<TextBox>()
             .FirstOrDefault(t => t.Name == "SessionNameTextBox" && t.IsEffectivelyVisible);
-        var open = shell.IsLoggingSessionSettingsOpen && ReferenceEquals(shell.SelectedLoggingSession, pump);
+        var open = shell.LoggedData.IsLoggingSessionSettingsOpen && ReferenceEquals(shell.LoggedData.SelectedLoggingSession, pump);
         var text = box?.Text;
         var focused = box?.IsKeyboardFocusWithin == true;
         var selection = box is null ? "none" : $"{Math.Min(box.SelectionStart, box.SelectionEnd)}..{Math.Max(box.SelectionStart, box.SelectionEnd)}";
@@ -509,13 +509,13 @@ internal static partial class HeadlessBench
 
         // While the drawer is open the session being renamed stays listed and selected, though it
         // no longer matches; when the drawer closes, the search runs again and it goes (#732 review).
-        var keptWhileEditing = Listed(list).Contains(pump) && ReferenceEquals(shell.SelectedLoggingSession, pump);
-        shell.CloseLoggedSessionSettingsCommand.Execute(null);
+        var keptWhileEditing = Listed(list).Contains(pump) && ReferenceEquals(shell.LoggedData.SelectedLoggingSession, pump);
+        shell.LoggedData.CloseLoggedSessionSettingsCommand.Execute(null);
         PumpFor(TimeSpan.FromMilliseconds(200));
         var afterClose = Describe(list);
-        var noMatch = shell.HasNoSessionSearchMatches ? shell.SessionSearchNoMatchText : "(none shown)";
+        var noMatch = shell.LoggedData.HasNoSessionSearchMatches ? shell.LoggedData.SessionSearchNoMatchText : "(none shown)";
         var refiltered = Listed(list).Count == 0 && noMatch == "No sessions match 'Pump'";
-        shell.ClearSessionSearchCommand.Execute(null);
+        shell.LoggedData.ClearSessionSearchCommand.Execute(null);
         Pump();
 
         Step(1, "LOGGED-KEYS", "f2", searched && closedBefore && open && focused && allSelected && replaced
@@ -540,16 +540,16 @@ internal static partial class HeadlessBench
         var rowOk = row.Contains(shown);
 
         // The open session's header, and the drawer's STARTED and TIME.
-        shell.DisplayLoggingSessionCommand.Execute(oven);
-        PumpUntil(() => ReferenceEquals(shell.DbLogger.CurrentSession, oven) && !shell.IsLoggedDataBusy, KeysStepTimeout);
-        shell.OpenLoggingSessionSettingsCommand.Execute(oven);
+        shell.LoggedData.DisplayLoggingSessionCommand.Execute(oven);
+        PumpUntil(() => ReferenceEquals(shell.DbLogger.CurrentSession, oven) && !shell.LoggedData.IsLoggedDataBusy, KeysStepTimeout);
+        shell.LoggedData.OpenLoggingSessionSettingsCommand.Execute(oven);
         PumpFor(TimeSpan.FromMilliseconds(400));
         var visible = main.GetVisualDescendants().OfType<TextBlock>()
             .Where(t => t.IsEffectivelyVisible).Select(t => t.Text).ToList();
         var headerOk = visible.Count(t => t == shown) >= 2;   // the row and the header
         var drawerOk = visible.Contains(date) && visible.Contains(time);
         var shot = Capture(main, "t1-keys-dates");
-        shell.CloseLoggedSessionSettingsCommand.Execute(null);
+        shell.LoggedData.CloseLoggedSessionSettingsCommand.Execute(null);
         Pump();
 
         Step(1, "LOGGED-KEYS", "dates", differs && rowOk && headerOk && drawerOk,
@@ -565,7 +565,7 @@ internal static partial class HeadlessBench
         session.Name = longName;
         main.Width = 800;
         main.Height = 600;
-        shell.OpenLoggingSessionSettingsCommand.Execute(session);
+        shell.LoggedData.OpenLoggingSessionSettingsCommand.Execute(session);
         PumpFor(TimeSpan.FromMilliseconds(400));
         var drawer = main.GetVisualDescendants().OfType<Grid>().Single(g => g.Name == "SessionDrawer");
         var row = list.ContainerFromItem(session);
@@ -573,7 +573,7 @@ internal static partial class HeadlessBench
             t.Text == longName && t.TextLayout.TextLines.Any(line => line.HasCollapsed)
             && ToolTip.GetTip(t) as string == longName && AutomationProperties.GetName(t) == longName) == true;
         var names = Trimmed(row) && Trimmed(drawer);
-        shell.CloseLoggedSessionSettingsCommand.Execute(null);
+        shell.LoggedData.CloseLoggedSessionSettingsCommand.Execute(null);
         Pump();
 
         var heights = new List<double>();

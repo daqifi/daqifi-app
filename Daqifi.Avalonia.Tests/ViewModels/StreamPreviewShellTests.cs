@@ -199,7 +199,7 @@ public sealed class StreamPreviewShellTests : IDisposable
     [Fact]
     public void Delete_all_is_blocked_by_a_recording_and_not_by_a_preview()
     {
-        ILoggingSessionListHost host = _viewModel;
+        ILoggingSessionListHost host = _viewModel.LoggedData;
         Start();
         Assert.False(host.IsLoggingActive);
 

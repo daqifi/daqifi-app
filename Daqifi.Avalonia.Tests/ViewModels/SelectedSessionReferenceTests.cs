@@ -20,9 +20,9 @@ public class SelectedSessionReferenceTests
         var deleted = new LoggingSession(2, "Session_2");
         var reused = new LoggingSession(2, "Session_2 (new run)");
 
-        viewModel.SelectedLoggingSession = deleted;
-        viewModel.SelectedLoggingSession = reused;
+        viewModel.LoggedData.SelectedLoggingSession = deleted;
+        viewModel.LoggedData.SelectedLoggingSession = reused;
 
-        Assert.Same(reused, viewModel.SelectedLoggingSession);
+        Assert.Same(reused, viewModel.LoggedData.SelectedLoggingSession);
     }
 }
