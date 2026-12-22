@@ -757,12 +757,6 @@
 
                 </TabControl>
 
-                <!-- Busy overlay (MahApps ProgressRing → indeterminate ProgressBar) -->
-                <Grid Background="Black" Opacity="0.5" IsVisible="{Binding IsBusy, FallbackValue=False}">
-                    <ProgressBar IsIndeterminate="{Binding IsBusy, Mode=OneWay}"
-                                 Width="200" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-                </Grid>
-
             </Grid>
         </SplitView>
     </Grid>
