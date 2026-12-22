@@ -445,9 +445,45 @@ public class DaqifiSettings
 
                 inputs[(type, index)] = settings;
             }
+
+            if (_channelSettingsSaveHeld)
+            {
+                _channelSettingsSaveWaits = true;
+                return;
+            }
         }
 
         SaveSettings();
+    }
+
+    // Guarded by _channelSettingsBySerial.
+    private bool _channelSettingsSaveHeld;
+    private bool _channelSettingsSaveWaits;
+
+    /// <summary>
+    /// Runs <paramref name="change"/>, and saves what it gives <see cref="RememberChannelSettings"/>
+    /// one time at its end. A profile changes four settings of each of 16 inputs, and each change
+    /// would write the file on the UI thread.
+    /// </summary>
+    /// <remarks>Downstream addition, so no <c>@port</c> marker.</remarks>
+    internal void SaveChannelSettingsOnce(Action change)
+    {
+        lock (_channelSettingsBySerial) { _channelSettingsSaveHeld = true; }
+        try
+        {
+            change();
+        }
+        finally
+        {
+            bool save;
+            lock (_channelSettingsBySerial)
+            {
+                save = _channelSettingsSaveWaits;
+                _channelSettingsSaveHeld = _channelSettingsSaveWaits = false;
+            }
+
+            if (save) { SaveSettings(); }
+        }
     }
 
     /// <summary>
@@ -857,11 +893,7 @@ public class DaqifiSettings
                     _channelSettingsBySerial[serial] = inputs;
                 }
 
-                inputs[(type, index)] = new ChannelUserSettings(
-                    name,
-                    (string?)channel.Attribute(ScaleExpressionAttribute),
-                    bool.TryParse((string?)channel.Attribute(ScalingActiveAttribute), out var active) && active,
-                    (string?)channel.Attribute(ColorAttribute));
+                inputs[(type, index)] = ChannelUserSettings.FromXml(name, channel);
             }
         }
     }
@@ -887,9 +919,7 @@ public class DaqifiSettings
                         new XAttribute(TypeAttribute, input.Key.Type.ToString()),
                         new XAttribute(IndexAttribute, input.Key.Index.ToString(CultureInfo.InvariantCulture)),
                         new XAttribute(NameAttribute, input.Value.Name),
-                        input.Value.ScaleExpression is { } expression ? new XAttribute(ScaleExpressionAttribute, expression) : null,
-                        new XAttribute(ScalingActiveAttribute, input.Value.IsScalingActive),
-                        input.Value.Color is { } color ? new XAttribute(ColorAttribute, color) : null))));
+                        input.Value.ToXmlAttributes()))));
         }
     }
 
@@ -920,9 +950,6 @@ public class DaqifiSettings
     private const string TypeAttribute = "type";
     private const string IndexAttribute = "index";
     private const string NameAttribute = "name";
-    private const string ScaleExpressionAttribute = "scaleExpression";
-    private const string ScalingActiveAttribute = "scalingActive";
-    private const string ColorAttribute = "color";
 
     private const string RecentWifiDevicesElement = "RecentWifiDevices";
     private const string LabelAttribute = "label";

@@ -214,7 +214,6 @@ internal static class MacApplicationMenu
     {
         if (window is null || window.WindowState == WindowState.FullScreen) { return; }
 
-        // SetCurrentValue keeps the WindowState binding to the view model, as MainWindow does.
         window.SetCurrentValue(Window.WindowStateProperty,
             window.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized);
     }
