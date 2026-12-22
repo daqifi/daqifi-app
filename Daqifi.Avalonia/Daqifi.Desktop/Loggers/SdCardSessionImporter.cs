@@ -11,12 +11,10 @@ using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels; // SdCardFailureClassifier.ClassifyLocalStorageFault (a full disk is not an Error)
-using EFCore.BulkExtensions;
 using Microsoft.EntityFrameworkCore;
 using NCalc;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 using Avalonia.Media;
-using Avalonia.Threading;
 
 namespace Daqifi.Desktop.Loggers;
 
@@ -59,9 +57,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// the number and quietly testing nothing if it ever changes.
     /// </summary>
     internal const int BatchSize = 1000;
-    private readonly IDbContextFactory<LoggingContext> _loggingContext;
     private readonly IAppLogger _logger;
     private readonly SdCardLogChannelStore _channelStore;
+    private readonly ImportedSessionStore _sessions;
 
     /// <inheritdoc cref="SdCardFileDownloader.DefaultStallTimeout"/>
     internal static readonly TimeSpan DOWNLOAD_STALL_TIMEOUT = SdCardFileDownloader.DefaultStallTimeout;
@@ -89,10 +87,10 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         IAppLogger? logger = null,
         SdCardLogChannelStore? channelStore = null)
     {
-        _loggingContext = loggingContext;
         _logger = logger ?? AppLogger.Instance;
         _downloader = new SdCardFileDownloader(_logger, downloadStallTimeout);
         _channelStore = channelStore ?? SdCardLogChannelStore.Default;
+        _sessions = new ImportedSessionStore(loggingContext, _logger);
     }
 
     /// <summary>
@@ -396,19 +394,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             $"TimestampFreq={logSession.TimestampFrequencyHz} Hz " +
             $"(source: {logSession.TimestampFrequencySource})");
 
-        // Held until this method returns: while it is, no copy of the app's startup cleanup flags
-        // the Importing row below as abandoned (#510; see ImportLease).
-        string? databasePath;
-        using (var context = _loggingContext.CreateDbContext())
-        {
-            databasePath = context.Database.GetDbConnection().DataSource;
-        }
-
-        using var lease = ImportLease.HoldLive(databasePath);
-
-        // Create the logging session in the database. It is committed before a single sample is
-        // parsed, and marked SessionStatus.Importing until this method decides otherwise.
-        var session = CreateSession(logSession);
+        using var lease = _sessions.HoldLease();
+        var session = _sessions.Create(
+            $"SD Import - {Path.GetFileNameWithoutExtension(logSession.FileName)}", logSession.CreatedDate ?? DateTime.Now);
 
         // Only Fallback is worth a warning, and only Fallback is actually a problem: it is the
         // one outcome where the frequency is a guess rather than something the file or the
@@ -497,14 +485,14 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 : truncated || skipped > 0 ? "No complete readings could be recovered" : "The log contained no samples";
 
             sessionPersisted = false;
-            outcomeGuidance = SdCardImportGuidance.NothingStored(whyEmpty, entryRemoved: RemoveSessions([session.ID]));
+            outcomeGuidance = SdCardImportGuidance.NothingStored(whyEmpty, entryRemoved: _sessions.Remove(session));
         }
         else
         {
             // Record the sample count on the session so the list view can show it without falling
             // back to the lazy backfill on the next reload — we already have the exact count
             // locally — and, in the same write, retire the Importing marker.
-            sessionPersisted = FinalizeSession(
+            sessionPersisted = _sessions.Finish(
                 session, samplesProcessed, SessionStatus.Complete, SessionNameFor(session, analogSource), rawCounts);
 
             if (rawCounts)
@@ -864,7 +852,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             }
         }
 
-        async Task FlushAsync(bool onlyIfFull)
+        void Flush(bool onlyIfFull)
         {
             if (batch.Count == 0 || (onlyIfFull && batch.Count < BatchSize))
             {
@@ -885,7 +873,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             }
 
             var rawCounts = RawCounts();
-            await FlushBatchAsync(batch, ct, rawCounts == persistedRawCounts ? null : (session.ID, rawCounts), scaledList);
+            _sessions.CommitBatch(session, batch, ct, rawCounts == persistedRawCounts ? null : rawCounts, scaledList);
             persistedRawCounts = rawCounts;
             // Only a committed row puts its channel in the list (#1158): a channel whose rows are
             // still in the buffer when an import stops has no row, and a listed channel with no row
@@ -1014,7 +1002,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     digitalBitsSeen |= entry.DigitalData & digitalPortMask;
                 }
 
-                await FlushAsync(onlyIfFull: true);
+                Flush(onlyIfFull: true);
             }
 
             if (digitalOnlyEntries > 0)
@@ -1041,14 +1029,14 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     if (WritesDigital(entry))
                     {
                         AddDigitalSamples(entry, bitsSet);
-                        await FlushAsync(onlyIfFull: true);
+                        Flush(onlyIfFull: true);
                     }
                 }
             }
 
             // Flush remaining samples
-            await FlushAsync(onlyIfFull: false);
-            ListChannels(session, ChannelList(
+            Flush(onlyIfFull: false);
+            _sessions.ListChannels(session, ChannelList(
                 session.ID, deviceSerialNo, deviceName, committedChannels, inputOf, scaledChannels, RateOf(logSession, rate)));
         }
         catch (Exception ex)
@@ -1072,7 +1060,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 _logger.Information(
                     $"SD card import of '{logSession.FileName}' was cancelled after {samplesProcessed} samples; " +
                     $"removing session {session.ID}");
-                RemoveSessions([session.ID]);
+                _sessions.Remove(session);
             }
             else if (samplesProcessed == 0)
             {
@@ -1081,16 +1069,16 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 LogImportFailure(ex, parseFailure,
                     $"SD card import of '{logSession.FileName}' failed before any sample was written; " +
                     $"removing session {session.ID}");
-                RemoveSessions([session.ID]);
+                _sessions.Remove(session);
             }
             else
             {
                 LogImportFailure(ex, parseFailure,
                     $"SD card import of '{logSession.FileName}' failed after {samplesProcessed} samples; " +
                     $"session {session.ID} keeps them and is flagged as an incomplete import");
-                ListChannels(session, ChannelList(
+                _sessions.ListChannels(session, ChannelList(
                     session.ID, deviceSerialNo, deviceName, committedChannels, inputOf, scaledChannels, RateOf(logSession, rate)));
-                FinalizeSession(
+                _sessions.Finish(
                     session, samplesProcessed, SessionStatus.ImportFailed, SessionNameFor(session, analogSource), RawCounts());
             }
 
@@ -1154,89 +1142,12 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     }
 
     /// <summary>
-    /// Commits the <c>Sessions</c> row this import will write into.
-    /// </summary>
-    /// <remarks>
-    /// Two imports of one file produce the same session name, and nothing here deduplicates them:
-    /// re-importing a file adds a second session rather than replacing the first. That is the
-    /// behaviour the app has always shipped — the UI offers no overwrite — and the session a given
-    /// import owns is the only row it ever touches.
-    /// </remarks>
-    // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.CreateSession
-    private LoggingSession CreateSession(SdCardLogSession logSession)
-    {
-        using var context = _loggingContext.CreateDbContext();
-
-        var sessionName = $"SD Import - {Path.GetFileNameWithoutExtension(logSession.FileName)}";
-
-        // Shared with LoggingManager.OnActiveChanged. This used to be MAX(Sessions.ID) + 1, the
-        // narrow version LoggingManager's own comment warns against: it can hand out an ID orphan
-        // rows in Samples or SessionDeviceMetadata still reference, and the composite PK on
-        // SessionDeviceMetadata then rejects the insert.
-        var newId = SessionIdAllocator.NextSessionId(context);
-
-        var session = new LoggingSession(newId, sessionName)
-        {
-            SessionStart = logSession.CreatedDate ?? DateTime.Now,
-
-            // Committed BEFORE a single sample is parsed, so from this moment until the import
-            // finishes the row must not read as a finished session. Everything that reads the
-            // Sessions table keys off this: the startup purge leaves the row alone while it says
-            // Importing, and startup flags any row still saying it as failed.
-            Status = SessionStatus.Importing
-        };
-
-        context.Sessions.Add(session);
-        context.SaveChanges();
-
-        return session;
-    }
-
-    /// <summary>
-    /// Writes the session's device row with the list of the channels that the import committed rows
-    /// for (#1158). Without a list, Logged Data finds the channels of a session larger than its first
-    /// batch with a DISTINCT read of every later row, about 2 s for a 10-minute 16-channel log. A
-    /// recorded session writes its list when it starts (<c>LoggingManager</c>); an import knows its
-    /// channels only at the end.
-    /// <para>
-    /// The log states its timestamp clock, not the rate it was recorded at, so the rate comes from the steps between its timestamps
-    /// (<see cref="ImportedSampleRate"/>, #1214); 0 when they are not regular, which every reader
-    /// takes as not known. A failure here costs only load time, so it is a warning and the import
-    /// goes on.
-    /// </para>
-    /// <para>The row is also put on the session object, which the caller adds to the session list
-    /// after the import, so the list row shows the rate at once and not only after a restart.</para>
-    /// </summary>
-    private void ListChannels(LoggingSession session, SessionDeviceMetadata? metadata)
-    {
-        // An import that wrote no row removes its session, so it needs no list.
-        if (metadata is null)
-        {
-            return;
-        }
-
-        try
-        {
-            using (var context = _loggingContext.CreateDbContext())
-            using (var transaction = context.Database.BeginTransaction())
-            {
-                ReplaceChannelList(context, metadata);
-                transaction.Commit();
-            }
-
-            // Not published yet: nothing binds to the session until the caller lists it.
-            session.DeviceMetadata.Add(metadata);
-        }
-        catch (Exception ex)
-        {
-            _logger.Warning($"Could not store the channel list of imported session {session.ID}: {ex.Message}");
-        }
-    }
-
-    /// <summary>
     /// The device row of an import, or <c>null</c> with no channel to list. <paramref name="inputOf"/>
-    /// gives the input of each name. A channel in <paramref name="scaledChannels"/> has the mark that a recording
-    /// to the app gives a scaled channel, so its CSV header and its unit are the same (#1345).
+    /// gives the input of each name. A channel in <paramref name="scaledChannels"/> has the mark that a
+    /// recording to the app gives a scaled channel, so its CSV header and its unit are the same (#1345).
+    /// The log states its timestamp clock, not the rate it was recorded at, so the rate comes from the
+    /// steps between its timestamps (<see cref="ImportedSampleRate"/>, #1214); 0 when they are not
+    /// regular, which every reader takes as not known.
     /// </summary>
     private static SessionDeviceMetadata? ChannelList(
         int sessionId, string deviceSerialNo, string deviceName,
@@ -1254,16 +1165,6 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     channelNames.Select(name => new RecordedChannel(name, inputOf[name], scaledChannels.Contains(name))))
             };
 
-    /// <summary>Writes <paramref name="metadata"/> over the row a batch of the same import wrote before, if any.</summary>
-    private static void ReplaceChannelList(LoggingContext context, SessionDeviceMetadata metadata)
-    {
-        context.SessionDeviceMetadata
-            .Where(m => m.LoggingSessionID == metadata.LoggingSessionID && m.DeviceSerialNo == metadata.DeviceSerialNo)
-            .ExecuteDelete();
-        context.SessionDeviceMetadata.Add(metadata);
-        context.SaveChanges();
-    }
-
     /// <summary>The rate of the log from its timestamps (#1214), written to the app log.</summary>
     private int RateOf(SdCardLogSession logSession, ImportedSampleRate rate)
     {
@@ -1272,104 +1173,6 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             ? $"SD card file '{logSession.FileName}': {hz} Hz from the steps between its timestamps."
             : $"SD card file '{logSession.FileName}': the steps between its timestamps give no rate, so the session stores none.");
         return hz;
-    }
-
-    /// <summary>
-    /// Records how an import ended on its own session row: the sample count it actually wrote and
-    /// whether it finished. Downstream addition.
-    /// </summary>
-    /// <param name="session">The session the import created.</param>
-    /// <param name="samplesProcessed">Samples committed for it.</param>
-    /// <param name="status">
-    /// <see cref="SessionStatus.Complete"/> when the parse ran to the end of the file,
-    /// <see cref="SessionStatus.ImportFailed"/> when it did not.
-    /// </param>
-    /// <param name="name">The name the session keeps.</param>
-    /// <param name="rawCounts">Whether its analog values are raw ADC counts, not volts (#801).</param>
-    /// <returns>
-    /// <c>true</c> when the row was found and updated. <c>false</c> means the write did not land —
-    /// the row was gone, or the database refused it — and the caller must not report a finished
-    /// import: a row whose status write does not land stays <see cref="SessionStatus.Importing"/>,
-    /// which the next launch flags as failed, and the samples belong to a session nobody has been
-    /// told is incomplete.
-    /// </returns>
-    /// <remarks>
-    /// A single conditional UPDATE rather than read-modify-write, so nothing can be lost to a
-    /// concurrent writer between the read and the save, and the row count answers the "did it
-    /// actually happen" question the return value reports.
-    /// </remarks>
-    private bool FinalizeSession(
-        LoggingSession session, long samplesProcessed, SessionStatus status, string name, bool rawCounts)
-    {
-        var recorded = false;
-
-        try
-        {
-            using var ctx = _loggingContext.CreateDbContext();
-            recorded = ctx.Sessions
-                .Where(s => s.ID == session.ID)
-                .ExecuteUpdate(setters => setters
-                    .SetProperty(s => s.SampleCount, samplesProcessed)
-                    .SetProperty(s => s.Status, status)
-                    .SetProperty(s => s.Name, name)
-                    .SetProperty(s => s.AnalogValuesAreRawCounts, rawCounts)) > 0;
-
-            if (!recorded)
-            {
-                _logger.Error(null,
-                    $"Session {session.ID} was gone by the time its import finished; " +
-                    $"{samplesProcessed} sample(s) may be left without a session.");
-                return false;
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.Error(ex, $"Failed to record the outcome of the import into session {session.ID}");
-            return false;
-        }
-
-        // Only once the database agrees, and outside the try: the in-memory copy must not claim an
-        // outcome the row does not have, and a dispatcher fault is not a reason to call a
-        // successful, committed import unrecorded.
-        //
-        // Marshal onto the UI thread: this importer is invoked from background tasks, and both
-        // properties raise PropertyChanged for bindings (WPF Application.Current.Dispatcher ->
-        // Dispatcher.UIThread).
-        //
-        // Post, not Invoke. Nothing waits on this — it is a notification for whatever ends up
-        // bound to the session, and the caller only adds it to the session list AFTER this method
-        // returns, itself on the UI thread, so the queued mutation is applied first either way.
-        // Invoke blocks the importing thread until a dispatcher loop drains the job, which is a
-        // hang wherever no loop is running: a headless test host is the obvious one, and it is
-        // what made the import untestable at all.
-        try
-        {
-            if (!Dispatcher.UIThread.CheckAccess())
-            {
-                Dispatcher.UIThread.Post(() => ApplyToSession(session, samplesProcessed, status, name, rawCounts));
-            }
-            else
-            {
-                ApplyToSession(session, samplesProcessed, status, name, rawCounts);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.Warning(
-                $"Imported session {session.ID} was recorded, but its in-memory copy could not be " +
-                $"refreshed: {ex}");
-        }
-
-        return true;
-    }
-
-    private static void ApplyToSession(
-        LoggingSession session, long samplesProcessed, SessionStatus status, string name, bool rawCounts)
-    {
-        session.SampleCount = samplesProcessed;
-        session.Status = status;
-        session.Name = name;
-        session.AnalogValuesAreRawCounts = rawCounts;
     }
 
     /// <summary>Appended to the session name when the analog names are positions.</summary>
@@ -1382,82 +1185,6 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// </summary>
     private static string SessionNameFor(LoggingSession session, AnalogChannelSource source) =>
         source == AnalogChannelSource.Position ? session.Name + NamesByPositionSuffix : session.Name;
-
-    /// <summary>
-    /// Deletes the session row this import created, for an import that ends with nothing in it.
-    /// Downstream addition.
-    /// </summary>
-    /// <param name="sessionIds">The sessions to remove.</param>
-    /// <returns><c>true</c> when the rows are gone; <c>false</c> when the delete failed, in which
-    /// case the caller must not tell the user the session does not exist.</returns>
-    /// <remarks>
-    /// <para>Two callers, both leaving the database with no half-state. A parse that threw before
-    /// the first batch landed has nothing worth keeping and no reason to leave a marker the user
-    /// cannot act on — the failure dialog is the report. A log that parsed to zero entries is a
-    /// legitimately empty file, and the caller is told so; what it must not do is persist a row
-    /// that every reader in the app treats as nonexistent and the startup purge silently deletes
-    /// at the next launch.</para>
-    /// <para>All three tables, in one transaction, even for a session with no samples: SQLite's
-    /// cascade only fires with <c>PRAGMA foreign_keys=ON</c> for the connection, so a delete must
-    /// not assume it can leave orphans behind — an orphan <c>Samples</c> or
-    /// <c>SessionDeviceMetadata</c> row is exactly what makes a later session ID collide (see
-    /// <see cref="SessionIdAllocator"/>).</para>
-    /// <para>Deleting nothing is success: the goal is that the rows are not there, and another
-    /// process may have removed them already.</para>
-    /// </remarks>
-    private bool RemoveSessions(IReadOnlyCollection<int> sessionIds)
-    {
-        if (sessionIds.Count == 0)
-        {
-            return true;
-        }
-
-        try
-        {
-            using var context = _loggingContext.CreateDbContext();
-            using var transaction = context.Database.BeginTransaction();
-
-            context.Samples.Where(s => sessionIds.Contains(s.LoggingSessionID)).ExecuteDelete();
-            context.SessionDeviceMetadata.Where(m => sessionIds.Contains(m.LoggingSessionID)).ExecuteDelete();
-            context.Sessions.Where(s => sessionIds.Contains(s.ID)).ExecuteDelete();
-
-            transaction.Commit();
-            return true;
-        }
-        catch (Exception ex)
-        {
-            _logger.Error(ex,
-                $"Failed to remove session(s) {string.Join(", ", sessionIds)} left behind by an import");
-            return false;
-        }
-    }
-
-    // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.FlushBatchAsync
-    /// <param name="units">
-    /// When set, the session whose <c>AnalogValuesAreRawCounts</c> is written in the same
-    /// transaction as the batch, so the batch is never committed under the wrong unit (#801).
-    /// </param>
-    /// <param name="channelList">When set, written in the same transaction, for the same reason (#1345).</param>
-    private async Task FlushBatchAsync(
-        List<DataSample> batch, CancellationToken ct, (int SessionId, bool RawCounts)? units = null,
-        SessionDeviceMetadata? channelList = null)
-    {
-        ct.ThrowIfCancellationRequested();
-
-        using var context = _loggingContext.CreateDbContext();
-        using var transaction = context.Database.BeginTransaction();
-        if (units is { } u)
-        {
-            context.Sessions.Where(s => s.ID == u.SessionId)
-                .ExecuteUpdate(set => set.SetProperty(s => s.AnalogValuesAreRawCounts, u.RawCounts));
-        }
-        if (channelList != null)
-        {
-            ReplaceChannelList(context, channelList);
-        }
-        context.BulkInsert(batch);
-        transaction.Commit();
-    }
 
     /// <summary>The input of a channel as a record of the log names it: "AI5", "DIO0".</summary>
     private static string InputOf(ChannelType type, int channel) =>
