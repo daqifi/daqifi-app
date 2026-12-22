@@ -40,7 +40,7 @@ internal static partial class HeadlessBench
     /// </remarks>
     private static void RunExportFailureRow(Window main, DaqifiViewModel shell)
     {
-        var session = shell.LoggingSessions.FirstOrDefault();
+        var session = shell.LoggedData.LoggingSessions.FirstOrDefault();
         if (session is null)
         {
             Step(1, "EXPORT-FAIL", "works", false, "the seeded session did not survive startup", null);

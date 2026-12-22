@@ -672,6 +672,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public string PickerLabel => DeviceLabels.WithConnection(this);
 
     /// <summary>
+    /// <see cref="PickerLabel"/>, because a screen reader gets this text for the device that a closed
+    /// picker shows: the value of a ComboBox is the item's ToString(), not the text of its template.
+    /// </summary>
+    // Upstream has it for WiFi only, and it gives Name (the host name).
+    // @port: Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice.ToString
+    public override string ToString() => PickerLabel;
+
+    /// <summary>
     /// The name the connect dialog lists this device by while it is a discovery result
     /// (<see cref="DeviceLabels.ForDiscovery"/>, issue #816).
     /// </summary>
@@ -2061,7 +2069,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         if (newMode == DeviceMode.LogToDevice && ConnectionType != ConnectionType.Usb)
         {
-            throw new InvalidOperationException("SD Card logging is only available when connected via USB");
+            throw new SdCardRequiresUsbException("SD Card logging is only available when connected via USB");
         }
 
         if (Mode == newMode)
@@ -2103,7 +2111,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         if (ConnectionType != ConnectionType.Usb)
         {
-            throw new InvalidOperationException("SD Card logging is only available when connected via USB");
+            throw new SdCardRequiresUsbException("SD Card logging is only available when connected via USB");
         }
 
         if (Mode != DeviceMode.LogToDevice)
@@ -2222,7 +2230,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         if (ConnectionType != ConnectionType.Usb)
         {
-            throw new InvalidOperationException("SD Card logging is only available when connected via USB");
+            throw new SdCardRequiresUsbException("SD Card logging is only available when connected via USB");
         }
 
         try

@@ -184,7 +184,7 @@ public class DrawerExclusivityTests
     public void CloseDrawers_closes_the_open_panel_and_nothing_else()
     {
         var vm = NewViewModel();
-        vm.IsLoggingSessionSettingsOpen = true;
+        vm.LoggedData.IsLoggingSessionSettingsOpen = true;
         vm.OpenNotificationsCommand.Execute(null);
         Assert.True(vm.IsAnyDrawerOpen);
 
@@ -192,6 +192,6 @@ public class DrawerExclusivityTests
 
         Assert.Empty(Open(vm));
         Assert.False(vm.IsAnyDrawerOpen);
-        Assert.True(vm.IsLoggingSessionSettingsOpen);
+        Assert.True(vm.LoggedData.IsLoggingSessionSettingsOpen);
     }
 }

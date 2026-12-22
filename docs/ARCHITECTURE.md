@@ -229,7 +229,8 @@ missing part is there:
 | --- | --- |
 | The live graph | `PlotLogger`, `LiveGraphPane.axaml` (desktop), `LivePlot`, `ChannelSeries` (phone) |
 | The graph of a recorded session | `DatabaseLogger` (desktop), `LoggedSessionsMobileViewModel` (phone) |
-| Start, stop and record; the logging mode | `DaqifiViewModel`, `LoggingDevices`, `LoggingManager`, `MobileShellViewModel` |
+| The list of recorded sessions: search, show, export, delete | `LoggedDataViewModel`, `LoggingSessionListViewModel` (desktop), `LoggedSessionsMobileViewModel` (phone) |
+| Start, stop and record; the logging mode | `LoggingRun`, `LoggingDevices`, `LoggingManager`, `MobileShellViewModel` |
 | Channel settings and scaling | `ChannelsPaneViewModel`, `AbstractChannel`, `ScaleExpressionReader` |
 | Profiles | `ProfilesPaneViewModel`, `ProfileLibrary`, `ProfileXmlStore` |
 | The search for a board | `ConnectionDialogViewModel`, `DiscoveryScan` (desktop), `DiscoverySweep` (phone) |

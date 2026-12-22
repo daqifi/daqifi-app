@@ -58,7 +58,7 @@ internal static partial class HeadlessBench
         PumpFor(TimeSpan.FromMilliseconds(500));
 
         var sessions = Enumerable.Range(1, NameBoxSeedNames.Length)
-            .Select(id => shell.LoggingSessions.FirstOrDefault(s => s.ID == id))
+            .Select(id => shell.LoggedData.LoggingSessions.FirstOrDefault(s => s.ID == id))
             .ToArray();
         if (sessions.Any(s => s is null))
         {
@@ -160,7 +160,7 @@ internal static partial class HeadlessBench
             worksEvidence.Add($"{way.How}, then typed '{way.Typed}': box '{box.Text}', session '{way.Session.Name}', " +
                               $"list row '{row}', database '{stored}'");
 
-            shell.CloseLoggedSessionSettingsCommand.Execute(null);
+            shell.LoggedData.CloseLoggedSessionSettingsCommand.Execute(null);
             Pump();
         }
 
@@ -200,7 +200,7 @@ internal static partial class HeadlessBench
             commitEvidence.Add($"then typed 'Kiln': box '{enterBox.Text}', session '{second.Name}', database '{storedKiln}'");
             commitOk &= enterOk && replaced;
 
-            shell.CloseLoggedSessionSettingsCommand.Execute(null);
+            shell.LoggedData.CloseLoggedSessionSettingsCommand.Execute(null);
             Pump();
         }
 
@@ -226,7 +226,7 @@ internal static partial class HeadlessBench
             commitEvidence.Add($"Tab out of an empty box: '{beforeTab}' -> left the box={left}, box '{shown}', " +
                                $"session '{third.Name}', database '{stored}'");
 
-            shell.CloseLoggedSessionSettingsCommand.Execute(null);
+            shell.LoggedData.CloseLoggedSessionSettingsCommand.Execute(null);
             Pump();
         }
 
@@ -242,10 +242,10 @@ internal static partial class HeadlessBench
         {
             EmptyBySelectAll(main, closeBox);
             var beforeClose = closeBox.Text;
-            shell.CloseLoggedSessionSettingsCommand.Execute(null);
+            shell.LoggedData.CloseLoggedSessionSettingsCommand.Execute(null);
             Pump();
             var focusAfterClose = closeBox.IsKeyboardFocusWithin;
-            shell.OpenLoggingSessionSettingsCommand.Execute(first);
+            shell.LoggedData.OpenLoggingSessionSettingsCommand.Execute(first);
             PumpFor(TimeSpan.FromMilliseconds(400));
             var shown = closeBox.Text;
             var stored = WaitForStoredSessionName(first.ID, string.Empty);
@@ -255,7 +255,7 @@ internal static partial class HeadlessBench
             commitEvidence.Add($"drawer closed on an empty box: '{beforeClose}' -> box still focused={focusAfterClose}; " +
                                $"reopened: box '{shown}', session '{first.Name}', database '{stored}'");
 
-            shell.CloseLoggedSessionSettingsCommand.Execute(null);
+            shell.LoggedData.CloseLoggedSessionSettingsCommand.Execute(null);
             Pump();
         }
 
@@ -319,7 +319,7 @@ internal static partial class HeadlessBench
             }
             Pump();
             var boxAfterKeys = box.Text;
-            shell.CloseLoggedSessionSettingsCommand.Execute(null);
+            shell.LoggedData.CloseLoggedSessionSettingsCommand.Execute(null);
             var stillPending = StoredSessionName(session.ID) == storedBefore;
             shell.SelectedIndex = LiveGraphTabIndex;
             Pump();
@@ -361,11 +361,11 @@ internal static partial class HeadlessBench
         // The reviewer's order: the named session is the selected one, its drawer was open and is
         // now closed. The session that is selected is the one an unload could write to, so with an
         // already-empty session selected this check would pass on the broken build (measured).
-        shell.OpenLoggingSessionSettingsCommand.Execute(second);
+        shell.LoggedData.OpenLoggingSessionSettingsCommand.Execute(second);
         PumpFor(TimeSpan.FromMilliseconds(400));
-        shell.CloseLoggedSessionSettingsCommand.Execute(null);
+        shell.LoggedData.CloseLoggedSessionSettingsCommand.Execute(null);
         PumpFor(PastRenameDebounce);
-        var selected = ReferenceEquals(shell.SelectedLoggingSession, second);
+        var selected = ReferenceEquals(shell.LoggedData.SelectedLoggingSession, second);
 
         // Judged against what is stored now, not against fixed values, so this check measures the
         // visit only: a fault in an earlier check cannot fail it, or hide behind it.
@@ -390,7 +390,7 @@ internal static partial class HeadlessBench
         var back = Stored();
 
         // And opening the drawer again shows the saved name and writes nothing.
-        shell.OpenLoggingSessionSettingsCommand.Execute(second);
+        shell.LoggedData.OpenLoggingSessionSettingsCommand.Execute(second);
         PumpFor(TimeSpan.FromMilliseconds(400));
         var box = main.GetVisualDescendants().OfType<TextBox>()
             .FirstOrDefault(t => t.Name == "SessionNameTextBox" && t.IsEffectivelyVisible);
@@ -398,7 +398,7 @@ internal static partial class HeadlessBench
         PumpFor(PastRenameDebounce);
         var reopenOk = shown == saved && StoredAsExpected() && second.Name == saved;
         var reopened = Stored();
-        shell.CloseLoggedSessionSettingsCommand.Execute(null);
+        shell.LoggedData.CloseLoggedSessionSettingsCommand.Execute(null);
         Pump();
 
         Step(1, "LOGGED-NAME", "leave", selected && named && paneBefore && paneUnloaded && awayOk && backOk && reopenOk,
@@ -416,7 +416,7 @@ internal static partial class HeadlessBench
     /// does, and puts keyboard focus in its NAME box the way a click in the box does.</summary>
     private static TextBox? OpenNameBox(Window main, DaqifiViewModel shell, LoggingSession session)
     {
-        shell.OpenLoggingSessionSettingsCommand.Execute(session);
+        shell.LoggedData.OpenLoggingSessionSettingsCommand.Execute(session);
         PumpFor(TimeSpan.FromMilliseconds(400));
         var box = main.GetVisualDescendants().OfType<TextBox>()
             .FirstOrDefault(t => t.Name == "SessionNameTextBox" && t.IsEffectivelyVisible);

@@ -131,7 +131,7 @@ public sealed class DrawerRatePreviewRestartTests : IDisposable
             var (shell, pane) = PreviewWithDrawerOpen();
             var deviceAnswers = new TaskCompletionSource<Daqifi.Desktop.Device.FleetCommandResult>();
             Func<Daqifi.Desktop.Device.FleetCommandResult>? deviceStart = null;
-            shell.RunDeviceStart = work =>
+            shell.Run.RunDeviceStart = work =>
             {
                 deviceStart = work;
                 return deviceAnswers.Task;

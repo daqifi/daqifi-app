@@ -36,7 +36,7 @@ internal static partial class HeadlessBench
     /// </summary>
     private static void RunSessionPlotRow(Window main, DaqifiViewModel shell)
     {
-        var session = shell.LoggingSessions.FirstOrDefault();
+        var session = shell.LoggedData.LoggingSessions.FirstOrDefault();
         if (session is null)
         {
             Step(1, "LOGGED-PLOT", "limits", false, "the seeded session did not survive startup", null);
@@ -56,7 +56,7 @@ internal static partial class HeadlessBench
         var plotShownBefore = PlotShown(main, shell.DbLogger.PlotModel);
 
         var sw = Stopwatch.StartNew();
-        var plotting = shell.DisplayLoggingSessionCommand.ExecuteAsync(session);
+        var plotting = shell.LoggedData.DisplayLoggingSessionCommand.ExecuteAsync(session);
         // Never block: headless, Dispatcher.UIThread is this thread, and the load marshals onto it.
         PumpUntil(() => plotting.IsCompleted, TimeSpan.FromMinutes(2));
         PumpUntil(() => !shell.DbLogger.IsRefiningData, TimeSpan.FromSeconds(30));

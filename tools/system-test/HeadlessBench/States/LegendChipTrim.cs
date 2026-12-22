@@ -42,7 +42,7 @@ internal static partial class HeadlessBench
     /// </summary>
     private static void RunLegendChipTrimRow(Window main, DaqifiViewModel shell)
     {
-        var session = shell.LoggingSessions.FirstOrDefault(s => s.ID == 1);
+        var session = shell.LoggedData.LoggingSessions.FirstOrDefault(s => s.ID == 1);
         if (session is null)
         {
             Step(1, "LOGGED-LEGEND", "trim", false, "the seeded session did not survive startup", null);
@@ -51,7 +51,7 @@ internal static partial class HeadlessBench
 
         shell.SelectedIndex = LoggedDataTabIndex;
         PumpFor(TimeSpan.FromMilliseconds(500));
-        var plotting = shell.DisplayLoggingSessionCommand.ExecuteAsync(session);
+        var plotting = shell.LoggedData.DisplayLoggingSessionCommand.ExecuteAsync(session);
         // Never block: headless, Dispatcher.UIThread is this thread, and the load marshals onto it.
         PumpUntil(() => plotting.IsCompleted, TimeSpan.FromMinutes(1));
         PumpUntil(() => !shell.DbLogger.IsRefiningData, TimeSpan.FromSeconds(30));

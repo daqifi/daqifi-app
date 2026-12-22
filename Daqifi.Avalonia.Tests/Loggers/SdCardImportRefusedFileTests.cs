@@ -69,7 +69,7 @@ public sealed class SdCardImportRefusedFileTests : IDisposable
     [Fact]
     public void The_dialog_carries_the_parsers_own_sentence_and_what_to_do_about_it()
     {
-        // This is the text the "Import Failed" dialog shows (DaqifiViewModel.ImportSdCardLogFile).
+        // This is the text the "Import Failed" dialog shows (LoggedDataViewModel.ImportSdCardLogFile).
         // Both halves have to be there: the explanation is the half the app cannot write for
         // itself, and the guidance is the half the parser does not know to give.
         var failure = Assert.IsType<SdCardLogParseFailure>(

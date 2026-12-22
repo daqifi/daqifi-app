@@ -131,20 +131,25 @@ This step is for the Android bundle only, which the tag does not build. Do it be
 that the tag and the bundle for Play can come from one commit.
 
 `Daqifi.Avalonia.Android/startup.aotprofile` names the methods that the build compiles ahead of
-time for the first screen (#844). An old profile is safe: the app works, but the phone must compile
-the methods that the profile does not name, so the start is slower.
+time for the start and for the first use of each page (#844). An old profile is safe: the app works,
+but the phone must compile the methods that the profile does not name, so the start is slower.
 
-Record it again when one of these is true since the last recording
-(`git log -1 -- Daqifi.Avalonia.Android/startup.aotprofile`):
+The app counts the methods that the phone compiled, and this number shows an old profile. Install the
+Release build that you want to ship, start it once from its icon, and wait until the first screen
+answers. Then read the line of the first frame:
 
-- Avalonia or .NET has a new version.
-- The first screen changed much.
-- The start is slower than before. Compare a cold start of a Release build,
-  `adb shell am force-stop com.daqifi.app`, then
-  `adb shell am start -W -n <package>/<activity>` (get the name with
-  `adb shell cmd package resolve-activity --brief com.daqifi.app`), with the table in the README
-  below. Use the same phone model and the median of 10 starts or more. 0.3 s more is a reason to
-  record.
+```
+adb logcat -d -s DOTNET | grep "first frame"
+```
+
+The end of the line says `(725 methods compiled)` with the present profile. Record the profile again
+when the number is above 1,500: the start is then about 0.15 s slower. Without a profile it is about
+9,000. A new version of Avalonia or .NET, or much new code on the first screen, makes the number go up.
+The number was the same in five starts (725 or 726), so one start is sufficient. The start time is not:
+it changes with the phone and its temperature.
+
+The line does not show the pages after the first screen. After a large change of the connection, the
+recording or the graph, record the profile again also when the number is low.
 
 The README of the tool has the steps:
 [`tools/android-startup-profile/README.md`](../tools/android-startup-profile/README.md). Merge the

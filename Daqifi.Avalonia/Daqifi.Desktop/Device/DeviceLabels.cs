@@ -60,7 +60,7 @@ public static class DeviceLabels
         AddSerialWhereEqual(SerialTail);
         // Again while it changes a label: a friendly name can look like a label made here. Each time at
         // least one more device gets its full serial, so it ends.
-        while (AddSerialWhereEqual(static serial => DeviceSerials.ToDisplay(serial).Trim())) { }
+        while (AddSerialWhereEqual(SerialText)) { }
         return labels;
 
         bool AddSerialWhereEqual(Func<string?, string> serialPart)
@@ -187,8 +187,7 @@ public static class DeviceLabels
         }
 
         var hasType = !string.IsNullOrWhiteSpace(typeName);
-        var display = DeviceSerials.ToDisplay(serial).Trim();
-        if (display.Length == 0)
+        if (SerialText(serial).Length == 0)
         {
             return hasType ? typeName! : string.Empty;
         }
@@ -198,7 +197,11 @@ public static class DeviceLabels
 
     private static string SerialTail(string? serial)
     {
-        var display = DeviceSerials.ToDisplay(serial).Trim();
+        var display = SerialText(serial);
         return display.Length > SerialTailLength ? display[^SerialTailLength..] : display;
     }
+
+    /// <summary>The serial in its display form, or empty when it names no device.</summary>
+    private static string SerialText(string? serial) =>
+        DeviceSerials.NamesADevice(serial) ? DeviceSerials.ToDisplay(serial).Trim() : string.Empty;
 }
