@@ -639,6 +639,45 @@ public class LivePlotTouchTests
     }
 
     /// <summary>
+    /// Issue #1313: a digital input has a trace too. The long press works with no analog input, reads
+    /// the level at the cursor, and the levels are no part of the value axis of the analog inputs.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_cursor_reads_the_level_of_a_digital_input(bool withAnalog)
+    {
+        var hold = new FakeHold();
+        var digital = new ChannelSeries("DIO5", 0xFF00FF00, 2000, isDigital: true);
+        var analog = new ChannelSeries("AI0", 0xFFFF0000, 2000);
+        for (var i = 0; i <= 1000; i++)
+        {
+            digital.Append(i is >= 400 and < 600 ? 1 : 0, i * 0.01);
+            analog.Append(2.5, i * 0.01);
+        }
+        var plot = new LivePlot
+        {
+            Series = withAnalog ? [analog, digital] : [digital], PointPeriod = 0.01, ScheduleHold = hold.Schedule,
+        };
+        var at = withAnalog ? 1 : 0;
+        var (ranges, _) = plot.CopySeries(plot.Series!);
+        plot.SetTraceArea(0, Width);
+        Assert.Equal(withAnalog, ranges.ShowVolts);
+        Assert.Equal(withAnalog, ranges.Min <= ranges.Max);
+        if (withAnalog) { Assert.Equal((2.5, 2.5), (ranges.Min, ranges.Max)); }
+        Assert.Equal((0, 10), (ranges.TMin, ranges.TMax));
+        Assert.Equal(" LOW", plot.LegendReading(at));
+
+        var finger = Touch();
+        Press(plot, finger, 399);
+        hold.Elapse();
+        Assert.Equal(" LOW", plot.LegendReading(at));
+
+        Move(plot, finger, 400);
+        Assert.Equal(" HIGH", plot.LegendReading(at));
+    }
+
+    /// <summary>
     /// A frozen plot changes only its sample count, which it shapes four times a second, so the
     /// render timer redraws it that often. A gesture redraws it at once.
     /// </summary>
