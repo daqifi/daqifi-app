@@ -197,18 +197,19 @@
                            FontSize="{DynamicResource FontSizeLabel}"
                            Foreground="{DynamicResource TextPrimary}" />
               </Grid>
-              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+              <!-- The device goes below the type when both do not fit in one line. -->
+              <WrapPanel ItemSpacing="8">
                 <!-- "AI5 · ANALOG IN" once the name no longer shows the pin (issue #779). -->
                 <TextBlock Text="{Binding FooterLabel}"
                            FontSize="{DynamicResource FontSizeSmall}"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource TextPrimary}" />
                 <!-- A long name gets an ellipsis; the chips at the top show it in full (#1429). -->
-                <views:DeviceNameText Grid.Column="1" Label="{Binding DeviceParts}"
+                <views:DeviceNameText Label="{Binding DeviceParts}"
                            IsVisible="{Binding ShowDeviceLabel}"
                            TextElement.FontSize="{DynamicResource FontSizeSmall}"
                            TextElement.Foreground="{DynamicResource TextPrimary}" />
-              </Grid>
+              </WrapPanel>
             </StackPanel>
           </Button>
 

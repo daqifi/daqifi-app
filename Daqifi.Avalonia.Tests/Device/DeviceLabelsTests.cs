@@ -87,6 +87,19 @@ public class DeviceLabelsTests
         Assert.Equal("Oven", labels[3].Text);
     }
 
+    /// <summary>A line with no room for a full serial shows the part of it that differs (#1429).</summary>
+    [Theory]
+    [InlineData("000100000000E898", "000200000000E898", "(0001…)", "(0002…)")]
+    [InlineData("AAAA1000BBBBE898", "AAAA2000BBBBE898", "(…AAA1…)", "(…AAA2…)")]
+    public void A_full_serial_has_a_short_form_that_differs(string first, string second, string firstShort, string secondShort)
+    {
+        static string Stored(string hex) => ulong.Parse(hex, System.Globalization.NumberStyles.HexNumber).ToString();
+        var labels = DeviceLabels.TogetherInPieces([("Kiln", Stored(first)), ("Kiln", Stored(second)), ("Kiln", "59545")]);
+
+        Assert.Equal([$"({first})", $"({second})", "(E899)"], labels.Select(l => l.Serial));
+        Assert.Equal([firstShort, secondShort, ""], labels.Select(l => l.ShortSerial));
+    }
+
     /// <summary>A name can look like the label that another device would get.</summary>
     [Fact]
     public void A_name_that_holds_a_serial_part_does_not_take_the_label_of_another_device()

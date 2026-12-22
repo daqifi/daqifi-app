@@ -69,8 +69,30 @@ public static class DeviceLabels
         AddSerialWhereEqual(SerialTail);
         // Again while it changes a label: a friendly name can look like a label made here. Each time at
         // least one more device gets its full serial, so it ends.
-        while (AddSerialWhereEqual(static serial => DeviceSerials.ToDisplay(serial).Trim())) { }
+        while (AddSerialWhereEqual(FullSerial)) { }
+        AddShortSerials();
         return labels;
+
+        void AddShortSerials()
+        {
+            var full = Enumerable.Range(0, labels.Length)
+                .Where(i => labels[i].Serial.Length > SerialTailLength + 2)
+                .GroupBy(i => labels[i].Name, StringComparer.OrdinalIgnoreCase);
+            foreach (var group in full)
+            {
+                var serials = group.Select(i => FullSerial(devices[i].Serial)).ToList();
+                var different = serials.Distinct(StringComparer.OrdinalIgnoreCase).Count();
+                if (different < 2) { continue; }
+                var start = Enumerable.Range(0, serials.Min(s => s.Length) - SerialTailLength + 1).FirstOrDefault(at => serials
+                    .Select(s => s.Substring(at, SerialTailLength)).Distinct(StringComparer.OrdinalIgnoreCase).Count() == different, -1);
+                if (start < 0) { continue; }
+                foreach (var (i, serial) in group.Zip(serials))
+                {
+                    var (before, after) = (start > 0 ? "…" : "", start + SerialTailLength < serial.Length ? "…" : "");
+                    labels[i] = labels[i] with { ShortSerial = $"({before}{serial.Substring(start, SerialTailLength)}{after})" };
+                }
+            }
+        }
 
         bool AddSerialWhereEqual(Func<string?, string> serialPart)
         {
@@ -205,9 +227,11 @@ public static class DeviceLabels
         return $"{(hasType ? typeName : "Device")} {SerialTail(serial)}";
     }
 
+    private static string FullSerial(string? serial) => DeviceSerials.ToDisplay(serial).Trim();
+
     private static string SerialTail(string? serial)
     {
-        var display = DeviceSerials.ToDisplay(serial).Trim();
+        var display = FullSerial(serial);
         return display.Length > SerialTailLength ? display[^SerialTailLength..] : display;
     }
 }

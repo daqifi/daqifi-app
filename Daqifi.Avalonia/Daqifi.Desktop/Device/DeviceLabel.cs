@@ -8,7 +8,11 @@ namespace Daqifi.Desktop.Device;
 /// </summary>
 /// <param name="Name">The friendly name, or the device type and the end of the serial.</param>
 /// <param name="Serial">"(E898)", or the full serial in parentheses, or empty when the name is enough.</param>
-public readonly record struct DeviceLabel(string Name, string Serial = "")
+/// <param name="ShortSerial">
+/// The part of a full serial that differs, "(…0001…)", for a line that has no room for all of it.
+/// Empty when <paramref name="Serial"/> is short, or when no such part is known.
+/// </param>
+public readonly record struct DeviceLabel(string Name, string Serial = "", string ShortSerial = "")
 {
     /// <summary>The label as one text: "Kiln rig (E898)".</summary>
     public string Text => string.IsNullOrEmpty(Serial) ? Name : $"{Name} {Serial}";

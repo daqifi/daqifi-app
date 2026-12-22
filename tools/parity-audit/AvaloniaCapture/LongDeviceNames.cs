@@ -25,9 +25,11 @@ internal static partial class AvaloniaCapture
     // serial comes after it, and only that part tells the boards apart. The Devices tile drew a long
     // name below its USB badge, and other places cut the end of the text, so both boards looked the same.
     //
-    // Each place shows two boards, with the labels that DeviceLabels makes for them: one pair whose
-    // serials end differently, and one pair that needs the full serial. Each text must stay in each
-    // control around it, must not touch another text, and must show the whole part of the serial. As
+    // Each place shows two boards, with the labels that DeviceLabels makes for them: a pair whose
+    // serials end differently, a pair that needs the full serial, and a pair with no name of its own.
+    // The rows go over the widths 180 to 400, with short and long channel names. Each text must stay in
+    // each control around it, must not touch another text, and must show the whole serial (or its part
+    // that differs, in a row of one line). The two boards must look different. As
     // with channel-settings-in-view, the check uses its own windows and view-models and saves no
     // screen, so the captures are unchanged.
     private static void CheckLongDeviceNames()
@@ -39,11 +41,14 @@ internal static partial class AvaloniaCapture
                 CheckLongNames(DeviceLabels.TogetherInPieces([(name, first), (name, second)]));
             }
         }
+        CheckLongNames(DeviceLabels.TogetherInPieces([("Nyquist 1 E898", "125080"), ("Nyquist 1 F898", "129176")]));
     }
 
     private static void CheckLongNames(IReadOnlyList<DeviceLabel> labels)
     {
-        ChannelsPaneViewModel Channels(IReadOnlyList<DeviceLabel> devices)
+        string[] channelNames = ["AI0", "Temperature probe west", "Exhaust gas temperature thermocouple type K cylinder 3"];
+
+        ChannelsPaneViewModel Channels(IReadOnlyList<DeviceLabel> devices, string name = "AI0")
         {
             var vm = new ChannelsPaneViewModel(null)
             {
@@ -52,9 +57,9 @@ internal static partial class AvaloniaCapture
             foreach (var device in devices)
             {
                 vm.ConnectedDeviceNames.Add(device.Text);
-                foreach (var channel in new[] { "AI0", "AI1" })
+                foreach (var channel in new[] { name, "AI1" })
                 {
-                    var posed = new PosedChannel(channel, ChannelType.Analog);
+                    var posed = new PosedChannel(channel, ChannelType.Analog) { Pin = channel == "AI1" ? "AI1" : "AI0" };
                     posed.SetActive(channel == "AI1");
                     vm.AnalogInputs.Add(new ChannelTileViewModel(posed, vm, device, devices.Count > 1));
                 }
@@ -78,32 +83,50 @@ internal static partial class AvaloniaCapture
 
         CheckLongName("desktop Devices tiles", labels, 1000, 700, 1.0, () => Devices(null));
         CheckLongName("desktop Devices drawer", labels, 1000, 700, 1.0, () => Devices(1));
-        CheckLongName("desktop Channels", labels, 1000, 700, 1.0, () => new ChannelsPanePrototype { DataContext = Channels(labels) });
+        foreach (var channel in channelNames)
+        {
+            CheckLongName($"desktop Channels, {channel}", labels, 1000, 700, 1.0,
+                () => new ChannelsPanePrototype { DataContext = Channels(labels, channel) });
+        }
         foreach (var scale in new[] { 1.0, FontScale.Max })
         {
             foreach (var (width, height) in new[] { (320, 640), (360, 740), (820, 360) })
             {
                 CheckLongName("phone Channels, one device", [labels[0]], width, height, scale,
                     () => new ChannelsMobileView { DataContext = Channels([labels[0]]) });
-                CheckLongName("phone Channels", labels, width, height, scale,
-                    () => new ChannelsMobileView { DataContext = Channels(labels) });
+                foreach (var channel in channelNames)
+                {
+                    CheckLongName($"phone Channels, {channel}", labels, width, height, scale,
+                        () => new ChannelsMobileView { DataContext = Channels(labels, channel) });
+                }
             }
         }
 
         // The rows alone, in a narrow width: the panes need the shell of the main window.
         var legend = new LiveGraphPane().GetLogicalDescendants().OfType<ItemsControl>()
             .Single(l => l.Styles.OfType<Avalonia.Styling.Style>().Any(s => s.Selector?.ToString()?.Contains("legendValue", StringComparison.Ordinal) == true));
-        CheckLongName("Live Graph legend", labels, 180, 160, 1.0, () => new ItemsControl
+        var statistics = new LoggedDataPanePrototype().GetLogicalDescendants().OfType<ItemsControl>().Single(l => l.Name == "StatsRows");
+        foreach (var scale in new[] { 1.0, FontScale.Max })
         {
-            ItemTemplate = legend.ItemTemplate,
-            ItemsSource = labels.Select(l => new LegendChannelViewModel(new PosedChannel("AI0", ChannelType.Analog), l)).ToList(),
-        });
-        CheckLongName("Logged Data statistics", labels, 180, 60, 1.0, () => new ItemsControl
-        {
-            ItemTemplate = new LoggedDataPanePrototype().GetLogicalDescendants().OfType<ItemsControl>().Single(l => l.Name == "StatsRows").ItemTemplate,
-            ItemsSource = labels.Select(l => new LoggedSeriesLegendItem(
-                "AI0", "AI0", "1", OxyColors.Red, true, new LineSeries(), new PlotModel()) { DeviceParts = l }).ToList(),
-        });
+            foreach (var channel in channelNames)
+            {
+                for (var width = 180; width <= 400; width += 20)
+                {
+                    CheckLongName($"Live Graph legend, {channel}", labels, width, 160, scale, () => new ItemsControl
+                    {
+                        ItemTemplate = legend.ItemTemplate,
+                        ItemsSource = labels.Select(l => new LegendChannelViewModel(new PosedChannel(channel, ChannelType.Analog), l)).ToList(),
+                    });
+                    // Without the styles of the pane, so the numbers take little of the width.
+                    CheckLongName($"Logged Data statistics, {channel}", labels, width, 60, scale, () => new ItemsControl
+                    {
+                        ItemTemplate = statistics.ItemTemplate,
+                        ItemsSource = labels.Select(l => new LoggedSeriesLegendItem(
+                            channel, channel, "1", OxyColors.Red, true, new LineSeries(), new PlotModel()) { DeviceParts = l }).ToList(),
+                    });
+                }
+            }
+        }
     }
 
     private static void CheckLongName(
@@ -134,7 +157,7 @@ internal static partial class AvaloniaCapture
                 foreach (var device in labels)
                 {
                     // The two-piece control, and the places that wrap the full text.
-                    foreach (var pieces in host.GetVisualDescendants().OfType<DeviceNameText>().Where(d => d.IsEffectivelyVisible && d.Label == device))
+                    foreach (var pieces in host.GetVisualDescendants().OfType<DeviceNameText>().Where(d => d.IsEffectivelyVisible && d.Label.Text == device.Text))
                     {
                         Add(device, [.. pieces.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible)]);
                     }
@@ -144,7 +167,8 @@ internal static partial class AvaloniaCapture
                 void Add(DeviceLabel device, IReadOnlyList<TextBlock> blocks)
                 {
                     shown[device].Add(string.Join(" ", blocks.Select(ShownText)));
-                    if (!string.Concat(blocks.Select(ShownText)).Replace(" ", "").EndsWith(device.Serial.Replace(" ", ""), StringComparison.Ordinal))
+                    var text = string.Concat(blocks.Select(ShownText));
+                    if (!text.EndsWith(device.Serial, StringComparison.Ordinal) && !(device.ShortSerial.Length > 0 && text.EndsWith(device.ShortSerial, StringComparison.Ordinal)))
                     {
                         problems.Add($"{device} shows as '{shown[device].Last()}'");
                     }

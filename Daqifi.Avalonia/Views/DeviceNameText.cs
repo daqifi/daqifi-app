@@ -15,7 +15,7 @@ namespace Daqifi.Avalonia.Views;
 /// </summary>
 /// <remarks>
 /// The ellipsis of the name is in its middle, because "Kiln 4, left oven" and "Kiln 4, right oven"
-/// differ near the end. Set the font on this control with the <c>TextElement</c> properties.
+/// differ near the end. With very little width it is at the start, so that the end still shows. Set the font on this control with the <c>TextElement</c> properties.
 /// </remarks>
 public sealed class DeviceNameText : Panel
 {
@@ -28,7 +28,7 @@ public sealed class DeviceNameText : Panel
         AvaloniaProperty.Register<DeviceNameText, bool>(nameof(OneLine));
 
     private readonly TextBlock _name = new() { TextTrimming = TextTrimming.PrefixCharacterEllipsis };
-    private readonly TextBlock _serial = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _serial = new() { TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.LeadingCharacterEllipsis };
     private bool _serialBelow;
 
     static DeviceNameText() => AffectsMeasure<DeviceNameText>(LabelProperty, OneLineProperty);
@@ -56,14 +56,39 @@ public sealed class DeviceNameText : Panel
         set => SetValue(OneLineProperty, value);
     }
 
+    /// <summary>
+    /// Shows the <see cref="DeviceLabel.ShortSerial"/>. For a parent that shares the width of one line,
+    /// which sets it while it measures.
+    /// </summary>
+    internal bool UseShortSerial
+    {
+        get;
+        set
+        {
+            if (field == value) { return; }
+            field = value;
+            ShowSerial();
+            InvalidateMeasure();
+        }
+    }
+
+    /// <summary>The width that the serial needs beside a name, or 0 with no serial. Known after a measure.</summary>
+    internal double SerialWidth { get; private set; }
+
     /// <inheritdoc />
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
+        if (change.Property == OneLineProperty) { _serial.TextWrapping = OneLine ? TextWrapping.NoWrap : TextWrapping.Wrap; }
         if (change.Property != LabelProperty) { return; }
         _name.Text = Label.Name;
-        _serial.Text = Label.Serial;
-        _serial.IsVisible = !string.IsNullOrEmpty(Label.Serial);
+        ShowSerial();
+    }
+
+    private void ShowSerial()
+    {
+        _serial.Text = UseShortSerial && !string.IsNullOrEmpty(Label.ShortSerial) ? Label.ShortSerial : Label.Serial;
+        _serial.IsVisible = !string.IsNullOrEmpty(_serial.Text);
     }
 
     /// <inheritdoc />
@@ -75,9 +100,12 @@ public sealed class DeviceNameText : Panel
         _name.Measure(Size.Infinity);
         _serial.Measure(Size.Infinity);
         var (name, serial) = (_name.DesiredSize, _serial.DesiredSize);
-        var beside = serial.Width > 0 ? serial.Width + Gap : 0;
+        var beside = SerialWidth = serial.Width > 0 ? serial.Width + Gap : 0;
         _serialBelow = !OneLine && name.Width + beside > availableSize.Width && beside > availableSize.Width / 2;
-        _name.Measure(new Size(Math.Max(0, availableSize.Width - (_serialBelow ? 0 : beside)), double.PositiveInfinity));
+        var nameWidth = Math.Max(0, availableSize.Width - (_serialBelow ? 0 : beside));
+        // Below about 13 characters, the 8 at the start would leave no room for the end.
+        _name.TextTrimming = nameWidth < _name.FontSize * 7 ? TextTrimming.LeadingCharacterEllipsis : TextTrimming.PrefixCharacterEllipsis;
+        _name.Measure(new Size(nameWidth, double.PositiveInfinity));
         _serial.Measure(new Size(availableSize.Width, double.PositiveInfinity));
         (name, serial) = (_name.DesiredSize, _serial.DesiredSize);
         return _serialBelow
