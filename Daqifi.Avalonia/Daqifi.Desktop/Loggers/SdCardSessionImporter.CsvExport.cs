@@ -85,7 +85,7 @@ public partial class SdCardSessionImporter
 
         async Task FlushAsync()
         {
-            await FlushBatchAsync(batch, ct);
+            await _sessions.FlushBatchAsync(batch, ct);
             written += batch.Count;
             batch.Clear();
             progress?.Report(new ImportProgress(written, null));
@@ -190,14 +190,14 @@ public partial class SdCardSessionImporter
             {
                 LogImportFailure(ex, null,
                     $"CSV import of '{fileName}' failed before any sample was written; removing session {session.ID}");
-                RemoveSessions([session.ID]);
+                _sessions.RemoveSessions([session.ID]);
             }
             else
             {
                 LogImportFailure(ex, null,
                     $"CSV import of '{fileName}' failed after {written} samples; " +
                     $"session {session.ID} keeps them and is flagged as an incomplete import");
-                FinalizeSession(session, written, SessionStatus.ImportFailed, session.Name, RawCounts(file));
+                _sessions.FinalizeSession(session, written, SessionStatus.ImportFailed, session.Name, RawCounts(file));
             }
 
             throw;
@@ -223,11 +223,11 @@ public partial class SdCardSessionImporter
                 ? "Every reading in the file was NaN (it had no numeric value), so nothing could be stored"
                 : rowsSkipped > 0 ? "No complete readings could be recovered" : "The file contained no samples";
             persisted = false;
-            guidance = SdCardImportGuidance.NothingStored(whyEmpty, entryRemoved: RemoveSessions([session.ID]));
+            guidance = SdCardImportGuidance.NothingStored(whyEmpty, entryRemoved: _sessions.RemoveSessions([session.ID]));
         }
         else
         {
-            persisted = FinalizeSession(session, written, SessionStatus.Complete, session.Name, RawCounts(file));
+            persisted = _sessions.FinalizeSession(session, written, SessionStatus.Complete, session.Name, RawCounts(file));
             guidance = SdCardImportGuidance.Join(
                 relativeStart != null ? RelativeTimeStart : null,
                 readingsDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
