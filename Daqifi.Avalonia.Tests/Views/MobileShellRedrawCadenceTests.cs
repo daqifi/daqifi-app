@@ -62,6 +62,23 @@ public class MobileShellRedrawCadenceTests
         Assert.True(MobileShellView.IsRedrawDue(1000 + intervalMs, 1000, lastRenderMs, frozen));
     }
 
+    /// <summary>
+    /// A render of 5 s makes one redraw wait. The redraw after it, and the first one of a new stream, do
+    /// not wait for that render again.
+    /// </summary>
+    [Fact]
+    public void A_render_is_paid_for_once()
+    {
+        var cost = new MobileShellView.RenderCostOnce();
+        Assert.Equal(5000, cost.Read(1, 5000));
+        Assert.Equal(5000, cost.Read(1, 5000)); // a tick that was not due
+
+        cost.Forget(1); // the redraw is asked for, or no stream runs
+
+        Assert.Equal(0, cost.Read(1, 5000));
+        Assert.Equal(12, cost.Read(2, 12));
+    }
+
     /// <summary>Two redraws are never closer than the desktop floor, however cheap.</summary>
     [Fact]
     public void Redraws_are_never_closer_than_24_ms() =>

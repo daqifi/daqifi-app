@@ -108,6 +108,57 @@ public class LivePlotDecimationTests
 {
     public LivePlotDecimationTests() => Daqifi.Desktop.App.InitializeMobile();
 
+    /// <summary>
+    /// A redraw that took 5 s holds the next one for 1 s more, once. When the plot is idle after it, new
+    /// data shows in the normal time: the pause does not start again with each idle tick (#1434).
+    /// </summary>
+    [Fact]
+    public void New_data_after_a_long_redraw_and_an_idle_tick_shows_at_once()
+    {
+        var plotter = PlotAfterALongRedraw();
+        plotter.RenderTick(6999);
+        Assert.Equal(1, Points(plotter)); // the pause: 5 s from the redraw at 1000 to its end, and 1 s
+        plotter.RenderTick(7001);
+        Assert.Equal(2, Points(plotter));
+
+        var idle = PlotAfterALongRedraw(newData: false);
+        idle.RenderTick(7001); // idle, and due
+        idle.Log(Sample("AI0", 2));
+        idle.RenderTick(7001 + PlotLogger.REDRAW_INTERVAL_MS);
+        Assert.Equal(2, Points(idle));
+    }
+
+    /// <summary>A stream that starts after a long redraw of the old one shows its first sample at once.</summary>
+    [Fact]
+    public void A_new_stream_does_not_wait_for_the_last_redraw_of_the_old_one()
+    {
+        var plotter = PlotAfterALongRedraw();
+        plotter.ClearPlot();
+        plotter.Log(Sample("AI0", 3));
+        plotter.RenderTick(6017);
+        Assert.Equal(1, Points(plotter));
+
+        // Also when the stream starts before the next tick has measured that redraw.
+        plotter.ClearPlot();
+        plotter.Log(Sample("AI0", 4));
+        plotter.RenderTick(60_000);
+        Assert.Equal(1, Points(plotter));
+    }
+
+    /// <summary>A redraw at 1000 ms, and the next tick 5 s late. Then one more sample waits, or none.</summary>
+    private static PlotLogger PlotAfterALongRedraw(bool newData = true)
+    {
+        var plotter = new PlotLogger();
+        plotter.Log(Sample("AI0"));
+        plotter.RenderTick(1000);
+        Assert.Equal(1, Points(plotter));
+        if (newData) { plotter.Log(Sample("AI0", 1)); }
+        plotter.RenderTick(1000 + 5000 + PlotLogger.RENDER_TIMER_INTERVAL_MS);
+        return plotter;
+    }
+
+    private static int Points(PlotLogger plotter) => plotter.LoggedPoints.Values.Sum(points => points.Count);
+
     [Fact]
     public void Each_live_series_decimates_to_min_max_per_pixel()
     {

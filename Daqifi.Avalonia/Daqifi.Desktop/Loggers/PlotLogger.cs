@@ -32,7 +32,8 @@ public partial class PlotLogger : ObservableObject, ILogger
 
     /// <summary>
     /// What the last redraw cost the UI thread, in milliseconds, as <see cref="RedrawCostMs"/>
-    /// estimates it. Read by <see cref="IsRedrawDue"/>.
+    /// estimates it. <see cref="IsRedrawDue"/> uses it for one interval only: an idle plot must not wait
+    /// for an old redraw again when new data comes.
     /// </summary>
     private double _lastRedrawCostMs;
 
@@ -841,7 +842,10 @@ public partial class PlotLogger : ObservableObject, ILogger
     private bool _firstRenderTickLogged;
 
     // @port: Daqifi.Desktop.Logger.PlotLogger.CompositionTargetRendering
-    private void CompositionTargetRendering(object? sender, EventArgs e)
+    private void CompositionTargetRendering(object? sender, EventArgs e) => RenderTick(_stopwatch.ElapsedMilliseconds);
+
+    /// <summary>One tick of the render timer at <paramref name="now"/>, in stopwatch milliseconds.</summary>
+    internal void RenderTick(long now)
     {
         if (!_firstRenderTickLogged)
         {
@@ -851,7 +855,6 @@ public partial class PlotLogger : ObservableObject, ILogger
             Common.Loggers.AppLogger.Instance.Information("Plot render tick active (first tick fired).");
         }
 
-        var now = _stopwatch.ElapsedMilliseconds;
         if (_lastTickRedrew && _lastTickMs >= 0)
         {
             _lastRedrawCostMs = RedrawCostMs(now - _lastTickMs, _lastTickWorkMs);
@@ -864,6 +867,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             return;
         }
 
+        _lastRedrawCostMs = 0; // paid; the next tick measures this redraw, if there is one
         var tickStart = Stopwatch.GetTimestamp();
 
         int drained;
@@ -1059,6 +1063,9 @@ public partial class PlotLogger : ObservableObject, ILogger
 
             // A new acquisition starts at the live edge and shows all of its values, not in a view held
             // or zoomed over the last one.
+            // Its first trace does not wait for the last redraw of the old one (#1434).
+            _lastRedrawCostMs = 0;
+            _lastTickRedrew = false;
             wasPaused = _isPaused;
             _isPaused = false;
             _heldByMove = false;
