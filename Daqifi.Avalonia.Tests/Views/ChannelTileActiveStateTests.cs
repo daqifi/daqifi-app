@@ -111,13 +111,21 @@ public class ChannelTileActiveStateTests
     [InlineData("Name")]
     [InlineData("Value")]
     [InlineData("FooterLabel")]
-    [InlineData("DeviceName")]
     public void Mobile_keeps_tile_text_readable_on_tinted_active_channels(string property)
     {
         var tile = Tile(MobileView);
         var reading = Assert.Single(tile.Descendants(Avalonia + "TextBlock"),
             text => (string?)text.Attribute("Text") == $"{{Binding {property}}}");
         Assert.Equal("{DynamicResource TextPrimary}", (string?)reading.Attribute("Foreground"));
+    }
+
+    /// <summary>The device name has its own control (#1429), whose texts inherit the colour.</summary>
+    [Fact]
+    public void Mobile_keeps_the_device_name_readable_on_tinted_active_channels()
+    {
+        var name = Assert.Single(Tile(MobileView).Descendants(), e => e.Name.LocalName == "DeviceNameText");
+        Assert.Equal("{Binding DeviceParts}", (string?)name.Attribute("Label"));
+        Assert.Equal("{DynamicResource TextPrimary}", (string?)name.Attribute("TextElement.Foreground"));
     }
 
     [Fact]
