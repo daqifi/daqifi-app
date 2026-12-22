@@ -3,6 +3,7 @@
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:converters="using:Daqifi.Desktop.Converters"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
+             xmlns:view="using:Daqifi.Desktop.View"
              x:Class="Daqifi.Desktop.View.DeviceLogsView"
              x:DataType="vm:DeviceLogsViewModel"
              x:CompileBindings="True">
@@ -703,9 +704,9 @@
             </DataGrid>
         </Grid>
 
-        <!-- Loading overlay -->
-        <Grid Grid.RowSpan="3" IsVisible="{Binding IsBusy}">
-            <Rectangle Fill="{StaticResource Surface}" Opacity="0.85" IsHitTestVisible="False"/>
+        <!-- Loading overlay. A lock, not only a picture of one (#1404): see BusyCover. -->
+        <Grid Grid.RowSpan="3" IsVisible="{Binding IsBusy}" view:BusyCover.IsCover="True">
+            <Rectangle Fill="{StaticResource Surface}" Opacity="0.85"/>
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                 <!-- MahApps ProgressRing → ProgressBar. It fills while a log arrives from the card (#1252). -->
                 <ProgressBar IsIndeterminate="{Binding IsBusyBarMoving, Mode=OneWay}"
@@ -724,6 +725,7 @@
                 <Button Theme="{StaticResource PillButton}"
                         AutomationProperties.AutomationId="CancelSdCardOperationButton"
                         Content="CANCEL"
+                        IsCancel="True"
                         Command="{Binding CancelBusyOperationCommand}"
                         IsVisible="{Binding CanCancelBusyOperation}"
                         HorizontalAlignment="Center"

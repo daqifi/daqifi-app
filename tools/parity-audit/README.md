@@ -844,6 +844,12 @@ share it also fails when the text has no percentage, when the bar is not filled 
 is less than 44 px high in a pane that has the height for it. For the delete it also fails when Cancel
 shows or when the bar does not move.
 
+`busy-cover-blocks-input` (#1404) also saves no screen. It raises each busy cover of the two heads over
+its real pane: an SD card import and refresh, a load on Logged Data, an export on the phone, and a
+firmware upload. It then sends real mouse and key events. It fails the run when a click, Tab or Enter
+gets behind the cover, when Cancel does not answer the keyboard and the mouse, or when the focus does
+not come back afterwards.
+
 At the end of the mobile phase, `sd-card-busy-card-in-view` (#1347) holds the DAQiFi SD CARD page to
 the same rules, because both pages show the same `MobileBusyCard`. It poses the messages of
 an import, a CSV export and a refresh, from 412x915 down to 220x220. While a log arrives from the card

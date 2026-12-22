@@ -1,4 +1,6 @@
 using System.Xml.Linq;
+using Avalonia.Platform.Storage;
+using CommunityToolkit.Mvvm.Input;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop;
@@ -141,6 +143,40 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
 
         Assert.False(busy);
         Assert.True(vm.HasSdCardBusy);
+    }
+
+    /// <summary>
+    /// #1404: IMPORT ALL and CSV started behind the busy cover, on top of the import that ran. Their
+    /// buttons are off now, and a caller that does not ask gets the reason and starts nothing.
+    /// </summary>
+    [Fact]
+    public async Task Nothing_starts_during_an_import_and_the_refusal_says_why()
+    {
+        var (vm, importer) = await PaneWithOneFile();
+        var file = vm.DeviceFiles[0];
+        IRelayCommand[] commands = [vm.ImportFileCommand, vm.ImportAllFilesCommand, vm.ExportFileToCsvCommand];
+        Assert.All(commands, command => Assert.True(command.CanExecute(file)));
+        var notified = 0;
+        foreach (var command in commands) { command.CanExecuteChanged += (_, _) => notified++; }
+        var started = new List<string>();
+        importer.OnImport = started.Add;
+        vm.PickCsvFile = name => { started.Add(name); return Task.FromResult<IStorageFile?>(null); };
+
+        vm.BeginCancellableBusy(); // an import runs
+
+        Assert.Equal(3, notified);
+        Assert.All(commands, command => Assert.False(command.CanExecute(file)));
+        await vm.ImportFileCommand.ExecuteAsync(file);
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        await vm.ExportFileToCsvCommand.ExecuteAsync(file);
+        Assert.Empty(started);
+        Assert.Equal(3, _dialogs.Shown.Count);
+        Assert.All(_dialogs.Shown, dialog => Assert.Contains("The app is busy with the SD card.", dialog.Text));
+        Assert.False(vm.ImportOutcomeIsFailure);
+        Assert.True(vm.CanCancelBusyOperation); // the import that runs keeps its Cancel
+
+        vm.EndBusy();
+        Assert.All(commands, command => Assert.True(command.CanExecute(file)));
     }
 
     /// <summary>

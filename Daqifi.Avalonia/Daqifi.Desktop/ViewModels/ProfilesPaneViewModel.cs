@@ -76,7 +76,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     [ObservableProperty] private Profile? _selectedProfile;
 
     // Downstream-only: no upstream counterpart.
-    partial void OnSelectedProfileChanged(Profile? value) => RaiseEditCeilings();
+    partial void OnSelectedProfileChanged(Profile? value) => UpdateEditFromConnectedDevices();
 
     /// <summary>Mirrors <see cref="LoggingManager.Active"/> to drive the locked-out UI state.</summary>
     [ObservableProperty] private bool _isLoggingActive;
@@ -269,7 +269,8 @@ public partial class ProfilesPaneViewModel : ObservableObject
             : $"serial number {DeviceSerials.ToDisplay(pd.DeviceSerialNo)}";
         // The device by the label the profile list shows (ProfileDevice.DeviceLabel, issue #816), not
         // the raw stored name ("Nq1" or a WiFi host name).
-        var hasName = !string.IsNullOrWhiteSpace(pd.DeviceName) || !string.IsNullOrWhiteSpace(pd.DevicePartName);
+        var hasName = !string.IsNullOrWhiteSpace(pd.FriendlyName)
+            || !string.IsNullOrWhiteSpace(pd.DeviceName) || !string.IsNullOrWhiteSpace(pd.DevicePartName);
         var device = hasName ? $"\"{pd.DeviceLabel}\" ({identifier})" : identifier;
         return $"This profile is for the device {device}, which is not connected. " +
                "The profile does not change a different device. Connect that device, or save the profile again from the connected device.";
@@ -488,7 +489,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
             MarshalToUiThread(() =>
             {
                 ReconcileNewDeviceItems();
-                RaiseEditCeilings();
+                UpdateEditFromConnectedDevices();
             });
     }
 
@@ -499,13 +500,20 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// from a 22000 Hz board kept 1000 when 22000 was typed. The ceiling only rises; a rate above
     /// what a board can run is clamped when the profile is applied. Runs when the drawer gets a
     /// profile (EDIT, DUPLICATE, an activation refusal) and when a board connects.
+    /// <para>
+    /// An entry also takes the name its own board has now (#1415): the owner can name the board after
+    /// the profile was saved, and an older profile holds no name.
+    /// </para>
     /// </summary>
     // Downstream-only: no upstream counterpart.
-    private void RaiseEditCeilings()
+    private void UpdateEditFromConnectedDevices()
     {
         if (SelectedProfile is not { } profile) return;
         foreach (var (entry, device) in MatchProfileToConnected(profile))
+        {
             entry.RaiseMaxSamplingFrequency(device.MaxStreamingFrequency);
+            if (IsSavedDevice(entry, device)) entry.FriendlyName = device.FriendlyName;
+        }
     }
 
     /// <summary>
@@ -1300,6 +1308,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
             {
                 DeviceName = pd.DeviceName,
                 DevicePartName = pd.DevicePartName,
+                FriendlyName = pd.FriendlyName,
                 DeviceSerialNo = pd.DeviceSerialNo,
                 InvalidSerialHex = pd.InvalidSerialHex,
                 MacAddress = pd.MacAddress,
@@ -1369,6 +1378,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
             {
                 DeviceName = device.Name,
                 DevicePartName = device.DevicePartNumber,
+                FriendlyName = device.FriendlyName,
                 DeviceSerialNo = device.DeviceSerialNo,
                 MacAddress = device.MacAddress,
                 SamplingFrequency = NewProfileFrequency,
@@ -1442,6 +1452,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
             {
                 DeviceName = device.Name,
                 DevicePartName = device.DevicePartNumber,
+                FriendlyName = device.FriendlyName,
                 DeviceSerialNo = device.DeviceSerialNo,
                 MacAddress = device.MacAddress,
                 SamplingFrequency = device.StreamingFrequency,

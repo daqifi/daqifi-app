@@ -235,6 +235,7 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
     {
         DeviceName = RandomName(random)!,
         DevicePartName = RandomName(random)!,
+        FriendlyName = random.Next(2) == 0 ? null : RandomName(random),
         MacAddress = RandomName(random)!,
         DeviceSerialNo = RandomName(random)!,
         SamplingFrequency = random.Next(4) == 0 ? random.Next(int.MinValue, int.MaxValue) : random.Next(1, 22001),
@@ -303,6 +304,8 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
         {
             DeviceName = ExpectedText(d.DeviceName),
             DevicePartName = ExpectedText(d.DevicePartName),
+            // A blank name is no name, and the file has no element for it (#1415).
+            FriendlyName = string.IsNullOrWhiteSpace(d.FriendlyName) ? null : ExpectedText(d.FriendlyName),
             MacAddress = ExpectedText(d.MacAddress),
             DeviceSerialNo = ExpectedText(d.DeviceSerialNo),
             SamplingFrequency = d.SamplingFrequency,
@@ -335,6 +338,7 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
             var (e, a) = (expected.Devices[d], actual.Devices[d]);
             AssertText(e.DeviceName, a.DeviceName, $"{where} device {d} name");
             AssertText(e.DevicePartName, a.DevicePartName, $"{where} device {d} part number");
+            AssertText(e.FriendlyName, a.FriendlyName, $"{where} device {d} friendly name");
             AssertText(e.MacAddress, a.MacAddress, $"{where} device {d} MAC address");
             AssertText(e.DeviceSerialNo, a.DeviceSerialNo, $"{where} device {d} serial number");
             Assert.Equal(e.SamplingFrequency, a.SamplingFrequency);
@@ -354,7 +358,7 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
     }
 
     // Assert.Equal on strings would print the lone surrogates as '?', which hides the difference.
-    private static void AssertText(string expected, string actual, string what) =>
+    private static void AssertText(string? expected, string? actual, string what) =>
         Assert.True(string.Equals(expected, actual, StringComparison.Ordinal),
             $"{what}: expected {Escape(expected)}, read back {Escape(actual)}");
 
