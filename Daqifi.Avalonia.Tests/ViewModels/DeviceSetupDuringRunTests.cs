@@ -148,15 +148,15 @@ public class DeviceSetupDuringRunTests : IDisposable
     [Fact]
     public async Task Update_firmware_is_disabled_and_refused_during_a_recording()
     {
-        Assert.True(_viewModel.UploadFirmwareCommand.CanExecute(null)); // Arrangement: no run.
+        Assert.True(_viewModel.Firmware.UploadFirmwareCommand.CanExecute(null)); // Arrangement: no run.
         _viewModel.IsLogging = true;
 
-        Assert.False(_viewModel.UploadFirmwareCommand.CanExecute(null));
-        await _viewModel.UploadFirmwareCommand.ExecuteAsync(null);
+        Assert.False(_viewModel.Firmware.UploadFirmwareCommand.CanExecute(null));
+        await _viewModel.Firmware.UploadFirmwareCommand.ExecuteAsync(null);
 
-        Assert.Contains(_viewModel.NotificationList, n => n.Message == DaqifiViewModel.FirmwareLockedByRunMessage);
-        Assert.False(_viewModel.FirmwareUpdateConfirm.IsOpen);
-        Assert.False(_viewModel.IsFirmwareUploading);
+        Assert.Contains(_viewModel.NotificationList, n => n.Message == FirmwareUpdateViewModel.FirmwareLockedByRunMessage);
+        Assert.False(_viewModel.Firmware.FirmwareUpdateConfirm.IsOpen);
+        Assert.False(_viewModel.Firmware.IsFirmwareUploading);
         Assert.True(_viewModel.IsLogging);
     }
 
@@ -169,11 +169,11 @@ public class DeviceSetupDuringRunTests : IDisposable
     {
         _viewModel.IsLogging = true;
 
-        Assert.False(_viewModel.UpdateWifiFirmwareOnlyCommand.CanExecute(null));
-        await _viewModel.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
+        Assert.False(_viewModel.Firmware.UpdateWifiFirmwareOnlyCommand.CanExecute(null));
+        await _viewModel.Firmware.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
 
-        Assert.Contains(_viewModel.NotificationList, n => n.Message == DaqifiViewModel.FirmwareLockedByRunMessage);
-        Assert.False(_viewModel.IsFirmwareUploading);
+        Assert.Contains(_viewModel.NotificationList, n => n.Message == FirmwareUpdateViewModel.FirmwareLockedByRunMessage);
+        Assert.False(_viewModel.Firmware.IsFirmwareUploading);
     }
 
     /// <summary>
@@ -186,8 +186,8 @@ public class DeviceSetupDuringRunTests : IDisposable
     {
         var raised = new Dictionary<string, int> { ["apply"] = 0, ["update"] = 0, ["wifi"] = 0 };
         _viewModel.NetworkSettings.ApplyCommand.CanExecuteChanged += (_, _) => raised["apply"]++;
-        _viewModel.UploadFirmwareCommand.CanExecuteChanged += (_, _) => raised["update"]++;
-        _viewModel.UpdateWifiFirmwareOnlyCommand.CanExecuteChanged += (_, _) => raised["wifi"]++;
+        _viewModel.Firmware.UploadFirmwareCommand.CanExecuteChanged += (_, _) => raised["update"]++;
+        _viewModel.Firmware.UpdateWifiFirmwareOnlyCommand.CanExecuteChanged += (_, _) => raised["wifi"]++;
         var announced = new List<string?>();
         _viewModel.PropertyChanged += (_, e) => announced.Add(e.PropertyName);
 
@@ -217,7 +217,7 @@ public class DeviceSetupDuringRunTests : IDisposable
 
         Assert.True(_viewModel.IsDeviceSetupLockedByRun);
         Assert.False(_viewModel.NetworkSettings.ApplyCommand.CanExecute(null));
-        Assert.False(_viewModel.UploadFirmwareCommand.CanExecute(null));
+        Assert.False(_viewModel.Firmware.UploadFirmwareCommand.CanExecute(null));
         Assert.Contains(nameof(DaqifiViewModel.IsDeviceSetupLockedByRun), announced);
 
         _viewModel.Run.IsStartingRun = false;
