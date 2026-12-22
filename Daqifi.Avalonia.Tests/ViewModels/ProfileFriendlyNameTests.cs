@@ -21,7 +21,7 @@ public sealed class ProfileFriendlyNameTests : IDisposable
     public ProfileFriendlyNameTests()
     {
         Daqifi.Desktop.App.InitializeMobile();
-        _pane = new ProfilesPaneViewModel { MarshalToUiThread = action => action() };
+        _pane = new ProfilesPaneViewModel();
     }
 
     public void Dispose()
