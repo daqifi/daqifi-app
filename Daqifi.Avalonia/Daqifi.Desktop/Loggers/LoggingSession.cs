@@ -170,11 +170,14 @@ public class LoggingSession : ObservableObject
             }
 
             var parts = new List<string>(DeviceMetadata.Count);
-            foreach (var entry in DeviceMetadata.OrderBy(m => m.DeviceSerialNo, StringComparer.Ordinal))
+            var entries = DeviceMetadata.OrderBy(m => m.DeviceSerialNo, StringComparer.Ordinal).ToList();
+            var labels = Daqifi.Desktop.Device.DeviceLabels.Together(
+                [.. entries.Select(m => (m.ShownLabel, (string?)m.DeviceSerialNo))]);
+            foreach (var (entry, label) in entries.Zip(labels))
             {
                 var formatted = DeviceLegendGroup.FormatFrequency(entry.SamplingFrequencyHz);
                 if (string.IsNullOrEmpty(formatted)) { continue; }
-                parts.Add($"{entry.ShownLabel}: {formatted}");
+                parts.Add($"{label}: {formatted}");
             }
             return string.Join(" · ", parts);
         }

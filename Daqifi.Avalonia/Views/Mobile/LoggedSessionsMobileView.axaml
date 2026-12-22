@@ -4,6 +4,7 @@
              xmlns:oxy="http://oxyplot.org/avalonia"
              xmlns:oxycore="using:OxyPlot"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
+             xmlns:view="using:Daqifi.Desktop.View"
              xmlns:views="using:Daqifi.Avalonia.Views"
              x:Class="Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileView"
              x:DataType="mobile:LoggedSessionsMobileViewModel"
@@ -202,8 +203,13 @@
                                  Title="{Binding NoSessionsTitle}"
                                  Body="{Binding NoSessionsText}" />
 
-        <!-- Session list (desktop DataGrid row → touch list row with SAMPLES + Hz chips) -->
-        <ItemsControl ItemsSource="{Binding Sessions}" IsVisible="{Binding HasSessions}">
+        <!-- Session list (desktop DataGrid row → touch list row with SAMPLES + Hz chips).
+             Virtual (#1409): only the rows near the screen exist. With all rows, 100 recordings
+             stopped the phone for more than 4 s at each visit. -->
+        <ItemsControl x:Name="SessionRows" ItemsSource="{Binding Sessions}" IsVisible="{Binding HasSessions}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate>
               <Border Classes="listRow">
@@ -331,7 +337,7 @@
     <!-- Busy overlay. Above the session viewer (ZIndex 30), so a Share from the viewer shows its
          progress (review of PR #1031); ShowBusyOverlay keeps a background reload of the list from
          covering the viewer. Below the confirm (ZIndex 40). -->
-    <Border Grid.RowSpan="2" IsVisible="{Binding ShowBusyOverlay}" ZIndex="35" Background="{DynamicResource Scrim}">
+    <Border Grid.RowSpan="2" IsVisible="{Binding ShowBusyOverlay}" view:BusyCover.IsCover="True" ZIndex="35" Background="{DynamicResource Scrim}">
       <!-- #1327: an export or a share of a long recording can take a minute. Not for a delete. -->
       <mobile:MobileBusyCard Message="{Binding BusyMessage}"
                              Percent="{Binding BusyPercent}" IsBarMoving="{Binding IsBusyBarMoving}"

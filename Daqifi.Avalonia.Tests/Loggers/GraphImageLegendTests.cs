@@ -42,11 +42,25 @@ public class GraphImageLegendTests
     public void Same_channel_on_two_boards_is_distinguished_without_renaming_the_viewer_series()
     {
         var model = new PlotModel();
-        model.Series.Add(new LineSeries { Title = "AI0", Tag = ("Left", "AI0") });
-        model.Series.Add(new LineSeries { Title = "AI0", Tag = ("Rear", "AI0") });
+        model.Series.Add(new ChannelLineSeries { Title = "AI0", Tag = ("Left", "AI0"), DeviceLabel = "Kiln rig" });
+        model.Series.Add(new ChannelLineSeries { Title = "AI0", Tag = ("Rear", "AI0") });
 
-        Assert.Equal(["AI0 (Left)", "AI0 (Rear)"], GraphImageSaver.VisibleChannels(model).Select(c => c.Label));
+        Assert.Equal(["AI0 (Kiln rig)", "AI0 (Device Rear)"], GraphImageSaver.VisibleChannels(model).Select(c => c.Label));
         Assert.All(model.Series, s => Assert.Equal("AI0", s.Title));
+    }
+
+    [Fact]
+    public void Same_channel_on_two_boards_with_one_friendly_name_is_distinguished_by_the_serial()
+    {
+        var model = new PlotModel();
+        model.Series.Add(new ChannelLineSeries { Title = "AI0", Tag = ("SN-Left", "AI0"), DeviceLabel = "Kiln rig" });
+        model.Series.Add(new ChannelLineSeries { Title = "AI0", Tag = ("SN-Rear", "AI0"), DeviceLabel = "Kiln rig" });
+        model.Series.Add(new ChannelLineSeries { Title = "AI0", Tag = ("Side", "AI0"), DeviceLabel = "Oven" });
+        model.Series.Add(new ChannelLineSeries { Title = "AI1", Tag = ("SN-Left", "AI1"), DeviceLabel = "Kiln rig" });
+
+        Assert.Equal(
+            ["AI0 (Kiln rig (Left))", "AI0 (Kiln rig (Rear))", "AI0 (Oven)", "AI1"],
+            GraphImageSaver.VisibleChannels(model).Select(c => c.Label));
     }
 
     /// <summary>

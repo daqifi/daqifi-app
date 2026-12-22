@@ -6,10 +6,9 @@ using Xunit;
 namespace Daqifi.Avalonia.Tests.ViewModels;
 
 /// <summary>
-/// Issue #493, review thread on <c>DeviceLogsViewModel.cs</c>: the WiFi module notice names the
-/// board by the serial the user sees everywhere else — the hex form <c>*IDN?</c> reports — while
-/// the notice still carries the stored decimal serial, which is what de-duplication and the
-/// per-device pruning compare.
+/// Issue #816: the WiFi module notice names the board by the label the user sees everywhere else,
+/// made from the hex form of the serial (#493). The notice still carries the stored decimal serial,
+/// which is what de-duplication and the per-device pruning compare.
 /// </summary>
 /// <remarks>
 /// The probe that calls <c>WifiFirmwareProbe.AddNotification</c> talks to a board, so these call the method
@@ -19,7 +18,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 public class WifiModuleNoticeSerialTests
 {
     private const string BenchDecimal = "9090539562006014104";
-    private const string BenchIdnHex = "7E2815916200E898";
+    private const string BenchLabel = "Nyquist 1 E898";
 
     private static DaqifiViewModel NewViewModel()
     {
@@ -28,17 +27,17 @@ public class WifiModuleNoticeSerialTests
     }
 
     private static SerialStreamingDevice Board(string serial, string friendlyName = "") =>
-        new("COM9") { DeviceSerialNo = serial, FriendlyName = friendlyName };
+        new("COM9") { DeviceSerialNo = serial, FriendlyName = friendlyName, DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1 };
 
     [Fact]
-    public void The_notice_names_the_board_by_its_hex_serial()
+    public void The_notice_names_the_board_by_its_label()
     {
         var viewModel = NewViewModel();
 
         viewModel.WifiFirmwareProbe.AddNotification(Board(BenchDecimal), "Unknown");
 
         var notice = Assert.Single(viewModel.NotificationList);
-        Assert.StartsWith($"Device {BenchIdnHex}: WiFi module firmware could not be read", notice.Message);
+        Assert.StartsWith($"{BenchLabel}: WiFi module firmware could not be read", notice.Message);
         Assert.DoesNotContain(BenchDecimal, notice.Message);
     }
 
@@ -61,20 +60,17 @@ public class WifiModuleNoticeSerialTests
         viewModel.WifiFirmwareProbe.AddNotification(Board(BenchDecimal), "19.5.4");
 
         var notice = Assert.Single(viewModel.NotificationList);
-        Assert.StartsWith($"Device {BenchIdnHex}: WiFi module firmware is out of date (19.5.4)", notice.Message);
+        Assert.StartsWith($"{BenchLabel}: WiFi module firmware is out of date (19.5.4)", notice.Message);
     }
 
-    /// <summary>
-    /// The notice is about one serial, so it uses the serial and not the friendly name; the rule is
-    /// the display rule for a serial and nothing else.
-    /// </summary>
+    /// <summary>#816: a board that its owner named has that name here too, as on its tile.</summary>
     [Fact]
-    public void A_board_whose_serial_has_no_hex_form_is_named_as_stored()
+    public void A_board_with_a_friendly_name_is_named_by_it()
     {
         var viewModel = NewViewModel();
 
-        viewModel.WifiFirmwareProbe.AddNotification(Board("SN-0001", friendlyName: "12345"), "Unknown");
+        viewModel.WifiFirmwareProbe.AddNotification(Board("SN-0001", friendlyName: "Kiln rig"), "Unknown");
 
-        Assert.StartsWith("Device SN-0001: ", Assert.Single(viewModel.NotificationList).Message);
+        Assert.StartsWith("Kiln rig: ", Assert.Single(viewModel.NotificationList).Message);
     }
 }

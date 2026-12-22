@@ -192,17 +192,8 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         Assert.Empty(ActiveAnalogIndexes());
         Assert.True(_shell.ShowChannelSelectionHint);
 
-        // A render tick during Core's Clear + AddRange can see a null channel on ARM.
-        _device.DataChannels.Insert(0, null!);
-        try
-        {
-            _shell.RefreshChannelSelectionHint();
-            Assert.True(_shell.ShowChannelSelectionHint);
-        }
-        finally
-        {
-            _device.DataChannels.RemoveAt(0);
-        }
+        _shell.RefreshChannelSelectionHint();
+        Assert.True(_shell.ShowChannelSelectionHint);
 
         _shell.Channels[1].IsSelected = true;
         Assert.False(_shell.ShowChannelSelectionHint);
@@ -398,7 +389,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         }
 
         // The start sets the status last.
-        await WaitUntil(() => _shell.IsStreaming && _shell.Status.StartsWith("Streaming", StringComparison.Ordinal));
+        await Eventually.True(() => _shell.IsStreaming && _shell.Status.StartsWith("Streaming", StringComparison.Ordinal));
         Assert.All(_shell.Channels, toggle => Assert.True(toggle.IsSelected));
         Assert.StartsWith($"Streaming {AnalogPorts} channels @", _shell.Status, StringComparison.Ordinal);
     }
@@ -477,7 +468,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         {
             await release();
         }
-        await WaitUntil(() => SelectedInPicker().Length == AnalogPorts);
+        await Eventually.True(() => SelectedInPicker().Length == AnalogPorts);
         _clock.Advance(ConnectDefault.Window);
         _clock.FireTimers();
 
@@ -547,7 +538,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
     public async Task A_box_changed_by_hand_cancels_a_posted_Start()
     {
         var posted = await PostTheQueuedStartAsync();
-        await WaitUntil(() => SelectedInPicker().Length == AnalogPorts);
+        await Eventually.True(() => SelectedInPicker().Length == AnalogPorts);
 
         _shell.Channels[0].IsSelected = false;
         while (posted.TryDequeue(out var action)) { action(); }
@@ -597,7 +588,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         {
             await release();
         }
-        await WaitUntil(() => !posted.IsEmpty);
+        await Eventually.True(() => !posted.IsEmpty);
         return posted;
     }
 
@@ -635,8 +626,6 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         device.AttachCore(core);
         device.SyncFromCore(core);
         device.DeviceSerialNo = Serial;   // after the sync, which takes Core's (empty) serial
-        // No dispatcher runs in the test project: announce each channel change inline.
-        device.MarshalChannelNotification = notify => notify();
         return (core, device);
     }
 
@@ -697,16 +686,6 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
             release.TrySetResult();
             await operation.WaitAsync(Patience);
         };
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow + Patience;
-        while (!condition())
-        {
-            Assert.True(DateTime.UtcNow < deadline, "Timed out waiting for the condition.");
-            await Task.Delay(20);
-        }
     }
 
     /// <summary>Returns a check that reads whether <paramref name="toggle"/> announced a selection change.</summary>

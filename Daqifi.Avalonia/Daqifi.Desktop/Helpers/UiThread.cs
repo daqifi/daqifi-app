@@ -13,8 +13,9 @@ public abstract class UiThread
 {
     /// <summary>
     /// The UI thread of the app. With no Avalonia application, <see cref="IsCurrent"/> is true and
-    /// <see cref="Invoke"/> runs inline, because the dispatcher then belongs to the first thread that
-    /// touched it and nothing pumps it, so an <c>Invoke</c> from another thread never returns.
+    /// <see cref="Invoke"/> and <see cref="InvokeAsync"/> run inline, because the dispatcher then
+    /// belongs to the first thread that touched it and nothing pumps it, so an <c>Invoke</c> from
+    /// another thread never returns.
     /// </summary>
     public static UiThread App { get; } = new AppUiThread();
 
@@ -29,6 +30,12 @@ public abstract class UiThread
     /// you hold a lock that the UI thread can wait for: use <see cref="RunOrPost"/>.
     /// </summary>
     public abstract void Invoke(Action action);
+
+    /// <summary>
+    /// Runs <paramref name="action"/> now on the UI thread. From another thread it queues the action,
+    /// and the task ends when the action has run.
+    /// </summary>
+    public abstract Task InvokeAsync(Action action, DispatcherPriority priority = default);
 
     /// <summary>
     /// Runs <paramref name="action"/> now on the UI thread, and queues it from any other thread.
@@ -71,6 +78,17 @@ public abstract class UiThread
             }
 
             Dispatcher.UIThread.Invoke(action);
+        }
+
+        public override Task InvokeAsync(Action action, DispatcherPriority priority = default)
+        {
+            if (IsCurrent)
+            {
+                action();
+                return Task.CompletedTask;
+            }
+
+            return Dispatcher.UIThread.InvokeAsync(action, priority).GetTask();
         }
     }
 }

@@ -4,6 +4,7 @@ using Daqifi.Core.Device;
 using Daqifi.Core.Export;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Loggers;
 
 namespace Daqifi.Desktop.Exporter;
 
@@ -115,9 +116,10 @@ internal static class CsvColumnHeaders
 
     /// <summary>
     /// The short label of each device, or an empty map when all the channels are from one device.
-    /// The label is the one Logged Data shows (<see cref="DeviceLabels.ForStored"/>), made from
-    /// the stored part number and serial: "Nyquist 1 E898". Two devices with the same label get
-    /// their full serial after it, so no two devices share a header.
+    /// The label is the one Logged Data shows: the label that the session stored, which is the
+    /// friendly name of a renamed board, else one made from the stored part number and serial
+    /// (<see cref="DeviceLabels.ForStored"/>): "Nyquist 1 E898". No two devices share a
+    /// header (<see cref="DeviceLabels.Together"/>).
     /// <para>A recorded sample of a device with a serial stores no device name since #994, so the
     /// name then comes from the session's <paramref name="metadata"/> row for that serial.</para>
     /// </summary>
@@ -130,16 +132,18 @@ internal static class CsvColumnHeaders
             return [];
         }
 
-        var labels = devices.ToDictionary(d => d, d => DeviceLabels.ForStored(
-            string.IsNullOrEmpty(d.DeviceName) ? metadata.GetValueOrDefault(d.DeviceSerialNumber ?? string.Empty)?.DeviceName : d.DeviceName,
-            d.DeviceSerialNumber));
-        var repeated = labels.Values.GroupBy(l => l, StringComparer.Ordinal)
-            .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
-        foreach (var device in devices.Where(d => repeated.Contains(labels[d])))
-        {
-            labels[device] = $"{labels[device]} ({DeviceSerials.ToDisplay(device.DeviceSerialNumber)})";
-        }
+        // Compared as the import reads them: Core writes "@Rig" as "'@Rig", so the file does not tell
+        // it from a device whose name is "'@Rig".
+        var labels = DeviceLabels.Together([.. devices.Select(d => (OwnLabel(d), (string?)d.DeviceSerialNumber))], CsvExportFile.Unescape);
+        return devices.Zip(labels).ToDictionary(pair => pair.First, pair => pair.Second);
 
-        return labels;
+        string OwnLabel((string DeviceName, string DeviceSerialNumber) device)
+        {
+            var stored = metadata.GetValueOrDefault(device.DeviceSerialNumber ?? string.Empty);
+            return string.IsNullOrWhiteSpace(stored?.DeviceLabel)
+                ? DeviceLabels.ForStored(
+                    string.IsNullOrEmpty(device.DeviceName) ? stored?.DeviceName : device.DeviceName, device.DeviceSerialNumber)
+                : stored.DeviceLabel;
+        }
     }
 }

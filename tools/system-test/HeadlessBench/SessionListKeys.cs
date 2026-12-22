@@ -146,6 +146,7 @@ internal static partial class HeadlessBench
             UiThread.App.Post(() => Record("Post"));
             UiThread.App.RunOrPost(() => Record("RunOrPost"));
             UiThread.App.Invoke(() => Record("Invoke"));
+            UiThread.App.InvokeAsync(() => Record("InvokeAsync")).Wait();
             debugData.AddEntry(new DebugDataModel());
             logger.DisplayLoggingSession(session);
             logger.ClearPlot();
@@ -155,7 +156,7 @@ internal static partial class HeadlessBench
         logger.LegendItems.CollectionChanged -= LegendChanged;
         logger.DeviceLegendGroups.CollectionChanged -= LegendChanged;
 
-        string[] expected = ["Post", "RunOrPost", "Invoke", "debug data", "session load"];
+        string[] expected = ["Post", "RunOrPost", "Invoke", "InvokeAsync", "debug data", "session load"];
         var ok = ended && worker.IsCompletedSuccessfully && !workerIsCurrent && UiThread.App.IsCurrent &&
                  expected.All(call => ranOnUi.TryGetValue(call, out var onUi) && onUi);
         Step(1, "LOGGED-KEYS", "ui-thread", ok,
@@ -633,6 +634,9 @@ internal static partial class HeadlessBench
         public override bool IsCurrent => _original.IsCurrent;
 
         public override void Post(Action action) => _original.Post(action);
+
+        public override Task InvokeAsync(Action action, DispatcherPriority priority = default) =>
+            _original.InvokeAsync(action, priority);
 
         public override void Invoke(Action action)
         {

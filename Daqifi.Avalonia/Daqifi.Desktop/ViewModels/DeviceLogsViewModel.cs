@@ -71,7 +71,31 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(IsBusyBarMoving))]
     [NotifyCanExecuteChangedFor(nameof(RefreshFilesCommand))]
     [NotifyCanExecuteChangedFor(nameof(DeleteFileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportFileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportAllFilesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportFileToCsvCommand))]
     private bool _isBusy;
+
+    /// <summary>
+    /// An import or an export starts only on an idle pane (#1404). <see cref="IsBusy"/> covers the
+    /// pane, and a second operation behind the cover would share its text and its Cancel.
+    /// </summary>
+    private bool IsIdle => !IsBusy;
+
+    /// <summary>
+    /// Refuses a start that did not ask <see cref="IsIdle"/>, and says why. The buttons are off
+    /// then, so this is for a caller of the command itself.
+    /// </summary>
+    private async Task<bool> RefuseWhileBusy()
+    {
+        if (!IsBusy) return false;
+
+        await ReportImportOutcome(new SdCardOutcome(
+            "SD Card In Use",
+            "The app is busy with the SD card. Wait until it finishes, or cancel it, and then try again.",
+            IsFailure: false));
+        return true;
+    }
 
     /// <summary>How much of a log has arrived from the card (#1252); null when that is not known.</summary>
     [ObservableProperty]
@@ -683,26 +707,6 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Re-raises the SD-access gate — <see cref="CanAccessSdCard"/>, its dependent visibility
-    /// flags, the connection message, and the refresh command's CanExecute. Invoked on selection
-    /// change and on any connected-set change (issue #1 / Qodo "SD access state stale").
-    /// </summary>
-    /// <remarks>
-    /// A <em>reported</em> disconnect now reaches the gate promptly: the device layer signals
-    /// <c>IsConnected</c> off Core's <c>StateChanged</c> (issue #3) and
-    /// <see cref="WatchSelectedDeviceConnectivity"/> subscribes the selected device, so an explicit
-    /// disconnect, a USB removal, or a Core-detected transport loss updates this without waiting for
-    /// the next connected-set change.
-    /// <para>
-    /// A fully <em>silent</em> TCP death still does not: Core's <c>TcpStreamTransport</c> raises
-    /// <c>StatusChanged</c> only from its connect-failure and <c>DisconnectAsync</c> paths — there is
-    /// no read-error hook or keepalive — so <c>IsConnected</c> stays true until something else
-    /// notices. Filed upstream as daqifi-core#394. Until then the gate can read stale in that case,
-    /// which is a cosmetic staleness only: every SD operation re-checks <c>IsConnected</c> at
-    /// operation time and the download stall watchdog bounds any request issued against a dead link.
-    /// </para>
-    /// </remarks>
-    /// <summary>
     /// Points the <c>IsConnected</c> subscription at <paramref name="device"/>, detaching it from
     /// the previously selected device.
     /// </summary>
@@ -877,7 +881,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// </remarks>
     private void RefreshIfStale()
     {
-        if (_disposed || !_filesStale || !_isViewVisible || IsBusy || !CanAccessSdCard)
+        if (_disposed || !_filesStale || !_isViewVisible || IsBusy || _isSaveDialogOpen || !CanAccessSdCard)
         {
             return;
         }
@@ -925,6 +929,16 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private bool IsSelectedDeviceRunning =>
         SelectedDevice is { IsLoggingToSdCard: true } or AbstractStreamingDevice { IsStreaming: true };
 
+    /// <summary>
+    /// Re-raises the SD-access gate (<see cref="CanAccessSdCard"/>) and all that depends on it.
+    /// Called when the selection, its connection or the set of connected devices changes.
+    /// </summary>
+    /// <remarks>
+    /// A WiFi link that dies in silence reaches the gate late. Core finds it: TCP keep-alive fails
+    /// the read after about 20 s, or the board does not answer two console keep-alives
+    /// (daqifi-core#1105). Until then <c>IsConnected</c> stays true. That is only a stale display:
+    /// each SD operation checks the connection again.
+    /// </remarks>
     private void RaiseSdGateChanged()
     {
         OnPropertyChanged(nameof(CanAccessSdCard));
@@ -1104,14 +1118,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.CopyDiagnosticInfo
     private async Task CopyDiagnosticInfoAsync()
     {
+        var copied = false;
         try
         {
-            // WPF Clipboard.SetText → async clipboard of the TopLevel that shows the app.
-            if (TopLevel.GetTopLevel(ClipboardHost(Application.Current?.ApplicationLifetime))?.Clipboard is { } clipboard)
-            {
-                await clipboard.SetTextAsync(DiagnosticInfo());
-            }
-            else
+            copied = await CopyText(DiagnosticInfo());
+            if (!copied)
             {
                 _logger.Warning("Failed to copy diagnostic info: the app has no clipboard to copy to");
             }
@@ -1120,7 +1131,29 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         {
             _logger.Warning($"Failed to copy diagnostic info to clipboard: {ex.Message}");
         }
+
+        // The phone's notice says both. A dialog on the desktop is only for the failure.
+        await ReportImportOutcome(
+            copied
+                ? new SdCardOutcome("Copied", "Paste the diagnostics into your message to support.", IsFailure: false)
+                : new SdCardOutcome("Copy Failed", "The diagnostics were not copied. Try again, or send a screenshot of this page to support.", IsFailure: true),
+            showDialog: !copied);
     }
+
+    /// <summary>
+    /// Puts a text on the clipboard; a test replaces it. False when the app has no clipboard.
+    /// </summary>
+    internal Func<string, Task<bool>> CopyText { get; set; } = static async text =>
+    {
+        // WPF Clipboard.SetText → async clipboard of the TopLevel that shows the app.
+        if (TopLevel.GetTopLevel(ClipboardHost(Application.Current?.ApplicationLifetime))?.Clipboard is not { } clipboard)
+        {
+            return false;
+        }
+
+        await clipboard.SetTextAsync(text);
+        return true;
+    };
 
     /// <summary>
     /// The control whose TopLevel owns the clipboard and the save picker: the main window on the
@@ -1155,7 +1188,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         return sb.ToString();
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ImportFile
     private async Task ImportFile(SdCardFile? file)
     {
@@ -1163,6 +1196,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // it or misattribute a failure to a different device's drawer.
         var device = SelectedDevice;
         if (file == null || device == null || !CanAccessSdCard) return;
+        if (await RefuseWhileBusy()) return;
 
         // A notice from the previous import is cleared before this one starts: the mobile head shows
         // it inline rather than in a modal the user has to dismiss, so leaving it up would have the
@@ -1237,7 +1271,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ImportAllFiles
     private async Task ImportAllFiles()
     {
@@ -1246,6 +1280,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // HasFiles, not only CanAccessSdCard: after a card-wide failure the old rows can still be in
         // DeviceFiles under the error panel, and a second batch would only fail the same way (#815).
         if (device == null || !HasFiles) return;
+        if (await RefuseWhileBusy()) return;
 
         var filesToImport = DeviceFiles.ToList();
         var outcome = new ImportAllOutcome { TotalCount = filesToImport.Count };
@@ -1280,14 +1315,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 // can go away mid-batch, and CoreDevice stays non-null, so the downstream null-guard
                 // still passes and each remaining file would be issued against a dead transport.
                 //
-                // Covers a disconnect Core actually reports — an explicit Disconnect(), a USB
-                // removal, or a transport-signalled loss (Core's DeviceState.Lost). It does NOT
-                // cover a fully silent TCP death: Core's TcpStreamTransport raises StatusChanged
-                // only from its connect-failure and DisconnectAsync paths (no read-error hook or
-                // keepalive), so IsConnected stays true and this check cannot see it. That case is
-                // caught instead by the download stall watchdog, whose SdCardTransferStalledException
-                // classifies card-unavailable and breaks below — costing one stall timeout for the
-                // batch rather than one per remaining file.
+                // This sees each loss that Core has reported. A WiFi link that dies in silence is
+                // reported late (see RaiseSdGateChanged). If the next download starts before that,
+                // it ends with the loss or at the stall limit, and the batch stops below: one wait
+                // for the batch, not one for each file.
                 if (!device.IsConnected)
                 {
                     outcome.DisconnectedMidBatch = true;
@@ -1380,6 +1411,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// The save dialog of a CSV export is open. An automatic listing waits for its end, or the export
+    /// that the user just gave a file would be refused (review of PR #1416).
+    /// </summary>
+    private bool _isSaveDialogOpen;
+
+    /// <summary>
     /// Writes one SD card log straight to a CSV file the user picks, with no session in the app
     /// (#334). The columns are named, scaled and labelled as an import and an export of the log
     /// would name them (see <see cref="SdCardCsvExporter"/>).
@@ -1389,29 +1426,38 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// WiFi SD defect (<see cref="CanAccessSdCard"/>). No <see cref="SessionStoreGate"/> claim: the
     /// app's session store is not touched. A failure is classified and reported as an import's is.
     /// </remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ExportFileToCsv(SdCardFile? file)
     {
         // Snapshot the device up front (see ImportFile).
         var device = SelectedDevice;
         if (file == null || device == null || !CanAccessSdCard) return;
+        if (await RefuseWhileBusy()) return;
 
         ClearImportOutcome();
 
         IStorageFile? destination;
+        _isSaveDialogOpen = true;
         try
         {
             destination = await PickCsvFile(SuggestedCsvName(file));
+            _isSaveDialogOpen = false;
         }
         catch (Exception ex)
         {
+            _isSaveDialogOpen = false;
+            RefreshIfStale();
             _logger.Error(ex, "Problem showing the SD card CSV export file picker.");
             await ReportImportOutcome(new SdCardOutcome(
                 "Export Failed", "Could not open the save dialog. Please try again.", IsFailure: true));
             return;
         }
 
-        if (destination == null) return; // the user backed out of the picker
+        if (destination == null) // the user backed out of the picker
+        {
+            RefreshIfStale();
+            return;
+        }
 
         // Reported after EndBusy, as in ImportFile.
         SdCardOutcome? report = null;
@@ -1419,6 +1465,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         var showDialog = true;
         using (destination)
         {
+            // The user can start something behind a save dialog that does not hold the app's window.
+            if (await RefuseWhileBusy()) return;
+
             try
             {
                 var ct = BeginCancellableBusy();

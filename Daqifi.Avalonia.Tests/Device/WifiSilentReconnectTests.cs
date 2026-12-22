@@ -181,16 +181,7 @@ public class WifiSilentReconnectTests
             // for the status again as a new connect does.
             transport.Disconnect();
 
-            // Await between checks; do not sleep (#1179). Core's reconnect can wait in this pool
-            // thread's own queue, and on a busy pool a sleeping thread kept it from running: the
-            // device read Lost after the 60 s ceiling.
-            var deadline = DateTime.UtcNow + HangCeiling;
-            while (device.Core.State != DeviceState.Ready && DateTime.UtcNow < deadline)
-            {
-                await Task.Delay(20);
-            }
-
-            Assert.Equal(DeviceState.Ready, device.Core.State);
+            await Eventually.True(() => device.Core.State == DeviceState.Ready, saw: () => device.Core.State);
             Assert.True(StatusRequests(transport) > statusRequests);
             Assert.Equal(0, lost);
             Assert.True(device.IsConnected);

@@ -80,7 +80,7 @@ public sealed class DiscoverySweepTests : IDisposable
         _sweep.CreateWifiFinder = static () => new ScriptedWifiFinder(pass => pass == 0 ? Board : null);
         _sweep.WifiSweepLimit = TimeSpan.FromMilliseconds(100);
         _sweep.Start([]);
-        Assert.True(await WaitUntilAsync(() => _posted.Count == 2), "The reply and the end were not both posted.");
+        await Eventually.True(() => _posted.Count == 2, "The reply and the end were not both posted.");
 
         Assert.True(_posted.TryDequeue(out var reply));
         await RunPostedAsync();
@@ -96,7 +96,7 @@ public sealed class DiscoverySweepTests : IDisposable
     {
         _sweep.CreateWifiFinder = static () => new ScriptedWifiFinder(_ => null) { Fault = new InvalidOperationException("no socket") };
         _sweep.Start([]);
-        Assert.True(await WaitUntilAsync(() => !_posted.IsEmpty), "The fault was never posted.");
+        await Eventually.True(() => !_posted.IsEmpty, "The fault was never posted.");
 
         _sweep.End();
         await RunPostedAsync();
@@ -121,9 +121,10 @@ public sealed class DiscoverySweepTests : IDisposable
 
         var loop = DiscoverySweep.RunDiscoveryPassesAsync(finder, TestWindow, TestPause, cts.Token);
 
-        Assert.True(
-            await WaitUntilAsync(() => { lock (found) { return found.Count > 0; } }),
-            $"No pass found the board after {finder.Passes} pass(es).");
+        await Eventually.True(
+            () => { lock (found) { return found.Count > 0; } },
+            "No pass found the board.",
+            saw: () => $"{finder.Passes} pass(es)");
         Assert.True(finder.Passes >= 2, "The board was found on the pass that was scripted to miss it.");
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loop);
@@ -142,9 +143,7 @@ public sealed class DiscoverySweepTests : IDisposable
 
         var loop = DiscoverySweep.RunDiscoveryPassesAsync(finder, TestWindow, TestPause, cts.Token);
 
-        Assert.True(
-            await WaitUntilAsync(() => finder.Passes >= 3 || loop.IsCompleted),
-            $"Only {finder.Passes} pass(es) ran.");
+        await Eventually.True(() => finder.Passes >= 3 || loop.IsCompleted, "Too few passes ran.", saw: () => finder.Passes);
         Assert.False(loop.IsCompleted, $"The loop ended on a closed window: {loop.Exception?.InnerException}");
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loop);
@@ -161,7 +160,7 @@ public sealed class DiscoverySweepTests : IDisposable
         using var cts = new CancellationTokenSource();
         var loop = DiscoverySweep.RunDiscoveryPassesAsync(
             finder, TestWindow, TimeSpan.FromMinutes(10), cts.Token);
-        Assert.True(await WaitUntilAsync(() => finder.Passes >= 1), "The first pass never started.");
+        await Eventually.True(() => finder.Passes >= 1, "The first pass never started.");
         // Let the first pass's window close, so the loop is waiting in its pause.
         await Task.Delay(TestWindow * 5);
 
@@ -284,20 +283,7 @@ public sealed class DiscoverySweepTests : IDisposable
 
     private async Task RunPostedAsync()
     {
-        Assert.True(await WaitUntilAsync(() => !_posted.IsEmpty), "Nothing was posted.");
+        await Eventually.True(() => !_posted.IsEmpty, "Nothing was posted.");
         while (_posted.TryDequeue(out var action)) { action(); }
-    }
-
-    /// <summary>Awaits between checks and does not sleep (#1179), because the sweep needs a pool thread.</summary>
-    private static async Task<bool> WaitUntilAsync(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow + Wait;
-        while (DateTime.UtcNow < deadline)
-        {
-            if (condition()) { return true; }
-            await Task.Delay(10);
-        }
-
-        return condition();
     }
 }

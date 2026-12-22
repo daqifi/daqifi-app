@@ -222,7 +222,7 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
             await release();
         }
 
-        await WaitUntil(() => _shell.IsStreaming);
+        await Eventually.True(() => _shell.IsStreaming);
         Assert.Equal(["AI1", "AI2"], _shell.Series.Select(s => s.Name));
     }
 
@@ -253,7 +253,7 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         }
 
         // The start sets the status last.
-        await WaitUntil(() => _shell.IsStreaming && _shell.Status.StartsWith("Streaming", StringComparison.Ordinal));
+        await Eventually.True(() => _shell.IsStreaming && _shell.Status.StartsWith("Streaming", StringComparison.Ordinal));
         Assert.StartsWith("Streaming 1 channel @", _shell.Status, StringComparison.Ordinal);
         Assert.Equal([(ChannelType.Digital, 0)], ActiveChannels(held));
     }
@@ -281,7 +281,7 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
 
         var third = NewDevice(out _);
         Connect(third);
-        await WaitUntil(() => ActiveChannels(third).Length == 1);
+        await Eventually.True(() => ActiveChannels(third).Length == 1);
         Assert.Equal([(ChannelType.Digital, 0)], ActiveChannels(third));
     }
 
@@ -338,8 +338,6 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         device.AttachCore(core);
         device.SyncFromCore(core);
         device.DeviceSerialNo = serial;   // after the sync, which takes Core's (empty) serial
-        // No dispatcher runs in the test project: announce each channel change inline.
-        device.MarshalChannelNotification = notify => notify();
         return device;
     }
 
@@ -391,15 +389,5 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
             release.TrySetResult();
             await operation.WaitAsync(Patience);
         };
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow + Patience;
-        while (!condition())
-        {
-            Assert.True(DateTime.UtcNow < deadline, "Timed out waiting for the condition.");
-            await Task.Delay(20);
-        }
     }
 }

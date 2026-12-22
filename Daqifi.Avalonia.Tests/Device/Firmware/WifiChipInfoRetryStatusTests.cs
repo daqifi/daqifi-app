@@ -200,11 +200,10 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         new() { ChipId = 0x1503A0, FirmwareVersion = version, BuildDate = "2020-01-01" };
 
     /// <summary>
-    /// The shell, with debug mode on and its UI-thread check answering "yes". Debug mode gates the
-    /// probe. The test sets the field behind it, because the property's change handler clears the
-    /// debug log through a blocking <c>Dispatcher.UIThread.Invoke</c>, and with no Avalonia
-    /// application that call never returns. The answer "yes" is true: the probe runs on the
-    /// <see cref="SerialTestUi"/> thread, which stands in for the UI thread. Neither service is
+    /// The shell, with debug mode on. Debug mode gates the probe. The test sets the field behind it,
+    /// because the property's change handler also starts a probe, and the test starts its own. The
+    /// probe runs on the <see cref="SerialTestUi"/> thread, which stands in for the UI thread. Neither
+    /// service is
     /// reached: the probe downloads and flashes nothing.
     /// </summary>
     private static DaqifiViewModel ShellReadyToProbe()
@@ -214,7 +213,6 @@ public class WifiChipInfoRetryStatusTests : IDisposable
             new FakeFirmwareUpdateService { RefuseFlashes = true },
             new FakeFirmwareDownloadService { RefuseLookups = true, RefuseDownloads = true });
         SetPrivateField(shell, "_isDebugModeEnabled", true);
-        SetPrivateField(shell.WifiFirmwareProbe, "_checkUiThreadAccess", (Func<bool>)(() => true));
         return shell;
     }
 

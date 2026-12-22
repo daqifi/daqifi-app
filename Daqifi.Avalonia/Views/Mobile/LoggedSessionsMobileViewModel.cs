@@ -431,12 +431,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             // bound to the UI.
             await _invokeOnUiAsync(() =>
             {
-                Sessions.Clear();
                 // Newest first, as on the desktop (#836, #1225): the snapshot comes in ID order.
-                foreach (var session in LoggingSessionListViewModel.SortNewestFirst(loaded))
-                {
-                    Sessions.Add(session);
-                }
+                LoggingSessionListViewModel.ShowNewestFirst(Sessions, KeepUnchanged(Sessions, loaded));
                 RecordingMode = _readRecordingMode();
             });
             LoadFailedFlag = false;
@@ -466,6 +462,50 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             OnPropertyChanged(nameof(HasNoSessions));
         }
     }
+
+    /// <summary>
+    /// <paramref name="loaded"/>, with the listed object in place of each session that did not change.
+    /// Each visit reads the list again, and a new object is a new row: with 100 recordings the phone
+    /// built all rows again for more than a second (#1409).
+    /// </summary>
+    private static IEnumerable<LoggingSession> KeepUnchanged(
+        IEnumerable<LoggingSession> listed, IReadOnlyList<LoggingSession> loaded)
+    {
+        var listedByRecording = new Dictionary<Guid, LoggingSession>();
+        foreach (var session in listed)
+        {
+            if (session.RecordingId is { } id) { listedByRecording.TryAdd(id, session); }
+        }
+
+        return loaded.Select(session =>
+            session.RecordingId is { } id && listedByRecording.TryGetValue(id, out var row) && IsUnchanged(row, session)
+                ? row
+                : session);
+    }
+
+    /// <summary>
+    /// Whether two objects for the same recording hold the same data. All of it, not only what a row
+    /// shows: the viewer, the export and the delete get the row's object too. A new property of
+    /// either type belongs here (<c>MobileSessionListRefreshTests</c> fails without it).
+    /// </summary>
+    private static bool IsUnchanged(LoggingSession listed, LoggingSession loaded) =>
+        listed.ID == loaded.ID
+        && listed.RecordingId == loaded.RecordingId
+        && listed.SessionStart == loaded.SessionStart
+        && listed.Name == loaded.Name
+        && listed.SampleCount == loaded.SampleCount
+        && listed.Duration == loaded.Duration
+        && listed.Status == loaded.Status
+        && listed.IsRecording == loaded.IsRecording
+        && listed.AnalogValuesAreRawCounts == loaded.AnalogValuesAreRawCounts
+        && listed.PreviousFirstSampleId == loaded.PreviousFirstSampleId
+        && listed.PreviousLastSampleId == loaded.PreviousLastSampleId
+        && DevicesOf(listed).SequenceEqual(DevicesOf(loaded));
+
+    private static IEnumerable<(string, string, int, string?, string?)> DevicesOf(LoggingSession session) =>
+        session.DeviceMetadata
+            .OrderBy(device => device.DeviceSerialNo, StringComparer.Ordinal)
+            .Select(device => (device.DeviceSerialNo, device.DeviceName, device.SamplingFrequencyHz, device.DeviceLabel, device.Channels));
 
     [RelayCommand]
     private Task ExportSession(LoggingSession? session) => ExportSessionsAsync(session);
@@ -1028,7 +1068,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         // session is nearly always one board, and "AI1 (Nyquist 1 E898)" then says nothing new. With
         // two or more, it uses the label the desktop Logged Data pane uses (#836).
         var oneDevice = initial.Channels.Select(c => c.DeviceSerialNo).Distinct().Count() == 1;
-        var storedLabels = oneDevice ? null : repo.LoadSessionDeviceLabels(sessionId);
+        var deviceLabels = DeviceLabels.ForSession(
+            initial.Channels.Select(c => ((string?)c.DeviceName, c.DeviceSerialNo)),
+            oneDevice ? new Dictionary<string, string>() : repo.LoadSessionDeviceLabels(sessionId));
         var analogUnit = session.AnalogValuesAreRawCounts ? DatabaseLogger.RAW_COUNTS_STATS_UNIT : null;
         var unknownAnalogUnit = false;
         foreach (var channel in initial.Channels)
@@ -1044,10 +1086,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             // item is the chip: it shows and hides this series (#1137).
             var (series, legendItem) = factory.CreateChannelSeries(
                 channel.ChannelName, channel.DeviceSerialNo, channel.Type, channel.Color, model, null,
-                storedLabels?.TryGetValue(channel.DeviceSerialNo, out var stored) == true
-                    ? stored
-                    : DeviceLabels.ForStored(channel.DeviceName, channel.DeviceSerialNo));
-            if (oneDevice) { series.TrackerFormatString = PlotModelFactory.TrackerFormat(channel.ChannelName, null); }
+                deviceLabels[channel.DeviceSerialNo]);
+            if (oneDevice) { series.TrackerFormatString = PlotModelFactory.TrackerFormat(null); }
             series.ItemsSource = gaps.Apply((channel.DeviceSerialNo, channel.ChannelName), channelPoints);
             unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY
                 && channel.RecordedUnit(recorded, analogUnit) is null;

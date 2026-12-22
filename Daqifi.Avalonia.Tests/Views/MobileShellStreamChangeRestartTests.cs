@@ -68,7 +68,6 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
         device.AttachCore(core);
         device.SyncFromCore(core);
         device.DeviceSerialNo = serial;   // after the sync, so a saved profile matches this device again
-        device.MarshalChannelNotification = notify => notify();
         return (transport, core, device);
     }
 
@@ -127,7 +126,8 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
 
         await TapAi1WhileCoreParksTheEnableAsync(whileWaiting: () => { });
 
-        await WaitUntil(() => _shell.IsStreaming);
+        // The start sets the status last.
+        await Eventually.True(() => _shell.IsStreaming && _shell.Status.StartsWith("Streaming", StringComparison.Ordinal));
         Assert.Equal([0, 1], ActiveAnalogIndexes());
         Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
         Assert.StartsWith("Streaming 2 channels @", _shell.Status, StringComparison.Ordinal);
@@ -156,7 +156,8 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             Assert.False(_shell.IsStreaming, "The tap started a stream before the change went out.");
         });
 
-        await WaitUntil(() => _shell.IsStreaming);
+        // The start sets the status last.
+        await Eventually.True(() => _shell.IsStreaming && _shell.Status.StartsWith("Streaming", StringComparison.Ordinal));
         Assert.False(_shell.IsWaitingForChannelChange);
         Assert.True(_shell.StreamToggleCommand.CanExecute(null));
         Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
@@ -234,7 +235,7 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             Assert.False(_shell.IsStreaming);
 
             await holdB.ReleaseAsync();
-            await WaitUntil(() => _shell.IsStreaming);
+            await Eventually.True(() => _shell.IsStreaming);
             Assert.False(_shell.IsWaitingForChannelChange);
             Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
         }
@@ -448,7 +449,7 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             await hold.ReleaseAsync();
         }
 
-        await WaitUntil(() => _shell.IsStreaming);
+        await Eventually.True(() => _shell.IsStreaming);
         Assert.Equal([1], ActiveAnalogIndexes());
         Assert.Equal("AI1", Assert.Single(_shell.Series).Name);
         AssertOneStopThenOneStart();
@@ -694,16 +695,6 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
                 await _release.Task.ConfigureAwait(false);
             });
             Assert.True(_holding.Task.Wait(SendTimeout), "Arrangement: the device was not held.");
-        }
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow + SendTimeout;
-        while (!condition())
-        {
-            Assert.True(DateTime.UtcNow < deadline, "Timed out waiting for the condition.");
-            await Task.Delay(20);
         }
     }
 
