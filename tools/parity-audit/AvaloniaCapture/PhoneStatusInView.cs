@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
+using Daqifi.Desktop;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 internal static partial class AvaloniaCapture
@@ -22,6 +23,7 @@ internal static partial class AvaloniaCapture
     private static readonly (string Status, bool Logging)[] StatusesBeforeAStream =
     [
         ("Connected: Nyquist 1 E898  •  Tap Start, or pick channels and a rate first.", false),
+        ($"Connected: Nyquist 1 E898. {DeviceLostNotice.SdCardLogEndedText}", false),
         ("Turning on the channels. Streaming starts when they are on.", false),
         ("The channels changed. Tap Start to stream.", false),
         ("Select at least one input below or on the Channels tab.", false),

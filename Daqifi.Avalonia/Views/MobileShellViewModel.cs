@@ -57,6 +57,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // The status of the last lost connection. While the status line shows it, the plot card gives
     // the same instruction (#1283).
     private string? _lostConnectionStatus;
+    // The serial of the device that dropped while it logged to its SD card, until the next connect:
+    // the app then says where the log is (#1439).
+    private string? _lostWhileLogging;
 
     /// <summary>
     /// The clock the silent-stream watchdog measures silence with. A seam only so the tests can
@@ -178,10 +181,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     /// <summary>
     /// True while no WiFi device has ever connected, and none is listed (#1270). The user then needs
-    /// to know that a new device makes its own WiFi network.
+    /// to know that a new device makes its own WiFi network. Not after a lost connection, also over
+    /// USB: that user had a device a moment ago, and the steps pushed the Connect via USB button off
+    /// the screen (review of PR #1466).
     /// </summary>
     public bool IsFirstUse =>
-        !IsConnected && Devices.Count == 0 && StreamingFrequencyMemory.RecentWifiDevices.Count == 0;
+        !IsConnected && _lostConnectionStatus is null && Devices.Count == 0 && StreamingFrequencyMemory.RecentWifiDevices.Count == 0;
 
     /// <summary>The numbered steps for a new device, in the plot card. A scan shows its progress there.</summary>
     public bool ShowFirstUseGuide => IsFirstUse && !IsScanning;
@@ -1384,6 +1389,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // Short: it is right under the device bar, which shows the firmware and the address, and at
         // two lines the channel boxes do not move when Start changes it. The Device sheet has the serial.
         Status = $"Connected: {device.ShortLabel}  •  Tap Start, or pick channels and a rate first.";
+        if (_lostWhileLogging is { } logged && DeviceSerials.SameDevice(logged, device.DeviceSerialNo))
+        {
+            Status = $"Connected: {device.ShortLabel}. {DeviceLostNotice.SdCardLogEndedText}";
+        }
+        _lostWhileLogging = null;
     }
 
     /// <summary>
@@ -2741,6 +2751,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         var lost = _connected;
         var name = lost?.ShortLabel ?? "device";
         var what = reason is null ? $"Lost connection to {name}" : $"{name} {reason}";
+        // Read before ForgetConnectedDevice. The device writes this log itself, so it can go on.
+        var logged = IsLoggingToDevice;
+        _lostWhileLogging = logged ? lost?.DeviceSerialNo : null;
+        // Before ForgetConnectedDevice: IsFirstUse reads it when IsConnected changes.
+        _lostConnectionStatus = LostConnectionText(what, _reconnectHint, logged);
 
         EndRecording($"{what}, so the recording stopped.");
         StopCountingSamples();
@@ -2751,9 +2766,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         AppLogger.Instance.AddBreadcrumb(
             "device", $"Connection lost: {name}", BreadcrumbLevel.Error);
-        _lostConnectionStatus = $"{what}. {_reconnectHint}";
         Status = _lostConnectionStatus;
     }
+
+    /// <summary>
+    /// The status of a lost connection: what happened, and what to do. Short, because the button that
+    /// it names is under it and must stay on the screen (review of PR #1466). The next connect says
+    /// where the log is.
+    /// </summary>
+    public static string LostConnectionText(string what, string reconnectHint, bool loggedToSdCard) =>
+        loggedToSdCard
+            ? $"{what} while it logged to its SD card. {reconnectHint.TrimEnd('.')} and get the log."
+            : $"{what}. {reconnectHint}";
 
     /// <summary>
     /// True when this view model was disposed while it recorded (#1015). The stop of the stream in
