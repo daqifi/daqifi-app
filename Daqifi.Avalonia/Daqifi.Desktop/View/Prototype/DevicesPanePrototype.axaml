@@ -927,7 +927,6 @@
                                     Command="{Binding Shell.NetworkSettings.ApplyCommand}"/>
                             <TextBlock Text="{Binding Shell.NetworkSettings.ApplyHint}"
                                        IsVisible="{Binding Shell.NetworkSettings.ApplyHint, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                       HorizontalAlignment="Right"
                                        FontSize="11"
                                        Margin="0,4,0,0"
                                        Foreground="{DynamicResource TextSecondary}"
