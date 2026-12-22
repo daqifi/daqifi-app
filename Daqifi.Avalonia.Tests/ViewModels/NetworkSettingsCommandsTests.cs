@@ -283,14 +283,18 @@ public sealed class NetworkSettingsCommandsTests
 
     /// <summary>
     /// The device refuses the settings, but its answer comes after the wait. It puts the old name in
-    /// the box, so the password that was sent for the new name must go here too.
+    /// the box, so the password that was sent for the new name goes. After an edit it changes no box.
     /// </summary>
     [Fact]
-    public async Task A_late_answer_needs_a_new_password_too()
+    public async Task A_late_answer_never_mixes_two_networks()
     {
         var refused = Task.Run(() => ApplyOverUsbAsync("Lab B", reported: null, answersLate: "Old net"));
         var defaultName = Task.Run(() => ApplyOverUsbAsync("DAQiFi", reported: null, answersLate: "DAQiFi-95AC"));
-        await Task.WhenAll(refused, defaultName);
+        // The user edits a box before the answer comes. Then the boxes stay as the user made them.
+        var editedPassword = Task.Run(() => ApplyOverUsbAsync("Lab B", null, "Old net", e => e.Password = "site-pass-2"));
+        var editedName = Task.Run(() => ApplyOverUsbAsync("Lab B", null, "Old net", e => e.Ssid = "Lab C"));
+        var editedSecurity = Task.Run(() => ApplyOverUsbAsync("Lab B", null, "Old net", e => e.SecurityType = WifiSecurityType.None));
+        await Task.WhenAll(refused, defaultName, editedPassword, editedName, editedSecurity);
 
         var editor = await refused;
         Assert.Equal(("Old net", ""), (editor.Ssid, editor.Password));
@@ -298,6 +302,11 @@ public sealed class NetworkSettingsCommandsTests
         Assert.Equal(NetworkSettingsEditor.PasswordNeededText, editor.ApplyHint);
         // The same network, with the name that the device gives it.
         Assert.Equal(("DAQiFi-95AC", "site-pass"), ((await defaultName).Ssid, (await defaultName).Password));
+        Assert.Equal(("Lab B", WifiSecurityType.WpaPskPhrase, "site-pass-2"), Boxes(await editedPassword));
+        Assert.Equal(("Lab C", WifiSecurityType.WpaPskPhrase, "site-pass"), Boxes(await editedName));
+        Assert.Equal(("Lab B", WifiSecurityType.None, ""), Boxes(await editedSecurity));
+
+        static (string, WifiSecurityType, string) Boxes(NetworkSettingsEditor editor) => (editor.Ssid, editor.SecurityType, editor.Password);
     }
 
     /// <summary>APPLY sends what the device object holds, so the boxes must show it on the two sides,
@@ -326,8 +335,10 @@ public sealed class NetworkSettingsCommandsTests
     /// <summary>Connects, applies <paramref name="ssid"/>, and answers the status request after the
     /// apply with <paramref name="reported"/>, or not at all when it is null.</summary>
     /// <param name="answersLate">After the apply is over, one more status request gets this name.</param>
+    /// <param name="edit">What the user edits before that late answer.</param>
     private static async Task<NetworkSettingsEditor> ApplyOverUsbAsync(
-        string ssid, string? reported, string? answersLate = null, WifiSecurityType security = WifiSecurityType.WpaPskPhrase)
+        string ssid, string? reported, string? answersLate = null, Action<NetworkSettingsEditor>? edit = null,
+        WifiSecurityType security = WifiSecurityType.WpaPskPhrase)
     {
         Daqifi.Desktop.App.InitializeMobile();
         var sent = false;
@@ -351,9 +362,13 @@ public sealed class NetworkSettingsCommandsTests
             Assert.True(sent);
             if (answersLate is not null)
             {
+                edit?.Invoke(editor);
                 reported = answersLate;
-                await device.ReadNetworkSettingsAsync();
-                await Eventually.True(() => device.NetworkConfiguration.Ssid == answersLate);
+                // The second answer comes after the device object has handled the first one.
+                Assert.Equal(answersLate, (await device.ReadNetworkSettingsAsync())?.Ssid);
+                Assert.Equal(answersLate, (await device.ReadNetworkSettingsAsync())?.Ssid);
+                // Before the device disconnects, which also disables APPLY.
+                Assert.Equal(editor.PasswordError is null && editor.ApplyHint is null, editor.ApplyCommand.CanExecute(null));
             }
             return editor;
         }

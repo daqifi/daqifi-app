@@ -3360,14 +3360,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         if (!string.IsNullOrWhiteSpace(Metadata.Ssid) && Metadata.Ssid != previous.Ssid)
         {
-            // The device does not use the network that an apply sent this password for. The next APPLY
-            // must not send it with the name of another network. A password that the user typed after
-            // the apply stays.
-            if (networkConfiguration.Password == _sentWifiPassword
-                && !WifiSettingsRule.IsSameNetwork(networkConfiguration.Ssid, Metadata.Ssid, MacAddress))
-            {
-                networkConfiguration.Password = string.Empty;
-            }
             networkConfiguration.Ssid = Metadata.Ssid;
             changed = true;
         }
@@ -3385,6 +3377,25 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             networkConfiguration.Mode = mode;
             changed = true;
+        }
+
+        // The answer to an apply. The name, the security and the password in the boxes must stay values
+        // of one network, because the next APPLY sends them together. So when the user edited a box
+        // since the apply, the answer changes none. With no edit, the boxes take what the device uses,
+        // and the password goes when that is not what the apply sent.
+        if (_unansweredApply is { } sent)
+        {
+            _unansweredApply = null;
+            if (!HasSameSettings(NetworkConfiguration, sent))
+            {
+                changed = false;
+            }
+            else if (networkConfiguration.Mode != sent.Mode
+                     || networkConfiguration.SecurityType != sent.SecurityType
+                     || !WifiSettingsRule.IsSameNetwork(sent.Ssid, networkConfiguration.Ssid, MacAddress))
+            {
+                networkConfiguration.Password = string.Empty;
+            }
         }
 
         if (changed)
@@ -3449,8 +3460,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     #endregion
 
-    /// <summary>The password that the last apply sent, or null before the first one.</summary>
-    private string? _sentWifiPassword;
+    /// <summary>
+    /// The settings that the last apply sent, until the next status reply. In that time
+    /// <see cref="Metadata"/> has them too, but the device did not say yet that it uses them.
+    /// </summary>
+    private NetworkConfiguration? _unansweredApply;
+
+    private static bool HasSameSettings(NetworkConfiguration one, NetworkConfiguration other) =>
+        (one.Mode, one.SecurityType, one.Ssid, one.Password) == (other.Mode, other.SecurityType, other.Ssid, other.Password);
 
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.UpdateNetworkConfiguration
     public async Task UpdateNetworkConfiguration()
@@ -3466,7 +3483,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         try
         {
-            _sentWifiPassword = NetworkConfiguration.Password;
+            var sent = NetworkConfiguration.Clone();
             await coreDevice.UpdateNetworkConfigurationAsync(NetworkConfiguration);
 
             // The device now holds these settings, and no status reply follows an apply (issue
@@ -3477,6 +3494,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // applied SSID, mode and security as the apply goes out (daqifi-core#1108), with the
             // SSID as sent, untrimmed (issue #700).
             Metadata = coreDevice.Metadata;
+            _unansweredApply = sent;
         }
         finally
         {
