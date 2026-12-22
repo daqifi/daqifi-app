@@ -157,7 +157,7 @@ public partial class SdCardSessionImporter
                         ChannelName = column.Name,
                         DeviceName = DeviceOf(column),
                         DeviceSerialNo = SerialOf(column),
-                        Color = ColorFor(channelColors, $"{SerialOf(column)}\n{column.Name}", column.Type,
+                        Color = SdCardSampleWriter.ColorFor(channelColors, $"{SerialOf(column)}\n{column.Name}", column.Type,
                             ChannelOrder.InputNumber(column.Input) ?? ChannelOrder.InputNumber(column.Name) ?? c),
                         Type = column.Type,
                         Value = value,
