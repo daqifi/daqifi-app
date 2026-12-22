@@ -1,13 +1,10 @@
-using System.Collections.ObjectModel;
 using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Device;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Device.SerialDevice;
-using Daqifi.Desktop.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
-using DesktopStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
 
 namespace Daqifi.Avalonia.Tests.Device.Firmware;
 
@@ -228,9 +225,12 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
     }
 
     private FirmwareUpdateCoordinator CreateCoordinator(IExternalProcessRunner tool) =>
-        new(new SilentHost(),
-            new UnusedPic32UpdateService(),
-            new LocalWifiPackage(CreateWifiPackage()),
+        new(new FakeFirmwareUpdateHost(),
+            new FakeFirmwareUpdateService { RefuseFlashes = true },
+            new FakeFirmwareDownloadService
+            {
+                WifiPackage = new WifiFirmwareDownloadResult { ExtractedPath = CreateWifiPackage(), Version = "19.7.7" }
+            },
             NullLogger<FirmwareUpdateService>.Instance,
             new RecordingAppLogger(),
             _dataDirectory,
@@ -277,108 +277,6 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
                 standardOutputLines: ["verify passed", lastLine],
                 standardErrorLines: []));
         }
-    }
-
-    /// <summary>Hands the coordinator a WiFi package that is already on disk.</summary>
-    private sealed class LocalWifiPackage(string extractedPath) : IFirmwareDownloadService
-    {
-        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult<WifiFirmwareDownloadResult?>(
-                new WifiFirmwareDownloadResult { ExtractedPath = extractedPath, Version = "19.7.7" });
-
-        public Task<string?> DownloadLatestFirmwareAsync(
-            string destinationDirectory,
-            bool includePreRelease = false,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
-
-        public Task<string?> DownloadFirmwareByTagAsync(
-            string tagName,
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
-
-        public Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => Task.FromResult<FirmwareReleaseInfo?>(null);
-
-        public Task<FirmwareReleaseInfo?> GetLatestWifiReleaseAsync(
-            CancellationToken cancellationToken = default) => Task.FromResult<FirmwareReleaseInfo?>(null);
-
-        public Task<FirmwareUpdateCheckResult> CheckForUpdateAsync(
-            string deviceVersionString,
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public void InvalidateCache() { }
-    }
-
-    /// <summary>The PIC32 update service, which a WiFi-only flash never reaches.</summary>
-    private sealed class UnusedPic32UpdateService : IFirmwareUpdateService
-    {
-        public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
-
-#pragma warning disable CS0067 // Part of the interface; nothing in these tests raises it.
-        public event EventHandler<FirmwareUpdateStateChangedEventArgs>? StateChanged;
-#pragma warning restore CS0067
-
-        public Task UpdateFirmwareAsync(
-            IStreamingDevice device,
-            string hexFilePath,
-            FirmwareUpdateTarget? target = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task UpdateWifiModuleAsync(
-            IStreamingDevice device,
-            string firmwarePath,
-            WifiUpdateOptions? options = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
-            IStreamingDevice device,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    }
-
-    /// <summary>A host that accepts every write and shows nothing.</summary>
-    private sealed class SilentHost : IFirmwareUpdateHost
-    {
-        public DesktopStreamingDevice? SelectedDevice { get; set; }
-
-        public IReadOnlyList<DesktopStreamingDevice> ConnectedDevices { get; } = [];
-
-        public string FirmwareFilePath { get; set; } = string.Empty;
-
-        public bool SelectedDeviceSupportsFirmwareUpdate { get; set; }
-
-        public bool IsFirmwareUploading { get; set; }
-
-        public bool IsUploadComplete { get; set; }
-
-        public bool HasErrorOccured { get; set; }
-
-        public int UploadFirmwareProgress { get; set; }
-
-        public int UploadWiFiProgress { get; set; }
-
-        public string FirmwareUpdateStatusText { set { } }
-
-        public ObservableCollection<Notifications> Notifications { get; } = [];
-
-        public DesktopStreamingDevice? DeviceBeingUpdated { get; set; }
-
-        public void ShowFirmwareError(string message) { }
-
-        public void ShowFirmwareUpdateSucceeded(string message) { }
-
-        public Task<bool> ConfirmFirmwareUpdateAsync(string title, string message, CancellationToken cancellationToken) =>
-            Task.FromResult(true);
-
-        public Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
     #endregion
 }

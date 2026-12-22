@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using Daqifi.Core.Firmware;
 using Daqifi.Core.Firmware.Wifi;
 using Daqifi.Desktop.Device.Firmware;
@@ -8,7 +7,6 @@ using Daqifi.Desktop.ViewModels;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using Daqifi.Avalonia.Tests.ViewModels;
-using DesktopStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
 
 namespace Daqifi.Avalonia.Tests.Device.Firmware;
 
@@ -53,9 +51,9 @@ public class WifiFlashPlatformGateTests : IDisposable
     private static readonly string MinimumWifiVersion =
         FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion.ToString();
 
-    private readonly RecordingHost _host = new();
-    private readonly RecordingDownloadService _downloads = new();
-    private readonly StubUpdateService _updates = new();
+    private readonly FakeFirmwareUpdateHost _host = new();
+    private readonly FakeFirmwareDownloadService _downloads = new();
+    private readonly FakeFirmwareUpdateService _updates = new();
     private readonly RecordingAppLogger _logger = new();
     private readonly string _dataDirectory =
         Path.Combine(Path.GetTempPath(), "daqifi-wifi-platform-gate-tests", Guid.NewGuid().ToString("N"));
@@ -636,125 +634,6 @@ public class WifiFlashPlatformGateTests : IDisposable
             Queries++;
             return Task.FromResult(Answer);
         }
-    }
-
-    /// <summary>
-    /// Download service that records whether the WiFi package was ever asked for — the observable
-    /// difference between a flash that started and one the gate stopped — and reports no package, the
-    /// cheapest clean exit from one that did.
-    /// </summary>
-    private sealed class RecordingDownloadService : IFirmwareDownloadService
-    {
-        public bool WifiDownloadWasRequested { get; private set; }
-
-        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            WifiDownloadWasRequested = true;
-            return Task.FromResult<WifiFirmwareDownloadResult?>(null);
-        }
-
-        public Task<string?> DownloadLatestFirmwareAsync(
-            string destinationDirectory,
-            bool includePreRelease = false,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
-
-        public Task<string?> DownloadFirmwareByTagAsync(
-            string tagName,
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
-
-        public Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => Task.FromResult<FirmwareReleaseInfo?>(null);
-
-        public Task<FirmwareReleaseInfo?> GetLatestWifiReleaseAsync(
-            CancellationToken cancellationToken = default) => Task.FromResult<FirmwareReleaseInfo?>(null);
-
-        public Task<FirmwareUpdateCheckResult> CheckForUpdateAsync(
-            string deviceVersionString,
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public void InvalidateCache() { }
-    }
-
-    /// <summary>PIC32 update service that these tests never reach.</summary>
-    private sealed class StubUpdateService : IFirmwareUpdateService
-    {
-        public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
-
-#pragma warning disable CS0067 // Part of the interface; nothing in these tests raises it.
-        public event EventHandler<FirmwareUpdateStateChangedEventArgs>? StateChanged;
-#pragma warning restore CS0067
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            FirmwareUpdateTarget? target = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task UpdateWifiModuleAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string firmwarePath,
-            WifiUpdateOptions? options = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    }
-
-    /// <summary>
-    /// Host seam recording every status write together with whether the run was open at the time,
-    /// which is the condition the views gate the status line on.
-    /// </summary>
-    private sealed class RecordingHost : IFirmwareUpdateHost
-    {
-        public List<(string Text, bool WasUploading)> Writes { get; } = [];
-
-        public DesktopStreamingDevice? SelectedDevice { get; set; }
-
-        public IReadOnlyList<DesktopStreamingDevice> ConnectedDevices { get; } = [];
-
-        public string FirmwareFilePath { get; set; } = string.Empty;
-
-        public bool SelectedDeviceSupportsFirmwareUpdate { get; set; }
-
-        public bool IsFirmwareUploading { get; set; }
-
-        public bool IsUploadComplete { get; set; }
-
-        public bool HasErrorOccured { get; set; }
-
-        public int UploadFirmwareProgress { get; set; }
-
-        public int UploadWiFiProgress { get; set; }
-
-        public string FirmwareUpdateStatusText
-        {
-            set => Writes.Add((value, IsFirmwareUploading));
-        }
-
-        public ObservableCollection<Notifications> Notifications { get; } = [];
-
-        public DesktopStreamingDevice? DeviceBeingUpdated { get; set; }
-
-        public void ShowFirmwareError(string message) { }
-
-        public void ShowFirmwareUpdateSucceeded(string message) { }
-
-        /// <summary>Confirms at once: these facts are about the run, not the prompt in front of it (issue #564).</summary>
-        public Task<bool> ConfirmFirmwareUpdateAsync(string title, string message, CancellationToken cancellationToken) => Task.FromResult(true);
-
-        public Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
     }
     #endregion
 }

@@ -174,6 +174,65 @@ public class TouchPlotControllerTests
         Assert.False(view.TrackerVisible);
     }
 
+    /// <summary>
+    /// Issue #1212: the same for a click on a desktop plot. The stock left button gives a point
+    /// between two samples here.
+    /// </summary>
+    [Fact]
+    public void A_click_between_two_value_steps_shows_a_recorded_sample()
+    {
+        var stock = new FakePlotView(new PlotController(), i => i % 2);
+        stock.MouseDown(stock.Center());
+        Assert.DoesNotContain(Assert.IsType<TrackerHitResult>(stock.Tracker).DataPoint, stock.Series.Points);
+
+        var view = new FakePlotView(new TouchPlotController { KeepsDataInView = false }, i => i % 2);
+        view.MouseDown(view.Center());
+
+        var hit = Assert.IsType<TrackerHitResult>(view.Tracker);
+        Assert.Contains(hit.DataPoint, view.Series.Points);
+        Assert.Equal(view.Series.Transform(hit.DataPoint), hit.Position);
+        Assert.Matches(@"^AI0\nElapsed time: 0:\d\d\.\d\d0\n.*: [01]$", hit.Text);
+
+        view.Controller.HandleMouseUp(view, new OxyMouseEventArgs { Position = view.Center() });
+        Assert.False(view.TrackerVisible);
+    }
+
+    /// <summary>The Live Graph draws a reduced copy of its samples, and the click must read them all.</summary>
+    [Fact]
+    public void A_click_on_the_live_graph_shows_a_recorded_sample_that_is_not_drawn()
+    {
+        var line = new LiveLineSeries();
+        var view = new FakePlotView(new TouchPlotController { KeepsDataInView = false }, i => i % 2, line: line);
+        line.TrackerPoints = [.. line.Points];
+        var drawn = line.Points.Where((_, i) => i % 100 < 2).ToList();
+        line.ItemsSource = drawn;
+        view.Render();
+        var recorded = line.TrackerPoints[3051];
+        Assert.DoesNotContain(recorded, drawn);
+
+        // On the line, 30 px from the sample.
+        view.MouseDown(line.Transform(recorded) + new ScreenVector(0, 30));
+
+        Assert.Equal(recorded, view.Tracker?.DataPoint);
+    }
+
+    [Fact]
+    public void The_value_follows_the_mouse_on_its_line_while_the_button_is_down()
+    {
+        var view = new FakePlotView(new TouchPlotController { KeepsDataInView = false });
+        var before = view.TimeRange();
+        view.MouseDown(view.Series.Transform(view.Series.Points[1000]));
+        Assert.Equal(view.Series.Points[1000], view.Tracker?.DataPoint);
+
+        // Not near the line any more: the value stays on the line of the click.
+        var away = view.Series.Transform(view.Series.Points[3000]) + new ScreenVector(0, -60);
+        view.Controller.HandleMouseMove(view, new OxyMouseEventArgs { Position = away });
+
+        Assert.Contains(Assert.IsType<TrackerHitResult>(view.Tracker).DataPoint, view.Series.Points);
+        Assert.InRange(view.Tracker.DataPoint.X, 25_000, 35_000);
+        Assert.Equal(before, view.TimeRange());
+    }
+
     [Fact]
     public void A_touch_beside_the_plot_area_shows_no_value()
     {
@@ -293,9 +352,12 @@ public class TouchPlotControllerTests
         Assert.Equal(before, view.TimeRange());
     }
 
-    /// <summary>The desktop mouse, wheel and key gestures stay the stock ones.</summary>
+    /// <summary>
+    /// The desktop mouse, wheel and key gestures stay the stock ones, but for the plain left button
+    /// (#1212): the right button pans, the wheel zooms, Ctrl+click gives a point on the line.
+    /// </summary>
     [Fact]
-    public void Every_gesture_that_is_not_touch_keeps_its_stock_command()
+    public void Every_other_gesture_keeps_its_stock_command()
     {
         static List<(OxyInputGesture Gesture, IViewCommand Command)> NotTouch(PlotController c) =>
             c.InputCommandBindings.Where(b => b.Gesture is not OxyTouchGesture)
@@ -305,7 +367,9 @@ public class TouchPlotControllerTests
         var touch = NotTouch(new TouchPlotController());
 
         Assert.Equal(stock.Count, touch.Count);
-        Assert.All(stock, s => Assert.Contains(touch, t => t.Gesture.Equals(s.Gesture) && t.Command == s.Command));
+        var changed = Assert.Single(touch, t => !stock.Any(s => s.Gesture.Equals(t.Gesture) && s.Command == t.Command));
+        Assert.Equal(TouchPlotController.NearestSampleTrack, changed.Command);
+        Assert.True(changed.Gesture.Equals(new OxyMouseDownGesture(OxyMouseButton.Left)));
     }
 
     [Fact]
@@ -430,19 +494,18 @@ public class TouchPlotControllerTests
         /// <param name="value">The value of sample <c>i</c>; a sine wave when null.</param>
         /// <param name="atMs">The time of sample <c>i</c>, in ms; 100 Hz when null.</param>
         /// <param name="count">How many samples.</param>
+        /// <param name="line">The series that gets the samples; a plain one when null.</param>
         public FakePlotView(IPlotController controller, Func<int, double>? value = null,
-            Func<int, double>? atMs = null, int count = 6000)
+            Func<int, double>? atMs = null, int count = 6000, LineSeries? line = null)
         {
             Controller = controller;
             ActualModel = new PlotModelFactory().CreateMainPlotModel();
             // The phone viewer's tracker text: the channel, the time and the value (#1129).
-            Series = new LineSeries
-            {
-                Title = "AI0",
-                XAxisKey = PlotModelFactory.TIME_AXIS_KEY,
-                YAxisKey = PlotModelFactory.ANALOG_AXIS_KEY,
-                TrackerFormatString = PlotModelFactory.TrackerFormat("AI0", null),
-            };
+            Series = line ?? new LineSeries();
+            Series.Title = "AI0";
+            Series.XAxisKey = PlotModelFactory.TIME_AXIS_KEY;
+            Series.YAxisKey = PlotModelFactory.ANALOG_AXIS_KEY;
+            Series.TrackerFormatString = PlotModelFactory.TrackerFormat("AI0", null);
             value ??= i => Math.Sin(i / 100.0);
             // 60 s at 100 Hz, as in the issue's seeded session (time in ms).
             atMs ??= i => i * 10;
@@ -468,6 +531,10 @@ public class TouchPlotControllerTests
         public (double Min, double Max) TimeRange() => (TimeAxis.ActualMinimum, TimeAxis.ActualMaximum);
 
         public ScreenPoint Center() => ActualModel.PlotArea.Center;
+
+        /// <summary>The plain left button goes down: PlotBase.OnPointerPressed.</summary>
+        public void MouseDown(ScreenPoint at) => Controller.HandleMouseDown(this,
+            new OxyMouseDownEventArgs { ChangedButton = OxyMouseButton.Left, ClickCount = 1, Position = at });
 
         /// <summary>The arguments of a touch down or up: PlotBase.OnPointerPressed and OnPointerReleased.</summary>
         public static OxyTouchEventArgs Still(ScreenPoint p) =>

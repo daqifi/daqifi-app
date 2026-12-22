@@ -1,13 +1,10 @@
-using System.Collections.ObjectModel;
 using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Device;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Device.SerialDevice;
-using Daqifi.Desktop.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
-using DesktopStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
 
 namespace Daqifi.Avalonia.Tests.Device.Firmware;
 
@@ -34,9 +31,10 @@ public class FirmwareUpdateCancellationTests : IDisposable
     /// <summary>Long enough that a cancelled flash always unwinds, short enough that a broken one fails fast.</summary>
     private static readonly TimeSpan UnwindTimeout = TimeSpan.FromSeconds(5);
 
-    private readonly FakeHost _host = new();
-    private readonly ParkingDownloadService _downloads = new();
-    private readonly StubUpdateService _updates = new();
+    private readonly ParkingHost _host = new();
+    /// <summary>With a release to name in the prompt: the coordinator stops before it with none.</summary>
+    private readonly ParkingDownloadService _downloads = new() { LatestRelease = FakeFirmwareDownloadService.Release("0.0.0") };
+    private readonly FakeFirmwareUpdateService _updates = new() { RequireTarget = true };
     private readonly RecordingAppLogger _logger = new();
     private readonly string _dataDirectory =
         Path.Combine(Path.GetTempPath(), "daqifi-firmware-cancel-tests", Guid.NewGuid().ToString("N"));
@@ -277,10 +275,10 @@ public class FirmwareUpdateCancellationTests : IDisposable
 
     #region Fakes
     /// <summary>
-    /// Download service that parks on the token it is handed, so the test can observe exactly which
-    /// token the in-flight flash is running on.
+    /// Download service whose WiFi download parks on the token it is handed, so the test can observe
+    /// exactly which token the in-flight flash is running on.
     /// </summary>
-    private sealed class ParkingDownloadService : IFirmwareDownloadService
+    private sealed class ParkingDownloadService : FakeFirmwareDownloadService
     {
         private readonly TaskCompletionSource _running =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -297,7 +295,7 @@ public class FirmwareUpdateCancellationTests : IDisposable
         /// <summary>Frees any parked call so a failing test cannot leak it past teardown.</summary>
         public void ReleaseAll() => _release.Cancel();
 
-        public async Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
+        public override async Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
             string destinationDirectory,
             IProgress<int>? progress = null,
             CancellationToken cancellationToken = default)
@@ -313,128 +311,18 @@ public class FirmwareUpdateCancellationTests : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             return null;
         }
-
-        /// <summary>What the PIC32 package download returns; null means "no package".</summary>
-        public string? LatestFirmwarePath { get; set; }
-
-        public Task<string?> DownloadLatestFirmwareAsync(
-            string destinationDirectory,
-            bool includePreRelease = false,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult(LatestFirmwarePath);
-
-        /// <summary>
-        /// The auto-update downloads the release it named in the prompt, by tag (issue #564), so this
-        /// returns the same package as the "latest" download.
-        /// </summary>
-        public Task<string?> DownloadFirmwareByTagAsync(
-            string tagName,
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult(LatestFirmwarePath);
-
-        /// <summary>A release to name in the prompt; the coordinator stops before it with none.</summary>
-        public Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => Task.FromResult<FirmwareReleaseInfo?>(
-                new FirmwareReleaseInfo { Version = default, TagName = "v0.0.0-test", IsPreRelease = false });
-
-        public Task<FirmwareReleaseInfo?> GetLatestWifiReleaseAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<FirmwareReleaseInfo?>(null);
-
-        public Task<FirmwareUpdateCheckResult> CheckForUpdateAsync(
-            string deviceVersionString,
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public void InvalidateCache() { }
     }
 
     /// <summary>
-    /// PIC32 update service that flashes nothing. <see cref="OnPic32Flash"/> runs in place of the
-    /// flash, which is how a test lands a Cancel at the moment the PIC32 half completes.
+    /// Host whose <see cref="QuiesceWifiFirmwareProbeAsync"/> parks on its token, which is the
+    /// combined path's first cancellable await.
     /// </summary>
-    private sealed class StubUpdateService : IFirmwareUpdateService
-    {
-        public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
-
-        public Action? OnPic32Flash { get; set; }
-
-#pragma warning disable CS0067 // Part of the interface; nothing in these tests raises it.
-        public event EventHandler<FirmwareUpdateStateChangedEventArgs>? StateChanged;
-#pragma warning restore CS0067
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            FirmwareUpdateTarget? target = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            // Only a targeted flash (the coordinator's path) runs the hook; an untargeted one is a no-op.
-            if (target is not null)
-            {
-                OnPic32Flash?.Invoke();
-            }
-
-            return Task.CompletedTask;
-        }
-
-        public Task UpdateWifiModuleAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string firmwarePath,
-            WifiUpdateOptions? options = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    }
-
-    /// <summary>
-    /// Host seam. <c>FirmwareUpdateStatusText</c> is set-only on the interface, so the fake adds the
-    /// getter the assertions read. <see cref="QuiesceWifiFirmwareProbeAsync"/> parks on its token,
-    /// which is the combined path's first cancellable await.
-    /// </summary>
-    private sealed class FakeHost : IFirmwareUpdateHost
+    private sealed class ParkingHost : FakeFirmwareUpdateHost
     {
         private readonly TaskCompletionSource _quiescing =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         private readonly CancellationTokenSource _release = new();
-
-        public DesktopStreamingDevice? SelectedDevice { get; set; }
-
-        public IReadOnlyList<DesktopStreamingDevice> ConnectedDevices { get; } = [];
-
-        public string FirmwareFilePath { get; set; } = string.Empty;
-
-        public bool SelectedDeviceSupportsFirmwareUpdate { get; set; }
-
-        public bool IsFirmwareUploading { get; set; }
-
-        public bool IsUploadComplete { get; set; }
-
-        public bool HasErrorOccured { get; set; }
-
-        public int UploadFirmwareProgress { get; set; }
-
-        public int UploadWiFiProgress { get; set; }
-
-        public string FirmwareUpdateStatusText { get; set; } = string.Empty;
-
-        public ObservableCollection<Notifications> Notifications { get; } = [];
-
-        public DesktopStreamingDevice? DeviceBeingUpdated { get; set; }
-
-        public void ShowFirmwareError(string message) { }
-
-        public void ShowFirmwareUpdateSucceeded(string message) { }
-
-        /// <summary>Confirms at once: these facts are about the run, not the prompt in front of it (issue #564).</summary>
-        public Task<bool> ConfirmFirmwareUpdateAsync(string title, string message, CancellationToken cancellationToken) => Task.FromResult(true);
 
         /// <summary>Completes once the coordinator has reached the probe quiesce.</summary>
         public Task WaitUntilQuiescingAsync() => _quiescing.Task.WaitAsync(UnwindTimeout);
@@ -445,7 +333,7 @@ public class FirmwareUpdateCancellationTests : IDisposable
         /// <summary>False lets the quiesce complete at once, for a run meant to get past it.</summary>
         public bool ParkOnQuiesce { get; set; } = true;
 
-        public async Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default)
+        public override async Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default)
         {
             if (!ParkOnQuiesce)
             {

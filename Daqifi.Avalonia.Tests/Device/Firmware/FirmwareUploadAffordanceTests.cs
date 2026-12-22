@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Device.SerialDevice;
@@ -6,7 +5,6 @@ using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
-using DesktopStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
 
 namespace Daqifi.Avalonia.Tests.Device.Firmware;
 
@@ -54,9 +52,10 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// </summary>
 public class FirmwareUploadAffordanceTests : IDisposable
 {
-    private readonly RecordingHost _host = new();
-    private readonly NoPackageDownloadService _downloads = new();
-    private readonly StubUpdateService _updates = new();
+    private readonly FakeFirmwareUpdateHost _host = new();
+    /// <summary>With a release to name in the prompt: the coordinator stops before it with none.</summary>
+    private readonly FakeFirmwareDownloadService _downloads = new() { LatestRelease = FakeFirmwareDownloadService.Release("0.0.0") };
+    private readonly FakeFirmwareUpdateService _updates = new();
     private readonly RecordingAppLogger _logger = new();
     private readonly string _dataDirectory =
         Path.Combine(Path.GetTempPath(), "daqifi-firmware-affordance-tests", Guid.NewGuid().ToString("N"));
@@ -158,7 +157,7 @@ public class FirmwareUploadAffordanceTests : IDisposable
     {
         var coordinator = CreateCoordinator();
         _host.SelectedDevice = UsbDevice();
-        _host.ThrowOnStatusWrite = true;
+        _host.OnStatusWrite = () => throw new InvalidOperationException("bound status setter faulted");
 
         await coordinator.UploadFirmwareAsync();
 
@@ -260,145 +259,5 @@ public class FirmwareUploadAffordanceTests : IDisposable
         return device;
     }
 
-    #endregion
-
-    #region Fakes
-    /// <summary>
-    /// Host seam that records every status write together with whether the run was open at the time —
-    /// which is exactly the condition the views gate the status line on.
-    /// <c>FirmwareUpdateStatusText</c> is set-only on the interface, so this adds the recording.
-    /// </summary>
-    private sealed class RecordingHost : IFirmwareUpdateHost
-    {
-        public List<(string Text, bool WasUploading)> Writes { get; } = [];
-
-        /// <summary>
-        /// Makes the bound setter throw, standing in for a binding handler that faults. Nothing here
-        /// simulates Avalonia; it only needs to be a throw from the first statement of a run.
-        /// </summary>
-        public bool ThrowOnStatusWrite { get; set; }
-
-        public DesktopStreamingDevice? SelectedDevice { get; set; }
-
-        public IReadOnlyList<DesktopStreamingDevice> ConnectedDevices { get; } = [];
-
-        public string FirmwareFilePath { get; set; } = string.Empty;
-
-        public bool SelectedDeviceSupportsFirmwareUpdate { get; set; }
-
-        public bool IsFirmwareUploading { get; set; }
-
-        public bool IsUploadComplete { get; set; }
-
-        public bool HasErrorOccured { get; set; }
-
-        public int UploadFirmwareProgress { get; set; }
-
-        public int UploadWiFiProgress { get; set; }
-
-        public string FirmwareUpdateStatusText
-        {
-            set
-            {
-                Writes.Add((value, IsFirmwareUploading));
-                if (ThrowOnStatusWrite)
-                {
-                    throw new InvalidOperationException("bound status setter faulted");
-                }
-            }
-        }
-
-        public ObservableCollection<Notifications> Notifications { get; } = [];
-
-        public DesktopStreamingDevice? DeviceBeingUpdated { get; set; }
-
-        public void ShowFirmwareError(string message) { }
-
-        public void ShowFirmwareUpdateSucceeded(string message) { }
-
-        /// <summary>Confirms at once: these facts are about the run, not the prompt in front of it (issue #564).</summary>
-        public Task<bool> ConfirmFirmwareUpdateAsync(string title, string message, CancellationToken cancellationToken) => Task.FromResult(true);
-
-        public Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-    }
-
-    /// <summary>Download service that reports no publishable package, the cheapest clean exit from a flash.</summary>
-    private sealed class NoPackageDownloadService : IFirmwareDownloadService
-    {
-        /// <summary>
-        /// Runs mid-flash, when the coordinator's cancellation source is live. The seam a test uses to
-        /// reach a state the run's own callers cannot construct from outside.
-        /// </summary>
-        public Action? OnWifiDownload { get; set; }
-
-        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            OnWifiDownload?.Invoke();
-            return Task.FromResult<WifiFirmwareDownloadResult?>(null);
-        }
-
-        public Task<string?> DownloadLatestFirmwareAsync(
-            string destinationDirectory,
-            bool includePreRelease = false,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
-
-        public Task<string?> DownloadFirmwareByTagAsync(
-            string tagName,
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
-
-        /// <summary>
-        /// A release to name in the prompt. The coordinator resolves one before it confirms an
-        /// auto-update (issue #564), and stops with no release; the package itself is still "none".
-        /// </summary>
-        public Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => Task.FromResult<FirmwareReleaseInfo?>(
-                new FirmwareReleaseInfo { Version = default, TagName = "v0.0.0-test", IsPreRelease = false });
-
-        public Task<FirmwareReleaseInfo?> GetLatestWifiReleaseAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<FirmwareReleaseInfo?>(null);
-
-        public Task<FirmwareUpdateCheckResult> CheckForUpdateAsync(
-            string deviceVersionString,
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public void InvalidateCache() { }
-    }
-
-    /// <summary>PIC32 update service that is never reached by these tests.</summary>
-    private sealed class StubUpdateService : IFirmwareUpdateService
-    {
-        public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
-
-#pragma warning disable CS0067 // Part of the interface; nothing in these tests raises it.
-        public event EventHandler<FirmwareUpdateStateChangedEventArgs>? StateChanged;
-#pragma warning restore CS0067
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            FirmwareUpdateTarget? target = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task UpdateWifiModuleAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string firmwarePath,
-            WifiUpdateOptions? options = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    }
     #endregion
 }

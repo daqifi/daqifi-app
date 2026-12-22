@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.Firmware;
@@ -6,7 +6,6 @@ using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
-using DesktopStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
 
 namespace Daqifi.Avalonia.Tests.Device;
 
@@ -26,9 +25,9 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// </summary>
 public class SerialIdentityCasingTests : IDisposable
 {
-    private readonly RecordingHost _host = new();
-    private readonly StubDownloadService _downloads = new();
-    private readonly StubUpdateService _updates = new();
+    private readonly FakeFirmwareUpdateHost _host = new();
+    private readonly FakeFirmwareDownloadService _downloads = new() { LatestRelease = FakeFirmwareDownloadService.Release("3.9.0") };
+    private readonly FakeFirmwareUpdateService _updates = new();
     private readonly RecordingAppLogger _logger = new();
     private readonly string _dataDirectory =
         Path.Combine(Path.GetTempPath(), "daqifi-serial-casing-tests", Guid.NewGuid().ToString("N"));
@@ -220,8 +219,8 @@ public class SerialIdentityCasingTests : IDisposable
 
     #region Helpers
     /// <summary>
-    /// A board running 3.8.0, which <see cref="StubDownloadService"/> reports as outdated against
-    /// the 3.9.0 release it serves.
+    /// A board running 3.8.0, which is outdated against the 3.9.0 release that <see cref="_downloads"/>
+    /// serves.
     /// </summary>
     private static SerialStreamingDevice Device(string serial) =>
         new("COM-TEST-339", "Nq1", serial, firmwareVersion: "3.8.0");
@@ -231,134 +230,6 @@ public class SerialIdentityCasingTests : IDisposable
         var device = new SerialStreamingDevice(portName, deviceName, serial, firmwareVersion: "3.8.0");
         device.Metadata = device.Metadata with { Capabilities = device.Metadata.Capabilities with { HasWincWifiModule = true } };
         return device;
-    }
-    #endregion
-
-    #region Fakes
-    /// <summary>
-    /// Host seam carrying the notification list the coordinator de-duplicates against, plus a
-    /// settable connected-device list — <c>RefreshFirmwareUpdatesAsync</c> reads its devices from
-    /// here.
-    /// </summary>
-    private sealed class RecordingHost : IFirmwareUpdateHost
-    {
-        private List<DesktopStreamingDevice> _connectedDevices = [];
-
-        public void SetConnectedDevices(params DesktopStreamingDevice[] devices) =>
-            _connectedDevices = [.. devices];
-
-        public DesktopStreamingDevice? SelectedDevice { get; set; }
-
-        public IReadOnlyList<DesktopStreamingDevice> ConnectedDevices => _connectedDevices;
-
-        public string FirmwareFilePath { get; set; } = string.Empty;
-
-        public bool SelectedDeviceSupportsFirmwareUpdate { get; set; }
-
-        public bool IsFirmwareUploading { get; set; }
-
-        public bool IsUploadComplete { get; set; }
-
-        public bool HasErrorOccured { get; set; }
-
-        public int UploadFirmwareProgress { get; set; }
-
-        public int UploadWiFiProgress { get; set; }
-
-        public string FirmwareUpdateStatusText { set { } }
-
-        public ObservableCollection<Notifications> Notifications { get; } = [];
-
-        public DesktopStreamingDevice? DeviceBeingUpdated { get; set; }
-
-        public void ShowFirmwareError(string message) { }
-
-        public void ShowFirmwareUpdateSucceeded(string message) { }
-
-        /// <summary>Confirms at once: these facts are about the run, not the prompt in front of it (issue #564).</summary>
-        public Task<bool> ConfirmFirmwareUpdateAsync(string title, string message, CancellationToken cancellationToken) => Task.FromResult(true);
-
-        public Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-    }
-
-    /// <summary>
-    /// Download service that reports one release, newer than every device here, and no WiFi package
-    /// — the cheapest clean exit from a flash that has genuinely started.
-    /// </summary>
-    private sealed class StubDownloadService : IFirmwareDownloadService
-    {
-        private static readonly FirmwareReleaseInfo LatestRelease = new()
-        {
-            Version = new FirmwareVersion(3, 9, 0, Revision: 0, PreLabel: null, PreNumber: 0),
-            TagName = "v3.9.0",
-            IsPreRelease = false
-        };
-
-        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult<WifiFirmwareDownloadResult?>(null);
-
-        public Task<string?> DownloadLatestFirmwareAsync(
-            string destinationDirectory,
-            bool includePreRelease = false,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
-
-        public Task<string?> DownloadFirmwareByTagAsync(
-            string tagName,
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
-
-        public Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult<FirmwareReleaseInfo?>(LatestRelease);
-
-        public Task<FirmwareReleaseInfo?> GetLatestWifiReleaseAsync(
-            CancellationToken cancellationToken = default) => Task.FromResult<FirmwareReleaseInfo?>(null);
-
-        public Task<FirmwareUpdateCheckResult> CheckForUpdateAsync(
-            string deviceVersionString,
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(new FirmwareUpdateCheckResult
-            {
-                UpdateAvailable = true,
-                LatestRelease = LatestRelease
-            });
-
-        public void InvalidateCache() { }
-    }
-
-    /// <summary>PIC32 update service that these tests never reach.</summary>
-    private sealed class StubUpdateService : IFirmwareUpdateService
-    {
-        public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
-
-#pragma warning disable CS0067 // Part of the interface; nothing in these tests raises it.
-        public event EventHandler<FirmwareUpdateStateChangedEventArgs>? StateChanged;
-#pragma warning restore CS0067
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            FirmwareUpdateTarget? target = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task UpdateWifiModuleAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string firmwarePath,
-            WifiUpdateOptions? options = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-        public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
     #endregion
 }
