@@ -264,7 +264,7 @@ public sealed class SdCardImportAtomicityTests : IDisposable
 
         Assert.NotEqual(first.Session.ID, second.Session.ID);
         // Only #777's note that nothing names the channels of a log with no record and no device.
-        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, second.OutcomeGuidance);
+        Assert.Equal(SdCardImportGuidance.AnalogNamesByPosition, second.OutcomeGuidance);
 
         // The names are read from the saved rows, not from the in-memory sessions: the importer
         // updates those through a dispatcher post, which this host may or may not have run yet

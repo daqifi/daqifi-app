@@ -215,7 +215,7 @@ public partial class SdCardSessionImporter
                 $"CSV export '{fileName}' left out {readingsDropped:N0} reading(s) of NaN, which the database cannot store.");
         }
 
-        var guidance = new List<string>();
+        string guidance;
         bool persisted;
         if (written == 0)
         {
@@ -223,30 +223,15 @@ public partial class SdCardSessionImporter
                 ? "Every reading in the file was NaN (it had no numeric value), so nothing could be stored"
                 : rowsSkipped > 0 ? "No complete readings could be recovered" : "The file contained no samples";
             persisted = false;
-            guidance.Add(RemoveSessions([session.ID])
-                ? $"{whyEmpty}, so no session was created."
-                : $"{whyEmpty}. The empty session entry it had already created could not be removed, so it "
-                  + "will appear in the session list as an incomplete import until you delete it.");
+            guidance = SdCardImportGuidance.NothingStored(whyEmpty, entryRemoved: RemoveSessions([session.ID]));
         }
         else
         {
             persisted = FinalizeSession(session, written, SessionStatus.Complete, session.Name, RawCounts(file));
-            if (!persisted)
-            {
-                guidance.Add("The samples were imported, but the session could not be recorded as finished. "
-                             + "It will appear in the session list as an incomplete import. Import the file "
-                             + "again for a complete session, then delete the incomplete one.");
-            }
-
-            if (readingsDropped > 0)
-            {
-                guidance.Insert(0, NaNReadingsLeftOut);
-            }
-
-            if (relativeStart != null)
-            {
-                guidance.Insert(0, RelativeTimeStart);
-            }
+            guidance = SdCardImportGuidance.Join(
+                relativeStart != null ? RelativeTimeStart : null,
+                readingsDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
+                persisted ? null : SdCardImportGuidance.SessionNotFinished);
         }
 
         return new SdCardImportResult
@@ -258,7 +243,7 @@ public partial class SdCardSessionImporter
             ChannelCount = channelColors.Count,
             ReadingsDropped = readingsDropped,
             SessionPersisted = persisted,
-            OutcomeGuidance = string.Join(" ", guidance),
+            OutcomeGuidance = guidance,
         };
     }
 

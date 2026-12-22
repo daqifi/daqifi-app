@@ -14,7 +14,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using System.ComponentModel;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
-using Avalonia.Threading;
+using Daqifi.Desktop.Helpers;
 using CoreDeviceErrorEventArgs = Daqifi.Core.Device.DeviceErrorEventArgs;
 using CoreSendFailedEventArgs = Daqifi.Core.Communication.Producers.MessageSendFailedEventArgs<string>;
 using DeviceErrorSource = Daqifi.Core.Device.DeviceErrorSource;
@@ -52,19 +52,8 @@ public partial class ConnectionManager : ObservableObject
     /// <inheritdoc cref="_subscribedChannels" />
     private readonly Action<IChannel>? _unsubscribeChannel;
 
-    /// <summary>
-    /// How teardown reaches the UI thread. Null in the singleton, which uses
-    /// <see cref="PostToUiThread"/>; set by the test constructor to run inline.
-    /// </summary>
-    /// <remarks>
-    /// <see cref="Dispatcher"/><c>.UIThread</c> outside a running Avalonia application binds to
-    /// whichever thread touched it first and queues everything else until something pumps it —
-    /// which in a test host is never. Injecting the marshal is what makes the teardown assertions
-    /// deterministic instead of dependent on the test runner's thread scheduling. The marshalling
-    /// itself is Avalonia plumbing shared with every other producer in this class; what these tests
-    /// are for is what happens once the teardown runs.
-    /// </remarks>
-    private readonly Action<Action>? _postToUiThread;
+    /// <summary>How the teardown of a device reaches the UI thread, which owns the device list.</summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
 
     /// <summary>
     /// Where <see cref="Connect"/> reads the rate the user last chose (#770) and the name, scaling
@@ -129,7 +118,7 @@ public partial class ConnectionManager : ObservableObject
     /// <remarks>
     /// Empty means "no specific reason", and the notification falls back to its generic wording.
     /// Written and read on the UI thread only: every producer marshals through
-    /// <see cref="PostToUiThread"/> first, and the single consumer is
+    /// <see cref="UiThread"/> first, and the single consumer is
     /// <c>DaqifiViewModel</c>'s <c>NotifyConnection</c> handler.
     /// </remarks>
     // @port: Daqifi.Desktop.ConnectionManager.LastDisconnectReason
@@ -206,19 +195,14 @@ public partial class ConnectionManager : ObservableObject
     // @port: Daqifi.Desktop.ConnectionManager.ReconcileDeviceAfterUpdate
     private void ReconcileDeviceAfterUpdate(IStreamingDevice device)
     {
-        // @port-divergence: upstream marshals via UiThreadHelper.InvokeOnUiThread and, after the
-        // teardown, sets a SCOPED LastDisconnectReason ("… did not reconnect after the firmware update.
-        // Power-cycle …") which its NotifyConnection handler surfaces as that specific message. The port
-        // has no LastDisconnectReason — its NotifyConnection handler shows a FIXED generic "Device
-        // disconnected unexpectedly." So raising NotifyConnection here would pop that alarming,
-        // contradictory dialog right after the firmware coordinator already showed the correct outcome
-        // dialog (e.g. the JumpingToApplication "firmware installed, power-cycle" message) — two conflicting
-        // dialogs for one event. Instead do teardown ONLY: Unsubscribe + Disconnect clean up the stale
-        // entry (the device-list UI updates from the resulting ConnectedDevices change), and all user
-        // messaging is left to the firmware coordinator, which owns the success/failure dialog. Marshal
-        // with the port's Dispatcher.UIThread.Post (non-blocking; this setter can fire from the firmware
-        // task's continuation thread).
-        Dispatcher.UIThread.Post(() =>
+        // @port-divergence: upstream also shows a disconnect message here. The port does not: the
+        // firmware coordinator has already shown the result of the update, and a second dialog could
+        // contradict it.
+        //
+        // Always posted, also from the UI thread, and not RunOrPost as in OnDeviceConnectionLost. The
+        // caller clears DeviceBeingUpdated in the finally block of the update. A disconnect in there
+        // would run before the update has cleaned up, and an exception from it would stop the cleanup.
+        UiThread.Post(() =>
         {
             // Post is deferred, so a NEW firmware update for this device may have started between the
             // clear that queued this and now (rapid consecutive updates). If so, defer to that update
@@ -232,7 +216,7 @@ public partial class ConnectionManager : ObservableObject
 
             foreach (var channel in device.DataChannels)
             {
-                LoggingManager.Instance.Unsubscribe(channel);
+                UnsubscribeChannel(channel);
             }
 
             Disconnect(device);
@@ -280,31 +264,26 @@ public partial class ConnectionManager : ObservableObject
 
     /// <summary>
     /// Test-only constructor: an isolated manager with its own <see cref="ConnectedDevices"/> list,
-    /// channel release routed somewhere a test can observe, and its UI marshal run inline.
+    /// and channel release routed somewhere a test can observe.
     /// </summary>
     /// <remarks>
-    /// Two things about the singleton make it untestable, and this constructor replaces exactly
-    /// those two. Its teardown path calls <c>LoggingManager.Instance</c>, whose constructor needs a
-    /// running Avalonia application; and its UI marshal queues onto a dispatcher nothing pumps
-    /// outside the app. See <see cref="_unsubscribeChannel"/> and <see cref="_postToUiThread"/>.
-    /// Nothing else differs: the teardown, the firmware-update carve-out, the subscription
-    /// bookkeeping and the notification are all the production code.
+    /// The singleton's teardown path calls <c>LoggingManager.Instance</c>, whose constructor needs a
+    /// running Avalonia application. See <see cref="_unsubscribeChannel"/>. Nothing else differs: the
+    /// teardown, the firmware-update carve-out, the subscription bookkeeping and the notification are
+    /// all the production code.
     /// </remarks>
     internal ConnectionManager(
         Func<IReadOnlyList<IChannel>> subscribedChannels,
         Action<IChannel> unsubscribeChannel,
-        Action<Action> postToUiThread,
         DaqifiSettings? settings = null,
         Action<IChannel>? subscribeChannel = null)
     {
         ArgumentNullException.ThrowIfNull(subscribedChannels);
         ArgumentNullException.ThrowIfNull(unsubscribeChannel);
-        ArgumentNullException.ThrowIfNull(postToUiThread);
 
         ConnectedDevices = [];
         _subscribedChannels = subscribedChannels;
         _unsubscribeChannel = unsubscribeChannel;
-        _postToUiThread = postToUiThread;
         _settings = () => settings;
         _subscribeChannel = subscribeChannel ?? (_ => { });
     }
@@ -349,12 +328,6 @@ public partial class ConnectionManager : ObservableObject
         _subscribedChannels != null
             ? _subscribedChannels()
             : LoggingManager.Instance.SubscribedChannels;
-
-    /// <summary>
-    /// Marshals teardown onto the UI thread — see <see cref="_postToUiThread"/> for why this is
-    /// indirect rather than a direct <see cref="PostToUiThread"/> call.
-    /// </summary>
-    private void MarshalToUiThread(Action action) => (_postToUiThread ?? PostToUiThread)(action);
 
     #endregion
 
@@ -721,9 +694,7 @@ public partial class ConnectionManager : ObservableObject
             var serial = device.DeviceSerialNo;
             if (string.IsNullOrWhiteSpace(serial) || _channelSetRecorded.TryGetValue(device, out _)) { return; }
 
-            // By serial number, as the drop teardown releases them: the device's own channel list
-            // can be empty for a moment while Core rebuilds it (see ChannelsToRelease, review of
-            // PR #884).
+            // The same channels that the teardown releases.
             ChannelSets.Remember(serial, ChannelsToRelease(device).Select(c => (c.Type, c.Index)));
             _channelSetRecorded.AddOrUpdate(device, new object());
         }
@@ -999,31 +970,8 @@ public partial class ConnectionManager : ObservableObject
     /// last. Counts every active channel on the device, not just the analog ones a given screen
     /// happens to be streaming.
     /// </summary>
-    internal static int ActiveChannelCount(IStreamingDevice device)
-    {
-        // Never let telemetry break teardown. DataChannels is a plain List<IChannel> that Core's
-        // background events rebuild wholesale (Clear + AddRange in RefreshChannels), so counting
-        // it from the UI thread can throw "collection was modified". That throw would land after
-        // the device was removed but before the context was set, stranding precisely the stale
-        // tags this call exists to clear — and it would escape into callers, only some of which
-        // wrap the unregister in a best-effort catch. A wrong channel count on one event is not
-        // worth any of that.
-        // Catch broadly on purpose. "Collection was modified" is only the tidiest way this
-        // fails: List<T> writes _items, _size and _version without a barrier, so a read racing
-        // AddRange's Grow can index past the end (IndexOutOfRangeException), and one landing
-        // inside Clear's Array.Clear can hand the predicate a null channel (NullReferenceException)
-        // — on ARM, which is every Android install. Narrowing to InvalidOperationException would
-        // let those escape RegisterConnectedDevice into UsbDeviceConnector's outer catch, which
-        // tears the device down and reports a SUCCESSFUL connect as a failure (audit #ec1ca58).
-        try
-        {
-            return device.DataChannels?.Count(c => c.IsActive) ?? 0;
-        }
-        catch (Exception)
-        {
-            return 0;
-        }
-    }
+    internal static int ActiveChannelCount(IStreamingDevice device) =>
+        device.DataChannels.Count(channel => channel.IsActive);
 
     public void UnregisterConnectedDevice(IStreamingDevice device)
     {
@@ -1214,7 +1162,7 @@ public partial class ConnectionManager : ObservableObject
         // thread by Connect/Disconnect, and NotifyConnection's change notification runs
         // DaqifiViewModel.UpdateUi synchronously, and done off-thread it can throw back into Core's
         // thread — so everything below has to be marshalled.
-        MarshalToUiThread(() =>
+        UiThread.RunOrPost(() =>
         {
             // The device being flashed drops its transport when it reboots mid-update — an expected
             // part of the flash that Core reconnects itself. Tearing it down here would dispose the
@@ -1315,22 +1263,20 @@ public partial class ConnectionManager : ObservableObject
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Asks the LOGGER what it is holding rather than asking the device what it owns, because only
-    /// the first question can be answered atomically. <c>DataChannels</c> is a plain <c>List</c>
-    /// that Core's background events rebuild wholesale (<c>Clear</c> then <c>AddRange</c>), so a
-    /// copy of it can legitimately come back short — or empty — without throwing anything, and
-    /// every channel missed that way stays in the logger marked active for the process lifetime,
-    /// still counting toward <c>CanToggleLogging</c>. That is the leak this whole class now exists
-    /// to close, reintroduced through a race. <c>SubscribedChannels</c> has no such window: it is
-    /// published copy-on-write, so a reader always gets a complete, immutable list.
+    /// Asks the logger what it holds, and not the device what it has: a channel that Core no longer
+    /// reports is gone from the device's list, but the logger can still hold it. A channel that stays
+    /// there counts toward <c>CanToggleLogging</c> until the app closes.
     /// </para>
     /// <para>
     /// Matching is by serial number, ordinally — serials are opaque identifiers, and it is the same
     /// discriminator <c>LoggingManager.Unsubscribe</c> resolves by. A device with no serial number
     /// cannot be matched that way (a blank serial would sweep up every other unidentified device's
-    /// channels), so that case alone falls back to the device's own list, best-effort and guarded:
-    /// this runs inside an action posted to the dispatcher, and an escaping exception would take the
-    /// whole teardown with it and leave the device connected, with nothing to catch it.
+    /// channels), so that case alone falls back to the device's own list.
+    /// </para>
+    /// <para>
+    /// Guarded, because the first use of <c>LoggingManager.Instance</c> builds it, and that can throw.
+    /// This runs inside an action posted to the dispatcher: an exception would end the teardown and
+    /// leave the device connected, with nothing to catch it.
     /// </para>
     /// </remarks>
     private List<IChannel> ChannelsToRelease(IStreamingDevice device)
@@ -1345,7 +1291,7 @@ public partial class ConnectionManager : ObservableObject
                     .ToList();
             }
 
-            return device.DataChannels?.ToList() ?? [];
+            return device.DataChannels.ToList();
         }
         catch (Exception ex)
         {
@@ -1529,34 +1475,6 @@ public partial class ConnectionManager : ObservableObject
 
         return !string.IsNullOrWhiteSpace(updating.DeviceSerialNo)
             && DeviceSerials.SameDevice(updating.DeviceSerialNo, device.DeviceSerialNo);
-    }
-
-    /// <summary>
-    /// Marshals a UI-state change onto the UI thread from a device callback, without letting a
-    /// dispatcher that is shutting down escape back into the caller.
-    /// </summary>
-    /// <remarks>
-    /// <see cref="Dispatcher.Post"/> can throw once the dispatcher is going away, and this runs on
-    /// Core's transport thread. Same reasoning, and the same shape, as <c>BootloaderWatcher</c>'s UI
-    /// marshal: if the dispatcher is gone the update is simply dropped, which is the right outcome
-    /// at shutdown.
-    /// </remarks>
-    private static void PostToUiThread(Action action)
-    {
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        try
-        {
-            Dispatcher.UIThread.Post(action);
-        }
-        catch (Exception)
-        {
-            // Dispatcher unavailable / shutting down — drop the UI update.
-        }
     }
 
     /// <summary>

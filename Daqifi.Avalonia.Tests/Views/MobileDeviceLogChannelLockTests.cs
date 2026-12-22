@@ -56,7 +56,6 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
         _device.AttachCore(_core);
         _device.SyncFromCore(_core);
         _device.DeviceSerialNo = "SD-LOCK-950";
-        _device.MarshalChannelNotification = notify => notify();
 
         _shell.PostToUiThread = action => action();
     }

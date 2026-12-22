@@ -43,7 +43,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         SeedSamples("AI0", count: 10_000, value: i => i % 10);
 
         using var logger = Logger();
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session").AsStored(DatabasePath));
         ZoomTime(logger, 0, 9_999);
 
         logger.RefreshVisibleRangeStats();
@@ -65,7 +65,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         SeedSamples("AI0", count: 1_000, value: i => i);
 
         using var logger = Logger();
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session").AsStored(DatabasePath));
         ZoomTime(logger, 100, 200);
 
         logger.RefreshVisibleRangeStats();
@@ -85,7 +85,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         SeedSamples("AI1", count: 100, value: i => -i);
 
         using var logger = Logger();
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session").AsStored(DatabasePath));
         ZoomTime(logger, 0, 99);
         logger.RefreshVisibleRangeStats();
         Assert.True(Item(logger, "AI1").VisibleStats.HasValues);
@@ -115,7 +115,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         SeedSamples("AI0", count: SessionDataRepository.INITIAL_LOAD_POINTS + 10, value: i => i % 7);
 
         using var logger = Logger();
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session").AsStored(DatabasePath));
         ZoomTime(logger, 0, SessionDataRepository.INITIAL_LOAD_POINTS + 9);
 
         logger.RefreshVisibleRangeStats();
@@ -134,7 +134,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         SeedSamples("AI0", count: 100, value: i => i);
 
         using var logger = Logger();
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session").AsStored(DatabasePath));
         Assert.True(CompleteFlag(logger));
 
         logger.ClearPlot();
@@ -156,7 +156,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         SeedRecordedChannels(new RecordedChannel("AI0", "AI0", Scaled: false), new RecordedChannel("Temp", "AI3", Scaled: true));
 
         using var logger = Logger();
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session").AsStored(DatabasePath));
         Assert.True(Item(logger, "AI0").VisibleStats.IsPending);
         ZoomTime(logger, 0, 9);
 
@@ -180,7 +180,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         SeedRecordedChannels(new RecordedChannel(recordedName, "AI0", scaled));
 
         using var logger = Logger();
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session").AsStored(DatabasePath));
         Assert.Equal(title, AnalogTitle(logger));
         logger.ClearPlot();
         Assert.Equal("Analog (V)", AnalogTitle(logger));
@@ -237,7 +237,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
             () => [], action => { action(); return Task.CompletedTask; });
         var plot = viewer.BuildSessionPlot(repo, new LoggingSession(SessionId, "Session"), CancellationToken.None);
         using var logger = Logger();
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session").AsStored(DatabasePath));
 
         Assert.NotNull(plot);
         var series = plot.Value.model.Series.OfType<LineSeries>().Single();
@@ -311,7 +311,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
             () => [], action => { action(); return Task.CompletedTask; });
         var plot = viewer.BuildSessionPlot(repo, new LoggingSession(SessionId, "Session"), CancellationToken.None);
         using var logger = Logger();
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session").AsStored(DatabasePath));
 
         Assert.NotNull(plot);
         var phone = plot.Value.channels;
@@ -337,7 +337,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         SeedSamples("AI0", count: 10, value: i => i);
 
         using var logger = Logger();
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session").AsStored(DatabasePath));
         ZoomTime(logger, 0, 9);
         logger.RefreshVisibleRangeStats();
 
@@ -351,7 +351,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         SeedSamples("AI0", count: 10, value: i => 2000 + i);
 
         using var logger = Logger();
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session") { AnalogValuesAreRawCounts = true });
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session") { AnalogValuesAreRawCounts = true }.AsStored(DatabasePath));
         ZoomTime(logger, 0, 9);
         logger.RefreshVisibleRangeStats();
 
@@ -374,7 +374,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
             _ => i + 25_155
         });
         using var logger = Logger();
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session").AsStored(DatabasePath));
 
         static DataPoint[] Displayed(PlotModel model) =>
             Assert.IsAssignableFrom<IEnumerable<DataPoint>>(Assert.IsAssignableFrom<LineSeries>(Assert.Single(model.Series)).ItemsSource).ToArray();
@@ -415,7 +415,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         const int count = SessionDataRepository.INITIAL_LOAD_POINTS + 10;
         SeedSamples("AI0", count, i => i % 7, atMs: i => i < count / 2 ? i : i + holeMs);
         using var logger = Logger();
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session").AsStored(DatabasePath));
 
         foreach (var plot in new[] { logger.PlotModel, logger.MinimapPlotModel })
         {
@@ -447,7 +447,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         const int holeMs = 15_000;
         SeedSamples("AI0", count, i => i % 7, atMs: i => i * period + (i < count / 2 ? 0 : holeMs));
         using var logger = Logger();
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session").AsStored(DatabasePath));
 
         foreach (var plot in new[] { logger.PlotModel, logger.MinimapPlotModel })
         {
