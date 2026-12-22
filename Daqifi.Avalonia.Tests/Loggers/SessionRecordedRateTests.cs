@@ -16,7 +16,7 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 /// <summary>
 /// #980: a session stored the rate the user asked for, not the rate the device recorded at. The
 /// session row is saved before the devices start, and each device lowers its rate during its start
-/// to what its enabled channels can sustain (<c>HoldRateToCurrentConfigurationCap</c>). Logged
+/// to what its enabled channels can sustain (<c>StreamRate.PrepareStart</c>). Logged
 /// Data showed "22 kHz" for a recording made at 3518 Hz. The figures are the bench board's: 16
 /// analog inputs at 22000 Hz record at 3518 Hz.
 /// </summary>
@@ -239,7 +239,7 @@ public sealed class SessionRecordedRateTests : IDisposable
     }
 
     /// <summary>
-    /// What <c>HoldRateToCurrentConfigurationCap</c> does inside the start: the device runs at a
+    /// What <c>StreamRate.PrepareStart</c> does inside the start: the device runs at a
     /// lowered copy, and the rate that was set stays (#1254).
     /// </summary>
     private void LowersTheRateWhenItStarts() =>

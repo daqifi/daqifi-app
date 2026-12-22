@@ -589,18 +589,18 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         var lookup = HoldTheLookup();
         var shell = ShellOnDevicesTab();
 
-        var run = shell.UploadFirmwareCommand.ExecuteAsync(null);
-        Assert.True(shell.UploadFirmwareCommand.IsRunning);
+        var run = shell.Firmware.UploadFirmwareCommand.ExecuteAsync(null);
+        Assert.True(shell.Firmware.UploadFirmwareCommand.IsRunning);
         shell.SelectedIndex = 0;
         await run.WaitAsync(Timeout);
 
-        Assert.False(shell.UploadFirmwareCommand.IsRunning);
+        Assert.False(shell.Firmware.UploadFirmwareCommand.IsRunning);
         lookup.SetResult(Release("3.9.0"));
         await Task.Yield();
         shell.SelectedIndex = 3;
 
-        Assert.False(shell.FirmwareUpdateConfirm.IsOpen);
-        Assert.False(shell.IsFirmwareUploading);
+        Assert.False(shell.Firmware.FirmwareUpdateConfirm.IsOpen);
+        Assert.False(shell.Firmware.IsFirmwareUploading);
         Assert.Equal(0, _updates.Pic32FlashCount);
     }
 
@@ -613,14 +613,14 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         using var pane = new DevicesPaneViewModel(shell);
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(_device));
 
-        var run = shell.UploadFirmwareCommand.ExecuteAsync(null);
+        var run = shell.Firmware.UploadFirmwareCommand.ExecuteAsync(null);
         pane.CloseSettingsCommand.Execute(null);
         await run.WaitAsync(Timeout);
         lookup.SetResult(Release("3.9.0"));
         await Task.Yield();
 
-        Assert.False(shell.UploadFirmwareCommand.IsRunning);
-        Assert.False(shell.FirmwareUpdateConfirm.IsOpen);
+        Assert.False(shell.Firmware.UploadFirmwareCommand.IsRunning);
+        Assert.False(shell.Firmware.FirmwareUpdateConfirm.IsOpen);
         Assert.Equal(0, _updates.Pic32FlashCount);
     }
 
@@ -631,13 +631,13 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         var lookup = HoldTheLookup();
         var shell = ShellOnDevicesTab();
 
-        var run = shell.UploadFirmwareCommand.ExecuteAsync(null);
+        var run = shell.Firmware.UploadFirmwareCommand.ExecuteAsync(null);
         shell.SelectedDevice = new SerialStreamingDevice("COM-TEST-OTHER");
         await run.WaitAsync(Timeout);
         lookup.SetResult(Release("3.9.0"));
         await Task.Yield();
 
-        Assert.False(shell.FirmwareUpdateConfirm.IsOpen);
+        Assert.False(shell.Firmware.FirmwareUpdateConfirm.IsOpen);
         Assert.Equal(0, _updates.Pic32FlashCount);
     }
 
@@ -652,17 +652,17 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         var lookup = HoldTheLookup();
         var shell = ShellOnDevicesTab();
 
-        var run = shell.UploadFirmwareCommand.ExecuteAsync(null);
+        var run = shell.Firmware.UploadFirmwareCommand.ExecuteAsync(null);
         lookup.SetResult(Release("3.9.0"));
-        for (var i = 0; i < 100 && !shell.FirmwareUpdateConfirm.IsOpen; i++)
+        for (var i = 0; i < 100 && !shell.Firmware.FirmwareUpdateConfirm.IsOpen; i++)
         {
             await Task.Delay(10);
         }
 
-        Assert.True(shell.FirmwareUpdateConfirm.IsOpen);
-        Assert.Contains("New version: 3.9.0", shell.FirmwareUpdateConfirm.Message);
+        Assert.True(shell.Firmware.FirmwareUpdateConfirm.IsOpen);
+        Assert.Contains("New version: 3.9.0", shell.Firmware.FirmwareUpdateConfirm.Message);
 
-        shell.FirmwareUpdateConfirm.NegativeCommand.Execute(null);
+        shell.Firmware.FirmwareUpdateConfirm.NegativeCommand.Execute(null);
         await run.WaitAsync(Timeout);
         Assert.Equal(0, _updates.Pic32FlashCount);
     }
@@ -675,15 +675,15 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
     public async Task Leaving_the_devices_tab_closes_an_open_prompt_on_the_real_view_model()
     {
         var shell = ShellOnDevicesTab();
-        shell.FirmwareFilePath = FirmwareFile();
+        shell.Firmware.FirmwareFilePath = FirmwareFile();
 
-        var run = shell.UploadFirmwareCommand.ExecuteAsync(null);
-        Assert.True(shell.FirmwareUpdateConfirm.IsOpen);
+        var run = shell.Firmware.UploadFirmwareCommand.ExecuteAsync(null);
+        Assert.True(shell.Firmware.FirmwareUpdateConfirm.IsOpen);
         shell.SelectedIndex = 0;
         await run.WaitAsync(Timeout);
 
-        Assert.False(shell.FirmwareUpdateConfirm.IsOpen);
-        Assert.False(shell.UploadFirmwareCommand.IsRunning);
+        Assert.False(shell.Firmware.FirmwareUpdateConfirm.IsOpen);
+        Assert.False(shell.Firmware.UploadFirmwareCommand.IsRunning);
         Assert.Equal(0, _downloads.LookupCount);
         Assert.Equal(0, _updates.Pic32FlashCount);
     }
@@ -699,19 +699,19 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
     public async Task Update_during_a_run_opens_no_prompt_on_the_real_view_model()
     {
         var shell = ShellOnDevicesTab();
-        shell.FirmwareFilePath = FirmwareFile();
+        shell.Firmware.FirmwareFilePath = FirmwareFile();
         var logging = new RecordingStreamingDevice("Nq1-699-SD", Daqifi.Desktop.Device.ConnectionType.Usb);
         shell.ConnectedDevices.Add(logging);
         logging.StartSdCardLogging();
         Assert.True(shell.IsLogging);
 
-        Assert.False(shell.UploadFirmwareCommand.CanExecute(null));
-        await shell.UploadFirmwareCommand.ExecuteAsync(null).WaitAsync(Timeout);
+        Assert.False(shell.Firmware.UploadFirmwareCommand.CanExecute(null));
+        await shell.Firmware.UploadFirmwareCommand.ExecuteAsync(null).WaitAsync(Timeout);
 
-        Assert.False(shell.FirmwareUpdateConfirm.IsOpen);
-        Assert.False(shell.IsFirmwareUploading);
+        Assert.False(shell.Firmware.FirmwareUpdateConfirm.IsOpen);
+        Assert.False(shell.Firmware.IsFirmwareUploading);
         Assert.Equal(0, _updates.Pic32FlashCount);
-        Assert.Contains(shell.NotificationList, n => n.Message == DaqifiViewModel.FirmwareLockedByRunMessage);
+        Assert.Contains(shell.NotificationList, n => n.Message == FirmwareUpdateViewModel.FirmwareLockedByRunMessage);
         Assert.True(logging.IsLoggingToSdCard);
     }
 
@@ -732,21 +732,21 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         };
         shell.ConnectedDevices.Add(logging);
 
-        var run = shell.UploadFirmwareCommand.ExecuteAsync(null);
-        Assert.True(shell.UploadFirmwareCommand.IsRunning);
+        var run = shell.Firmware.UploadFirmwareCommand.ExecuteAsync(null);
+        Assert.True(shell.Firmware.UploadFirmwareCommand.IsRunning);
         logging.StartSdCardLogging();
         Assert.True(shell.IsDeviceSetupLockedByRun);
         await run.WaitAsync(Timeout);
 
         lookup.SetResult(Release("3.9.0"));
-        for (var i = 0; i < 20 && !shell.FirmwareUpdateConfirm.IsOpen; i++)
+        for (var i = 0; i < 20 && !shell.Firmware.FirmwareUpdateConfirm.IsOpen; i++)
         {
             await Task.Delay(10);
         }
 
-        Assert.False(shell.FirmwareUpdateConfirm.IsOpen);
-        Assert.False(shell.UploadFirmwareCommand.IsRunning);
-        Assert.False(shell.IsFirmwareUploading);
+        Assert.False(shell.Firmware.FirmwareUpdateConfirm.IsOpen);
+        Assert.False(shell.Firmware.UploadFirmwareCommand.IsRunning);
+        Assert.False(shell.Firmware.IsFirmwareUploading);
         Assert.Equal(0, _updates.Pic32FlashCount);
         Assert.True(logging.IsLoggingToSdCard);
     }
@@ -759,20 +759,20 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
     public async Task A_run_that_starts_with_the_prompt_open_closes_it_on_the_real_view_model()
     {
         var shell = ShellOnDevicesTab();
-        shell.FirmwareFilePath = FirmwareFile();
+        shell.Firmware.FirmwareFilePath = FirmwareFile();
         var logging = new RecordingStreamingDevice("Nq1-699-OPEN", Daqifi.Desktop.Device.ConnectionType.Usb)
         {
             AnnouncesSdCardLogging = true,
         };
         shell.ConnectedDevices.Add(logging);
 
-        var run = shell.UploadFirmwareCommand.ExecuteAsync(null);
-        Assert.True(shell.FirmwareUpdateConfirm.IsOpen);
+        var run = shell.Firmware.UploadFirmwareCommand.ExecuteAsync(null);
+        Assert.True(shell.Firmware.FirmwareUpdateConfirm.IsOpen);
         logging.StartSdCardLogging();
         await run.WaitAsync(Timeout);
 
-        Assert.False(shell.FirmwareUpdateConfirm.IsOpen);
-        Assert.False(shell.UploadFirmwareCommand.IsRunning);
+        Assert.False(shell.Firmware.FirmwareUpdateConfirm.IsOpen);
+        Assert.False(shell.Firmware.UploadFirmwareCommand.IsRunning);
         Assert.Equal(0, _updates.Pic32FlashCount);
     }
 
@@ -787,7 +787,7 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
             SelectedIndex = 3,
             SelectedDevice = _device,
         };
-        shell.FirmwareFilePath = string.Empty;
+        shell.Firmware.FirmwareFilePath = string.Empty;
         return shell;
     }
     #endregion

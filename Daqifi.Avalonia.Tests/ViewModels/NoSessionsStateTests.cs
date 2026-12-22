@@ -44,20 +44,20 @@ public sealed class NoSessionsStateTests : IDisposable
     [Fact]
     public void With_no_recording_it_says_how_to_record()
     {
-        Assert.Equal(Idle, _viewModel.NoSessionsTitle);
-        Assert.StartsWith("Turn on REC in Live Graph", _viewModel.NoSessionsText, StringComparison.Ordinal);
+        Assert.Equal(Idle, _viewModel.LoggedData.NoSessionsTitle);
+        Assert.StartsWith("Turn on REC in Live Graph", _viewModel.LoggedData.NoSessionsText, StringComparison.Ordinal);
     }
 
     [Fact]
     public void It_follows_the_recording_on_and_off()
     {
         // What a bound TextBlock shows: the value read when the property was last announced.
-        var title = _viewModel.NoSessionsTitle;
-        var text = _viewModel.NoSessionsText;
-        _viewModel.PropertyChanged += (_, e) =>
+        var title = _viewModel.LoggedData.NoSessionsTitle;
+        var text = _viewModel.LoggedData.NoSessionsText;
+        _viewModel.LoggedData.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(DaqifiViewModel.NoSessionsTitle)) { title = _viewModel.NoSessionsTitle; }
-            if (e.PropertyName == nameof(DaqifiViewModel.NoSessionsText)) { text = _viewModel.NoSessionsText; }
+            if (e.PropertyName == nameof(LoggedDataViewModel.NoSessionsTitle)) { title = _viewModel.LoggedData.NoSessionsTitle; }
+            if (e.PropertyName == nameof(LoggedDataViewModel.NoSessionsText)) { text = _viewModel.LoggedData.NoSessionsText; }
         };
 
         _viewModel.IsRecording = true;
@@ -75,14 +75,14 @@ public sealed class NoSessionsStateTests : IDisposable
     {
         _viewModel.ToggleStreamCommand.Execute(null);
         Assert.True(_viewModel.IsPreviewing);
-        Assert.Equal(Idle, _viewModel.NoSessionsTitle);
+        Assert.Equal(Idle, _viewModel.LoggedData.NoSessionsTitle);
 
         _viewModel.IsRecording = true;
-        Assert.Equal(Recording, _viewModel.NoSessionsTitle);
+        Assert.Equal(Recording, _viewModel.LoggedData.NoSessionsTitle);
 
         _viewModel.IsRecording = false;
         Assert.True(_viewModel.IsPreviewing);
-        Assert.Equal(Idle, _viewModel.NoSessionsTitle);
+        Assert.Equal(Idle, _viewModel.LoggedData.NoSessionsTitle);
     }
 
     /// <summary>
@@ -106,8 +106,8 @@ public sealed class NoSessionsStateTests : IDisposable
         }
 
         Assert.True(_viewModel.IsRecording);
-        Assert.Equal(Recording, _viewModel.NoSessionsTitle);
-        Assert.EndsWith("import it from DAQiFi SD CARD.", _viewModel.NoSessionsText, StringComparison.Ordinal);
+        Assert.Equal(Recording, _viewModel.LoggedData.NoSessionsTitle);
+        Assert.EndsWith("import it from DAQiFi SD CARD.", _viewModel.LoggedData.NoSessionsText, StringComparison.Ordinal);
     }
 
     /// <summary>

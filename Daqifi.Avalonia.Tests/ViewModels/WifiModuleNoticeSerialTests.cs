@@ -34,7 +34,7 @@ public class WifiModuleNoticeSerialTests
     {
         var viewModel = NewViewModel();
 
-        viewModel.WifiFirmwareProbe.AddNotification(Board(BenchDecimal), "Unknown");
+        viewModel.Firmware.WifiFirmwareProbe.AddNotification(Board(BenchDecimal), "Unknown");
 
         var notice = Assert.Single(viewModel.NotificationList);
         Assert.StartsWith($"{BenchLabel}: WiFi module firmware could not be read", notice.Message);
@@ -46,7 +46,7 @@ public class WifiModuleNoticeSerialTests
     {
         var viewModel = NewViewModel();
 
-        viewModel.WifiFirmwareProbe.AddNotification(Board(BenchDecimal), "Unknown");
+        viewModel.Firmware.WifiFirmwareProbe.AddNotification(Board(BenchDecimal), "Unknown");
 
         Assert.Equal(BenchDecimal, Assert.Single(viewModel.NotificationList).DeviceSerialNo);
     }
@@ -56,8 +56,8 @@ public class WifiModuleNoticeSerialTests
     {
         var viewModel = NewViewModel();
 
-        viewModel.WifiFirmwareProbe.AddNotification(Board(BenchDecimal), "Unknown");
-        viewModel.WifiFirmwareProbe.AddNotification(Board(BenchDecimal), "19.5.4");
+        viewModel.Firmware.WifiFirmwareProbe.AddNotification(Board(BenchDecimal), "Unknown");
+        viewModel.Firmware.WifiFirmwareProbe.AddNotification(Board(BenchDecimal), "19.5.4");
 
         var notice = Assert.Single(viewModel.NotificationList);
         Assert.StartsWith($"{BenchLabel}: WiFi module firmware is out of date (19.5.4)", notice.Message);
@@ -69,7 +69,7 @@ public class WifiModuleNoticeSerialTests
     {
         var viewModel = NewViewModel();
 
-        viewModel.WifiFirmwareProbe.AddNotification(Board("SN-0001", friendlyName: "Kiln rig"), "Unknown");
+        viewModel.Firmware.WifiFirmwareProbe.AddNotification(Board("SN-0001", friendlyName: "Kiln rig"), "Unknown");
 
         Assert.StartsWith("Kiln rig: ", Assert.Single(viewModel.NotificationList).Message);
     }

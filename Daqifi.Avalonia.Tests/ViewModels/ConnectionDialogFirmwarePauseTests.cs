@@ -31,19 +31,9 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// attached board on its way to reporting it.
 /// </para>
 /// </summary>
-[Collection(ConnectionManagerSingletonCollection.Name)]
-public class ConnectionDialogFirmwarePauseTests : IDisposable
+public class ConnectionDialogFirmwarePauseTests
 {
-    /// <summary>
-    /// <c>ConnectionManager</c> is a process-wide singleton, so <c>DeviceBeingUpdated</c> is shared
-    /// state between tests. Every test resets it here rather than in its own body, so a failing
-    /// assertion cannot leave the app-global "a firmware update is running" gate stuck on.
-    /// </summary>
-    public void Dispose()
-    {
-        ConnectionManager.Instance.DeviceBeingUpdated = null;
-        GC.SuppressFinalize(this);
-    }
+    private readonly ConnectionManager _connectionManager = new(() => [], _ => { });
 
     [Fact]
     public void Nothing_is_paused_when_no_firmware_operation_is_running()
@@ -58,7 +48,7 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
     {
         using var viewModel = CreateViewModel(new FakeBootloaderWatcher());
 
-        ConnectionManager.Instance.DeviceBeingUpdated = new TestDevice();
+        _connectionManager.DeviceBeingUpdated = new TestDevice();
 
         Assert.True(IsDiscoveryPausedForFirmware(viewModel.Value));
         StartDiscovery(viewModel.Value);
@@ -72,7 +62,7 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
         SetPrivateField(viewModel.Value, "_hidFirmwareDialogOpen", true);
 
         Assert.True(IsDiscoveryPausedForFirmware(viewModel.Value));
-        Assert.False(ConnectionManager.Instance.IsFirmwareUpdateInProgress);
+        Assert.False(_connectionManager.IsFirmwareUpdateInProgress);
 
         StartDiscovery(viewModel.Value);
         AssertNoFinderWasCreated(viewModel.Value);
@@ -102,7 +92,7 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
     public async Task An_auto_update_of_another_device_ending_does_not_restart_discovery_during_a_hid_flash()
     {
         using var viewModel = CreateViewModel(new FakeBootloaderWatcher());
-        ConnectionManager.Instance.DeviceBeingUpdated = new TestDevice();
+        _connectionManager.DeviceBeingUpdated = new TestDevice();
 
         var ranInsideWindow = false;
         await RunHidFlashWindowAsync(viewModel.Value, () =>
@@ -113,7 +103,7 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
                 "Discovery must be paused for the whole HID firmware dialog window.");
 
             // Device A's auto-update finishes. This raises the real event and runs the real handler.
-            ConnectionManager.Instance.DeviceBeingUpdated = null;
+            _connectionManager.DeviceBeingUpdated = null;
 
             AssertNoFinderWasCreated(viewModel.Value);
             Assert.True(
@@ -122,7 +112,7 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
 
             // Keep one reason active across the window's own exit restart, so this test never spins up a
             // real COM-port/UDP finder. Resuming once every reason clears is covered separately.
-            ConnectionManager.Instance.DeviceBeingUpdated = new TestDevice();
+            _connectionManager.DeviceBeingUpdated = new TestDevice();
             return Task.CompletedTask;
         });
 
@@ -163,7 +153,7 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
         var window = RunHidFlashWindowAsync(viewModelUnderTest, () =>
         {
             // Hold one reason across the window's exit restart so no real finder is ever created.
-            ConnectionManager.Instance.DeviceBeingUpdated = new TestDevice();
+            _connectionManager.DeviceBeingUpdated = new TestDevice();
             return Task.CompletedTask;
         });
 
@@ -189,11 +179,11 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
         var watcher = new FakeBootloaderWatcher();
         using var viewModel = CreateViewModel(watcher);
 
-        ConnectionManager.Instance.DeviceBeingUpdated = new TestDevice();
+        _connectionManager.DeviceBeingUpdated = new TestDevice();
         watcher.SetFlashInProgress(true);
         Assert.True(IsDiscoveryPausedForFirmware(viewModel.Value));
 
-        ConnectionManager.Instance.DeviceBeingUpdated = null;
+        _connectionManager.DeviceBeingUpdated = null;
         Assert.True(
             IsDiscoveryPausedForFirmware(viewModel.Value),
             "Discovery must stay paused while the HID bootloader write is still in flight.");
@@ -216,7 +206,7 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
         var watcher = new FakeBootloaderWatcher();
         using var viewModel = CreateViewModel(watcher);
 
-        ConnectionManager.Instance.DeviceBeingUpdated = new TestDevice();
+        _connectionManager.DeviceBeingUpdated = new TestDevice();
         watcher.SetFlashInProgress(true);
 
         watcher.SetFlashInProgress(false);
@@ -224,7 +214,7 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
             IsDiscoveryPausedForFirmware(viewModel.Value),
             "Discovery must stay paused while the auto-update is still running.");
 
-        ConnectionManager.Instance.DeviceBeingUpdated = null;
+        _connectionManager.DeviceBeingUpdated = null;
 
         Assert.False(IsDiscoveryPausedForFirmware(viewModel.Value));
     }
@@ -254,9 +244,9 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
     /// with a test delegate standing in for the modal firmware dialog.
     /// </para>
     /// </summary>
-    private static ClosingViewModel CreateViewModel(IBootloaderWatcher watcher)
+    private ClosingViewModel CreateViewModel(IBootloaderWatcher watcher)
     {
-        var viewModel = new ConnectionDialogViewModel(null!, watcher);
+        var viewModel = new ConnectionDialogViewModel(null!, watcher, connectionManager: _connectionManager);
 
         // Both finder seams are replaced by stand-ins that touch no hardware. These tests assert that
         // the firmware pause gate refuses to start discovery, and a red run is precisely the run where
@@ -306,8 +296,7 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
     }
 
     /// <summary>
-    /// Closes the view model at the end of a test. Without it a finished test's dialog stays subscribed
-    /// to the <c>ConnectionManager</c> singleton and reacts to the next test's firmware transitions.
+    /// Closes the view model at the end of a test, which stops any discovery it started.
     /// </summary>
     private sealed class ClosingViewModel(ConnectionDialogViewModel value) : IDisposable
     {

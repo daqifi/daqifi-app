@@ -90,7 +90,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     /// Reading the device live is only half of it: a read with nothing announcing it is a value
     /// the screen never re-reads. <see cref="SelectedTile"/> announces this, but a drawer left open
     /// on one device never changes tile — and the rate moves underneath it, because
-    /// <c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c> lowers it at the start of
+    /// <c>StreamRate.PrepareStart</c> lowers it at the start of
     /// every session to what the enabled channel set can sustain (issue #282). So the selected
     /// device's own <c>StreamingFrequency</c> notification is followed too, in
     /// <see cref="OnSelectedDeviceStateChanged"/>.
@@ -534,7 +534,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     /// succeeded. Read from the shell, which announces it after every check.
     /// </summary>
     // Downstream-only: no upstream counterpart.
-    public string LatestFirmwareVersion => _shell?.LatestFirmwareVersion ?? string.Empty;
+    public string LatestFirmwareVersion => _shell?.Firmware.LatestFirmwareVersion ?? string.Empty;
 
     /// <summary>
     /// True when the selected device's own comparison with the newest version completed and found
@@ -542,14 +542,14 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     /// notification.
     /// </summary>
     // Downstream-only: no upstream counterpart.
-    public bool SelectedDeviceHasFirmwareUpdate => _shell?.FirmwareComparisonFor(SelectedDevice) == true;
+    public bool SelectedDeviceHasFirmwareUpdate => _shell?.Firmware.FirmwareComparisonFor(SelectedDevice) == true;
 
     /// <summary>
     /// True when the selected device's own comparison completed and found it not older. False
     /// before that comparison and when it failed: the drawer says "up to date" only after it checked.
     /// </summary>
     // Downstream-only: no upstream counterpart.
-    public bool SelectedDeviceFirmwareIsCurrent => _shell?.FirmwareComparisonFor(SelectedDevice) == false;
+    public bool SelectedDeviceFirmwareIsCurrent => _shell?.Firmware.FirmwareComparisonFor(SelectedDevice) == false;
 
     /// <summary>
     /// One line at the top of the FIRMWARE section: the installed version, and either the newer
@@ -619,11 +619,11 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
             ? $"REINSTALL {LatestFirmwareVersion}"
             : $"INSTALL {LatestFirmwareVersion}";
 
-    private bool HasFirmwareFile => !string.IsNullOrWhiteSpace(_shell?.FirmwareFilePath);
+    private bool HasFirmwareFile => !string.IsNullOrWhiteSpace(_shell?.Firmware.FirmwareFilePath);
 
     /// <summary>The release-notes page of the newest version, or <c>null</c> when it is not known.</summary>
     // Downstream-only: no upstream counterpart.
-    public Uri? FirmwareReleaseNotesUri => _shell?.LatestFirmwareReleaseNotesUri;
+    public Uri? FirmwareReleaseNotesUri => _shell?.Firmware.LatestFirmwareReleaseNotesUri;
 
     /// <summary>The text of the release-notes link.</summary>
     // Downstream-only: no upstream counterpart.
@@ -671,15 +671,15 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     {
         switch (e.PropertyName)
         {
-            case nameof(DaqifiViewModel.LatestFirmwareVersion):
+            case nameof(FirmwareUpdateViewModel.LatestFirmwareVersion):
                 OnPropertyChanged(nameof(LatestFirmwareVersion));
                 OnPropertyChanged(nameof(FirmwareReleaseNotesText));
                 RaiseFirmwareAvailabilityChanged();
                 break;
-            case nameof(DaqifiViewModel.LatestFirmwareReleaseNotesUri):
+            case nameof(FirmwareUpdateViewModel.LatestFirmwareReleaseNotesUri):
                 OnPropertyChanged(nameof(FirmwareReleaseNotesUri));
                 break;
-            case nameof(DaqifiViewModel.FirmwareFilePath):
+            case nameof(FirmwareUpdateViewModel.FirmwareFilePath):
                 OnPropertyChanged(nameof(UpdateFirmwareButtonText));
                 OnPropertyChanged(nameof(ShowsFirmwareUpdateButton));
                 break;
@@ -764,6 +764,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         if (_shell != null)
         {
             _shell.PropertyChanged += OnShellPropertyChanged;
+            _shell.Firmware.PropertyChanged += OnShellPropertyChanged;
             _shell.NetworkSettings.PropertyChanged += OnNetworkSettingsPropertyChanged;
             _shell.DeviceSectionRequested += OnShellDeviceSectionRequested;
         }
@@ -988,7 +989,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         if (_shell != null)
         {
             _shell.SelectedDevice = tile.Device;
-            _shell.SelectedDeviceSupportsFirmwareUpdate =
+            _shell.Firmware.SelectedDeviceSupportsFirmwareUpdate =
                 tile.Device.ConnectionType == ConnectionType.Usb;
             // Seed the drawer's NAME edit buffer from the device's current friendly name and clear
             // any stale validation error from a previous drawer session.
@@ -1006,7 +1007,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         SelectedTile = null;
         // The drawer holds the UPDATE button, so a firmware update prepared from it ends with it
         // (#564). Rebuild also lands here when the drawer's device goes away.
-        _shell?.CancelFirmwareUpdatePreparation();
+        _shell?.Firmware.CancelFirmwareUpdatePreparation();
     }
 
     // @port: Daqifi.Desktop.ViewModels.DevicesPaneViewModel.AddDevice
@@ -1058,7 +1059,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         _disposed = true;
 
         // The pane is leaving the visual tree, and its prompt with it (#564).
-        _shell?.CancelFirmwareUpdatePreparation();
+        _shell?.Firmware.CancelFirmwareUpdatePreparation();
         ConnectionManager.Instance.PropertyChanged -= OnConnectionManagerPropertyChanged;
         ConnectionManager.Instance.FirmwareUpdateInProgressChanged -= OnFirmwareUpdateInProgressChanged;
         Unfollow(SelectedDevice);
@@ -1066,6 +1067,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         if (_shell != null)
         {
             _shell.PropertyChanged -= OnShellPropertyChanged;
+            _shell.Firmware.PropertyChanged -= OnShellPropertyChanged;
             _shell.NetworkSettings.PropertyChanged -= OnNetworkSettingsPropertyChanged;
             _shell.DeviceSectionRequested -= OnShellDeviceSectionRequested;
         }

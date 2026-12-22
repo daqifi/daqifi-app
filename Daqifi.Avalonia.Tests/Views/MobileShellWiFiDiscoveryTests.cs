@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Helpers;
 using System.Net;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
@@ -34,6 +35,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
 
     private readonly object _uiGate = new();
     private readonly CountingDiscoveryScope _scope = new();
+    private readonly ManualClock _limitClock = new();
     private readonly INetworkDiscoveryScope? _previousScope = NetworkDiscoveryScope.Current;
     private readonly MobileShellViewModel _shell = new() { StreamingFrequencyMemory = TestSettings.Private() };
 
@@ -42,6 +44,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         NetworkDiscoveryScope.Current = _scope;
         _shell.Discovery.WifiPassWindow = TestWindow;
         _shell.Discovery.WifiPassPause = TestPause;
+        _shell.Discovery.LimitClock = _limitClock;
         _shell.Discovery.CreateMdnsFinder = static () => null;
         // No dispatcher runs in the test project, so a posted job would never run. Run it inline,
         // under a gate the assertions also take, because the finder reports on a pool thread.
@@ -242,7 +245,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
 
         await Eventually.True(() => { lock (_uiGate) { return !_shell.IsScanning; } }, "The sweep did not end.");
         // In plain words, never the exception's own text (#1177).
-        lock (_uiGate) { Assert.Equal($"Scan failed. {MobileFailureText.UnexpectedFailure}", _shell.Status); }
+        lock (_uiGate) { Assert.Equal($"Scan failed. {FailureText.Unexpected}", _shell.Status); }
         await Eventually.True(() => _scope.Disposed == _scope.Entered, "The faulted sweep left its scope held.");
     }
 
@@ -258,12 +261,11 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     {
         var finder = new ScriptedWifiFinder(_ => null);
         _shell.Discovery.CreateWifiFinder = () => finder;
-        _shell.Discovery.WifiSweepLimit = TimeSpan.FromMilliseconds(300);
 
         _shell.ScanCommand.Execute(null);
+        await _limitClock.ReachTheLimitAsync(_shell.Discovery, finder);
 
         await Eventually.True(() => { lock (_uiGate) { return !_shell.IsScanning; } }, "The sweep never ended.");
-        Assert.True(finder.Passes >= 2, $"The sweep ended after {finder.Passes} pass(es); one pass is not reliable (#516).");
         lock (_uiGate)
         {
             Assert.StartsWith("No DAQiFi device found on this WiFi network.", _shell.Status, StringComparison.Ordinal);
@@ -286,9 +288,9 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     {
         var finder = new ScriptedWifiFinder(_ => Board);
         _shell.Discovery.CreateWifiFinder = () => finder;
-        _shell.Discovery.WifiSweepLimit = TimeSpan.FromMilliseconds(300);
 
         _shell.ScanCommand.Execute(null);
+        await _limitClock.ReachTheLimitAsync(_shell.Discovery, finder);
 
         await Eventually.True(() => { lock (_uiGate) { return !_shell.IsScanning; } }, "The sweep never ended.");
         lock (_uiGate)
@@ -376,9 +378,10 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     {
         var posted = new Queue<Action>();
         _shell.PostToUiThread = action => { lock (posted) { posted.Enqueue(action); } };
-        _shell.Discovery.CreateWifiFinder = () => new ScriptedWifiFinder(_ => reply ? Board : null);
-        if (!reply) { _shell.Discovery.WifiSweepLimit = TimeSpan.FromMilliseconds(200); }
+        var finder = new ScriptedWifiFinder(_ => reply ? Board : null);
+        _shell.Discovery.CreateWifiFinder = () => finder;
         _shell.ScanCommand.Execute(null);
+        if (!reply) { await _limitClock.ReachTheLimitAsync(_shell.Discovery, finder); }
         await Eventually.True(() => { lock (posted) { return posted.Count > 0; } });
 
         var port = MobileShellConnectFailureTests.ClosedLoopbackPort();
@@ -443,14 +446,14 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     {
         var posted = new Queue<Action>();
         _shell.PostToUiThread = action => { lock (posted) { posted.Enqueue(action); } };
-        _shell.Discovery.CreateWifiFinder = () => new ScriptedWifiFinder(_ => null) { Fault = faulted ? new InvalidOperationException("no socket") : null };
-        _shell.Discovery.WifiSweepLimit = TimeSpan.FromMilliseconds(200);
+        var finder = new ScriptedWifiFinder(_ => null) { Fault = faulted ? new InvalidOperationException("no socket") : null };
+        _shell.Discovery.CreateWifiFinder = () => finder;
         _shell.ScanCommand.Execute(null);
+        if (!faulted) { await _limitClock.ReachTheLimitAsync(_shell.Discovery, finder); }
         await Eventually.True(() => { lock (posted) { return posted.Count > 0; } }, "The end was never posted.");
 
         _shell.ScanCommand.Execute(null);   // Stop
         _shell.Discovery.CreateWifiFinder = () => new ScriptedWifiFinder(_ => null);
-        _shell.Discovery.WifiSweepLimit = TimeSpan.FromMinutes(5);
         _shell.ScanCommand.Execute(null);
         await Eventually.True(() => _scope.Entered == 2, "The new sweep never started.");
         RunPosted(posted);

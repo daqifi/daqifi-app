@@ -244,7 +244,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.SdCardErrorGuidance
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(BusyStopLabel))]
-    private string _sdCardErrorGuidance = SdCardFailureClassifier.GENERIC_CARD_GUIDANCE;
+    private string _sdCardErrorGuidance = SdCardFailureClassifier.OPERATION_FAILED_GUIDANCE;
 
     /// <summary>
     /// What the last finished import had to say, as bindable state, or empty when there is nothing
@@ -1501,8 +1501,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 var classified = HandleImportFailure(ex, file.RelativePath, device);
                 // As ImportFile: a device that went away was announced already (#890).
                 showDialog = device.IsConnected || !IsConnectionLoss(ex);
+                // The guidance of a storage fault speaks of an import and of the session it leaves.
+                var reason = SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { } storageFault
+                    ? $"{storageFault.StatusMessage} Make sure that the disk has free space, and export the file again."
+                    : classified.Guidance;
                 report = new SdCardOutcome(
-                    "Export Failed", $"Could not export {file.DisplayName}.\n\n{classified.Guidance}", IsFailure: true);
+                    "Export Failed", $"Could not export {file.DisplayName}.\n\n{reason}", IsFailure: true);
             }
             finally
             {
@@ -1623,10 +1627,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     "To see if the log is still on the SD card, put the same card back and refresh the file list.");
             }
 
-            // For an error that the classifier has only the reformat advice for, show the error: a
-            // reformat erases every other log on the card.
-            var reason = failure.Guidance == SdCardFailureClassifier.GENERIC_CARD_GUIDANCE
-                ? $"The device reported: {failure.StatusMessage}"
+            // For an error that the classifier has only general advice for, show the error. The format
+            // advice must not show here: a format erases every other log on the card.
+            var reason = failure.Guidance is SdCardFailureClassifier.CARD_FAULT_GUIDANCE or SdCardFailureClassifier.OPERATION_FAILED_GUIDANCE
+                ? failure.StatusMessage
                 : failure.Guidance;
 
             return await IsStillOnCardAsync(device, file) switch

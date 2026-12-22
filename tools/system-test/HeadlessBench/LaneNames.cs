@@ -52,7 +52,7 @@ internal static partial class HeadlessBench
         main.Width = 1200; main.Height = 700;
         foreach (var (id, digital) in LaneNameSessions)
         {
-            var plotting = shell.DisplayLoggingSessionCommand.ExecuteAsync(shell.LoggingSessions.First(s => s.ID == id));
+            var plotting = shell.LoggedData.DisplayLoggingSessionCommand.ExecuteAsync(shell.LoggedData.LoggingSessions.First(s => s.ID == id));
             // Never block: headless, Dispatcher.UIThread is this thread, and the load marshals onto it.
             PumpUntil(() => plotting.IsCompleted, TimeSpan.FromMinutes(1));
             PumpUntil(() => !shell.DbLogger.IsRefiningData, TimeSpan.FromSeconds(30));

@@ -336,7 +336,7 @@ public class NetworkSettingsValidationTests
             Transport = new CapturingTransport { IsUsbConnection = true };
             _core = new TestCoreDevice("TestDevice", Transport, NullLogger.Instance);
             _core.Connect();
-            Device = new WrapperDevice();
+            Device = new WrapperDevice { NetworkRestartWaitEnd = Transport.LanApplySent };
             Device.AttachCoreDevice(_core);
             Assert.True(Device.IsConnected, "Harness device must report itself connected.");
         }

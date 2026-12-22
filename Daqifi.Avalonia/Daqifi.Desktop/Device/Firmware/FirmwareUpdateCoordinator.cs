@@ -59,7 +59,7 @@ public class FirmwareUpdateCoordinator
 
     /// <summary>
     /// The retry budget the app spends asking a WiFi module what firmware it carries. Shared with
-    /// the connect-time probe in <c>DaqifiViewModel</c> — the two surfaces must never disagree
+    /// the connect-time probe in <see cref="WifiFirmwareProbe"/> — the two surfaces must never disagree
     /// about how hard to try, for the same reason they share
     /// <see cref="WifiFirmwareNeedsFlash"/>: a module that answers one of them and not the other
     /// would be reported as two different versions.
@@ -1158,10 +1158,9 @@ public class FirmwareUpdateCoordinator
         var wifiUpdateProgress = new Progress<FirmwareUpdateProgress>(report =>
         {
             _host.UploadWiFiProgress = Math.Clamp((int)Math.Round(report.PercentComplete), 0, 100);
-            if (!string.IsNullOrWhiteSpace(report.CurrentOperation))
-            {
-                _host.FirmwareUpdateStatusText = report.CurrentOperation;
-            }
+            // CurrentOperation is a line of the WINC flash tool. The user reads the state, as in the
+            // PIC32 update (#570, #1439).
+            _host.FirmwareUpdateStatusText = FirmwareUpdateMessages.DescribeState(report.State);
         });
 
         await FlashWifiPackageAsync(

@@ -1447,8 +1447,8 @@ internal static partial class HeadlessBench
         var shot = Capture(main, "t1-loggedlist-500");
         PumpFor(TimeSpan.FromMilliseconds(500));
 
-        // shell.LoggingSessions is LoggingManager's own list, not a copy of it.
-        var listed = shell.LoggingSessions;
+        // shell.LoggedData.LoggingSessions is LoggingManager's own list, not a copy of it.
+        var listed = shell.LoggedData.LoggingSessions;
         var backfilled = listed.Count(s => s.SampleCount == 1);
         var withFrequency = listed.Count(s => s.HasFrequencyDisplay);
         // Exact names, not a prefix count: "Scripted session 7" repeated 500 times would satisfy a
@@ -1472,17 +1472,17 @@ internal static partial class HeadlessBench
         var newestFirst = rows.Count > 0 && rows[0].ID == SeededSessionCount && rows[^1].ID == 1;
 
         Step(1, "LOGGED-LIST", "limits",
-             listed.Count == SeededSessionCount && shell.HasLoggingSessions
+             listed.Count == SeededSessionCount && shell.LoggedData.HasLoggingSessions
                  && backfilled == SeededSessionCount && namesIntact
                  && withFrequency == SeededSessionCount
                  && boundToPane == SeededSessionCount && realised > 0 && newestFirst,
              $"{listed.Count} of {SeededSessionCount} seeded sessions reached the bound list in " +
-             $"{boot.TotalSeconds:F1} s of app boot; HasLoggingSessions={shell.HasLoggingSessions}; " +
+             $"{boot.TotalSeconds:F1} s of app boot; HasLoggingSessions={shell.LoggedData.HasLoggingSessions}; " +
              $"names intact={namesIntact}; {backfilled} had their NULL SampleCount backfilled to 1; " +
              $"{withFrequency} show a frequency from session metadata; the pane's SessionList holds " +
              $"{boundToPane} item(s) with {realised} row container(s) realised (it virtualises); " +
              $"top row '{rows.FirstOrDefault()?.Name}', bottom row '{rows.LastOrDefault()?.Name}' (newest first={newestFirst}); " +
-             $"EXPORT ALL enabled={shell.ExportAllLoggingSessionCommand.CanExecute(null)}",
+             $"EXPORT ALL enabled={shell.LoggedData.ExportAllLoggingSessionCommand.CanExecute(null)}",
              shot, boot.TotalSeconds);
     }
 
@@ -1493,7 +1493,7 @@ internal static partial class HeadlessBench
     /// </summary>
     private static void RunSessionPlotRow(Window main, DaqifiViewModel shell)
     {
-        var session = shell.LoggingSessions.FirstOrDefault();
+        var session = shell.LoggedData.LoggingSessions.FirstOrDefault();
         if (session is null)
         {
             Step(1, "LOGGED-PLOT", "limits", false, "the seeded session did not survive startup", null);
@@ -1513,7 +1513,7 @@ internal static partial class HeadlessBench
         var plotShownBefore = PlotShown(main, shell.DbLogger.PlotModel);
 
         var sw = Stopwatch.StartNew();
-        var plotting = shell.DisplayLoggingSessionCommand.ExecuteAsync(session);
+        var plotting = shell.LoggedData.DisplayLoggingSessionCommand.ExecuteAsync(session);
         // Never block: headless, Dispatcher.UIThread is this thread, and the load marshals onto it.
         PumpUntil(() => plotting.IsCompleted, TimeSpan.FromMinutes(2));
         PumpUntil(() => !shell.DbLogger.IsRefiningData, TimeSpan.FromSeconds(30));
@@ -1627,7 +1627,7 @@ internal static partial class HeadlessBench
     /// </remarks>
     private static void RunExportFailureRow(Window main, DaqifiViewModel shell)
     {
-        var session = shell.LoggingSessions.FirstOrDefault();
+        var session = shell.LoggedData.LoggingSessions.FirstOrDefault();
         if (session is null)
         {
             Step(1, "EXPORT-FAIL", "works", false, "the seeded session did not survive startup", null);

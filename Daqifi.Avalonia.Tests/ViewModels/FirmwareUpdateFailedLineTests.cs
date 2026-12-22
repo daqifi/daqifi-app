@@ -12,7 +12,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// the next update starts, on the drawer of the device that the update ran on.
 /// </summary>
 /// <remarks>
-/// The update paths set <see cref="DaqifiViewModel.HasErrorOccured"/> only on a genuine failure and
+/// The update paths set <see cref="FirmwareUpdateViewModel.HasErrorOccured"/> only on a genuine failure and
 /// clear it when the next update starts; the firmware coordinator tests pin that. These tests pin
 /// what the drawer line reads from it.
 /// </remarks>
@@ -28,9 +28,9 @@ public class FirmwareUpdateFailedLineTests
     private static List<string> WatchTheLine(DaqifiViewModel shell)
     {
         var raised = new List<string>();
-        ((INotifyPropertyChanged)shell).PropertyChanged += (_, e) =>
+        ((INotifyPropertyChanged)shell.Firmware).PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(DaqifiViewModel.SelectedDeviceFirmwareUpdateFailed)) { raised.Add(e.PropertyName!); }
+            if (e.PropertyName == nameof(FirmwareUpdateViewModel.SelectedDeviceFirmwareUpdateFailed)) { raised.Add(e.PropertyName!); }
         };
         return raised;
     }
@@ -41,7 +41,7 @@ public class FirmwareUpdateFailedLineTests
         var shell = AShell();
         shell.SelectedDevice = new RecordingStreamingDevice("SN-1180");
 
-        Assert.False(shell.SelectedDeviceFirmwareUpdateFailed);
+        Assert.False(shell.Firmware.SelectedDeviceFirmwareUpdateFailed);
     }
 
     [Fact]
@@ -51,15 +51,15 @@ public class FirmwareUpdateFailedLineTests
         shell.SelectedDevice = new RecordingStreamingDevice("SN-1180");
         var raised = WatchTheLine(shell);
 
-        shell.HasErrorOccured = true;
+        shell.Firmware.HasErrorOccured = true;
 
-        Assert.True(shell.SelectedDeviceFirmwareUpdateFailed);
+        Assert.True(shell.Firmware.SelectedDeviceFirmwareUpdateFailed);
         Assert.NotEmpty(raised);
 
         raised.Clear();
-        shell.HasErrorOccured = false;   // what the next update does when it starts
+        shell.Firmware.HasErrorOccured = false;   // what the next update does when it starts
 
-        Assert.False(shell.SelectedDeviceFirmwareUpdateFailed);
+        Assert.False(shell.Firmware.SelectedDeviceFirmwareUpdateFailed);
         Assert.NotEmpty(raised);
     }
 
@@ -69,18 +69,18 @@ public class FirmwareUpdateFailedLineTests
         var shell = AShell();
         var failed = new RecordingStreamingDevice("SN-1180");
         shell.SelectedDevice = failed;
-        shell.HasErrorOccured = true;
+        shell.Firmware.HasErrorOccured = true;
         var raised = WatchTheLine(shell);
 
         shell.SelectedDevice = new RecordingStreamingDevice("SN-OTHER");
 
-        Assert.False(shell.SelectedDeviceFirmwareUpdateFailed);
+        Assert.False(shell.Firmware.SelectedDeviceFirmwareUpdateFailed);
         Assert.NotEmpty(raised);
 
         // The same board again, for example after it connected again as a new object.
         shell.SelectedDevice = new RecordingStreamingDevice("SN-1180");
 
-        Assert.True(shell.SelectedDeviceFirmwareUpdateFailed);
+        Assert.True(shell.Firmware.SelectedDeviceFirmwareUpdateFailed);
     }
 
     /// <summary>
@@ -97,15 +97,15 @@ public class FirmwareUpdateFailedLineTests
         ConnectionManager.Instance.DeviceBeingUpdated = updated;
         try
         {
-            shell.HasErrorOccured = true;
+            shell.Firmware.HasErrorOccured = true;
         }
         finally
         {
             ConnectionManager.Instance.DeviceBeingUpdated = null;
         }
 
-        Assert.False(shell.SelectedDeviceFirmwareUpdateFailed);
+        Assert.False(shell.Firmware.SelectedDeviceFirmwareUpdateFailed);
         shell.SelectedDevice = updated;
-        Assert.True(shell.SelectedDeviceFirmwareUpdateFailed);
+        Assert.True(shell.Firmware.SelectedDeviceFirmwareUpdateFailed);
     }
 }

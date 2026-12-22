@@ -1,30 +1,30 @@
 using System.IO;
+using Daqifi.Desktop.Helpers;
 
 namespace Daqifi.Desktop.Loggers;
 
 /// <summary>
 /// A log file the parser refused, in the terms an import surface reports it.
 /// </summary>
-/// <param name="Explanation">
-/// Why the file was refused, as the parser itself put it: Core's parse exceptions name the
-/// offending row and say what is wrong with it, in a sentence written for a user rather than for
-/// a log. This is the half of the report the app cannot write for itself — "the file is not valid"
-/// is the one thing the user cannot check by eye.
-/// </param>
 /// <param name="Guidance">
 /// What to do about it. Deliberately free of the row text and the file name, like every other
 /// user-facing guidance sentence in the import surfaces, so a batch import that skips several
 /// files for the same reason reads it out once (see
 /// <c>SdCardImportReport.BuildImportAllSummary</c>).
 /// </param>
-public sealed record SdCardLogParseFailure(string Explanation, string Guidance)
+/// <param name="Details">
+/// Why the file was refused, as the parser itself put it: Core's parse exceptions name the
+/// offending row and say what is wrong with it. The app cannot write this half for itself, but its
+/// words are technical, so it comes last (#1439). Can be blank.
+/// </param>
+public sealed record SdCardLogParseFailure(string Guidance, string Details)
 {
     /// <summary>
-    /// Builds the body of the "Import Failed" dialog: the parser's own explanation, then what to
-    /// do about it. Named after <see cref="ImportTimestampQuality.BuildUserWarning"/>, and here
+    /// Builds the body of the "Import Failed" dialog: what occurred and what to do about it, then the
+    /// parser's own explanation. Named after <see cref="ImportTimestampQuality.BuildUserWarning"/>, and here
     /// for the same reason — so the wording can be pinned by a test without a dialog.
     /// </summary>
-    public string BuildUserMessage() => $"{Explanation}{Environment.NewLine}{Environment.NewLine}{Guidance}";
+    public string BuildUserMessage() => FailureText.WithDetails($"{SdCardLogParseFailureClassifier.EXPLANATION} {Guidance}", Details);
 }
 
 /// <summary>
@@ -55,13 +55,8 @@ public static class SdCardLogParseFailureClassifier
         "This file is not a log the device wrote, or it was changed after it was downloaded. " +
         "Import the file as the device wrote it, or download it from the device's SD card again.";
 
-    /// <summary>
-    /// Stands in for a refusal that carries no message of its own. Nothing in Core throws such an
-    /// exception today — the parse messages are the point of the type — but a dialog that opens on
-    /// a blank line would be worse than a plain sentence, so the explanation is never empty.
-    /// </summary>
-    internal const string UNSTATED_REFUSAL_EXPLANATION =
-        "The log file could not be read: its contents are not in the format the parser expects.";
+    /// <summary>What occurred, in the words of the app.</summary>
+    internal const string EXPLANATION = "The app cannot read this log file.";
     #endregion
 
     #region Public Methods
@@ -92,10 +87,8 @@ public static class SdCardLogParseFailureClassifier
             // come from here, and unwrapping would classify a defect that merely happened to
             // carry one.
             InvalidDataException => new SdCardLogParseFailure(
-                Explanation: string.IsNullOrWhiteSpace(ex.Message)
-                    ? UNSTATED_REFUSAL_EXPLANATION
-                    : ex.Message,
-                Guidance: MALFORMED_LOG_GUIDANCE),
+                Guidance: MALFORMED_LOG_GUIDANCE,
+                Details: ex.Message),
 
             _ => null
         };

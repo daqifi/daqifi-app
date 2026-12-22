@@ -15,6 +15,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// said only "Click to show/hide channel", so the full name showed nowhere. The tooltip of a legend
 /// row now starts with the full name, then the device label when the row shows one.
 /// </summary>
+[Collection(AppHostCollection.Name)]
 public sealed class LegendToolTipTests
 {
     private const string LiveGraph = "Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/LiveGraphPane.axaml";
@@ -60,7 +61,8 @@ public sealed class LegendToolTipTests
 
         channel.Name = LongName;
 
-        Assert.Equal([nameof(LegendChannelViewModel.ToolTipText)], raised);
+        Assert.Equal([nameof(LegendChannelViewModel.ToolTipText), nameof(LegendChannelViewModel.AutomationName)], raised);
+        Assert.Equal(LongName, row.AutomationName);
         Assert.StartsWith(LongName + "\n", row.ToolTipText);
 
         row.Dispose();
@@ -84,6 +86,8 @@ public sealed class LegendToolTipTests
         bench.FriendlyName = "Oven";
 
         Assert.Contains(nameof(LegendChannelViewModel.ToolTipText), raised);
+        Assert.Contains(nameof(LegendChannelViewModel.AutomationName), raised);
+        Assert.Equal("AI0, Oven", rows[0].AutomationName);
         Assert.Equal($"AI0\nOven\n{LegendChannelViewModel.ToggleHint}", rows[0].ToolTipText);
     }
 
@@ -139,7 +143,7 @@ public sealed class LegendToolTipTests
     {
         var item = new LoggedSeriesLegendItem(LongName, LongName, "SN1", OxyColors.Red, true, new LineSeries(), new PlotModel())
         {
-            DeviceLabel = "Kiln"
+            DeviceParts = "Kiln"
         };
         var raised = new List<string?>();
         item.PropertyChanged += (_, e) => raised.Add(e.PropertyName);

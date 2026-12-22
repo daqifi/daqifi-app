@@ -72,11 +72,18 @@ public static class DeviceSerials
     private const int HexWidth = 16;
 
     /// <summary>
-    /// Whether a stored serial names one device. An SD import stores "Unknown" for a log that states no
-    /// serial, so two sessions with that word can be of two devices (#1431).
+    /// What an import stores for a log that states no serial, and for a CSV export of one device, which
+    /// states none. It is a key: the rate of the session, and so the breaks at a gap, are found by it, and
+    /// an empty serial has no rate. A person must not see it.
+    /// </summary>
+    internal const string NotStated = "Unknown";
+
+    /// <summary>
+    /// Whether a stored serial names one device. Two sessions with <see cref="NotStated"/> can be of two
+    /// devices, and a label must not show it as a serial (#1431).
     /// </summary>
     public static bool NamesADevice([NotNullWhen(true)] string? serial) =>
-        !string.IsNullOrWhiteSpace(serial) && !string.Equals(serial, "Unknown", StringComparison.OrdinalIgnoreCase);
+        !string.IsNullOrWhiteSpace(serial) && !string.Equals(serial, NotStated, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether two STORED serial numbers name the same device.

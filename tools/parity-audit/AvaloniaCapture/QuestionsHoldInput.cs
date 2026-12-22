@@ -254,13 +254,13 @@ internal static partial class AvaloniaCapture
 
         SelectTab("AppLogsTab");
         var sessions = Enumerable.Range(1, 6).Select(i => new LoggingSession { ID = -i, Name = $"Session {i}" }).ToList();
-        foreach (var session in sessions) { vm.LoggingSessions.Add(session); }
+        foreach (var session in sessions) { vm.LoggedData.LoggingSessions.Add(session); }
         Pump();
         CheckOverlayQuestion("desktop Logged Data, delete a session", main, logged,
             () => ButtonIn(logged, "DeleteSessionButton"), vm.ConfirmOverlay);
         CheckOverlayQuestion("desktop Logged Data, delete all", main, logged,
-            () => ButtonFor(logged, vm.DeleteAllLoggingSessionCommand), vm.ConfirmOverlay);
-        foreach (var session in sessions) { vm.LoggingSessions.Remove(session); }
+            () => ButtonFor(logged, vm.LoggedData.DeleteAllLoggingSessionCommand), vm.ConfirmOverlay);
+        foreach (var session in sessions) { vm.LoggedData.LoggingSessions.Remove(session); }
 
         SelectTab(DeviceLogsTabId);
         var logs = vm.DeviceLogsViewModel;
@@ -302,8 +302,8 @@ internal static partial class AvaloniaCapture
             if (main.GetVisualDescendants().OfType<Daqifi.Desktop.View.Prototype.DevicesPanePrototype>().SingleOrDefault() is { } devices)
             {
                 CheckOverlayQuestion("desktop Devices, firmware update", main, devices,
-                    () => ButtonFor(devices, ((DevicesPaneViewModel)devices.DataContext!).AddDeviceCommand), vm.FirmwareUpdateConfirm,
-                    () => _ = vm.FirmwareUpdateConfirm.ShowAsync("Update the firmware?", "Do not remove the power.", "UPDATE", true));
+                    () => ButtonFor(devices, ((DevicesPaneViewModel)devices.DataContext!).AddDeviceCommand), vm.Firmware.FirmwareUpdateConfirm,
+                    () => _ = vm.Firmware.FirmwareUpdateConfirm.ShowAsync("Update the firmware?", "Do not remove the power.", "UPDATE", true));
             }
         }
 

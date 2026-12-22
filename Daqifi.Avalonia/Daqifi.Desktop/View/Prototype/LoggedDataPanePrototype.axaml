@@ -454,7 +454,7 @@
                       x:Name="PlotArea"
                       Container.Name="loggedPlotArea"
                       Container.Sizing="WidthAndHeight"
-                      IsVisible="{Binding HasLoggingSessions}">
+                      IsVisible="{Binding LoggedData.HasLoggingSessions}">
 
                     <Grid Grid.Column="0" RowDefinitions="Auto,*,Auto,Auto,Auto">
 
@@ -834,24 +834,26 @@
                                                           Height="18"
                                                           ColumnDefinitions="*,Auto,Auto,Auto,Auto"
                                                           ToolTip.Tip="{Binding StatsToolTipText}">
-                                                        <!-- The name first, then the device label in what is left. -->
+                                                        <!-- The channel name, then the device label in what is left.
+                                                             A part of the serial in the label is never cut. -->
                                                         <DockPanel VerticalAlignment="Center">
                                                             <Line Width="26" Height="2" StartPoint="0,1" EndPoint="26,1"
                                                                   Margin="0,0,5,0" VerticalAlignment="Center"
                                                                   StrokeThickness="2" StrokeDashArray="{Binding TraceDashes}"
                                                                   Stroke="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"/>
-                                                            <TextBlock Text="{Binding ChannelName}"
-                                                                       FontSize="11"
-                                                                       MaxWidth="220"
-                                                                       TextTrimming="CharacterEllipsis"
-                                                                       Foreground="{DynamicResource TextSecondary}"
-                                                                       VerticalAlignment="Center"/>
-                                                            <TextBlock Text="{Binding DeviceLabel}"
-                                                                       FontSize="9"
-                                                                       Margin="5,0,0,0"
-                                                                       TextTrimming="CharacterEllipsis"
-                                                                       Foreground="{DynamicResource TextTertiary}"
-                                                                       VerticalAlignment="Center"/>
+                                                            <views:ChannelAndDevice VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding ChannelName}"
+                                                                           FontSize="11"
+                                                                           MaxWidth="220"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           Foreground="{DynamicResource TextSecondary}"
+                                                                           VerticalAlignment="Center"/>
+                                                                <views:DeviceNameText Label="{Binding DeviceParts}" OneLine="True"
+                                                                           TextElement.FontSize="9"
+                                                                           Margin="5,0,0,0"
+                                                                           TextElement.Foreground="{DynamicResource TextTertiary}"
+                                                                           VerticalAlignment="Center"/>
+                                                            </views:ChannelAndDevice>
                                                         </DockPanel>
                                                         <TextBlock Grid.Column="1" Text="{Binding VisibleStats.MinText}" Classes="statValue"/>
                                                         <TextBlock Grid.Column="2" Text="{Binding VisibleStats.MaxText}" Classes="statValue"/>
@@ -950,7 +952,7 @@
 
                 <!-- Separator line between plot and session list -->
                 <Rectangle Grid.Row="1" Fill="{DynamicResource BorderDim}"
-                           IsVisible="{Binding HasLoggingSessions}"/>
+                           IsVisible="{Binding LoggedData.HasLoggingSessions}"/>
 
                 <!-- ── Session list ── -->
                 <Grid Grid.Row="2" RowDefinitions="Auto,*">
@@ -959,7 +961,7 @@
                     <Border Grid.Row="0"
                             Classes="drawerTextField"
                             Margin="12,8,12,4"
-                            IsVisible="{Binding HasLoggingSessions}">
+                            IsVisible="{Binding LoggedData.HasLoggingSessions}">
                         <Grid ColumnDefinitions="Auto,*,Auto">
                             <i:Icon Value="mdi-magnify" FontSize="14"
                                     Foreground="{DynamicResource TextTertiary}"
@@ -973,7 +975,7 @@
                                      FontSize="12"
                                      PlaceholderText="Search by name or date"
                                      AutomationProperties.Name="Search sessions"
-                                     Text="{Binding SessionSearchText}"/>
+                                     Text="{Binding LoggedData.SessionSearchText}"/>
                             <Button Grid.Column="2"
                                     Theme="{StaticResource RoundCloseButton}"
                                     Width="20" Height="20"
@@ -983,8 +985,8 @@
                                     Content="&#xD7;"
                                     ToolTip.Tip="Clear search"
                                     AutomationProperties.Name="Clear search"
-                                    Command="{Binding ClearSessionSearchCommand}"
-                                    IsVisible="{Binding SessionSearchText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                                    Command="{Binding LoggedData.ClearSessionSearchCommand}"
+                                    IsVisible="{Binding LoggedData.SessionSearchText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
                         </Grid>
                     </Border>
 
@@ -995,8 +997,8 @@
                     <ListBox x:Name="SessionList"
                              Grid.Row="1"
                              AutomationProperties.AutomationId="LoggedSessionList"
-                             ItemsSource="{Binding VisibleLoggingSessions}"
-                             SelectedItem="{Binding SelectedLoggingSession, Mode=TwoWay}"
+                             ItemsSource="{Binding LoggedData.VisibleLoggingSessions}"
+                             SelectedItem="{Binding LoggedData.SelectedLoggingSession, Mode=TwoWay}"
                              Background="Transparent"
                              BorderThickness="0"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -1042,7 +1044,7 @@
                                                 <Button Grid.Column="1"
                                                         Theme="{StaticResource TransparentHitButton}"
                                                         AutomationProperties.AutomationId="DisplaySessionButton"
-                                                        Command="{Binding $parent[UserControl].DataContext.DisplayLoggingSessionCommand}"
+                                                        Command="{Binding $parent[UserControl].DataContext.LoggedData.DisplayLoggingSessionCommand}"
                                                         CommandParameter="{Binding}"
                                                         Cursor="Hand"
                                                         Focusable="False"
@@ -1153,7 +1155,7 @@
                                                             Margin="0,0,16,0">
                                                     <Button AutomationProperties.Name="Session settings" Theme="{StaticResource TileIconButton}"
                                                             ToolTip.Tip="Session settings"
-                                                            Command="{Binding $parent[UserControl].DataContext.OpenLoggingSessionSettingsCommand}"
+                                                            Command="{Binding $parent[UserControl].DataContext.LoggedData.OpenLoggingSessionSettingsCommand}"
                                                             CommandParameter="{Binding}">
                                                         <i:Icon Value="mdi-cog-outline" FontSize="13"
                                                                 Foreground="{DynamicResource TextTertiary}"/>
@@ -1161,7 +1163,7 @@
                                                     <Button AutomationProperties.Name="Export session" Theme="{StaticResource TileIconButton}"
                                                             AutomationProperties.AutomationId="ExportSessionButton"
                                                             ToolTip.Tip="Export session"
-                                                            Command="{Binding $parent[UserControl].DataContext.ExportLoggingSessionCommand}"
+                                                            Command="{Binding $parent[UserControl].DataContext.LoggedData.ExportLoggingSessionCommand}"
                                                             CommandParameter="{Binding}">
                                                         <i:Icon Value="mdi-download-circle-outline" FontSize="13"
                                                                 Foreground="{DynamicResource TextTertiary}"/>
@@ -1169,7 +1171,7 @@
                                                     <Button AutomationProperties.Name="Delete session" Theme="{StaticResource TileIconButton}"
                                                             AutomationProperties.AutomationId="DeleteSessionButton"
                                                             ToolTip.Tip="Delete session"
-                                                            Command="{Binding $parent[UserControl].DataContext.DeleteLoggingSessionCommand}"
+                                                            Command="{Binding $parent[UserControl].DataContext.LoggedData.DeleteLoggingSessionCommand}"
                                                             CommandParameter="{Binding}">
                                                         <i:Icon Value="mdi-trash-can-outline" FontSize="13"
                                                                 Foreground="{DynamicResource TextTertiary}"/>
@@ -1202,8 +1204,8 @@
                                HorizontalAlignment="Center"
                                VerticalAlignment="Center"
                                Margin="16"
-                               Text="{Binding SessionSearchNoMatchText}"
-                               IsVisible="{Binding HasNoSessionSearchMatches}"/>
+                               Text="{Binding LoggedData.SessionSearchNoMatchText}"
+                               IsVisible="{Binding LoggedData.HasNoSessionSearchMatches}"/>
                 </Grid>
 
                 <!-- Empty state (no sessions): ONE state for the whole pane above the status bar
@@ -1220,7 +1222,7 @@
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
                             MaxWidth="420"
-                            IsVisible="{Binding !HasLoggingSessions}">
+                            IsVisible="{Binding !LoggedData.HasLoggingSessions}">
                     <Border Classes="emptyBadge" Margin="0,0,0,28">
                         <i:Icon Value="mdi-database-outline"
                                 FontSize="40"
@@ -1228,10 +1230,10 @@
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"/>
                     </Border>
-                    <TextBlock Text="{Binding NoSessionsTitle}"
+                    <TextBlock Text="{Binding LoggedData.NoSessionsTitle}"
                                Classes="emptyTitle"
                                Margin="0,0,0,10"/>
-                    <TextBlock Text="{Binding NoSessionsText}"
+                    <TextBlock Text="{Binding LoggedData.NoSessionsText}"
                                Classes="emptyBody"/>
                 </StackPanel>
 
@@ -1248,7 +1250,7 @@
                         <Button Grid.Column="0"
                                 Theme="{StaticResource AccentPillButton}"
                                 Content="↑  IMPORT FILE"
-                                Command="{Binding ImportSdCardLogFileCommand}"
+                                Command="{Binding LoggedData.ImportSdCardLogFileCommand}"
                                 ToolTip.Tip="Import an SD card log or a CSV export of this app"/>
 
                         <!-- Right: Export All + Delete All -->
@@ -1256,11 +1258,11 @@
                             <Button Theme="{StaticResource PillButton}"
                                     AutomationProperties.AutomationId="ExportAllSessionsButton"
                                     Content="EXPORT ALL"
-                                    Command="{Binding ExportAllLoggingSessionCommand}"
+                                    Command="{Binding LoggedData.ExportAllLoggingSessionCommand}"
                                     ToolTip.Tip="Export all sessions"/>
                             <Button Theme="{StaticResource DangerPillButton}"
                                     Content="DELETE ALL"
-                                    Command="{Binding DeleteAllLoggingSessionCommand}"
+                                    Command="{Binding LoggedData.DeleteAllLoggingSessionCommand}"
                                     ToolTip.Tip="Delete all sessions"/>
                         </StackPanel>
                     </Grid>
@@ -1278,7 +1280,7 @@
         <!-- ========== SESSION SETTINGS DRAWER ========== -->
         <Grid x:Name="SessionDrawer"
               KeyboardNavigation.TabNavigation="Cycle"
-              IsVisible="{Binding IsLoggingSessionSettingsOpen}"
+              IsVisible="{Binding LoggedData.IsLoggingSessionSettingsOpen}"
               ZIndex="10"
               ColumnDefinitions="*,380">
 
@@ -1286,7 +1288,7 @@
             <Button AutomationProperties.AccessibilityView="Raw" Grid.Column="0"
                     Theme="{StaticResource TransparentHitButton}"
                     Focusable="False"
-                    Command="{Binding CloseLoggedSessionSettingsCommand}">
+                    Command="{Binding LoggedData.CloseLoggedSessionSettingsCommand}">
                 <Rectangle Fill="#A0000000"/>
             </Button>
 
@@ -1308,10 +1310,10 @@
                                        FontSize="9"
                                        FontWeight="Bold"
                                        Foreground="{DynamicResource TextTertiary}"/>
-                            <TextBlock Text="{Binding SelectedLoggingSession.Name}"
+                            <TextBlock Text="{Binding LoggedData.SelectedLoggingSession.Name}"
                                        TextTrimming="CharacterEllipsis"
-                                       ToolTip.Tip="{Binding SelectedLoggingSession.Name}"
-                                       AutomationProperties.Name="{Binding SelectedLoggingSession.Name}"
+                                       ToolTip.Tip="{Binding LoggedData.SelectedLoggingSession.Name}"
+                                       AutomationProperties.Name="{Binding LoggedData.SelectedLoggingSession.Name}"
                                        FontFamily="{DynamicResource MonoFontFamily}"
                                        FontSize="20"
                                        FontWeight="Medium"
@@ -1324,7 +1326,7 @@
                                 FontSize="16"
                                 Cursor="Hand"
                                 Content="&#xD7;"
-                                Command="{Binding CloseLoggedSessionSettingsCommand}"/>
+                                Command="{Binding LoggedData.CloseLoggedSessionSettingsCommand}"/>
                     </Grid>
 
                     <!-- Drawer body -->
@@ -1365,33 +1367,33 @@
                                         <TextBlock Text="STARTED" Classes="infoLabel"/>
                                         <!-- "d" and "t": the date and time halves of the list's
                                              SessionStartDisplay ("g"), in the user's locale. -->
-                                        <TextBlock Text="{Binding SelectedLoggingSession.SessionStart, StringFormat='{}{0:d}'}"
+                                        <TextBlock Text="{Binding LoggedData.SelectedLoggingSession.SessionStart, StringFormat='{}{0:d}'}"
                                                    Classes="infoValue"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Grid.Row="0" Margin="0,0,0,10">
                                         <TextBlock Text="TIME" Classes="infoLabel"/>
-                                        <TextBlock Text="{Binding SelectedLoggingSession.SessionStart, StringFormat='{}{0:t}'}"
+                                        <TextBlock Text="{Binding LoggedData.SelectedLoggingSession.SessionStart, StringFormat='{}{0:t}'}"
                                                    Classes="infoValue"/>
                                     </StackPanel>
                                     <!-- The row hides its chip when the duration is not known; here a dash shows (#1268) -->
                                     <StackPanel Grid.Column="0" Grid.Row="1" Margin="0,0,0,10">
                                         <TextBlock Text="DURATION" Classes="infoLabel"/>
-                                        <TextBlock Text="{Binding SelectedLoggingSession.DurationDisplay}"
-                                                   IsVisible="{Binding SelectedLoggingSession.HasDurationDisplay}"
+                                        <TextBlock Text="{Binding LoggedData.SelectedLoggingSession.DurationDisplay}"
+                                                   IsVisible="{Binding LoggedData.SelectedLoggingSession.HasDurationDisplay}"
                                                    Classes="infoValue"/>
                                         <TextBlock Text="—"
-                                                   IsVisible="{Binding !SelectedLoggingSession.HasDurationDisplay}"
+                                                   IsVisible="{Binding !LoggedData.SelectedLoggingSession.HasDurationDisplay}"
                                                    Classes="infoValue"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Grid.Row="1" Margin="0,0,0,10">
                                         <TextBlock Text="SAMPLES" Classes="infoLabel"/>
-                                        <TextBlock Text="{Binding SelectedLoggingSession.SampleCountDisplay}"
-                                                   ToolTip.Tip="{Binding SelectedLoggingSession.SampleCountTooltip}"
+                                        <TextBlock Text="{Binding LoggedData.SelectedLoggingSession.SampleCountDisplay}"
+                                                   ToolTip.Tip="{Binding LoggedData.SelectedLoggingSession.SampleCountTooltip}"
                                                    Classes="infoValue"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="0" Grid.Row="2" Grid.ColumnSpan="2">
                                         <TextBlock Text="SAMPLE RATE" Classes="infoLabel"/>
-                                        <TextBlock Text="{Binding SelectedLoggingSession.FrequencyDisplay}"
+                                        <TextBlock Text="{Binding LoggedData.SelectedLoggingSession.FrequencyDisplay}"
                                                    Classes="infoValue"/>
                                     </StackPanel>
                                 </Grid>
@@ -1404,12 +1406,12 @@
                             <StackPanel Orientation="Horizontal">
                                 <Button Theme="{StaticResource PillButton}"
                                         Content="EXPORT"
-                                        Command="{Binding ExportLoggingSessionCommand}"
-                                        CommandParameter="{Binding SelectedLoggingSession}"/>
+                                        Command="{Binding LoggedData.ExportLoggingSessionCommand}"
+                                        CommandParameter="{Binding LoggedData.SelectedLoggingSession}"/>
                                 <Button Theme="{StaticResource DangerPillButton}"
                                         Content="DELETE"
-                                        Command="{Binding DeleteLoggingSessionCommand}"
-                                        CommandParameter="{Binding SelectedLoggingSession}"/>
+                                        Command="{Binding LoggedData.DeleteLoggingSessionCommand}"
+                                        CommandParameter="{Binding LoggedData.SelectedLoggingSession}"/>
                             </StackPanel>
 
                         </StackPanel>
@@ -1419,16 +1421,16 @@
         </Grid>
 
         <!-- ========== LOADING OVERLAY ========== -->
-        <Grid IsVisible="{Binding IsLoggedDataBusy, FallbackValue=False}"
+        <Grid IsVisible="{Binding LoggedData.IsLoggedDataBusy, FallbackValue=False}"
               local:BusyCover.IsCover="True"
               ZIndex="20">
             <Rectangle Fill="#CC000000" IsHitTestVisible="True"/>
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                 <!-- MahApps ProgressRing → indeterminate ProgressBar -->
-                <ProgressBar IsIndeterminate="{Binding IsLoggedDataBusy, Mode=OneWay}"
+                <ProgressBar IsIndeterminate="{Binding LoggedData.IsLoggedDataBusy, Mode=OneWay}"
                              Foreground="{DynamicResource Accent}"
                              Width="120" Height="4"/>
-                <TextBlock Text="{Binding LoggedDataBusyReason}"
+                <TextBlock Text="{Binding LoggedData.LoggedDataBusyReason}"
                            FontSize="13"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource TextPrimary}"

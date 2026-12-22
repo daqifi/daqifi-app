@@ -28,14 +28,10 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// </para>
 ///
 /// <para>
-/// In the <c>ConnectionManager</c> singleton collection because <c>StartSerialDiscovery</c> reads
-/// <c>ConnectionManager.Instance.IsFirmwareUpdateInProgress</c> and refuses to start while it is
-/// set — a sibling class flipping that flag in parallel would silently skip the code under test.
 /// No SQLite, no app host, and nothing here opens a serial port: the finder is replaced through
 /// the view model's own factory seam by one that never probes.
 /// </para>
 /// </summary>
-[Collection(ConnectionManagerSingletonCollection.Name)]
 public class ConnectionDialogSerialListTests
 {
     /// <summary>
@@ -371,7 +367,7 @@ public class ConnectionDialogSerialListTests
     /// </summary>
     private static ClosingViewModel CreateViewModel()
     {
-        var viewModel = new ConnectionDialogViewModel(null!, null);
+        var viewModel = new ConnectionDialogViewModel(null!, null, connectionManager: new ConnectionManager(() => [], _ => { }));
         SetPrivateField(
             viewModel,
             "_createSerialFinder",

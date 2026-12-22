@@ -95,9 +95,6 @@ public partial class DaqifiViewModel
         set => IsComputerLogsTabSelected = !value;
     }
 
-    /// <summary>OPEN is disabled while Logged Data loads or deletes (review of PR #1244).</summary>
-    partial void OnIsLoggedDataBusyChanged(bool value) => OpenRecordingOutcomeCommand.NotifyCanExecuteChanged();
-
     /// <summary>
     /// Counts the notices, so a save confirmed after the user closed the notice, or after the next
     /// run started, does not bring an old notice back.
@@ -110,7 +107,7 @@ public partial class DaqifiViewModel
     /// <see cref="LoggingManager.LastSessionSave"/> before the stop. The stop replaces it only when
     /// the session had samples, so an unchanged task after the stop means nothing was saved.
     /// </param>
-    private sealed record ClosingRecording(LoggingSession Session, Task<long?> SaveBefore);
+    internal sealed record ClosingRecording(LoggingSession Session, Task<long?> SaveBefore);
 
     /// <summary>
     /// The recording that the stop which follows closes, or null when no stream session records
@@ -241,19 +238,14 @@ public partial class DaqifiViewModel
         SelectedIndex = LoggedDataTabIndex;
 
         // Deleted in Logged Data since the notice showed: the tab is enough.
-        if (session is null || !LoggingSessions.Contains(session))
+        if (session is null || !LoggedData.LoggingSessions.Contains(session))
         {
             return;
         }
 
-        // A search that hides the session would leave it on the plot with no row selected.
-        if (_sessionSearchMatches is { } matches && !matches.Contains(session))
-        {
-            ClearSessionSearch();
-        }
-
-        DisplayLoggingSessionCommand.Execute(session);
+        LoggedData.ClearSearchThatHides(session);
+        LoggedData.DisplayLoggingSessionCommand.Execute(session);
     }
 
-    private bool CanRunOpenRecordingOutcome() => CanOpenRecordingOutcome && !IsLoggedDataBusy;
+    private bool CanRunOpenRecordingOutcome() => CanOpenRecordingOutcome && !LoggedData.IsLoggedDataBusy;
 }

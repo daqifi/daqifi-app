@@ -64,9 +64,9 @@ It goes through the **user's** code path, not a convenient one:
   NAME box and its SAVE NAME button — not `device.SetFriendlyName(name)`, which skips the
   validation, the inline error and the re-seed the user actually sees.
 - The `--scripted` rows keep the same rule with no device in sight. Plotting a session is
-  `shell.SelectedIndex` (the nav tab) then `shell.DisplayLoggingSessionCommand`, the command each
+  `shell.SelectedIndex` (the nav tab) then `shell.LoggedData.DisplayLoggingSessionCommand`, the command each
   session row's PLOT button binds. Exporting is the export dialog's own `ExportDialogViewModel`,
-  built the way `DaqifiViewModel.ShowExportDialogForSessionAsync` builds it, with `ExportFilePath`
+  built the way `LoggedDataViewModel.ShowExportDialogForSessionAsync` builds it, with `ExportFilePath`
   set the way the Browse picker sets it and `ExportLoggingSessionsCommand` standing in for the
   EXPORT button — going through the shell's `ExportLoggingSessionCommand` instead runs the same
   code but drops the view model on the floor, and the failure message `EXPORT-FAIL` is about

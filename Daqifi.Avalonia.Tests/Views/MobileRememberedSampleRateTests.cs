@@ -192,7 +192,7 @@ public sealed class MobileRememberedSampleRateTests : IDisposable
         ActivateProfileAt(250);
         Assert.Equal(250, RateAfterStart());
 
-        // What HoldRateToCurrentConfigurationCap does during a start: it lowers the device only.
+        // What StreamRate.PrepareStart does during a start: it lowers the device only.
         // Here it arrives after the start, while streaming, which is ignored the same way.
         _device.StreamingFrequency = 200;
         Stop();
@@ -232,7 +232,7 @@ public sealed class MobileRememberedSampleRateTests : IDisposable
         _shell.SampleRate = 500;
 
         // While the start arms the device, the device rate is lowered to 200 Hz and the start then
-        // throws, as InitializeStreaming can after HoldRateToCurrentConfigurationCap. The hook is
+        // throws, as InitializeStreaming can after StreamRate.PrepareStart. The hook is
         // the first live-plot series the start adds, a point inside the start's try.
         var failed = false;
         void CapThenFail(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)

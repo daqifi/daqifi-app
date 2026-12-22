@@ -1,9 +1,9 @@
 namespace Daqifi.Desktop.Loggers;
 
 /// <summary>
-/// The rate an SD card log was recorded at, found from the steps between its time points (#1214).
-/// The log states the clock of its timestamps, not its sample rate, so the steps are the only
-/// source. Downstream addition.
+/// The rate an SD card log or a CSV export was recorded at, found from the steps between its time
+/// points (#1214, #1450). A log states the clock of its timestamps, not its sample rate, and a CSV
+/// export states only times, so the steps are the only source. Downstream addition.
 /// </summary>
 /// <remarks>
 /// The median step gives the period, so a few gaps (a slow card write) or a few substituted
@@ -27,14 +27,16 @@ internal sealed class ImportedSampleRate
     private long? _lastTicks;
 
     /// <summary>Records the timestamp of the next time point of the log.</summary>
-    public void Observe(DateTime timestamp)
+    public void Observe(DateTime timestamp) => Observe(timestamp.Ticks);
+
+    /// <inheritdoc cref="Observe(DateTime)"/>
+    public void Observe(long ticks)
     {
         if (_steps.Count >= MaxSteps)
         {
             return;
         }
 
-        var ticks = timestamp.Ticks;
         if (_lastTicks is { } last)
         {
             _steps.Add(ticks - last);

@@ -244,9 +244,9 @@ public sealed class PlotModelFactory
         string color,
         PlotModel plotModel,
         DatabaseLogger? databaseLogger,
-        string? deviceLabel = null)
+        DeviceLabel? deviceLabel = null)
     {
-        deviceLabel ??= DeviceLabels.ForStored(null, deviceSerialNo);
+        var label = deviceLabel ?? DeviceLabels.ForStored(null, deviceSerialNo);
 
         var newLineSeries = new ChannelLineSeries
         {
@@ -255,8 +255,8 @@ public sealed class PlotModelFactory
             Tag = (deviceSerialNo, channelName),
             Color = ChannelSeriesColor.ParseOrFallback(color),
             IsVisible = true,
-            DeviceLabel = deviceLabel,
-            TrackerFormatString = TrackerFormat(deviceLabel)
+            DeviceLabel = label.Text,
+            TrackerFormatString = TrackerFormat(label.Text)
         };
 
         var legendItem = new LoggedSeriesLegendItem(
@@ -269,7 +269,7 @@ public sealed class PlotModelFactory
             plotModel,
             databaseLogger)
         {
-            DeviceLabel = deviceLabel
+            DeviceParts = label
         };
 
         newLineSeries.YAxisKey = type switch

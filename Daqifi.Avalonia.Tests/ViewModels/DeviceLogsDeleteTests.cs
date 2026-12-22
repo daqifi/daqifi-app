@@ -177,7 +177,7 @@ public sealed class DeviceLogsDeleteTests : IDisposable
         Assert.Equal(SdCardState.Ok, vm.SdCardState);
         Assert.StartsWith($"Could not delete {TheName} (P001). It is still on the SD card.\n\n", vm.ImportOutcomeMessage);
         Assert.Contains("Execution error", vm.ImportOutcomeMessage);
-        Assert.DoesNotContain("reformat", vm.ImportOutcomeMessage);
+        Assert.DoesNotContain("format", vm.ImportOutcomeMessage);
         Assert.True(vm.ImportOutcomeIsFailure);
         Assert.Equal("Delete Failed", vm.ImportOutcomeTitle);
         Assert.Equal([("Delete Failed", vm.ImportOutcomeMessage)], _dialogs.Shown);

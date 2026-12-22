@@ -6,6 +6,7 @@
              xmlns:networkDataModel="using:Daqifi.Core.Device.Network"
              xmlns:sdCard="using:Daqifi.Core.Device.SdCard"
              xmlns:conv="using:Daqifi.Desktop.Converters"
+             xmlns:views="using:Daqifi.Avalonia.Views"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:ia="using:Avalonia.Xaml.Interactivity"
              xmlns:iac="using:Avalonia.Xaml.Interactions.Core"
@@ -246,14 +247,18 @@
                     <Rectangle Grid.Column="0" Fill="{Binding StripeBrush}"/>
                     <Grid Grid.Column="1" Margin="14,12,12,12" RowDefinitions="Auto,*,Auto">
 
-                        <!-- Name + UPDATING pill + connection chip -->
+                        <!-- Name + UPDATING pill + connection chip. A long name has an ellipsis, but
+                             not the part of the serial that tells two boards with one name apart; the
+                             tooltip shows it in full (#1429). -->
                         <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto">
-                            <TextBlock Grid.Column="0"
-                                       Text="{Binding Name}"
-                                       FontFamily="{DynamicResource MonoFontFamily}"
-                                       FontSize="18"
-                                       FontWeight="Medium"
-                                       Foreground="{DynamicResource TextPrimary}"/>
+                            <views:DeviceNameText Grid.Column="0"
+                                       Label="{Binding Label}"
+                                       TextElement.FontFamily="{DynamicResource MonoFontFamily}"
+                                       TextElement.FontSize="18"
+                                       TextElement.FontWeight="Medium"
+                                       TextElement.Foreground="{DynamicResource TextPrimary}"
+                                       ToolTip.Tip="{Binding Name}"
+                                       Margin="0,0,8,0"/>
                             <!-- Visible only while a firmware update runs on this device (issue #570).
                                  An Auto column with a hidden child has no width, so the chip does
                                  not move when the pill is hidden. -->
@@ -353,7 +358,7 @@
                                            Foreground="{DynamicResource StatusAmber}"/>
                             </Border>
 
-                            <Button AutomationProperties.Name="Device settings" Grid.Column="2"
+                            <Button AutomationProperties.Name="{Binding Name, StringFormat='Device settings, {0}'}" Grid.Column="2"
                                     Width="22" Height="22"
                                     Theme="{StaticResource TileGearButton}"
                                     ToolTip.Tip="Device settings"
@@ -530,6 +535,7 @@
                                                  FontFamily="{DynamicResource MonoFontFamily}"
                                                  FontSize="20"
                                                  FontWeight="Medium"
+                                                 TextWrapping="Wrap"
                                                  Foreground="{DynamicResource TextPrimary}"/>
                         </StackPanel>
                         <Button AutomationProperties.Name="Close" Grid.Column="2"
@@ -1038,24 +1044,24 @@
                                      empty bar beside "Firmware is up to date" looked unfinished. A failed
                                      run resets the bar to 0, and its dialog gives the result. -->
                                 <TextBlock Text="PROGRESS" Classes="infoLabel" Margin="0,0,0,6"
-                                           IsVisible="{Binding Shell.IsFirmwareUploading}"/>
+                                           IsVisible="{Binding Shell.Firmware.IsFirmwareUploading}"/>
                                 <Grid ColumnDefinitions="*,Auto">
                                     <ProgressBar Grid.Column="0"
-                                                 IsVisible="{Binding Shell.IsFirmwareUploading}"
+                                                 IsVisible="{Binding Shell.Firmware.IsFirmwareUploading}"
                                                  Height="10"
                                                  VerticalAlignment="Center"
                                                  Minimum="0" Maximum="100"
                                                  Background="{DynamicResource Surface}"
                                                  Foreground="{DynamicResource Accent}"
                                                  BorderBrush="{DynamicResource BorderDim}"
-                                                 Value="{Binding Shell.UploadFirmwareProgress}"/>
+                                                 Value="{Binding Shell.Firmware.UploadFirmwareProgress}"/>
                                     <Button Grid.Column="1"
                                             Theme="{StaticResource AccentPillButton}"
                                             Content="{Binding UpdateFirmwareButtonText}"
                                             AutomationProperties.AutomationId="UpdateFirmwareButton"
                                             Margin="8,0,0,0"
                                             IsVisible="{Binding ShowsFirmwareUpdateButton}"
-                                            Command="{Binding Shell.UploadFirmwareCommand}"/>
+                                            Command="{Binding Shell.Firmware.UploadFirmwareCommand}"/>
                                     <!-- Issue #774: an up-to-date device gets no primary button. The same
                                          command, so the confirmation prompt still comes first. -->
                                     <Button Grid.Column="1"
@@ -1064,7 +1070,7 @@
                                             AutomationProperties.AutomationId="ReinstallFirmwareButton"
                                             Margin="8,0,0,0"
                                             IsVisible="{Binding !ShowsFirmwareUpdateButton}"
-                                            Command="{Binding Shell.UploadFirmwareCommand}"/>
+                                            Command="{Binding Shell.Firmware.UploadFirmwareCommand}"/>
                                 </Grid>
                                 <!-- Issue #699: an update stops the device's stream and restarts the device,
                                      so UPDATE (and FLASH WIFI) are disabled during a run. -->
@@ -1079,7 +1085,7 @@
                                      update clears the line. -->
                                 <TextBlock Text="The last firmware update did not complete. Try again."
                                            AutomationProperties.AutomationId="FirmwareUpdateFailed"
-                                           IsVisible="{Binding Shell.SelectedDeviceFirmwareUpdateFailed}"
+                                           IsVisible="{Binding Shell.Firmware.SelectedDeviceFirmwareUpdateFailed}"
                                            FontSize="11"
                                            Margin="0,4,0,0"
                                            Foreground="{DynamicResource StatusAmber}"
@@ -1097,12 +1103,12 @@
                                         <TextBox Classes="drawerTextBox"
                                                  AutomationProperties.Name="Firmware file"
                                                  PlaceholderText="Newest release if empty"
-                                                 Text="{Binding Shell.FirmwareFilePath, Mode=TwoWay}"/>
+                                                 Text="{Binding Shell.Firmware.FirmwareFilePath, Mode=TwoWay}"/>
                                     </Border>
                                     <Button Grid.Column="1"
                                             Theme="{StaticResource PillButton}"
                                             Content="BROWSE"
-                                            Command="{Binding Shell.BrowseForFirmwareCommand}"/>
+                                            Command="{Binding Shell.Firmware.BrowseForFirmwareCommand}"/>
                                 </Grid>
 
                                 <!-- WiFi module firmware (Nyquist/WINC1500 devices only) — debug-gated:
@@ -1139,27 +1145,27 @@
                                          button keeps its column. -->
                                     <Grid Margin="0,8,0,0" ColumnDefinitions="*,Auto">
                                         <ProgressBar Grid.Column="0"
-                                                     IsVisible="{Binding Shell.IsFirmwareUploading}"
+                                                     IsVisible="{Binding Shell.Firmware.IsFirmwareUploading}"
                                                      Height="10"
                                                      VerticalAlignment="Center"
                                                      Minimum="0" Maximum="100"
                                                      Background="{DynamicResource Surface}"
                                                      Foreground="{DynamicResource Accent}"
                                                      BorderBrush="{DynamicResource BorderDim}"
-                                                     Value="{Binding Shell.UploadWiFiProgress}"/>
+                                                     Value="{Binding Shell.Firmware.UploadWiFiProgress}"/>
                                         <Button Grid.Column="1"
                                                 Theme="{StaticResource AccentPillButton}"
                                                 Content="FLASH WIFI"
                                                 Margin="8,0,0,0"
-                                                Command="{Binding Shell.UpdateWifiFirmwareOnlyCommand}"/>
+                                                Command="{Binding Shell.Firmware.UpdateWifiFirmwareOnlyCommand}"/>
                                     </Grid>
 
                                     <!-- Off Windows the command's CanExecute is false (Microchip's WINC
                                          programmer is a Windows .cmd), which greys the button above.
                                          Say why, rather than leaving an unexplained dead control on a
                                          module the device genuinely needs updated (issue #330). -->
-                                    <TextBlock Text="{Binding Shell.WifiFlashUnavailableMessage}"
-                                               IsVisible="{Binding !Shell.CanFlashWifiModule}"
+                                    <TextBlock Text="{Binding Shell.Firmware.WifiFlashUnavailableMessage}"
+                                               IsVisible="{Binding !Shell.Firmware.CanFlashWifiModule}"
                                                FontSize="11"
                                                Margin="0,6,0,0"
                                                Foreground="{DynamicResource TextSecondary}"
@@ -1182,7 +1188,7 @@
                                     unambiguously "what the running flash is doing" — it can never be
                                     left showing a finished run's last message. Outcomes are already
                                     owned by the success/failure dialogs and by HasErrorOccured /
-                                    IsUploadComplete. CanCancelFirmwareUpload reads the same flag, so
+                                    IsUploadComplete. The command reads the same flag, so
                                     the button is enabled for exactly as long as it is visible.
 
                                     One panel holds both, so the code-behind can scroll the pair into
@@ -1193,8 +1199,8 @@
                                     it is hidden.
                                 -->
                                 <StackPanel x:Name="FirmwareRunPanel"
-                                            IsVisible="{Binding Shell.IsFirmwareUploading}">
-                                    <TextBlock Text="{Binding Shell.FirmwareUpdateStatusText}"
+                                            IsVisible="{Binding Shell.Firmware.IsFirmwareUploading}">
+                                    <TextBlock Text="{Binding Shell.Firmware.FirmwareUpdateStatusText}"
                                                FontSize="11"
                                                TextWrapping="Wrap"
                                                Margin="0,12,0,0"
@@ -1205,7 +1211,7 @@
                                             HorizontalAlignment="Left"
                                             Margin="0,8,0,0"
                                             AutomationProperties.AutomationId="CancelFirmwareUpdateButton"
-                                            Command="{Binding Shell.CancelFirmwareUploadCommand}"/>
+                                            Command="{Binding Shell.Firmware.CancelFirmwareUploadCommand}"/>
                                 </StackPanel>
                             </StackPanel>
 
@@ -1283,7 +1289,7 @@
              FirmwareUpdateConfirm. UPDATE in the drawer awaits it, and the write starts only on
              the affirmative button. BusyCover puts the focus on CANCEL when the overlay opens, so
              Enter does not start a write, and turns off all that is behind it. -->
-        <Grid IsVisible="{Binding Shell.FirmwareUpdateConfirm.IsOpen, FallbackValue=False}"
+        <Grid IsVisible="{Binding Shell.Firmware.FirmwareUpdateConfirm.IsOpen, FallbackValue=False}"
               view:BusyCover.IsQuestion="True"
               ZIndex="30"
               Focusable="True"
@@ -1292,7 +1298,7 @@
             <Rectangle Fill="#A0000000">
                 <ia:Interaction.Behaviors>
                     <iac:EventTriggerBehavior EventName="Tapped">
-                        <iac:InvokeCommandAction Command="{Binding Shell.FirmwareUpdateConfirm.NegativeCommand}"/>
+                        <iac:InvokeCommandAction Command="{Binding Shell.Firmware.FirmwareUpdateConfirm.NegativeCommand}"/>
                     </iac:EventTriggerBehavior>
                 </ia:Interaction.Behaviors>
             </Rectangle>
@@ -1306,11 +1312,11 @@
                     CornerRadius="4"
                     Padding="24">
                 <StackPanel>
-                    <TextBlock Text="{Binding Shell.FirmwareUpdateConfirm.Title}"
+                    <TextBlock Text="{Binding Shell.Firmware.FirmwareUpdateConfirm.Title}"
                                FontSize="16"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimary}"/>
-                    <TextBlock Text="{Binding Shell.FirmwareUpdateConfirm.Message}"
+                    <TextBlock Text="{Binding Shell.Firmware.FirmwareUpdateConfirm.Message}"
                                FontSize="13"
                                Foreground="{DynamicResource TextSecondary}"
                                TextWrapping="Wrap"
@@ -1320,12 +1326,12 @@
                         <Button Content="CANCEL"
                                 Theme="{StaticResource PillButton}"
                                 IsCancel="True"
-                                Command="{Binding Shell.FirmwareUpdateConfirm.NegativeCommand}"/>
-                        <Button Content="{Binding Shell.FirmwareUpdateConfirm.AffirmativeLabel}"
+                                Command="{Binding Shell.Firmware.FirmwareUpdateConfirm.NegativeCommand}"/>
+                        <Button Content="{Binding Shell.Firmware.FirmwareUpdateConfirm.AffirmativeLabel}"
                                 AutomationProperties.AutomationId="FirmwareConfirmUpdateButton"
                                 Theme="{StaticResource DangerPillButton}"
                                 Margin="10,0,0,0"
-                                Command="{Binding Shell.FirmwareUpdateConfirm.AffirmativeCommand}"/>
+                                Command="{Binding Shell.Firmware.FirmwareUpdateConfirm.AffirmativeCommand}"/>
                     </StackPanel>
                 </StackPanel>
             </Border>

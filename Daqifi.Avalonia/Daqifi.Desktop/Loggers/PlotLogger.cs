@@ -32,7 +32,8 @@ public partial class PlotLogger : ObservableObject, ILogger
 
     /// <summary>
     /// What the last redraw cost the UI thread, in milliseconds, as <see cref="RedrawCostMs"/>
-    /// estimates it. Read by <see cref="IsRedrawDue"/>.
+    /// estimates it. <see cref="IsRedrawDue"/> uses it for one interval only: an idle plot must not wait
+    /// for an old redraw again when new data comes.
     /// </summary>
     private double _lastRedrawCostMs;
 
@@ -174,27 +175,46 @@ public partial class PlotLogger : ObservableObject, ILogger
     /// How many times its own cost a redraw waits before the next one (issue #595). A redraw that
     /// costs the UI thread C milliseconds is followed by at least 3C of other work, so the live plot
     /// takes at most about a third of the UI thread and input, layout and the other panes stay
-    /// responsive. Below about 8 ms a redraw, <see cref="REDRAW_INTERVAL_MS"/> still sets the pace.
+    /// responsive. Below about 8 ms a redraw, <see cref="REDRAW_INTERVAL_MS"/> still sets the pace,
+    /// and above about 83 ms <see cref="SpacedIntervalMs"/> gives less, but at least half.
     /// </summary>
     internal const long REDRAW_COST_FACTOR = 3;
 
     /// <summary>
-    /// The longest the redraw budget may space two redraws, in milliseconds: the plot keeps moving at
-    /// four frames a second or more, even when one redraw is very expensive.
+    /// The longest interval that <see cref="REDRAW_COST_FACTOR"/> asks for, in milliseconds: the plot keeps
+    /// moving at four frames a second while a redraw costs 125 ms or less. A dearer redraw gets fewer
+    /// frames: see <see cref="MAX_FREE_TIME_MS"/>.
     /// </summary>
     internal const long MAX_REDRAW_INTERVAL_MS = 250;
 
     /// <summary>
+    /// The UI thread is free after each redraw for as long as the redraw took, up to this time (#1434). With
+    /// only the limit above, a redraw of 250 ms made the next one due at once. The render timer goes before
+    /// input, so clicks did not run at all. The limit here is for one long stall, such as a sleep of the
+    /// computer: it must not hold the plot for the same time again.
+    /// </summary>
+    internal const long MAX_FREE_TIME_MS = 1000;
+
+    /// <summary>
+    /// The time from the start of one redraw to the start of the next: <paramref name="factor"/> times what
+    /// the last one cost, between <see cref="REDRAW_INTERVAL_MS"/> and <see cref="MAX_REDRAW_INTERVAL_MS"/>,
+    /// and never without the free time of <see cref="MAX_FREE_TIME_MS"/>. The phone's plot uses it too.
+    /// </summary>
+    internal static long SpacedIntervalMs(double lastRedrawCostMs, double factor) => Math.Max(
+        Math.Clamp((long)Math.Ceiling(lastRedrawCostMs * factor), REDRAW_INTERVAL_MS, MAX_REDRAW_INTERVAL_MS),
+        (long)Math.Ceiling(lastRedrawCostMs + Math.Min(lastRedrawCostMs, MAX_FREE_TIME_MS)));
+
+    /// <summary>
     /// Whether enough time has passed since the last redraw for another one. The interval is
-    /// <see cref="REDRAW_INTERVAL_MS"/>, stretched to <see cref="REDRAW_COST_FACTOR"/> times what the
-    /// last redraw cost the UI thread, and never past <see cref="MAX_REDRAW_INTERVAL_MS"/>.
+    /// <see cref="REDRAW_INTERVAL_MS"/>, stretched by what the last redraw cost the UI thread
+    /// (<see cref="SpacedIntervalMs"/>).
     /// </summary>
     internal static bool IsRedrawDue(long nowMs, long lastRedrawMs, double lastRedrawCostMs = 0) =>
         nowMs - lastRedrawMs >= RedrawIntervalMs(lastRedrawCostMs);
 
     /// <summary>The interval <see cref="IsRedrawDue"/> applies for a given last redraw cost.</summary>
     internal static long RedrawIntervalMs(double lastRedrawCostMs) =>
-        Math.Clamp((long)Math.Ceiling(lastRedrawCostMs * REDRAW_COST_FACTOR), REDRAW_INTERVAL_MS, MAX_REDRAW_INTERVAL_MS);
+        SpacedIntervalMs(lastRedrawCostMs, REDRAW_COST_FACTOR);
 
     /// <summary>
     /// Estimates what a redraw cost the UI thread from how late the next render-timer tick came.
@@ -473,11 +493,24 @@ public partial class PlotLogger : ObservableObject, ILogger
     #endregion
 
     #region Constructor
+    private readonly LoggingManager? _loggingManager;
+
+    // Read at each use, not in the constructor: the first read builds the app's instance.
+    private IReadOnlyList<IChannel> SubscribedChannels =>
+        (_loggingManager ?? LoggingManager.Instance).SubscribedChannels;
+
     /// <summary>A plot whose pending queue holds at most <paramref name="maxPendingSamples"/>
     /// samples. For tests, so the overflow path can be reached with a few samples.</summary>
     internal PlotLogger(int maxPendingSamples) : this()
     {
         _maxPendingSamples = maxPendingSamples;
+    }
+
+    /// <summary>A plot that reads the channels of <paramref name="loggingManager"/>. For tests, so
+    /// they do not need the app host, which <see cref="LoggingManager.Instance"/> needs.</summary>
+    internal PlotLogger(LoggingManager loggingManager) : this()
+    {
+        _loggingManager = loggingManager;
     }
 
     /// <summary>
@@ -770,7 +803,7 @@ public partial class PlotLogger : ObservableObject, ILogger
     {
         var key = (DeviceSerialNo, channelName);
 
-        var subscribedChannel = LoggingManager.Instance?.SubscribedChannels
+        var subscribedChannel = SubscribedChannels
             .FirstOrDefault(ch => ch.DeviceSerialNo == DeviceSerialNo && ch.RecordedName == channelName);
 
         // The label that the legend shows (#816), else one made from the serial alone.
@@ -822,7 +855,10 @@ public partial class PlotLogger : ObservableObject, ILogger
     private bool _firstRenderTickLogged;
 
     // @port: Daqifi.Desktop.Logger.PlotLogger.CompositionTargetRendering
-    private void CompositionTargetRendering(object? sender, EventArgs e)
+    private void CompositionTargetRendering(object? sender, EventArgs e) => RenderTick(_stopwatch.ElapsedMilliseconds);
+
+    /// <summary>One tick of the render timer at <paramref name="now"/>, in stopwatch milliseconds.</summary>
+    internal void RenderTick(long now)
     {
         if (!_firstRenderTickLogged)
         {
@@ -832,7 +868,6 @@ public partial class PlotLogger : ObservableObject, ILogger
             Common.Loggers.AppLogger.Instance.Information("Plot render tick active (first tick fired).");
         }
 
-        var now = _stopwatch.ElapsedMilliseconds;
         if (_lastTickRedrew && _lastTickMs >= 0)
         {
             _lastRedrawCostMs = RedrawCostMs(now - _lastTickMs, _lastTickWorkMs);
@@ -845,6 +880,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             return;
         }
 
+        _lastRedrawCostMs = 0; // paid; the next tick measures this redraw, if there is one
         var tickStart = Stopwatch.GetTimestamp();
 
         int drained;
@@ -859,29 +895,26 @@ public partial class PlotLogger : ObservableObject, ILogger
             // Mirror each subscribed channel's visibility and name onto its series. A change here needs
             // a redraw even when no new sample has arrived, e.g. a channel hidden while the device is idle.
             var layoutChanged = false;
-            if (LoggingManager.Instance != null) // Ensure LoggingManager instance is available
+            // The names of now, not those of the recording: the lane, the tracker and the saved image
+            // must agree with the legend after a rename (#1278). Two equal names stay apart here.
+            var names = LoggingManager.RecordedNamesFor(SubscribedChannels);
+            foreach (var (channel, name) in names)
             {
-                // The names of now, not those of the recording: the lane, the tracker and the saved image
-                // must agree with the legend after a rename (#1278). Two equal names stay apart here.
-                var names = LoggingManager.RecordedNamesFor(LoggingManager.Instance.SubscribedChannels);
-                foreach (var (channel, name) in names)
+                // The series is keyed by the name the samples carry, which is not the channel's
+                // current name after a rename during the session (#668).
+                var key = (channel.DeviceSerialNo, channel.RecordedName);
+                if (LoggedChannels.TryGetValue(key, out var series))
                 {
-                    // The series is keyed by the name the samples carry, which is not the channel's
-                    // current name after a rename during the session (#668).
-                    var key = (channel.DeviceSerialNo, channel.RecordedName);
-                    if (LoggedChannels.TryGetValue(key, out var series))
+                    if (series.IsVisible != channel.IsVisible)
                     {
-                        if (series.IsVisible != channel.IsVisible)
-                        {
-                            series.IsVisible = channel.IsVisible;
-                            layoutChanged = true;
-                        }
+                        series.IsVisible = channel.IsVisible;
+                        layoutChanged = true;
+                    }
 
-                        if (series.Title != name)
-                        {
-                            series.Title = name;
-                            layoutChanged = true;
-                        }
+                    if (series.Title != name)
+                    {
+                        series.Title = name;
+                        layoutChanged = true;
                     }
                 }
             }
@@ -1040,6 +1073,9 @@ public partial class PlotLogger : ObservableObject, ILogger
 
             // A new acquisition starts at the live edge and shows all of its values, not in a view held
             // or zoomed over the last one.
+            // Its first trace does not wait for the last redraw of the old one (#1434).
+            _lastRedrawCostMs = 0;
+            _lastTickRedrew = false;
             wasPaused = _isPaused;
             _isPaused = false;
             _heldByMove = false;
