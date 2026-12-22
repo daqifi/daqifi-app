@@ -505,7 +505,7 @@ all already filed:
   is the manual connect-by-IP path, and that is a product decision rather than a bug. Apply the
   day the account exists.
 - **#102 — EF Core under the interpreter.** The head runs today with `MtouchInterpreter` naming
-  five EF assemblies. That is a shipping configuration, not a blocker — but note the csproj's own
+  three EF assemblies. That is a shipping configuration, not a blocker — but note the csproj's own
   warning that CI covers only the simulator, where the trimmer is off, while **device builds are
   `SdkOnly`-trimmed either way**. The first device build is where trimming problems surface, and
   nothing before #109 can run one.

@@ -4,7 +4,6 @@ using Avalonia.VisualTree;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
-using EFCore.BulkExtensions;
 
 // The Logged Data legend chip (issue #824), kept out of Program.cs like SessionNameBox.cs so the
 // rows other PRs edit there do not collide with this one.
@@ -31,13 +30,12 @@ internal static partial class HeadlessBench
         db.SessionDeviceMetadata.Add(NewMetadata(1));
         db.SaveChanges();
         // Two channels, so the chip grid has a short name beside the long one.
-        db.BulkInsert(Enumerable.Range(0, LegendSeedSamples)
+        SeedSamples(Enumerable.Range(0, LegendSeedSamples)
             .SelectMany(i => new[]
             {
                 LongNameSample(start.AddSeconds(i), i * 0.01),
                 NewSample(1, start.AddSeconds(i), i * 0.02),
-            })
-            .ToList());
+            }));
         return (3 + LaneNameSessions.Length, LegendSeedSamples * 2 + SeedStatsCardFit(db, start)
             + SeedLaneNames(db, start) + SeedStatsNameFit(db, start));
     }

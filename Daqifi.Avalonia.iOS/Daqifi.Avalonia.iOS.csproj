@@ -107,11 +107,10 @@
 		     The extra aot-instances file is generic-instance dedup, which
 		     Xamarin.Shared.Sdk.targets enables for every value EXCEPT "all".
 
-		     Why the list is these five: they are the assemblies that build and
+		     Why the list is these three: they are the assemblies that build and
 		     execute expression trees against our model — the query pipeline
-		     (EntityFrameworkCore + Relational + Sqlite) and the bulk-insert path
-		     the sample writer uses (EFCore.BulkExtensions.*). Keep it in step with
-		     the EF PackageReferences in Daqifi.Avalonia.csproj.
+		     (EntityFrameworkCore + Relational + Sqlite). Keep it in step with the EF
+		     PackageReferences in Daqifi.Avalonia.csproj.
 
 		     What was verified is that the head works WITH this list: migration
 		     applies and the Logged Data pane loads. It was NOT tested whether a
@@ -147,7 +146,7 @@
 		          '_session'"), and the data layer is written that way throughout.
 		     Clearing wall 3 means rewriting the data layer against an experimental
 		     EF feature, with no test project here to catch a regression. See #102. -->
-		<MtouchInterpreter>Microsoft.EntityFrameworkCore,Microsoft.EntityFrameworkCore.Relational,Microsoft.EntityFrameworkCore.Sqlite,EFCore.BulkExtensions.Core,EFCore.BulkExtensions.Sqlite</MtouchInterpreter>
+		<MtouchInterpreter>Microsoft.EntityFrameworkCore,Microsoft.EntityFrameworkCore.Relational,Microsoft.EntityFrameworkCore.Sqlite</MtouchInterpreter>
 	</PropertyGroup>
 
 	<ItemGroup>
