@@ -27,11 +27,8 @@ public partial class ProfilesPane : UserControl
     {
         InitializeComponent();
         AddHandler(KeyDownEvent, OnOverlayKeyDown, RoutingStrategies.Tunnel);
-        TrackOverlayFocus(ProfileDrawer, () => DrawerName);
-        TrackOverlayFocus(ProfileConfirmation, () => ProfileCancel);
+        TrackDrawerFocus();
     }
-
-    private TextBox DrawerName => EditProfileName.IsEffectivelyVisible ? EditProfileName : CreateProfileName;
 
     private void OnOverlayKeyDown(object? sender, KeyEventArgs e)
     {
@@ -44,28 +41,27 @@ public partial class ProfilesPane : UserControl
     }
 
     // Enter on the gear must not leave keyboard focus (and its focus ring) on the tile
-    // underneath the drawer. A nested confirmation returns to the drawer on Cancel.
-    private void TrackOverlayFocus(Grid overlay, Func<Control> initialFocus)
+    // underneath the drawer. BusyCover does this for the confirmation.
+    private void TrackDrawerFocus()
     {
         Control? previous = null;
         var method = NavigationMethod.Unspecified;
-        overlay.PropertyChanged += (_, e) =>
+        ProfileDrawer.PropertyChanged += (_, e) =>
         {
             if (e.Property != IsVisibleProperty || !IsLoaded) { return; }
-            var opening = overlay.IsVisible;
+            var opening = ProfileDrawer.IsVisible;
             var restore = previous;
             previous = opening ? TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Control : null;
             if (opening) { method = FocusReturn.MethodFor(previous); }
             Dispatcher.UIThread.Post(() =>
             {
-                if (!IsEffectivelyVisible || opening != overlay.IsVisible
-                    || (overlay == ProfileDrawer && ProfileConfirmation.IsVisible)) { return; }
+                if (!IsEffectivelyVisible || opening != ProfileDrawer.IsVisible || ProfileConfirmation.IsVisible) { return; }
                 if (opening)
                 {
-                    var target = initialFocus();
-                    target.Focus();
                     // Show the distinguishing suffix of a long name without changing the edit.
-                    if (target is TextBox box) { box.CaretIndex = box.Text?.Length ?? 0; }
+                    var name = EditProfileName.IsEffectivelyVisible ? EditProfileName : CreateProfileName;
+                    name.Focus();
+                    name.CaretIndex = name.Text?.Length ?? 0;
                 }
                 else
                 {
@@ -79,7 +75,6 @@ public partial class ProfilesPane : UserControl
     {
         if (previous is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true }
             && previous.IsAttachedToVisualTree()
-            && (!ProfileDrawer.IsVisible || ProfileDrawer.IsVisualAncestorOf(previous))
             && previous.Focus(method))
         {
             return;
@@ -87,8 +82,7 @@ public partial class ProfilesPane : UserControl
 
         // A confirmed delete removes the original gear. Creating the first profile or
         // deleting the last swaps which Add button is present.
-        if (ProfileDrawer.IsVisible) { DrawerName.Focus(method); }
-        else { (AddProfileButton.IsEffectivelyVisible ? AddProfileButton : AddProfileButtonEmpty).Focus(method); }
+        (AddProfileButton.IsEffectivelyVisible ? AddProfileButton : AddProfileButtonEmpty).Focus(method);
     }
 
     // On attach, not on Loaded as upstream does: Loaded runs below Render, so the pane was

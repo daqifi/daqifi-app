@@ -850,6 +850,13 @@ firmware upload. It then sends real mouse and key events. It fails the run when 
 gets behind the cover, when Cancel does not answer the keyboard and the mouse, or when the focus does
 not come back afterwards.
 
+`question-holds-input` (#1425) does the same for each yes/no question of the two heads: the deletes, the
+profile switch, the firmware write, the reboot, and the two desktop dialogs. It opens a question with a
+real Enter. It fails the run when the held Enter answers, when Cancel does not have the focus, when Enter
+or Escape is not a no, when a click gets behind the question, when Tab or Shift+Tab leaves its two answers,
+or when the focus does not come back. On the phone a tap on another tab must answer no.
+It stops the yes answer before its command, so nothing is deleted.
+
 At the end of the mobile phase, `sd-card-busy-card-in-view` (#1347) holds the DAQiFi SD CARD page to
 the same rules, because both pages show the same `MobileBusyCard`. It poses the messages of
 an import, a CSV export and a refresh, from 412x915 down to 220x220. While a log arrives from the card

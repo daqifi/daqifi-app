@@ -108,6 +108,19 @@ public sealed class OpenImportedSessionTests
         Assert.Equal(LoggedSessionsMobileViewModel.ImportedSessionGone, appLogs.StatusMessage);
     }
 
+    /// <summary>The user left the page while the list was read again: nothing opens behind the page that shows.</summary>
+    [Fact]
+    public async Task The_phone_opens_nothing_on_a_page_that_the_user_left()
+    {
+        var imported = new LoggingSession(7, "SD Import - log_20261217_185744");
+        var appLogs = await LoadedAppLogs(() => [imported]);
+
+        await appLogs.OpenImportedSessionAsync(imported, static () => false).WaitAsync(Timeout);
+
+        Assert.False(appLogs.IsViewerOpen);
+        Assert.NotEqual(LoggedSessionsMobileViewModel.ImportedSessionGone, appLogs.StatusMessage);
+    }
+
     /// <summary>A deleted import with no replacement opens no empty plot either.</summary>
     [Fact]
     public async Task The_phone_says_a_deleted_import_is_gone()
