@@ -3,8 +3,11 @@
 // SKELETON code-behind for a projected mobile view. The binding contract
 // it reproduces is fixed by the projection spec; layout is authored by the
 // apply loop from the mobile dialect brief.
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
+using Daqifi.Desktop.Models;
 using Daqifi.Desktop.View;
 
 namespace Daqifi.Avalonia.Views.Mobile;
@@ -18,18 +21,105 @@ public partial class DeviceLogsMobileView : UserControl
     /// even with a scroll.</summary>
     private const double MinQuestionTextHeight = 60;
 
+    /// <summary>The result gets at least this height, also when that is all of a small pane.</summary>
+    private const double MinOutcomeHeight = 90;
+
+    /// <summary>Where the rows start, from the top of this view and without the scroll offset. NaN
+    /// when no row shows, and after a change of the size.</summary>
+    private double _rowsTop = double.NaN;
+
+    /// <summary>The scroll offset after the last layout. When the page gets higher at the end of the
+    /// list, the ScrollViewer corrects its offset itself, before this view sees the change.</summary>
+    private double _offset;
+
+    /// <summary>The path of the row whose button the user pressed last.</summary>
+    private string? _pressedRow;
+
+    private bool _outcomeShown;
+    private Control? _shownPanel;
+
     public DeviceLogsMobileView()
     {
         InitializeComponent();
         // Refreshes a list that went stale while hidden when it comes back into view (#780).
         DeviceLogsVisibility.Track(this);
-        SizeChanged += (_, e) => DeleteQuestionCard.Classes.Set("short", e.NewSize.Height < ShortPaneHeight);
+        SizeChanged += (_, e) =>
+        {
+            var height = e.NewSize.Height;
+            DeleteQuestionCard.Classes.Set("short", height < ShortPaneHeight);
+            Outcome.Classes.Set("short", height < ShortPaneHeight);
+            Outcome.MaxHeight = Math.Max(0,
+                Math.Max(height / 2, Math.Min(height, MinOutcomeHeight)) - Outcome.Margin.Top - Outcome.Margin.Bottom);
+            _rowsTop = double.NaN;
+        };
+        FileRows.AddHandler(Button.ClickEvent, (_, e) =>
+            _pressedRow = ((e.Source as Control)?.DataContext as SdCardFile)?.RelativePath);
         // Each question starts at its first line, not where the user scrolled the one before (#1286).
         DeleteQuestion.PropertyChanged += (_, e) =>
         {
             if (e.Property == IsVisibleProperty) { DeleteQuestionScroll.Offset = default; }
         };
-        LayoutUpdated += (_, _) => ShowQuestionOnlyIfReadable();
+        LayoutUpdated += (_, _) =>
+        {
+            ShowQuestionOnlyIfReadable();
+            KeepRowsInPlace();
+        };
+    }
+
+    /// <summary>
+    /// Holds the rows at their place on the screen when something above them opens or closes, such as
+    /// the result of a delete (#1286, #1347): no button moves under the finger, and a user at the end
+    /// of a long list stays there. With no rows there is no place to hold, so a new problem panel
+    /// scrolls into view.
+    /// </summary>
+    private void KeepRowsInPlace()
+    {
+        var outcomeOpened = Outcome.IsVisible && !_outcomeShown;
+        _outcomeShown = Outcome.IsVisible;
+
+        if (!FileRows.IsVisible)
+        {
+            _rowsTop = double.NaN;
+            var panel = new Control[] { NoCardPanel, DeviceBusyPanel, CardErrorPanel }.FirstOrDefault(p => p.IsVisible);
+            if (panel is not null && panel != _shownPanel)
+            {
+                ScrollTo(Math.Min(Math.Max(Page.Offset.Y, EndOf(panel.Bounds)), StartOf(panel.Bounds)));
+            }
+
+            _shownPanel = panel;
+            return;
+        }
+
+        _shownPanel = null;
+        var top = Page.Bounds.Top + FileRows.Bounds.Top;
+        var offset = double.IsNaN(_rowsTop) || Math.Abs(top - _rowsTop) < 0.5 ? Page.Offset.Y : _offset + top - _rowsTop;
+        _rowsTop = top;
+
+        if (outcomeOpened && FileRows.GetRealizedContainers().FirstOrDefault(IsPressedRow) is { } row)
+        {
+            // The result must not cover the row that it is about. Of a row higher than the page, the
+            // end shows, for its buttons are there.
+            var bounds = row.Bounds.Translate(new Vector(0, FileRows.Bounds.Top));
+            offset = Math.Max(Math.Min(offset, StartOf(bounds)), EndOf(bounds));
+        }
+
+        ScrollTo(offset);
+        _offset = Page.Offset.Y;
+    }
+
+    /// <summary>The offset that puts the start of a part of the page at the top edge.</summary>
+    private double StartOf(Rect part) => part.Top + PageContent.Margin.Top;
+
+    /// <summary>The offset that puts the end of a part of the page at the bottom edge.</summary>
+    private double EndOf(Rect part) => part.Bottom + PageContent.Margin.Top - Page.Viewport.Height;
+
+    private bool IsPressedRow(Control row) =>
+        row.DataContext is SdCardFile file && file.RelativePath == _pressedRow;
+
+    private void ScrollTo(double y)
+    {
+        y = Math.Clamp(y, 0, Math.Max(0, Page.Extent.Height - Page.Viewport.Height));
+        if (Math.Abs(y - Page.Offset.Y) > 0.5) { Page.Offset = new Vector(0, y); }
     }
 
     /// <summary>

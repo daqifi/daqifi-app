@@ -99,8 +99,7 @@ public sealed class DeviceLogsDeleteTests : IDisposable
         Assert.Equal([_first], vm.DeviceFiles);
         Assert.Equal(2, device.SdCardListings);
         Assert.Equal(SdCardState.Ok, vm.SdCardState);
-        Assert.False(vm.HasImportOutcome);
-        Assert.Empty(_dialogs.Shown);
+        AssertSaysDeleted(vm, "P002");
         Assert.False(vm.IsBusy);
     }
 
@@ -201,6 +200,38 @@ public sealed class DeviceLogsDeleteTests : IDisposable
         Assert.Single(_dialogs.Shown);
     }
 
+    /// <summary>
+    /// The rows stay on the screen while the card is listed again, so a user at the end of a long list
+    /// keeps the place (#1347). A failed listing then removes them.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_rows_stay_during_a_new_listing(bool delete)
+    {
+        var (vm, device) = await Pane();
+        device.OnDelete = path =>
+        {
+            Remove(device, path);
+            return Task.CompletedTask;
+        };
+        bool? shown = null;
+        var rows = 0;
+        device.OnSdListing = () => (shown, rows) = (vm.HasFiles, vm.DeviceFiles.Count);
+
+        await (delete ? DeleteAndConfirm(vm, _first) : vm.RefreshFilesCommand.ExecuteAsync(null));
+
+        Assert.True(shown);
+        Assert.Equal(2, rows);
+        Assert.Equal(device.SdCardFiles, vm.DeviceFiles);
+
+        device.SdListingRefusal = new SdCardListIncompleteException([]);
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        Assert.True(vm.HasSdCardError);
+        Assert.Empty(vm.DeviceFiles);
+    }
+
     /// <summary>The delete is confirmed but the new listing fails: the pane says that, and only that.</summary>
     [Fact]
     public async Task A_listing_that_fails_after_the_delete_is_not_a_failed_delete()
@@ -230,8 +261,7 @@ public sealed class DeviceLogsDeleteTests : IDisposable
         await DeleteAndConfirm(vm, _first);
 
         Assert.Equal([_second], vm.DeviceFiles);
-        Assert.False(vm.HasImportOutcome);
-        Assert.Empty(_dialogs.Shown);
+        AssertSaysDeleted(vm, "P001");
     }
 
     [Fact]
@@ -497,6 +527,15 @@ public sealed class DeviceLogsDeleteTests : IDisposable
     #endregion
 
     #region Helpers
+    /// <summary>A good delete says so (on the phone the row can be out of sight), with no dialog.</summary>
+    private void AssertSaysDeleted(DeviceLogsViewModel vm, string folder)
+    {
+        Assert.Equal($"{TheName} ({folder}) was deleted from the SD card.", vm.ImportOutcomeMessage);
+        Assert.True(vm.ImportOutcomeIsDelete);
+        Assert.False(vm.ImportOutcomeIsFailure);
+        Assert.Empty(_dialogs.Shown);
+    }
+
     private async Task DeleteAndConfirm(DeviceLogsViewModel vm, SdCardFile file)
     {
         var delete = vm.DeleteFileCommand.ExecuteAsync(file);

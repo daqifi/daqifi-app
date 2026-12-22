@@ -251,8 +251,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private bool _importOutcomeIsExport;
 
     /// <summary>
-    /// Whether <see cref="ImportOutcomeMessage"/> reports a delete that did not succeed (#1286).
-    /// Drives the mobile notice's heading. A delete that succeeds has no notice: its row goes away.
+    /// Whether <see cref="ImportOutcomeMessage"/> reports a delete (#1286). Drives the mobile notice's
+    /// heading.
     /// </summary>
     [ObservableProperty]
     private bool _importOutcomeIsDelete;
@@ -952,10 +952,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         try
         {
             BusyMessage = "Refreshing files...";
-            SdCardState = SdCardState.Unknown;
-            SdCardErrorMessage = string.Empty;
-
-            DeviceFiles.Clear();
+            // Rows on the screen stay until the new listing is here, so that the user keeps the place
+            // in a long list (#1347).
+            if (!HasFiles)
+            {
+                SdCardState = SdCardState.Unknown;
+                SdCardErrorMessage = string.Empty;
+                DeviceFiles.Clear();
+            }
 
             await Task.Run(() => device.RefreshSdCardFiles());
 
@@ -988,6 +992,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // that reset, contradicting the "Device disconnected" UX.
             if (ReferenceEquals(SelectedDevice, device) && device.IsConnected)
             {
+                DeviceFiles.Clear();
                 ApplyFailureState(failure);
             }
 
@@ -1476,7 +1481,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // Another device means other rows, so this covers a device change too.
         if (!confirmed || IsBusy || !DeviceFiles.Contains(file)) return;
 
-        ImportOutcome? problem;
+        ImportOutcome? outcome;
 
         // No Cancel on the overlay (#1252): after a cancel the user could not know if the log is
         // gone. Core limits the wait for each reply, so a device that does not answer ends this.
@@ -1484,16 +1489,17 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         try
         {
             BusyMessage = $"Deleting {file.DisplayName}...";
-            problem = await DeleteAndListAsync(device, file);
+            outcome = await DeleteAndListAsync(device, file);
         }
         finally
         {
             EndBusy();
         }
 
-        if (problem != null)
+        if (outcome != null)
         {
-            await ReportImportOutcome(problem);
+            // On the desktop, the row that goes away is enough for a good delete: no dialog.
+            await ReportImportOutcome(outcome, showDialog: outcome.IsFailure);
         }
     }
 
@@ -1503,8 +1509,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         "You cannot undo this. The data stays in this app only if you imported the log.";
 
     /// <summary>
-    /// Sends the delete and lists the card again. Returns null when the log is gone, else what to
-    /// tell the user.
+    /// Sends the delete and lists the card again. Returns what to tell the user, or null when the
+    /// pane itself shows why the result is not known.
     /// </summary>
     private async Task<ImportOutcome?> DeleteAndListAsync(IStreamingDevice device, SdCardFile file)
     {
@@ -1548,7 +1554,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             {
                 true => DeleteFailed($"Could not delete {file.DisplayName}. It is still on the SD card.\n\n{reason}"),
                 // The card has the last word: a reply can be lost after the device did the delete.
-                false => null,
+                false => Deleted(file),
                 null => DeleteFailed(
                     $"The app could not confirm that {file.DisplayName} was deleted.\n\n{reason}\n\n" +
                     "To see if the log is still on the SD card, refresh the file list."),
@@ -1557,11 +1563,15 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         // Not when another device was selected since, or this one is gone: these are not its rows.
         // Core reports no error when the device gave none, also if the log is still on the card.
-        return ReferenceEquals(SelectedDevice, device) && CanAccessSdCard
-               && await ListFilesAsync(device) && IsListed(device, file)
+        if (!ReferenceEquals(SelectedDevice, device) || !CanAccessSdCard || !await ListFilesAsync(device)) return null;
+
+        return IsListed(device, file)
             ? DeleteFailed($"Could not delete {file.DisplayName}. It is still on the SD card. The device reported no error.")
-            : null;
+            : Deleted(file);
     }
+
+    private static ImportOutcome Deleted(SdCardFile file) =>
+        new("Log Deleted", $"{file.DisplayName} was deleted from the SD card.", IsFailure: false, IsDelete: true);
 
     private static ImportOutcome DeleteFailed(string message) =>
         new("Delete Failed", message, IsFailure: true, IsDelete: true);

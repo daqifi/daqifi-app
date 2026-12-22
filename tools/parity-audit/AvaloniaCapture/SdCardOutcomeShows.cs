@@ -1,0 +1,241 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+using Daqifi.Avalonia.Services;
+using Daqifi.Avalonia.Views;
+using Daqifi.Avalonia.Views.Mobile;
+using Daqifi.Core.Device.SdCard;
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Models;
+using Daqifi.Desktop.ViewModels;
+
+internal static partial class AvaloniaCapture
+{
+    // ---- Mobile: the result of an SD card action shows, at any place of a long list (#1286, #1347) ----
+    //
+    // The result was at the top of the scrolled page. A user at the end of 88 logs saw no result, and
+    // the box pushed the rows down, so a log that was not deleted seemed to be gone.
+    //
+    // This check shows 88 logs at the end, in the middle and at the start of the list. It runs a delete
+    // that fails with a listing that fails, a good delete, and a good export, each with the real view
+    // model and a device that needs some time. After each one the heading of the result must be whole in
+    // the pane. The row of the action must show its buttons, and no row may move, also when the user
+    // closes the result. Then a refresh fails, and its panel must show. It looks at a full phone, a
+    // split screen and the smallest pop-up window, with text 1.0x and 1.3x. It saves no screen.
+    private static void CheckSdCardOutcomeShows(MobileMainView mobile, Window host)
+    {
+        const string name = "sd-card-outcome-shows";
+        var view = mobile.GetVisualDescendants().OfType<DeviceLogsMobileView>().FirstOrDefault();
+        if (view?.DataContext is not DeviceLogsViewModel logs)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: the DAQiFi SD CARD page does not show");
+            return;
+        }
+
+        var device = new ScriptedCardDevice();
+        logs.ConnectedDevices.Add(device);
+        logs.SelectedDevice = device;
+        device.SetConnected(true);
+        try
+        {
+            foreach (var scale in new[] { 1.0, FontScale.Max })
+            {
+                FontScale.ApplyToApplication(scale);
+                foreach (var (width, height) in new[] { (384, 800), (820, 360), (384, 250), (220, 220) })
+                {
+                    Resize(host, width, height);
+                    var problems = SdCardOutcomeProblems(view, logs, device).ToList();
+                    if (problems.Count > 0) { _failed = true; }
+                    var at = string.Create(CultureInfo.InvariantCulture, $"{name} {width}x{height} font {scale:0.0}");
+                    Console.WriteLine(problems.Count == 0
+                        ? $"[OK]   {at}: each result shows, and the rows keep their place"
+                        : $"[FAIL] {at}: {string.Join("; ", problems)}");
+                }
+            }
+        }
+        finally
+        {
+            FontScale.ApplyToApplication(1.0);
+            logs.ClearImportOutcomeCommand.Execute(null);
+            device.SetConnected(false);
+            logs.SelectedDevice = null!;
+            logs.ConnectedDevices.Remove(device);
+            Resize(host, 384, 800);
+            Pump();
+        }
+    }
+
+    private static IEnumerable<string> SdCardOutcomeProblems(
+        DeviceLogsMobileView view, DeviceLogsViewModel logs, ScriptedCardDevice device)
+    {
+        var page = view.FindControl<ScrollViewer>("Page")!;
+        var rows = view.FindControl<ItemsControl>("FileRows")!;
+        var outcome = view.FindControl<Border>("Outcome")!;
+        var cardError = view.FindControl<Border>("CardErrorPanel")!;
+
+        double Top(Control control) => control.TranslatePoint(default, view)?.Y ?? double.NaN;
+        Control? Row(string file) => rows.GetRealizedContainers().FirstOrDefault(r => (r.DataContext as SdCardFile)?.FileName == file);
+        bool Whole(Control part) => Top(part) >= -0.5 && Top(part) + part.Bounds.Height <= view.Bounds.Height + 0.5;
+        // The buttons are the lowest part of a row. The pane can be lower than one row.
+        bool ButtonsShow(string file) => Row(file) is { } row
+            && Top(row) + row.Bounds.Height is var bottom
+            && bottom > Top(page) && bottom <= Top(page) + page.Bounds.Height + 0.5;
+        string? HeadingProblem(string text)
+        {
+            var heading = outcome.GetVisualDescendants().OfType<TextBlock>().First(t => t.Classes.Contains("outcomeHeading"));
+            return !outcome.IsEffectivelyVisible ? "no result shows"
+                : heading.Text != text ? $"the result says '{heading.Text}', not '{text}'"
+                : !Whole(outcome) || !Whole(heading) ? $"'{text}' is not whole in the pane"
+                : null;
+        }
+
+        void Wait()
+        {
+            for (var i = 0; i < 400 && (logs.IsBusy || i < 2); i++) { Thread.Sleep(5); Pump(); }
+            Pump();
+        }
+
+        void Press(string file, string buttonId)
+        {
+            // The view takes note of the row from the click, and the command runs as from the button.
+            var button = Row(file)!.GetVisualDescendants().OfType<Button>().First(b => AutomationProperties.GetAutomationId(b) == buttonId);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+
+        void List()
+        {
+            logs.ClearImportOutcomeCommand.Execute(null);
+            device.Reset(88);
+            logs.RefreshFilesCommand.Execute(null);
+            Wait();
+        }
+
+        void Delete(string file)
+        {
+            Press(file, "DeleteSdCardFileButton");
+            logs.DeleteFileCommand.Execute(logs.DeviceFiles.First(f => f.FileName == file));
+            Pump();
+            logs.ConfirmOverlay.AffirmativeCommand.Execute(null);
+            Pump();
+            Wait();
+        }
+
+        // Where the user is. The page has a margin of 20 px at the top.
+        var places = new (string Where, string File, Action Go)[]
+        {
+            ("the end", "log88.bin", () => page.ScrollToEnd()),
+            ("the middle", "log40.bin", () => page.Offset = new Vector(0, 20 + rows.Bounds.Top + Row("log40.bin")!.Bounds.Bottom - page.Viewport.Height)),
+            ("a row at the top edge", "log40.bin", () => page.Offset = new Vector(0, 20 + rows.Bounds.Top + Row("log40.bin")!.Bounds.Top)),
+            ("the start", "log01.bin", () => page.Offset = default),
+        };
+        // In the smallest window the result takes all of the pane until the user closes it.
+        var roomForRows = view.Bounds.Height >= 200;
+
+        foreach (var (where, file, go) in places)
+        {
+            foreach (var action in new[] { "a failed delete", "a good delete", "a good export" })
+            {
+                var at = $"{action} at {where}";
+                List();
+                if (Row(file) is null) { yield return $"{at}: no row {file}"; yield break; }
+                go();
+                Pump();
+                var before = Top(Row(file)!);
+                // At the start of the list, a low pane can show no row: then there is no place to keep.
+                var inView = ButtonsShow(file);
+                var watched = file;
+                string heading;
+                if (action == "a good export")
+                {
+                    Press(file, "ExportSdCardFileButton");
+                    logs.IsBusy = true;
+                    Pump();
+                    logs.IsBusy = false;
+                    logs.ImportOutcomeIsExport = true;
+                    logs.ImportOutcomeMessage = $"Exported {file} to {file}.csv — 26,208 samples from 16 channels.";
+                    heading = "Export complete";
+                }
+                else if (action == "a good delete")
+                {
+                    // The row above takes the place of the last one, and the next row that of any other.
+                    watched = file == "log88.bin" ? "log87.bin" : $"log{int.Parse(file[3..5], CultureInfo.InvariantCulture) + 1:00}.bin";
+                    Delete(file);
+                    heading = "Log deleted";
+                }
+                else
+                {
+                    device.DeleteFailure = new IOException("Execution error");
+                    device.ListFailure = new IOException("Execution error");
+                    Delete(file);
+                    heading = "Delete failed";
+                }
+
+                Pump();
+                if (HeadingProblem(heading) is { } problem) { yield return $"{at}: {problem}"; }
+                if (roomForRows)
+                {
+                    if (watched == file && !ButtonsShow(watched)) { yield return $"{at}: the buttons of {watched} do not show"; }
+                    // A row moves only when the result would cover it: then its start, or its end if it
+                    // is higher than the page, is at the edge of the page.
+                    var moved = Top(Row(watched)!) - before;
+                    var uncovered = watched == file && Top(Row(watched)!) <= Top(page) + 1;
+                    if (inView && !uncovered && Math.Abs(moved) > 1) { yield return $"{at}: {watched} moved {moved:0} px"; }
+                }
+
+                var open = Top(Row(watched)!);
+                logs.ClearImportOutcomeCommand.Execute(null);
+                Pump();
+                if (outcome.IsVisible) { yield return $"{at}: the result does not close"; }
+                var closed = Top(Row(watched)!) - open;
+                if (roomForRows && Math.Abs(closed) > 1) { yield return $"{at}: {watched} moved {closed:0} px when the result closed"; }
+            }
+        }
+
+        List();
+        page.ScrollToEnd();
+        Pump();
+        device.ListFailure = new IOException("Execution error");
+        logs.RefreshFilesCommand.Execute(null);
+        Pump();
+        Wait();
+        if (!cardError.IsEffectivelyVisible || Top(cardError) < Top(page) - 1 || Top(cardError) + 20 > view.Bounds.Height)
+        {
+            yield return "a failed refresh: 'SD card error' does not show";
+        }
+    }
+
+    /// <summary>A card with numbered logs. Each operation needs some time, as on a device, so the view
+    /// has a layout during it.</summary>
+    private sealed class ScriptedCardDevice : PosedSerialDevice, IStreamingDevice
+    {
+        internal Exception? DeleteFailure { get; set; }
+        internal Exception? ListFailure { get; set; }
+
+        internal void Reset(int count)
+        {
+            (DeleteFailure, ListFailure) = (null, null);
+            // The page shows the newest log first.
+            UpdateSdCardFiles([.. Enumerable.Range(1, count).Select(i => new SdCardFile
+            {
+                FileName = $"log{i:00}.bin", SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 21, 12, 0, 0).AddMinutes(-i),
+            })]);
+        }
+
+        void IStreamingDevice.RefreshSdCardFiles()
+        {
+            Thread.Sleep(20);
+            if (ListFailure is { } failure) { throw failure; }
+        }
+
+        async Task IStreamingDevice.DeleteSdCardFileAsync(string fileName, CancellationToken ct)
+        {
+            await Task.Delay(20, ct);
+            if (DeleteFailure is { } failure) { throw failure; }
+            UpdateSdCardFiles([.. SdCardFiles.Where(f => f.RelativePath != fileName)]);
+        }
+    }
+}

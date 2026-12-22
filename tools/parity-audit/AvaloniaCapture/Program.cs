@@ -1783,6 +1783,7 @@ internal static partial class AvaloniaCapture
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
         CheckChannelsScanGoesToLiveGraph(mobile);
         CheckDeviceLogsFolderShows(mobile, host);
+        CheckSdCardOutcomeShows(mobile, host);
         // After the last mobile capture: see NotificationBadgeClear.cs (#1305).
         CheckNotificationBadgeClear(mobile, host);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
@@ -2895,7 +2896,7 @@ internal static partial class AvaloniaCapture
     /// port that land in the PNG cannot vary by host or by run.
     /// </para>
     /// </remarks>
-    private sealed class PosedSerialDevice()
+    private class PosedSerialDevice()
         : SerialStreamingDevice(SeedPortName, SeedDeviceName, SeedSerialNumber, SeedFirmwareVersion)
     {
         private bool _connected;
