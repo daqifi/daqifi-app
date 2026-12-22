@@ -47,19 +47,12 @@ public class ConnectionManagerTeardownTests
     }
 
     /// <summary>
-    /// A manager with its own device list, its logger replaced by <paramref name="subscriptions"/>,
-    /// and its UI marshal run inline (outside a running application, Avalonia's dispatcher queues onto a thread nothing
-    /// pumps). Everything else — the teardown, the firmware-update carve-out, the subscription
+    /// A manager with its own device list, and its logger replaced by <paramref name="subscriptions"/>.
+    /// Everything else — the teardown, the firmware-update carve-out, the subscription
     /// bookkeeping, the notification — is the production code path.
     /// </summary>
     private static ConnectionManager NewManager(FakeSubscriptions subscriptions) =>
-        NewManager(subscriptions, action => action());
-
-    /// <summary>The same manager, with its UI marshal supplied by the test.</summary>
-    private static ConnectionManager NewManager(FakeSubscriptions subscriptions, Action<Action> postToUiThread) =>
-        new(() => subscriptions.Subscribed,
-            subscriptions.Unsubscribe,
-            postToUiThread);
+        new(() => subscriptions.Subscribed, subscriptions.Unsubscribe);
 
     /// <summary>
     /// A connected device whose channels are BOTH on the device and in the logger — the state a
@@ -152,8 +145,9 @@ public class ConnectionManagerTeardownTests
     public async Task A_loss_reported_while_the_connect_finishes_fails_the_connect_and_tears_down_once()
     {
         var subs = new FakeSubscriptions();
-        var queued = new List<Action>();
-        var manager = NewManager(subs, queued.Add);
+        var ui = new TestUiThread();
+        var manager = NewManager(subs);
+        manager.UiThread = ui;
         var device = new DroppableTestDevice("SN-LOST-WIRED") { PretendLostOnceWired = true };
         var channel = new FakeChannel("AI0", "SN-LOST-WIRED");
         device.DataChannels.Add(channel);
@@ -169,11 +163,8 @@ public class ConnectionManagerTeardownTests
         Assert.StartsWith(DeviceLabels.For(device), manager.LastDisconnectReason);
 
         // The loss handler's own teardown, posted while the connect ran, now reaches the UI thread.
-        Assert.NotEmpty(queued);
-        foreach (var action in queued.ToList())
-        {
-            action();
-        }
+        Assert.NotEqual(0, ui.PostedCount);
+        ui.RunPosted();
 
         Assert.Single(subs.Released);
         Assert.Equal(1, device.DisconnectCalls);

@@ -1,3 +1,4 @@
+using Avalonia.Threading;
 using Daqifi.Desktop.Helpers;
 using Xunit;
 
@@ -21,7 +22,9 @@ public sealed class UiThreadTests
                 var ranOn = new List<int>();
                 UiThread.App.Invoke(() => ranOn.Add(Environment.CurrentManagedThreadId));
                 UiThread.App.RunOrPost(() => ranOn.Add(Environment.CurrentManagedThreadId));
-                return UiThread.App.IsCurrent && ranOn.SequenceEqual([caller, caller]);
+                var async = UiThread.App.InvokeAsync(() => ranOn.Add(Environment.CurrentManagedThreadId));
+                return UiThread.App.IsCurrent && async.IsCompletedSuccessfully &&
+                       ranOn.SequenceEqual([caller, caller, caller]);
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
             Assert.True(await inline.WaitAsync(TimeSpan.FromSeconds(10)));
@@ -68,5 +71,7 @@ public sealed class UiThreadTests
         public override bool IsCurrent => false;
         public override void Post(Action action) => throw new InvalidOperationException("shut down");
         public override void Invoke(Action action) => throw new InvalidOperationException("shut down");
+        public override Task InvokeAsync(Action action, DispatcherPriority priority = default) =>
+            throw new InvalidOperationException("shut down");
     }
 }

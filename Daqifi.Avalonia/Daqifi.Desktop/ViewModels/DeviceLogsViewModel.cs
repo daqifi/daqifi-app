@@ -707,26 +707,6 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Re-raises the SD-access gate — <see cref="CanAccessSdCard"/>, its dependent visibility
-    /// flags, the connection message, and the refresh command's CanExecute. Invoked on selection
-    /// change and on any connected-set change (issue #1 / Qodo "SD access state stale").
-    /// </summary>
-    /// <remarks>
-    /// A <em>reported</em> disconnect now reaches the gate promptly: the device layer signals
-    /// <c>IsConnected</c> off Core's <c>StateChanged</c> (issue #3) and
-    /// <see cref="WatchSelectedDeviceConnectivity"/> subscribes the selected device, so an explicit
-    /// disconnect, a USB removal, or a Core-detected transport loss updates this without waiting for
-    /// the next connected-set change.
-    /// <para>
-    /// A fully <em>silent</em> TCP death still does not: Core's <c>TcpStreamTransport</c> raises
-    /// <c>StatusChanged</c> only from its connect-failure and <c>DisconnectAsync</c> paths — there is
-    /// no read-error hook or keepalive — so <c>IsConnected</c> stays true until something else
-    /// notices. Filed upstream as daqifi-core#394. Until then the gate can read stale in that case,
-    /// which is a cosmetic staleness only: every SD operation re-checks <c>IsConnected</c> at
-    /// operation time and the download stall watchdog bounds any request issued against a dead link.
-    /// </para>
-    /// </remarks>
-    /// <summary>
     /// Points the <c>IsConnected</c> subscription at <paramref name="device"/>, detaching it from
     /// the previously selected device.
     /// </summary>
@@ -949,6 +929,16 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private bool IsSelectedDeviceRunning =>
         SelectedDevice is { IsLoggingToSdCard: true } or AbstractStreamingDevice { IsStreaming: true };
 
+    /// <summary>
+    /// Re-raises the SD-access gate (<see cref="CanAccessSdCard"/>) and all that depends on it.
+    /// Called when the selection, its connection or the set of connected devices changes.
+    /// </summary>
+    /// <remarks>
+    /// A WiFi link that dies in silence reaches the gate late. Core finds it: TCP keep-alive fails
+    /// the read after about 20 s, or the board does not answer two console keep-alives
+    /// (daqifi-core#1105). Until then <c>IsConnected</c> stays true. That is only a stale display:
+    /// each SD operation checks the connection again.
+    /// </remarks>
     private void RaiseSdGateChanged()
     {
         OnPropertyChanged(nameof(CanAccessSdCard));
@@ -1306,14 +1296,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 // can go away mid-batch, and CoreDevice stays non-null, so the downstream null-guard
                 // still passes and each remaining file would be issued against a dead transport.
                 //
-                // Covers a disconnect Core actually reports — an explicit Disconnect(), a USB
-                // removal, or a transport-signalled loss (Core's DeviceState.Lost). It does NOT
-                // cover a fully silent TCP death: Core's TcpStreamTransport raises StatusChanged
-                // only from its connect-failure and DisconnectAsync paths (no read-error hook or
-                // keepalive), so IsConnected stays true and this check cannot see it. That case is
-                // caught instead by the download stall watchdog, whose SdCardTransferStalledException
-                // classifies card-unavailable and breaks below — costing one stall timeout for the
-                // batch rather than one per remaining file.
+                // This sees each loss that Core has reported. A WiFi link that dies in silence is
+                // reported late (see RaiseSdGateChanged). If the next download starts before that,
+                // it ends with the loss or at the stall limit, and the batch stops below: one wait
+                // for the batch, not one for each file.
                 if (!device.IsConnected)
                 {
                     outcome.DisconnectedMidBatch = true;

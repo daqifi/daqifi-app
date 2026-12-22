@@ -1839,6 +1839,7 @@ internal static partial class AvaloniaCapture
         CheckScaleErrorInView();
         // In its own window, with its own sheet view-model: see DeviceSheetFits.cs.
         CheckDeviceSheetFits(mobile);
+        CheckDeviceAnswerInView(mobile); // DeviceAnswerInView.cs
         // In its own window, with its own view-model: see ChannelTilesStayPut.cs (#1287).
         CheckChannelTilesStayPut();
         // In its own window, with its own shell: see FirstUseGuide.cs.

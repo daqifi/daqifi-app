@@ -156,7 +156,7 @@
                        Text="{Binding LogToDeviceUnavailableText}" />
             <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"
                        Text="Stop streaming to change the logging mode." />
-            <TextBlock Classes="error" Text="{Binding LoggingModeError}"
+            <TextBlock x:Name="LoggingModeAnswer" Classes="error" Text="{Binding LoggingModeError}"
                        IsVisible="{Binding LoggingModeError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
         </Border>
@@ -218,12 +218,15 @@
                     Command="{Binding NetworkSettings.ApplyCommand}" />
             <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"
                        Text="Stop streaming to change the network settings." />
-            <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding NetworkSettings.Applied}">
+            <!-- The device waits some seconds for its WiFi module; without this only the button dims. -->
+            <TextBlock x:Name="NetworkApplying" Classes="hint" IsVisible="{Binding NetworkSettings.IsApplying}"
+                       Text="Sending the settings to the device…" />
+            <StackPanel x:Name="NetworkApplied" Orientation="Horizontal" Spacing="6" IsVisible="{Binding NetworkSettings.Applied}">
               <i:Icon Value="mdi-check-circle-outline" FontSize="16" Foreground="{DynamicResource StatusGreen}" />
               <TextBlock Text="Settings applied" FontSize="{DynamicResource FontSizeCaption}"
                          Foreground="{DynamicResource StatusGreen}" VerticalAlignment="Center" />
             </StackPanel>
-            <TextBlock Classes="error" Text="{Binding NetworkSettings.Error}"
+            <TextBlock x:Name="NetworkAnswer" Classes="error" Text="{Binding NetworkSettings.Error}"
                        IsVisible="{Binding NetworkSettings.Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
         </Border>
@@ -238,7 +241,7 @@
                     AutomationProperties.Name="Reboot"
                     IsVisible="{Binding !IsRebootConfirmationShown}"
                     Command="{Binding RebootCommand}" />
-            <StackPanel Spacing="10" IsVisible="{Binding IsRebootConfirmationShown}">
+            <StackPanel x:Name="RebootQuestion" Spacing="10" IsVisible="{Binding IsRebootConfirmationShown}">
               <TextBlock FontSize="{DynamicResource FontSizeBody}" Foreground="{DynamicResource TextPrimary}"
                          TextWrapping="Wrap"
                          Text="Reboot the device? The app disconnects from it. Connect again when it has restarted." />
@@ -254,7 +257,7 @@
             </StackPanel>
             <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"
                        Text="Stop streaming to reboot the device." />
-            <TextBlock Classes="error" Text="{Binding RebootError}"
+            <TextBlock x:Name="RebootAnswer" Classes="error" Text="{Binding RebootError}"
                        IsVisible="{Binding RebootError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
         </Border>

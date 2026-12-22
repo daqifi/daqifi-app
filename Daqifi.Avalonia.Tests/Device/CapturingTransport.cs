@@ -80,8 +80,12 @@ internal sealed class CapturingTransport : IStreamTransport
         return Task.CompletedTask;
     }
 
+    /// <summary>Runs first when Core closes the link, so a test can hold the close, as a serial port can.</summary>
+    public Action? BeforeClose { get; set; }
+
     public Task DisconnectAsync(CancellationToken cancellationToken = default)
     {
+        BeforeClose?.Invoke();
         Disconnect();
         return Task.CompletedTask;
     }
