@@ -11,7 +11,7 @@ using EFCore.BulkExtensions;
 //
 //   * --scripted legend-chip-trim: no board. Seeds one session whose first channel has a
 //     31-character name, opens it, and reads the legend chip the real pane renders for it. It also
-//     seeds the sessions of LaneNames.cs and StatsCardFit.cs and runs those checks last.
+//     seeds the sessions of LaneNames.cs, StatsCardFit.cs and StatsNameFit.cs and runs those checks last.
 //
 // Before #824 was fixed, the chip's name sat in a horizontal StackPanel with no width limit, so
 // the name was never trimmed: the chip either grew the legend or was cut at an edge with no "…".
@@ -38,7 +38,8 @@ internal static partial class HeadlessBench
                 NewSample(1, start.AddSeconds(i), i * 0.02),
             })
             .ToList());
-        return (2 + LaneNameSessions.Length, LegendSeedSamples * 2 + SeedStatsCardFit(db, start) + SeedLaneNames(db, start));
+        return (3 + LaneNameSessions.Length, LegendSeedSamples * 2 + SeedStatsCardFit(db, start)
+            + SeedLaneNames(db, start) + SeedStatsNameFit(db, start));
     }
 
     /// <summary>As <see cref="NewSample"/>, on the long-named channel (ChannelName is init-only).</summary>
@@ -124,6 +125,7 @@ internal static partial class HeadlessBench
 
         RunLaneNamesCheck(main, shell);
         RunStatsCardFitCheck(main, shell);
+        RunStatsNameFitCheck(main, shell);
     }
 
     private static (bool Pass, string Evidence, string? Shot) ReadLegendChip(Window main, string shotName)

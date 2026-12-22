@@ -153,6 +153,8 @@ The `session-list-keys` run also checks shell drawer focus over a populated list
 `drawer-focus` step exercises forward and reverse Tab across all four drawers and checks that
 Enter and Escape restore focus to the opener.
 
+The `legend-chip-trim` run also has the check `stats-names` (`StatsNameFit.cs`, #1279). One more session has channel names of 3, 81 and 260 characters. At 720x480, 884x640, 1100x800 and 1440x900, the four titles and the four numbers of each VISIBLE RANGE row are inside the card, each long name ends in an ellipsis, and the row tooltip starts with the full name. Captures `t1-logged-stats-names-<width>x<height>`.
+
 The `profile-names` run also taps ACTIVATE in a phone profile row (#1290, `MobileProfileRows.cs`).
 The `mobile-rows` step runs at 360 px and text size 1.0 and 1.3, first with no device and then with
 a scripted one. Captures `profile-rows*`.
