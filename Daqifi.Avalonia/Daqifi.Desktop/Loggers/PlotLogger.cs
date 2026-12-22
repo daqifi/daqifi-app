@@ -750,10 +750,60 @@ public partial class PlotLogger : ObservableObject, ILogger
         if (drained > 0)
         {
             _hasNewData = true;
+            SyncTrackerIntervalLocked();
             ApplyFollowWindowLocked();
         }
 
         return drained;
+    }
+
+    /// <summary>How many of a line's newest samples give the time between two samples.</summary>
+    private const int TRACKER_INTERVAL_SAMPLES = 100;
+
+    /// <summary>
+    /// Sets the time between two samples of the fastest line, so that the tracker shows
+    /// <c>0:55.008</c> at 1 kHz and not the board clock's <c>0:55.0079999</c> (issue #1211). Runs once
+    /// a drain, not once a sample. A held view keeps the value it was held with. The caller holds
+    /// <c>PlotModel.SyncRoot</c>.
+    /// </summary>
+    private void SyncTrackerIntervalLocked()
+    {
+        if (_isPaused)
+        {
+            return;
+        }
+
+        var fastest = double.PositiveInfinity;
+        foreach (var points in LoggedPoints.Values)
+        {
+            // The newest samples of the line, back to a gap marker (NaN X).
+            var last = points.Count - 1;
+            var first = last;
+            while (first > 0 && last - first < TRACKER_INTERVAL_SAMPLES && !double.IsNaN(points[first - 1].X))
+            {
+                first--;
+            }
+
+            // False for NaN: one sample, or a marker at the end.
+            if (first < last && (points[last].X - points[first].X) / (last - first) is > 0 and var interval)
+            {
+                fastest = Math.Min(fastest, interval);
+            }
+        }
+
+        if (double.IsFinite(fastest))
+        {
+            // 1% more: a board clock that is a little fast gives 0.9999 ms at 1 kHz, which is less than
+            // a millisecond and would show a fourth decimal.
+            SetTrackerInterval(fastest * 1.01);
+        }
+    }
+
+    /// <summary>The Sweep echoes read their time from their own axis.</summary>
+    private void SetTrackerInterval(double intervalMs)
+    {
+        ((ElapsedTimeAxis)PlotModel.Axes[2]).TrackerSampleIntervalMs = intervalMs;
+        _sweepEchoAxis.TrackerSampleIntervalMs = intervalMs;
     }
 
     /// <summary>
@@ -1201,6 +1251,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             _heldByMove = false;
             _latestX = double.NaN;
             FirstTime = null;
+            SetTrackerInterval(double.NaN);
             PlotModel.Axes[2].Reset();
             ApplyFollowWindowLocked();
             PlotModel.InvalidatePlot(true);
