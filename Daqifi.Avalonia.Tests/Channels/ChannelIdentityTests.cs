@@ -3,7 +3,6 @@ using Daqifi.Core.Communication.Messages;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
-using Microsoft.EntityFrameworkCore;
 using Xunit;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
 using CoreAnalogChannel = Daqifi.Core.Channel.AnalogChannel;
@@ -45,13 +44,6 @@ public sealed class ChannelIdentityTests : IDisposable
         {
             device.Dispose();
         }
-    }
-
-    /// <summary>Nothing on the subscribe path may touch the database.</summary>
-    private sealed class UnusedContextFactory : IDbContextFactory<LoggingContext>
-    {
-        public LoggingContext CreateDbContext() =>
-            throw new InvalidOperationException("Channel subscription must not touch the database.");
     }
 
     /// <summary>A device whose analog input <c>i</c> carries <c>names[i]</c>.</summary>

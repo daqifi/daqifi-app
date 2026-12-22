@@ -256,7 +256,7 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
 
         Assert.False(_shell.IsStreaming);
         Assert.Empty(ActiveAnalogIndexes());
-        Assert.Equal("Select at least one channel to stream.", _shell.Status);
+        Assert.Equal("Select at least one input below or on the Channels tab.", _shell.Status);
         Assert.True(_transport.WaitForSentText("SYSTem:StopStreamData", SendTimeout));
         Assert.DoesNotContain("SYSTem:StartStreamData", _transport.SentText, StringComparison.Ordinal);
         Assert.True(ChannelsTab.IsWaitingForInput, "The Channels tab does not say why the stream stopped.");
@@ -535,6 +535,28 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
         Assert.Equal("Streaming 2 channels @ 10 Hz", _shell.Status);
     }
 
+    /// <summary>
+    /// The phone gives back the name and the scaling of a channel as the desktop does (#999), before
+    /// the stream starts again, so the graph shows the name that the profile holds.
+    /// </summary>
+    [Fact]
+    public async Task A_profile_activated_during_a_stream_gives_the_channel_names_and_scaling_back()
+    {
+        Analog(1).Name = "Oven";
+        Analog(1).ScaleExpression = "x * 100";
+        Analog(1).IsScalingActive = true;
+        var profile = CaptureAi0AndAi1At10Hz();
+        Analog(1).Name = "Fridge";
+        Analog(1).IsScalingActive = false;
+        StartStream();
+
+        await ProfilesTab.ActivateProfileCommand.ExecuteAsync(profile);
+
+        Assert.True(_shell.IsStreaming, $"The stream did not start again ({_shell.Status}).");
+        Assert.Equal(["AI0", "Oven"], _shell.Series.Select(s => s.Name));
+        Assert.True(Analog(1).AppliesScaling);
+    }
+
     /// <summary>A profile turned off during the stream clears the device, so the stream stays stopped.</summary>
     [Fact]
     public async Task A_profile_turned_off_during_a_stream_clears_the_device_and_stops_the_stream()
@@ -548,7 +570,7 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
         Assert.False(profile.IsProfileActive);
         Assert.False(_shell.IsStreaming);
         Assert.Empty(ActiveAnalogIndexes());
-        Assert.Equal("Select at least one channel to stream.", _shell.Status);
+        Assert.Equal("Select at least one input below or on the Channels tab.", _shell.Status);
     }
 
     /// <summary>A refused stop leaves the profile off and the device as it was, and the tab says why.</summary>

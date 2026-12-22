@@ -128,8 +128,8 @@ public class ConnectionDialogFirstConnectTests
         RaiseSerialDiscovery(viewModel.Value, "COM-STALE");
         Assert.Single(viewModel.Value.SelectedSerialDevices);
 
-        await InvokePrivateAsync(viewModel.Value, "StopSerialDiscoveryAsync");
-        InvokePrivate(viewModel.Value, "StartSerialDiscovery");
+        await viewModel.Value.StopSerialDiscoveryAsync();
+        viewModel.Value.StartSerialDiscovery();
 
         Assert.Empty(viewModel.Value.SelectedSerialDevices);
     }
@@ -248,11 +248,11 @@ public class ConnectionDialogFirstConnectTests
 
     private static void RaiseWifiDiscovery(ConnectionDialogViewModel viewModel, string mac) =>
         viewModel.HandleCoreWifiDeviceDiscovered(
-            GetPrivateField(viewModel, "_wifiFinder"), new DeviceDiscoveredEventArgs(WifiInfo(mac)));
+            viewModel.WiFiFinder, new DeviceDiscoveredEventArgs(WifiInfo(mac)));
 
     private static void RaiseWifiLoss(ConnectionDialogViewModel viewModel, string mac) =>
         InvokePrivate(viewModel, "HandleCoreWifiDeviceLost",
-            GetPrivateField(viewModel, "_wifiFinder"), new DeviceLostEventArgs(WifiInfo(mac)));
+            viewModel.WiFiFinder, new DeviceLostEventArgs(WifiInfo(mac)));
 
     private static DeviceInfo WifiInfo(string mac) => new()
     {
@@ -265,11 +265,11 @@ public class ConnectionDialogFirstConnectTests
 
     private static void RaiseSerialDiscovery(ConnectionDialogViewModel viewModel, string port) =>
         InvokePrivate(viewModel, "HandleCoreSerialDeviceDiscovered",
-            GetPrivateField(viewModel, "_serialFinder"), new DeviceDiscoveredEventArgs(SerialInfo(port)));
+            viewModel.SerialFinder, new DeviceDiscoveredEventArgs(SerialInfo(port)));
 
     private static void RaiseSerialLoss(ConnectionDialogViewModel viewModel, string port) =>
         InvokePrivate(viewModel, "HandleCoreSerialDeviceLost",
-            GetPrivateField(viewModel, "_serialFinder"), new DeviceLostEventArgs(SerialInfo(port)));
+            viewModel.SerialFinder, new DeviceLostEventArgs(SerialInfo(port)));
 
     private static DeviceInfo SerialInfo(string port) => new()
     {
@@ -291,8 +291,8 @@ public class ConnectionDialogFirstConnectTests
         SetPrivateField(viewModel, "_createSerialFinder", (Func<SerialDeviceFinder>)(() => new SilentSerialFinder()));
         SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new SilentWiFiFinder()));
         SetPrivateField(viewModel, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
-        InvokePrivate(viewModel, "StartWiFiDiscovery");
-        InvokePrivate(viewModel, "StartSerialDiscovery");
+        viewModel.StartWiFiDiscovery();
+        viewModel.StartSerialDiscovery();
         return new ClosingViewModel(viewModel);
     }
 
@@ -321,22 +321,6 @@ public class ConnectionDialogFirstConnectTests
             methodName, BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(method);
         method.Invoke(viewModel, args.Length == 0 ? null : args);
-    }
-
-    private static async Task InvokePrivateAsync(ConnectionDialogViewModel viewModel, string methodName)
-    {
-        var method = typeof(ConnectionDialogViewModel).GetMethod(
-            methodName, BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(method);
-        await Assert.IsAssignableFrom<Task>(method.Invoke(viewModel, null));
-    }
-
-    private static object? GetPrivateField(ConnectionDialogViewModel viewModel, string fieldName)
-    {
-        var field = typeof(ConnectionDialogViewModel).GetField(
-            fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(field);
-        return field.GetValue(viewModel);
     }
 
     private static void SetPrivateField(ConnectionDialogViewModel viewModel, string fieldName, object? value)

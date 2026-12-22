@@ -6,7 +6,7 @@ using Xunit;
 namespace Daqifi.Avalonia.Tests.ViewModels;
 
 /// <summary>
-/// Tests for <see cref="DeviceLogsViewModel.BuildImportAllSummary"/>, the text of the dialog that
+/// Tests for <see cref="SdCardImportReport.BuildImportAllSummary"/>, the text of the dialog that
 /// closes an "Import All" run.
 ///
 /// It used to say "N file(s) failed to import." and nothing else — no names, and guidance only in
@@ -22,7 +22,7 @@ public class ImportAllSummaryTests
     [Fact]
     public void A_clean_run_says_only_what_it_imported()
     {
-        var summary = DeviceLogsViewModel.BuildImportAllSummary(
+        var summary = SdCardImportReport.BuildImportAllSummary(
             new ImportAllOutcome { TotalCount = 4, ImportedCount = 4 });
 
         Assert.Equal("Imported 4 of 4 files.", summary);
@@ -41,7 +41,7 @@ public class ImportAllSummaryTests
         outcome.RecordNotice("some readings were left out");
         outcome.RecordNotice("some readings were left out");
 
-        var summary = DeviceLogsViewModel.BuildImportAllSummary(outcome);
+        var summary = SdCardImportReport.BuildImportAllSummary(outcome);
 
         Assert.Contains("Imported 2 of 2 files.", summary, StringComparison.Ordinal);
         Assert.DoesNotContain("Skipped", summary, StringComparison.Ordinal);
@@ -67,7 +67,7 @@ public class ImportAllSummaryTests
         Assert.Equal(
             "Imported 8 of 8 files.\n\nother\n\nnot scaled\n  • LOG_1.bin\n  • LOG_2.bin\n  • LOG_3.bin" +
             "\n  • LOG_4.bin\n  • LOG_5.bin\n  • ...and 2 more",
-            DeviceLogsViewModel.BuildImportAllSummary(outcome));
+            SdCardImportReport.BuildImportAllSummary(outcome));
     }
 
     [Fact]
@@ -90,7 +90,7 @@ public class ImportAllSummaryTests
         Add("interrupted.csv", true, 1);
         Add("bad.csv", false, 5);
 
-        var summary = DeviceLogsViewModel.BuildImportAllSummary(outcome);
+        var summary = SdCardImportReport.BuildImportAllSummary(outcome);
 
         Assert.Contains("Imported 4 of 4 files.", summary);
         Assert.DoesNotContain("clean.csv", summary);
@@ -108,7 +108,7 @@ public class ImportAllSummaryTests
         outcome.RecordSkip("LOG_0002.bin", "advice A");
         outcome.RecordSkip("LOG_0003.bin", "advice A");
 
-        var summary = DeviceLogsViewModel.BuildImportAllSummary(outcome);
+        var summary = SdCardImportReport.BuildImportAllSummary(outcome);
 
         Assert.Contains("Imported 1 of 3 files.", summary, StringComparison.Ordinal);
         Assert.Contains("Skipped 2 file(s).", summary, StringComparison.Ordinal);
@@ -126,7 +126,7 @@ public class ImportAllSummaryTests
         outcome.RecordSkip("b.bin", "advice A");
         outcome.RecordSkip("c.bin", "advice B");
 
-        var summary = DeviceLogsViewModel.BuildImportAllSummary(outcome);
+        var summary = SdCardImportReport.BuildImportAllSummary(outcome);
 
         Assert.Equal(1, CountOccurrences(summary, "advice A"));
         Assert.Equal(1, CountOccurrences(summary, "advice B"));
@@ -142,7 +142,7 @@ public class ImportAllSummaryTests
             outcome.RecordSkip($"LOG_{i:D4}.bin", "advice");
         }
 
-        var summary = DeviceLogsViewModel.BuildImportAllSummary(outcome);
+        var summary = SdCardImportReport.BuildImportAllSummary(outcome);
 
         Assert.Contains("LOG_0004.bin", summary, StringComparison.Ordinal);
         Assert.DoesNotContain("LOG_0005.bin", summary, StringComparison.Ordinal);
@@ -160,7 +160,7 @@ public class ImportAllSummaryTests
             AbortedOnFile = "LOG_0003.bin",
         };
 
-        var summary = DeviceLogsViewModel.BuildImportAllSummary(outcome);
+        var summary = SdCardImportReport.BuildImportAllSummary(outcome);
 
         Assert.Contains("Import stopped at LOG_0003.bin: power-cycle the device", summary, StringComparison.Ordinal);
     }
@@ -177,7 +177,7 @@ public class ImportAllSummaryTests
             DisconnectedMidBatch = true,
         };
 
-        var summary = DeviceLogsViewModel.BuildImportAllSummary(outcome);
+        var summary = SdCardImportReport.BuildImportAllSummary(outcome);
 
         Assert.Contains("the device disconnected", summary, StringComparison.Ordinal);
     }
@@ -215,7 +215,7 @@ public class ImportAllSummaryTests
             });
         }
 
-        var summary = DeviceLogsViewModel.BuildImportAllSummary(outcome);
+        var summary = SdCardImportReport.BuildImportAllSummary(outcome);
 
         Assert.Equal(disconnected && !oneAtATime, summary.Contains("Import All again", StringComparison.Ordinal));
         Assert.Equal(oneAtATime, summary.Contains("remaining files one at a time", StringComparison.Ordinal));
@@ -235,7 +235,7 @@ public class ImportAllSummaryTests
             AbortedOnFile = "LOG_0003.bin",
         };
 
-        var summary = DeviceLogsViewModel.BuildImportAllSummary(outcome);
+        var summary = SdCardImportReport.BuildImportAllSummary(outcome);
 
         Assert.Contains("the device disconnected", summary, StringComparison.Ordinal);
         Assert.DoesNotContain("Import stopped at", summary, StringComparison.Ordinal);
@@ -251,7 +251,7 @@ public class ImportAllSummaryTests
             TimestampWarningCount = 2,
         };
 
-        var summary = DeviceLogsViewModel.BuildImportAllSummary(outcome);
+        var summary = SdCardImportReport.BuildImportAllSummary(outcome);
 
         Assert.Contains("2 file(s) contain samples with no device timestamp", summary, StringComparison.Ordinal);
     }
@@ -265,7 +265,7 @@ public class ImportAllSummaryTests
     {
         var outcome = new ImportAllOutcome { TotalCount = 5, ImportedCount = 2, Cancelled = true };
 
-        var summary = DeviceLogsViewModel.BuildImportAllSummary(outcome);
+        var summary = SdCardImportReport.BuildImportAllSummary(outcome);
 
         Assert.StartsWith("Imported 2 of 5 files.", summary, StringComparison.Ordinal);
         Assert.Contains("you cancelled it. The imported files are kept.", summary, StringComparison.Ordinal);
@@ -273,7 +273,7 @@ public class ImportAllSummaryTests
         Assert.DoesNotContain(SdCardDownloadCancelledException.ReconnectAdvice, summary, StringComparison.Ordinal);
 
         outcome.CancelledDuringDownload = true;
-        summary = DeviceLogsViewModel.BuildImportAllSummary(outcome);
+        summary = SdCardImportReport.BuildImportAllSummary(outcome);
         Assert.EndsWith(SdCardDownloadCancelledException.ReconnectAdvice, summary, StringComparison.Ordinal);
         // A reconnect alone does not protect the last log on the card (daqifi-core#1222).
         Assert.Contains("refresh the SD card list before you start a live stream", summary, StringComparison.Ordinal);
@@ -296,7 +296,7 @@ public class ImportAllSummaryTests
     [InlineData("disconnected", true, "Import Stopped", true)]
     public void Each_end_of_a_batch_has_its_own_title(string end, bool partialFile, string title, bool isWarning)
     {
-        var described = DeviceLogsViewModel.DescribeImportAll(BatchThatEnded(end, partialFile));
+        var described = SdCardImportReport.DescribeImportAll(BatchThatEnded(end, partialFile));
 
         Assert.Equal(title, described.Title);
         Assert.Equal(isWarning, described.IsWarning);
@@ -318,7 +318,7 @@ public class ImportAllSummaryTests
         outcome.RecordNotice("a note about channel names");
         outcome.TimestampWarningCount = 1;
 
-        var paragraphs = DeviceLogsViewModel.BuildImportAllSummary(outcome).Split("\n\n");
+        var paragraphs = SdCardImportReport.BuildImportAllSummary(outcome).Split("\n\n");
 
         Assert.Equal("Imported 5 of 87 files.", paragraphs[0]);
         Assert.StartsWith(reason, paragraphs[1], StringComparison.Ordinal);
@@ -362,7 +362,7 @@ public class ImportAllSummaryTests
     [Fact]
     public void BuildImportAllSummary_rejects_a_null_outcome()
     {
-        Assert.Throws<ArgumentNullException>(() => DeviceLogsViewModel.BuildImportAllSummary(null!));
+        Assert.Throws<ArgumentNullException>(() => SdCardImportReport.BuildImportAllSummary(null!));
     }
 
     private static int CountOccurrences(string haystack, string needle)

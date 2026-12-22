@@ -367,11 +367,17 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
     /// </summary>
     internal Func<string, CancellationToken, Task<SdCardDownloadResult>>? OnDownload { get; set; }
 
+    /// <summary>What the last download reports its bytes to, as Core does for each chunk (#1252).</summary>
+    internal IProgress<SdCardTransferProgress>? DownloadProgress { get; private set; }
+
     public Task<SdCardDownloadResult> DownloadSdCardFileAsync(
         string fileName,
         IProgress<SdCardTransferProgress>? progress = null,
-        CancellationToken ct = default) =>
-        OnDownload?.Invoke(fileName, ct) ?? throw new NotSupportedException();
+        CancellationToken ct = default)
+    {
+        DownloadProgress = progress;
+        return OnDownload?.Invoke(fileName, ct) ?? throw new NotSupportedException();
+    }
 
     /// <summary>What <see cref="DeleteSdCardFileAsync"/> does. Unset, the delete is not supported.</summary>
     internal Func<string, Task>? OnDelete { get; set; }

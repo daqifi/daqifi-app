@@ -79,7 +79,7 @@ public sealed class CsvExportImportTests : IDisposable
 
         Assert.True(result.SessionPersisted);
         Assert.Equal(0, result.RowsSkipped);
-        var outcome = DeviceLogsViewModel.DescribeImport("source.csv", result);
+        var outcome = SdCardImportReport.DescribeImport("source.csv", result);
         Assert.Equal("Import Complete", outcome.Title);
         Assert.DoesNotContain("could not be read", outcome.Message);
         Assert.Equal(time == Time.Relative, outcome.Message.Contains(SdCardSessionImporter.RelativeTimeStart, StringComparison.Ordinal));
@@ -283,7 +283,7 @@ public sealed class CsvExportImportTests : IDisposable
         Assert.True(result.SessionPersisted);
         Assert.Equal(3, result.RowsSkipped);
         Assert.Equal(3, result.SamplesImported);
-        Assert.Equal("Partial Import", DeviceLogsViewModel.DescribeImport("edited.csv", result).Title);
+        Assert.Equal("Partial Import", SdCardImportReport.DescribeImport("edited.csv", result).Title);
     }
 
     /// <summary>A header with no data rows makes no session, and says so without "rows could not be read".</summary>

@@ -864,7 +864,6 @@ public class FirmwareUpdateCoordinator
             ActionText = FirmwareUpdateMessages.OpenWifiSettingsActionText,
             Action = new CommunityToolkit.Mvvm.Input.RelayCommand(() => _host.ShowNetworkSection(serialStreamingDevice)),
         });
-        _host.RefreshNotificationCount();
     }
 
     /// <summary>Whether <paramref name="notification"/> is one that <see cref="NotifyWifiSettingsAfterUpdate"/> made.</summary>
@@ -1603,8 +1602,6 @@ public class FirmwareUpdateCoordinator
             var index = _host.Notifications.IndexOf(existingNotification);
             _host.Notifications[index] = OutdatedFirmwareNotice(device, message);
         }
-
-        _host.RefreshNotificationCount();
     }
 
     private Notifications OutdatedFirmwareNotice(IStreamingDevice device, string message) => new()
@@ -1717,7 +1714,6 @@ public class FirmwareUpdateCoordinator
             Message = message,
             DeviceSerialNo = serial
         });
-        _host.RefreshNotificationCount();
     }
 
     /// <summary>
@@ -1750,7 +1746,6 @@ public class FirmwareUpdateCoordinator
         }
 
         _host.Notifications.Remove(existing);
-        _host.RefreshNotificationCount();
     }
 
     /// <summary>
@@ -1773,7 +1768,6 @@ public class FirmwareUpdateCoordinator
         if (notificationsToRemove != null)
         {
             _host.Notifications.Remove(notificationsToRemove);
-            _host.RefreshNotificationCount();
         }
     }
     #endregion
