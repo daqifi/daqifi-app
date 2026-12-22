@@ -29,9 +29,14 @@ namespace Daqifi.Desktop.Loggers;
 /// "DIO0"), so an import names it the same (#1355). <c>null</c> in a record from before the app kept this: an import then names a channel by
 /// its input.
 /// </param>
+/// <param name="Colors">
+/// The colour of each channel then, by input, as a sample of a recording to the app keeps it
+/// ("#ff123456"), so an import has the same colours (#1378). <c>null</c> in a record from before the app
+/// kept this: an import then uses the default colour of the channel number.
+/// </param>
 public sealed record SdCardLogChannels(
     IReadOnlyList<int> Analog, IReadOnlyList<int> Digital, IReadOnlyDictionary<int, string>? Scales = null,
-    IReadOnlyDictionary<string, string>? Names = null);
+    IReadOnlyDictionary<string, string>? Names = null, IReadOnlyDictionary<string, string>? Colors = null);
 
 /// <summary>
 /// Keeps the <see cref="SdCardLogChannels"/> of each SD card log this app started, in a small text
@@ -39,10 +44,11 @@ public sealed record SdCardLogChannels(
 /// (#777).
 /// </summary>
 /// <remarks>
-/// One line per log: serial, file name, analog channels, digital channels, scales, names, separated by
-/// tabs. A scale is <c>5:x%2A10</c> and a name <c>AI5:Motor%20temp</c>, the text escaped so that no
-/// character of it can end the field or the line. A line with no field for the scales is a record from
-/// before #1345, and one with no field for the names a record from before #1355.
+/// One line per log: serial, file name, analog channels, digital channels, scales, names, colours,
+/// separated by tabs. A scale is <c>5:x%2A10</c>, a name <c>AI5:Motor%20temp</c> and a colour
+/// <c>AI5:%23ff123456</c>, the text escaped so that no character of it can end the field or the line.
+/// Each new field went to the end: a line with no scales is a record from before #1345, one with no
+/// names from before #1355, and one with no colours from before #1378.
 /// Only the newest <see cref="MAX_ENTRIES"/> are kept. A missing or unreadable file, or a bad line,
 /// is no record; a failed write is logged and never stops a log from starting.
 /// </remarks>
@@ -79,6 +85,10 @@ public sealed class SdCardLogChannelStore(string path)
             if (channels.Names is { } names)
             {
                 line += '\t' + JoinTexts(names.Select(n => (n.Key, n.Value)));
+                if (channels.Colors is { } colors)
+                {
+                    line += '\t' + JoinTexts(colors.Select(c => (c.Key, c.Value)));
+                }
             }
         }
 
@@ -162,19 +172,21 @@ public sealed class SdCardLogChannelStore(string path)
                 var fields = lines[i].Split('\t');
                 IReadOnlyDictionary<int, string>? scales = null;
                 Dictionary<string, string>? names = null;
-                if (fields.Length is not (4 or 5 or 6)
+                Dictionary<string, string>? colors = null;
+                if (fields.Length is < 4 or > 7
                     || !string.Equals(fields[0], serial, StringComparison.Ordinal)
                     || !inScope(fields[1])
                     || !IsLogOrPart(stem, Path.GetFileNameWithoutExtension(fields[1]))
                     || !TryParse(fields[2], out var analog)
                     || !TryParse(fields[3], out var digital)
                     || (fields.Length > 4 && !TryParseScales(fields[4], out scales))
-                    || (fields.Length > 5 && !TryParseTexts(fields[5], out names)))
+                    || (fields.Length > 5 && !TryParseTexts(fields[5], out names))
+                    || (fields.Length > 6 && !TryParseTexts(fields[6], out colors)))
                 {
                     continue;
                 }
 
-                return new SdCardLogChannels(analog, digital, scales, names);
+                return new SdCardLogChannels(analog, digital, scales, names, colors);
             }
 
             return null;

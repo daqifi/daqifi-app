@@ -150,19 +150,9 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
         var appLogs = new Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel(
             () => [], action => { action(); return Task.CompletedTask; },
             Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel.AppRecordingMode);
-        await WaitUntilAsync(() => appLogs is { Loaded: true, IsBusy: false });
+        await Eventually.True(() => appLogs is { Loaded: true, IsBusy: false });
         Assert.True(appLogs.HasNoSessions);
         return appLogs;
-    }
-
-    private static async Task WaitUntilAsync(Func<bool> done)
-    {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
-        while (!done())
-        {
-            Assert.True(DateTime.UtcNow < deadline, "the wait never ended");
-            await Task.Delay(10);
-        }
     }
 
     /// <summary>
@@ -236,7 +226,7 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
             Assert.Equal(DaqifiViewModel.RecordingShowsHereText, appLogs.NoSessionsText);
 
             start.SetResult(new IOException("the device did not start"));
-            await WaitUntilAsync(() => !_shell.IsRecording && appLogs.RecordingMode is null);
+            await Eventually.True(() => !_shell.IsRecording && appLogs.RecordingMode is null);
 
             Assert.False(_shell.IsStreaming);
             Assert.Equal("NO LOGGED SESSIONS", appLogs.NoSessionsTitle);

@@ -52,21 +52,24 @@ internal static partial class AvaloniaCapture
                 foreach (var (width, height) in new[] { (412, 915), (301, 740), (300, 740), (820, 360), (740, 320), (326, 235), (240, 280), (240, 220), (221, 220), (220, 220) })
                 {
                     Resize(host, width, height);
-                    foreach (var (message, cancel) in new[]
+                    foreach (var (message, percent, cancel) in new (string, int?, bool)[]
                              {
-                                 ("Importing log_20261212_102426.bin (P002) (12/78)... 145,360 samples", true),
-                                 ("Downloading log_20261212_102426.bin (P002)...", true),
+                                 ("Downloading file 12 of 78: log_20261212_102426.bin (P002)...\n102.1 of 147.5 MB", 69, true),
+                                 ("Importing file 12 of 78: log_20261212_102426.bin (P002)...\n145,360 samples", null, true),
+                                 // No byte has arrived for some seconds (#1252).
+                                 ("Waiting for the SD card (file 12 of 78)...\n102.1 of 147.5 MB", null, true),
                                  // Cancel goes away before the copy into the selected file.
-                                 ("Saving log_20261212_102426.csv...", false),
-                                 ("Refreshing files...", false),
+                                 ("Saving log_20261212_102426.csv...", null, false),
+                                 ("Refreshing files...", null, false),
                              })
                     {
                         logs.BusyMessage = message;
+                        logs.BusyPercent = percent;
                         logs.CanCancelBusyOperation = cancel;
                         logs.IsBusy = true;
                         Pump();
 
-                        var problem = BusyOverlayProblem(view, message, cancel ? "DeviceLogsCancelButton" : null, null);
+                        var problem = BusyOverlayProblem(view, message, cancel ? "DeviceLogsCancelButton" : null, percent);
                         if (problem is not null) { _failed = true; }
                         var label = $"{width}x{height} (pane {view.Bounds.Width:0}x{view.Bounds.Height:0}) " +
                                     $"font {scale.ToString("0.0", CultureInfo.InvariantCulture)} {message.Split(' ')[0]}";
@@ -85,6 +88,7 @@ internal static partial class AvaloniaCapture
         {
             FontScale.ApplyToApplication(1.0);
             logs.IsBusy = false;
+            logs.BusyPercent = null;
             logs.CanCancelBusyOperation = false;
             logs.BusyMessage = string.Empty;
             logs.DeviceFiles = [];

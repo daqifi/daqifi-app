@@ -378,9 +378,13 @@ public class DeviceLogsViewBindingTests
     /// 54 since issue #1286 added each row's delete button: its command, its parameter and its name,
     /// in the same scopes as the IMPORT button's two.
     /// </para>
+    ///
+    /// <para>
+    /// 55 since issue #1252 gave the busy bar a value, the part of a log that has arrived.
+    /// </para>
     /// </summary>
     [Fact]
-    public void All_fifty_four_bindings_are_compile_checked()
+    public void All_fifty_five_bindings_are_compile_checked()
     {
         var root = Root();
         var attributeBindings = root.DescendantsAndSelf()
@@ -388,14 +392,14 @@ public class DeviceLogsViewBindingTests
             .Count(attribute => attribute.Value.TrimStart().StartsWith("{Binding", StringComparison.Ordinal));
         var elementBindings = root.Descendants().Count(element => element.Name.LocalName == "Binding");
 
-        Assert.Equal(54, attributeBindings + elementBindings);
+        Assert.Equal(55, attributeBindings + elementBindings);
     }
 
     /// <summary>
     /// The hole the two tests above leave between them, found by Qodo on this PR and confirmed by
     /// measurement: <c>x:CompileBindings</c> is <b>inherited and overridable per subtree</b>, and
     /// neither guard looks below the root. <see cref="The_view_declares_its_data_type"/> reads the
-    /// root attribute only, and <see cref="All_fifty_four_bindings_are_compile_checked"/> counts
+    /// root attribute only, and <see cref="All_fifty_five_bindings_are_compile_checked"/> counts
     /// binding text, which an opted-out binding still contributes to.
     ///
     /// <para>

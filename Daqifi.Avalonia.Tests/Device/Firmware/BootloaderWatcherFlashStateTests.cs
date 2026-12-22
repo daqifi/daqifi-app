@@ -52,7 +52,7 @@ public class BootloaderWatcherFlashStateTests
         var watcher = CreateWatcher();
         watcher.Start();
         _discovery.Raise(devicePath, "DAQiFi Bootloader");
-        await WaitUntilAsync(() => _holds.TryGetValue(devicePath, out var hold) && hold.IsHolding);
+        await Eventually.True(() => _holds.TryGetValue(devicePath, out var hold) && hold.IsHolding);
         return watcher;
     }
 
@@ -282,22 +282,6 @@ public class BootloaderWatcherFlashStateTests
         await flashLease.DisposeAsync();
         Assert.True(_discovery.IsRunning);
         Assert.False(watcher.IsFlashInProgress);
-    }
-
-    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 5000)
-    {
-        var deadline = DateTime.UtcNow + TimeSpan.FromMilliseconds(timeoutMs);
-        while (DateTime.UtcNow < deadline)
-        {
-            if (condition())
-            {
-                return;
-            }
-
-            await Task.Delay(10);
-        }
-
-        Assert.Fail($"Condition was not met within {timeoutMs} ms.");
     }
 
     #region Fakes
