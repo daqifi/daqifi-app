@@ -832,6 +832,11 @@ share it also fails when the text has no percentage, when the bar is not filled 
 is less than 44 px high in a pane that has the height for it. For the delete it also fails when Cancel
 shows or when the bar does not move.
 
+At the end of the mobile phase, `sd-card-busy-card-in-view` (#1347) holds the DAQiFi SD CARD page to
+the same rules, because both pages show the same `MobileBusyCard`. It poses the longest message of an
+import and a refresh, from 412x915 down to 220x220. These have no percentage, so the bar must move. In a
+small pane the card can show the bar and Cancel only, but it must never cut the message.
+
 `mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were
 re-recorded 2026-11-29 for the Live Graph tablet layout (#742). The phone stream screen's column
 now stretches to the window width (it was centred and only as wide as its widest text), and the
