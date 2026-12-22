@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Transport;
+using Daqifi.Core.Device.Discovery;
 using Xunit;
 using DaqifiStreamingDevice = Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice;
 
@@ -176,6 +177,31 @@ public sealed class MobileShellConnectFailureTests : IDisposable
         Assert.Equal(
             $"Could not connect to 127.0.0.1:{board.Port}. The device accepted the connection but did " +
             "not answer. Switch the device off and then on, wait 30 s, and connect again.",
+            _shell.Status);
+    }
+
+    /// <summary>
+    /// #1190: a found board has a serial number, and the board that accepts the connection does not
+    /// confirm it. It can be a different board, so the status says to scan before the off-and-on step.
+    /// </summary>
+    [Fact]
+    public async Task A_found_board_that_accepts_and_does_not_answer_says_scan_again_first()
+    {
+        using var board = new SilentLoopbackBoard();
+        var info = new DeviceInfo
+        {
+            Name = "Nq1", SerialNumber = "123", IpAddress = IPAddress.Loopback, Port = board.Port,
+        };
+        _shell.Devices.Add(new MobileDeviceItem(_shell, info, IPAddress.Loopback.ToString()));
+
+        await _shell.ConnectAsync(Assert.Single(_shell.Devices));
+
+        Assert.False(_shell.IsConnected);
+        Assert.Empty(_shell.Devices);
+        Assert.Equal(
+            "The device accepted the connection but did not confirm its serial number. If a new scan " +
+            "finds your device and this occurs again, switch your device off and then on, and wait 30 s. " +
+            "Scan again and select your device.",
             _shell.Status);
     }
 

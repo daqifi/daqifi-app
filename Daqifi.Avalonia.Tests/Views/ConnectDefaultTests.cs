@@ -64,8 +64,9 @@ public sealed class ConnectDefaultTests
         RunPosted();
 
         Assert.Empty(_started);
-        Assert.False(_connectDefault.TryQueueStart());
+        Assert.Empty(_connectDefault.Pending);
         Assert.Equal(0, _clock.LiveTimers);
+        Assert.False(_connectDefault.TryQueueStart());
     }
 
     [Fact]
@@ -250,6 +251,17 @@ public sealed class ConnectDefaultTests
         Land(device, 0);
 
         Assert.False(_connectDefault.TryQueueStart());
+    }
+
+    /// <summary>A channel that is not in the list is not on.</summary>
+    [Fact]
+    public void An_empty_channel_list_does_not_count_as_landed()
+    {
+        var device = NewDevice(analog: 1);
+        Apply(device);
+        device.DataChannels.Clear();
+
+        Assert.True(_connectDefault.TryQueueStart());
     }
 
     private RecordingStreamingDevice NewDevice(int analog, int digital = 0)

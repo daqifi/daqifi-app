@@ -24,10 +24,10 @@ public class UpdateBlockerImportTests
         var viewModel = NewViewModel();
         Assert.Equal(UpdateBlocker.None, viewModel.CurrentUpdateBlocker());
 
-        viewModel.IsImportingPreviousSessions = true;
+        viewModel.PreviousVersionImportOffer.IsImporting = true;
         Assert.Equal(UpdateBlocker.LoggedDataBusy, viewModel.CurrentUpdateBlocker());
 
-        viewModel.IsImportingPreviousSessions = false;
+        viewModel.PreviousVersionImportOffer.IsImporting = false;
         Assert.Equal(UpdateBlocker.None, viewModel.CurrentUpdateBlocker());
     }
 

@@ -77,7 +77,7 @@ public sealed class MobileShellFailureTextTests
     {
         var views = Path.Combine(BindingFacts.RepoRoot(), "Daqifi.Avalonia", "Views");
 
-        var reads = new[] { "MobileShellViewModel.cs", "MobileFailureText.cs", "ConnectDefault.cs" }
+        var reads = new[] { "MobileShellViewModel.cs", "MobileFailureText.cs", "ConnectDefault.cs", "DiscoverySweep.cs" }
             .SelectMany(file => File.ReadLines(Path.Combine(views, file)))
             .Where(line => Regex.IsMatch(line, @"\.Message\b"))
             .Select(line => line.Trim())

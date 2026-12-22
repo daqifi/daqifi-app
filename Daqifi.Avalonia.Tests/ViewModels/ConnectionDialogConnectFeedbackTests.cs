@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device;
@@ -63,7 +64,7 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
         Assert.StartsWith("Could not connect to 'Bench board'.", viewModel.Value.WiFiConnectError);
         Assert.Contains("one connection at a time", viewModel.Value.WiFiConnectError);
         Assert.Contains(device, viewModel.Value.AvailableWiFiDevices);
-        Assert.NotNull(GetPrivateField(viewModel.Value, "_wifiFinder"));
+        Assert.NotNull(viewModel.Value.WiFiFinder);
         Assert.Null(viewModel.Value.ConnectingText);
     }
 
@@ -80,7 +81,7 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
 
         Assert.False(closeRequested);
         Assert.Null(viewModel.Value.WiFiConnectError);
-        Assert.NotNull(GetPrivateField(viewModel.Value, "_wifiFinder"));
+        Assert.NotNull(viewModel.Value.WiFiFinder);
     }
 
     [Fact]
@@ -179,7 +180,7 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
 
         await viewModel.Value.ConnectCommand.ExecuteAsync(viewModel.Value.SelectedWiFiDevices);
         viewModel.Value.HandleCoreWifiDeviceDiscovered(
-            GetPrivateField(viewModel.Value, "_wifiFinder"), new DeviceDiscoveredEventArgs(BoardAt("192.0.2.11")));
+            viewModel.Value.WiFiFinder, new DeviceDiscoveredEventArgs(BoardAt("192.0.2.11")));
         await viewModel.Value.ConnectCommand.ExecuteAsync(viewModel.Value.SelectedWiFiDevices);
 
         Assert.Equal(["192.0.2.10", "192.0.2.11"], targets);
@@ -200,7 +201,7 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
 
         await viewModel.Value.ConnectCommand.ExecuteAsync(viewModel.Value.SelectedWiFiDevices);
         viewModel.Value.HandleCoreWifiDeviceDiscovered(
-            GetPrivateField(viewModel.Value, "_wifiFinder"), new DeviceDiscoveredEventArgs(BoardAt("192.0.2.10")));
+            viewModel.Value.WiFiFinder, new DeviceDiscoveredEventArgs(BoardAt("192.0.2.10")));
 
         Assert.Same(row, Assert.Single(viewModel.Value.AvailableWiFiDevices));
         Assert.Same(row, Assert.Single(viewModel.Value.SelectedWiFiDevices));
@@ -269,6 +270,35 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
         Assert.Equal(
             "Could not connect to 'Mute board'. The device accepted the connection but did not answer. " +
             "Switch the device off and then on, wait 30 s, and connect again.",
+            viewModel.Value.WiFiConnectError);
+    }
+
+    /// <summary>
+    /// #1190: a discovered row has a serial number, and the board that accepts the connection does
+    /// not confirm it. It can be a different board, so the message says to search first.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "The device accepted the connection but did not confirm its serial number. If a " +
+                       "new scan finds your device and this occurs again, switch your device off and " +
+                       "then on, and wait 30 s.")]
+    [InlineData(true, "A different device answered at this address.")]
+    public async Task A_discovered_board_that_does_not_confirm_its_serial_says_search_again(
+        bool answers, string problem)
+    {
+        using var silent = new SilentLoopbackBoard();
+        using var other = new LoopbackBoard(new DaqifiOutMessage { DeviceSn = 456, DigitalPortNum = 16 });
+        using var viewModel = CreateViewModel(realConnect: true);
+        var device = new DaqifiStreamingDevice(BoardAt("127.0.0.1") with
+        {
+            SerialNumber = "123",
+            Port = answers ? other.Port : silent.Port,
+        });
+
+        await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { device });
+
+        Assert.Equal(
+            $"Could not connect to '{DeviceLabels.ForDiscovery(device)}'. {problem} " +
+            "Wait until the search finds your device again, and then click Connect.",
             viewModel.Value.WiFiConnectError);
     }
 
@@ -515,14 +545,6 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();
         return port;
-    }
-
-    private static object? GetPrivateField(ConnectionDialogViewModel viewModel, string fieldName)
-    {
-        var field = typeof(ConnectionDialogViewModel).GetField(
-            fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(field);
-        return field.GetValue(viewModel);
     }
 
     private static void SetPrivateField(ConnectionDialogViewModel viewModel, string fieldName, object? value)

@@ -3,22 +3,21 @@ using System.Reflection;
 using Avalonia.Threading;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Device;
-using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.DialogService;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using DeviceMode = Daqifi.Desktop.Device.DeviceMode;
 using Xunit;
-using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
 
 /// <summary>
 /// The ELAPSED chip in the Live Graph header. It used to show only for SD-card logging, so a lab
 /// tech streaming to the app could not see how long the run had been going. It now runs for any
-/// logging session: it starts at zero when the session starts, counts on a monotonic clock, and
-/// stops when the session ends.
+/// logging session: it starts at zero, counts on a monotonic clock from the first sample of a stream
+/// (#1108, <see cref="FirstSampleWaitTests"/>) or from the start of an SD-card log, and stops when the
+/// session ends.
 /// </summary>
 /// <remarks>
 /// In <see cref="AppHostCollection"/> because the <see cref="DaqifiViewModel.IsLogging"/> setter
@@ -30,6 +29,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 public sealed class LoggingElapsedTimerTests : IDisposable
 {
     private readonly DaqifiViewModel _viewModel;
+    private readonly LivePlotFeed _plot;
     private readonly ManualClock _clock = new();
     private readonly CultureInfo _culture = CultureInfo.CurrentCulture;
 
@@ -39,6 +39,7 @@ public sealed class LoggingElapsedTimerTests : IDisposable
         // The logger is shared with tests that switch it to SD recording.
         LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
         _viewModel = new DaqifiViewModel(new NullDialogService()) { LoggingClock = _clock };
+        _plot = new LivePlotFeed(_viewModel);
     }
 
     public void Dispose()
@@ -47,6 +48,7 @@ public sealed class LoggingElapsedTimerTests : IDisposable
         try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
         LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
         _viewModel.Dispose();
+        _plot.Dispose();
     }
 
     [Fact]
@@ -63,6 +65,7 @@ public sealed class LoggingElapsedTimerTests : IDisposable
         Assert.NotNull(timer);
         Assert.True(timer.IsEnabled);
         Assert.Equal(TimeSpan.FromSeconds(1), timer.Interval);
+        _plot.Sample();
 
         _clock.Advance(TimeSpan.FromSeconds(65));
         Assert.True(TickAnnouncesElapsed());
@@ -74,7 +77,9 @@ public sealed class LoggingElapsedTimerTests : IDisposable
     {
         _viewModel.ConnectedDevices.Add(new RecordingStreamingDevice("Nq1-STREAM"));
         _viewModel.IsLogging = true;
+        _plot.Sample();
         _clock.Advance(TimeSpan.FromMinutes(3));
+        Assert.Equal("00:03:00", _viewModel.LoggingElapsed);
 
         var announced = AnnouncementsOf(nameof(DaqifiViewModel.LoggingElapsed));
         _viewModel.IsLogging = false;
@@ -86,6 +91,7 @@ public sealed class LoggingElapsedTimerTests : IDisposable
         _clock.Advance(TimeSpan.FromMinutes(10));
         _viewModel.IsLogging = true;
         Assert.Equal("00:00:00", _viewModel.LoggingElapsed);
+        _plot.Sample();
         _clock.Advance(TimeSpan.FromSeconds(2));
         Assert.Equal("00:00:02", _viewModel.LoggingElapsed);
     }
@@ -129,6 +135,7 @@ public sealed class LoggingElapsedTimerTests : IDisposable
     public void TheHoursKeepCountingPastADay()
     {
         _viewModel.IsLogging = true;
+        _plot.Sample();
 
         _clock.Advance(new TimeSpan(1, 1, 2, 3));
 
@@ -224,24 +231,12 @@ public sealed class LoggingElapsedTimerTests : IDisposable
     [Fact]
     public void TheFirstSampleOnThePlot_ClearsTheHint()
     {
-        var plotter = new PlotLogger();
-        typeof(DaqifiViewModel).GetProperty(nameof(DaqifiViewModel.Plotter))!.SetValue(_viewModel, plotter);
         _viewModel.ConnectedDevices.Add(new RecordingStreamingDevice("Nq1-STREAM"));
         _viewModel.IsLogging = true;
         _clock.Advance(DaqifiViewModel.FirstSampleHintDelay);
         Assert.True(_viewModel.IsFirstSampleOverdue);
 
-        plotter.Log(new DataSample
-        {
-            ChannelName = "AI0",
-            DeviceName = "Nyquist",
-            DeviceSerialNo = "SN-1",
-            Type = ChannelType.Analog,
-            Color = "#FFD32F2F",
-            Value = 1.25,
-            TimestampTicks = 638000000000000000
-        });
-        plotter.DrainPendingSamples();
+        _plot.Sample();
 
         Assert.False(_viewModel.IsFirstSampleOverdue);
     }

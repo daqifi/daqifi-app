@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+using Avalonia.Media;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device.SdCard;
@@ -779,7 +780,8 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// digital port enable from its own set, so the app sends none of its own: the board gets one.
     /// The record also keeps the scale expression of each channel that applies one (#1345): not one
     /// that is off, and not one that the app refuses. The names are those of a recording to the app that
-    /// starts now, so two equal names stay apart, and a later rename does not change them.
+    /// starts now, so two equal names stay apart, and a later rename does not change them. The same
+    /// applies to the colours (#1378).
     /// </summary>
     [Theory]
     [InlineData("x * 2", false)]
@@ -799,16 +801,19 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         ai7.ScaleExpression = scaleOfAi7;
         ai7.IsScalingActive = ai7ScalingOn;
         ai5.Name = ai7.Name = "Motor temp";
+        ai5.ChannelColorBrush = Brush.Parse("#123456");
+        var defaultOfAi7 = ai7.ChannelColorText!;
         device.SwitchMode(DeviceMode.LogToDevice);
 
         // The user renames an input after the start command and before the board confirms it. The
-        // log keeps the names it started with (#1355).
+        // log keeps the names and the colours it started with (#1355, #1378).
         var renamed = 0;
         device.AfterSend = command =>
         {
             if (command.StartsWith("SYSTem:StartStreamData", StringComparison.Ordinal))
             {
                 ai5.Name = "Pump";
+                ai5.ChannelColorBrush = Brush.Parse("#654321");
                 renamed++;
             }
         };
@@ -825,6 +830,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         Assert.Equal(new Dictionary<int, string> { [5] = "x * 10 + 5" }, recorded.Scales);
         Assert.Equal(
             new Dictionary<string, string> { ["AI5"] = "Motor temp", ["AI7"] = "Motor temp (AI7)" }, recorded.Names);
+        Assert.Equal(new Dictionary<string, string> { ["AI5"] = "#ff123456", ["AI7"] = defaultOfAi7 }, recorded.Colors);
     }
 
     /// <summary>The record is found by serial and file name, and survives a new store instance.</summary>    /// <summary>The record is found by serial and file name, and survives a new store instance.</summary>

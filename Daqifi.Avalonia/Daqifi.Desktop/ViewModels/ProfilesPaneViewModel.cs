@@ -735,11 +735,13 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
         // Case 2 (post-confirm) and Case 3 (no profile active): activate the new one.
         DrawerError = string.Empty;
+        string? notApplied = null;
         ChangeDevices(() =>
         {
             if (anyActive != null) DeactivateProfile(anyActive);
-            ApplyProfileToDevices(profile, newMatches);
+            notApplied = ApplyProfileToDevices(profile, newMatches);
         });
+        if (notApplied != null) ShowError(profile, notApplied);
     }
 
     /// <summary>
@@ -942,11 +944,12 @@ public partial class ProfilesPaneViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Apply the channel + frequency intent of a profile to its matched devices: clear each device
-    /// with <see cref="ClearDevice"/>, then set the streaming frequency, add the profile's active
-    /// channels and subscribe them. Records the devices in <see cref="Profile.ActivatedDevices"/>
-    /// and flips <see cref="Profile.IsProfileActive"/> last.
+    /// Apply a profile to its matched devices: clear each device with <see cref="ClearDevice"/>, give
+    /// the profile's channels the name, scaling and colour it holds (#999), then set the streaming
+    /// frequency, add the channels and subscribe them. Records the devices in
+    /// <see cref="Profile.ActivatedDevices"/> and flips <see cref="Profile.IsProfileActive"/> last.
     /// </summary>
+    /// <returns>What could not be applied, for the drawer, or <see langword="null"/>.</returns>
     /// <remarks>
     /// Activation clears first because a profile is the device's whole channel set, not an
     /// addition to it (#520). <see cref="AbstractStreamingDevice.AddChannels"/> writes the ADC
@@ -955,33 +958,80 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// on before stayed active and subscribed in the app.
     /// </remarks>
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.ApplyProfileToDevices
-    private void ApplyProfileToDevices(Profile profile, Dictionary<ProfileDevice, IStreamingDevice> matches)
+    private string? ApplyProfileToDevices(Profile profile, Dictionary<ProfileDevice, IStreamingDevice> matches)
     {
-        var applied = matches.Select(m => Apply(m.Value, m.Key.SamplingFrequency, ResolveChannels(m.Key, m.Value))).ToList();
+        // Resolved before any name changes: an older entry finds its channel by the name.
+        var resolved = matches
+            .Select(m => (Entry: m.Key, Device: m.Value, Channels: ResolveChannels(m.Key, m.Value)))
+            .ToList();
+
+        var applied = resolved
+            .Select(r => Apply(r.Device, r.Entry.SamplingFrequency, r.Channels.Select(c => (c.Channel, c.Entry.Settings)).ToList()))
+            .ToList();
 
         profile.ActivatedDevices.Clear();
         profile.ActivatedDevices.AddRange(applied);
         profile.IsProfileActive = true;
         _logger.AddBreadcrumb("profile", $"Profile activated: {profile.Name}");
+
+        return NotAppliedMessage(profile.Name, resolved
+            .SelectMany(r => r.Entry.Channels.Where(e => e.IsChannelActive).Select(entry => (
+                Entry: entry,
+                Label: resolved.Count == 1 ? entry.Name : $"{entry.Name} ({r.Device.DeviceDisplayName})",
+                Channel: (IChannel?)r.Channels.FirstOrDefault(c => ReferenceEquals(c.Entry, entry)).Channel))));
     }
 
     /// <summary>
-    /// Clear the device, set the rate, add and subscribe the channels, and say what was applied.
+    /// What the drawer says when a profile is on but the app could not apply all of it (#999): a
+    /// channel that the device does not have, a scale expression that the app refuses, or a colour
+    /// that is not a colour. The rest of the profile is applied. <see langword="null"/> when all of
+    /// it is.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private static string? NotAppliedMessage(
+        string profileName, IEnumerable<(ProfileChannel Entry, string Label, IChannel? Channel)> channels)
+    {
+        var all = channels.ToList();
+        string[] sentences =
+        [
+            Sentence(c => c.Channel == null, "the device does not have this channel."),
+            Sentence(c => c.Entry.Settings != null && c.Channel is { ShowsScaleExpressionError: true },
+                "raw values, not scaled. The app cannot use the scale expression. Correct it in the channel settings."),
+            Sentence(c => c.Channel != null && c.Entry.Settings?.Color is { } color && !global::Avalonia.Media.Color.TryParse(color, out _),
+                "the default colour. The app cannot read the colour in the profile."),
+        ];
+        var problems = string.Join(" ", sentences.Where(s => s.Length > 0));
+        return problems.Length == 0 ? null : $"'{profileName}' is active, but the app could not apply all of it. {problems}";
+
+        string Sentence(Func<(ProfileChannel Entry, string Label, IChannel? Channel), bool> isProblem, string what)
+        {
+            var labels = all.Where(isProblem).Select(c => c.Label).ToList();
+            return labels.Count == 0 ? string.Empty : $"{string.Join(", ", labels)}: {what}";
+        }
+    }
+
+    /// <summary>
+    /// Clear the device, give the channels their settings, set the rate, add and subscribe the
+    /// channels, and say what was applied. A channel with no settings keeps those it has. The
+    /// settings change while every channel is off, so no value mixes two scalings.
     /// </summary>
     // Downstream-only: extracted from ApplyProfileToDevices so a reconnect can apply one device again.
-    private static ActivatedDevice Apply(IStreamingDevice device, int rate, List<IChannel> channels)
+    private static ActivatedDevice Apply(
+        IStreamingDevice device, int rate, List<(IChannel Channel, ChannelUserSettings? Settings)> given)
     {
+        var channels = given.Select(g => g.Channel).ToList();
         ClearDevice(device);
+        ConnectionManager.Instance.GiveChannelSettings(given);
         device.StreamingFrequency = rate;
         device.AddChannels(channels);
         foreach (var ch in channels) LoggingManager.Instance.Subscribe(ch);
-        return new ActivatedDevice(device, rate, channels.Select(c => (c.TypeString, c.Index)).ToList());
+        return new ActivatedDevice(device, rate, given.Select(g => (g.Channel.TypeString, g.Channel.Index, g.Settings)).ToList());
     }
 
     /// <summary>
     /// Apply each active profile again to a board that its activation configured and that has
     /// connected again (<see cref="IsSameBoard"/>): the same rate and the same inputs, by channel
-    /// type and input number. The new device object replaces the old one in
+    /// type and input number, and for a board with no serial number their settings (#999). The new device object replaces the old one in
     /// <see cref="Profile.ActivatedDevices"/>. The active flag does not change (#829).
     /// </summary>
     /// <remarks>
@@ -1007,9 +1057,14 @@ public partial class ProfilesPaneViewModel : ObservableObject
                 if (profile.ActivatedDevices.Any(a => ReferenceEquals(a.Device, device))) continue;
                 if (profile.ActivatedDevices.FirstOrDefault(a => IsSameBoard(a.Device, device)) is not { } previous) continue;
 
+                // The connect gave a board with a serial number its last settings back, and the user
+                // can have changed them since the activation. A board without one has the defaults.
+                var remembered = !string.IsNullOrWhiteSpace(device.DeviceSerialNo);
                 var channels = previous.Inputs
-                    .Select(input => device.DataChannels.FirstOrDefault(c => c.TypeString == input.Type && c.Index == input.Index))
-                    .OfType<IChannel>()
+                    .SelectMany(input => device.DataChannels
+                        .Where(c => c.TypeString == input.Type && c.Index == input.Index)
+                        .Take(1)
+                        .Select(c => (c, remembered ? null : input.Settings)))
                     .ToList();
                 if (channels.Count != previous.Inputs.Count)
                 {
@@ -1085,7 +1140,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         device.RemoveAllChannels();
     }
 
-    /// <summary>The connected device's channels that a profile entry switches on.</summary>
+    /// <summary>The connected device's channels that a profile entry switches on, each with its entry.</summary>
     /// <remarks>
     /// An entry that holds the input number it captured resolves by type and input number: the name
     /// is a label, and two channels can share one, so by name a profile that captured only the
@@ -1095,16 +1150,16 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// <see cref="AmbiguousOlderEntry"/> refuses the case where a name alone cannot say which.
     /// </remarks>
     // Downstream-only: extracted from ApplyProfileToDevices so activation can check it first.
-    private static List<IChannel> ResolveChannels(ProfileDevice pd, IStreamingDevice device)
+    private static List<(ProfileChannel Entry, IChannel Channel)> ResolveChannels(ProfileDevice pd, IStreamingDevice device)
     {
-        var resolved = new List<IChannel>();
+        var resolved = new List<(ProfileChannel Entry, IChannel Channel)>();
         foreach (var entry in pd.Channels.Where(c => c.IsChannelActive))
         {
             var channel = device.DataChannels.FirstOrDefault(x =>
                 x.TypeString == entry.Type.Trim()
                 && (entry.Index is int index ? x.Index == index : x.Name == entry.Name.Trim())
-                && !resolved.Contains(x));
-            if (channel != null) resolved.Add(channel);
+                && resolved.All(r => !ReferenceEquals(r.Channel, x)));
+            if (channel != null) resolved.Add((entry, channel));
         }
 
         return resolved;
@@ -1236,6 +1291,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
                     Type = c.Type,
                     IsChannelActive = c.IsChannelActive,
                     Index = c.Index,
+                    Settings = c.Settings,
                 }).ToList(),
             })),
         };
@@ -1298,18 +1354,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
                 Channels = [],
             };
 
-            foreach (var channelItem in deviceItem.ChannelItems.Where(c => c.IsSelected))
-            {
-                pd.Channels.Add(new ProfileChannel
-                {
-                    Name = channelItem.Channel.Name,
-                    Type = channelItem.Channel.TypeString,
-                    Index = channelItem.Channel.Index,
-                    IsChannelActive = true,
-                    SerialNo = channelItem.Channel.DeviceSerialNo,
-                });
-            }
-
+            pd.Channels.AddRange(deviceItem.ChannelItems.Where(c => c.IsSelected).Select(c => Capture(c.Channel)));
             profile.Devices.Add(pd);
         }
 
@@ -1321,6 +1366,18 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
         CloseDrawer();
     }
+
+    /// <summary>The profile entry that switches a channel on with the settings it has now (#999).</summary>
+    // Downstream-only: extracted from SaveNewProfile and SaveCurrentSettings.
+    private static ProfileChannel Capture(IChannel channel) => new()
+    {
+        Name = channel.Name,
+        Type = channel.TypeString,
+        Index = channel.Index,
+        IsChannelActive = true,
+        SerialNo = channel.DeviceSerialNo,
+        Settings = ConnectionManager.AllChannelSettingsOf(channel),
+    };
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.SaveCurrentSettings
     private void SaveCurrentSettings()
@@ -1369,14 +1426,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
                 SamplingFrequency = device.StreamingFrequency,
                 Channels = ChannelOrder.ByHardwarePlace(device.DataChannels.ToList())
                     .Where(c => c.IsActive)
-                    .Select(c => new ProfileChannel
-                    {
-                        Name = c.Name,
-                        Type = c.TypeString,
-                        Index = c.Index,
-                        IsChannelActive = true,
-                        SerialNo = c.DeviceSerialNo,
-                    })
+                    .Select(Capture)
                     .ToList(),
             };
             profile.Devices.Add(pd);
