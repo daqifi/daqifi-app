@@ -26,10 +26,7 @@ using BreadcrumbLevel = Daqifi.Desktop.Common.Loggers.BreadcrumbLevel;
 using CoreDeviceFactory = Daqifi.Core.Device.DaqifiDeviceFactory;
 // Aliased for the same reason: Daqifi.Core.Device.Discovery declares a ConnectionType that would
 // be ambiguous with Daqifi.Desktop.Device's.
-using IDeviceFinder = Daqifi.Core.Device.Discovery.IDeviceFinder;
 using IDeviceInfo = Daqifi.Core.Device.Discovery.IDeviceInfo;
-using MdnsDeviceFinder = Daqifi.Core.Device.Discovery.MdnsDeviceFinder;
-using WifiDeviceFinder = Daqifi.Core.Device.Discovery.WifiDeviceFinder;
 
 namespace Daqifi.Avalonia.Views;
 
@@ -41,10 +38,7 @@ namespace Daqifi.Avalonia.Views;
 /// </summary>
 public partial class MobileShellViewModel : ObservableObject, IChannelSelectionHost, IDisposable
 {
-    private CancellationTokenSource? _cts;
-    private Task? _scanTask;
     private bool _scanOwnsStatus;
-    private readonly HashSet<(string Address, int Port, ulong Serial)> _staleTargets = [];
     private bool _connecting;
     // Base type, not the concrete WiFi device: the Stream tab drives whichever
     // transport connected — a WiFi DaqifiStreamingDevice OR a USB UsbStreamingDevice
@@ -77,31 +71,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
     }
 
-    public ObservableCollection<MobileDeviceItem> Devices { get; } = [];
+    public ObservableCollection<MobileDeviceItem> Devices => Discovery.Devices;
 
-    /// <summary>
-    /// How the discovery sweep makes its finder, how long one pass listens for replies, how long
-    /// the sweep waits before it broadcasts again, and how long the whole sweep runs before it ends
-    /// by itself. See <see cref="RunDiscoveryPassesAsync"/> and <see cref="Scan"/>.
-    /// </summary>
-    /// <remarks>
-    /// Fields, not constants, only so the tests can script the finder and run the loop at a test
-    /// cadence; nothing in the app assigns them. The same seam as the connect dialog's
-    /// <c>_createWifiFinder</c>: a real <see cref="WifiDeviceFinder"/> binds UDP 30303 on every NIC,
-    /// and a test must not sweep a developer's attached board.
-    /// </remarks>
-    internal Func<WifiDeviceFinder> CreateWifiFinder = static () => new WifiDeviceFinder();
-
-    /// <summary>
-    /// The mDNS finder a sweep runs beside the broadcast pass (issue #333), or <c>null</c> for none.
-    /// A seam for the same reason as <see cref="CreateWifiFinder"/>: a test must not browse a
-    /// developer's network.
-    /// </summary>
-    internal Func<IDeviceFinder?> CreateMdnsFinder = static () => new MdnsDeviceFinder();
-
-    internal TimeSpan WifiPassWindow = TimeSpan.FromSeconds(3);
-    internal TimeSpan WifiPassPause = TimeSpan.FromMilliseconds(1500);
-    internal TimeSpan WifiSweepLimit = TimeSpan.FromSeconds(30);
+    /// <summary>The WiFi scan. Internal so that the tests can script its finders and times.</summary>
+    internal DiscoverySweep Discovery { get; }
 
     /// <summary>
     /// Marshals a discovery result onto the UI thread. A seam only because the test project runs no
@@ -124,6 +97,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             () => WatchdogClock,
             action => PostToUiThread(action),
             device => { if (ReferenceEquals(_connected, device) && !IsStreaming) { StreamToggle(); } });
+        Discovery = new DiscoverySweep(
+            action => PostToUiThread(action),
+            (reply, key) => new MobileDeviceItem(this, reply, key),
+            ex => ReportFailure("Mobile: the WiFi scan failed", ex));
+        Discovery.DeviceListed += () => ReportScanStatus($"{CountOf(Devices.Count, "device")} found — tap one to connect.");
+        Discovery.Ended += OnSweepEnded;
         // Static, so this subscription outlives the view-model unless Dispose runs — which it
         // does when MobileShellView is detached (ViewAttachmentLifetime, #763).
         MobileUsbConnector.AvailabilityChanged += OnUsbAvailabilityChanged;
@@ -536,7 +515,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         : !IsConnected && Status == _lostConnectionStatus ? _reconnectHint
         : IsConnected ? "Select your inputs and start streaming to see live data."
         : Devices.Count > 0 ? "Tap your device in the list to connect."
-        : IsScanning ? $"This takes up to {WifiSweepLimit.TotalSeconds:0} seconds."
+        : IsScanning ? $"This takes up to {Discovery.WifiSweepLimit.TotalSeconds:0} seconds."
         : NoDevicePlotDetail;
 
     /// <summary>The plot card's body with no device: it names the button above the card (#1217).</summary>
@@ -1055,99 +1034,36 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             StopScan();
             return;
         }
-        Devices.Clear();
-        _staleTargets.Clear();
         ScanFoundNothing = false;
         _scanOwnsStatus = !_connecting;
         ReportScanStatus(ScanningStatus);
         IsScanning = true;
         AppLogger.Instance.AddBreadcrumb("ui", "Tapped Scan — discovery started (UDP 30303)");
-
-        var cts = new CancellationTokenSource();
-        _cts = cts;
-        var token = cts.Token;
-        var createFinder = CreateWifiFinder;
-        var createMdnsFinder = CreateMdnsFinder;
-        var recentDevices = StreamingFrequencyMemory.RecentWifiDevices;
-        var window = WifiPassWindow;
-        var pause = WifiPassPause;
-        var limit = WifiSweepLimit;
-        _scanTask = Task.Run(async () =>
-        {
-            // Hold the platform discovery scope for the whole sweep — on
-            // Android this is the WifiManager MulticastLock that lets the
-            // UDP replies through the WiFi power-save filter. Core's finder
-            // needs it exactly as much as the old local sweep did.
-            using var scope = NetworkDiscoveryScope.Enter();
-            try
-            {
-                // The broadcast pass, plus a unicast query to each WiFi device that connected
-                // before and an mDNS browse, so a board on a network that drops broadcast is still
-                // listed (#837, #333). The multicast lock above lets the mDNS replies through too.
-                using var finder = new RecentWifiDeviceFinder(createFinder(), recentDevices, createMdnsFinder());
-                finder.ReplyReceived += (_, e) => OnDeviceFound(e.DeviceInfo, cts);
-                // A sweep has a time limit (#591). It used to run until the user tapped Stop, so
-                // a scan on a network with no device never gave a result, and it kept the
-                // multicast lock (and kept broadcasting) for as long as nobody came back to stop
-                // it. The limit allows several passes, because one pass is not reliable (#516).
-                using var sweep = CancellationTokenSource.CreateLinkedTokenSource(token);
-                sweep.CancelAfter(limit);
-                await RunDiscoveryPassesAsync(finder, window, pause, sweep.Token);
-            }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested)
-            {
-                // The time limit ended the sweep, not a stop. Only if THIS sweep is still the
-                // current one — the same rule as the fault path below.
-                PostToUiThread(() =>
-                {
-                    if (!ReferenceEquals(_cts, cts)) { return; }
-                    EndScanSweep();
-                    ScanFoundNothing = Devices.Count == 0;
-                    ReportScanStatus(ScanFoundNothing
-                        ? NoDeviceFoundStatus
-                        : $"Scan finished — {CountOf(Devices.Count, "device")} found — tap one to connect.");
-                    AppLogger.Instance.AddBreadcrumb(
-                        "discovery", $"Discovery reached its time limit — {Devices.Count} device(s) found");
-                });
-            }
-            catch (OperationCanceledException) { /* stop requested */ }
-            catch (Exception ex)
-            {
-                var reason = ReportFailure("Mobile: the WiFi scan failed", ex);
-                PostToUiThread(() =>
-                {
-                    // Only if THIS sweep is still the current one: the user may have tapped Scan
-                    // again in the meantime, and ending that newer sweep would release a lock it
-                    // is still relying on. A sweep that was already stopped (by the user, a
-                    // connect or the app going to the background) has said why, and its fault
-                    // must not overwrite that (#591 review).
-                    if (!ReferenceEquals(_cts, cts)) { return; }
-                    ReportScanStatus($"Scan failed. {reason}");
-                    // The sweep is over and the scope already released by the time this runs,
-                    // so the button must stop offering to stop it — otherwise the next tap
-                    // lands on the stop branch above and the user has to tap Scan twice to
-                    // scan again (#359).
-                    EndScanSweep();
-                });
-            }
-        }, token);
+        Discovery.Start(StreamingFrequencyMemory.RecentWifiDevices);
     }
 
-    /// <summary>
-    /// End the discovery sweep: cancel it, which disposes the platform discovery scope the
-    /// sweep holds (on Android, releases the <c>WifiManager.MulticastLock</c>), and clear the
-    /// scanning state so the button reads "Scan for devices" again.
-    /// </summary>
-    /// <remarks>
-    /// Leaves <see cref="Status"/> alone — every caller says its own thing about why the sweep
-    /// ended, and a connect in particular has a far more useful line to show.
-    /// </remarks>
+    /// <summary>The sweep ended by itself: at its time limit, or on a fault with this reason.</summary>
+    private void OnSweepEnded(string? failure)
+    {
+        IsScanning = false;
+        if (failure != null)
+        {
+            ReportScanStatus($"Scan failed. {failure}");
+            return;
+        }
+        ScanFoundNothing = Devices.Count == 0;
+        ReportScanStatus(ScanFoundNothing
+            ? NoDeviceFoundStatus
+            : $"Scan finished — {CountOf(Devices.Count, "device")} found — tap one to connect.");
+        AppLogger.Instance.AddBreadcrumb(
+            "discovery", $"Discovery reached its time limit — {Devices.Count} device(s) found");
+    }
+
+    /// <summary>Ends the sweep. The caller says why in <see cref="Status"/>.</summary>
     private void EndScanSweep()
     {
         IsScanning = false;
-        _cts?.Cancel();
-        _cts?.Dispose();
-        _cts = null;
+        Discovery.End();
     }
 
     /// <summary>
@@ -1177,89 +1093,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     /// <summary>"1 device", "2 devices" — status text without "(s)" (#867).</summary>
     internal static string CountOf(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
-
-    /// <summary>
-    /// Run Core's WiFi finder pass after pass until <paramref name="token"/> is cancelled: listen
-    /// for <paramref name="window"/>, wait <paramref name="pause"/>, broadcast again.
-    /// </summary>
-    /// <remarks>
-    /// The repetition is the point, not a leftover. On a Galaxy A16 (#516), ONE
-    /// <c>DiscoverAsync</c> window found the bench board in only 4 of 8 scans, while a sweep that
-    /// kept broadcasting found it almost every time. A pass that misses costs the user one more
-    /// pass, not a "no devices" result. Each pass is its own window: the finder reports a device
-    /// through its <c>DeviceDiscovered</c> event as each reply arrives, so the
-    /// caller dedupes across passes.
-    /// <para>
-    /// A pass that ends because its own window closed is a normal pass, even when the finder
-    /// reports it as a cancellation. Only <paramref name="token"/> ends the loop, with
-    /// <see cref="OperationCanceledException"/>.
-    /// </para>
-    /// </remarks>
-    internal static async Task RunDiscoveryPassesAsync(
-        IDeviceFinder finder, TimeSpan window, TimeSpan pause, CancellationToken token)
-    {
-        while (true)
-        {
-            token.ThrowIfCancellationRequested();
-
-            // Core 2.0 takes the pass window as a timeout: reaching it returns what the pass found
-            // (the replies already went to DeviceDiscovered), and only a real stop throws.
-            await finder.DiscoverAsync(window, token).ConfigureAwait(false);
-
-            await Task.Delay(pause, token).ConfigureAwait(false);
-        }
-    }
-
-    /// <param name="device">The device that replied.</param>
-    /// <param name="sweep">
-    /// The sweep that heard it. A reply posted just before that sweep was stopped can run after
-    /// the stop; it must not change the list or the status that the stop wrote (#591 review).
-    /// </param>
-    private void OnDeviceFound(IDeviceInfo device, CancellationTokenSource sweep)
-    {
-        if (device.IpAddress == null) { return; }
-        PostToUiThread(() =>
-        {
-            if (!ReferenceEquals(_cts, sweep)) { return; }
-            RefreshDiscoveryRow(device);
-        });
-    }
-
-    // One board can change addresses between passes, or another board can take its
-    // address. Resolve both before updating the list, on the UI thread (#1097, #1098).
-    internal void RefreshDiscoveryRow(IDeviceInfo reply)
-    {
-        if (reply.IpAddress is not { } ip) { return; }
-        var key = ip.ToString();
-        // Do not let a sparse repeat of a refused target silently bypass its serial check.
-        // Another serial or a new TCP port can still be selected and verified normally.
-        var serial = WifiIdentity.Serial(reply.SerialNumber);
-        if (_staleTargets.Any(t => t.Address == key && t.Port == reply.Port
-            && (serial == null || t.Serial == serial))) { return; }
-
-        var atAddress = Devices.FirstOrDefault(d => d.Key == key);
-        var same = Devices.FirstOrDefault(d => WifiIdentity.SameBoard(d.Device, reply) == true);
-        if (same != null && atAddress != null && !ReferenceEquals(same, atAddress))
-        {
-            Devices.Remove(atAddress);
-        }
-
-        var row = same ?? atAddress;
-        if (row == null)
-        {
-            Devices.Add(new MobileDeviceItem(this, reply, key));
-        }
-        else
-        {
-            // A different serial at a reused IP gets a clean row. Do not inherit the
-            // previous board's name, serial, capabilities or MAC.
-            var next = WifiIdentity.SameBoard(row.Device, reply) == false
-                ? reply : WifiIdentity.Refresh(row.Device, reply);
-            if (WifiIdentity.SameTarget(next, row.Device)) { return; }
-            Devices[Devices.IndexOf(row)] = new MobileDeviceItem(this, next, key);
-        }
-        ReportScanStatus($"{CountOf(Devices.Count, "device")} found — tap one to connect.");
-    }
 
     // Discovery keeps updating the list after a failed connect (#359). Only a fresh scan
     // can take the status line back from the connection attempt or its result (#1087).
@@ -1387,12 +1220,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     internal void RejectStaleTarget(string endpoint, int port, WifiIdentityException mismatch)
     {
-        // A newer reply may already have replaced the stale row during the
-        // connect. Keep that row and ignore old announcements until a new scan.
-        _staleTargets.Add((endpoint, port, mismatch.Expected));
-        var stale = Devices.FirstOrDefault(d => d.Key == endpoint && d.Device.Port == port
-            && WifiIdentity.Serial(d.Device.SerialNumber) == mismatch.Expected);
-        if (stale != null) { Devices.Remove(stale); }
+        Discovery.Reject(endpoint, port, mismatch.Expected);
         Status = $"{mismatch.Message} Scan again and select your device.";
     }
 

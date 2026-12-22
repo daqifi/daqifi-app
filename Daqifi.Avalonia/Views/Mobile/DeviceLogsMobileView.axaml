@@ -339,10 +339,10 @@
 
     <!-- Busy overlay -->
     <Border Grid.RowSpan="2" IsVisible="{Binding IsBusy}" Background="{DynamicResource Scrim}">
-      <!-- The message has a count of samples and no percentage, so the bar moves. Cancel (#1252): a
+      <!-- The bar fills while a log arrives from the card, and moves for the rest. Cancel (#1252): a
            stalled card download otherwise holds the screen for 90 s. -->
       <mobile:MobileBusyCard Message="{Binding BusyMessage}" MessageAutomationId="DeviceLogsBusyMessage"
-                             IsBarMoving="{Binding IsBusy}"
+                             Percent="{Binding BusyPercent, TargetNullValue=0}" IsBarMoving="{Binding IsBusyBarMoving}"
                              CanCancel="{Binding CanCancelBusyOperation}" CancelCommand="{Binding CancelBusyOperationCommand}"
                              CancelAutomationId="DeviceLogsCancelButton" />
     </Border>

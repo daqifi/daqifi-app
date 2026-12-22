@@ -790,8 +790,8 @@ public partial class ConnectionManager : ObservableObject
     /// </para>
     /// <para>
     /// Keyed by the device's serial number, so a device without one records nothing. Only the
-    /// inputs the device has at the connect are followed. An active profile applied after this
-    /// sets the active channels and the rate only, so it does not undo these settings.
+    /// inputs the device has at the connect are followed. An active profile applied again after this
+    /// leaves the settings of a device with a serial number as they are.
     /// Best effort: a failure is logged and the connect goes on with the defaults.
     /// </para>
     /// </remarks>
@@ -852,31 +852,57 @@ public partial class ConnectionManager : ObservableObject
     }
 
     /// <summary>
-    /// Gives <paramref name="channel"/> remembered settings. The expression goes first, so scaling
-    /// is turned on with its expression in place. A colour that is not a colour is ignored, and the
-    /// channel keeps its default colour.
+    /// Gives <paramref name="channel"/> the settings, in place of all those it has. The expression
+    /// goes first, so scaling is turned on with its expression in place. A colour that is not a
+    /// colour gives the default colour of the input, and an expression that the app refuses gives
+    /// raw values (<see cref="IChannel.ShowsScaleExpressionError"/>).
     /// </summary>
     internal static void ApplyChannelSettings(IChannel channel, ChannelUserSettings settings)
     {
         channel.Name = settings.Name;
-        if (settings.ScaleExpression is not null)
-        {
-            channel.ScaleExpression = settings.ScaleExpression;
-        }
+        channel.ScaleExpression = settings.ScaleExpression ?? string.Empty;
         channel.IsScalingActive = settings.IsScalingActive;
-        if (settings.Color is not null && Color.TryParse(settings.Color, out var color))
+        channel.ChannelColorBrush = settings.Color is not null && Color.TryParse(settings.Color, out var color)
+            ? new ImmutableSolidColorBrush(color)
+            : ChannelColorManager.Instance.ColorFor(channel.Type, channel.Index);
+    }
+
+    /// <summary>
+    /// Gives channels of connected devices the settings that a profile holds for them (issue #999).
+    /// A channel with none keeps those it has. They are recorded as a change by the user is, with
+    /// one write of the settings file for all of them.
+    /// </summary>
+    internal void GiveChannelSettings(IEnumerable<(IChannel Channel, ChannelUserSettings? Settings)> given)
+    {
+        void Give()
         {
-            channel.ChannelColorBrush = new ImmutableSolidColorBrush(color);
+            foreach (var (channel, settings) in given)
+            {
+                if (settings is not null) { ApplyChannelSettings(channel, settings); }
+            }
         }
+
+        if (_settings() is { } store) { store.SaveChannelSettingsOnce(Give); }
+        else { Give(); }
     }
 
     /// <summary>
     /// The settings of <paramref name="channel"/> as <see cref="DaqifiSettings"/> remembers them, or
     /// <c>null</c> when they are all the defaults: the name of the pin, no expression, scaling off
-    /// and the default colour of the input. A colour equal to the default is stored as no colour,
-    /// so it follows the default palette when that changes.
+    /// and the default colour of the input.
     /// </summary>
     internal static ChannelUserSettings? ChannelSettingsOf(IChannel channel)
+    {
+        var settings = AllChannelSettingsOf(channel);
+        return settings == new ChannelUserSettings(channel.PhysicalName, null, false, null) ? null : settings;
+    }
+
+    /// <summary>
+    /// The settings of <paramref name="channel"/>, also when they are the defaults, as a profile
+    /// holds them. A colour equal to the default is stored as no colour, so it follows the default
+    /// palette when that changes.
+    /// </summary>
+    internal static ChannelUserSettings AllChannelSettingsOf(IChannel channel)
     {
         var color = DataSample.FormatColor(channel.ChannelColorBrush);
         if (color == DataSample.FormatColor(ChannelColorManager.Instance.ColorFor(channel.Type, channel.Index)))
@@ -885,8 +911,7 @@ public partial class ConnectionManager : ObservableObject
         }
 
         var expression = string.IsNullOrEmpty(channel.ScaleExpression) ? null : channel.ScaleExpression;
-        var isDefault = channel.Name == channel.PhysicalName && expression is null && !channel.IsScalingActive && color is null;
-        return isDefault ? null : new ChannelUserSettings(channel.Name, expression, channel.IsScalingActive, color);
+        return new ChannelUserSettings(channel.Name, expression, channel.IsScalingActive, color);
     }
 
     /// <summary>

@@ -64,7 +64,7 @@ Tracked in daqifi-app#104.
 
 ## Before submitting
 
-- Make sure the scan timings above still match `MobileShellViewModel` (`WifiPassWindow` 3 s,
+- Make sure the scan timings above still match `DiscoverySweep` (`WifiPassWindow` 3 s,
   `WifiPassPause` 1.5 s, `WifiSweepLimit` 30 s on 2026-11-29) and the query still matches Core's
   `WifiDeviceFinder`. In Core 2.0.0 the finder sends only `DAQiFi?\r\n`. It uses
   `Discovery: Who is out there?` only to reject its own echoes, so do not describe that string as

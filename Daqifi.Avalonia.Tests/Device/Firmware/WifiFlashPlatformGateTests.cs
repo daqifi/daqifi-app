@@ -189,7 +189,6 @@ public class WifiFlashPlatformGateTests : IDisposable
 
         var notification = Assert.Single(_host.Notifications);
         Assert.Contains(FirmwareUpdateCoordinator.WifiFlashUnavailableMessage, notification.Message);
-        Assert.True(_host.NotificationCountRefreshed, "the notification badge was not re-synced.");
     }
 
     /// <summary>

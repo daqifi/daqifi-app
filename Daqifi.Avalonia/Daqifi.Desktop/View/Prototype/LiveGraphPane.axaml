@@ -637,8 +637,8 @@
                     </oxy:PlotView.IsVisible>
                     <!-- On a Windows touch screen a one-finger drag pans and a pinch zooms (#1174),
                          and like a mouse pan it holds the live view (#499). The stock controller only
-                         shows the tracker for a finger. The mouse, wheel and key gestures stay the
-                         stock ones. -->
+                         shows the tracker for a finger. A click shows the nearest recorded sample
+                         (#1212). The other mouse, wheel and key gestures stay the stock ones. -->
                     <oxy:PlotView.Controller>
                         <views:TouchPlotController KeepsDataInView="False"/>
                     </oxy:PlotView.Controller>
