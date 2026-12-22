@@ -108,7 +108,7 @@
         <Viewbox x:Name="BusyShort" Classes="busyLine" StretchDirection="DownOnly">
           <TextBlock x:Name="BusyShortText" Classes="busyText" Text="{Binding $parent[mobile:MobileBusyCard].ShortText}" />
         </Viewbox>
-        <Button x:Name="BusyCancel" Content="Cancel" Theme="{StaticResource PillButton}"
+        <Button x:Name="BusyCancel" Content="Cancel" IsCancel="True" Theme="{StaticResource PillButton}"
                 Command="{Binding $parent[mobile:MobileBusyCard].CancelCommand}"
                 IsVisible="{Binding $parent[mobile:MobileBusyCard].CanCancel}"
                 AutomationProperties.AutomationId="{Binding $parent[mobile:MobileBusyCard].CancelAutomationId}"

@@ -572,22 +572,24 @@
                                                 <StackPanel>
 
                                                     <!-- Device header -->
-                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                                    <WrapPanel Margin="0,0,0,12">
                                                         <Border Background="{DynamicResource SurfaceActive}"
                                                                 BorderBrush="{DynamicResource BorderBright}"
                                                                 BorderThickness="1"
                                                                 CornerRadius="3"
-                                                                Padding="8,4">
+                                                                Padding="8,4"
+                                                                Margin="0,0,10,0">
                                                             <TextBlock Text="{Binding DeviceLabel}"
                                                                        Foreground="{DynamicResource TextPrimary}"
+                                                                       TextWrapping="Wrap"
                                                                        FontSize="11" FontWeight="SemiBold"/>
                                                         </Border>
                                                         <TextBlock Text="{Binding DeviceSerialNo, Converter={StaticResource SerialDisplay}}"
                                                                    Foreground="{DynamicResource TextTertiary}"
                                                                    FontSize="10"
                                                                    VerticalAlignment="Center"
-                                                                   Margin="10,0,0,0"/>
-                                                    </StackPanel>
+                                                                   Margin="0,4"/>
+                                                    </WrapPanel>
 
                                                     <!-- Frequency (issue #798): the slider moves through stops (1, 2, 5 ...
                                                          then MaxSamplingFrequency); the box takes any exact rate. -->

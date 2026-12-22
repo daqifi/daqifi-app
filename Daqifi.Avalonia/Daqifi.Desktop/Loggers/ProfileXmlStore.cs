@@ -304,6 +304,9 @@ internal sealed class ProfileXmlStore
             {
                 DeviceName = (string)d.Element("DeviceName"),
                 DevicePartName = (string)d.Element("DevicePartNumber"),
+                // Absent in files saved before #1415 and for a board with no name. An older version
+                // ignores the element.
+                FriendlyName = (string?)d.Element("FriendlyName"),
                 MacAddress = (string)d.Element("MACAddress"),
                 DeviceSerialNo = ReadDeviceSerial(d),
                 InvalidSerialHex = ReadInvalidSerialHex(d),
@@ -412,6 +415,9 @@ internal sealed class ProfileXmlStore
                 select new XElement("Device",
                     new XElement("DeviceName", XmlText(device.DeviceName)),
                     new XElement("DevicePartNumber", XmlText(device.DevicePartName)),
+                    string.IsNullOrWhiteSpace(device.FriendlyName)
+                        ? null
+                        : new XElement("FriendlyName", XmlText(device.FriendlyName)),
                     new XElement("MACAddress", XmlText(device.MacAddress)),
                     new XElement("DeviceSerialNo", XmlText(device.DeviceSerialNo)),
                     // The serial as the app shows it, for a person who edits the file (#553). Left
