@@ -1,0 +1,90 @@
+using System.IO;
+using System.Net.Sockets;
+using Daqifi.Core.Communication.Consumers;
+using Daqifi.Core.Communication.Producers;
+using Daqifi.Core.Communication.Transport;
+using Daqifi.Core.Device;
+using Daqifi.Core.Device.SdCard;
+using Daqifi.Desktop.Device;
+
+namespace Daqifi.Desktop.Helpers;
+
+/// <summary>
+/// What the user reads when an operation on a device throws, on the desktop and on the phone (#1177,
+/// #1439): what occurred and what to do next, in the words of the app. The caller logs the exception.
+/// </summary>
+internal static class FailureText
+{
+    /// <summary>The text for an exception that <see cref="Describe"/> does not know.</summary>
+    internal const string Unexpected =
+        "An unexpected error occurred. Try again. If the problem continues, restart the app.";
+
+    /// <summary>
+    /// What went wrong and what the user can do. The caller says which operation failed, before this text.
+    /// </summary>
+    /// <remarks>
+    /// Never the exception's own message for an exception it does not know: that text is written
+    /// for a developer ("A task was canceled.") and gives no next step. The exceptions that the app
+    /// writes for a person (<see cref="DeviceBusyException"/>,
+    /// <see cref="SdOperationBlockedException"/>, <see cref="CaptureStartBlockedException"/>) keep
+    /// their message. Looks through the inner exceptions too, because the cause can arrive wrapped.
+    /// </remarks>
+    internal static string Describe(Exception error)
+    {
+        for (var ex = error; ex != null; ex = ex.InnerException)
+        {
+            switch (ex)
+            {
+                case DeviceBusyException or SdOperationBlockedException or CaptureStartBlockedException:
+                    return ex.Message;
+                // The board's WiFi console can stop answering with the connection open, and only
+                // switching the board off and on brings it back (#1262).
+                case TimeoutException or OperationCanceledException:
+                    return "The device did not answer. If it is on and in range, switch it off and " +
+                           "then on, wait 30 s, and connect again.";
+                case SocketException:
+                    return "A network error occurred. Check the WiFi connection and try again.";
+                case TransportNotConnectedException or DeviceNotConnectedException or IOException:
+                    return "The connection to the device closed. Connect to the device again.";
+                // A read or a write of an earlier operation has not returned yet, for example after a
+                // cancelled SD card download. It can end by itself, and then the next try works.
+                case ConsumerThreadNotExitedException or ProducerThreadNotExitedException:
+                    return "The device is still busy with an earlier operation. Wait a few seconds and try " +
+                           "again. If that does not help, disconnect the device and connect it again.";
+                case SdCardNotPresentException:
+                    return "No SD card is installed in the device. Insert a card and try again.";
+                case SdCardBusyException:
+                    return "The SD card in the device can still be busy. Wait a moment and try again.";
+                case SdCardRequiresUsbException:
+                    return "Logging to the SD card works only when the device is connected by USB.";
+                case SdCardLogStartRefusedException:
+                    return "The device refused to start the log. Make sure that the SD card is " +
+                           "installed and has free space, and try again.";
+                // Without a code, the device did not say that it refused.
+                case DeviceCommandFailedException { ErrorCode: null }:
+                    return "The device did not confirm the command. Try again.";
+                case ScpiInitializationErrorException or DeviceCommandFailedException:
+                    return "The device refused the command. Try again.";
+            }
+        }
+
+        return Unexpected;
+    }
+
+    /// <summary>
+    /// <see cref="Describe"/> for a message box. For an exception it does not know, the technical text
+    /// is the only information there is, so it follows as the details.
+    /// </summary>
+    internal static string DescribeWithDetails(Exception error)
+    {
+        var text = Describe(error);
+        return text == Unexpected ? WithDetails(text, error.GetBaseException().Message) : text;
+    }
+
+    /// <summary>
+    /// <paramref name="text"/>, and then the technical text for support. Only for a technical text that
+    /// says something <paramref name="text"/> does not.
+    /// </summary>
+    internal static string WithDetails(string text, string? details) =>
+        string.IsNullOrWhiteSpace(details) ? text : $"{text} Details: {details.Trim()}";
+}

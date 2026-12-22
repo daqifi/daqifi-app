@@ -173,7 +173,7 @@ public class DeviceRefusalCrashTests : IDisposable
         var notification = Assert.Single(_viewModel.NotificationList);
         Assert.Contains("Nq1-GHOST", notification.Message);
         // Named the device AND said why, rather than "an error occurred".
-        Assert.Contains("not connected", notification.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("The connection to the device closed. Connect to the device again.", notification.Message, StringComparison.Ordinal);
         // ...and did not claim the healthy device was left out of the run.
         Assert.DoesNotContain("Nq1-OK", notification.Message);
     }

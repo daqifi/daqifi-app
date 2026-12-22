@@ -2055,7 +2055,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         if (newMode == DeviceMode.LogToDevice && ConnectionType != ConnectionType.Usb)
         {
-            throw new InvalidOperationException("SD Card logging is only available when connected via USB");
+            throw new SdCardRequiresUsbException("SD Card logging is only available when connected via USB");
         }
 
         if (Mode == newMode)
@@ -2097,7 +2097,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         if (ConnectionType != ConnectionType.Usb)
         {
-            throw new InvalidOperationException("SD Card logging is only available when connected via USB");
+            throw new SdCardRequiresUsbException("SD Card logging is only available when connected via USB");
         }
 
         if (Mode != DeviceMode.LogToDevice)
@@ -2216,7 +2216,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         if (ConnectionType != ConnectionType.Usb)
         {
-            throw new InvalidOperationException("SD Card logging is only available when connected via USB");
+            throw new SdCardRequiresUsbException("SD Card logging is only available when connected via USB");
         }
 
         try

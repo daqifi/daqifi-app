@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Helpers;
 using System.ComponentModel;
 using System.Reflection;
 using Daqifi.Avalonia.Services;
@@ -323,7 +324,7 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.False(_shell.IsStreaming);
         Assert.False(_shell.IsLoggingToDevice);
         Assert.EndsWith("Wait for the SD card operation to finish, then try again.", _shell.Status, StringComparison.Ordinal);
-        Assert.DoesNotContain(MobileFailureText.UnexpectedFailure, _shell.Status, StringComparison.Ordinal);
+        Assert.DoesNotContain(FailureText.Unexpected, _shell.Status, StringComparison.Ordinal);
     }
 
     /// <summary>A stop the device refuses must not show the log as stopped: the card may still be written.</summary>
