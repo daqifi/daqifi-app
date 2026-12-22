@@ -409,8 +409,8 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         _wifiStatusPoll = null;
         _reachability = null;
         _joinFailedDevice = null;
-        OnPropertyChanged(nameof(WifiStatusText));
         if (device is null || _disposed) return;
+        OnPropertyChanged(nameof(WifiStatusText));
 
         _wifiStatusPoll = new CancellationTokenSource();
         _ = PollWifiStatusAsync(device, untilLinked, _wifiStatusPoll.Token);
