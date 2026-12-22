@@ -120,7 +120,7 @@ call returns. `ParkedCommandFollower` tells the app when the command has gone ou
 3. `SdCardFileDownloader` gets the file. It adds a stall limit and sees a lost device.
 4. `SdCardSessionImporter` parses the file with Core. `SdCardSampleWriter` gives each reading its name,
    colour, scale and unit, and `ImportedSessionStore` writes the session to the database. On the
-   desktop the importer also imports a file from the disk (`DaqifiViewModel`).
+   desktop the importer also imports a file from the disk (`SdCardLogFileImport`).
 5. `SdCardCsvExporter` does the same import into a private database, and then the usual export. There
    is only one set of import rules and one set of export rules.
 6. `SdCardFailureClassifier` and `SdCardImportReport.cs` make the text that the user reads.
@@ -184,7 +184,7 @@ The test project starts no Avalonia application. Thus:
 
 - `Dispatcher.UIThread.Invoke` can wait forever. In a new class, go to the UI thread through an
   instance property of the type `UiThread`, and give it a `TestUiThread` in the test. Some older
-  classes have their own replaceable member, for example `LoggingManager.MarshalToUiThread`.
+  classes have their own replaceable member, for example `ProfilesPaneViewModel.MarshalToUiThread`.
 - `LoggingManager.Instance` throws until `App.ServiceProvider` exists. Make a `LoggingManager` with
   its internal constructor and a `TestDatabase`. If the code under test reads the instance, call
   `Daqifi.Desktop.App.InitializeMobile()` first.
@@ -233,7 +233,7 @@ missing part is there:
 | The search for a board | `ConnectionDialogViewModel`, `DiscoveryScan` (desktop), `DiscoverySweep` (phone) |
 | What happens on a lost connection | `ConnectionManager`, `UsbReplugReconnector`, `StreamStallWatch` |
 | WiFi settings of the board | `NetworkSettingsEditor`, `WifiSettingsRule` |
-| SD card import and texts | `SdCardSessionImporter`, `SdCardSampleWriter`, `ImportedSessionStore`, `SdCardImportReport.cs`, `SdCardFailureClassifier` |
+| SD card import and texts | `SdCardSessionImporter`, `SdCardSampleWriter`, `ImportedSessionStore`, `SdCardLogFileImport`, `SdCardImportReport.cs`, `SdCardFailureClassifier` |
 | CSV export | `ExportDialogViewModel`, `OptimizedLoggingSessionExporter`, `CsvColumnHeaders` |
 | Messages in the bell | `NotificationCenter`, `MobileNotificationsViewModel` |
 | Firmware update, app update | `FirmwareUpdateCoordinator`, `AppUpdateViewModel`, `VelopackAppUpdateService` |

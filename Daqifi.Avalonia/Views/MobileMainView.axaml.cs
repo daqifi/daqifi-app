@@ -9,6 +9,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
@@ -445,11 +446,11 @@ public partial class MobileMainView : UserControl
     /// <summary>Opens the DAQiFi support page via the platform launcher (the
     /// desktop top bar's help button; Process.Start on desktop → LaunchUriAsync
     /// cross-platform).</summary>
-    private void OnHelp(object? sender, RoutedEventArgs e) => _ = LaunchAsync(MobileAboutViewModel.SupportUri);
+    private void OnHelp(object? sender, RoutedEventArgs e) => _ = WebLink.OpenAsync(MobileAboutViewModel.SupportUri.AbsoluteUri, this);
 
-    private void OnPrivacyPolicy(object? sender, RoutedEventArgs e) => _ = LaunchAsync(MobileAboutViewModel.PrivacyPolicyUri);
+    private void OnPrivacyPolicy(object? sender, RoutedEventArgs e) => _ = WebLink.OpenAsync(MobileAboutViewModel.PrivacyPolicyUri.AbsoluteUri, this);
 
-    private void OnSupport(object? sender, RoutedEventArgs e) => _ = LaunchAsync(MobileAboutViewModel.SupportUri);
+    private void OnSupport(object? sender, RoutedEventArgs e) => _ = WebLink.OpenAsync(MobileAboutViewModel.SupportUri.AbsoluteUri, this);
 
     /// <summary>
     /// Opens the share sheet with the app log (#1176). On an iPad the popover points at the item.
@@ -533,6 +534,7 @@ public partial class MobileMainView : UserControl
     /// </summary>
     private bool CloseTopmost()
     {
+        if (WebLinkAnswer.CloseOpen()) { return true; }
         if (LicensesOverlay.IsVisible) { LicensesOverlay.IsVisible = false; return true; }
         if (SettingsOverlay.IsVisible) { SettingsOverlay.IsVisible = false; return true; }
         if (NotificationsOverlay.IsVisible) { NotificationsOverlay.IsVisible = false; return true; }
@@ -551,57 +553,11 @@ public partial class MobileMainView : UserControl
         return true;
     }
 
-    /// <summary>Opens a notification's link (e.g. a firmware "learn more") via the platform launcher,
-    /// mirroring the desktop flyout's link button. Only http/https schemes are launched (never file:,
-    /// intent:, javascript:, …); failures are logged, not swallowed, and never crash the shell.</summary>
-    private async void OnNotificationLink(object? sender, RoutedEventArgs e)
+    /// <summary>Opens a notification's link (e.g. a firmware "learn more"), mirroring the desktop
+    /// flyout's link button.</summary>
+    private void OnNotificationLink(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: string url } || string.IsNullOrWhiteSpace(url)) { return; }
-
-        // Restrict to web links — a notification's Link is data, so refuse a malformed URI or any
-        // non-http(s) scheme. Distinct messages so a bad link is diagnosable.
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
-        {
-            AppLogger.Instance.Warning($"Ignored malformed notification link: {url}");
-            return;
-        }
-        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
-        {
-            AppLogger.Instance.Warning($"Ignored notification link with unsupported scheme '{uri.Scheme}': {url}");
-            return;
-        }
-
-        await LaunchAsync(uri);
-    }
-
-    /// <summary>
-    /// Opens a web link in the platform browser. Failures are logged, not swallowed, and never
-    /// crash the shell: this runs from click handlers, where an exception ends the process.
-    /// </summary>
-    private async Task LaunchAsync(Uri uri)
-    {
-        try
-        {
-            var launcher = TopLevel.GetTopLevel(this)?.Launcher;
-            if (launcher is null)
-            {
-                AppLogger.Instance.Warning($"No platform launcher available to open {uri}.");
-                return;
-            }
-            // LaunchUriAsync returns false (it does NOT throw) when the OS has no handler for the URI —
-            // e.g. no browser / no xdg-open association, or a locked-down device. Log that too, so the
-            // most common real failure mode isn't silently swallowed.
-            var launched = await launcher.LaunchUriAsync(uri);
-            if (!launched)
-            {
-                AppLogger.Instance.Warning($"Platform launcher could not open {uri}");
-            }
-        }
-        catch (Exception ex)
-        {
-            // Best-effort: a launch failure must not crash the shell, but log it for diagnosis.
-            AppLogger.Instance.Error(ex, $"Failed to open {uri}");
-        }
+        if (sender is Button { Tag: string url }) { _ = WebLink.OpenAsync(url, this); }
     }
 
     private void OnStream(object? sender, RoutedEventArgs e) => ShowStream();

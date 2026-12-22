@@ -230,8 +230,9 @@ public class DigitalChannel : AbstractChannel
 
     /// <summary>
     /// Shows the pin's direction and PWM state as Core now records them, after a command that Core
-    /// parked behind another operation has gone out. Core announces nothing when it does, so the
-    /// owning device calls this (on the UI thread) once it sees the state land.
+    /// parked behind another operation has gone out. The owning device calls this (on the UI thread)
+    /// once it sees the state land; <see cref="Daqifi.Desktop.Device.ParkedCommandFollower"/> tells
+    /// why it does not wait for an event of Core.
     /// </summary>
     // Downstream-only: no upstream counterpart.
     internal void RefreshCommandedState()

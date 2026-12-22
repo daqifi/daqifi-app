@@ -75,22 +75,8 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
         _transport.Dispose();
     }
 
-    private ChannelsPaneViewModel ChannelsTab => _channelsTab ??= InlinePane();
-
-    /// <summary>
-    /// The Channels tab with the shell as its host, as on the phone. Its lock updates run inline:
-    /// the test project pumps no dispatcher, so a posted update would never run (the seam
-    /// <c>ChannelsPanePreviewRestartTests</c> uses).
-    /// </summary>
-    private ChannelsPaneViewModel InlinePane()
-    {
-        var pane = new ChannelsPaneViewModel(_shell);
-        var field = typeof(ChannelsPaneViewModel).GetField(
-            "_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(field);
-        field.SetValue(pane, (Action<Action>)(action => action()));
-        return pane;
-    }
+    /// <summary>The Channels tab with the shell as its host, as on the phone.</summary>
+    private ChannelsPaneViewModel ChannelsTab => _channelsTab ??= new ChannelsPaneViewModel(_shell);
 
     private ChannelTileViewModel AnalogTile(int index) =>
         ChannelsTab.AnalogInputs.Single(t => t.Channel.Type == ChannelType.Analog && t.Channel.Index == index);

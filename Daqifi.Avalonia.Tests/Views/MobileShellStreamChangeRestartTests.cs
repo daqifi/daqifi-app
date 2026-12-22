@@ -347,9 +347,8 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             held.Enqueue(() => done.SetResult(work()));
             return done.Task;
         };
-        var posts = new Queue<Action>();
-        SetPaneField("_marshalToUiThread", action => action());
-        SetPaneField("_postToUiThread", posts.Enqueue);
+        var ui = new TestUiThread { IsThisThread = true };
+        ChannelsTab.UiThread = ui;
 
         var previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(null); // so that the end of a held start runs inline
@@ -364,7 +363,7 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             while (held.TryDequeue(out var endStart))
             {
                 endStart();
-                while (posts.TryDequeue(out var post)) { post(); }
+                ui.RunPosted();
             }
 
             Assert.Equal([taps[^1]], shown);
@@ -380,14 +379,6 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
     }
 
     /// <summary>The test project pumps no dispatcher, so the pane's posted work runs through the test.</summary>
-    private void SetPaneField(string name, Action<Action> run)
-    {
-        var field = typeof(ChannelsPaneViewModel).GetField(
-            name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        Assert.NotNull(field);
-        field.SetValue(ChannelsTab, run);
-    }
-
     /// <summary>#1340: Stop after the stream started again stays a stop.</summary>
     [Fact]
     public void Nothing_starts_after_Stop()

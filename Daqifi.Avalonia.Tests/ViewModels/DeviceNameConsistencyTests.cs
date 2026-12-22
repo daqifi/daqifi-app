@@ -163,18 +163,10 @@ public sealed class DeviceNameConsistencyTests : IDisposable
         return tile;
     }
 
-    /// <summary>
-    /// A Channels pane whose rebuilds run inline: the test project pumps no dispatcher, so a posted
-    /// rebuild would never run.
-    /// </summary>
     private ChannelsPaneViewModel Pane()
     {
         var pane = new ChannelsPaneViewModel();
         _disposables.Add(pane);
-        var field = typeof(ChannelsPaneViewModel).GetField(
-            "_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(field);
-        field.SetValue(pane, (Action<Action>)(action => action()));
         return pane;
     }
 

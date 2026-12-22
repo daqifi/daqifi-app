@@ -309,7 +309,6 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
     private static ClosingViewModel CreateViewModel(ManualConnectionMemory memory)
     {
         var viewModel = new ConnectionDialogViewModel(null!, null, memory);
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
         SetPrivateField(viewModel, "_isPortAvailable", (Func<string, bool>)(_ => true));
         SetPrivateField(
             viewModel,
