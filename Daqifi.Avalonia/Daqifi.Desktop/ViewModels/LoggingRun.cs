@@ -35,9 +35,6 @@ internal interface ILoggingRunHost : ILoggingDevicesHost
     /// <summary>Tells the user that the session could not be created.</summary>
     void ReportLoggingCouldNotStart(string message);
 
-    /// <summary>Announces <see cref="LoggingRun.IsRecording"/> and <see cref="LoggingRun.IsPreviewing"/>.</summary>
-    void RaiseRunStateChanged();
-
     /// <summary>START and REC can be on or off now.</summary>
     void RefreshCanToggleLogging();
 
@@ -136,7 +133,7 @@ internal sealed partial class LoggingRun(
                 // both by the toggle's two-way binding AND by the disk-space hard stop's
                 // Dispatcher.UIThread.Post, the throw reached the dispatcher and ended the process
                 // mid-session. Same ground as #183, one loop further down.
-                if (CanStartOnDiskSpace(out var warningShown))
+                if (CanStartOnDiskSpace(recording: !_isPreview, nameof(IsLogging), out var warningShown))
                 {
                     ShowRunOn();
                     if (OpenRun(warningShown))
@@ -148,79 +145,85 @@ internal sealed partial class LoggingRun(
                 return;
             }
 
-            // Before the notification, which clears the elapsed clock.
-            var closingSdRecording = host.SdRecordingAboutToClose();
-            _isLogging = false;
-            // Notify bindings on the normal start/stop path. The toggle is the binding
-            // source so it flips on its own, but the "LOGGING ON/OFF" status label and
-            // the LIVE/MODE/RATE header chips are consumers that only refresh on this
-            // change notification — without it the label goes stale (toggle reads On
-            // while the label still says "LOGGING OFF").
-            OnPropertyChanged(nameof(IsLogging));
-            var closingRecording = host.RecordingAboutToClose();
-            // No IsPreview write: LoggingManager puts it back to false itself.
-            LoggingManager.Instance.Active = false;
-            host.ReportClosedRecording(closingRecording);
-
-            DiskSpace?.StopMonitoring();
-            EndRunState();
-
-            var stop = LoggingFleet.Stop(connectedDevices, logger);
-            LastStopRefused = stop.AnyRefused;
-
-            // A DEVICE LOGS list the device refused while it streamed can be listed now (#780).
-            host.NotifyStreamingStopped();
-
-            // The local session has ended regardless — see LoggingFleet.Stop. A device that
-            // would not stop is reported, not obeyed: refusing to end the session over it
-            // would leave the user with a toggle that cannot be turned off.
-            if (stop.AnyRefused)
-            {
-                // ...and the toggle only actually moves if the getter stops counting these
-                // devices as logging. A refused StopSdCardLogging leaves IsLoggingToSdCard
-                // reading true — the command never got through, so the flag is stale, not
-                // evidence — and IsSdCardLoggingActive would otherwise put IsLogging
-                // straight back to true and spring the switch back ON. See IsKnownToBeSdLogging.
-                foreach (var refusal in stop.Refusals)
-                {
-                    loggingDevices.ForgetSdState(refusal.Device);
-                }
-
-                host.ReportLoggingProblem(
-                    "Logging Stopped With Errors",
-                    "Logging stopped, but these devices did not confirm it:"
-                    + Environment.NewLine + stop.RefusalSummary);
-            }
-            else if (closingRecording is null)
-            {
-                host.ReportClosedSdRecording(closingSdRecording);
-            }
-
-            OnPropertyChanged(nameof(IsLogging));
-            OnPropertyChanged(nameof(LoggingDevices.IsSdCardLoggingActive));
-            host.RefreshCanToggleLogging();
-
-            // For a device that connected during the run and cannot do the mode of the app (#1352).
-            loggingDevices.ApplyLoggingModeToDevices();
+            Stop();
         }
     }
 
-    /// <summary>The first step of a start: the disk-space gate.</summary>
+    /// <summary>Ends the run: closes the session, and stops each device.</summary>
+    private void Stop()
+    {
+        // Before the notification, which clears the elapsed clock.
+        var closingSdRecording = host.SdRecordingAboutToClose();
+        _isLogging = false;
+        // Notify bindings on the normal start/stop path. The toggle is the binding
+        // source so it flips on its own, but the "LOGGING ON/OFF" status label and
+        // the LIVE/MODE/RATE header chips are consumers that only refresh on this
+        // change notification — without it the label goes stale (toggle reads On
+        // while the label still says "LOGGING OFF").
+        OnPropertyChanged(nameof(IsLogging));
+        var closingRecording = host.RecordingAboutToClose();
+        // No IsPreview write: LoggingManager puts it back to false itself.
+        LoggingManager.Instance.Active = false;
+        host.ReportClosedRecording(closingRecording);
+
+        DiskSpace?.StopMonitoring();
+        EndRunState();
+
+        var stop = LoggingFleet.Stop(connectedDevices, logger);
+        LastStopRefused = stop.AnyRefused;
+
+        // A DEVICE LOGS list the device refused while it streamed can be listed now (#780).
+        host.NotifyStreamingStopped();
+
+        // The local session has ended regardless — see LoggingFleet.Stop. A device that
+        // would not stop is reported, not obeyed: refusing to end the session over it
+        // would leave the user with a toggle that cannot be turned off.
+        if (stop.AnyRefused)
+        {
+            // ...and the toggle only actually moves if the getter stops counting these
+            // devices as logging. A refused StopSdCardLogging leaves IsLoggingToSdCard
+            // reading true — the command never got through, so the flag is stale, not
+            // evidence — and IsSdCardLoggingActive would otherwise put IsLogging
+            // straight back to true and spring the switch back ON. See IsKnownToBeSdLogging.
+            foreach (var refusal in stop.Refusals)
+            {
+                loggingDevices.ForgetSdState(refusal.Device);
+            }
+
+            host.ReportLoggingProblem(
+                "Logging Stopped With Errors",
+                "Logging stopped, but these devices did not confirm it:"
+                + Environment.NewLine + stop.RefusalSummary);
+        }
+        else if (closingRecording is null)
+        {
+            host.ReportClosedSdRecording(closingSdRecording);
+        }
+
+        OnPropertyChanged(nameof(IsLogging));
+        OnPropertyChanged(nameof(LoggingDevices.IsSdCardLoggingActive));
+        host.RefreshCanToggleLogging();
+
+        // For a device that connected during the run and cannot do the mode of the app (#1352).
+        loggingDevices.ApplyLoggingModeToDevices();
+    }
+
+    /// <summary>The first step of a start, and of a REC during a preview: the disk-space gate.</summary>
+    /// <param name="recording">False for a preview, which writes nothing to the disk (#845).</param>
+    /// <param name="switchedOn">The property that the user switched on. It is announced when the gate refuses, so that its toggle goes back.</param>
     /// <param name="warningShown">True when the gate already showed the low-disk warning.</param>
     /// <returns>False when the start ended here. The reason is already reported.</returns>
-    private bool CanStartOnDiskSpace(out bool warningShown)
+    private bool CanStartOnDiskSpace(bool recording, string switchedOn, out bool warningShown)
     {
         // Pre-logging disk-space gate lives in the coordinator: it blocks the start (and shows the
         // appropriate dialog) when the disk is critically low, or warns when low-but-not-critical.
-        // A preview writes nothing to the disk, so only a recording start is gated (#845).
         warningShown = false;
-        if (!_isPreview && DiskSpace != null)
+        if (recording && DiskSpace != null)
         {
             var decision = DiskSpace.EvaluateStartLogging();
             if (!decision.CanStart)
             {
-                // Notify bindings so TwoWay toggle reverts to false
-                OnPropertyChanged(nameof(IsLogging));
+                OnPropertyChanged(switchedOn);
                 return false;
             }
 
@@ -425,7 +428,7 @@ internal sealed partial class LoggingRun(
         // A quit is ending the run and closing the window (#1218).
         if (host.IsQuitting)
         {
-            host.RaiseRunStateChanged();
+            RaiseRunStateChanged();
             return;
         }
 
@@ -433,7 +436,7 @@ internal sealed partial class LoggingRun(
         // recording opens a session.
         var opensSession = !_isPreview && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
         using var storeClaim = opensSession ? ClaimSessionStoreForRecording() : null;
-        if ((opensSession && storeClaim is null) || !CanStartOnDiskSpace(out var warningShown))
+        if ((opensSession && storeClaim is null) || !CanStartOnDiskSpace(recording: !_isPreview, nameof(IsLogging), out var warningShown))
         {
             return;
         }
@@ -603,27 +606,14 @@ internal sealed partial class LoggingRun(
         // A quit is ending the run and closing the window (#1218).
         if (host.IsQuitting)
         {
-            host.RaiseRunStateChanged();
+            RaiseRunStateChanged();
             return;
         }
 
         using var storeClaim = ClaimSessionStoreForRecording();
-        if (storeClaim is null)
+        if (storeClaim is null || !CanStartOnDiskSpace(recording: true, nameof(IsRecording), out var warningShown))
         {
             return;
-        }
-
-        var suppressInitialWarning = false;
-        if (DiskSpace != null)
-        {
-            var decision = DiskSpace.EvaluateStartLogging();
-            if (!decision.CanStart)
-            {
-                OnPropertyChanged(nameof(IsRecording));
-                return;
-            }
-
-            suppressInitialWarning = decision.SuppressInitialWarning;
         }
 
         host.DismissRecordingOutcome();
@@ -655,15 +645,15 @@ internal sealed partial class LoggingRun(
         {
             _isPreview = true;
             LoggingManager.Instance.IsPreview = true;
-            host.RaiseRunStateChanged();
+            RaiseRunStateChanged();
             host.ReportLoggingCouldNotStart(failure);
             return;
         }
 
         _recordingReturnsToPreview = true;
-        DiskSpace?.StartMonitoring(suppressInitialWarning);
+        DiskSpace?.StartMonitoring(warningShown);
         host.ReportRefusedScaling();
-        host.RaiseRunStateChanged();
+        RaiseRunStateChanged();
     }
 
     /// <summary>Closes the session and keeps the stream running as a preview (#845).</summary>
@@ -675,7 +665,7 @@ internal sealed partial class LoggingRun(
         var closingRecording = host.RecordingAboutToClose();
         LoggingManager.Instance.IsPreview = true;
         host.ReportClosedRecording(closingRecording);
-        host.RaiseRunStateChanged();
+        RaiseRunStateChanged();
     }
 
     /// <summary>Starts a stream that feeds the live plot and records nothing (#845).</summary>
@@ -696,6 +686,12 @@ internal sealed partial class LoggingRun(
     /// of a run and each change of the connected devices clears it.
     /// </summary>
     internal bool PreviewWaitsForInput { get; set; }
+
+    private void RaiseRunStateChanged()
+    {
+        OnPropertyChanged(nameof(IsRecording));
+        OnPropertyChanged(nameof(IsPreviewing));
+    }
 
     /// <summary>This app started the run and has not stopped it. <see cref="IsLogging"/> is also true for a device that logs on its own.</summary>
     internal bool IsOn => _isLogging;

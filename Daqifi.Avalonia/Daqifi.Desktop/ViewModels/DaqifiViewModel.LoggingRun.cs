@@ -55,8 +55,6 @@ public partial class DaqifiViewModel
 
     void ILoggingRunHost.ReportLoggingCouldNotStart(string message) => ReportLoggingCouldNotStart(message);
 
-    void ILoggingRunHost.RaiseRunStateChanged() => RaiseRunStateChanged();
-
     void ILoggingRunHost.RefreshCanToggleLogging() => RefreshCanToggleLogging();
 
     void ILoggingRunHost.NotifyStreamingStopped() => DeviceLogsViewModel?.NotifyStreamingStopped();
