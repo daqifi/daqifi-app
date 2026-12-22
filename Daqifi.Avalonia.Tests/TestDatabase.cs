@@ -32,14 +32,14 @@ namespace Daqifi.Avalonia.Tests;
 /// handle when it is disposed, so a temp directory can be deleted without dropping a pool first.
 /// Pooling buys a test nothing — every database here is a throwaway file used by one test.</para>
 ///
-/// <para>The one exception is deliberate and already contained. <c>DeviceRefusalCrashTests</c> does
-/// not build a connection string at all — it stands the real app host up with
-/// <c>App.InitializeMobile()</c> and uses the <c>IDbContextFactory</c> that registers, which is
+/// <para>The one exception is deliberate and already contained. The classes of
+/// <c>AppHostCollection</c> do not build a connection string at all — they stand the real app host up
+/// with <c>App.InitializeMobile()</c> and use the <c>IDbContextFactory</c> that registers, which is
 /// production's own pooled <c>Data source=</c> (<c>App.cs</c>). Those connections stay pooled
-/// because they are the shipping app's, so that class remains exposed to the window described
-/// above; <c>AppHostCollection</c>'s <c>DisableParallelization</c> is what keeps it out of the way,
-/// and it is scoped to exactly that one class. Do not "simplify" it away — <c>App.ServiceProvider</c>
-/// is static, so an app host cannot be made per-test.</para>
+/// because they are the shipping app's, so those classes remain exposed to the window described
+/// above; <c>AppHostCollection</c>'s <c>DisableParallelization</c> is what keeps them out of the way.
+/// Do not "simplify" it away — <c>App.ServiceProvider</c> is static, so an app host cannot be made
+/// per-test.</para>
 ///
 /// <para>Two different things hold this, because one check cannot reach both.
 /// <c>TestDatabasePoolingTests</c> pins THIS CLASS — that what it hands out is actually unpooled,
