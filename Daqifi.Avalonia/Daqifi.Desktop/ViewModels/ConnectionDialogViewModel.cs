@@ -615,14 +615,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.RestartDiscoveryAfterFirmwarePause
     private void RestartDiscoveryAfterFirmwarePause()
     {
-        // Straight calls. The hand-rolled loop needed these deferred until an in-flight stop had
-        // drained, because its stop could leave the loop task running past cancellation on a wedged
-        // port and Start*Discovery refused to start while that was true — so a dropped start could
-        // leave discovery stopped for the rest of the dialog (issue #738). The stop paths now retire
-        // the finder reference before they await Core's ordered stop, so a start issued during a drain
-        // is accepted rather than refused, and the probe of the finder being torn down cannot collide
-        // with the new one's: Core claims serial-port probes process-wide, so the fresh pass waits for
-        // the retiring claim to clear instead of double-opening the port.
+        // No wait for a stop that still drains: DiscoveryScan accepts a start during it. The probe of
+        // the old finder cannot collide with the probe of the new one, because Core claims serial-port
+        // probes process-wide, so the new pass waits for the old claim to clear.
         StartWiFiDiscovery();
         StartSerialDiscovery();
     }
@@ -1430,18 +1425,10 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
         _marshalToUiThread(() =>
         {
-            // Only the CURRENT finder may touch the list, and the check has to happen here rather
-            // than before the marshal. Unsubscribing DeviceDiscovered does not revoke a raise
-            // already in flight, and the action this queues can land behind the very
-            // StartSerialFinder call that retired the finder — so a late callback would otherwise
-            // put a pre-flash port straight back into the list the clear had just emptied, or
-            // overwrite the new session's metadata with the old session's. Core's pass timeout makes
-            // this concrete: a pass abandoned on a wedged port can still identify a device long
-            // afterwards. A rejected discovery costs at most one pass — the current finder reports the
-            // device again if it is really there.
-            //
-            // Also rejects everything once the dialog has stopped discovery, because
-            // StopSerialDiscoveryAsync nulls the field before it awaits the ordered stop.
+            // Only the current finder may touch the list, and only here can that be checked: this
+            // action can land behind the start that replaced the finder. A late find would then put a
+            // pre-flash port back into the list that the start had just cleared. A rejected find costs
+            // at most one pass, because the current finder reports a device that is really there.
             if (!_serialScan.IsCurrent(finder)) { return; }
 
             var existing = FindSerialDeviceByPortName(portName);
@@ -1532,11 +1519,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
         _marshalToUiThread(() =>
         {
-            // Only the CURRENT scan may touch the list — the same guard, for the same reason, as
-            // AddSerialDeviceFromDiscovery's. Previously absent here (the serial one's comment called
-            // this out as a known hole, partly masked by the MAC dedup below); it can be closed now
-            // because `sender` is the ContinuousDeviceFinder this dialog holds rather than a finder it
-            // rebuilt mid-run, so "is this still the current one" is a reference comparison.
+            // As in AddSerialDeviceFromDiscovery.
             if (!_wifiScan.IsCurrent(sender)) { return; }
 
             // Dedup by WifiDeviceKey. Core's ContinuousDeviceFinder keys its live set by it too, so it
