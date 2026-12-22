@@ -309,6 +309,22 @@ public sealed class ExportRememberedChoicesTests : IDisposable
         Assert.Equal(remembered, NewStore().Load());
     }
 
+    /// <summary>A relative folder of the UI-test hook is in the working directory of the harness, as
+    /// before, and not in the folder that the dialog suggests.</summary>
+    [Fact]
+    public async Task The_test_hook_reads_a_relative_folder_against_the_working_directory()
+    {
+        var name = "export-hook-" + Guid.NewGuid().ToString("N");
+        var folder = Path.GetFullPath(name);
+        try
+        {
+            await OpenSingle(SeedSession("Pump test", samples: 3)).ExportToDirectoryAsync(name);
+
+            Assert.True(File.Exists(Path.Combine(folder, "Pump test.csv")));
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
     /// <summary>
     /// The save picker suggests the name in the box, so the free name the dialog chose is the one
     /// the panel offers, rather than the taken one it would ask to replace.
@@ -359,6 +375,111 @@ public sealed class ExportRememberedChoicesTests : IDisposable
 
         Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
         Assert.Equal(other, NewStore().Load()?.Folder);
+    }
+
+    private ExportDialogViewModel OpenAll(params LoggingSession[] sessions)
+    {
+        var viewModel = new ExportDialogViewModel(_contexts, sessions);
+        viewModel.ApplyRememberedChoices(NewStore(), _documents);
+        return viewModel;
+    }
+
+    /// <summary>
+    /// A folder typed without a full path is in the folder the dialog suggested. The box then holds the
+    /// full path, which the result page, OPEN FOLDER and the next open use. It was read against the
+    /// working directory of the app.
+    /// </summary>
+    [Theory]
+    [InlineData("sub", "sub")]
+    [InlineData(" sub ", "sub")]
+    [InlineData("\"sub\"", "sub")]
+    [InlineData("sub/deep", "sub/deep")]
+    [InlineData("run 1.5", "run 1.5")]
+    [InlineData(".", "")]
+    public async Task Export_all_puts_a_typed_folder_in_the_suggested_folder(string typed, string expected)
+    {
+        Directory.CreateDirectory(Path.Combine(_documents, "sub", "deep"));
+        Directory.CreateDirectory(Path.Combine(_documents, "run 1.5"));
+        var folder = Path.GetFullPath(expected, _documents);
+        var viewModel = OpenAll(SeedSession("One", samples: 3), SeedSession("Two", samples: 3));
+
+        viewModel.ExportFilePath = typed;
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
+        Assert.Equal(folder, viewModel.ExportFilePath);
+        Assert.True(File.Exists(Path.Combine(folder, "One.csv")));
+        Assert.True(File.Exists(Path.Combine(folder, "Two.csv")));
+        Assert.Equal(folder, NewStore().Load()?.Folder);
+    }
+
+    /// <summary>The export makes no folder, as before. The page shows the full path that does not exist.</summary>
+    [Fact]
+    public async Task Export_all_refuses_a_typed_folder_that_does_not_exist_and_says_where()
+    {
+        var viewModel = OpenAll(SeedSession("One", samples: 3));
+
+        viewModel.ExportFilePath = "sub";
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.ExportSucceeded);
+        Assert.Equal(Path.Combine(_documents, "sub"), viewModel.ExportFilePath);
+        Assert.False(Path.Exists(viewModel.ExportFilePath));
+    }
+
+    /// <summary>The same name typed again after a failure is the same folder, not one inside it.</summary>
+    [Fact]
+    public async Task Export_all_reads_the_same_typed_folder_the_same_way_after_a_failure()
+    {
+        var sub = Directory.CreateDirectory(Path.Combine(_documents, "sub")).FullName;
+        var deleted = new LoggingSession { ID = 999, Name = "Deleted" };
+        var viewModel = OpenAll(SeedSession("One", samples: 3), deleted);
+        viewModel.ExportFilePath = "sub";
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+        Assert.False(viewModel.ExportSucceeded);
+
+        viewModel.RetryExportCommand.Execute(null);
+        viewModel.ExportFilePath = "sub";
+
+        Assert.Equal(sub, await viewModel.DestinationAsync());
+    }
+
+    /// <summary>A folder chosen with Browse is the one that a typed folder is then in.</summary>
+    [Fact]
+    public async Task Export_all_puts_a_typed_folder_in_the_picked_folder()
+    {
+        var picked = Path.Combine(_root, "picked");
+        var sub = Directory.CreateDirectory(Path.Combine(picked, "sub")).FullName;
+        var viewModel = OpenAll(SeedSession("One", samples: 3));
+
+        viewModel.AcceptPickedFolder(picked);
+        Assert.Equal(picked, viewModel.ExportFilePath);
+        viewModel.ExportFilePath = "sub";
+
+        Assert.Equal(sub, await viewModel.DestinationAsync());
+    }
+
+    /// <summary>A full path stays as it is: a folder name on macOS and Linux can end in a space.</summary>
+    [Fact]
+    public async Task Export_all_keeps_a_full_path_as_it_is()
+    {
+        var viewModel = OpenAll(SeedSession("One"));
+
+        viewModel.ExportFilePath = _documents + " ";
+
+        Assert.Equal(_documents + " ", await viewModel.DestinationAsync());
+    }
+
+    [Fact]
+    public async Task Export_all_takes_a_tilde_as_the_home_folder_on_macos_and_linux()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var viewModel = OpenAll(SeedSession("One"));
+
+        viewModel.ExportFilePath = "~/runs";
+
+        Assert.Equal(OperatingSystem.IsWindows() ? Path.GetFullPath("~/runs", _documents) : home + "/runs",
+            await viewModel.DestinationAsync());
     }
 
     /// <summary>
@@ -514,6 +635,17 @@ public sealed class ExportRememberedChoicesTests : IDisposable
         viewModel.ExportFilePath = "test1";
 
         Assert.Equal("test1.csv", viewModel.ExportFilePickerOptions(await viewModel.DestinationAsync()).SuggestedFileName);
+    }
+
+    /// <summary>Windows "Copy as path" adds quotation marks, which are not part of the folder name.</summary>
+    [Fact]
+    public void Export_all_accepts_a_quoted_folder()
+    {
+        var viewModel = OpenAll(SeedSession("One"));
+
+        viewModel.ExportFilePath = $"\"{_documents}\"";
+
+        Assert.Null(viewModel.ExportLocationError);
     }
 
     /// <summary>The name check sees the name that is written, without the quotation marks around it.</summary>

@@ -15,7 +15,7 @@ using EFCore.BulkExtensions;
 
 internal static partial class HeadlessBench
 {
-    private const int StatsNameSessionId = 3;
+    private const int StatsNameSessionId = 5;
 
     /// <summary>The longest device label the app lets a user type.</summary>
     private static readonly string StatsNameDevice = "Kiln room controller, north wall"[..Daqifi.Desktop.Device.FriendlyNameRule.MaxLength];

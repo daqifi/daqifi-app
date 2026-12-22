@@ -69,12 +69,14 @@ internal static class MobileBackNavigation
     }
 
     /// <summary>
-    /// Logged Data, APP LOGS half: the confirm overlay, then the full-screen session plot, through
-    /// its Close button's command.
+    /// Logged Data, APP LOGS half: the confirm overlay, then an export or a share that runs, through
+    /// its Cancel button's command (#1327), then the full-screen session plot, through its Close
+    /// button's command.
     /// </summary>
     internal static bool Close(LoggedSessionsMobileViewModel sessions)
     {
         if (Close(sessions.ConfirmOverlay)) { return true; }
+        if (sessions.CanCancelBusy) { sessions.CancelBusyCommand.Execute(null); return true; }
         if (!sessions.IsViewerOpen) { return false; }
         sessions.CloseViewerCommand.Execute(null);
         return true;

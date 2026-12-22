@@ -92,7 +92,7 @@ public partial class LoggedSeriesLegendItem : ObservableObject
                 {
                     if (_plotModel is not null)
                     {
-                        PlotModelFactory.ShowValueAxesOnlyWhenUsed(_plotModel);
+                        PlotModelFactory.LayOutValueAxes(_plotModel);
                         _plotModel.InvalidatePlot(true);
                     }
 
