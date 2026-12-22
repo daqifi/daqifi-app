@@ -33,13 +33,17 @@ public partial class MobileNotificationsViewModel : ObservableObject
         NotificationList.CollectionChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(NotificationCount));
+            OnPropertyChanged(nameof(BadgeText));
             OnPropertyChanged(nameof(HasNotifications));
             OnPropertyChanged(nameof(HasNoNotifications));
         };
     }
 
-    /// <summary>Number of notifications — drives the bell badge.</summary>
+    /// <summary>Number of notifications.</summary>
     public int NotificationCount => NotificationList.Count;
+
+    /// <summary>The count on the bell badge. The top bar has room for two digits (#1305).</summary>
+    public string BadgeText => NotificationCount > 99 ? "99+" : $"{NotificationCount}";
 
     /// <summary>True when there is at least one notification (badge visible).</summary>
     public bool HasNotifications => NotificationList.Count > 0;

@@ -260,19 +260,29 @@ internal static partial class AvaloniaCapture
     private sealed class PosedChannel : AbstractChannel
     {
         private string _name;
+        private bool _active;
+
+        /// <summary>Sets the channel on, with a sample so that its tile has a value, or off.</summary>
+        public void SetActive(bool active)
+        {
+            ActiveSample = active ? new DataSample { Value = 1 } : null;
+            _active = active;
+            OnPropertyChanged(nameof(IsActive));
+        }
 
         public PosedChannel(string name, ChannelType type)
         {
             _name = name;
             Type = type;
             IsBidirectional = IsDigital;
+            _active = IsDigital;
             DeviceName = "";
             DeviceSerialNo = "";
         }
 
         public override string Name { get => _name; set => _name = value; }
         public override ChannelDirection Direction { get => ChannelDirection.Input; set { } }
-        public override bool IsActive => IsDigital;
+        public override bool IsActive => _active;
         public override bool IsPwmCapable => IsDigital;
         public override int Index => 0;
         public override string PhysicalName => _name;
