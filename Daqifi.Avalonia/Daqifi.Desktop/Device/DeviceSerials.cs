@@ -59,8 +59,7 @@ namespace Daqifi.Desktop.Device;
 /// <para>
 /// This class does not change any stored value. The serial is part of the SQLite key for session
 /// device metadata and is what saved profiles hold, so changing it would orphan existing data.
-/// Only the rendering changes, through <see cref="ToDisplay"/> and <see cref="ToShortDisplay"/>, at
-/// the point a serial is shown.
+/// Only the rendering changes, through <see cref="ToDisplay"/>, at the point a serial is shown.
 /// </para>
 /// </remarks>
 public static class DeviceSerials
@@ -70,11 +69,6 @@ public static class DeviceSerials
     /// (<c>"%016llX"</c>), which is also the width <see cref="DeviceIdentity.FormatSerialHex"/> writes.
     /// </summary>
     private const int HexWidth = 16;
-
-    /// <summary>
-    /// The number of trailing characters the short form keeps.
-    /// </summary>
-    private const int ShortLength = 4;
 
     /// <summary>
     /// Whether two STORED serial numbers name the same device.
@@ -123,16 +117,4 @@ public static class DeviceSerials
         ?? (serial is { Length: HexWidth } && serial[0] == '0' && serial.All(Uri.IsHexDigit)
             ? serial.ToUpperInvariant()
             : serial ?? string.Empty);
-
-    /// <summary>
-    /// The last four characters of <see cref="ToDisplay"/>, behind an ellipsis — the compact form
-    /// the live plot's tracker uses. A display form of four characters or fewer is shown whole.
-    /// </summary>
-    /// <param name="serial">The stored serial, normally decimal.</param>
-    /// <returns>The short display form of <paramref name="serial"/>.</returns>
-    public static string ToShortDisplay(string? serial)
-    {
-        var display = ToDisplay(serial);
-        return display.Length > ShortLength ? "..." + display[^ShortLength..] : display;
-    }
 }

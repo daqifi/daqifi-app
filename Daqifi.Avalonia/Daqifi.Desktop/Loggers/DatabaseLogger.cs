@@ -477,7 +477,6 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             // Load per-device sampling frequency from session metadata.
             // Built on this background thread; swapped to shared state on the UI thread.
             var localDeviceFrequency = _sessionDataRepository.LoadSessionDeviceFrequency(session.ID);
-            var storedLabels = _sessionDataRepository.LoadSessionDeviceLabels(session.ID);
             var recordedChannels = _sessionDataRepository.LoadRecordedChannels(session.ID);
             var analogUnit = session.AnalogValuesAreRawCounts ? RAW_COUNTS_STATS_UNIT : null;
 
@@ -523,15 +522,16 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 return;
             }
 
+            var deviceLabels = DeviceLabels.ForSession(
+                initial.Channels.Select(c => ((string?)c.DeviceName, c.DeviceSerialNo)),
+                _sessionDataRepository.LoadSessionDeviceLabels(session.ID));
             var unknownAnalogUnit = false;
             // By device, as the legend shows them: the digital lanes have the order of the series.
             foreach (var chInfo in initial.Channels.GroupBy(c => c.DeviceSerialNo).SelectMany(device => device))
             {
                 var (series, legendItem) = _plotModelFactory.CreateChannelSeries(
                     chInfo.ChannelName, chInfo.DeviceSerialNo, chInfo.Type, chInfo.Color, PlotModel, this,
-                    storedLabels.TryGetValue(chInfo.DeviceSerialNo, out var stored)
-                        ? stored
-                        : DeviceLabels.ForStored(chInfo.DeviceName, chInfo.DeviceSerialNo));
+                    deviceLabels[chInfo.DeviceSerialNo]);
                 legendItem.Unit = chInfo.RecordedUnit(recordedChannels, analogUnit);
                 // Use the same unit decision as the per-channel statistics and CSV header.
                 unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY && legendItem.Unit is null;

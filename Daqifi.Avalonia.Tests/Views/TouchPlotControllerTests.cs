@@ -505,7 +505,7 @@ public class TouchPlotControllerTests
             Series.Title = "AI0";
             Series.XAxisKey = PlotModelFactory.TIME_AXIS_KEY;
             Series.YAxisKey = PlotModelFactory.ANALOG_AXIS_KEY;
-            Series.TrackerFormatString = PlotModelFactory.TrackerFormat("AI0", null);
+            Series.TrackerFormatString = PlotModelFactory.TrackerFormat(null);
             value ??= i => Math.Sin(i / 100.0);
             // 60 s at 100 Hz, as in the issue's seeded session (time in ms).
             atMs ??= i => i * 10;
