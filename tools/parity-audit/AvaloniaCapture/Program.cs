@@ -10,6 +10,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
@@ -23,6 +24,7 @@ using Daqifi.Core.Device.SdCard;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.SerialDevice;
+using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.View;
 using Daqifi.Desktop.ViewModels;
 
@@ -1820,6 +1822,7 @@ internal static partial class AvaloniaCapture
         CheckSdCardBusyCardInView(mobile, host); // SdCardBusyCardInView.cs (#1347)
         CheckChannelsScanGoesToLiveGraph(mobile);
         CheckDeviceLogsFolderShows(mobile, host);
+        CheckSdCardOutcomeShows(mobile, host);
         CheckImportNoticeTitleShows(mobile, host); // ImportNoticeTitleShows.cs (#1346)
         // After the last mobile capture: see NotificationBadgeClear.cs (#1305).
         CheckNotificationBadgeClear(mobile, host);
@@ -2029,10 +2032,13 @@ internal static partial class AvaloniaCapture
     // lost (review of PR #1189). The folder is now the first chip of the row, and the chips wrap.
     // A unit test cannot measure text, so this check poses a connected device with the two logs on
     // the real shell, at 384 x 800 and 360 x 740 and at 1.0x and 1.3x text. Each folder chip must
-    // show its whole text, and every chip of its row must end before the Import button starts and
-    // on the screen. It also shows the busy text of an import, an Import all and a CSV export of a
-    // bucket log, with a six-digit count: all of it must show, inside the window. It saves no screen,
-    // and it puts the view model, the text size and the window size back.
+    // show its whole text, and every chip of its row must end on the screen and above the row's
+    // Import, CSV and Delete buttons (#1286), which must be whole and on the screen too. The delete
+    // question must fit, in landscape and in split screen too, and Return and Escape must answer no. In
+    // a window with no room for the question, DELETE must be off. It also shows the busy text of an
+    // import, an Import all and a CSV export of a bucket log, with a six-digit count: all of it must
+    // show, inside the window. It saves no screen, and it puts the view model, the text size and the
+    // window size back.
     private static void CheckDeviceLogsFolderShows(MobileMainView mobile, Window host)
     {
         const string name = "devicelogs-folder-shows";
@@ -2068,6 +2074,8 @@ internal static partial class AvaloniaCapture
             new Daqifi.Desktop.Models.SdCardFile { FileName = file, RelativePath = "P002/" + file, SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 12, 10, 24, 26) },
         ];
         Rect Bounds(Control control) => new(control.TranslatePoint(default, host) ?? default, control.Bounds.Size);
+        string? PhoneQuestionProblem() => QuestionProblem(
+            view, host, logs, "DeleteSdCardFileQuestion", "CancelDeleteSdCardFileButton", "ConfirmDeleteSdCardFileButton");
 
         var ok = true;
         var seen = new List<string>();
@@ -2080,8 +2088,6 @@ internal static partial class AvaloniaCapture
                 {
                     Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
                     Pump();
-                    var buttons = view.GetVisualDescendants().OfType<Button>()
-                        .Where(b => b.IsEffectivelyVisible && b.Content is "Import").ToList();
                     var parts = new List<string>();
                     foreach (var folder in new[] { "P001", "P002" })
                     {
@@ -2089,19 +2095,26 @@ internal static partial class AvaloniaCapture
                             .FirstOrDefault(b => b.IsEffectivelyVisible && b.Text == folder);
                         var whole = chip is not null && ShownText(chip) == folder
                             && chip.TextLayout.TextLines.All(l => !l.HasCollapsed && l.Width <= chip.Bounds.Width + 1);
-                        // The Import button of the same row: the nearest one by height.
-                        var import = chip is null ? null : buttons.MinBy(b => Math.Abs(Bounds(b).Center.Y - Bounds(chip).Center.Y));
-                        // Every chip of the row (folder, date, format, size) must end before the
-                        // buttons start and stay on the screen: a horizontal StackPanel ran the size
-                        // under the Import button and off the right edge (review of PR #1189).
+                        // Every chip of the row (folder, date, format, size) and every button must be
+                        // on the screen, and the buttons start below the chips: chips ran under the
+                        // Import button and off the right edge before (review of PR #1189).
                         var row = (chip?.Parent as Control)?.Parent as Panel; // TextBlock, its chip, the row
                         var chips = row?.Children.OfType<Border>().Where(b => b.IsEffectivelyVisible).ToList() ?? [];
-                        var clear = chip is not null && import is not null && chips.Count == 4
-                                    && chips.All(c => Bounds(c).Right <= Bounds(import).Left && Bounds(c).Right <= width);
+                        var buttons = row?.FindAncestorOfType<Grid>()?.GetVisualDescendants().OfType<Button>()
+                            .Where(b => b.IsEffectivelyVisible).ToList() ?? [];
+                        var clear = chips.Count == 4 && buttons.Count == 3
+                                    && chips.All(c => Bounds(c).Right <= width)
+                                    && buttons.All(b => Bounds(b).Left >= 0 && Bounds(b).Right <= width
+                                                        && b.Bounds.Width >= 44 && b.Bounds.Height >= 36
+                                                        && chips.All(c => Bounds(c).Bottom <= Bounds(b).Top));
                         ok &= whole && clear;
                         parts.Add($"{folder} {(chip is null ? "missing" : whole ? "whole" : "cut")}" +
-                                  $"{(clear ? $", {chips.Count} chips clear" : $", {chips.Count} chips, one under Import or off screen")}");
+                                  $"{(clear ? $", {chips.Count} chips and {buttons.Count} buttons clear" : $", {chips.Count} chips and {buttons.Count} buttons, one under another or off screen")}");
                     }
+
+                    var question = PhoneQuestionProblem();
+                    ok &= question is null;
+                    parts.Add($"delete question {question ?? "fits, Return and Escape say no"}");
                     seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x {string.Join(", ", parts)}"));
 
                     // The busy text of a bucket log (review of PR #1189): one line of it was wider
@@ -2136,6 +2149,37 @@ internal static partial class AvaloniaCapture
                     seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x busy text {string.Join(", ", busyParts)}"));
                 }
             }
+
+            // The question in landscape and in a small split-screen part, where the pane is much
+            // lower than the card (review of PR #1304).
+            foreach (var (width, height) in new[] { (820, 360), (740, 320), (384, 250) })
+            {
+                Resize(host, width, height);
+                foreach (var scale in new[] { 1.0, 1.3 })
+                {
+                    Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
+                    Pump();
+                    var question = PhoneQuestionProblem();
+                    ok &= question is null;
+                    seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x delete question {question ?? "fits"}"));
+                }
+            }
+
+            // The small pop-up windows of a Galaxy A16, down to the smallest one (review of PR #1304).
+            // The question opens in the small window, and also before the window becomes small.
+            foreach (var (width, height) in new[] { (326, 235), (220, 356), (221, 220), (220, 220) })
+            {
+                foreach (var scale in new[] { 1.0, 1.3 })
+                {
+                    Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
+                    foreach (var openFirst in new[] { false, true })
+                    {
+                        var problem = SmallWindowQuestionProblem(view, host, logs, width, height, openFirst, out var answer);
+                        ok &= problem is null;
+                        seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x delete question {(openFirst ? "open before the resize" : "opened there")} {problem ?? answer}"));
+                    }
+                }
+            }
         }
         finally
         {
@@ -2152,8 +2196,281 @@ internal static partial class AvaloniaCapture
 
         if (!ok) { _failed = true; }
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", seen)} " +
-                          "(each folder chip must be whole, every chip of its row must end before the Import button and on the screen, " +
+                          "(each folder chip must be whole, every chip and button of its row must be on the screen with the buttons below the chips, " +
                           "and the busy text must show all its text inside the window)");
+    }
+
+    /// <summary>
+    /// Shows the delete question in a small window. DELETE must be on only while the text has room and
+    /// both buttons are whole. If not, the hint must be whole. A larger window must bring the question
+    /// back, and a click in the middle of the small one, where the hint is, must answer no.
+    /// </summary>
+    private static string? SmallWindowQuestionProblem(
+        Control view, Window window, DeviceLogsViewModel logs, int width, int height, bool openFirst, out string answer)
+    {
+        T Part<T>(string id) where T : Control => view.GetVisualDescendants().OfType<T>()
+            .First(c => c.Name == id || AutomationProperties.GetAutomationId(c) == id);
+        static bool Whole(Control part, Control outer) => part.TranslatePoint(default, outer) is { } p && p.X >= 0 && p.Y >= 0
+            && p.X + part.Bounds.Width <= outer.Bounds.Width + 0.5 && p.Y + part.Bounds.Height <= outer.Bounds.Height + 0.5;
+
+        answer = "";
+        using var close = new Closer(logs);
+        Resize(window, openFirst ? 384 : width, openFirst ? 800 : height);
+        _ = logs.DeleteFileCommand.ExecuteAsync(logs.DeviceFiles[0]);
+        Pump();
+        Resize(window, width, height);
+        Pump();
+
+        var delete = Part<Button>("ConfirmDeleteSdCardFileButton");
+        var hint = Part<TextBlock>("DeleteQuestionNoRoomText");
+        var room = Part<ScrollViewer>("DeleteQuestionScroll").Bounds.Height;
+        var buttons = Part<StackPanel>("DeleteQuestionButtons");
+        var readable = room >= 60 && Whole(buttons, view) && Whole(delete, buttons) && Whole(Part<Button>("CancelDeleteSdCardFileButton"), buttons);
+        if (delete.IsEffectivelyEnabled != readable) { return $"has DELETE {(readable ? "off" : "on")} with {room:0} px for its text"; }
+        if (hint.IsEffectivelyVisible == readable) { return $"{(readable ? "shows" : "does not show")} the hint"; }
+        if (!readable && (!Whole(hint, view) || ShownText(hint) != hint.Text)) { return $"cuts the hint to '{ShownText(hint)}'"; }
+        answer = readable ? "fits" : "asks for a larger window";
+
+        Resize(window, 384, 800);
+        Pump();
+        if (!delete.IsEffectivelyEnabled || hint.IsEffectivelyVisible) { return "does not come back in a larger window"; }
+        Resize(window, width, height);
+        Pump();
+        if (readable) { return null; }
+
+        var middle = view.TranslatePoint(new Point(view.Bounds.Width / 2, view.Bounds.Height / 2), window) ?? default;
+        window.MouseMove(middle, RawInputModifiers.None);
+        window.MouseDown(middle, MouseButton.Left, RawInputModifiers.None);
+        window.MouseUp(middle, MouseButton.Left, RawInputModifiers.None);
+        Pump();
+        return logs.ConfirmOverlay.IsOpen || logs.HasImportOutcome ? "does not take a tap as no" : null;
+    }
+
+    /// <summary>
+    /// Presses the delete button of the first SD card row two times (#1286), and answers the question
+    /// with Return and then with Escape. Returns what is wrong, or null: the buttons must be whole
+    /// inside the view, the end of the message must be reachable by a scroll where the text scrolls,
+    /// and each key must close the question and delete nothing.
+    /// </summary>
+    private static string? QuestionProblem(
+        Control view, Window window, DeviceLogsViewModel logs, string? scrolledMessageId, params string[] buttonIds)
+    {
+        Control? Find(Visual root, string id) => root.GetVisualDescendants().OfType<Control>()
+            .FirstOrDefault(c => c.IsEffectivelyVisible && (c.Name == id || AutomationProperties.GetAutomationId(c) == id));
+
+        foreach (var (key, physical) in new[] { (Key.Enter, PhysicalKey.Enter), (Key.Escape, PhysicalKey.Escape) })
+        {
+            if (Find(view, "DeleteSdCardFileButton") is not Button { IsEffectivelyEnabled: true } delete) { return "has no enabled button"; }
+            delete.Focus();
+            window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+            window.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+            Pump();
+            if (!logs.ConfirmOverlay.IsOpen) { return "did not open"; }
+            // An early return must not leave the question open for the next size.
+            using var close = new Closer(logs);
+
+            static bool Inside(Control? part, Control outer) =>
+                part?.TranslatePoint(default, outer) is { } p && p.X >= 0 && p.Y >= 0
+                && p.X + part.Bounds.Width <= outer.Bounds.Width + 0.5 && p.Y + part.Bounds.Height <= outer.Bounds.Height + 0.5;
+
+            if (buttonIds.FirstOrDefault(id => !Inside(Find(view, id), view)) is { } cut) { return $"does not show {cut} whole"; }
+
+            if (scrolledMessageId is not null)
+            {
+                // Some lines of text at least, or the user cannot read while scrolling.
+                var message = Find(view, scrolledMessageId) as TextBlock;
+                var scroller = message?.FindAncestorOfType<ScrollViewer>();
+                if (message is null || scroller is null || !Inside(scroller, view)
+                    || scroller.Bounds.Height < 60)
+                {
+                    return $"has no room for its text ({scroller?.Bounds.Height ?? 0:0} px)";
+                }
+
+                // The first question was left at its end, so the second one shows if it starts there.
+                if (scroller.Offset.Y > 0) { return "does not start at its first line"; }
+                // The first line of the message is the file name.
+                if ((message.TranslatePoint(default, scroller)?.Y ?? double.MaxValue)
+                    + message.TextLayout.TextLines[0].Height > scroller.Bounds.Height)
+                {
+                    return "does not show the file name without a scroll";
+                }
+
+                scroller.ScrollToEnd();
+                Pump();
+                if ((message.TranslatePoint(default, scroller)?.Y ?? double.MaxValue) + message.Bounds.Height > scroller.Bounds.Height + 0.5)
+                {
+                    return "cannot scroll to the end of its text";
+                }
+            }
+
+            window.KeyPress(key, RawInputModifiers.None, physical, null);
+            window.KeyRelease(key, RawInputModifiers.None, physical, null);
+            Pump();
+            // A yes would send the delete to the posed device, which refuses it with a notice.
+            if (logs.ConfirmOverlay.IsOpen || logs.HasImportOutcome || logs.IsBusy) { return $"did not take {key} as no"; }
+        }
+
+        return null;
+    }
+
+    private sealed class Closer(DeviceLogsViewModel logs) : IDisposable
+    {
+        public void Dispose()
+        {
+            logs.ConfirmOverlay.Cancel();
+            Pump();
+        }
+    }
+
+    // ---- Desktop: the buttons of an SD card row fit at the minimum window size (#1286) ----
+    //
+    // The DataGrid scrolls sideways when its columns are wider than the pane, so a button that does
+    // not fit is off the screen and no test sees it. This check shows two logs, one in a bucket
+    // folder, and fails unless Import, CSV and Delete of each row are whole inside the list, at
+    // 1440x900 and at the minimum size. It also asks and declines the delete. It saves no screen.
+    private static void CheckSdRowButtonsFit(Window main, DeviceLogsViewModel logs)
+    {
+        const string name = "devicelogs-row-buttons-fit";
+        if (MinimumWindowSize(main) is not { } minimum) { return; }
+
+        logs.SdCardState = SdCardState.Ok;
+        logs.DeviceFiles =
+        [
+            new() { FileName = "log_20261221_134625.bin", SizeInBytes = 1_072_693_248, CreatedDate = new DateTime(2026, 12, 21, 10, 46, 25) },
+            new() { FileName = "log_20261221_101500.bin", RelativePath = "P001/log_20261221_101500.bin", SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 21, 10, 15, 0) },
+        ];
+        var problems = new List<string>();
+        foreach (var (width, height) in new[] { DesktopSize, minimum })
+        {
+            Resize(main, width, height);
+            var list = main.GetVisualDescendants().OfType<DataGrid>()
+                .First(g => AutomationProperties.GetAutomationId(g) == "SdCardFileList");
+            foreach (var id in new[] { "ImportSdCardFileButton", "ExportSdCardFileToCsvButton", "DeleteSdCardFileButton" })
+            {
+                var buttons = list.GetVisualDescendants().OfType<Button>()
+                    .Where(b => b.IsEffectivelyVisible && AutomationProperties.GetAutomationId(b) == id).ToList();
+                if (buttons.Count != 2) { problems.Add($"{buttons.Count} of 2 {id} at {width}x{height}"); }
+                foreach (var button in buttons)
+                {
+                    var right = (button.TranslatePoint(default, list)?.X ?? double.MaxValue) + button.Bounds.Width;
+                    if (right > list.Bounds.Width) { problems.Add($"{id} ends at {right:0} of {list.Bounds.Width:0} at {width}x{height}"); }
+                }
+            }
+
+            if (QuestionProblem(main, main, logs, null, "ConfirmCancelButton", "ConfirmAffirmativeButton") is { } question)
+            {
+                problems.Add($"the delete question {question} at {width}x{height}");
+            }
+        }
+
+        logs.DeviceFiles = [];
+        Resize(main, DesktopSize.Width, DesktopSize.Height);
+        if (problems.Count > 0) { _failed = true; }
+        Console.WriteLine($"[{(problems.Count == 0 ? "OK" : "FAIL")}]{(problems.Count == 0 ? "  " : "")} {name}: " +
+                          (problems.Count == 0 ? "Import, CSV and Delete are whole; Return and Escape say no" : string.Join("; ", problems)));
+    }
+
+    // ---- Desktop: the scroll bar of a long list covers no row button (review of PR #1304) ----
+    //
+    // The scroll bar draws over the rows. It is thin until the pointer is on it, then it grows and
+    // takes the clicks at the right edge of the list. This check fills the SD card list and the
+    // session list, moves the pointer onto the bar until it is expanded, and then asks what a click
+    // on each button of a row lands on. It also clicks the centre of the SD card Delete button and
+    // fails unless the question opens. At 1440x900 and at the minimum size. It saves no screen.
+    private static void CheckRowButtonsClearOfScrollBar(Window main, DaqifiViewModel vm, DeviceLogsViewModel logs)
+    {
+        const string name = "row-buttons-clear-of-scroll-bar";
+        if (MinimumWindowSize(main) is not { } minimum) { return; }
+
+        logs.SdCardState = SdCardState.Ok;
+        logs.DeviceFiles = [.. Enumerable.Range(0, 60).Select(i => new Daqifi.Desktop.Models.SdCardFile
+        {
+            FileName = $"log_20261221_10{i:00}25.bin",
+            SizeInBytes = 1_072_693_248,
+            CreatedDate = new DateTime(2026, 12, 21, 10, i, 25),
+        })];
+        var sessions = Enumerable.Range(1, 60).Select(i => new LoggingSession { ID = -i, Name = $"Session {i}" }).ToList();
+        foreach (var session in sessions) { vm.LoggingSessions.Add(session); }
+
+        var problems = new List<string>();
+        foreach (var (width, height) in new[] { DesktopSize, minimum })
+        {
+            Resize(main, width, height);
+            foreach (var (deviceLogs, listId, deleteId) in new[]
+                     { (true, "SdCardFileList", "DeleteSdCardFileButton"), (false, "LoggedSessionList", "DeleteSessionButton") })
+            {
+                vm.IsDeviceLogsTabSelected = deviceLogs;
+                main.GetVisualDescendants().OfType<RadioButton>()
+                    .First(r => AutomationProperties.GetAutomationId(r) == (deviceLogs ? DeviceLogsTabId : "AppLogsTab")).IsChecked = true;
+                Pump();
+                if (ScrollBarProblem(main, listId, deleteId, out var centre) is { } problem)
+                {
+                    problems.Add($"{listId} {problem} at {width}x{height}");
+                }
+
+                if (!deviceLogs) { continue; }
+                main.MouseMove(centre, RawInputModifiers.None);
+                main.MouseDown(centre, MouseButton.Left, RawInputModifiers.None);
+                main.MouseUp(centre, MouseButton.Left, RawInputModifiers.None);
+                Pump();
+                if (!logs.ConfirmOverlay.IsOpen) { problems.Add($"a click on the centre of {deleteId} does nothing at {width}x{height}"); }
+                logs.ConfirmOverlay.Cancel();
+                Pump();
+            }
+        }
+
+        main.MouseMove(new Point(1, 1), RawInputModifiers.None);
+        foreach (var session in sessions) { vm.LoggingSessions.Remove(session); }
+        logs.DeviceFiles = [];
+        vm.IsDeviceLogsTabSelected = true;
+        Resize(main, DesktopSize.Width, DesktopSize.Height);
+        if (problems.Count > 0) { _failed = true; }
+        Console.WriteLine($"[{(problems.Count == 0 ? "OK" : "FAIL")}]{(problems.Count == 0 ? "  " : "")} {name}: " +
+                          (problems.Count == 0 ? "the expanded bar is beside the buttons of both lists" : string.Join("; ", problems)));
+    }
+
+    /// <summary>Expands the vertical scroll bar of a list and says which button of the second row it
+    /// covers, or null.</summary>
+    private static string? ScrollBarProblem(Window main, string listId, string deleteId, out Point deleteCentre)
+    {
+        deleteCentre = default;
+        var list = main.GetVisualDescendants().OfType<Control>()
+            .First(c => AutomationProperties.GetAutomationId(c) == listId);
+        var bar = list.GetVisualDescendants().OfType<ScrollBar>()
+            .FirstOrDefault(b => b.Orientation == Avalonia.Layout.Orientation.Vertical && b.IsEffectivelyVisible);
+        if (bar is null) { return "has no scroll bar"; }
+
+        Point At(Visual control, double x) => control.TranslatePoint(new Point(x, control.Bounds.Height / 2), main) ?? default;
+        main.MouseMove(At(bar, bar.Bounds.Width - 2), RawInputModifiers.None);
+        // A dispatcher timer expands the bar after a delay. Pump() does not run timers, so this lets
+        // the dispatcher run.
+        for (var i = 0; i < 10 && !bar.IsExpanded; i++)
+        {
+            using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+            Dispatcher.UIThread.MainLoop(stop.Token);
+        }
+        Pump();
+        if (!bar.IsExpanded) { return "has a scroll bar that did not expand"; }
+
+        var delete = list.GetVisualDescendants().OfType<Button>()
+            .Where(b => b.IsEffectivelyVisible && AutomationProperties.GetAutomationId(b) == deleteId)
+            .OrderBy(b => At(b, 0).Y).ElementAt(1);
+        deleteCentre = At(delete, delete.Bounds.Width / 2);
+        var barLeft = At(bar, 0).X;
+        foreach (var button in ((Panel)delete.Parent!).Children.OfType<Button>())
+        {
+            var right = At(button, button.Bounds.Width);
+            if (right.X > barLeft) { return $"has {right.X - barLeft:0} px of a button under the expanded bar of {bar.Bounds.Width:0} px"; }
+            foreach (var x in new[] { button.Bounds.Width / 2, button.Bounds.Width - 2 })
+            {
+                if (main.InputHitTest(At(button, x)) is not Visual hit || !hit.GetSelfAndVisualAncestors().Contains(button))
+                {
+                    return "has a button that does not get a click";
+                }
+            }
+        }
+
+        return null;
     }
 
     // ---- Mobile: closing the app while it records says so on the next open, on any tab (#1015) ----
@@ -2338,6 +2655,10 @@ internal static partial class AvaloniaCapture
         PoseSdCardFailure(logs, new IOException(SdCardErrorText));
         CaptureDeviceLogsState(main, "devicelogs-5-sd-card-error", "DeviceLogsErrorTitle",
                                "SD CARD ERROR", paneAtRest);
+
+        CheckSdRowButtonsFit(main, logs);
+        CheckRowButtonsClearOfScrollBar(main, vm, logs);
+        CheckSdListKeepsItsPlace(main, logs);
 
         // Put the window back the way the desktop sweep left it, for the reason CaptureDesktop
         // gives: nothing after this reads the posed view-model, and "put it back" is cheaper than
@@ -2659,7 +2980,7 @@ internal static partial class AvaloniaCapture
     /// port that land in the PNG cannot vary by host or by run.
     /// </para>
     /// </remarks>
-    private sealed class PosedSerialDevice()
+    private class PosedSerialDevice()
         : SerialStreamingDevice(SeedPortName, SeedDeviceName, SeedSerialNumber, SeedFirmwareVersion)
     {
         private bool _connected;

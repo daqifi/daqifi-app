@@ -544,6 +544,7 @@ public partial class MobileMainView : UserControl
             Control { DataContext: ProfilesPaneViewModel profiles } => MobileBackNavigation.Close(profiles),
             Control { DataContext: ChannelsPaneViewModel channels } => MobileBackNavigation.Close(channels),
             Mobile.StorageMobileView { VisibleAppLogs: { } sessions } => MobileBackNavigation.Close(sessions),
+            Mobile.StorageMobileView { VisibleDeviceLogs: { } logs } => MobileBackNavigation.Close(logs.ConfirmOverlay),
             _ => false,
         };
         if (!closedInPane) { ShowStream(); }

@@ -96,6 +96,10 @@
 
         <converters:ConnectionTypeToColorConverter x:Key="ConnectionTypeToColorConverter"/>
 
+        <!-- The columns do not sort, so their headers keep no room for a sort icon. With it (32 px)
+             the row's buttons did not fit at the 720 px minimum width (#1286). -->
+        <x:Double x:Key="DataGridSortIconMinWidth">0</x:Double>
+
         <!-- Pill button (matches LoggedDataPanePrototype / DevicesPanePrototype) -->
         <ControlTheme x:Key="PillButton" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
@@ -542,8 +546,12 @@
                  #771: the fixed widths (850px once SIZE came) cut off FORMAT and IMPORT at 800px.
                  NAME now takes the width that is left and the other columns are as wide as their
                  content, so every column and the IMPORT button fit down to the 720px minimum. The
-                 scroll bar stays Auto for the case where NAME is at its minimum and still short. -->
+                 scroll bar stays Auto for the case where NAME is at its minimum and still short.
+                 The vertical scroll bar draws over the rows and takes their clicks. So the grid goes
+                 16 px, the width of the bar, into the margin of the pane, and the row buttons keep
+                 the same 16 px free. The columns lose no width. -->
             <DataGrid Name="DeviceFilesList"
+                      Margin="0,0,-16,0"
                       AutomationProperties.AutomationId="SdCardFileList"
                       ItemsSource="{Binding DeviceFiles}"
                       IsVisible="{Binding HasFiles}"
@@ -625,8 +633,10 @@
                     <DataGridTemplateColumn Header="" Width="Auto">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <StackPanel Orientation="Horizontal" Spacing="6" Margin="4,10" VerticalAlignment="Center">
-                                    <Button Theme="{StaticResource PillButton}"
+                                <!-- No Spacing: the pill's own margin is the gap. The 16 on the right is
+                                     for the scroll bar, see the margin of the grid. -->
+                                <StackPanel Orientation="Horizontal" Margin="4,10,16,10" VerticalAlignment="Center">
+                                    <Button Theme="{StaticResource PillButton}" Padding="8,4"
                                             AutomationProperties.AutomationId="ImportSdCardFileButton"
                                             Command="{Binding $parent[DataGrid].DataContext.ImportFileCommand}"
                                             CommandParameter="{Binding}"
@@ -637,7 +647,7 @@
                                         </StackPanel>
                                     </Button>
                                     <!-- #334: the CSV without a session in the app. -->
-                                    <Button Theme="{StaticResource PillButton}"
+                                    <Button Theme="{StaticResource PillButton}" Padding="8,4"
                                             AutomationProperties.AutomationId="ExportSdCardFileToCsvButton"
                                             Command="{Binding $parent[DataGrid].DataContext.ExportFileToCsvCommand}"
                                             CommandParameter="{Binding}"
@@ -646,6 +656,15 @@
                                             <i:Icon Value="mdi-file-delimited-outline" FontSize="10" Margin="0,0,5,0" VerticalAlignment="Center"/>
                                             <TextBlock Text="CSV"/>
                                         </StackPanel>
+                                    </Button>
+                                    <!-- #1286. An icon, as on a session row. It asks first. -->
+                                    <Button Theme="{StaticResource PillButton}" Padding="8,4" Margin="0"
+                                            AutomationProperties.Name="{Binding DisplayName, StringFormat='Delete {0}'}"
+                                            AutomationProperties.AutomationId="DeleteSdCardFileButton"
+                                            Command="{Binding $parent[DataGrid].DataContext.DeleteFileCommand}"
+                                            CommandParameter="{Binding}"
+                                            ToolTip.Tip="Delete this file from the SD card">
+                                        <i:Icon Value="mdi-trash-can-outline" FontSize="12"/>
                                     </Button>
                                 </StackPanel>
                             </DataTemplate>

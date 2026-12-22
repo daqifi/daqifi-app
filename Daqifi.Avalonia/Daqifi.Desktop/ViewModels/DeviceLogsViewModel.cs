@@ -70,6 +70,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasWifiRefreshPrompt))]
     [NotifyCanExecuteChangedFor(nameof(RefreshFilesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DeleteFileCommand))]
     private bool _isBusy;
 
     // A refresh, an import and an import-all can overlap (on different devices, say), so busy is a
@@ -242,7 +243,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _importOutcomeTitle = string.Empty;
 
-    /// <summary>Whether the outcome needs attention but is not a failure: an Import All that stopped (#1346).</summary>
+    /// <summary>
+    /// Whether the mobile notice is amber: an Import All that stopped (#1346), or an import or a CSV
+    /// export that the user cancelled. Neither is a failure, and neither is complete.
+    /// </summary>
     [ObservableProperty]
     private bool _importOutcomeIsWarning;
 
@@ -562,6 +566,13 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasFiles));
         OnPropertyChanged(nameof(SdCardStatusLine));
         OnPropertyChanged(nameof(SdCardStatusCaption));
+
+        // The question asks about a row. When the row goes (a disconnect, another device),
+        // the question goes too, so a late DELETE cannot reach another card (#1286).
+        if (_deleteAsked is { } asked && !DeviceFiles.Contains(asked))
+        {
+            ConfirmOverlay.Cancel();
+        }
     }
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.UpdateConnectedDevices
@@ -720,7 +731,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // the card, so the list on screen is no longer the card's (#780).
         var sdActivity = everything ||
                          e.PropertyName is nameof(IStreamingDevice.IsLoggingToSdCard) or nameof(IStreamingDevice.Mode);
-        if (!connectivity && !sdActivity)
+        // The device raises this one when a live stream starts or stops, which moves the delete
+        // button's gate (#1286).
+        var streamActivity = e.PropertyName is nameof(IStreamingDevice.RunningStreamingFrequency);
+        if (!connectivity && !sdActivity && !streamActivity)
         {
             return;
         }
@@ -739,6 +753,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
             if (connectivity) { RaiseSdGateChanged(); }
             if (sdActivity) { MarkFilesStale(); }
+            DeleteFileCommand.NotifyCanExecuteChanged();
         }
 
         if (_marshalToUiThread != null)
@@ -793,6 +808,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         if (_isViewVisible == visible) { return; }
 
         _isViewVisible = visible;
+        // A question that the user cannot see must not stay open (#1286).
+        if (!visible && _deleteAsked is not null) { ConfirmOverlay.Cancel(); }
         RefreshIfStale();
     }
 
@@ -843,8 +860,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             return;
         }
 
-        // IsStreaming is not on IStreamingDevice; an SD session sets it as well as IsLoggingToSdCard.
-        if (SelectedDevice is { IsLoggingToSdCard: true } or AbstractStreamingDevice { IsStreaming: true })
+        if (IsSelectedDeviceRunning)
         {
             // A first visit mid-stream still needs the same guidance as a refused refresh.
             // Keep the pending listing for the stop notification, without touching the device.
@@ -882,6 +898,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>True while the selected device streams or logs to its card.</summary>
+    // IsStreaming is not on IStreamingDevice; an SD session sets it as well as IsLoggingToSdCard.
+    private bool IsSelectedDeviceRunning =>
+        SelectedDevice is { IsLoggingToSdCard: true } or AbstractStreamingDevice { IsStreaming: true };
+
     private void RaiseSdGateChanged()
     {
         OnPropertyChanged(nameof(CanAccessSdCard));
@@ -899,6 +920,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SdCardStatusLine));
         OnPropertyChanged(nameof(SdCardStatusCaption));
         RefreshFilesCommand.NotifyCanExecuteChanged();
+        DeleteFileCommand.NotifyCanExecuteChanged();
 
         // When SD is no longer accessible (e.g. the selected device disconnected), drop the now-stale
         // SD state + file list so SdCardStatusLine doesn't keep showing a phantom "SD card OK · N
@@ -923,17 +945,38 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        BeginBusy();
+        try
+        {
+            await ListFilesAsync(device);
+        }
+        finally
+        {
+            EndBusy();
+        }
+    }
+
+    /// <summary>
+    /// Lists the card of <paramref name="device"/> again, inside a busy operation that the caller
+    /// started. A failure is shown in the pane, not thrown.
+    /// </summary>
+    /// <returns>True when the new listing is on screen.</returns>
+    private async Task<bool> ListFilesAsync(IStreamingDevice device)
+    {
         // This listing is the card as it is now, whatever made the list stale (#780).
         _filesStale = false;
 
         try
         {
-            BeginBusy();
             BusyMessage = "Refreshing files...";
-            SdCardState = SdCardState.Unknown;
-            SdCardErrorMessage = string.Empty;
-
-            DeviceFiles.Clear();
+            // Rows on the screen stay until the new listing is here, so that the user keeps the place
+            // in a long list (#1347).
+            if (!HasFiles)
+            {
+                SdCardState = SdCardState.Unknown;
+                SdCardErrorMessage = string.Empty;
+                DeviceFiles.Clear();
+            }
 
             await Task.Run(() => device.RefreshSdCardFiles());
 
@@ -945,15 +988,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // check-then-set below is atomic w.r.t. the reset — no lock needed.
             if (SelectedDevice != device || !device.IsConnected)
             {
-                return;
+                return false;
             }
 
-            foreach (var file in SortNewestFirst(device.SdCardFiles))
-            {
-                DeviceFiles.Add(file);
-            }
-
-            SdCardState = SdCardState.Ok;
+            ShowListing(device);
+            return true;
         }
         catch (Exception ex)
         {
@@ -970,6 +1009,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // that reset, contradicting the "Device disconnected" UX.
             if (ReferenceEquals(SelectedDevice, device) && device.IsConnected)
             {
+                DeviceFiles.Clear();
                 ApplyFailureState(failure);
             }
 
@@ -979,12 +1019,53 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // handled by TYPE. Downgrading here based on "is the device still current" instead would
             // also silence a genuine defect that merely coincided with a device switch.
             LogFailure(ex, failure, $"Failed to refresh SD card files on device {device.DeviceSerialNo}");
-        }
-        finally
-        {
-            EndBusy();
+            return false;
         }
     }
+
+    /// <summary>
+    /// Shows the files that the last listing of <paramref name="device"/> gave. When the listing only
+    /// lacks some of the rows, as after a delete, just those rows go: a list that is cleared scrolls to
+    /// its start, and the user loses the place (#1286).
+    /// </summary>
+    private void ShowListing(IStreamingDevice device)
+    {
+        // The question asks about the listing before this one, also when its row stays (#1286).
+        if (_deleteAsked is not null)
+        {
+            ConfirmOverlay.Cancel();
+        }
+
+        var listed = SortNewestFirst(device.SdCardFiles).ToList();
+        var gone = new List<SdCardFile>();
+        var kept = 0;
+        foreach (var row in DeviceFiles)
+        {
+            if (kept < listed.Count && IsSameLog(row, listed[kept]))
+            {
+                kept++;
+            }
+            else
+            {
+                gone.Add(row);
+            }
+        }
+
+        if (kept == listed.Count)
+        {
+            gone.ForEach(row => DeviceFiles.Remove(row));
+        }
+        else
+        {
+            DeviceFiles.Clear();
+            listed.ForEach(DeviceFiles.Add);
+        }
+
+        SdCardState = SdCardState.Ok;
+    }
+
+    private static bool IsSameLog(SdCardFile a, SdCardFile b) =>
+        a.RelativePath == b.RelativePath && a.CreatedDate == b.CreatedDate && a.SizeInBytes == b.SizeInBytes;
 
     /// <summary>
     /// Orders a listing newest first, so the file the last session wrote is the first row rather
@@ -1109,7 +1190,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             outcome = new ImportOutcome(
                 "Import Cancelled",
                 $"You cancelled the import of {file.DisplayName}. Nothing was imported.\n\n{SdCardDownloadCancelledException.ReconnectAdvice}",
-                IsFailure: false);
+                IsFailure: false, IsCancelled: true);
         }
         catch (OperationCanceledException)
         {
@@ -1401,7 +1482,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     report = new ImportOutcome(
                         "Export Cancelled",
                         $"You cancelled the export of {file.DisplayName}. No CSV was written.\n\n{SdCardDownloadCancelledException.ReconnectAdvice}",
-                        IsFailure: false, IsExport: true);
+                        IsFailure: false, IsExport: true, IsCancelled: true);
                 }
             }
             catch (Exception ex)
@@ -1423,6 +1504,180 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             await ReportImportOutcome(report, showDialog, savedPath: savedPath);
         }
     }
+
+    /// <summary>
+    /// The question that <see cref="DeleteFile"/> asks. The desktop shell gives its own, which the
+    /// Logged Data pane draws over both of its halves. The phone view draws this one.
+    /// </summary>
+    public ConfirmOverlayViewModel ConfirmOverlay { get; init; } = new();
+
+    /// <summary>The log that the open question asks about, or null.</summary>
+    private SdCardFile? _deleteAsked;
+
+    /// <summary>
+    /// The SD card can be used and nothing else uses the device: no stream, no recording and no
+    /// other operation of this pane.
+    /// </summary>
+    private bool CanDeleteFile => CanAccessSdCard && !IsBusy && !IsSelectedDeviceRunning;
+
+    /// <summary>
+    /// Deletes one log from the SD card, after a question (#1286). The row stays until the device
+    /// confirms the delete, and then the card is listed again.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanDeleteFile))]
+    private async Task DeleteFile(SdCardFile? file)
+    {
+        // Snapshot the device up front (see ImportFile).
+        var device = SelectedDevice;
+        if (file == null || device == null || !CanDeleteFile || ConfirmOverlay.IsOpen) return;
+
+        ClearImportOutcome();
+
+        bool confirmed;
+        _deleteAsked = file;
+        try
+        {
+            confirmed = await ConfirmOverlay.ShowAsync(
+                "Delete log from the SD card?", DeleteQuestion(file), affirmativeLabel: "DELETE", isDestructive: true);
+        }
+        finally
+        {
+            _deleteAsked = null;
+        }
+
+        // The answer arrives one turn of the UI thread after the click, so check the row once more.
+        // Another device means other rows, so this covers a device change too.
+        if (!confirmed || IsBusy || !DeviceFiles.Contains(file)) return;
+
+        ImportOutcome? outcome;
+
+        // No Cancel on the overlay (#1252): after a cancel the user could not know if the log is
+        // gone. Core limits the wait for each reply, so a device that does not answer ends this.
+        BeginBusy();
+        try
+        {
+            BusyMessage = $"Deleting {file.DisplayName}...";
+            outcome = await DeleteAndListAsync(device, file);
+        }
+        finally
+        {
+            EndBusy();
+        }
+
+        if (outcome != null)
+        {
+            // On the desktop, the row that goes away is enough for a good delete: no dialog.
+            await ReportImportOutcome(outcome, showDialog: outcome.IsFailure);
+        }
+    }
+
+    /// <summary>What the user must know before a delete: which log, its size, and that it is final.</summary>
+    internal static string DeleteQuestion(SdCardFile file) =>
+        $"{file.DisplayName}\nSize: {(file.SizeInBytes is null ? "unknown" : file.SizeDisplay)}\n\n" +
+        "You cannot undo this. The data stays in this app only if you imported the log.";
+
+    /// <summary>
+    /// Sends the delete and lists the card again. Returns what to tell the user, or null when the
+    /// pane itself shows why the result is not known.
+    /// </summary>
+    private async Task<ImportOutcome?> DeleteAndListAsync(IStreamingDevice device, SdCardFile file)
+    {
+        try
+        {
+            // The path, never the bare name: two folders can hold the same name (#1085).
+            await Task.Run(() => device.DeleteSdCardFileAsync(file.RelativePath));
+        }
+        catch (Exception ex)
+        {
+            var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb);
+            LogFailure(ex, failure, $"Error deleting {file.RelativePath} from device {device.DeviceSerialNo}");
+
+            // The app did not send the delete.
+            if (ex is SdOperationBlockedException)
+            {
+                return DeleteFailed($"{file.DisplayName} was not deleted.\n\n{failure.Guidance}");
+            }
+
+            // Core sends the delete and the listing together, so the user can have pulled the card
+            // between them. There is no card to look at, so the result is not known.
+            if (ex is SdCardNotPresentException)
+            {
+                if (ReferenceEquals(SelectedDevice, device))
+                {
+                    ApplyFailureState(failure);
+                }
+
+                return DeleteFailed(
+                    $"The app could not confirm that {file.DisplayName} was deleted. The device reports no SD card.\n\n" +
+                    "To see if the log is still on the SD card, put the same card back and refresh the file list.");
+            }
+
+            // For an error that the classifier has only the reformat advice for, show the error: a
+            // reformat erases every other log on the card.
+            var reason = failure.Guidance == SdCardFailureClassifier.GENERIC_CARD_GUIDANCE
+                ? $"The device reported: {failure.StatusMessage}"
+                : failure.Guidance;
+
+            return await IsStillOnCardAsync(device, file) switch
+            {
+                true => DeleteFailed($"Could not delete {file.DisplayName}. It is still on the SD card.\n\n{reason}"),
+                // The card has the last word: a reply can be lost after the device did the delete.
+                false => Deleted(file),
+                null => DeleteFailed(
+                    $"The app could not confirm that {file.DisplayName} was deleted.\n\n{reason}\n\n" +
+                    "To see if the log is still on the SD card, refresh the file list."),
+            };
+        }
+
+        // Not when another device was selected since, or this one is gone: these are not its rows.
+        // Core reports no error when the device gave none, also if the log is still on the card.
+        if (!ReferenceEquals(SelectedDevice, device) || !CanAccessSdCard || !await ListFilesAsync(device)) return null;
+
+        return IsListed(device, file)
+            ? DeleteFailed($"Could not delete {file.DisplayName}. It is still on the SD card. The device reported no error.")
+            : Deleted(file);
+    }
+
+    private static ImportOutcome Deleted(SdCardFile file) =>
+        new("Log Deleted", $"{file.DisplayName} was deleted from the SD card.", IsFailure: false);
+
+    private static ImportOutcome DeleteFailed(string message) =>
+        new("Delete Failed", message, IsFailure: true);
+
+    /// <summary>
+    /// After a delete that failed: reads the card to see if <paramref name="file"/> is still on it,
+    /// and shows that listing. Null when the card could not be read; the rows then stay as they are.
+    /// </summary>
+    private async Task<bool?> IsStillOnCardAsync(IStreamingDevice device, SdCardFile file)
+    {
+        if (!device.IsConnected) return null;
+
+        try
+        {
+            await Task.Run(() => device.RefreshSdCardFiles());
+        }
+        catch (Exception ex)
+        {
+            LogFailure(ex, SdCardFailureClassifier.Classify(ex, CanUseUsb),
+                $"Failed to list the SD card after a delete that failed on device {device.DeviceSerialNo}");
+            return null;
+        }
+
+        // As after a delete that succeeded.
+        if (ReferenceEquals(SelectedDevice, device) && CanAccessSdCard)
+        {
+            ShowListing(device);
+        }
+
+        return IsListed(device, file);
+    }
+
+    /// <summary>
+    /// Whether the last listing of <paramref name="device"/> holds the path of <paramref name="file"/>.
+    /// Compared as Core does: the card's file system ignores case.
+    /// </summary>
+    private static bool IsListed(IStreamingDevice device, SdCardFile file) => device.SdCardFiles.Any(
+        listed => string.Equals(listed.RelativePath, file.RelativePath, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Words the outcome of a CSV export that did not throw (#334). Pure, so the wording can be
@@ -1583,7 +1838,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             : stopped ? "Import Stopped"
             : outcome.PartialFiles.Count == 0 ? "Import Complete"
             : outcome.ImportedCount > 0 ? "Partial Import" : "Incomplete Recordings";
-        return new ImportOutcome(title, BuildImportAllSummary(outcome), IsFailure: false, IsWarning: stopped);
+        return new ImportOutcome(title, BuildImportAllSummary(outcome), IsFailure: false,
+            IsWarning: stopped, IsCancelled: outcome.Cancelled);
     }
 
     /// <summary>
@@ -1796,8 +2052,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// <param name="IsFailure">Whether this reports an import that failed.</param>
     /// <param name="IsExport">Whether this reports a CSV export (#334) rather than an import.</param>
     /// <param name="IsWarning">Whether the outcome is shown as a warning (#1346).</param>
+    /// <param name="IsCancelled">Whether the user cancelled. The phone's notice is then not green, but the
+    /// desktop dialog has no warning icon: the user knows what they did.</param>
     internal sealed record ImportOutcome(
-        string Title, string Message, bool IsFailure, bool IsExport = false, bool IsWarning = false);
+        string Title, string Message, bool IsFailure, bool IsExport = false, bool IsWarning = false,
+        bool IsCancelled = false);
 
     /// <summary>
     /// Words the outcome of one import that did not throw: a persisted session, or a run that
@@ -1912,7 +2171,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // changes with the message, so setting the message last means the notice is never shown for
         // an instant carrying the previous outcome's colour and heading.
         ImportOutcomeTitle = outcome.Title;
-        ImportOutcomeIsWarning = outcome.IsWarning;
+        ImportOutcomeIsWarning = outcome.IsWarning || outcome.IsCancelled;
         ImportOutcomeIsFailure = outcome.IsFailure;
         ImportOutcomeIsExport = outcome.IsExport;
         ImportedSession = importedSession;

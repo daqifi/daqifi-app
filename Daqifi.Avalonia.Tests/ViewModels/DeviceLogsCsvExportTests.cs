@@ -323,6 +323,7 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.StartsWith($"You cancelled the export of {TheFile}. No CSV was written.", vm.ImportOutcomeMessage);
         Assert.Contains(SdCardDownloadCancelledException.ReconnectAdvice, vm.ImportOutcomeMessage);
         Assert.Equal([("Export Cancelled", vm.ImportOutcomeMessage)], _dialogs.Shown);
+        Assert.True(vm.ImportOutcomeIsWarning);
         Assert.False(File.Exists(destination));
         Assert.Empty(Directory.GetDirectories(_directory, SdCardCsvExporter.WorkFolderPrefix + "*"));
     }

@@ -1834,7 +1834,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
                     // Device Logs View Model
                     // Shares the shell's gate, so its imports and DELETE ALL never overlap (#682).
-                    DeviceLogsViewModel = new DeviceLogsViewModel(_sessionStore);
+                    // And its confirm overlay, which the Logged Data pane draws over this list too.
+                    DeviceLogsViewModel = new DeviceLogsViewModel(_sessionStore) { ConfirmOverlay = ConfirmOverlay };
                     // Open session on its import dialog (#1214). Here and not in the pane: the user
                     // can go to another tab while the file imports, and an unloaded pane hears nothing.
                     DeviceLogsViewModel.OpenSessionRequested += session => _ = OpenImportedSessionAsync(session);

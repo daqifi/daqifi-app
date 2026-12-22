@@ -28,28 +28,103 @@
        each item with ToString(), and only DaqifiStreamingDevice (WiFi) overrides that. On
        UsbStreamingDevice the dropdown read
        "Daqifi.Desktop.Device.UsbDevice.UsbStreamingDevice". -->
-  <UserControl.Styles>
-    <Style Selector="StackPanel#PaneContent">
-      <Setter Property="Margin" Value="16,20"/>
-    </Style>
-    <Style Selector="Border#OutcomeNotice">
-      <Setter Property="Padding" Value="16,14"/>
-    </Style>
-    <!-- Android makes a window as small as 220x220, which leaves this pane about 130 px of width. With
-         the usual space at the sides, a word of the notice's title is wider than its line at 1.3x
-         text (review of PR #1348). -->
-    <ContainerQuery Name="logsPane" Query="max-width:210">
-      <Style Selector="StackPanel#PaneContent">
-        <Setter Property="Margin" Value="4,8"/>
-      </Style>
-      <Style Selector="Border#OutcomeNotice">
-        <Setter Property="Padding" Value="4,8"/>
-      </Style>
-    </ContainerQuery>
-  </UserControl.Styles>
-  <Grid Background="{DynamicResource Surface}" Container.Name="logsPane" Container.Sizing="Width">
-    <ScrollViewer>
-      <StackPanel x:Name="PaneContent" Classes="paneContent" Spacing="14">
+  <Grid Background="{DynamicResource Surface}" RowDefinitions="Auto,*">
+    <!-- The result of the last import, export or delete (#521, #334, #1286).
+
+         The mobile head's only report. DeviceLogsViewModel hands every outcome to both its inline
+         state and IMessageBoxService; the dialog the latter opens is a Window owned by
+         IClassicDesktopStyleApplicationLifetime.MainWindow, so under the single-view lifetime this
+         head runs there is nothing to own it and ShowAsync returns MessageBoxResult.None without
+         drawing anything.
+
+         It is above the list and not in it (#1347): there it was at the top of the page, so a user
+         at the end of a long list saw no result. KeepRowsInPlace scrolls by the height it takes, so
+         the rows stay where they are. Bound, not a toast: it stays until the close button or the
+         next action, so a user who looked away still sees it. -->
+    <Border x:Name="Outcome" Grid.Row="0" IsVisible="{Binding HasImportOutcome}"
+            Classes="outcome" Classes.outcomeFailed="{Binding ImportOutcomeIsFailure}"
+            Classes.outcomeWarning="{Binding ImportOutcomeIsWarning}"
+            Background="{DynamicResource SurfaceRaised}"
+            BorderThickness="1" CornerRadius="8" MaxWidth="848">
+      <Border.Styles>
+        <!-- Default (an action that was successful) is green; a failure repaints it red, an action that
+             stopped or that the user cancelled amber (#1346). -->
+        <Style Selector="Border.outcome">
+          <Setter Property="BorderBrush" Value="{DynamicResource StatusGreen}" />
+          <Setter Property="Margin" Value="16,8" />
+          <Setter Property="Padding" Value="14,10" />
+        </Style>
+        <Style Selector="Border.outcomeFailed">
+          <Setter Property="BorderBrush" Value="{DynamicResource StatusRed}" />
+        </Style>
+        <Style Selector="Border.outcomeWarning">
+          <Setter Property="BorderBrush" Value="{DynamicResource StatusAmber}" />
+        </Style>
+        <!-- In landscape, in split screen and in a pop-up window. -->
+        <Style Selector="Border.outcome.short">
+          <Setter Property="Margin" Value="8,2" />
+          <Setter Property="Padding" Value="10,4" />
+        </Style>
+        <!-- In the smallest pop-up windows. A pane with the tabs beside it is so narrow that the
+             text goes below the close button, or the heading has no room for a word. -->
+        <Style Selector="Border.outcome.narrow">
+          <Setter Property="Margin" Value="4,2" />
+          <Setter Property="Padding" Value="4" />
+        </Style>
+        <Style Selector="Border.outcome ScrollViewer#OutcomeScroll">
+          <Setter Property="Grid.RowSpan" Value="2" />
+        </Style>
+        <Style Selector="Border.outcome.stacked ScrollViewer#OutcomeScroll">
+          <Setter Property="Grid.Row" Value="1" />
+          <Setter Property="Grid.RowSpan" Value="1" />
+          <Setter Property="Grid.ColumnSpan" Value="2" />
+        </Style>
+        <Style Selector="Border.outcome TextBlock.outcomeHeading">
+          <Setter Property="Foreground" Value="{DynamicResource StatusGreen}" />
+        </Style>
+        <Style Selector="Border.outcomeFailed TextBlock.outcomeHeading">
+          <Setter Property="Foreground" Value="{DynamicResource StatusRed}" />
+        </Style>
+        <Style Selector="Border.outcomeWarning TextBlock.outcomeHeading">
+          <Setter Property="Foreground" Value="{DynamicResource StatusAmber}" />
+        </Style>
+      </Border.Styles>
+      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,*">
+        <ScrollViewer x:Name="OutcomeScroll">
+          <StackPanel Spacing="6">
+            <!-- The caption of the desktop dialog (#1346): a fixed "Import complete" also stood over an
+                 import that stopped or that the user cancelled. -->
+            <TextBlock Classes="outcomeHeading" FontWeight="SemiBold" TextWrapping="Wrap"
+                       Text="{Binding ImportOutcomeTitle}"
+                       AutomationProperties.Name="{Binding ImportOutcomeTitle}"
+                       FontSize="{DynamicResource FontSizeBody}" />
+            <TextBlock x:Name="OutcomeText" Text="{Binding ImportOutcomeMessage}" TextWrapping="Wrap"
+                       AutomationProperties.AutomationId="ImportOutcomeText"
+                       FontSize="{DynamicResource FontSizeCaption}"
+                       Foreground="{DynamicResource TextPrimary}" />
+            <!-- Open session (#1214): the import ends on its data, not on a hunt through IN THIS APP. -->
+            <Button Content="Open session" Theme="{StaticResource AccentPillButton}"
+                    AutomationProperties.AutomationId="OpenImportedSessionButton"
+                    IsVisible="{Binding CanOpenImportedSession}"
+                    Command="{Binding OpenImportedSessionCommand}"
+                    HorizontalAlignment="Left" MinHeight="40" />
+          </StackPanel>
+        </ScrollViewer>
+        <!-- As on the banner of IN THIS APP: a 44 px touch target that does not make the box higher.
+             The space around its icon keeps it clear of the text. -->
+        <Button Grid.Column="1" Width="44" Height="44" Margin="0,-6,-10,-10" VerticalAlignment="Top"
+                Theme="{StaticResource RoundCloseButton}"
+                Foreground="{DynamicResource TextSecondary}"
+                AutomationProperties.Name="Close the message"
+                AutomationProperties.AutomationId="DismissImportOutcomeButton"
+                Command="{Binding ClearImportOutcomeCommand}">
+          <i:Icon Value="mdi-close" FontSize="18" />
+        </Button>
+      </Grid>
+    </Border>
+
+    <ScrollViewer x:Name="Page" Grid.Row="1">
+      <StackPanel x:Name="PageContent" Classes="paneContent" Spacing="14" Margin="16,20">
 
         <TextBlock Text="DAQiFi SD card" FontSize="{DynamicResource FontSizeTitle}" FontWeight="Bold"
                    Foreground="{DynamicResource TextPrimary}" />
@@ -105,72 +180,6 @@
                   IsEnabled="{Binding HasFiles}" MinHeight="40" />
         </StackPanel>
 
-        <!-- Import outcome (issue #521).
-
-             The mobile head's only report on a finished import. DeviceLogsViewModel hands every
-             outcome to both its inline state and IMessageBoxService; the dialog the latter opens is
-             a Window owned by IClassicDesktopStyleApplicationLifetime.MainWindow, so under the
-             single-view lifetime this head runs there is nothing to own it and ShowAsync returns
-             MessageBoxResult.None without drawing anything. Before this, an import that failed, one
-             that succeeded and one that did nothing were pixel-identical on the phone.
-
-             Bound, not a toast: the same affordance as the SD card error panel below and the
-             shell's connect-failure status line, and it stays put until dismissed or until the next
-             import starts — a transient would be gone before a user who looked away came back,
-             which is how the failure in #521 was missed in the first place. -->
-        <Border x:Name="OutcomeNotice" IsVisible="{Binding HasImportOutcome}"
-                Background="{DynamicResource SurfaceRaised}"
-                BorderThickness="1"
-                Classes.outcomeFailed="{Binding ImportOutcomeIsFailure}"
-                Classes.outcomeWarning="{Binding ImportOutcomeIsWarning}"
-                CornerRadius="8">
-          <Border.Styles>
-            <!-- Default (an import that finished) is green; a failure repaints it red, an Import all
-                 that stopped amber (#1346). -->
-            <Style Selector="Border">
-              <Setter Property="BorderBrush" Value="{DynamicResource StatusGreen}" />
-            </Style>
-            <Style Selector="Border.outcomeFailed">
-              <Setter Property="BorderBrush" Value="{DynamicResource StatusRed}" />
-            </Style>
-            <Style Selector="Border TextBlock.outcomeHeading">
-              <Setter Property="Foreground" Value="{DynamicResource StatusGreen}" />
-            </Style>
-            <Style Selector="Border.outcomeFailed TextBlock.outcomeHeading">
-              <Setter Property="Foreground" Value="{DynamicResource StatusRed}" />
-            </Style>
-            <Style Selector="Border.outcomeWarning">
-              <Setter Property="BorderBrush" Value="{DynamicResource StatusAmber}" />
-            </Style>
-            <Style Selector="Border.outcomeWarning TextBlock.outcomeHeading">
-              <Setter Property="Foreground" Value="{DynamicResource StatusAmber}" />
-            </Style>
-          </Border.Styles>
-          <StackPanel Spacing="10">
-            <!-- The caption of the desktop dialog (#1346): a fixed "Import complete" also stood over an
-                 import that stopped or that the user cancelled. -->
-            <TextBlock Classes="outcomeHeading" FontWeight="SemiBold" TextWrapping="Wrap"
-                       Text="{Binding ImportOutcomeTitle}"
-                       AutomationProperties.Name="{Binding ImportOutcomeTitle}"
-                       FontSize="{DynamicResource FontSizeBody}" />
-            <TextBlock Text="{Binding ImportOutcomeMessage}" TextWrapping="Wrap"
-                       AutomationProperties.AutomationId="ImportOutcomeText"
-                       FontSize="{DynamicResource FontSizeCaption}"
-                       Foreground="{DynamicResource TextPrimary}" />
-            <!-- Open session (#1214): the import ends on its data, not on a hunt through IN THIS APP. -->
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <Button Content="Open session" Theme="{StaticResource AccentPillButton}"
-                      AutomationProperties.AutomationId="OpenImportedSessionButton"
-                      IsVisible="{Binding CanOpenImportedSession}"
-                      Command="{Binding OpenImportedSessionCommand}"
-                      MinHeight="40" />
-              <Button Content="Dismiss" Theme="{StaticResource PillButton}"
-                      Command="{Binding ClearImportOutcomeCommand}"
-                      MinHeight="40" />
-            </StackPanel>
-          </StackPanel>
-        </Border>
-
         <!-- No device connected (#819): the shared phone empty state (#1217), with the one thing
              the user can do next. The phone has no Devices tab: scan, the device list and
              connect-by-IP are on the Live Graph home, so the button raises ScanRequested and
@@ -212,7 +221,7 @@
         </Border>
 
         <!-- No SD card installed -->
-        <Border IsVisible="{Binding HasSdCardNotPresent}"
+        <Border x:Name="NoCardPanel" IsVisible="{Binding HasSdCardNotPresent}"
                 Background="{DynamicResource SurfaceRaised}" CornerRadius="8" Padding="16,14">
           <StackPanel Spacing="10">
             <TextBlock Text="No SD card installed in the device."
@@ -225,7 +234,7 @@
         </Border>
 
         <!-- Device busy (streaming / SD logging) — neutral, not the red error card (issue #146). -->
-        <Border IsVisible="{Binding HasSdCardBusy}"
+        <Border x:Name="DeviceBusyPanel" IsVisible="{Binding HasSdCardBusy}"
                 Background="{DynamicResource SurfaceRaised}"
                 BorderBrush="{DynamicResource TextSecondary}" BorderThickness="1"
                 CornerRadius="8" Padding="16,14">
@@ -238,7 +247,7 @@
         </Border>
 
         <!-- SD card error -->
-        <Border IsVisible="{Binding HasSdCardError}"
+        <Border x:Name="CardErrorPanel" IsVisible="{Binding HasSdCardError}"
                 Background="{DynamicResource SurfaceRaised}"
                 BorderBrush="{DynamicResource StatusRed}" BorderThickness="1"
                 CornerRadius="8" Padding="16,14">
@@ -259,20 +268,21 @@
         </Border>
 
         <!-- File list (desktop DataGrid → touch list rows with mono name + chips). -->
-        <ItemsControl ItemsSource="{Binding DeviceFiles}" IsVisible="{Binding HasFiles}">
+        <ItemsControl x:Name="FileRows" ItemsSource="{Binding DeviceFiles}" IsVisible="{Binding HasFiles}">
           <ItemsControl.ItemTemplate>
             <DataTemplate>
               <Border Classes="listRow">
-                <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel Grid.Column="0" Spacing="6">
+                <!-- The buttons have their own line, as on a session row: beside the info, three of
+                     them would leave a narrow phone no width for the name (#1286). -->
+                <Grid RowDefinitions="Auto,Auto">
+                  <StackPanel Grid.Row="0" Spacing="6">
                     <TextBlock Text="{Binding FileName}" Classes="mono"
                                FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimary}"
                                TextTrimming="CharacterEllipsis" />
                     <!-- A WrapPanel, not a horizontal StackPanel: a StackPanel measures its chips
-                         at any width, so on a narrow phone the last chips ran under the Import
-                         button or off the screen (review of PR #1189). These chips wrap to a second
-                         line inside the first column. -->
+                         at any width, so on a narrow phone the last chips ran off the screen
+                         (review of PR #1189). These chips wrap to a second line. -->
                     <WrapPanel LineSpacing="6">
                       <!-- The bucket folder (#1085), first in the row: on a narrow phone the name
                            above is trimmed, and the folder is the one thing that tells two logs of
@@ -298,17 +308,25 @@
                       </Border>
                     </WrapPanel>
                   </StackPanel>
-                  <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center">
+                  <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6"
+                              HorizontalAlignment="Right" Margin="0,10,0,0">
                     <Button Content="Import" Theme="{StaticResource AccentPillButton}"
                             Command="{Binding $parent[ItemsControl].DataContext.ImportFileCommand}"
-                            CommandParameter="{Binding}"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="36" />
+                            CommandParameter="{Binding}" MinHeight="36" />
                     <!-- #334: the CSV without a session in the app. -->
                     <Button Content="CSV" Theme="{StaticResource PillButton}"
                             Command="{Binding $parent[ItemsControl].DataContext.ExportFileToCsvCommand}"
                             CommandParameter="{Binding}"
                             AutomationProperties.Name="Save as CSV"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" MinHeight="36" />
+                            AutomationProperties.AutomationId="ExportSdCardFileButton" MinHeight="36" />
+                    <!-- #1286. It asks first. -->
+                    <Button Theme="{StaticResource DangerPillButton}"
+                            AutomationProperties.Name="{Binding DisplayName, StringFormat='Delete {0}'}"
+                            AutomationProperties.AutomationId="DeleteSdCardFileButton"
+                            Command="{Binding $parent[ItemsControl].DataContext.DeleteFileCommand}"
+                            CommandParameter="{Binding}" MinHeight="36" MinWidth="44">
+                      <i:Icon Value="mdi-trash-can-outline" FontSize="16" />
+                    </Button>
                   </StackPanel>
                 </Grid>
               </Border>
@@ -328,5 +346,80 @@
                              CanCancel="{Binding CanCancelBusyOperation}" CancelCommand="{Binding CancelBusyOperationCommand}"
                              CancelAutomationId="DeviceLogsCancelButton" />
     </Border>
+
+    <!-- The question before a delete (#1286), as on the IN THIS APP half. The scrim and CANCEL both
+         answer no. With a keyboard, Return and Escape do too, but only while the question is open:
+         a button with IsDefault or IsCancel takes its key from the whole window. -->
+    <Grid x:Name="DeleteQuestion" Grid.RowSpan="2" IsVisible="{Binding ConfirmOverlay.IsOpen}" Background="{DynamicResource Scrim}">
+      <Button Command="{Binding ConfirmOverlay.NegativeCommand}"
+              AutomationProperties.AccessibilityView="Raw" Focusable="False"
+              Background="Transparent" BorderThickness="0"
+              HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+      <Border x:Name="DeleteQuestionCard" Classes="question"
+              Background="{DynamicResource SurfaceRaised}"
+              BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
+              CornerRadius="14" MaxWidth="340"
+              VerticalAlignment="Center" HorizontalAlignment="Center">
+        <Border.Styles>
+          <Style Selector="Border.question">
+            <Setter Property="Padding" Value="20" />
+            <Setter Property="Margin" Value="24" />
+          </Style>
+          <Style Selector="Border.question TextBlock.questionTitle">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeTitle}" />
+            <Setter Property="Margin" Value="0,0,0,14" />
+          </Style>
+          <!-- In landscape and in split screen the text gets the height of the margins, and the
+               title is small, so the file name shows without a scroll. -->
+          <Style Selector="Border.question.short TextBlock.questionTitle">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
+            <Setter Property="Margin" Value="0,0,0,2" />
+          </Style>
+          <Style Selector="Border.question.short">
+            <Setter Property="Padding" Value="16,8" />
+            <Setter Property="Margin" Value="8,4" />
+          </Style>
+        </Border.Styles>
+        <!-- The buttons keep their place and the text scrolls: on a phone in landscape the card is
+             higher than the pane. -->
+        <DockPanel>
+          <StackPanel x:Name="DeleteQuestionButtons" DockPanel.Dock="Bottom" Orientation="Horizontal"
+                      HorizontalAlignment="Right" Spacing="8" Margin="0,8,0,0">
+            <Button Content="Cancel" Theme="{StaticResource PillButton}"
+                    AutomationProperties.AutomationId="CancelDeleteSdCardFileButton"
+                    IsDefault="{Binding ConfirmOverlay.IsOpen}" IsCancel="{Binding ConfirmOverlay.IsOpen}"
+                    Command="{Binding ConfirmOverlay.NegativeCommand}" MinHeight="36" />
+            <Button x:Name="ConfirmDeleteButton" IsEnabled="False"
+                    Content="{Binding ConfirmOverlay.AffirmativeLabel}"
+                    Theme="{StaticResource DangerPillButton}"
+                    AutomationProperties.AutomationId="ConfirmDeleteSdCardFileButton"
+                    Command="{Binding ConfirmOverlay.AffirmativeCommand}" MinHeight="36" />
+          </StackPanel>
+          <ScrollViewer x:Name="DeleteQuestionScroll">
+            <!-- The margin on the right is for the scroll bar, which draws over the text. -->
+            <StackPanel Margin="0,0,8,0">
+              <TextBlock Text="{Binding ConfirmOverlay.Title}" TextWrapping="Wrap"
+                         Classes="questionTitle" FontWeight="Bold"
+                         Foreground="{DynamicResource TextPrimary}" />
+              <TextBlock Text="{Binding ConfirmOverlay.Message}" TextWrapping="Wrap"
+                         AutomationProperties.AutomationId="DeleteSdCardFileQuestion"
+                         Foreground="{DynamicResource TextSecondary}"
+                         FontSize="{DynamicResource FontSizeBody}" />
+            </StackPanel>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+      <!-- In place of the card when its text has no room, as in the smallest pop-up window of Android
+           (220x220, where this pane is 43 px high). See ShowQuestionOnlyIfReadable. A tap goes to
+           the scrim, which answers no. -->
+      <Border x:Name="DeleteQuestionNoRoom" IsVisible="False" IsHitTestVisible="False"
+              Background="{DynamicResource SurfaceRaised}">
+        <TextBlock Text="Enlarge the window" TextWrapping="Wrap" TextAlignment="Center"
+                   AutomationProperties.AutomationId="DeleteQuestionNoRoomText"
+                   Margin="8" VerticalAlignment="Center" HorizontalAlignment="Center"
+                   Foreground="{DynamicResource TextPrimary}"
+                   FontSize="{DynamicResource FontSizeBody}" />
+      </Border>
+    </Grid>
   </Grid>
 </UserControl>

@@ -385,6 +385,10 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.StartsWith($"You cancelled the import of {FileA}. Nothing was imported.", dialog.Text);
         Assert.Contains(SdCardDownloadCancelledException.ReconnectAdvice, dialog.Text);
         Assert.False(vm.ImportOutcomeIsFailure);
+        // The phone's notice is not the green of a good import. The desktop box has no warning icon.
+        Assert.True(vm.ImportOutcomeIsWarning);
+        Assert.Equal(MessageBoxImage.Information, _dialogs.LastIcon);
+        Assert.Equal(dialog.Caption, vm.ImportOutcomeTitle);
         Assert.Equal(dialog.Text, vm.ImportOutcomeMessage);
     }
 
@@ -449,6 +453,8 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.Equal([FileA, FileB], importer.Requested);
         Assert.False(vm.IsBusy);
         var summary = Assert.Single(_dialogs.Shown, d => d.Caption == "Import Cancelled").Text;
+        Assert.Equal("Import Cancelled", vm.ImportOutcomeTitle);
+        Assert.True(vm.ImportOutcomeIsWarning);
         Assert.StartsWith("Imported 0 of 3 files.", summary);
         Assert.Contains("you cancelled it", summary);
         Assert.Contains($"• {FileA}", summary);
