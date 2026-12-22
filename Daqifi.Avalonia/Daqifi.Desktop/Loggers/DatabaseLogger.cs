@@ -449,7 +449,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             CurrentSessionSampleCount = 0;
             CurrentSessionChannelCount = 0;
             PlotModel.Series.Clear();
-            PlotModelFactory.ShowValueAxesOnlyWhenUsed(PlotModel);
+            PlotModelFactory.LayOutValueAxes(PlotModel);
             PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false);
             LegendItems.Clear();
             AllChannelsHidden = false;
@@ -535,7 +535,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             }
 
             var unknownAnalogUnit = false;
-            foreach (var chInfo in initial.Channels)
+            // By device, as the legend shows them: the digital lanes have the order of the series.
+            foreach (var chInfo in initial.Channels.GroupBy(c => c.DeviceSerialNo).SelectMany(device => device))
             {
                 var (series, legendItem) = _plotModelFactory.CreateChannelSeries(
                     chInfo.ChannelName, chInfo.DeviceSerialNo, chInfo.Type, chInfo.Color, PlotModel, this,
@@ -682,17 +683,15 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             LoggedPlotGaps gaps)
     {
         var result = new List<(string channelName, string deviceSerial, OxyColor color, bool isDigital, List<DataPoint> downsampled)>();
-        foreach (var kvp in pointData)
+        // In the order of the series, so the overview has its lanes in the order of the main plot.
+        foreach (var series in seriesList)
         {
-            if (kvp.Value.Count > 0)
+            if (series.Tag is (string deviceSerial, string channelName)
+                && pointData.TryGetValue((deviceSerial, channelName), out var points) && points.Count > 0)
             {
-                var matchingSeries = seriesList.FirstOrDefault(s =>
-                    s.Tag is (string ds, string cn) && ds == kvp.Key.deviceSerial && cn == kvp.Key.channelName);
-                var isDigital = matchingSeries is ChannelLineSeries { IsDigital: true };
-                var downsampled = MinMaxDownsampler.Downsample(
-                    kvp.Value, 0, kvp.Value.Count, MINIMAP_BUCKET_COUNT, isDigital);
-                result.Add((kvp.Key.channelName, kvp.Key.deviceSerial, matchingSeries?.Color ?? OxyColors.Gray,
-                    isDigital, gaps.Apply(kvp.Key, downsampled)));
+                var isDigital = series is ChannelLineSeries { IsDigital: true };
+                var downsampled = MinMaxDownsampler.Downsample(points, 0, points.Count, MINIMAP_BUCKET_COUNT, isDigital);
+                result.Add((channelName, deviceSerial, series.Color, isDigital, gaps.Apply((deviceSerial, channelName), downsampled)));
             }
         }
         return result;
@@ -736,7 +735,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             }
         }
 
-        PlotModelFactory.ShowValueAxesOnlyWhenUsed(PlotModel);
+        PlotModelFactory.LayOutValueAxes(PlotModel);
     }
 
     /// <summary>
@@ -762,8 +761,12 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             if (_minimapSeries.TryGetValue((item.DeviceSerialNo, item.ChannelName), out var line))
             {
                 line.Dashes = item.ActualSeries.Dashes;
+                // The user can hide a channel while the full range still loads.
+                line.IsVisible = item.IsVisible;
             }
         }
+
+        PlotModelFactory.LayOutValueAxes(MinimapPlotModel);
 
         // Set minimap axes from source data bounds (not auto-range, which
         // reads downsampled ItemsSource and may have shifted boundaries)
@@ -1257,6 +1260,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         if (_minimapSeries.TryGetValue((deviceSerialNo, channelName), out var series))
         {
             series.IsVisible = visible;
+            PlotModelFactory.LayOutValueAxes(MinimapPlotModel);
             MinimapPlotModel.InvalidatePlot(false);
         }
     }

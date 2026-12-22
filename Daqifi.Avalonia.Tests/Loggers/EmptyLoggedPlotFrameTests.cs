@@ -35,15 +35,14 @@ public class EmptyLoggedPlotFrameTests
     }
 
     /// <summary>
-    /// The frame is labelled — these are the three titles the issue names as what Live Graph gets
+    /// The frame is labelled — these are the titles the issue names as what Live Graph gets
     /// right and Logged Data did not, and they are what turns an empty region into a legible "nothing
     /// plotted yet" rather than "the plot failed to render".
     /// </summary>
     [Theory]
     [InlineData(PlotModelFactory.ANALOG_AXIS_KEY, "Analog (V)", AxisPosition.Left)]
-    [InlineData(PlotModelFactory.DIGITAL_AXIS_KEY, "Digital", AxisPosition.Right)]
     [InlineData(PlotModelFactory.TIME_AXIS_KEY, "Elapsed time", AxisPosition.Bottom)]
-    public void A_freshly_built_main_model_carries_the_three_titled_axes(
+    public void A_freshly_built_main_model_carries_the_two_titled_axes(
         string key, string expectedTitle, AxisPosition expectedPosition)
     {
         var axis = Assert.Single(AFreshMainModel().Axes, a => a.Key == key);

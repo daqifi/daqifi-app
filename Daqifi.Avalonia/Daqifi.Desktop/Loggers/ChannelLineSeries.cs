@@ -19,6 +19,13 @@ public class ChannelLineSeries : LineSeries
     /// <summary>True for a digital channel: draw steps, and give the tracker the held value.</summary>
     public bool IsDigital { get; init; }
 
+    /// <summary>
+    /// The place of a digital channel's lane among the others, lowest at the top. Channels with the
+    /// same number keep the order in which the plot has them. The live plot needs it, because its
+    /// series are in the order of the first samples and not in the order of the legend.
+    /// </summary>
+    public int LaneOrder { get; set; }
+
     /// <inheritdoc />
     protected override void RenderLine(IRenderContext rc, IList<ScreenPoint> pointsToRender)
     {
