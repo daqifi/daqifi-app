@@ -15,6 +15,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// said only "Click to show/hide channel", so the full name showed nowhere. The tooltip of a legend
 /// row now starts with the full name, then the device label when the row shows one.
 /// </summary>
+[Collection(AppHostCollection.Name)]
 public sealed class LegendToolTipTests
 {
     private const string LiveGraph = "Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/LiveGraphPane.axaml";

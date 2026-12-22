@@ -14,6 +14,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// the tile footer shows since #779. The name is now the channel name, the pin when the name no
 /// longer shows it, the type, the device when the tile shows one, and the state.
 /// </summary>
+[Collection(AppHostCollection.Name)]
 public sealed class ChannelTileAutomationNameTests
 {
     private const string Desktop = "Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/ChannelsPanePrototype.axaml";
