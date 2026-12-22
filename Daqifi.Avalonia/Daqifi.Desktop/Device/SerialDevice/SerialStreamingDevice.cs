@@ -11,11 +11,12 @@ using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Firmware;
 using ScpiMessageProducer = Daqifi.Core.Communication.Producers.ScpiMessageProducer;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
+using Daqifi.Desktop.Device.Firmware;
 
 namespace Daqifi.Desktop.Device.SerialDevice;
 
 // @port: Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice
-public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvider
+public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvider, IStreamingDevice
 {
     #region Properties
     private SerialPort? _port;
@@ -70,6 +71,11 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
 
     // @port: Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice.CoreDeviceForSd
     protected override CoreStreamingDevice? CoreDeviceForSd => CoreDevice;
+
+    /// <inheritdoc/>
+    public async Task<ReportedNetworkSettings?> ReadNetworkSettingsAsync() => CoreDevice is { } coreDevice
+        ? await PostRestartNetworkSettings.ReadAsync(coreDevice, settleDelay: TimeSpan.Zero)
+        : null;
 
     /// <summary>
     /// Finds the other programs that have this device's port open, before the connect opens it

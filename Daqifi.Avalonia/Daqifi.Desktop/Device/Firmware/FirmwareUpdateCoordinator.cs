@@ -881,7 +881,7 @@ public class FirmwareUpdateCoordinator
         WifiMode? mode = metadata.WifiInfrastructureMode is WifiMode.ExistingNetwork or WifiMode.SelfHosted
             ? metadata.WifiInfrastructureMode
             : null;
-        var ssid = string.IsNullOrWhiteSpace(metadata.Ssid) ? null : metadata.Ssid.Trim();
+        var ssid = string.IsNullOrWhiteSpace(metadata.Ssid) ? null : metadata.Ssid;
         return mode is null && ssid is null ? null : new ReportedNetworkSettings(mode, ssid, null);
     }
 

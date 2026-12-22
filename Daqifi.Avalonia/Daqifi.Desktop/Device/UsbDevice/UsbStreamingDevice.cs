@@ -14,6 +14,7 @@
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Communication.Transport;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
+using Daqifi.Desktop.Device.Firmware;
 
 namespace Daqifi.Desktop.Device.UsbDevice;
 
@@ -26,7 +27,7 @@ namespace Daqifi.Desktop.Device.UsbDevice;
 /// to the constructor. Like the serial device, it has no wait of its own for the first status:
 /// Core's <c>InitializeAsync</c> owns that wait (#669).
 /// </summary>
-public class UsbStreamingDevice : AbstractStreamingDevice
+public class UsbStreamingDevice : AbstractStreamingDevice, IStreamingDevice
 {
     #region Properties
     private readonly IStreamTransport _transport;
@@ -38,6 +39,11 @@ public class UsbStreamingDevice : AbstractStreamingDevice
     /// it here (rather than the base's <c>null</c>) is what enables the SD offload path.
     /// </summary>
     protected override CoreStreamingDevice? CoreDeviceForSd => CoreDevice;
+
+    /// <inheritdoc/>
+    public async Task<ReportedNetworkSettings?> ReadNetworkSettingsAsync() => CoreDevice is { } coreDevice
+        ? await PostRestartNetworkSettings.ReadAsync(coreDevice, settleDelay: TimeSpan.Zero)
+        : null;
     #endregion
 
     #region Constructor
