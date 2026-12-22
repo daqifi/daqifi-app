@@ -26,7 +26,7 @@ using Daqifi.Core.Device.SdCard;
 using Daqifi.Core.Device.Capabilities;
 using CoreSdCardFileInfo = Daqifi.Core.Device.SdCard.SdCardFileInfo;
 using CoreWifiLinkState = Daqifi.Core.Device.Network.WifiLinkState;
-using Avalonia.Threading; // Added for marshalling IsConnected notifications to the UI thread (issue #3)
+using Daqifi.Desktop.Helpers;
 
 namespace Daqifi.Desktop.Device;
 
@@ -36,10 +36,16 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 {
     private readonly ParkedCommandFollower _parkedCommands;
 
+    /// <summary>
+    /// How the device reaches the UI thread. Core raises its events from its own threads, and bindings
+    /// read this device and its channels.
+    /// </summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
+
     protected AbstractStreamingDevice()
     {
         _parkedCommands = new ParkedCommandFollower(
-            () => CoreDevice, notify => MarshalChannelNotification(notify), AppLogger, () => DeviceDisplayName);
+            () => CoreDevice, notify => UiThread.RunOrPost(notify), AppLogger, () => DeviceDisplayName);
     }
 
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.ConnectionType
@@ -1605,48 +1611,20 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// re-raises <c>TileBorderBrush</c> off it, which is a <c>Brush</c>, so an unmarshalled raise
     /// pushes UI-valued state to bindings from a worker thread.
     /// <para>
-    /// Uses <c>Post</c> rather than <c>Invoke</c>, matching <c>ConnectionManager</c>: it is
-    /// non-blocking, so a Core callback is never held while the UI thread catches up, and it cannot
-    /// deadlock if the UI thread is itself waiting on Core.
-    /// </para>
-    /// <para>
-    /// Non-throwing, following <c>BootloaderWatcher</c>: during app/dispatcher shutdown <c>Post</c>
-    /// can throw, and teardown is exactly when this runs — closing the app disconnects its devices,
-    /// so <see cref="CleanupConnection"/> marshals from a Core callback while the dispatcher is
-    /// going away. A marshal failure must never propagate into Core's callback or abort teardown;
-    /// if the dispatcher is gone there is nothing left bound to update.
+    /// <see cref="UiThread.RunOrPost"/> does not wait, so a Core callback is never held while the UI
+    /// thread catches up, and it cannot deadlock if the UI thread waits on Core. It also does not
+    /// throw at shutdown, when a close of the app disconnects its devices: an exception there would go
+    /// into Core's callback or stop the teardown.
     /// </para>
     /// </remarks>
     private void RaiseIsConnectedChanged() => RaisePropertyChangedOnUiThread(nameof(IsConnected));
 
     /// <summary>
-    /// Whether the current thread is the UI thread. A seam for the tests: no dispatcher runs there,
-    /// so a posted notification would never arrive.
+    /// Raises a property-change notification on the UI thread. See <see cref="RaiseIsConnectedChanged"/>
+    /// for the reason, which applies to every property raised from a Core transport callback.
     /// </summary>
-    internal Func<bool> CheckUiThreadAccess { get; set; } = static () => Dispatcher.UIThread.CheckAccess();
-
-    /// <summary>
-    /// Raises a property-change notification on the UI thread, tolerating a dispatcher that is
-    /// shutting down. See <see cref="RaiseIsConnectedChanged"/> for the full rationale — it applies
-    /// unchanged to every property raised from a Core transport callback.
-    /// </summary>
-    private void RaisePropertyChangedOnUiThread(string propertyName)
-    {
-        if (CheckUiThreadAccess())
-        {
-            OnPropertyChanged(propertyName);
-            return;
-        }
-
-        try
-        {
-            Dispatcher.UIThread.Post(() => OnPropertyChanged(propertyName));
-        }
-        catch (Exception)
-        {
-            // Dispatcher unavailable / shutting down — drop the UI update.
-        }
-    }
+    private void RaisePropertyChangedOnUiThread(string propertyName) =>
+        UiThread.RunOrPost(() => OnPropertyChanged(propertyName));
     #endregion
 
     #region Message Handlers
@@ -2794,7 +2772,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// the way <see cref="RaisePropertyChangedOnUiThread"/> raises this device's own properties.
     /// </summary>
     private void RaiseIsActiveChangedOnUiThread(IReadOnlyList<IChannel> channels) =>
-        MarshalChannelNotification(() => RaiseIsActiveChangedNow(channels));
+        UiThread.RunOrPost(() => RaiseIsActiveChangedNow(channels));
 
     private static void RaiseIsActiveChangedNow(IReadOnlyList<IChannel> channels)
     {
@@ -2803,32 +2781,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             (channel as AbstractChannel)?.RaiseIsActiveChanged();
         }
     }
-
-    /// <summary>
-    /// Runs a channel notification on the UI thread: inline when already there, posted otherwise,
-    /// and dropped when the dispatcher is shutting down.
-    /// </summary>
-    /// <remarks>
-    /// A seam for the tests, which run with no pumped dispatcher: a notification posted from a pool
-    /// thread there is never delivered. They set it to run the notification inline.
-    /// </remarks>
-    internal Action<Action> MarshalChannelNotification { get; set; } = static notify =>
-    {
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            notify();
-            return;
-        }
-
-        try
-        {
-            Dispatcher.UIThread.Post(notify);
-        }
-        catch (Exception)
-        {
-            // Dispatcher unavailable / shutting down — drop the UI update.
-        }
-    };
 
     /// <summary>The Core channel a wrapper drives, or null for a channel this device did not wrap.</summary>
     private static Daqifi.Core.Channel.IChannel? ToCoreChannel(IChannel channel) => channel switch
