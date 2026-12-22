@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 
@@ -17,6 +18,11 @@ namespace Daqifi.Desktop.ViewModels;
 /// count; a warning when the save is not confirmed; and a sentence when no sample arrived. Like the
 /// phone's banner (#1133), it stays until the user closes it, opens the session, or starts the
 /// next run. A stopped live preview records nothing, so it shows no notice.
+/// <para>
+/// A recording to the SD card (#1318) shows the same notice with the same steps: "stopping" until the
+/// device answers after the stop, then "stopped", or a warning when it does not answer. It gives no
+/// sample count and does not say "saved", because the app knows neither. See <c>DaqifiViewModel.SdRecordingOutcome.cs</c>.
+/// </para>
 /// </remarks>
 public partial class DaqifiViewModel
 {
@@ -43,11 +49,31 @@ public partial class DaqifiViewModel
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanOpenRecordingOutcome))]
+    [NotifyPropertyChangedFor(nameof(IsRecordingOutcomeSaved))]
     [NotifyCanExecuteChangedFor(nameof(OpenRecordingOutcomeCommand))]
     private LoggingSession? _recordingOutcomeSession;
 
+    /// <summary>
+    /// The device whose SD card holds the recording, when the notice's OPEN button opens the card's
+    /// logs (#1318). Null for a recording to the computer, and while the notice still saves.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanOpenRecordingOutcome))]
+    [NotifyPropertyChangedFor(nameof(OpenRecordingOutcomeLabel))]
+    [NotifyCanExecuteChangedFor(nameof(OpenRecordingOutcomeCommand))]
+    private IStreamingDevice? _recordingOutcomeDevice;
+
     /// <summary>True when the notice shows its OPEN button.</summary>
-    public bool CanOpenRecordingOutcome => RecordingOutcomeSession is not null;
+    public bool CanOpenRecordingOutcome => RecordingOutcomeSession is not null || RecordingOutcomeDevice is not null;
+
+    /// <summary>
+    /// True when the notice has the green look: for a session on this computer. A log on the SD card
+    /// stays neutral, because the app does not check the file (review of PR #1334).
+    /// </summary>
+    public bool IsRecordingOutcomeSaved => RecordingOutcomeSession is not null;
+
+    /// <summary>The OPEN button's text: it names the place that the button opens.</summary>
+    public string OpenRecordingOutcomeLabel => RecordingOutcomeDevice is null ? "OPEN IN LOGGED DATA" : "OPEN SD CARD LOGS";
 
     /// <summary>
     /// True while the Logged Data pane shows its ON THIS COMPUTER tab, false while it shows the
@@ -165,6 +191,7 @@ public partial class DaqifiViewModel
     private void SetRecordingOutcome(string text, bool warning, LoggingSession? session)
     {
         RecordingOutcomeSession = session;
+        RecordingOutcomeDevice = null;
         IsRecordingOutcomeWarning = warning;
         RecordingOutcome = text;
         _appLogger.Information($"Recording notice: {text}");
@@ -175,14 +202,18 @@ public partial class DaqifiViewModel
     private void DismissRecordingOutcome()
     {
         _recordingOutcomeGeneration++;
+        _sdRecordingConfirmation?.Cancel();
+        _sdRecordingConfirmation = null;
         RecordingOutcomeSession = null;
+        RecordingOutcomeDevice = null;
         IsRecordingOutcomeWarning = false;
         RecordingOutcome = string.Empty;
     }
 
     /// <summary>
     /// The notice's OPEN button: shows Logged Data, on its ON THIS COMPUTER tab, with the saved
-    /// session selected and on the plot.
+    /// session selected and on the plot. After a recording to the SD card it shows the DAQiFi SD CARD
+    /// tab, for the device that recorded, and that tab reads the card again (#1318).
     /// </summary>
     /// <remarks>
     /// Disabled while Logged Data loads or deletes a session, as a click on a row is (the busy
@@ -198,7 +229,14 @@ public partial class DaqifiViewModel
         }
 
         var session = RecordingOutcomeSession;
+        var sdCardDevice = RecordingOutcomeDevice;
         DismissRecordingOutcome();
+        if (sdCardDevice is not null)
+        {
+            OpenSdCardLogs(sdCardDevice);
+            return;
+        }
+
         IsComputerLogsTabSelected = true;
         SelectedIndex = LoggedDataTabIndex;
 
