@@ -1917,9 +1917,18 @@ public partial class LoggingManager : ObservableObject
             // A plain UPDATE, not SaveChanges. SaveChanges reads a row back ("RETURNING"), and then the
             // library does not wait when the commit finds the database locked: the save failed at once
             // and the count was lost. That occurs in a database that could not switch to WAL (#1315).
-            context.Sessions
-                .Where(s => s.ID == session.ID)
-                .ExecuteUpdate(setters => setters.SetProperty(s => s.SampleCount, (long?)count));
+            // Only into the row of this recording: another writer can delete it while the save waits,
+            // and its ID can go to a new recording (as in SessionDataRepository.DeleteSession).
+            var updated = session.RecordingId is { } recording
+                ? context.Sessions
+                    .Where(s => s.ID == session.ID && s.RecordingId == recording)
+                    .ExecuteUpdate(setters => setters.SetProperty(s => s.SampleCount, (long?)count))
+                : 0;
+            if (updated != 1)
+            {
+                AppLogger.Warning($"Sample count for session {session.ID} not saved: its row is not in the database any more.");
+                return null;
+            }
 
             // The desktop list shows the row from the stop on, so it reads the duration here (#1220).
             TimeSpan? duration = LoadDurations(context, [session.ID]).TryGetValue(session.ID, out var d) ? d : null;

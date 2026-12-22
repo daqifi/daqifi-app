@@ -161,6 +161,47 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         Assert.Equal(2, session.SampleCount);
     }
 
+    /// <summary>
+    /// Review of PR #1344: another writer deletes the recording while its save waits, and its ID can
+    /// go to a new recording. The save is then not confirmed, and the new recording keeps no count
+    /// of the old one.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_recording_deleted_while_its_save_waits_is_not_confirmed(bool idUsedAgain)
+    {
+        _manager.SessionSaveWait = TimeSpan.FromSeconds(60);
+        _manager.IsPreview = false;
+        _manager.Active = true;
+        var session = _manager.Session;
+        Sample(1);
+        Sample(2);
+        Assert.True(_writer.WaitForIdle(TimeSpan.FromSeconds(60)), "The writer did not finish.");
+
+        await using var other = _contexts.CreateDbContext();
+        await using var transaction = await other.Database.BeginTransactionAsync();
+        await other.Samples.Where(s => s.LoggingSessionID == session.ID).ExecuteDeleteAsync();
+        await other.Sessions.Where(s => s.ID == session.ID).ExecuteDeleteAsync();
+        if (idUsedAgain)
+        {
+            other.Sessions.Add(new LoggingSession(session.ID, "The next recording"));
+            await other.SaveChangesAsync();
+        }
+
+        _manager.Active = false; // STOP
+        await Task.Delay(1500); // the save has counted, and its update waits for the other writer
+        Assert.False(_manager.LastSessionSave.IsCompleted, "The save did not wait for the other writer.");
+        await transaction.CommitAsync();
+
+        Assert.Null(await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(60)));
+        Assert.Null(session.SampleCount);
+        await using var context = _contexts.CreateDbContext();
+        var stored = await context.Sessions.Where(s => s.ID == session.ID).ToListAsync();
+        Assert.Equal(idUsedAgain ? 1 : 0, stored.Count);
+        Assert.All(stored, s => Assert.Null(s.SampleCount));
+    }
+
     /// <summary>The suite's SQLite factory with a switch that makes each create fail.</summary>
     private sealed class SwitchableContexts(string databasePath) : IDbContextFactory<LoggingContext>
     {
