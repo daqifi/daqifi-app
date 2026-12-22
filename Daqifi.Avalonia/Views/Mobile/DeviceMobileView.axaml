@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:view="using:Daqifi.Desktop.View"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
              x:Class="Daqifi.Avalonia.Views.Mobile.DeviceMobileView"
              x:DataType="mobile:MobileDeviceSheetViewModel"
@@ -235,18 +236,15 @@
         <Border Classes="card">
           <StackPanel Spacing="10">
             <TextBlock Text="ACTIONS" Classes="sectionLabel" />
-            <Button Theme="{StaticResource PillButton}" Content="Reboot"
-                    HorizontalAlignment="Left" MinHeight="44" Padding="24,0"
-                    FontSize="{DynamicResource FontSizeSmall}"
-                    AutomationProperties.Name="Reboot"
-                    IsVisible="{Binding !IsRebootConfirmationShown}"
-                    Command="{Binding RebootCommand}" />
-            <StackPanel x:Name="RebootQuestion" Spacing="10" IsVisible="{Binding IsRebootConfirmationShown}">
+            <!-- The question is before the button, so that it opens before the button goes away and it
+                 can give the focus back to the button. -->
+            <StackPanel x:Name="RebootQuestion" Spacing="10" IsVisible="{Binding IsRebootConfirmationShown}"
+                        view:BusyCover.IsQuestion="True">
               <TextBlock FontSize="{DynamicResource FontSizeBody}" Foreground="{DynamicResource TextPrimary}"
                          TextWrapping="Wrap"
                          Text="Reboot the device? The app disconnects from it. Connect again when it has restarted." />
               <StackPanel Orientation="Horizontal" Spacing="10">
-                <Button Theme="{StaticResource PillButton}" Content="Cancel"
+                <Button Theme="{StaticResource PillButton}" Content="Cancel" IsCancel="True"
                         MinHeight="44" Padding="24,0" FontSize="{DynamicResource FontSizeSmall}"
                         Command="{Binding CancelRebootCommand}" />
                 <Button Theme="{StaticResource DangerPillButton}" Content="Reboot"
@@ -255,6 +253,12 @@
                         Command="{Binding ConfirmRebootCommand}" />
               </StackPanel>
             </StackPanel>
+            <Button Theme="{StaticResource PillButton}" Content="Reboot"
+                    HorizontalAlignment="Left" MinHeight="44" Padding="24,0"
+                    FontSize="{DynamicResource FontSizeSmall}"
+                    AutomationProperties.Name="Reboot"
+                    IsVisible="{Binding !IsRebootConfirmationShown}"
+                    Command="{Binding RebootCommand}" />
             <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"
                        Text="Stop streaming to reboot the device." />
             <TextBlock x:Name="RebootAnswer" Classes="error" Text="{Binding RebootError}"

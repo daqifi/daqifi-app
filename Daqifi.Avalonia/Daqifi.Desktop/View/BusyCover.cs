@@ -9,15 +9,17 @@ using Avalonia.VisualTree;
 namespace Daqifi.Desktop.View;
 
 /// <summary>
-/// Makes a busy cover a real lock (#1404). Set <c>view:BusyCover.IsCover="True"</c> on the cover. While
-/// it shows, all that its parent panel draws below it is disabled: no click, no key, no Tab stop and no
-/// screen reader gets there. A cover that only draws over its pane lets Tab and Enter through.
+/// Makes a busy cover or a yes/no question a real lock (#1404). Set <c>view:BusyCover.IsCover="True"</c> on
+/// the cover, or <c>view:BusyCover.IsQuestion="True"</c> on the question. While it shows, all that its
+/// parent panel draws below it is disabled: no click, no key, no Tab stop and no screen reader gets there.
+/// A cover that only draws over its pane lets Tab and Enter through.
 /// </summary>
 /// <remarks>
 /// If the focus was below the cover, it goes to the cover's <c>IsCancel</c> button, and back again
 /// afterwards. A cover without that button takes no focus, and Tab goes to its first control. The
 /// button that started the work can stay off for some time after the cover, until its command ends, so
-/// the focus waits for it, unless the user puts the focus on a different control first.
+/// the focus waits for it, unless the user puts the focus on a different control first. A question always
+/// takes the focus: its <c>IsCancel</c> button is the safe answer.
 /// </remarks>
 public static class BusyCover
 {
@@ -28,25 +30,42 @@ public static class BusyCover
 
     public static void SetIsCover(Control cover, bool value) => cover.SetValue(IsCoverProperty, value);
 
-    static BusyCover() => IsCoverProperty.Changed.AddClassHandler<Control>((cover, e) =>
+    public static readonly AttachedProperty<bool> IsQuestionProperty =
+        AvaloniaProperty.RegisterAttached<Control, bool>("IsQuestion", typeof(BusyCover));
+
+    public static bool GetIsQuestion(Control question) => question.GetValue(IsQuestionProperty);
+
+    public static void SetIsQuestion(Control question, bool value) => question.SetValue(IsQuestionProperty, value);
+
+    static BusyCover()
     {
-        if (e.NewValue is true) { _ = new Lock(cover); }
-    });
+        IsCoverProperty.Changed.AddClassHandler<Control>((cover, e) =>
+        {
+            if (e.NewValue is true) { _ = new Lock(cover, isQuestion: false); }
+        });
+        IsQuestionProperty.Changed.AddClassHandler<Control>((question, e) =>
+        {
+            if (e.NewValue is true) { _ = new Lock(question, isQuestion: true); }
+        });
+    }
 
     private sealed class Lock
     {
         private readonly Control _cover;
+        private readonly bool _isQuestion;
+        private bool _isClosed;
         private readonly List<IDisposable> _disabled = [];
         private TopLevel? _window;
         private Control? _return;
         private NavigationMethod _returnMethod;
 
-        /// <summary>The key that is down now, and the one that was down when the cover came.</summary>
+        /// <summary>The key that is down now, and the one that was down when the cover came or went.</summary>
         private Key? _down, _held;
 
-        public Lock(Control cover)
+        public Lock(Control cover, bool isQuestion)
         {
             _cover = cover;
+            _isQuestion = isQuestion;
             cover.PropertyChanged += (_, e) =>
             {
                 if (e.Property == Visual.IsVisibleProperty) { Update(); }
@@ -74,7 +93,7 @@ public static class BusyCover
 
         private void Update()
         {
-            if (_window is null || _cover.IsVisible == _disabled.Count > 0) { return; }
+            if (_window is null || _cover.IsVisible == _isClosed) { return; }
 
             if (_cover.IsVisible) { Close(); }
             else { Open(); }
@@ -84,17 +103,24 @@ public static class BusyCover
         {
             if (_cover.Parent is not Panel panel) { return; }
 
+            _isClosed = true;
             var index = panel.Children.IndexOf(_cover);
             var below = panel.Children
                 .Where((c, i) => c != _cover && (c.ZIndex < _cover.ZIndex || (c.ZIndex == _cover.ZIndex && i < index)))
                 .ToList();
 
             var focused = Focused;
-            if (focused is not null && below.Any(c => c == focused || c.IsVisualAncestorOf(focused)))
+            if (focused is not null && (_isQuestion || below.Any(c => c == focused || c.IsVisualAncestorOf(focused))))
             {
                 ForgetReturn();
                 _return = focused;
                 _returnMethod = FocusReturn.MethodFor(focused);
+                _held = _down;
+            }
+            else if (_isQuestion)
+            {
+                ForgetReturn();
+                _returnMethod = NavigationMethod.Unspecified;
                 _held = _down;
             }
 
@@ -102,12 +128,12 @@ public static class BusyCover
             _disabled.AddRange(below.Select(c => c.SetValue(InputElement.IsEnabledProperty, false, BindingPriority.Animation)!));
 
             // Later: Cancel can appear just after the cover.
-            if (_return is not null) { Dispatcher.UIThread.Post(FocusCancel, DispatcherPriority.Input); }
+            if (_return is not null || _isQuestion) { Dispatcher.UIThread.Post(FocusCancel, DispatcherPriority.Input); }
         }
 
         private void FocusCancel()
         {
-            if (_disabled.Count == 0 || IsElsewhere(Focused)) { return; }
+            if (!_isClosed || (!_isQuestion && IsElsewhere(Focused))) { return; }
 
             _cover.GetVisualDescendants().OfType<Button>()
                 .FirstOrDefault(b => b is { IsCancel: true, IsEffectivelyVisible: true, IsEffectivelyEnabled: true })?
@@ -118,7 +144,8 @@ public static class BusyCover
         {
             foreach (var disabled in _disabled) { disabled.Dispose(); }
             _disabled.Clear();
-            _held = null;
+            _isClosed = false;
+            _held = _down; // or the Enter that answered pushes the button that gets the focus back
             if (_return is null) { return; }
 
             _return.PropertyChanged += OnReturnChanged;
@@ -132,8 +159,9 @@ public static class BusyCover
 
         private void ReturnFocus()
         {
-            if (_disabled.Count > 0 || _return is null) { return; }
-            if (IsElsewhere(Focused) || _return.Focus(_returnMethod)) { ForgetReturn(); }
+            if (_isClosed || _return is null) { return; }
+            // A control that is on but cannot take the focus is gone, for example with its drawer.
+            if (IsElsewhere(Focused) || _return.Focus(_returnMethod) || _return.IsEffectivelyEnabled) { ForgetReturn(); }
         }
 
         private void ForgetReturn()
@@ -147,7 +175,7 @@ public static class BusyCover
             focused is { IsEffectivelyVisible: true } && focused != _window && !_cover.IsVisualAncestorOf(focused);
 
         // Enter pushes a button when it goes down, and repeats while it is down. The Enter that started
-        // the work must not push the Cancel that takes the focus.
+        // the work, or asked the question, must not push the Cancel that takes the focus.
         private void OnKeyDown(object? sender, KeyEventArgs e)
         {
             if (e.Key == _held) { e.Handled = true; }
