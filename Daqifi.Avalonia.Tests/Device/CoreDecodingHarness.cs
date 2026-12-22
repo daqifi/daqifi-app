@@ -199,6 +199,13 @@ internal sealed class CoreDecodingHarness : IDisposable
             SyncFromCoreDevice(core);
         }
 
+        /// <summary>Reports the device as lost, as Core does when the transport drops.</summary>
+        public void ReplayCoreLost() =>
+            OnCoreStatusChanged(CoreDevice!, new DeviceStateChangedEventArgs(DeviceState.Ready, DeviceState.Lost));
+
+        /// <summary>The teardown of a disconnect whose stop did not work.</summary>
+        public void Clean() => CleanupConnection();
+
         /// <summary>Re-runs the channel sync a later status message triggers.</summary>
         public void Resync(DaqifiStreamingDevice core) => SyncFromCoreDevice(core);
     }
