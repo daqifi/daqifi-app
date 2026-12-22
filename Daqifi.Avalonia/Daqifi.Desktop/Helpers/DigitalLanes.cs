@@ -43,7 +43,7 @@ public static class DigitalLanes
     /// the lanes, from <paramref name="fontSize"/> to three quarters of it, but not below 9. With 12 px
     /// text each lane of 10.1 pixels or more has its name. Lower ones, such as 16 beside analog channels
     /// in a small window, have a name on each second or third lane, so that no two overlap; the legend
-    /// has them all. The phone puts the names in two columns when its legend does not.
+    /// has them all. The phone can put the names in two columns when its legend does not.
     /// </summary>
     public static (double FontSize, int Every) FitLabels(int lanes, double height, double fontSize)
     {
@@ -64,5 +64,6 @@ public static class DigitalLanes
     public static double LeastHeight(int lanes, int columns, double fontSize) =>
         lanes * SmallestText(fontSize) * MIN_LINE_HEIGHT / columns;
 
-    private static double SmallestText(double fontSize) => Math.Min(fontSize, Math.Max(9, 0.75 * fontSize));
+    /// <summary>The smallest text that <see cref="FitLabels"/> gives to the names.</summary>
+    public static double SmallestText(double fontSize) => Math.Min(fontSize, Math.Max(9, 0.75 * fontSize));
 }

@@ -250,8 +250,9 @@ public sealed partial class LivePlot : Control
     private (double, double, double, bool) _leastHeightFor;
 
     /// <summary>
-    /// How many digital inputs had their name in the last render, in the legend or at their lane. The
-    /// capture harness reads it (review of PR #1338).
+    /// How many digital inputs had a name that the user can read in the last render, in the legend or
+    /// at their lane: all of it, or as much as <see cref="LeastNameWidth"/>. The capture harness reads
+    /// it (review of PR #1338).
     /// </summary>
     public int NamedLanes { get; private set; }
 
@@ -396,6 +397,7 @@ public sealed partial class LivePlot : Control
         var refreshReadouts = unitsChanged || cursorChanged || _captionText == null || SampleCount < _captionSamples
             || Stopwatch.GetElapsedTime(_readoutsAt, now).TotalMilliseconds >= ReadoutIntervalMs;
         if (refreshReadouts) { _readoutsAt = now; }
+        NamedLanes = 0;
         var (legendBottom, plotRight, lanesInLegend) = DrawLegend(ctx, series, lanes, w, h - captionHeight, timeLabelHeight + unitRowHeight,
             refreshReadouts);
         var plotTop = legendBottom + (showVolts ? unitRowHeight : 0);
@@ -404,16 +406,16 @@ public sealed partial class LivePlot : Control
         TracesHeight = plotHeight;
         ChromeHeight = h - plotHeight;
         var band = lanes > 0 ? DigitalLanes.Band(lanes, analogUsed) : 0;
-        NamedLanes = lanesInLegend ? lanes : 0;
         if (_leastHeightFor != (w, LegendFontSize, axisSize, LegendAtSide))
         {
             _leastHeightFor = (w, LegendFontSize, axisSize, LegendAtSide);
             LeastHeight = 0;
         }
+        var laneNameColumns = lanes > 0 && !lanesInLegend ? LaneNameColumns(series, w) : 1;
         if (lanes > 0 && !lanesInLegend)
         {
             LeastHeight = Math.Max(LeastHeight, Math.Ceiling(
-                ChromeHeight + DigitalLanes.LeastHeight(lanes, MaximumLaneNameColumns, axisSize) / band) + 1);
+                ChromeHeight + DigitalLanes.LeastHeight(lanes, laneNameColumns, axisSize) / band) + 1);
         }
 
         // Samples acquired — every sample the device has delivered, not the subset this control
@@ -482,7 +484,7 @@ public sealed partial class LivePlot : Control
         }
 
         var plotLeft = gutter;
-        if (lanes > 0) { plotRight -= DrawLaneNames(ctx, series, lanes, lanesInLegend, w, plotRight, lanesTop, laneHeight); }
+        if (lanes > 0) { plotRight -= DrawLaneNames(ctx, series, lanes, lanesInLegend, laneNameColumns, w, plotRight, lanesTop, laneHeight); }
         var plotWidth = Math.Max(1, plotRight - plotLeft);
         var plotArea = new Rect(plotLeft, plotTop, plotWidth, plotHeight);
         ctx.FillRectangle(PlotAreaFill, plotArea);
@@ -662,16 +664,18 @@ public sealed partial class LivePlot : Control
     /// <remarks>
     /// When the legend leaves out the digital inputs (not <paramref name="inLegend"/>), nothing else
     /// says which lane is which. Each lane then has its name and its reading here, and the names of low
-    /// lanes are in two columns, so that no two overlap (review of PR #1338).
+    /// lanes are in up to <paramref name="mostColumns"/> columns, so that no two overlap (review of PR
+    /// #1338).
     /// </remarks>
     private double DrawLaneNames(DrawingContext ctx, IReadOnlyList<ChannelSeries> series, int lanes, bool inLegend,
-        double width, double right, double top, double laneHeight)
+        int mostColumns, double width, double right, double top, double laneHeight)
     {
         var (size, every) = DigitalLanes.FitLabels(lanes, lanes * laneHeight, AxisFontSize);
-        var columns = inLegend ? 1 : Math.Min(every, MaximumLaneNameColumns);
-        var reading = inLegend ? 0 : Text(" HIGH", size, AxisText).WidthIncludingTrailingWhitespace;
-        var room = Math.Floor(Math.Min(DigitalLanes.MAX_LABEL_WIDTH, width * DigitalLanes.MAX_LABEL_SHARE));
-        if (columns > 1) { room = Math.Min(room, Math.Floor(width * MaximumSideLegendShare / columns - reading)); }
+        var columns = Math.Min(every, mostColumns);
+        var reading = inLegend ? 0 : LaneReadingWidth(size);
+        var room = inLegend
+            ? Math.Floor(Math.Min(DigitalLanes.MAX_LABEL_WIDTH, width * DigitalLanes.MAX_LABEL_SHARE))
+            : LaneNameRoom(series, width, columns, size);
         var widest = 0.0;
         // First the width of all names, so that it does not change with the names that are drawn.
         foreach (var s in series)
@@ -695,13 +699,47 @@ public sealed partial class LivePlot : Control
                 if (!inLegend)
                 {
                     DrawText(ctx, Text(_legendValueTexts[si], size, brush), at + new Point(name.Width, 0));
-                    NamedLanes++;
+                    if (room >= Math.Min(Text(s.Name, size, brush).Width, LeastNameWidth(size))) { NamedLanes++; }
                 }
             }
             lane++;
         }
         return columns * columnWidth;
     }
+
+    /// <summary>
+    /// Two columns of names beside the lanes, or one where two are too narrow for the names: in a
+    /// pop-up window, two columns showed the readings without the names (review of PR #1338).
+    /// </summary>
+    private int LaneNameColumns(IReadOnlyList<ChannelSeries> series, double width)
+    {
+        // Low lanes have the smallest text, and only they need two columns.
+        var size = DigitalLanes.SmallestText(AxisFontSize);
+        return width * MaximumSideLegendShare / MaximumLaneNameColumns - LaneReadingWidth(size) >= LeastLaneNameRoom(series, size)
+            ? MaximumLaneNameColumns
+            : 1;
+    }
+
+    /// <summary>The width for each name when the readings are beside the lanes too; never too narrow to read.</summary>
+    private double LaneNameRoom(IReadOnlyList<ChannelSeries> series, double width, int columns, double size) =>
+        Math.Ceiling(Math.Max(LeastLaneNameRoom(series, size),
+            Math.Min(DigitalLanes.MAX_LABEL_WIDTH, width * MaximumSideLegendShare / columns - LaneReadingWidth(size))));
+
+    /// <summary>The width that shows each name, or as much of it as <see cref="LeastNameWidth"/>.</summary>
+    private double LeastLaneNameRoom(IReadOnlyList<ChannelSeries> series, double size)
+    {
+        var least = 0.0;
+        foreach (var s in series)
+        {
+            if (s.IsDigital) { least = Math.Max(least, Text(s.Name, size, BrushFor(s.ColorArgb)).Width); }
+        }
+        return Math.Min(least, LeastNameWidth(size));
+    }
+
+    private double LaneReadingWidth(double size) => Text(" HIGH", size, AxisText).WidthIncludingTrailingWhitespace;
+
+    /// <summary>The name width that still tells the channels apart, for a text size: room for "DIO15".</summary>
+    private static double LeastNameWidth(double size) => MinimumSideLegendNameWidth * size / DefaultAxisFontSize;
 
     /// <summary>
     /// Draws the legend — each channel's name and latest value with its unit, in the trace's
@@ -720,8 +758,8 @@ public sealed partial class LivePlot : Control
     /// columns of their own, because "DIO15 HIGH" is narrower than a voltage. The digital inputs are
     /// left out where they leave no room: when the columns at the side fit only without them, or when
     /// their rows and the axes (<paramref name="axisRows"/>) leave lanes lower than
-    /// <see cref="MinimumLaneHeight"/>. The names at the lanes then have the readings too, and the
-    /// analog readings are nowhere else (#1313).
+    /// <see cref="MinimumLaneHeight"/>, or when the columns are too narrow for the names. The names at
+    /// the lanes then have the readings too, and the analog readings are nowhere else (#1313).
     /// </para>
     /// </remarks>
     private (double Bottom, double PlotRight, bool HasLanes) DrawLegend(DrawingContext ctx, IReadOnlyList<ChannelSeries> series,
@@ -771,6 +809,7 @@ public sealed partial class LivePlot : Control
         }
 
         var analog = series.Count - lanes;
+        var leastNameWidth = MinimumSideLegendNameWidth * maximumNameWidth / MaximumLegendNameWidth;
         // At the side, all channels, or else only the analog ones.
         for (var count = LegendAtSide ? series.Count : 0; count > 0; count = count > analog ? analog : 0)
         {
@@ -785,8 +824,7 @@ public sealed partial class LivePlot : Control
             // A short or narrow plot (large text, a small phone) can leave columns too narrow for a
             // channel's name, value and unit. Every reading must say which input it is (#982
             // review), so the legend goes back to the strip then.
-            if (SideLegendFits(columnWidth, widest, widestValue,
-                    MinimumSideLegendNameWidth * maximumNameWidth / MaximumLegendNameWidth))
+            if (SideLegendFits(columnWidth, widest, widestValue, leastNameWidth))
             {
                 // Columns at the side fill from the top down.
                 for (var i = 0; i < count; i++)
@@ -813,7 +851,8 @@ public sealed partial class LivePlot : Control
             var columns = Math.Max(1, (int)(available / columnWidth));
             var rowsHeight = (lanes + columns - 1) / columns * lineHeight;
             var band = (height - axisRows - bottom - rowsHeight) * DigitalLanes.Band(lanes, analog > 0);
-            if (band >= lanes * MinimumLaneHeight)
+            if (band >= lanes * MinimumLaneHeight
+                && SideLegendFits(columnWidth, _laneLegendColumnWidth, _laneLegendValueWidth, leastNameWidth))
             {
                 DrawRows(analog, lanes, columns, columnWidth);
                 hasLanes = true;
@@ -842,6 +881,7 @@ public sealed partial class LivePlot : Control
                 // Whole pixels, so a value that is a little wider or narrower reuses the text.
                 name = Text(series[i].Name, size, BrushFor(series[i].ColorArgb), Math.Max(1, Math.Floor(nameWidth)));
             }
+            if (series[i].IsDigital && nameWidth + 1 >= Math.Min(names[i].Width, leastNameWidth)) { NamedLanes++; }
             DrawText(ctx, name, new Point(x, y));
             DrawText(ctx, values[i], new Point(x + name.Width, y));
         }

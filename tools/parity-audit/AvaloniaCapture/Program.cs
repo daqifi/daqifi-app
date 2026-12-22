@@ -728,11 +728,12 @@ internal static partial class AvaloniaCapture
                     for (var k = 0; k < 100; k++) { series.Append(k / 10 % 2, k * 0.01); }
                     vm.Series.Add(series);
                 }
-                foreach (var (width, height) in new[] { (384, 800), (820, 360), (640, 360), (360, 740) })
+                foreach (var (width, height) in new[] { (384, 800), (820, 360), (640, 360), (360, 740), (326, 235), (235, 326) })
                 {
                     Resize(host, width, height);
-                    // The first redraw can ask for a higher plot, and the second one draws it.
-                    for (var k = 0; k < 3; k++) { redraw.Invoke(shell, [true]); Pump(); Encode(host); }
+                    // A redraw can ask for a higher plot, and the next one draws it. The last two sizes
+                    // are pop-up windows of a Galaxy phone.
+                    for (var k = 0; k < 5; k++) { redraw.Invoke(shell, [true]); Pump(); Encode(host); }
                     ok &= plot.TracesHeight >= 1 && plot.NamedLanes == digital;
                     seen.Add(string.Create(CultureInfo.InvariantCulture,
                         $"{width}x{height} {analog} AI + {digital} DIO {plot.TracesHeight:0} px, {plot.NamedLanes} named"));
