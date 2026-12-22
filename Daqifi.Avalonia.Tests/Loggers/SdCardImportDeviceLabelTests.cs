@@ -3,6 +3,7 @@ using Daqifi.Avalonia.Tests.Exporter;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.SdCard;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
 using Google.Protobuf;
@@ -138,7 +139,10 @@ public sealed class SdCardImportDeviceLabelTests : IDisposable
         Assert.Equal("Nyquist 1 014E", row.ShownLabel);
     }
 
-    /// <summary>A file that states no serial can be of any board, also when one with no serial is there.</summary>
+    /// <summary>
+    /// A file that states no serial can be of any board, also when one with no serial is there. The word
+    /// that is stored for the serial does not show (#1431).
+    /// </summary>
     [Fact]
     public async Task A_file_with_no_serial_stores_no_label()
     {
@@ -148,12 +152,12 @@ public sealed class SdCardImportDeviceLabelTests : IDisposable
         var result = await ImportFile(LogFile(withSerial: false), new RecordingStreamingDevice("") { FriendlyName = "Pump" });
 
         Assert.Equal(1, result.SamplesImported);
-        Assert.Null(RowOf(result.Session.ID).DeviceLabel);
+        AssertNoSerialAndNoLabel(result);
     }
 
     /// <summary>"Unknown" is what an import stores for no serial, so it is no board, also when a file says it.</summary>
     [Fact]
-    public async Task A_file_whose_serial_is_the_word_Unknown_stores_no_label()
+    public async Task A_file_whose_serial_is_the_word_Unknown_is_a_file_with_no_serial()
     {
         Stored(1, "Unknown", "Pump");
         var path = Path.Combine(_directory, "log_20261221_101500.csv");
@@ -162,9 +166,16 @@ public sealed class SdCardImportDeviceLabelTests : IDisposable
 
         var result = await ImportFile(path);
 
+        AssertNoSerialAndNoLabel(result);
+    }
+
+    private void AssertNoSerialAndNoLabel(SdCardImportResult result)
+    {
         var row = RowOf(result.Session.ID);
-        Assert.Equal("Unknown", row.DeviceSerialNo);
+        Assert.Equal(DeviceSerials.NotStated, row.DeviceSerialNo);
         Assert.Null(row.DeviceLabel);
+        Assert.Equal("Nyquist 1", row.ShownLabel);
+        Assert.Null(new DeviceLegendGroup(row.DeviceSerialNo, row.ShownLabel).SerialDisplay);
     }
 
     #endregion

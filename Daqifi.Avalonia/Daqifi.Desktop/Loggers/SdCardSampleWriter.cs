@@ -3,6 +3,7 @@ using Avalonia.Media;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using NCalc;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -57,7 +58,7 @@ internal sealed class SdCardSampleWriter(
         public bool Scaled { get; set; }
     }
 
-    private readonly string _deviceSerialNo = log.DeviceConfig?.DeviceSerialNumber ?? "Unknown";
+    private readonly string _deviceSerialNo = log.DeviceConfig?.DeviceSerialNumber ?? DeviceSerials.NotStated;
     private readonly string _deviceName = log.DeviceConfig?.DevicePartNumber ?? Path.GetFileNameWithoutExtension(log.FileName);
 
     private readonly Dictionary<string, Channel> _byName = new(StringComparer.Ordinal);
