@@ -182,8 +182,7 @@ Avalonia moves a `PropertyChanged` from a different thread to the UI thread. It 
 The test project starts no Avalonia application. Thus:
 
 - `Dispatcher.UIThread.Invoke` can wait forever. In a new class, go to the UI thread through an
-  instance property of the type `UiThread`, and give it a `TestUiThread` in the test. Some older
-  classes have their own replaceable member, for example `ProfilesPaneViewModel.MarshalToUiThread`.
+  instance property of the type `UiThread`, and give it a `TestUiThread` in the test.
 - `LoggingManager.Instance` throws until `App.ServiceProvider` exists. Make a `LoggingManager` with
   its internal constructor and a `TestDatabase`. If the code under test reads the instance, call
   `Daqifi.Desktop.App.InitializeMobile()` first.

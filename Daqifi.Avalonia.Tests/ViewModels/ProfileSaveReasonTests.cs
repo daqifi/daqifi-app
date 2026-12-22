@@ -236,8 +236,7 @@ public sealed class ProfileSaveReasonTests : IDisposable
 
     private ProfilesPaneViewModel Pane()
     {
-        // The test project pumps no dispatcher, so a connection change is handled inline.
-        var pane = new ProfilesPaneViewModel { MarshalToUiThread = action => action() };
+        var pane = new ProfilesPaneViewModel();
         _panes.Add(pane);
         return pane;
     }
