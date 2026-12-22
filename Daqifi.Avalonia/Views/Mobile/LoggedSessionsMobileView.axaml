@@ -32,6 +32,46 @@
          column scrolls sideways. The positions are set here and not on the elements, because a
          local value beats every style. The view sets the "wide" class itself, with the same
          width-greater-than-height test MobileMainView uses for its side rail. -->
+    <!-- The busy card (#1327): the bar, the text, and Cancel below them. In a short pane, such as a
+         small split-screen window, Cancel is at the right of them, or it was below the edge (review of
+         PR #1336). The positions are here for the same reason as the viewer's. -->
+    <Style Selector="Border#BusyCard">
+      <Setter Property="Margin" Value="12"/>
+      <Setter Property="Padding" Value="20"/>
+    </Style>
+    <Style Selector="ProgressBar#BusyBar">
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+    </Style>
+    <Style Selector="TextBlock#BusyText">
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+      <Setter Property="Margin" Value="0,14,0,0"/>
+    </Style>
+    <Style Selector="Button#BusyCancel">
+      <Setter Property="Grid.Row" Value="2"/>
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+      <Setter Property="Margin" Value="0,14,0,0"/>
+    </Style>
+    <ContainerQuery Name="busyPane" Query="max-height:215">
+      <Style Selector="Border#BusyCard">
+        <Setter Property="Margin" Value="4"/>
+        <Setter Property="Padding" Value="10"/>
+      </Style>
+      <Style Selector="ProgressBar#BusyBar">
+        <Setter Property="Grid.ColumnSpan" Value="1"/>
+      </Style>
+      <Style Selector="TextBlock#BusyText">
+        <Setter Property="Grid.ColumnSpan" Value="1"/>
+        <Setter Property="Margin" Value="0,6,0,0"/>
+      </Style>
+      <Style Selector="Button#BusyCancel">
+        <Setter Property="Grid.Row" Value="0"/>
+        <Setter Property="Grid.RowSpan" Value="2"/>
+        <Setter Property="Grid.Column" Value="1"/>
+        <Setter Property="Grid.ColumnSpan" Value="1"/>
+        <Setter Property="Margin" Value="10,0,0,0"/>
+      </Style>
+    </ContainerQuery>
+
     <Style Selector="Grid.viewerBody">
       <Setter Property="Margin" Value="16,20"/>
     </Style>
@@ -331,25 +371,25 @@
     <!-- Busy overlay. Above the session viewer (ZIndex 30), so a Share from the viewer shows its
          progress (review of PR #1031); ShowBusyOverlay keeps a background reload of the list from
          covering the viewer. Below the confirm (ZIndex 40). -->
-    <Border Grid.RowSpan="2" IsVisible="{Binding ShowBusyOverlay}" ZIndex="35" Background="{DynamicResource Scrim}">
+    <Border Grid.RowSpan="2" IsVisible="{Binding ShowBusyOverlay}" ZIndex="35" Background="{DynamicResource Scrim}"
+            Container.Name="busyPane" Container.Sizing="Height">
       <!-- On a card, as the confirm: the rows show through the scrim, and the pill has no fill of its
            own, so EXPORT showed through CANCEL (review of PR #1336). It takes the width of a narrow
-           pane, and its width does not follow the text. -->
+           pane, and its width does not follow the text. The styles are at the top. -->
       <Border x:Name="BusyCard" Background="{DynamicResource SurfaceRaised}"
               BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
-              CornerRadius="14" Padding="20" MaxWidth="300" Margin="12"
-              VerticalAlignment="Center">
-        <StackPanel Spacing="14">
-          <ProgressBar Value="{Binding BusyPercent}" IsIndeterminate="{Binding IsBusyBarMoving}" MinWidth="0" />
-          <TextBlock x:Name="BusyText" Text="{Binding BusyMessage}" TextAlignment="Center" TextWrapping="Wrap"
+              CornerRadius="14" MaxWidth="300" VerticalAlignment="Center">
+        <Grid RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="*,Auto">
+          <ProgressBar x:Name="BusyBar" Value="{Binding BusyPercent}" IsIndeterminate="{Binding IsBusyBarMoving}" MinWidth="0" />
+          <TextBlock x:Name="BusyText" Grid.Row="1" Text="{Binding BusyMessage}" TextAlignment="Center" TextWrapping="Wrap"
                      FontSize="{DynamicResource FontSizeLabel}" Foreground="{DynamicResource TextPrimary}" />
           <!-- #1327: an export or a share of a long recording can take a minute. Not for a delete. -->
-          <Button Content="Cancel" Theme="{StaticResource PillButton}"
+          <Button x:Name="BusyCancel" Content="Cancel" Theme="{StaticResource PillButton}"
                   Command="{Binding CancelBusyCommand}"
                   IsVisible="{Binding CanCancelBusy}"
                   AutomationProperties.AutomationId="LoggedSessionsCancelButton"
-                  HorizontalAlignment="Center" MinHeight="44" />
-        </StackPanel>
+                  HorizontalAlignment="Center" VerticalAlignment="Center" MinHeight="44" />
+        </Grid>
       </Border>
     </Border>
 
