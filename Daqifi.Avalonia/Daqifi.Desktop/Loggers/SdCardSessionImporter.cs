@@ -140,7 +140,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         var recordedChannels = string.IsNullOrWhiteSpace(fileSerial)
             ? null
             : _channelStore.Find(fileSerial, Path.GetFileName(filePath));
-        var scales = recordedChannels?.Scales;
+        var fits = true;
         if (RecordedAnalog(recordedChannels) is { } analog)
         {
             var width = await AnalogWidthAsync(logSession, ct);
@@ -152,13 +152,14 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             else
             {
                 LogRecordDoesNotFit(logSession.FileName, width, analog);
-                scales = null;
+                fits = false;
             }
         }
 
         return await ImportSessionAsync(
             logSession, progress, ct,
-            new ImportChannelHints(recordedChannels?.Digital, DeviceAnalogPortCount: 0, Scales: scales), feedback);
+            new ImportChannelHints(recordedChannels?.Digital, DeviceAnalogPortCount: 0,
+                Scales: fits ? recordedChannels?.Scales : null, Names: fits ? recordedChannels?.Names : null), feedback);
     }
 
     /// <inheritdoc />
@@ -265,7 +266,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             var nameIsUnique = device.SdCardFiles.Count(f =>
                 string.Equals(f.FileName, leafName, StringComparison.OrdinalIgnoreCase)) <= 1;
             var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName, nameIsUnique);
-            var scales = recordedChannels?.Scales;
+            var fits = true;
             var feedback = new ParseFeedback();
             var parseOptions = new SdCardParseOptions
             {
@@ -303,7 +304,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 // A record of another size cannot be the set that wrote the log. Parse again
                 // without it, so the values are named and scaled by position, and say so.
                 LogRecordDoesNotFit(logSession.FileName, width, analog);
-                scales = null;
+                fits = false;
                 fileStream.Position = 0;
                 logSession = await SdCardLogFile.ParseAsync(
                     fileStream, downloadResult.FileName, parseOptions with { AnalogChannelNumbers = null }, ct);
@@ -339,7 +340,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             var result = await ImportSessionAsync(
                 logSession, progress, ct,
                 new ImportChannelHints(
-                    recordedChannels?.Digital, deviceConfig.AnalogPortCount, sameNameElsewhere, scales, deviceHasScaling),
+                    recordedChannels?.Digital, deviceConfig.AnalogPortCount, sameNameElsewhere,
+                    fits ? recordedChannels?.Scales : null, deviceHasScaling, fits ? recordedChannels?.Names : null),
                 feedback);
 
             _logger.Information(
@@ -989,12 +991,17 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// its scaling is not known.
     /// </param>
     /// <param name="DeviceHasScaling">Whether a channel of the connected device has scaling on now.</param>
+    /// <param name="Names">
+    /// The names of the recording by input ("AI5", "DIO0"), or <c>null</c> when they are not known: a
+    /// channel then has the name of its input.
+    /// </param>
     internal sealed record ImportChannelHints(
         IReadOnlyList<int>? Digital = null,
         int DeviceAnalogPortCount = 0,
         bool SameNameInAnotherFolder = false,
         IReadOnlyDictionary<int, string>? Scales = null,
-        bool DeviceHasScaling = false);
+        bool DeviceHasScaling = false,
+        IReadOnlyDictionary<string, string>? Names = null);
 
     /// <summary>What the scale expressions of the recording and the unit of the log did in an import (#1345).</summary>
     /// <param name="NotUsed">A channel of the log has a recorded expression that was not used.</param>
@@ -1222,6 +1229,28 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         long readingsDropped = 0;
         var sampleIndex = 0;
 
+        // The name of each channel, and the input it reads for the channel list. The name is the one the
+        // channel had when the recording started, as in a recording to the app (#1355). The record never
+        // has two equal names. With no names in it, a channel is "AI5" or "DI0".
+        var inputOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        var nameOf = new Dictionary<(ChannelType, int), string>();
+        string NameOf(ChannelType type, int channel)
+        {
+            if (!nameOf.TryGetValue((type, channel), out var name))
+            {
+                var input = type == ChannelType.Digital ? $"DIO{channel}" : $"AI{channel}";
+                if (hints.Names?.TryGetValue(input, out name) != true)
+                {
+                    name = input = type == ChannelType.Digital ? $"DI{channel}" : input;
+                }
+
+                nameOf[(type, channel)] = name!;
+                inputOf[name!] = input;
+            }
+
+            return name!;
+        }
+
         void AddSample(string channelName, ChannelType type, int channel, double value, SdCardLogEntry entry) =>
             batch.Add(new DataSample
             {
@@ -1239,7 +1268,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         {
             foreach (var bit in bits)
             {
-                AddSample($"DI{bit}", ChannelType.Digital, bit, (entry.DigitalData & (1u << bit)) != 0 ? 1.0 : 0.0, entry);
+                AddSample(NameOf(ChannelType.Digital, bit), ChannelType.Digital, bit, (entry.DigitalData & (1u << bit)) != 0 ? 1.0 : 0.0, entry);
             }
         }
 
@@ -1259,7 +1288,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 var listed = committedChannels.Union(batch.Select(sample => sample.ChannelName), StringComparer.Ordinal).ToList();
                 if (listed.Count > committedChannels.Count)
                 {
-                    scaledList = ChannelList(session.ID, deviceSerialNo, deviceName, listed, scaledChannels, samplingFrequencyHz: 0);
+                    scaledList = ChannelList(session.ID, deviceSerialNo, deviceName, listed, inputOf, scaledChannels, samplingFrequencyHz: 0);
                 }
             }
 
@@ -1343,7 +1372,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     // position rather than being dropped. Firmware writes every enabled channel in
                     // each analog entry, so this does not occur in a device log.
                     var channel = i < entryChannels!.Count ? entryChannels[i] : i;
-                    var name = $"AI{channel}";
+                    var name = NameOf(ChannelType.Analog, channel);
                     var value = entry.AnalogValues[i];
                     if (ScaleFor(channel) is { } scale)
                     {
@@ -1428,7 +1457,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             // Flush remaining samples
             await FlushAsync(onlyIfFull: false);
             ListChannels(session, ChannelList(
-                session.ID, deviceSerialNo, deviceName, committedChannels, scaledChannels, RateOf(logSession, rate)));
+                session.ID, deviceSerialNo, deviceName, committedChannels, inputOf, scaledChannels, RateOf(logSession, rate)));
         }
         catch (Exception ex)
         {
@@ -1468,7 +1497,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     $"SD card import of '{logSession.FileName}' failed after {samplesProcessed} samples; " +
                     $"session {session.ID} keeps them and is flagged as an incomplete import");
                 ListChannels(session, ChannelList(
-                    session.ID, deviceSerialNo, deviceName, committedChannels, scaledChannels, RateOf(logSession, rate)));
+                    session.ID, deviceSerialNo, deviceName, committedChannels, inputOf, scaledChannels, RateOf(logSession, rate)));
                 FinalizeSession(
                     session, samplesProcessed, SessionStatus.ImportFailed, SessionNameFor(session, analogSource), RawCounts());
             }
@@ -1613,13 +1642,14 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     }
 
     /// <summary>
-    /// The device row of an import, or <c>null</c> with no channel to list. Each channel's input is
-    /// its stored name. A channel in <paramref name="scaledChannels"/> has the mark that a recording
+    /// The device row of an import, or <c>null</c> with no channel to list. <paramref name="inputOf"/>
+    /// gives the input of each name. A channel in <paramref name="scaledChannels"/> has the mark that a recording
     /// to the app gives a scaled channel, so its CSV header and its unit are the same (#1345).
     /// </summary>
     private static SessionDeviceMetadata? ChannelList(
         int sessionId, string deviceSerialNo, string deviceName,
-        ICollection<string> channelNames, HashSet<string> scaledChannels, int samplingFrequencyHz) =>
+        ICollection<string> channelNames, Dictionary<string, string> inputOf, HashSet<string> scaledChannels,
+        int samplingFrequencyHz) =>
         channelNames.Count == 0
             ? null
             : new SessionDeviceMetadata
@@ -1629,7 +1659,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 DeviceName = deviceName,
                 SamplingFrequencyHz = samplingFrequencyHz,
                 Channels = SessionDeviceMetadata.SerializeChannels(
-                    channelNames.Select(name => new RecordedChannel(name, name, scaledChannels.Contains(name))))
+                    channelNames.Select(name => new RecordedChannel(name, inputOf[name], scaledChannels.Contains(name))))
             };
 
     /// <summary>Writes <paramref name="metadata"/> over the row a batch of the same import wrote before, if any.</summary>

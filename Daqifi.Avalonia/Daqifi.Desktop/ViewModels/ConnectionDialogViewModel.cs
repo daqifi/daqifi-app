@@ -397,8 +397,14 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// names the port <c>/dev/cu.usbmodem…</c> and Linux <c>/dev/ttyACM…</c> (#986).
     /// </summary>
     internal static string ManualPortHintFor(bool isWindows, bool isMacOS) =>
-        "Enter the port name of the DAQiFi device (e.g. " +
-        (isWindows ? "COM3" : isMacOS ? "/dev/cu.usbmodem1101" : "/dev/ttyACM0") + ").";
+        $"Enter the port name of the DAQiFi device (e.g. {PortNameExampleFor(isWindows, isMacOS)}).";
+
+    /// <summary>What the Manual USB tab says when the user connects with an empty box (#1317).</summary>
+    internal static string EmptyPortMessageFor(bool isWindows, bool isMacOS) =>
+        $"Enter the port name, for example {PortNameExampleFor(isWindows, isMacOS)}.";
+
+    private static string PortNameExampleFor(bool isWindows, bool isMacOS) =>
+        isWindows ? "COM3" : isMacOS ? "/dev/cu.usbmodem1101" : "/dev/ttyACM0";
 
     /// <summary>The "port is not available" message for a platform. Only Windows has Device Manager (#986).</summary>
     internal static string PortNotAvailableMessageFor(string portName, bool isWindows) =>
@@ -1128,14 +1134,19 @@ public partial class ConnectionDialogViewModel : ObservableObject
     {
         ManualPortError = null;
 
-        if (string.IsNullOrWhiteSpace(ManualPortName)) { return; }
+        if (string.IsNullOrWhiteSpace(ManualPortName))
+        {
+            ManualPortError = EmptyPortMessageFor(OperatingSystem.IsWindows(), OperatingSystem.IsMacOS());
+            return;
+        }
 
         var portName = ManualPortName.Trim();
         using var connecting = BeginConnecting(portName);
 
         // Port enumeration reads the registry; keep it off the UI thread per the
         // app's async/UI-responsiveness standards (this runs before the first await).
-        if (!await Task.Run(() => _isPortAvailable(portName)))
+        var foundName = await Task.Run(() => FindPortName(portName, _isPortAvailable, OperatingSystem.IsWindows()));
+        if (foundName is null)
         {
             // Avoid the FileNotFoundException round-trip from SerialPort.Open by
             // pre-checking against the system's enumerated ports. Surface a friendly
@@ -1145,6 +1156,10 @@ public partial class ConnectionDialogViewModel : ObservableObject
                 $"Manual serial connect rejected: port '{portName}' is not present on the system.");
             return;
         }
+
+        // The box stays editable during the search, so a newer entry stays.
+        if (foundName != portName && ManualPortName?.Trim() == portName) { ManualPortName = foundName; }
+        portName = foundName;
 
         // Drain serial discovery before opening the port — same exclusive-access guarantee the
         // discovered-device path (ConnectSerialAsync) already takes. The continuous SerialDeviceFinder
@@ -1208,6 +1223,18 @@ public partial class ConnectionDialogViewModel : ObservableObject
         _ => guess,
     };
 
+    /// <summary>
+    /// The full name of the port that the user typed, or null when there is no such port. Linux and
+    /// macOS name a port <c>/dev/ttyACM0</c>, but <c>dmesg</c> and most guides say <c>ttyACM0</c> (#1317).
+    /// </summary>
+    internal static string? FindPortName(string typedName, Func<string, bool> isPortAvailable, bool isWindows)
+    {
+        if (isPortAvailable(typedName)) { return typedName; }
+
+        var fullName = "/dev/" + typedName;
+        return !isWindows && !typedName.Contains('/') && isPortAvailable(fullName) ? fullName : null;
+    }
+
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.IsPortAvailable
     private static bool IsPortAvailable(string portName)
     {
@@ -1231,7 +1258,11 @@ public partial class ConnectionDialogViewModel : ObservableObject
     {
         ManualWifiError = null;
 
-        if (string.IsNullOrWhiteSpace(ManualIpAddress)) { return; }
+        if (string.IsNullOrWhiteSpace(ManualIpAddress))
+        {
+            ManualWifiError = "Enter the IP address of the device.";
+            return;
+        }
 
         var endpointInput = ManualIpAddress.Trim();
         // From here, not from the connect: a host name can take seconds to resolve.
