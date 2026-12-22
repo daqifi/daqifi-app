@@ -327,64 +327,6 @@ public class LivePlotAxesTests
         Assert.True((int)(340 / width) >= 3, $"column width {width}");
     }
 
-    /// <summary>
-    /// Issue #1351, measured headless: "AI3" is 25.4 px and " -0.012 V" 68.6 px at 1.3x text. In a small
-    /// pop-up window two columns had no room for the name, so the legend takes one. Where two columns
-    /// hold both, as on a phone, nothing changes.
-    /// </summary>
-    [Theory]
-    [InlineData(332, 25.4, 68.6, 4, 3)]
-    [InlineData(332, 34.8, 68.6, 16, 2)]
-    [InlineData(185, 25.4, 68.6, 4, 1)]
-    [InlineData(99, 19.5, 52.8, 4, 1)]
-    [InlineData(80, 19.5, 52.8, 1, 1)]
-    public void The_strip_takes_fewer_columns_before_a_name_goes(double available, double name, double value, int count, int columns)
-    {
-        var strip = LivePlot.LegendStrip(name + value + 16, value, available, count, 117, name, 46.8);
-
-        Assert.Equal(columns, strip.Columns);
-        Assert.True(strip.Width - 16 - value >= name - 0.01, $"{strip.Width - 16 - value:F1} px for a name of {name} px");
-        Assert.True(strip.Columns * strip.Width <= available + 16, $"{strip.Columns} x {strip.Width}");
-    }
-
-    /// <summary>
-    /// Issue #1351: REC and the traces come first in a low window, so the legend leaves names out and says
-    /// how many. One place is then for "+12 more". No limit where the rows fit,
-    /// </summary>
-    [Theory]
-    [InlineData(16, 3, double.PositiveInfinity, 16)]
-    [InlineData(16, 2, 8, 16)]
-    [InlineData(16, 2, 7.9, 13)]
-    [InlineData(4, 1, 3.4, 2)]
-    [InlineData(4, 1, 4, 4)]
-    [InlineData(4, 1, 2, 1)]
-    [InlineData(2, 1, 2, 2)]
-    [InlineData(16, 2, 1, 1)]
-    public void A_low_window_leaves_names_out_of_the_strip(int count, int columns, double rowsThatFit, int shown) =>
-        Assert.Equal(shown, LivePlot.ShownInStrip(count, columns, rowsThatFit));
-
-    /// <summary>
-    /// One long name among 16 on a phone at 1.3x text: the short names set two columns of 119 px, and the
-    /// long one needs more. Two columns of half the strip hold it, so one column of 16 rows is wrong.
-    /// </summary>
-    [Fact]
-    public void Columns_get_wider_before_there_are_fewer()
-    {
-        var strip = LivePlot.LegendStrip(140 + 68.6 + 16, 68.6, 332, 16, 117, 34.8, 46.8);
-
-        Assert.Equal((2, 166.0), strip);
-    }
-
-    /// <summary>A long name keeps as much as a legend at the side gives it, not only an ellipsis (#1351).</summary>
-    [Fact]
-    public void A_long_name_in_a_small_window_keeps_its_start()
-    {
-        var strip = LivePlot.LegendStrip(300, 68.6, 260, 16, 117, 0, 46.8);
-
-        Assert.Equal(1, strip.Columns);
-        Assert.True(strip.Width - 16 - 68.6 >= 46.8);
-    }
-
     [Fact]
     public void Two_channels_may_take_half_the_strip_each() =>
         Assert.Equal(170, LivePlot.LegendColumnWidth(widest: 300, widestValue: 160, available: 340, count: 2));
