@@ -324,12 +324,6 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
     #endregion
 
     #region Object overrides
-    // @port: Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice.ToString
-    public override string ToString()
-    {
-        return Name;
-    }
-
     // @port: Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice.Equals
     public override bool Equals(object? obj)
     {

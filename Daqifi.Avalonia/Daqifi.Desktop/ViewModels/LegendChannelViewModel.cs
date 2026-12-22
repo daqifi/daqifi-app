@@ -82,6 +82,9 @@ public sealed class LegendChannelViewModel : ObservableObject, IDisposable
     /// </summary>
     public string ToolTipText => ToolTipFor(Channel.Name, DeviceLabel);
 
+    /// <summary>The row's name for a screen reader: the channel, then the device when the row shows one.</summary>
+    public string AutomationName => string.IsNullOrEmpty(DeviceLabel) ? Channel.Name : $"{Channel.Name}, {DeviceLabel}";
+
     /// <summary>
     /// A legend tooltip: <paramref name="channelName"/>, <paramref name="deviceLabel"/> when it is
     /// not empty, and <see cref="ToggleHint"/>, one to a line.
@@ -133,11 +136,14 @@ public sealed class LegendChannelViewModel : ObservableObject, IDisposable
         DeviceLabel = label;
         OnPropertyChanged(nameof(DeviceLabel));
         OnPropertyChanged(nameof(ToolTipText));
+        OnPropertyChanged(nameof(AutomationName));
     }
 
     private void OnChannelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(IChannel.Name)) OnPropertyChanged(nameof(ToolTipText));
+        if (e.PropertyName != nameof(IChannel.Name)) return;
+        OnPropertyChanged(nameof(ToolTipText));
+        OnPropertyChanged(nameof(AutomationName));
     }
 
     /// <summary>Stops following the channel's and the device's names. Safe to call more than once.</summary>
