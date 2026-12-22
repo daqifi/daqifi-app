@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Device;
 using Daqifi.Desktop;
@@ -74,8 +75,10 @@ public sealed class UsbUnplugDetectionTests : IDisposable
     [Fact]
     public void A_transport_that_reports_its_port_gone_removes_the_USB_device()
     {
-        var reported = new List<DeviceState>();
-        _core.StateChanged += (_, e) => reported.Add(e.CurrentState);
+        // The teardown releases the Core device on a pool thread, so its Disconnected can come while
+        // the asserts read (#1315).
+        var reported = new ConcurrentQueue<DeviceState>();
+        _core.StateChanged += (_, e) => reported.Enqueue(e.CurrentState);
 
         // What SerialStreamTransport does when its port-presence poll misses twice.
         _transport.Disconnect();

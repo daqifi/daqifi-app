@@ -231,15 +231,13 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     /// recorded before #805, or an import made before #1158), or one whose lists
     /// <see cref="ListedChannelsFromFirstRows"/> cannot use. This reads each row of the session.
     /// </summary>
-    /// <remarks>Cancel stops the scan at once (<see cref="InterruptOnCancel"/>). It ran to its end before (#1248).</remarks>
+    /// <remarks>Cancel stops the scan at once (<see cref="StopQueryOnCancel"/>). It ran to its end before (#1248).</remarks>
     private List<ChannelDescriptor> ScanChannels(LoggingContext context, CancellationToken cancellationToken)
     {
-        using var interrupt = InterruptOnCancel(context, cancellationToken);
+        using var stop = new StopQueryOnCancel(context, cancellationToken);
         try
         {
-            // A token cancelled before the query starts interrupts an idle connection, which SQLite
-            // ignores, so the scan would run to its end. Check it here, after the registration: a
-            // cancel from now on finds the query running.
+            // A cancel that is already here does not start the scan. One from now on stops it.
             cancellationToken.ThrowIfCancellationRequested();
 
             // DISTINCT over the four columns instead of GROUP BY + MIN aggregate: SQLite executes
@@ -270,22 +268,39 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     }
 
     /// <summary>
-    /// Opens the context's connection and interrupts the query it runs (<c>sqlite3_interrupt</c>)
-    /// when <paramref name="cancellationToken"/> is cancelled. The query then throws a
-    /// <see cref="SqliteException"/>, which the caller turns into an
-    /// <see cref="OperationCanceledException"/>. Dispose the result before the context.
+    /// Opens the context's connection and, until it is disposed, makes SQLite look at
+    /// <paramref name="cancellationToken"/> while it runs a query. A query that finds it cancelled
+    /// throws a <see cref="SqliteException"/>, which the caller turns into an
+    /// <see cref="OperationCanceledException"/>. Dispose it before the context.
     /// </summary>
     /// <remarks>
     /// SQLite's ADO provider does not stop a running query for a token: its async calls look at the
     /// token only before they start, and <c>SqliteCommand.Cancel</c> does nothing
-    /// (Microsoft.Data.Sqlite 10). Dispose waits for a callback that runs, so the interrupt cannot
-    /// reach the connection after the context closes it.
+    /// (Microsoft.Data.Sqlite 10). SQLite asks for the token here, and the cancel does not call
+    /// <c>sqlite3_interrupt</c>: that does nothing on an idle connection, so a cancel between the
+    /// last check of the token and the start of the query was lost, and the query ran to its end
+    /// (#1300).
     /// </remarks>
-    private static CancellationTokenRegistration InterruptOnCancel(LoggingContext context, CancellationToken cancellationToken)
+    private sealed class StopQueryOnCancel : IDisposable
     {
-        context.Database.OpenConnection();
-        var connection = (SqliteConnection)context.Database.GetDbConnection();
-        return cancellationToken.Register(() => SQLitePCL.raw.sqlite3_interrupt(connection.Handle));
+        /// <summary>
+        /// How many steps of its program SQLite runs between two looks at the token: about a
+        /// thousand rows, so a cancel is quick and the looks cost nothing against the scan.
+        /// </summary>
+        private const int STEPS_BETWEEN_LOOKS = 10_000;
+
+        private readonly SQLitePCL.sqlite3 _handle;
+
+        public StopQueryOnCancel(LoggingContext context, CancellationToken cancellationToken)
+        {
+            context.Database.OpenConnection();
+            _handle = ((SqliteConnection)context.Database.GetDbConnection()).Handle!;
+            SQLitePCL.raw.sqlite3_progress_handler(
+                _handle, STEPS_BETWEEN_LOOKS, _ => cancellationToken.IsCancellationRequested ? 1 : 0, null);
+        }
+
+        // The connection goes back to the provider's pool, so it must not keep the token.
+        public void Dispose() => SQLitePCL.raw.sqlite3_progress_handler(_handle, 0, null, null);
     }
 
     private static void AddParameter(System.Data.Common.DbCommand command, string name, object value)
@@ -421,10 +436,8 @@ public sealed class LoggingSessionSampleSource : ISampleSource
             return _countCache.Value;
         }
 
-        // A scan of the session's index: 7.5 s for 60 M rows from a cold disk. Cancel stops it. The
-        // provider checks the token as the query starts, after the registration, so a cancel that
-        // comes before the query cannot let it run (see ScanChannels).
-        using var interrupt = InterruptOnCancel(context, cancellationToken);
+        // A scan of the session's index: 7.5 s for 60 M rows from a cold disk. Cancel stops it.
+        using var stop = new StopQueryOnCancel(context, cancellationToken);
         try
         {
             _countCache = await context.Samples

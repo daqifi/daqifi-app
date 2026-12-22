@@ -38,6 +38,19 @@ public class ProfileRowTextTests
     }
 
     /// <summary>
+    /// #1290: every row has an activate button, so its spoken name says which profile, and what a tap
+    /// does. HeadlessBench PROFILE-NAMES/mobile-rows checks the button itself, with taps.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "ACTIVATE", "Activate profile Kiln ramp")]
+    [InlineData(true, "ACTIVE", "Profile Kiln ramp is active. Deactivate")]
+    public void The_activate_button_says_the_state_and_the_profile(bool active, string label, string spoken)
+    {
+        Assert.Equal(label, ProfileRowConverters.ActivateLabel.Convert(active, typeof(string), null, CultureInfo.InvariantCulture));
+        Assert.Equal(spoken, ProfileRowConverters.ActivateName.Convert(["Kiln ramp", active], typeof(string), null, CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>
     /// Parsed, not searched: the view's comments can name the converters, and a substring search would
     /// pass on a comment after the binding itself went back to the raw values.
     /// </summary>

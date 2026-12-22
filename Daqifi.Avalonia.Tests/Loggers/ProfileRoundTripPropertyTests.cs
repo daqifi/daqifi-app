@@ -304,7 +304,10 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
             SamplingFrequency = d.SamplingFrequency,
             Channels = [.. d.Channels.Where(c => c.IsChannelActive).Select(c => new ProfileChannel
             {
-                Name = ExpectedText(c.Name),
+                // A blank channel name reads as the hardware name when the input is known (#1297).
+                Name = string.IsNullOrWhiteSpace(ExpectedText(c.Name)) && c.Index is { } input
+                    ? $"{(ExpectedText(c.Type).TrimStart().StartsWith("Digital", StringComparison.Ordinal) ? "DIO" : "AI")}{input}"
+                    : ExpectedText(c.Name),
                 Type = ExpectedText(c.Type),
                 IsChannelActive = true,
                 Index = c.Index,
