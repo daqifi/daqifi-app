@@ -244,7 +244,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.SdCardErrorGuidance
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(BusyStopLabel))]
-    private string _sdCardErrorGuidance = SdCardFailureClassifier.GENERIC_CARD_GUIDANCE;
+    private string _sdCardErrorGuidance = SdCardFailureClassifier.OPERATION_FAILED_GUIDANCE;
 
     /// <summary>
     /// What the last finished import had to say, as bindable state, or empty when there is nothing
@@ -1623,9 +1623,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     "To see if the log is still on the SD card, put the same card back and refresh the file list.");
             }
 
-            // For an error that the classifier has only the reformat advice for, show the error: a
-            // reformat erases every other log on the card.
-            var reason = failure.Guidance == SdCardFailureClassifier.GENERIC_CARD_GUIDANCE
+            // For an error that the classifier has only general advice for, show the error. The format
+            // advice must not show here: a format erases every other log on the card.
+            var reason = failure.Guidance is SdCardFailureClassifier.CARD_FAULT_GUIDANCE or SdCardFailureClassifier.OPERATION_FAILED_GUIDANCE
                 ? $"The device reported: {failure.StatusMessage}"
                 : failure.Guidance;
 

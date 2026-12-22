@@ -63,9 +63,22 @@ public sealed record SdCardFailure(
 public static class SdCardFailureClassifier
 {
     #region Constants
-    /// <summary>Guidance shown when the card is readable but its contents are not.</summary>
-    internal const string GENERIC_CARD_GUIDANCE =
-        "The card may be corrupt or busy. Try a different card or reformat (FAT32).";
+    /// <summary>
+    /// Guidance for an error of the card's file system, the only evidence of a card fault the device
+    /// gives. The only text that speaks of a format, and never without what a format erases (#1439).
+    /// </summary>
+    internal const string CARD_FAULT_GUIDANCE =
+        "Refresh the file list. If the error stays, the card can have a fault. Use a different card, " +
+        "or format this one (FAT32). Formatting erases all recordings on the card, so first copy them " +
+        "to a computer.";
+
+    /// <summary>
+    /// Guidance for an operation that the device refused or did not confirm. The device says nothing
+    /// about the card then, so this must not send the user to a format of a good card (#1439).
+    /// </summary>
+    internal const string OPERATION_FAILED_GUIDANCE =
+        "Refresh the file list and try again. If that does not help, switch the device off and then " +
+        "on, and connect to it again.";
 
     /// <summary>
     /// Guidance for the wedged-SD-subsystem family. The device answers SCPI and lists files but
@@ -103,7 +116,7 @@ public static class SdCardFailureClassifier
     /// itself: it reported the read error rather than falling silent. So the advice is about this
     /// one file and this one region of the card, and it must not send the user to the power cycle
     /// that a transport-side fault warrants, nor to the reformat that
-    /// <see cref="GENERIC_CARD_GUIDANCE"/> implies for a card whose contents are unreadable
+    /// <see cref="CARD_FAULT_GUIDANCE"/> implies for a card whose contents are unreadable
     /// wholesale.
     /// </summary>
     internal const string TRANSFER_READ_ERROR_GUIDANCE =
@@ -115,7 +128,7 @@ public static class SdCardFailureClassifier
     /// The end-of-file marker arrived, so the device did not go quiet, but fewer bytes came than
     /// the file holds. On the bench this occurred once in ten downloads of one 1.5 MB log; the
     /// other downloads of the same file were complete. So it says nothing about the card, and it
-    /// must not give the reformat advice of <see cref="GENERIC_CARD_GUIDANCE"/>: a reformat erases
+    /// must not give the reformat advice of <see cref="CARD_FAULT_GUIDANCE"/>: a reformat erases
     /// the only copy of this log and every other log on the card. Core deletes the partial file,
     /// so nothing was imported, and a new download can succeed.
     /// </summary>
@@ -127,7 +140,7 @@ public static class SdCardFailureClassifier
     /// Guidance for a file the device could not find on its card. The listing the user picked it
     /// from is out of date, or the file sits outside the device's log directory, which is the only
     /// place a download looks. Nothing is wrong with the card, so this must not give the reformat
-    /// advice of <see cref="GENERIC_CARD_GUIDANCE"/>: a reformat erases every other log on it.
+    /// advice of <see cref="CARD_FAULT_GUIDANCE"/>: a reformat erases every other log on it.
     /// </summary>
     internal const string FILE_NOT_FOUND_GUIDANCE =
         "The device could not find this file on its SD card. Refresh the file list and try again.";
@@ -335,7 +348,9 @@ public static class SdCardFailureClassifier
             // MUST precede the SdCardFilesystemException arm below: this type derives from it, and
             // that arm would show the raw SCPI error with the reformat advice. Per file, not card
             // wide: one stale name says nothing about the other files in a batch.
-            SdCardFileNotFoundException => new SdCardFailure(
+            // A missing directory is the same for the user. Core gives it only for a delete: a listing
+            // of a card with no log directory is an empty card.
+            SdCardFileNotFoundException or SdCardDirectoryNotFoundException => new SdCardFailure(
                 State: SdCardState.Error,
                 StatusMessage: "The device could not find this file on its SD card.",
                 Guidance: FILE_NOT_FOUND_GUIDANCE,
@@ -347,7 +362,7 @@ public static class SdCardFailureClassifier
             SdCardFilesystemException filesystem => new SdCardFailure(
                 State: SdCardState.Error,
                 StatusMessage: filesystem.DeviceMessage ?? filesystem.Message,
-                Guidance: GENERIC_CARD_GUIDANCE,
+                Guidance: CARD_FAULT_GUIDANCE,
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: false),
 
@@ -364,8 +379,7 @@ public static class SdCardFailureClassifier
             // the question directly. This arm is what replaces it.
             //
             // MUST precede the SdCardOperationException arm below: this type derives from it, and
-            // the base arm would hand a connection problem the "card may be corrupt, try
-            // reformatting" guidance.
+            // the base arm would say "the device refused" about a list that did not arrive in full.
             //
             // Not the transport-lost text (#815). Over WiFi the listing failed every time while the
             // same link streamed 4 900 samples without a gap, so "the connection was lost" was false.
@@ -390,7 +404,7 @@ public static class SdCardFailureClassifier
             //
             // MUST precede the SdCardOperationException arm below: this type derives from it, so
             // an arm placed underneath would never execute and the base arm would hand a single
-            // unreadable file the reformat-flavoured GENERIC_CARD_GUIDANCE.
+            // unreadable file the advice for a refused command.
             //
             // BytesReceived is deliberately NOT surfaced here, though Core states those bytes are
             // genuine file content already written to the destination stream (unlike
@@ -414,11 +428,12 @@ public static class SdCardFailureClassifier
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: false),
 
-            // The end-of-file marker came before the size the listing gave (Core's size check).
-            // MUST precede the SdCardOperationException arm below: this type derives from it, and
-            // that arm gives the reformat advice. Per file, not card wide: the next download of the
-            // same file can be complete.
-            SdCardTruncatedTransferException => new SdCardFailure(
+            // The end-of-file marker came before the size the listing gave (Core's size check), or it
+            // is also in the text of the log and the listing gave no size to find the end with. A new
+            // listing gives the size. MUST precede the SdCardOperationException arm below: these
+            // types derive from it. Per file, not card wide: the next download of the same file can
+            // be complete.
+            SdCardTruncatedTransferException or SdCardAmbiguousTransferException => new SdCardFailure(
                 State: SdCardState.Error,
                 StatusMessage: "The device sent only part of this file.",
                 Guidance: SHORT_TRANSFER_GUIDANCE,
@@ -428,7 +443,7 @@ public static class SdCardFailureClassifier
             SdCardOperationException operation => new SdCardFailure(
                 State: SdCardState.Error,
                 StatusMessage: operation.LastScpiError ?? operation.Message,
-                Guidance: GENERIC_CARD_GUIDANCE,
+                Guidance: OPERATION_FAILED_GUIDANCE,
                 IsExpectedDeviceCondition: true,
                 // A rejected SCPI command can be specific to one file, so the rest of the card
                 // is still worth trying.
