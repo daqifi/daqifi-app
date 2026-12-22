@@ -207,7 +207,7 @@
              stopped the phone for more than 4 s at each visit. -->
         <ItemsControl x:Name="SessionRows" ItemsSource="{Binding Sessions}" IsVisible="{Binding HasSessions}">
           <ItemsControl.ItemsPanel>
-            <ItemsPanelTemplate><VirtualizingStackPanel CacheLength="0.5" /></ItemsPanelTemplate>
+            <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate>
