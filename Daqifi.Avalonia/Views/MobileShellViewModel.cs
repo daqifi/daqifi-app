@@ -157,6 +157,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [NotifyPropertyChangedFor(nameof(ShowChannelSelectionHint))]
     [NotifyPropertyChangedFor(nameof(StatusIsStallWarning))]
     [NotifyPropertyChangedFor(nameof(PlotPlaceholderDetail))]
+    [NotifyPropertyChangedFor(nameof(ShowStatusUnderStart))]
     private string _status = "Tap Scan to find DAQiFi devices on this WiFi network.";
 
     /// <summary>
@@ -233,6 +234,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [NotifyPropertyChangedFor(nameof(PlotPlaceholderTitle))]
     [NotifyPropertyChangedFor(nameof(PlotPlaceholderDetail))]
     [NotifyPropertyChangedFor(nameof(ShowChannelSelectionHint))]
+    [NotifyPropertyChangedFor(nameof(ShowStatusUnderStart))]
     private bool _isConnected;
 
     /// <summary>
@@ -257,6 +259,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [NotifyPropertyChangedFor(nameof(IsDeviceSetupLockedByRun))]
     [NotifyPropertyChangedFor(nameof(ShowRecordingIndicator))]
     [NotifyPropertyChangedFor(nameof(ShowRecordToggle))]
+    [NotifyPropertyChangedFor(nameof(ShowStatusUnderStart))]
     private bool _isStreaming;
 
     /// <summary>
@@ -389,8 +392,15 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     private Func<bool>? _hasPublishedSample;
 
-    private const string NoChannelSelected = "Select at least one channel to stream.";
+    private const string NoChannelSelected = "Select at least one input below or on the Channels tab.";
     public bool ShowChannelSelectionHint => IsConnected && Status == NoChannelSelected;
+
+    /// <summary>
+    /// Whether the status is under the Start button, as the answer to a tap on it, and not at the end
+    /// of the page, one screen lower (#1387). During a stream only for the hint, because a landscape
+    /// stream hides the end of the page.
+    /// </summary>
+    public bool ShowStatusUnderStart => IsConnected && (!IsStreaming || ShowChannelSelectionHint);
 
     // Digital inputs can also be enabled from Channels, without a change to an analog checkbox.
     internal void RefreshChannelSelectionHint()
@@ -1548,9 +1558,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         ShowDeviceIdentity(device);
         IsConnected = true;
         RaiseLoggingModeChanged();
-        Status = $"Connected: {device.ShortLabel}  •  SN {(device.Metadata.SerialNumber is null ? "?" : DeviceSerials.ToDisplay(device.Metadata.SerialNumber))}"
-               + $"  •  FW {device.Metadata.FirmwareVersion ?? "?"}"
-               + $"  •  {analog.Count} analog ch — tap Start, or pick channels + rate first";
+        // Short: it is right under the device bar, which shows the firmware and the address, and at
+        // two lines the channel boxes do not move when Start changes it. The Device sheet has the serial.
+        Status = $"Connected: {device.ShortLabel}  •  Tap Start, or pick channels and a rate first.";
     }
 
     /// <summary>

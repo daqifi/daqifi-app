@@ -883,7 +883,7 @@ public sealed class MobileShellRecordTests : IDisposable
     [InlineData("Text=\"{Binding StreamButtonText, Converter={x:Static converters:UpperCaseConverter.Instance}}\"")]
     [InlineData("AutomationProperties.Name=\"{Binding StreamButtonText}\"")]
     [InlineData("IsVisible=\"{Binding IsWaitingForFirstSample}\"")]
-    [InlineData("IsVisible=\"{Binding ShowChannelSelectionHint}\"")]
+    [InlineData("Classes.needsInput=\"{Binding ShowChannelSelectionHint}\"")]
     [InlineData("IsVisible=\"{Binding ShowRecordingIndicator}\"")]
     [InlineData("IsVisible=\"{Binding HasRecordingOutcome}\"")]
     [InlineData("Text=\"{Binding RecordingOutcome}\"")]
@@ -1194,6 +1194,33 @@ public sealed class MobileShellRecordTests : IDisposable
         _shell.PollActiveSamples();
         Assert.True(_shell.IsWaitingForFirstSample);
         Assert.False(_shell.ShowRecordingIndicator);
+    }
+
+    /// <summary>
+    /// #1387: the status is under Start before a stream and at the end of the page during one. A
+    /// landscape stream hides the end of the page, so the answer to REC with no input is under Start.
+    /// </summary>
+    [Fact]
+    public void The_status_is_under_Start_except_during_a_stream_that_has_an_input()
+    {
+        using (var disconnected = new MobileShellViewModel()) { Assert.False(disconnected.ShowStatusUnderStart); }
+        Assert.True(_shell.ShowStatusUnderStart);
+
+        StartStream();
+        PublishStreamSample();
+        Assert.False(_shell.ShowStatusUnderStart);
+
+        // Core refuses a channel change during a stream. Only a status frame can empty the set.
+        _core.PopulateChannelsFromStatus(new DaqifiOutMessage
+        {
+            AnalogInPortNum = AnalogPorts,
+            AnalogInRes = 65535,
+            AnalogInPortEnabled = Google.Protobuf.ByteString.CopyFrom(0x00, 0x00),
+        });
+        _shell.ToggleRecordingCommand.Execute(null);
+        Assert.True(_shell.IsStreaming);
+        Assert.True(_shell.ShowChannelSelectionHint);
+        Assert.True(_shell.ShowStatusUnderStart);
     }
 
     /// <summary>
