@@ -238,11 +238,13 @@ public sealed class MobileDeleteAfterRefreshTests : IDisposable
 
     /// <summary>
     /// The automatic refresh, between opening and accepting the confirm: a recording is committed, so
-    /// the list re-reads SQLite and holds fresh objects for the same recordings.
+    /// the list re-reads SQLite and holds fresh objects for the same recordings. Another writer gave
+    /// them a name, because a refresh keeps the object of a session that did not change (#1409).
     /// </summary>
     private async Task RefreshWhileTheConfirmIsOpenAsync(LoggedSessionsMobileViewModel appLogs, LoggingSession before)
     {
         await WaitUntilAsync(() => appLogs.ConfirmOverlay.IsOpen, "the confirm never opened");
+        Execute("UPDATE Sessions SET Name = Name || ' (2)';");
         await _ui.Run(appLogs.RefreshSessions);
         await WaitUntilAsync(() => !appLogs.IsBusy && appLogs.Sessions.Count > 0
                                    && !appLogs.Sessions.Contains(before),
