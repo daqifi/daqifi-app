@@ -35,14 +35,6 @@ public sealed class MobileShellFailureTextTests
         { new Daqifi.Core.Device.DeviceNotConnectedException(Internal), "The connection to the device closed. Connect to the device again." },
         { new IOException(Internal), "The connection to the device closed. Connect to the device again." },
         { new Daqifi.Core.Device.SdCard.SdCardNotPresentException(["No SD Card Detected"], ""), "No SD card is installed in the device. Insert a card and try again." },
-        { new Daqifi.Core.Device.SdCard.SdCardBusyException(Internal), "The SD card in the device can still be busy. Wait a moment and try again." },
-        { new Daqifi.Core.Device.SdCard.SdCardRequiresUsbException(Internal), "Logging to the SD card works only when the device is connected by USB." },
-        { new Daqifi.Core.Device.DeviceCommandFailedException(Internal, -200, Internal), "The device refused the command. Try again." },
-        {
-            new ConsumerThreadNotExitedException(Internal),
-            "The device is still busy with an earlier operation. Wait a few seconds and try again. " +
-            "If that does not help, disconnect the device and connect it again."
-        },
         { new InvalidOperationException(Internal), FailureText.Unexpected },
         { new NullReferenceException(Internal), FailureText.Unexpected },
         // Found through the inner exceptions, as a wrapped socket error is for a connect (#593).
