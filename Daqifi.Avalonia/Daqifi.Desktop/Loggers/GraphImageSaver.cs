@@ -306,7 +306,7 @@ internal static class GraphImageSaver
             var label = line.Title;
             if (line.Tag is (string serial, string _) && lines.Any(s => s != line && s.Title == label))
             {
-                label += $" ({DeviceSerials.ToShortDisplay(serial)})";
+                label += $" ({(line as ChannelLineSeries)?.DeviceLabel ?? DeviceLabels.ForStored(null, serial)})";
             }
             yield return (label, line);
         }

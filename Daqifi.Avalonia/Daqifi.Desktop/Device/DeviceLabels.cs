@@ -84,8 +84,9 @@ public static class DeviceLabels
     /// stored (issue #836): the Logged Data legend, its statistics row, the session list's rate line
     /// and the CSV export's column headers. A stored part number ("Nq1") gives its family name, so a
     /// session of the bench board reads "Nyquist 1 E898", as the live screens do. Any other stored
-    /// name (an SD log's device name, a WiFi host name) stands in for the type. A session stores no
-    /// friendly name, so a renamed board is shown by type and serial here.
+    /// name (an SD log's device name, a WiFi host name) stands in for the type. This is for a session
+    /// that stored no label of its own: <see cref="Logger.SessionDeviceMetadata.ShownLabel"/> has the
+    /// friendly name of a renamed board.
     /// </summary>
     public static string ForStored(string? deviceName, string? serial)
     {

@@ -1817,6 +1817,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             DispatchDeviceMessage(new DeviceMessage
             {
                 DeviceName = Name,
+                DeviceLabel = ShortLabel,
                 // The device's own serial, not the frame's DeviceSn: streaming frames leave it out
                 // (it decodes to 0), and the channel samples carry this one, so the two agree on
                 // which device they came from (#955).

@@ -977,7 +977,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 storedLabels?.TryGetValue(channel.DeviceSerialNo, out var stored) == true
                     ? stored
                     : DeviceLabels.ForStored(channel.DeviceName, channel.DeviceSerialNo));
-            if (oneDevice) { series.TrackerFormatString = PlotModelFactory.TrackerFormat(channel.ChannelName, null); }
+            if (oneDevice) { series.TrackerFormatString = PlotModelFactory.TrackerFormat(null); }
             series.ItemsSource = gaps.Apply((channel.DeviceSerialNo, channel.ChannelName), channelPoints);
             unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY
                 && channel.RecordedUnit(recorded, analogUnit) is null;

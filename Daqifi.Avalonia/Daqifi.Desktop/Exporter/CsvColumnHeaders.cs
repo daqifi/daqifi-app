@@ -115,8 +115,9 @@ internal static class CsvColumnHeaders
 
     /// <summary>
     /// The short label of each device, or an empty map when all the channels are from one device.
-    /// The label is the one Logged Data shows (<see cref="DeviceLabels.ForStored"/>), made from
-    /// the stored part number and serial: "Nyquist 1 E898". Two devices with the same label get
+    /// The label is the one Logged Data shows: the label that the session stored, which is the
+    /// friendly name of a renamed board, else one made from the stored part number and serial
+    /// (<see cref="DeviceLabels.ForStored"/>): "Nyquist 1 E898". Two devices with the same label get
     /// their full serial after it, so no two devices share a header.
     /// <para>A recorded sample of a device with a serial stores no device name since #994, so the
     /// name then comes from the session's <paramref name="metadata"/> row for that serial.</para>
@@ -130,9 +131,15 @@ internal static class CsvColumnHeaders
             return [];
         }
 
-        var labels = devices.ToDictionary(d => d, d => DeviceLabels.ForStored(
-            string.IsNullOrEmpty(d.DeviceName) ? metadata.GetValueOrDefault(d.DeviceSerialNumber ?? string.Empty)?.DeviceName : d.DeviceName,
-            d.DeviceSerialNumber));
+        var labels = devices.ToDictionary(d => d, d =>
+        {
+            var stored = metadata.GetValueOrDefault(d.DeviceSerialNumber ?? string.Empty);
+            return string.IsNullOrWhiteSpace(stored?.DeviceLabel)
+                ? DeviceLabels.ForStored(
+                    string.IsNullOrEmpty(d.DeviceName) ? stored?.DeviceName : d.DeviceName, d.DeviceSerialNumber)
+                // The import cuts a header at the first separator (CsvExportFile), so none may be in the label.
+                : stored.DeviceLabel.Replace(DeviceSeparator, " - ", StringComparison.Ordinal);
+        });
         var repeated = labels.Values.GroupBy(l => l, StringComparer.Ordinal)
             .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
         foreach (var device in devices.Where(d => repeated.Contains(labels[d])))

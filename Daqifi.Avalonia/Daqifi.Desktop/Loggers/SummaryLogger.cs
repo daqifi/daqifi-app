@@ -268,6 +268,9 @@ public partial class SummaryLogger : ObservableObject, ILogger
         /// <summary>The device's name for the section header: the latest one it reported.</summary>
         internal string DisplayName = string.Empty;
 
+        /// <summary>The device's label from its latest message (#816). The header shows it in place of <see cref="DisplayName"/>.</summary>
+        internal string? Label;
+
         /// <summary>
         /// The clock timestamps of the first and the latest device message in the window. The
         /// device is measuring until they are <see cref="MeasuringTime"/> apart (#1182).
@@ -428,6 +431,7 @@ public partial class SummaryLogger : ObservableObject, ILogger
             }
 
             var state = GetDeviceState(dataSample.DeviceName, dataSample.DeviceSerialNo);
+            state.Label = dataSample.DeviceLabel;
             state.Statuses.Add(dataSample.DeviceStatus);
             state.Losses = state.Losses.Add(dataSample);
 
@@ -574,7 +578,8 @@ public partial class SummaryLogger : ObservableObject, ILogger
             foreach (var state in _devices.Values)
             {
                 summaries.Add(new DeviceSummary(
-                    string.IsNullOrWhiteSpace(state.DisplayName) ? "Device" : state.DisplayName,
+                    !string.IsNullOrWhiteSpace(state.Label) ? state.Label
+                        : string.IsNullOrWhiteSpace(state.DisplayName) ? "Device" : state.DisplayName,
                     state.SerialNumber,
                     state.Statistics.Snapshot(),
                     FormatStatuses(state.Statuses),

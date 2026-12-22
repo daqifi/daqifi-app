@@ -55,6 +55,21 @@ public sealed class CsvColumnHeadersTests : IDisposable
         Assert.Equal(["Nyquist 1 E898 · AI0 (V)", "Nyquist 2 1234 · AI0 (V)"], headers);
     }
 
+    /// <summary>#816: the file names a renamed board as Logged Data does. The import cuts at the first separator.</summary>
+    [Fact]
+    public void A_renamed_device_has_its_name_in_front()
+    {
+        var headers = CsvColumnHeaders.Channels(
+            [Analog("", SerialE898, "AI0"), Analog("", Serial1234, "AI0")],
+            [
+                new SessionDeviceMetadata { DeviceSerialNo = SerialE898, DeviceName = "Nq1", DeviceLabel = "Kiln · rig" },
+                new SessionDeviceMetadata { DeviceSerialNo = Serial1234, DeviceName = "Nq2" },
+            ],
+            analogUnit: null);
+
+        Assert.Equal(["Kiln - rig · AI0 (V)", "Nyquist 2 1234 · AI0 (V)"], headers);
+    }
+
     [Fact]
     public void Two_devices_with_the_same_short_label_get_their_full_serial()
     {

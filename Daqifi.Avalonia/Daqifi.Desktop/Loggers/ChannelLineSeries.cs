@@ -20,6 +20,12 @@ public class ChannelLineSeries : LineSeries
     public bool IsDigital { get; init; }
 
     /// <summary>
+    /// The label of the channel's device when the series was made, for the tracker and for the legend
+    /// of a saved picture (issue #816). Null when it is not known.
+    /// </summary>
+    public string? DeviceLabel { get; init; }
+
+    /// <summary>
     /// The place of a digital channel's lane among the others, lowest at the top. Channels with the
     /// same number keep the order in which the plot has them. The live plot needs it, because its
     /// series are in the order of the first samples and not in the order of the legend.

@@ -277,8 +277,8 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         Assert.NotNull(plot);
         var tracker = plot.Value.model.Series.OfType<LineSeries>().Single(s => s.Title == "AI0").TrackerFormatString;
         var expected = twoDevices
-            ? $"AI0 ({Daqifi.Desktop.Device.DeviceLabels.ForStored("Nq1", "SERIAL-A")})\n"
-            : "AI0\n";
+            ? $"{{0}} ({Daqifi.Desktop.Device.DeviceLabels.ForStored("Nq1", "SERIAL-A")})\n"
+            : "{0}\n";
         Assert.StartsWith(expected, tracker);
         Assert.DoesNotContain("Device ", tracker);
 

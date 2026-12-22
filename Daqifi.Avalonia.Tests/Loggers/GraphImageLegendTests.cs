@@ -42,10 +42,10 @@ public class GraphImageLegendTests
     public void Same_channel_on_two_boards_is_distinguished_without_renaming_the_viewer_series()
     {
         var model = new PlotModel();
-        model.Series.Add(new LineSeries { Title = "AI0", Tag = ("Left", "AI0") });
-        model.Series.Add(new LineSeries { Title = "AI0", Tag = ("Rear", "AI0") });
+        model.Series.Add(new ChannelLineSeries { Title = "AI0", Tag = ("Left", "AI0"), DeviceLabel = "Kiln rig" });
+        model.Series.Add(new ChannelLineSeries { Title = "AI0", Tag = ("Rear", "AI0") });
 
-        Assert.Equal(["AI0 (Left)", "AI0 (Rear)"], GraphImageSaver.VisibleChannels(model).Select(c => c.Label));
+        Assert.Equal(["AI0 (Kiln rig)", "AI0 (Device Rear)"], GraphImageSaver.VisibleChannels(model).Select(c => c.Label));
         Assert.All(model.Series, s => Assert.Equal("AI0", s.Title));
     }
 
