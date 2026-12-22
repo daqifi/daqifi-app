@@ -82,6 +82,8 @@ public sealed class MobileDeviceSheetWifiTests : IDisposable
         await Eventually.True(
             () => sheet.WifiStatus.JoinText == "Joined WiFi · 192.168.1.50 · Found by WiFi discovery from this phone",
             "The sheet must show the address.");
+        Assert.True(sheet.WifiStatus.IsJoined);
+        Assert.Null(sheet.WifiStatus.ApplyNote);
         await Eventually.True(
             () => _shell.StreamingFrequencyMemory.RecentWifiDevices is [{ IpAddress: "192.168.1.50" }],
             "The phone must remember the address.");
@@ -112,6 +114,7 @@ public sealed class MobileDeviceSheetWifiTests : IDisposable
 
         sheet.NetworkSettings.Ssid = "Lab C";
         Assert.Null(sheet.WifiStatus.JoinText);
+        Assert.False(sheet.WifiStatus.IsJoined);
 
         var send = new TaskCompletionSource<string?>();
         sheet.NetworkSettings.Send = _ => send.Task;

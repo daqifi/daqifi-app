@@ -280,6 +280,7 @@ public class WifiStatusMonitorTests
         await Eventually.True(() => status.Text == expected, "The line must say what to check.");
         Assert.Equal(mode == WifiMode.ExistingNetwork ? expected : null, status.JoinText);
         Assert.Equal(mode == WifiMode.ExistingNetwork, status.IsJoinFailed);
+        Assert.False(status.IsJoined);
 
         device.Enqueue(WifiLinkState.Connected, Address);
         await device.RefreshWifiLinkStateAsync();
@@ -319,6 +320,105 @@ public class WifiStatusMonitorTests
 
         Assert.Equal([WifiStatusMonitor.JoiningText, Joined], lines);
         Assert.False(status.IsJoinFailed);
+    }
+
+    /// <summary>A device can report a joined network and an address where nothing answers. That is no success yet.</summary>
+    [Theory]
+    [InlineData(9760, true)]
+    [InlineData(null, false)]
+    public async Task A_join_is_confirmed_only_when_the_app_finds_the_device(int? port, bool confirmed)
+    {
+        var settings = new NetworkSettingsEditor(static () => false);
+        var device = new ScriptedWifiDevice(WifiLinkState.NoLink) { IpAddress = Address };
+        device.NetworkConfiguration.Mode = WifiMode.ExistingNetwork;
+        var probe = new TaskCompletionSource<int?>();
+        using var status = new WifiStatusMonitor(settings)
+        {
+            ProbeReachableAsync = (_, _) => probe.Task,
+            RecentWifiDeviceMemory = static () => null,
+            Interval = TimeSpan.FromMilliseconds(1),
+            Device = device,
+        };
+        device.Enqueue(WifiLinkState.Connected, Address);
+        settings.Note = NetworkSettingsEditor.PasswordNotConfirmedText;
+        await Eventually.True(() => status.IsJoined, "The device must join.");
+        Assert.False(status.IsJoinConfirmed);
+
+        var raised = new List<string?>();
+        status.PropertyChanged += (_, e) => { lock (raised) { raised.Add(e.PropertyName); } };
+        probe.SetResult(port);
+        await Eventually.True(() => status.JoinText?.Contains("WiFi discovery", StringComparison.Ordinal) == true, "The line must show the answer.");
+
+        Assert.Equal(confirmed, status.IsJoinConfirmed);
+        Assert.True(status.IsJoined);
+        Assert.Null(status.ApplyNote);
+        lock (raised) { Assert.Contains(nameof(WifiStatusMonitor.IsJoinConfirmed), raised); }
+    }
+
+    /// <summary>The address can come after the time limit, with a later status of the device (review of PR #1481).</summary>
+    [Fact]
+    public async Task A_join_after_the_time_limit_is_a_success_too()
+    {
+        var settings = new NetworkSettingsEditor(static () => false);
+        var device = new ScriptedWifiDevice(WifiLinkState.Connected) { IpAddress = "0.0.0.0" };
+        device.NetworkConfiguration.Mode = WifiMode.ExistingNetwork;
+        using var status = new WifiStatusMonitor(settings)
+        {
+            ProbeReachableAsync = NoAnswer,
+            Interval = TimeSpan.FromMilliseconds(1),
+            Duration = TimeSpan.FromMilliseconds(50),
+            Device = device,
+        };
+        settings.Note = NetworkSettingsEditor.PasswordNotConfirmedText;
+        await Eventually.True(() => status.IsJoinFailed, "The time is over with no address.");
+        Assert.False(status.IsJoined);
+
+        var raised = new List<string?>();
+        status.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        device.IpAddress = Address;
+
+        Assert.StartsWith("Joined WiFi", status.JoinText, StringComparison.Ordinal);
+        Assert.True(status.IsJoined);
+        Assert.False(status.IsJoinFailed);
+        Assert.Null(status.ApplyNote);
+        Assert.Contains(nameof(WifiStatusMonitor.IsJoined), raised);
+        Assert.Contains(nameof(WifiStatusMonitor.ApplyNote), raised);
+    }
+
+    /// <summary>"If it does not join the network, check the password" goes when the device joins. A note about other things stays.</summary>
+    [Theory]
+    [InlineData(NetworkSettingsEditor.PasswordNotConfirmedText, null)]
+    [InlineData(NetworkSettingsEditor.NotConfirmedText, NetworkSettingsEditor.NotConfirmedText)]
+    public async Task The_password_note_goes_when_the_device_joined(string note, string? noteAfterTheJoin)
+    {
+        var settings = new NetworkSettingsEditor(static () => false);
+        var device = new ScriptedWifiDevice(WifiLinkState.NoLink) { IpAddress = Address };
+        device.NetworkConfiguration.Mode = WifiMode.ExistingNetwork;
+        using var status = new WifiStatusMonitor(settings)
+        {
+            ProbeReachableAsync = NoAnswer,
+            Interval = TimeSpan.FromMilliseconds(1),
+            Device = device,
+        };
+        var shown = new List<(bool Joined, string? Note)>();
+        status.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(WifiStatusMonitor.ApplyNote)) { shown.Add((status.IsJoined, status.ApplyNote)); }
+        };
+
+        settings.Note = note;
+        Assert.False(status.IsJoined);
+        Assert.Equal(note, status.ApplyNote);
+        device.Enqueue(WifiLinkState.Connected, Address);
+        await Eventually.True(() => status.IsJoined, "The device must join.");
+        Assert.Equal(noteAfterTheJoin, status.ApplyNote);
+        Assert.Contains((true, noteAfterTheJoin), shown);
+
+        // The link goes: the join is not a success any more, and the note is of use again.
+        device.Enqueue(WifiLinkState.NoLink, "0.0.0.0");
+        await device.RefreshWifiLinkStateAsync();
+        Assert.False(status.IsJoined);
+        Assert.Equal(note, status.ApplyNote);
     }
 
     /// <summary>
