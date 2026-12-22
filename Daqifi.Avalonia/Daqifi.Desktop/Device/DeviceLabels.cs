@@ -26,7 +26,74 @@ public static class DeviceLabels
     /// falls back to <see cref="IStreamingDevice.DeviceDisplayName"/> (its port or IP address). The
     /// type's name is Core's <see cref="Daqifi.Core.Device.DeviceTypeExtensions.GetProductName"/> ("Nyquist 1").
     /// </summary>
-    public static string For(IStreamingDevice device)
+    /// <remarks>
+    /// Next to a connected device with an equal label it has a part of the serial after it
+    /// (<see cref="Together"/>), which <c>ConnectionManager</c> gives the device.
+    /// </remarks>
+    public static string For(IStreamingDevice device) =>
+        device is AbstractStreamingDevice connected ? connected.ShortLabel : Alone(device);
+
+    /// <summary>
+    /// <see cref="For(IStreamingDevice)"/> for a text that names <paramref name="device"/> while
+    /// <paramref name="connected"/> are connected.
+    /// </summary>
+    public static string For(IStreamingDevice device, IReadOnlyList<IStreamingDevice> connected)
+    {
+        var others = connected.Where(other =>
+            !ReferenceEquals(other, device) && !DeviceSerials.SameDevice(other.DeviceSerialNo, device.DeviceSerialNo));
+        return Together([.. others.Prepend(device).Select(d => (Alone(d), (string?)d.DeviceSerialNo))])[0];
+    }
+
+    /// <summary>
+    /// The labels of devices that show together, in their order: the legend, the tiles, a saved
+    /// picture, the headers of a CSV file. Two owners can give two devices one name, so a label that
+    /// is not the only one gets the last four characters of the serial ("Kiln rig (E898)"), and the
+    /// full serial when that is not enough.
+    /// </summary>
+    /// <param name="devices">The label each device has alone, and its serial.</param>
+    /// <param name="asRead">What the reader sees of a label, when that is not the label itself.</param>
+    public static IReadOnlyList<string> Together(
+        IReadOnlyList<(string Label, string? Serial)> devices, Func<string, string>? asRead = null)
+    {
+        asRead ??= static label => label;
+        var labels = devices.Select(d => d.Label).ToArray();
+        AddSerialWhereEqual(SerialTail);
+        AddSerialWhereEqual(static serial => DeviceSerials.ToDisplay(serial).Trim());
+        return labels;
+
+        void AddSerialWhereEqual(Func<string?, string> serialPart)
+        {
+            // Two serials, not two entries: one device can be there twice while it changes from USB to WiFi.
+            var equal = labels.Zip(devices, (label, device) => (Label: asRead(label), device.Serial))
+                .GroupBy(d => d.Label, d => d.Serial, StringComparer.OrdinalIgnoreCase)
+                .Where(g => g.Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1)
+                .Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < labels.Length; i++)
+            {
+                if (equal.Contains(asRead(labels[i])) && serialPart(devices[i].Serial) is { Length: > 0 } serial)
+                {
+                    labels[i] = $"{devices[i].Label} ({serial})";
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The label of each device of a logged session, by its serial (<see cref="Together"/>):
+    /// <paramref name="stored"/>, the label the session stored, else <see cref="ForStored"/>.
+    /// </summary>
+    public static Dictionary<string, string> ForSession(
+        IEnumerable<(string? Name, string Serial)> devices, IReadOnlyDictionary<string, string> stored)
+    {
+        var known = devices.GroupBy(d => d.Serial)
+            .Select(g => (g.Key, Name: g.Select(d => d.Name).FirstOrDefault(name => !string.IsNullOrEmpty(name)))).ToList();
+        var labels = Together([.. known.Select(d =>
+            (stored.GetValueOrDefault(d.Key) ?? ForStored(d.Name, d.Key), (string?)d.Key))]);
+        return known.Zip(labels).ToDictionary(pair => pair.First.Key, pair => pair.Second);
+    }
+
+    /// <summary>The label of a device that has no other device next to it.</summary>
+    internal static string Alone(IStreamingDevice device)
     {
         var label = Compose(
             device.FriendlyName, device.DeviceType.GetProductName() ?? device.DevicePartNumber, device.DeviceSerialNo);
@@ -121,7 +188,12 @@ public static class DeviceLabels
             return hasType ? typeName! : string.Empty;
         }
 
-        var tail = display.Length > SerialTailLength ? display[^SerialTailLength..] : display;
-        return $"{(hasType ? typeName : "Device")} {tail}";
+        return $"{(hasType ? typeName : "Device")} {SerialTail(serial)}";
+    }
+
+    private static string SerialTail(string? serial)
+    {
+        var display = DeviceSerials.ToDisplay(serial).Trim();
+        return display.Length > SerialTailLength ? display[^SerialTailLength..] : display;
     }
 }

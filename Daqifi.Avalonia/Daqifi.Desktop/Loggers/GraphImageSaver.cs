@@ -301,25 +301,20 @@ internal static class GraphImageSaver
     {
         var lines = model.Series.OfType<LineSeries>()
             .Where(s => s.IsVisible && s.XAxisKey != PlotLogger.SWEEP_ECHO_AXIS_KEY).ToArray();
+        var devices = lines.Where(line => line.Tag is (string, string)).GroupBy(line => (((string, string))line.Tag).Item1)
+            .Select(d => (Label: (d.First() as ChannelLineSeries)?.DeviceLabel ?? DeviceLabels.ForStored(null, d.Key), Serial: (string?)d.Key))
+            .ToList();
+        var names = devices.Zip(DeviceLabels.Together(devices)).ToDictionary(pair => pair.First.Serial!, pair => pair.Second);
         foreach (var line in lines)
         {
             var label = line.Title;
-            var sameTitle = lines.Where(s => s != line && s.Title == line.Title).ToArray();
-            if (sameTitle.Length > 0 && DeviceOf(line) is { } device)
+            if (line.Tag is (string serial, string _) && lines.Any(s => s != line && s.Title == label))
             {
-                // Two devices can have one friendly name. Then only the serial tells them apart.
-                label += sameTitle.Any(s => DeviceOf(s)?.Label == device.Label)
-                    ? $" ({device.Label}, {DeviceSerials.ToDisplay(device.Serial)})"
-                    : $" ({device.Label})";
+                label += $" ({names[serial]})";
             }
             yield return (label, line);
         }
     }
-
-    private static (string Label, string Serial)? DeviceOf(LineSeries line) =>
-        line.Tag is (string serial, string _)
-            ? ((line as ChannelLineSeries)?.DeviceLabel ?? DeviceLabels.ForStored(null, serial), serial)
-            : null;
 
     /// <summary>
     /// A short piece of the trace for the legend: its colour, width and dashes, so that two traces of

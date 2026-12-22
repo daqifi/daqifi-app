@@ -2,6 +2,7 @@ using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Loggers;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -207,17 +208,21 @@ public sealed class CsvColumnHeadersTests : IDisposable
     }
 
     /// <summary>
-    /// PR #1395 review: Core writes "@Rig" as "'@Rig", which is also the name of the other device. The
-    /// file must still tell the two apart, or the import puts the readings of both under one device.
+    /// PR #1395 review: Core writes "@Rig" as "'@Rig", which can also be the name of the other device.
+    /// The file must still tell the two apart, or the import puts the readings of both under one device.
     /// </summary>
-    [Fact]
-    public async Task Two_names_that_the_file_would_write_alike_get_their_serial()
+    [Theory]
+    [InlineData("Kiln rig", "Kiln rig", "Kiln rig (E898)", "Kiln rig (1234)")]
+    [InlineData("@Rig", "'@Rig", "@Rig (E898)", "@Rig (1234)")]
+    [InlineData("=1+1", "'=1+1", "=1+1 (E898)", "=1+1 (1234)")]
+    [InlineData("@Rig", "@Oven", "@Rig", "@Oven")]
+    public async Task Two_devices_stay_two_devices_through_the_file(string first, string second, string firstRead, string secondRead)
     {
         var channels = new List<ChannelDescriptor> { Analog("", SerialE898, "AI0"), Analog("", Serial1234, "AI0") };
         SessionDeviceMetadata[] metadata =
         [
-            new() { DeviceSerialNo = SerialE898, DeviceName = "Nq1", DeviceLabel = "@Rig" },
-            new() { DeviceSerialNo = Serial1234, DeviceName = "Nq1", DeviceLabel = "'@Rig" },
+            new() { DeviceSerialNo = SerialE898, DeviceName = "Nq1", DeviceLabel = first },
+            new() { DeviceSerialNo = Serial1234, DeviceName = "Nq1", DeviceLabel = second },
         ];
         var core = new StringWriter();
 
@@ -228,8 +233,7 @@ public sealed class CsvColumnHeadersTests : IDisposable
 
         var file = CsvExportFile.FromHeader(core.ToString().Split(Environment.NewLine)[0]);
         Assert.NotNull(file);
-        Assert.Equal(
-            ["@Rig (000000000000E898)", "@Rig (0000000000001234)"], file.Columns.Select(c => c.Device));
+        Assert.Equal([firstRead, secondRead], file.Columns.Select(c => c.Device));
         Assert.All(file.Columns, c => Assert.Equal("AI0", c.Name));
     }
 

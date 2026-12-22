@@ -16,11 +16,8 @@ public class DeviceMessage
     public long AppTicks { get; init; }
     // @port: Daqifi.Desktop.Device.DeviceMessage.DeviceName
     public string DeviceName { get; set; }
-    /// <summary>
-    /// The sending device. The Log Summary reads its <see cref="IStreamingDevice.ShortLabel"/> (#816)
-    /// only now and then: each read makes a string, and there is a message for each frame.
-    /// </summary>
-    public IStreamingDevice? Device { get; init; }
+    /// <summary>The device's short label (<see cref="IStreamingDevice.ShortLabel"/>), which the Log Summary shows (#816).</summary>
+    public string? DeviceLabel { get; init; }
     // The sending device's known serial, the same one its channel samples carry (#955). Not the
     // frame's DeviceSn, which streaming frames leave out. Downstream divergence.
     // @port: Daqifi.Desktop.Device.DeviceMessage.DeviceSerialNo

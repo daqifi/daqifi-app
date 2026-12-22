@@ -1,4 +1,3 @@
-using Daqifi.Avalonia.Tests.Views;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Xunit;
@@ -74,22 +73,21 @@ public sealed class SummaryDeviceIdentityTests : IDisposable
         Assert.All(board.Device.DeviceMessages, message => Assert.Equal("101", message.DeviceSerialNo));
     }
 
-    /// <summary>#816: the section has the name that the owner gives the board, also when that changes during the stream.</summary>
+    /// <summary>
+    /// #816: the section has the name that the owner gives the board, also when that changes during the
+    /// stream. The device makes the text again only then: it is on the message of each frame.
+    /// </summary>
     [Fact]
     public void A_board_that_is_renamed_during_the_stream_gets_its_new_name()
     {
-        var clock = new ManualClock();
-        var summary = new SummaryLogger { Clock = clock, Enabled = true, SampleSize = 1 };
-        var board = new RecordingStreamingDevice("101");
-        void Message() => summary.Log(new DeviceMessage { DeviceName = "Nq1", DeviceSerialNo = "101", Device = board });
+        var board = Board("Nyquist", "101");
+        Feed(board, 0, 1);
+        Assert.Same(board.Device.DeviceMessages[0].DeviceLabel, board.Device.DeviceMessages[1].DeviceLabel);
 
-        Message();
-        board.FriendlyName = "Kiln rig";
-        clock.Advance(SummaryLogger.MaximumRefreshInterval);
-        Message();
+        board.Device.FriendlyName = "Kiln rig";
+        Feed(board, 2);
 
-        Assert.Equal(board.ShortLabel, Assert.Single(summary.Devices).Name);
-        Assert.Equal("Kiln rig", board.ShortLabel);
+        Assert.Equal("Kiln rig", Assert.Single(_summary.Devices).Name);
     }
 
     /// <summary>
