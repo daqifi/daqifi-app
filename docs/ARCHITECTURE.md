@@ -1,0 +1,229 @@
+# Architecture
+
+This document is a map for a person who must change the code. It tells you where a thing happens,
+on which thread, and where to start. If you change something that this document describes, change
+the document in the same pull request.
+
+## The parts
+
+The app is one shared library and three heads. A head is the program for one group of platforms.
+`Daqifi.Core` is a NuGet package. It owns discovery, transport, the device protocol, the decode of
+samples, the parse of SD card logs and the firmware update. If the fault is there, correct it there.
+
+| Project | What it holds |
+| --- | --- |
+| `Daqifi.Avalonia` | Almost all code: views, view models, device layer, database, export |
+| `Daqifi.Avalonia.Desktop` | Start of the process and the updater (Velopack) for Windows, macOS and Linux |
+| `Daqifi.Avalonia.Android` | USB transport, foreground service, multicast lock, file save and share |
+| `Daqifi.Avalonia.iOS` | Background time, file share, folder access, text size |
+
+There are two user interfaces in the shared library. `App.axaml.cs` selects one by the lifetime:
+
+- **Desktop:** `Daqifi.Desktop.App.Initialize` makes the services and shows `MainWindow`. The views
+  are in `Daqifi.Avalonia/Daqifi.Desktop/View`. A view with `Prototype` in its name is a real view.
+- **Phone:** `Daqifi.Desktop.App.InitializeMobile` makes only the database services. `MobileMainView`
+  is the main view. The views are in `Daqifi.Avalonia/Views`.
+
+Both use `ChannelsPaneViewModel`, `ProfilesPaneViewModel` and `DeviceLogsViewModel` (the SD card), so
+a change in one of these changes both. The first two speak to the shell through
+`IChannelSelectionHost`. The phone has its own list of recorded sessions,
+`LoggedSessionsMobileViewModel`.
+
+```mermaid
+flowchart LR
+  subgraph UI["Views and view models"]
+    D["Desktop: MainWindow, DaqifiViewModel"]
+    P["Phone: MobileMainView, MobileShellViewModel"]
+    S["Used by both: channels, profiles, SD card"]
+  end
+  UI --> SET["DaqifiSettings, ProfileLibrary"] --> F[("Settings files")]
+  UI --> CM["ConnectionManager"] --> DEV["AbstractStreamingDevice, AbstractChannel"] --> CORE["Daqifi.Core"]
+  UI --> LM["LoggingManager"] --> DB[("SQLite: LoggingContext")]
+  DEV -- samples --> LM
+```
+
+## The path of a sample
+
+Core reads each device on its own thread, the **device thread**. Work there must be short and must
+not wait for the UI thread. If it waits, the buffer of the board overflows and samples are lost.
+
+| Step | Where | Thread |
+| --- | --- | --- |
+| 1. Core decodes a frame and raises `SampleReceived` for each channel | Daqifi.Core | device |
+| 2. Refuse a value that is not finite, add the device and channel identity | `AbstractStreamingDevice.PublishToChannel` | device |
+| 3. Apply the scale expression. A sample with no finite result is dropped | `AbstractChannel.ActiveSample` | device |
+| 4. Give the sample to each logger | `LoggingManager.HandleChannelUpdate` | device |
+| 5. End the frame. Only a full frame goes to the database | `LoggingManager.HandleDeviceMessage` | device |
+| 6. Desktop plot: put the sample in a queue, then draw on a timer | `PlotLogger`, `LivePointBuffers` | device, then UI |
+| 7. Phone plot: add the sample to a ring buffer, then draw on a timer | `MobileShellViewModel`, `ChannelSeries`, `LivePlot` | device, then UI |
+| 8. Database: put the sample in a queue, then write in batches | `DatabaseLogger`, `SessionSampleWriter` | device, then a writer thread |
+| 9. Export: read the database in time order and write the CSV | `LoggingSessionSampleSource`, `OptimizedLoggingSessionExporter` | pool |
+
+Rules that are easy to break:
+
+- `ActiveSample` raises no `PropertyChanged`. Do not bind to it: read it on a timer. One event for
+  each sample filled the queue of the UI thread.
+- `LoggingManager.Active` is true while a desktop run is on, also for a preview that records nothing.
+  `IsPreview` and `IsRecording` tell these apart. A phone stream with no recording does not set it.
+- The phone has no `PlotLogger`. `MobileStreamRecorder.cs` adds the `DatabaseLogger` at the first
+  recording.
+- A recording holds the scale expression of its start (`AbstractChannel.HoldScaling`) and the channel
+  names of its start.
+- Core's `CsvExporter` makes the CSV text. The app supplies the samples and the column names. A picked
+  file on a phone can have no path, so `StorageExportWriter` writes through the storage item.
+
+## Connect and reconnect
+
+| Transport | Device class | How the app finds the board |
+| --- | --- | --- |
+| USB, desktop | `SerialStreamingDevice` | `ConnectionDialogViewModel` with a `DiscoveryScan` |
+| WiFi, desktop | `DaqifiStreamingDevice` | the same, with `RecentWifiDeviceFinder` |
+| WiFi, phone | `DaqifiStreamingDevice` | `DiscoverySweep`, with `RecentWifiDeviceFinder` |
+| USB, Android | `UsbStreamingDevice` | `AndroidUsbConnector` in the Android head |
+
+iOS has no USB connection. `RecentWifiDeviceFinder` sends the usual broadcast, asks the boards of
+earlier connections by their address, and uses mDNS.
+
+All device classes use `AbstractStreamingDevice.Connect`. It makes the Core device, waits for Core's
+`InitializeAsync`, and blocks. Do not call it on the UI thread.
+
+- **Desktop:** `ConnectionManager.Connect` refuses a duplicate board, connects, and then gives back
+  the rate, the channels (`ChannelSetMemory`, only for this run of the app) and the name, scaling and
+  colour of each channel (`DaqifiSettings`).
+- **Phone:** `MobileShellViewModel` connects the device and then calls
+  `ConnectionManager.RegisterConnectedDevice`. `ConnectDefault` turns the channels on.
+- **Both:** active profiles are applied after this (`ProfilesPaneViewModel.ReapplyActiveProfiles`),
+  so a profile wins.
+
+When a connection is lost:
+
+- **WiFi, no run and no SD work:** Core tries one time again, and the user sees nothing
+  (`AbstractStreamingDevice.SilentReconnect.cs`).
+- **Other losses on the desktop:** `ConnectionManager` removes the device and the bell tells the user.
+  For USB, `UsbReplugReconnector` then connects the same board again if its cable comes back.
+- **Other losses on the phone:** `MobileShellViewModel` closes the device. The user connects again.
+- **The link is open but no data arrives:** `StreamStallWatch` (desktop) and `StreamSilenceWatchdog`
+  (phone) decide when this is a loss.
+
+A Nyquist accepts one WiFi client, so the old connection must be closed before the next one to the
+same board. On the phone, `PendingDeviceReleases` makes the next connect wait.
+
+Core can hold ("park") a command until another operation ends. Thus a channel can go on after the
+call returns. `ParkedCommandFollower` tells the app when the command has gone out.
+
+## The SD card
+
+1. `AbstractStreamingDevice.StartSdCardLogging` starts a log. It needs USB. The log file does not
+   contain the scale expressions or the names, so `SdCardLogChannelStore` keeps them on the computer.
+2. `DeviceLogsViewModel` shows the files of the card, on the desktop and on the phone. It starts the
+   import, the CSV export and the delete on a pool thread.
+3. `SdCardFileDownloader` gets the file. It adds a stall limit and sees a lost device.
+4. `SdCardSessionImporter` parses the file with Core and writes a session to the database. On the
+   desktop it also imports a file from the disk (`DaqifiViewModel`).
+5. `SdCardCsvExporter` does the same import into a private database, and then the usual export. There
+   is only one set of import rules and one set of export rules.
+6. `SdCardFailureClassifier` and `SdCardImportReport.cs` make the text that the user reads.
+
+On the desktop, DELETE ALL replaces the database file. `SessionStoreGate` stops an import and
+DELETE ALL from working at the same time. The phone deletes the rows and does not share this gate.
+
+## Settings, profiles and files
+
+`AppDataPaths.DataDirectory` is the only source for the data folder. The default is the `DAQiFi`
+folder in the local application data of the user.
+
+| File | Owner |
+| --- | --- |
+| `DAQiFiDatabase.db` | `LoggingContext`, `DatabaseMigrator`, `SessionDataRepository` |
+| `DAQifiConfiguration.xml` | `DaqifiSettings`: rates, recent WiFi boards, channel settings |
+| `DAQifiProfilesConfiguration.xml` | `ProfileLibrary`, `ProfileXmlStore` |
+| `SdCardLogChannels.txt` | `SdCardLogChannelStore` |
+| `LiveGraphSettings.txt`, `ExportChoices.xml`, `ManualConnection.xml`, `window-placement.json` | the class with the same purpose |
+| `Logs/DAQifiAppLog.log` | `AppLogger` |
+
+**Set `DAQIFI_DATA_DIR` to an empty folder when you run the app for a test.** Use a full path.
+Without it, the app opens, and can migrate, your real database. On macOS, `HOME` has no effect.
+
+```bash
+DAQIFI_DATA_DIR="$(mktemp -d)" dotnet run --project Daqifi.Avalonia.Desktop
+```
+
+Write files through `AppDataFile`. It replaces a file in one step and keeps a damaged file under a
+different name. An older version of the app must be able to read a file that you change: add an
+attribute, and do not give an old one a new meaning.
+
+A change of the database needs an EF Core migration in `Daqifi.Desktop/Migrations`. Keep the `DbSet`
+properties of `LoggingContext` without a setter: with a setter, iOS cannot open the database.
+
+## Two MVVM styles
+
+The code has two styles, because most of it came from a WPF app.
+
+- **Old:** the constructor sets the commands, and hand-written properties call `OnPropertyChanged`.
+  Example: `DevicesPaneViewModel`.
+- **New:** `[ObservableProperty]` and `[RelayCommand]` of the CommunityToolkit. Example:
+  `MobileDeviceSheetViewModel`.
+
+Use the new style for new code. In an old class, do not mix a style change with a behaviour change.
+Keep the `// @port:` markers: see [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+Set `x:DataType` and `x:CompileBindings="True"` on each new view. They are off by default, and a
+wrong name in a binding then shows an empty control and no build error.
+
+Avalonia moves a `PropertyChanged` from a different thread to the UI thread. It does not do this for
+`CollectionChanged`. Change a bound collection only on the UI thread.
+
+## Tests and their traps
+
+The test project starts no Avalonia application. Thus:
+
+- `Dispatcher.UIThread.Invoke` can wait forever. A class that must go to the UI thread has a
+  replaceable member for this, for example `LoggingManager.MarshalToUiThread`. Set it in the test.
+  Do the same in a new class.
+- `LoggingManager.Instance` throws until `App.ServiceProvider` exists. Make a `LoggingManager` with
+  its internal constructor and a `TestDatabase`. If the code under test reads the instance, call
+  `Daqifi.Desktop.App.InitializeMobile()` first.
+- A test that uses `ConnectionManager.Instance` must be in `ConnectionManagerSingletonCollection`.
+- `TestDataDirectory` sets `DAQIFI_DATA_DIR` for the full test process.
+- `CoreBackedBenchDevice` is a device on a real Core device with no hardware. `CapturingTransport`
+  shows the commands that went to the board.
+- `BindingFacts` examines the text of the `.axaml` files.
+
+Tests do not see a layout. `tools/parity-audit` draws the real app with no window and compares the
+pictures. `tools/system-test/HeadlessBench` operates the real app with a real board.
+
+## Workarounds for Core
+
+This code is here only because Core does not do the work. Delete it when the pinned Core release
+does. App issues #917, #920, #921 and #922 have the full lists.
+
+| App code | Core issue |
+| --- | --- |
+| `SerialPortPermission`: a port with no access looks like a busy port on Linux | daqifi-core#1210 |
+| `SdCardDownloadCancelledException` and the retry in `SdCardFileDownloader`: a cancelled download leaves the board in a bad state | daqifi-core#1215 |
+| `PostRestartFirmwareVersion`, `PostRestartNetworkSettings`: Core does not report the state of the board after an update | daqifi-core#1111 |
+| `FirmwareUpdateCoordinator.CanFlashWifiModule`: the tool for the WiFi module is only for Windows | daqifi-core#271 |
+
+Core now has a function for these, but the app still uses its own code. Read the comment of the class
+and the app issue for the reason before you delete one: `ParkedCommandFollower` (daqifi-core#1107),
+`UsbReplugReconnector` (daqifi-core#1110), `SerialPortHolderCheck` (daqifi-core#1098),
+`BootloaderHoldService` (daqifi-core#1112) and `SdCardLogChannelStore` (daqifi-core#1100).
+
+## I want to change X: start here
+
+| X | Start here |
+| --- | --- |
+| The live graph | `PlotLogger`, `LiveGraphPane.axaml` (desktop), `LivePlot`, `ChannelSeries` (phone) |
+| The graph of a recorded session | `DatabaseLogger` (desktop), `LoggedSessionsMobileViewModel` (phone) |
+| Start, stop and record | `DaqifiViewModel`, `LoggingManager`, `MobileShellViewModel` |
+| Channel settings and scaling | `ChannelsPaneViewModel`, `AbstractChannel`, `ScaleExpressionReader` |
+| Profiles | `ProfilesPaneViewModel`, `ProfileLibrary`, `ProfileXmlStore` |
+| The search for a board | `ConnectionDialogViewModel`, `DiscoveryScan` (desktop), `DiscoverySweep` (phone) |
+| What happens on a lost connection | `ConnectionManager`, `UsbReplugReconnector`, `StreamStallWatch` |
+| WiFi settings of the board | `NetworkSettingsEditor`, `WifiSettingsRule` |
+| SD card import and texts | `SdCardSessionImporter`, `SdCardImportReport.cs`, `SdCardFailureClassifier` |
+| CSV export | `ExportDialogViewModel`, `OptimizedLoggingSessionExporter`, `CsvColumnHeaders` |
+| Messages in the bell | `NotificationCenter`, `MobileNotificationsViewModel` |
+| Firmware update, app update | `FirmwareUpdateCoordinator`, `AppUpdateViewModel`, `VelopackAppUpdateService` |
+| Colours, fonts and sizes | `DesignTokens.axaml`, `FontScale` |
+| A platform function on a phone | the interface in `Daqifi.Avalonia/Services`, and its class in the head |
