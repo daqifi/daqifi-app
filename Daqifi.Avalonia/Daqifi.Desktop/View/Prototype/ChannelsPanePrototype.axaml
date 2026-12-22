@@ -205,6 +205,7 @@
                          command keeps the click for after the restart (#1255). -->
                     <prototype:ChannelTileToggle Grid.ColumnSpan="2"
                                                  Classes.customName="{Binding HasCustomName}"
+                                                 Classes.withDevice="{Binding ShowDeviceLabel}"
                                                  Theme="{StaticResource ChannelTileToggleTheme}"
                                                  IsChecked="{Binding IsActive, Mode=OneWay}"
                                                  AutomationProperties.Name="{Binding AutomationName}"
@@ -290,9 +291,12 @@
                                        FontSize="9"
                                        FontWeight="SemiBold"
                                        TextTrimming="CharacterEllipsis"/>
+                            <!-- The ellipsis is in the middle: the end tells two boards with one
+                                 name apart (#1429). The tile's tooltip shows the name in full. -->
                             <TextBlock Text="{Binding DeviceName}"
                                        Foreground="{DynamicResource TextTertiary}"
                                        FontSize="9"
+                                       TextTrimming="PrefixCharacterEllipsis"
                                        Opacity="0.7"
                                        Margin="0,2,0,0"
                                        IsVisible="{Binding ShowDeviceLabel}"/>
@@ -444,7 +448,10 @@
             <Setter Property="MaxLines" Value="1"/>
         </Style>
         <Style Selector="prototype|ChannelTileToggle.customName" x:DataType="vm:ChannelTileViewModel">
-            <Setter Property="ToolTip.Tip" Value="{Binding Name}"/>
+            <Setter Property="ToolTip.Tip" Value="{Binding ToolTipText}"/>
+        </Style>
+        <Style Selector="prototype|ChannelTileToggle.withDevice" x:DataType="vm:ChannelTileViewModel">
+            <Setter Property="ToolTip.Tip" Value="{Binding ToolTipText}"/>
         </Style>
 
     </UserControl.Styles>

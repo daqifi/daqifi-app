@@ -1067,8 +1067,10 @@
                                                   Classes.channelHidden="{Binding !Channel.IsVisible}"/>
 
                                             <!-- Channel name, and the short device name only when
-                                                 more than one device streams (issue #776). Both end
-                                                 in an ellipsis when long; the row's tooltip shows
+                                                 more than one device streams (issue #776). A long
+                                                 channel name ends in an ellipsis. A long device name
+                                                 has it in the middle, because its end tells two boards
+                                                 with one name apart (#1429). The row's tooltip shows
                                                  them in full (issue #803). -->
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding Channel.Name}"
@@ -1081,7 +1083,7 @@
                                                            IsVisible="{Binding DeviceLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                                            FontSize="9"
                                                            Foreground="{DynamicResource TextTertiary}"
-                                                           TextTrimming="CharacterEllipsis"
+                                                           TextTrimming="PrefixCharacterEllipsis"
                                                            Margin="0,2,0,0"/>
                                             </StackPanel>
 

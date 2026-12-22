@@ -834,7 +834,8 @@
                                                           Height="18"
                                                           ColumnDefinitions="*,Auto,Auto,Auto,Auto"
                                                           ToolTip.Tip="{Binding StatsToolTipText}">
-                                                        <!-- The name first, then the device label in what is left. -->
+                                                        <!-- The name first, then the device label in what is left,
+                                                             with its ellipsis in the middle (#1429). -->
                                                         <DockPanel VerticalAlignment="Center">
                                                             <Line Width="26" Height="2" StartPoint="0,1" EndPoint="26,1"
                                                                   Margin="0,0,5,0" VerticalAlignment="Center"
@@ -849,7 +850,7 @@
                                                             <TextBlock Text="{Binding DeviceLabel}"
                                                                        FontSize="9"
                                                                        Margin="5,0,0,0"
-                                                                       TextTrimming="CharacterEllipsis"
+                                                                       TextTrimming="PrefixCharacterEllipsis"
                                                                        Foreground="{DynamicResource TextTertiary}"
                                                                        VerticalAlignment="Center"/>
                                                         </DockPanel>

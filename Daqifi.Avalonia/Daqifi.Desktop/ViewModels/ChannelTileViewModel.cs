@@ -76,6 +76,10 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>The tile's tooltip: the names in full, because a narrow tile cuts them.</summary>
+    // Downstream-only (issues #779, #1429).
+    public string ToolTipText => ShowDeviceLabel ? $"{Name}\n{DeviceName}" : Name;
+
     /// <summary>
     /// Whether the channel is currently streaming samples. A tap that the pane keeps for the end of
     /// a phone preview start shows here at once (#1168).
@@ -191,6 +195,7 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
         else if (e.PropertyName == nameof(IChannel.Name))
         {
             OnPropertyChanged(nameof(Name));
+            OnPropertyChanged(nameof(ToolTipText));
             OnPropertyChanged(nameof(HasCustomName));
             OnPropertyChanged(nameof(FooterLabel));
             OnPropertyChanged(nameof(AutomationName));
