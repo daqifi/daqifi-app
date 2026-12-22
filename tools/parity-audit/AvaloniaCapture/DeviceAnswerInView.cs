@@ -79,10 +79,10 @@ internal static partial class AvaloniaCapture
                         Check("Apply network settings", () => network.Note = passwordNotConfirmed, () => network.Note = null, passwordNotConfirmed);
                         // The result of the join comes later, below the note. The sheet's device is on WiFi and
                         // has no join, so the text goes straight into the line.
-                        var join = view.FindControl<TextBlock>("NetworkJoin")!;
+                        var join = view.FindControl<Grid>("NetworkJoin")!;
                         void Join(string? text)
                         {
-                            join.SetCurrentValue(TextBlock.TextProperty, text);
+                            view.FindControl<TextBlock>("NetworkJoinText")!.SetCurrentValue(TextBlock.TextProperty, text);
                             join.SetCurrentValue(Visual.IsVisibleProperty, text is not null);
                         }
                         network.Note = passwordNotConfirmed;

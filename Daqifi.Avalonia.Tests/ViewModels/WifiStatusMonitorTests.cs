@@ -280,6 +280,7 @@ public class WifiStatusMonitorTests
         await Eventually.True(() => status.Text == expected, "The line must say what to check.");
         Assert.Equal(mode == WifiMode.ExistingNetwork ? expected : null, status.JoinText);
         Assert.Equal(mode == WifiMode.ExistingNetwork, status.IsJoinFailed);
+        Assert.False(status.IsJoined);
 
         device.Enqueue(WifiLinkState.Connected, Address);
         await device.RefreshWifiLinkStateAsync();
@@ -319,6 +320,42 @@ public class WifiStatusMonitorTests
 
         Assert.Equal([WifiStatusMonitor.JoiningText, Joined], lines);
         Assert.False(status.IsJoinFailed);
+    }
+
+    /// <summary>"If it does not join the network, check the password" goes when the device joins. A note about other things stays.</summary>
+    [Theory]
+    [InlineData(NetworkSettingsEditor.PasswordNotConfirmedText, null)]
+    [InlineData(NetworkSettingsEditor.NotConfirmedText, NetworkSettingsEditor.NotConfirmedText)]
+    public async Task The_password_note_goes_when_the_device_joined(string note, string? noteAfterTheJoin)
+    {
+        var settings = new NetworkSettingsEditor(static () => false);
+        var device = new ScriptedWifiDevice(WifiLinkState.NoLink) { IpAddress = Address };
+        device.NetworkConfiguration.Mode = WifiMode.ExistingNetwork;
+        using var status = new WifiStatusMonitor(settings)
+        {
+            ProbeReachableAsync = NoAnswer,
+            Interval = TimeSpan.FromMilliseconds(1),
+            Device = device,
+        };
+        var shown = new List<(bool Joined, string? Note)>();
+        status.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(WifiStatusMonitor.ApplyNote)) { shown.Add((status.IsJoined, status.ApplyNote)); }
+        };
+
+        settings.Note = note;
+        Assert.False(status.IsJoined);
+        Assert.Equal(note, status.ApplyNote);
+        device.Enqueue(WifiLinkState.Connected, Address);
+        await Eventually.True(() => status.IsJoined, "The device must join.");
+        Assert.Equal(noteAfterTheJoin, status.ApplyNote);
+        Assert.Contains((true, noteAfterTheJoin), shown);
+
+        // The link goes: the join is not a success any more, and the note is of use again.
+        device.Enqueue(WifiLinkState.NoLink, "0.0.0.0");
+        await device.RefreshWifiLinkStateAsync();
+        Assert.False(status.IsJoined);
+        Assert.Equal(note, status.ApplyNote);
     }
 
     /// <summary>

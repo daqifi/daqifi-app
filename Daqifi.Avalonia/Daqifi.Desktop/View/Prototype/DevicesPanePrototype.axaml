@@ -822,13 +822,32 @@
                                        Classes="sectionLabel drawerSectionLabel"/>
 
                             <!-- What the WiFi does now, not the stored settings below (issue #775). -->
-                            <TextBlock Text="{Binding WifiStatus.Text}"
-                                       AutomationProperties.AutomationId="WifiStatusText"
-                                       IsVisible="{Binding WifiStatus.Text, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                       Foreground="{DynamicResource TextPrimary}"
-                                       FontSize="12"
-                                       TextWrapping="Wrap"
-                                       Margin="0,0,0,12"/>
+                            <Grid ColumnDefinitions="Auto,*"
+                                  Margin="0,0,0,12"
+                                  IsVisible="{Binding WifiStatus.Text, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                <!-- The device joined the network of the last apply. -->
+                                <i:Icon Value="mdi-check-circle-outline"
+                                        FontSize="14"
+                                        Foreground="{DynamicResource StatusGreen}"
+                                        VerticalAlignment="Top"
+                                        Margin="0,1,6,0"
+                                        IsVisible="{Binding WifiStatus.IsJoined}"/>
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding WifiStatus.Text}"
+                                           AutomationProperties.AutomationId="WifiStatusText"
+                                           Classes.joined="{Binding WifiStatus.IsJoined}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap">
+                                    <TextBlock.Styles>
+                                        <Style Selector="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+                                        </Style>
+                                        <Style Selector="TextBlock.joined">
+                                            <Setter Property="Foreground" Value="{DynamicResource StatusGreen}"/>
+                                        </Style>
+                                    </TextBlock.Styles>
+                                </TextBlock>
+                            </Grid>
 
                             <TextBlock Text="MODE" Classes="infoLabel" Margin="0,0,0,6"/>
                             <!-- divergence: ObjectDataProvider Enum.GetValues → inline enum items -->
@@ -954,8 +973,8 @@
                                        Margin="0,10,0,0"
                                        Foreground="{DynamicResource TextSecondary}"
                                        TextWrapping="Wrap"/>
-                            <TextBlock Text="{Binding Shell.NetworkSettings.Note}"
-                                       IsVisible="{Binding Shell.NetworkSettings.Note, Converter={x:Static ObjectConverters.IsNotNull}}"
+                            <TextBlock Text="{Binding WifiStatus.ApplyNote}"
+                                       IsVisible="{Binding WifiStatus.ApplyNote, Converter={x:Static ObjectConverters.IsNotNull}}"
                                        FontSize="11"
                                        Margin="0,10,0,0"
                                        Foreground="{DynamicResource TextPrimary}"

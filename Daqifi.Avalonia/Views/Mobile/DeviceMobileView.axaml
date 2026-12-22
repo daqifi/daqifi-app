@@ -41,6 +41,9 @@
       <Setter Property="Foreground" Value="{DynamicResource StatusRed}" />
       <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
+    <Style Selector="TextBlock.success">
+      <Setter Property="Foreground" Value="{DynamicResource StatusGreen}" />
+    </Style>
     <Style Selector="Border.card">
       <Setter Property="Background" Value="{DynamicResource SurfaceRaised}" />
       <Setter Property="BorderBrush" Value="{DynamicResource BorderDim}" />
@@ -225,17 +228,22 @@
                        Text="Stop streaming to change the network settings." />
             <TextBlock x:Name="NetworkApplying" Classes="hint" IsVisible="{Binding NetworkSettings.IsApplying}"
                        Text="The device restarts its WiFi now. This takes a few seconds." />
-            <TextBlock x:Name="NetworkNote" Classes="hint" Text="{Binding NetworkSettings.Note}"
-                       IsVisible="{Binding NetworkSettings.Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock x:Name="NetworkNote" Classes="hint" Text="{Binding WifiStatus.ApplyNote}"
+                       IsVisible="{Binding WifiStatus.ApplyNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <StackPanel x:Name="NetworkApplied" Orientation="Horizontal" Spacing="6" IsVisible="{Binding NetworkSettings.Applied}">
               <i:Icon Value="mdi-check-circle-outline" FontSize="16" Foreground="{DynamicResource StatusGreen}" />
               <TextBlock Text="Settings applied" FontSize="{DynamicResource FontSizeCaption}"
                          Foreground="{DynamicResource StatusGreen}" VerticalAlignment="Center" />
             </StackPanel>
             <!-- After an apply over USB: the device joins the network, and then the result (#1457). -->
-            <TextBlock x:Name="NetworkJoin" Classes="hint" Classes.error="{Binding WifiStatus.IsJoinFailed}"
-                       Text="{Binding WifiStatus.JoinText}"
-                       IsVisible="{Binding WifiStatus.JoinText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <Grid x:Name="NetworkJoin" ColumnDefinitions="Auto,*"
+                  IsVisible="{Binding WifiStatus.JoinText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+              <i:Icon Value="mdi-check-circle-outline" FontSize="16" Foreground="{DynamicResource StatusGreen}"
+                      VerticalAlignment="Top" Margin="0,0,6,0" IsVisible="{Binding WifiStatus.IsJoined}" />
+              <TextBlock Grid.Column="1" x:Name="NetworkJoinText" Classes="hint" Classes.error="{Binding WifiStatus.IsJoinFailed}"
+                         Classes.success="{Binding WifiStatus.IsJoined}"
+                         Text="{Binding WifiStatus.JoinText}" />
+            </Grid>
             <TextBlock x:Name="NetworkAnswer" Classes="error" Text="{Binding NetworkSettings.Error}"
                        IsVisible="{Binding NetworkSettings.Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
