@@ -16,6 +16,7 @@ using Daqifi.Desktop.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile; // StorageExportWriter: a picked file can have no path (#587)
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
@@ -1080,12 +1081,31 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             _logger.Warning($"Failed to copy diagnostic info to clipboard: {ex.Message}");
         }
 
-        // The phone's notice says both. A dialog on the desktop is only for the failure.
+        if (copied) { _ = ShowDiagnosticsCopiedAsync(); }
+
+        // The phone's notice says both. The desktop says "Copied" on the button, and a dialog is only
+        // for the failure.
         await ReportImportOutcome(
             copied
                 ? new SdCardOutcome("Copied", "Paste the diagnostics into your message to support.", IsFailure: false)
                 : new SdCardOutcome("Copy Failed", "The diagnostics were not copied. Try again, or send a screenshot of this page to support.", IsFailure: true),
             showDialog: !copied);
+    }
+
+    /// <summary>True for three seconds after a copy: the desktop button then says "Copied", as Copy
+    /// device info does.</summary>
+    [ObservableProperty]
+    private bool _diagnosticsCopied;
+
+    // The timer of an earlier copy must not hide the "Copied" of a later one.
+    private int _diagnosticsCopiedCount;
+
+    private async Task ShowDiagnosticsCopiedAsync()
+    {
+        var count = ++_diagnosticsCopiedCount;
+        DiagnosticsCopied = true;
+        await Task.Delay(TimeSpan.FromSeconds(3), BusyClock);
+        if (count == _diagnosticsCopiedCount) { DiagnosticsCopied = false; }
     }
 
     /// <summary>
@@ -1094,27 +1114,13 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     internal Func<string, Task<bool>> CopyText { get; set; } = static async text =>
     {
         // WPF Clipboard.SetText → async clipboard of the TopLevel that shows the app.
-        if (TopLevel.GetTopLevel(ClipboardHost(Application.Current?.ApplicationLifetime))?.Clipboard is not { } clipboard)
+        if (TopLevel.GetTopLevel(WebLink.MainControl(Application.Current?.ApplicationLifetime))?.Clipboard is not { } clipboard)
         {
             return false;
         }
 
         await clipboard.SetTextAsync(text);
         return true;
-    };
-
-    /// <summary>
-    /// The control whose TopLevel owns the clipboard and the save picker: the main window on the
-    /// desktop, the main view on a phone. The phone runs under <see cref="ISingleViewApplicationLifetime"/>, which has no
-    /// main window, so Copy diagnostics copied nothing there before (#853). The lifetime interfaces
-    /// cannot be implemented outside Avalonia and the test project runs no Avalonia platform, so no
-    /// unit test reaches this; the phone copy is checked on a device.
-    /// </summary>
-    private static Control? ClipboardHost(IApplicationLifetime? lifetime) => lifetime switch
-    {
-        IClassicDesktopStyleApplicationLifetime { MainWindow: { } main } => main,
-        ISingleViewApplicationLifetime { MainView: { } view } => view,
-        _ => null,
     };
 
     /// <summary>
@@ -1701,7 +1707,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     private static async Task<IStorageFile?> PickCsvFileAsync(string suggestedName)
     {
-        if (TopLevel.GetTopLevel(ClipboardHost(Application.Current?.ApplicationLifetime)) is not { } top)
+        if (TopLevel.GetTopLevel(WebLink.MainControl(Application.Current?.ApplicationLifetime)) is not { } top)
         {
             return null;
         }

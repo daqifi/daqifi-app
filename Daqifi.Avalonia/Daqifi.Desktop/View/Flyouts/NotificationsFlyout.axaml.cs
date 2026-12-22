@@ -3,7 +3,7 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
-using Daqifi.Desktop.Helpers;
+using Daqifi.Avalonia.Services;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Daqifi.Desktop.UpdateVersion;
@@ -28,7 +28,8 @@ public partial class NotificationsFlyout : UserControl
     // @port: Daqifi.Desktop.View.Flyouts.NotificationsFlyout.Hyperlink_RequestNavigate
     internal static void Hyperlink_RequestNavigate(object? sender, RoutedEventArgs e)
     {
-        Navigate((sender as Control)?.Tag);
+        var link = sender as Control;
+        Navigate(link?.Tag, address => _ = WebLink.OpenAsync(address, link));
         e.Handled = true;
     }
 
@@ -39,12 +40,12 @@ public partial class NotificationsFlyout : UserControl
     /// a program (#347).
     /// </summary>
     /// <param name="target">The clicked control's Tag.</param>
-    /// <param name="open">Opens the address; the system browser unless a test supplies its own.</param>
-    internal static bool Navigate(object? target, Action<string>? open = null)
+    /// <param name="open">Opens the address: <see cref="WebLink"/>, or what a test supplies.</param>
+    internal static bool Navigate(object? target, Action<string> open)
     {
-        if (target is not string uri || !NotesMarkdown.IsWebLink(uri)) { return false; }
+        if (target?.ToString() is not { } uri || !NotesMarkdown.IsWebLink(uri)) { return false; }
 
-        (open ?? ExternalLaunch.OpenUri)(uri);
+        open(uri);
         return true;
     }
 }

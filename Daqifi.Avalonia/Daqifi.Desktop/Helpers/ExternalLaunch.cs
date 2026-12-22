@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common;
 using Daqifi.Desktop.Common.Loggers;
 
@@ -37,9 +38,35 @@ public static class ExternalLaunch
         return Process.Start(startInfo);
     }
 
-    /// <summary>Opens <paramref name="uri"/> with its default program, normally the browser.</summary>
-    public static void OpenUri(string uri) =>
-        Start(new ProcessStartInfo(uri) { UseShellExecute = true })?.Dispose();
+    /// <summary>
+    /// Opens <paramref name="uri"/> with its default program, normally the browser, and returns
+    /// whether it did. Call <see cref="WebLink.OpenAsync"/> for a link: it also tells the user.
+    /// </summary>
+    /// <remarks>
+    /// Windows gives an error itself. macOS and Linux start a small program (<c>open</c>,
+    /// <c>xdg-open</c>) that ends with an error code when there is no browser. On Linux it can also stay
+    /// open as long as the browser does, so the wait is short, and no end is not a failure.
+    /// </remarks>
+    internal static async Task<bool> OpenUriAsync(string uri)
+    {
+        using var opener = Start(new ProcessStartInfo(uri) { UseShellExecute = true });
+        return OperatingSystem.IsWindows() || opener is null || await EndedWellAsync(opener, TimeSpan.FromSeconds(3));
+    }
+
+    /// <summary>False when <paramref name="process"/> ends with an error code in <paramref name="wait"/>.</summary>
+    internal static async Task<bool> EndedWellAsync(Process process, TimeSpan wait)
+    {
+        using var timeout = new CancellationTokenSource(wait);
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+            return process.ExitCode == 0;
+        }
+        catch (OperationCanceledException)
+        {
+            return true;
+        }
+    }
 
     /// <summary>
     /// Shows <paramref name="path"/> in the host's file manager: a folder itself, or a file selected
