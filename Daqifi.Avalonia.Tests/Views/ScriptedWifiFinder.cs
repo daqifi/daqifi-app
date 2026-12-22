@@ -1,6 +1,8 @@
 using System.Net;
+using Daqifi.Avalonia.Views;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.Discovery;
+using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Views;
 
@@ -61,4 +63,28 @@ internal sealed class ScriptedWifiFinder(Func<int, IDeviceInfo?> replyForPass) :
         Interlocked.Exchange(ref _disposed, 1);
         base.Dispose(disposing);
     }
+}
+
+internal static class SweepLimitExtensions
+{
+    /// <summary>
+    /// Moves <paramref name="clock"/> to the time limit of <paramref name="sweep"/>, when it is in its
+    /// second pass or later. No real time counts, so a slow computer cannot end the sweep sooner.
+    /// </summary>
+    public static async Task ReachTheLimitAsync(this ManualClock clock, DiscoverySweep sweep, ScriptedWifiFinder finder)
+    {
+        // The timer of the sweep exists only when a pass runs.
+        await PassesAsync(finder, 2);
+        Assert.Equal(1, clock.LiveTimers);
+        var last = TimeSpan.FromMilliseconds(1);
+        clock.Advance(sweep.WifiSweepLimit - last);
+        clock.FireDueTimers();
+        await PassesAsync(finder, finder.Passes + 2);
+
+        clock.Advance(last);
+        clock.FireDueTimers();
+    }
+
+    private static Task PassesAsync(ScriptedWifiFinder finder, int count) => Eventually.True(
+        () => finder.Passes >= count, "The sweep ended before its time limit.", saw: () => $"{finder.Passes} pass(es)");
 }
