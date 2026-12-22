@@ -1121,7 +1121,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // The phone's notice says both. A dialog on the desktop is only for the failure.
         await ReportImportOutcome(
             copied
-                ? new SdCardOutcome("Diagnostics Copied", "Paste the text into your message to support.", IsFailure: false)
+                ? new SdCardOutcome("Copied", "Paste the diagnostics into your message to support.", IsFailure: false)
                 : new SdCardOutcome("Copy Failed", "The diagnostics were not copied. Try again, or send a screenshot of this page to support.", IsFailure: true),
             showDialog: !copied);
     }

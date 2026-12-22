@@ -320,7 +320,7 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
         Assert.Equal(vm.DiagnosticInfo(), copied);
         Assert.True(vm.HasImportOutcome);
         Assert.False(vm.ImportOutcomeIsFailure);
-        Assert.Equal("Diagnostics Copied", vm.ImportOutcomeTitle);
+        Assert.Equal("Copied", vm.ImportOutcomeTitle);
     }
 
     [Theory]
