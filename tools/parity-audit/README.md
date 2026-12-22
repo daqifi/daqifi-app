@@ -816,6 +816,18 @@ in the place of the "Stop recording" hint. Before the side legend (#982), a noti
 own took all the trace height at 640x330, and a notice that wrapped took it at 640x368 with 1.3x
 text.
 
+The mobile phase also runs `small-window-controls` (#1302), which saves no screen. It poses a
+connected device at the window sizes that Android split screen and pop-up windows give on a Galaxy
+A16 (384 x 832 dp), from 220 to 560 dp wide, and at three full-screen sizes, with 1.0x and 1.3x text:
+idle, streaming, recording 16 channels, and logging to the device. It compares the bounds of the
+device name, Disconnect, the stream button and the rate picker. It fails the run when two of them
+overlap, when Disconnect is less than 20 px from the stream button, when one of them is cut at the
+side, when the text of one of the two buttons is cut, when the stream button needs a scroll, when
+Disconnect needs one in a window of 280 dp or more in height, when fewer than four characters of the
+device name show, or when the plot shows no trace. It also holds the plot, and fails when REC, LIVE
+or the recording result cover each other, are less than 44 px, or when the text REC is cut. With
+the layout before the fix, 139 of the 168 cases fail: STOP RECORDING covered Disconnect.
+
 The mobile phase ends with `devicelogs-no-device-connect` (#819) and `channels-no-device-scan`
 (#1217), which also save no screen. The first opens Logged Data → DEVICE LOGS with no device, and
 fails the run when the device picker shows. Both fail the run when the pane shows no shared empty

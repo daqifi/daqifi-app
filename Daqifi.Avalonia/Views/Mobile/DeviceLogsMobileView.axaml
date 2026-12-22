@@ -43,10 +43,12 @@
          next action, so a user who looked away still sees it. -->
     <Border x:Name="Outcome" Grid.Row="0" IsVisible="{Binding HasImportOutcome}"
             Classes="outcome" Classes.outcomeFailed="{Binding ImportOutcomeIsFailure}"
+            Classes.outcomeWarning="{Binding ImportOutcomeIsWarning}"
             Background="{DynamicResource SurfaceRaised}"
             BorderThickness="1" CornerRadius="8" MaxWidth="848">
       <Border.Styles>
-        <!-- Default (an action that was successful) is green; a failure repaints it red. -->
+        <!-- Default (an action that was successful) is green; a failure repaints it red, an action that
+             stopped or that the user cancelled amber (#1346). -->
         <Style Selector="Border.outcome">
           <Setter Property="BorderBrush" Value="{DynamicResource StatusGreen}" />
           <Setter Property="Margin" Value="16,8" />
@@ -54,6 +56,9 @@
         </Style>
         <Style Selector="Border.outcomeFailed">
           <Setter Property="BorderBrush" Value="{DynamicResource StatusRed}" />
+        </Style>
+        <Style Selector="Border.outcomeWarning">
+          <Setter Property="BorderBrush" Value="{DynamicResource StatusAmber}" />
         </Style>
         <!-- In landscape, in split screen and in a pop-up window. -->
         <Style Selector="Border.outcome.short">
@@ -64,7 +69,7 @@
              text goes below the close button, or the heading has no room for a word. -->
         <Style Selector="Border.outcome.narrow">
           <Setter Property="Margin" Value="4,2" />
-          <Setter Property="Padding" Value="8,4" />
+          <Setter Property="Padding" Value="4" />
         </Style>
         <Style Selector="Border.outcome ScrollViewer#OutcomeScroll">
           <Setter Property="Grid.RowSpan" Value="2" />
@@ -80,53 +85,19 @@
         <Style Selector="Border.outcomeFailed TextBlock.outcomeHeading">
           <Setter Property="Foreground" Value="{DynamicResource StatusRed}" />
         </Style>
+        <Style Selector="Border.outcomeWarning TextBlock.outcomeHeading">
+          <Setter Property="Foreground" Value="{DynamicResource StatusAmber}" />
+        </Style>
       </Border.Styles>
       <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,*">
         <ScrollViewer x:Name="OutcomeScroll">
           <StackPanel Spacing="6">
-            <!-- Heading follows the same flag the border does. Text comes from a style pair
-                 rather than a converter so the two words live beside the colours they go with —
-                 the Classes.x-plus-style shape LiveGraphPane's LOGGING ON/OFF label already uses,
-                 and the one MobileAutomationNameTests points at for state-driven labels.
-
-                 AutomationProperties.Name is set alongside each Text for the reason that label
-                 records: a TextBlock's automation name does not track Text changed by a style, so
-                 without this the heading is in the accessibility tree with the wrong word or none
-                 — and the accessibility tree is how #521 was diagnosed in the first place. -->
+            <!-- The caption of the desktop dialog (#1346): a fixed "Import complete" also stood over an
+                 import that stopped or that the user cancelled. -->
             <TextBlock Classes="outcomeHeading" FontWeight="SemiBold" TextWrapping="Wrap"
-                       Classes.outcomeFailed="{Binding ImportOutcomeIsFailure}"
-                       Classes.outcomeExport="{Binding ImportOutcomeIsExport}"
-                       Classes.outcomeDelete="{Binding ImportOutcomeIsDelete}"
-                       FontSize="{DynamicResource FontSizeBody}">
-              <TextBlock.Styles>
-                <Style Selector="TextBlock.outcomeHeading">
-                  <Setter Property="Text" Value="Import complete" />
-                  <Setter Property="(AutomationProperties.Name)" Value="Import complete" />
-                </Style>
-                <Style Selector="TextBlock.outcomeHeading.outcomeFailed">
-                  <Setter Property="Text" Value="Import failed" />
-                  <Setter Property="(AutomationProperties.Name)" Value="Import failed" />
-                </Style>
-                <!-- A CSV export (#334) reports through the same notice. -->
-                <Style Selector="TextBlock.outcomeHeading.outcomeExport">
-                  <Setter Property="Text" Value="Export complete" />
-                  <Setter Property="(AutomationProperties.Name)" Value="Export complete" />
-                </Style>
-                <Style Selector="TextBlock.outcomeHeading.outcomeExport.outcomeFailed">
-                  <Setter Property="Text" Value="Export failed" />
-                  <Setter Property="(AutomationProperties.Name)" Value="Export failed" />
-                </Style>
-                <!-- A delete (#1286). -->
-                <Style Selector="TextBlock.outcomeHeading.outcomeDelete">
-                  <Setter Property="Text" Value="Log deleted" />
-                  <Setter Property="(AutomationProperties.Name)" Value="Log deleted" />
-                </Style>
-                <Style Selector="TextBlock.outcomeHeading.outcomeDelete.outcomeFailed">
-                  <Setter Property="Text" Value="Delete failed" />
-                  <Setter Property="(AutomationProperties.Name)" Value="Delete failed" />
-                </Style>
-              </TextBlock.Styles>
-            </TextBlock>
+                       Text="{Binding ImportOutcomeTitle}"
+                       AutomationProperties.Name="{Binding ImportOutcomeTitle}"
+                       FontSize="{DynamicResource FontSizeBody}" />
             <TextBlock x:Name="OutcomeText" Text="{Binding ImportOutcomeMessage}" TextWrapping="Wrap"
                        AutomationProperties.AutomationId="ImportOutcomeText"
                        FontSize="{DynamicResource FontSizeCaption}"

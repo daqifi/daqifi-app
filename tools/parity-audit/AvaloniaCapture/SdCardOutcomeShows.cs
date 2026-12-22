@@ -3,12 +3,14 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Loggers;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 
@@ -20,9 +22,10 @@ internal static partial class AvaloniaCapture
     // the box pushed the rows down, so a log that was not deleted seemed to be gone.
     //
     // This check shows 88 logs at the end, in the middle and at the start of the list. It runs a delete
-    // that fails with a listing that fails, a good delete, and a good export, each with the real view
-    // model and a device that needs some time. After each one the heading of the result must be whole in
-    // the pane. The row of the action must show its buttons, and no row may move, also when the user
+    // that fails with a listing that fails and a good delete, each with the real view model and a device
+    // that needs some time. It poses a good export, an import of all logs that stopped, and an import that
+    // the user cancelled. After each one the heading of the result must be whole in the pane, with its
+    // colour: only a good result is green. The row of the action must show its buttons, and no row may move, also when the user
     // closes the result. Then a refresh fails, and its panel must show. It looks at a full phone, a
     // split screen and the smallest pop-up windows, with text 1.0x and 1.3x. A window that is wider than
     // high has the tabs at the left, so its pane is only 132 px wide. The words of the heading must be
@@ -86,7 +89,8 @@ internal static partial class AvaloniaCapture
         bool ButtonsShow(string file) => Row(file) is { } row
             && Top(row) + row.Bounds.Height is var bottom
             && bottom > Top(page) && bottom <= Top(page) + page.Bounds.Height + 0.5;
-        string? HeadingProblem(string text)
+        static Color? Colour(object? brush) => (brush as ISolidColorBrush)?.Color;
+        string? HeadingProblem(string text, string colour)
         {
             var box = view.FindControl<ScrollViewer>("OutcomeScroll")!;
             bool InBox(Control part) => Top(part) >= Top(box) - 0.5 && Top(part) + part.Bounds.Height <= Top(box) + box.Bounds.Height + 0.5;
@@ -94,6 +98,9 @@ internal static partial class AvaloniaCapture
             var heading = outcome.GetVisualDescendants().OfType<TextBlock>().First(t => t.Classes.Contains("outcomeHeading"));
             return !outcome.IsEffectivelyVisible ? "no result shows"
                 : heading.Text != text ? $"the result says '{heading.Text}', not '{text}'"
+                : AutomationProperties.GetName(heading) != text ? $"a screen reader says '{AutomationProperties.GetName(heading)}', not '{text}'"
+                : Colour(view.FindResource(colour)) is not { } expected || Colour(heading.Foreground) != expected || Colour(outcome.BorderBrush) != expected
+                    ? $"'{text}' does not have the colour {colour}"
                 : !Whole(outcome) || !InBox(heading) ? $"'{text}' is not whole in the pane"
                 // What is drawn: each line has room, and no line ends inside a word.
                 : heading.TextLayout.TextLines.Any(l => l.Width > heading.Bounds.Width + 0.5)
@@ -116,8 +123,21 @@ internal static partial class AvaloniaCapture
         void Press(string file, string buttonId)
         {
             // The view takes note of the row from the click, and the command runs as from the button.
-            var button = Row(file)!.GetVisualDescendants().OfType<Button>().First(b => AutomationProperties.GetAutomationId(b) == buttonId);
+            var button = Row(file)!.GetVisualDescendants().OfType<Button>().First(b => AutomationProperties.GetAutomationId(b) == buttonId || b.Content as string == buttonId);
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+
+        // An operation that ends with this result. An import of all logs has no row.
+        void Pose(string file, string? buttonId, string title, string message)
+        {
+            if (buttonId is not null) { Press(file, buttonId); }
+            logs.IsBusy = true;
+            Pump();
+            logs.IsBusy = false;
+            logs.ImportOutcomeTitle = title;
+            logs.ImportOutcomeIsWarning = title is "Import Stopped" or "Import Cancelled";
+            logs.ImportOutcomeMessage = message;
+            Pump();
         }
 
         void List()
@@ -151,7 +171,7 @@ internal static partial class AvaloniaCapture
 
         foreach (var (where, file, go) in places)
         {
-            foreach (var action in new[] { "a failed delete", "a good delete", "a good export" })
+            foreach (var action in new[] { "a failed delete", "a good delete", "a good export", "a stopped import", "a cancelled import" })
             {
                 var at = $"{action} at {where}";
                 List();
@@ -162,34 +182,42 @@ internal static partial class AvaloniaCapture
                 // At the start of the list, a low pane can show no row: then there is no place to keep.
                 var inView = ButtonsShow(file);
                 var watched = file;
-                string heading;
+                var (heading, colour) = action switch
+                {
+                    "a failed delete" => ("Delete Failed", "StatusRed"),
+                    "a good delete" => ("Log Deleted", "StatusGreen"),
+                    "a good export" => ("Export Complete", "StatusGreen"),
+                    "a stopped import" => ("Import Stopped", "StatusAmber"),
+                    _ => ("Import Cancelled", "StatusAmber"),
+                };
                 if (action == "a good export")
                 {
-                    Press(file, "ExportSdCardFileButton");
-                    logs.IsBusy = true;
-                    Pump();
-                    logs.IsBusy = false;
-                    logs.ImportOutcomeIsExport = true;
-                    logs.ImportOutcomeMessage = $"Exported {file} to {file}.csv — 26,208 samples from 16 channels.";
-                    heading = "Export complete";
+                    Pose(file, "ExportSdCardFileButton", heading, $"Exported {file} to {file}.csv — 26,208 samples from 16 channels.");
+                }
+                else if (action == "a stopped import")
+                {
+                    Pose(file, null, heading, "Imported 12 of 88 logs. The device disconnected.\n\nThe other logs are still on the SD card.");
+                }
+                else if (action == "a cancelled import")
+                {
+                    Pose(file, "Import", heading,
+                        $"You cancelled the import of {file}. Nothing was imported.\n\n{SdCardDownloadCancelledException.ReconnectAdvice}");
                 }
                 else if (action == "a good delete")
                 {
                     // The row above takes the place of the last one, and the next row that of any other.
                     watched = file == "log88.bin" ? "log87.bin" : $"log{int.Parse(file[3..5], CultureInfo.InvariantCulture) + 1:00}.bin";
                     Delete(file);
-                    heading = "Log deleted";
                 }
                 else
                 {
                     device.DeleteFailure = new IOException("Execution error");
                     device.ListFailure = new IOException("Execution error");
                     Delete(file);
-                    heading = "Delete failed";
                 }
 
                 Pump();
-                if (HeadingProblem(heading) is { } problem) { yield return $"{at}: {problem}"; }
+                if (HeadingProblem(heading, colour) is { } problem) { yield return $"{at}: {problem}"; }
                 if (roomForRows)
                 {
                     if (watched == file && !ButtonsShow(watched)) { yield return $"{at}: the buttons of {watched} do not show"; }
@@ -217,7 +245,7 @@ internal static partial class AvaloniaCapture
             Pump();
             (device.DeleteFailure, device.ListFailure) = (new IOException("Execution error"), new IOException("Execution error"));
             Delete(file);
-            if (HeadingProblem("Delete failed") is { } problem) { yield return $"a failed delete of {file}, after a scroll: {problem}"; }
+            if (HeadingProblem("Delete Failed", "StatusRed") is { } problem) { yield return $"a failed delete of {file}, after a scroll: {problem}"; }
             view.FindControl<ScrollViewer>("OutcomeScroll")!.ScrollToEnd();
             Pump();
             logs.ClearImportOutcomeCommand.Execute(null);
@@ -226,14 +254,13 @@ internal static partial class AvaloniaCapture
 
         // The window changes its size while a result is open.
         List();
-        logs.ImportOutcomeIsExport = true;
-        logs.ImportOutcomeMessage = "Exported log88.bin to log88.bin.csv — 26,208 samples from 16 channels.";
+        Pose("log88.bin", null, "Import Stopped", "Imported 12 of 88 logs. The device disconnected.\n\nThe other logs are still on the SD card.");
         var window = (Window)TopLevel.GetTopLevel(view)!;
         var size = window.ClientSize;
         foreach (var (width, height) in new[] { (384.0, 800.0), (221, 220), (820, 360), (240, 220), (size.Width, size.Height) })
         {
             Resize(window, (int)width, (int)height);
-            if (HeadingProblem("Export complete") is { } problem) { yield return $"an open result, resized to {width}x{height}: {problem}"; }
+            if (HeadingProblem("Import Stopped", "StatusAmber") is { } problem) { yield return $"an open result, resized to {width}x{height}: {problem}"; }
         }
 
         List();

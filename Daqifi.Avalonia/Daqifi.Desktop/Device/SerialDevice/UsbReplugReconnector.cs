@@ -4,6 +4,8 @@ using System.Diagnostics;
 using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device.Firmware;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Daqifi.Desktop.Device.SerialDevice;
 
@@ -29,6 +31,14 @@ namespace Daqifi.Desktop.Device.SerialDevice;
 /// reconnect. The reconnector never starts a stream.
 /// </para>
 /// <para>
+/// On Windows the port name stays in the list after the cable is out, until the app ends (issue
+/// #1330), so the list cannot show a replug there. The drop itself then counts as one: the
+/// reconnector identifies the board on the port every <see cref="IdentifyInterval"/> until it
+/// answers or the window ends. A drop with the cable in (repeated I/O faults) looks the same, so a
+/// board that drops again soon after an automatic reconnect waits <see cref="RepeatPause"/>, and
+/// two times longer each time, before the next one. After a few, the pause is longer than the window.
+/// </para>
+/// <para>
 /// A port that comes back with a different name (another USB socket, or an OS that numbers it
 /// again) is not found. The user connects that board from the connect dialog, as before.
 /// </para>
@@ -48,6 +58,18 @@ public sealed class UsbReplugReconnector
     /// </summary>
     internal static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
 
+    /// <summary>
+    /// The time between two identity checks on a port whose name never left the list. Longer than
+    /// <see cref="PollInterval"/>, because each check opens the port.
+    /// </summary>
+    internal static readonly TimeSpan IdentifyInterval = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// The time from an automatic reconnect to the next one, when the board drops again within
+    /// <see cref="Window"/> and the port name never left the list. It doubles with each such drop.
+    /// </summary>
+    internal static readonly TimeSpan RepeatPause = TimeSpan.FromSeconds(30);
+
     /// <summary>The longest the discovery pass that identifies a returned board may take.</summary>
     private static readonly TimeSpan IdentifyTimeout = TimeSpan.FromSeconds(10);
 
@@ -58,8 +80,18 @@ public sealed class UsbReplugReconnector
     private readonly Func<IReadOnlyList<IStreamingDevice>> _connectedDevices;
     private readonly Func<DateTime> _utcNow;
     private readonly Func<TimeSpan, Task> _delay;
+    private readonly bool _portNameOutlivesDevice;
 
     private readonly List<PendingReplug> _watches = [];
+
+    /// <summary>
+    /// The last automatic reconnect of each board whose port name never left the list, by the serial
+    /// as shown, and how many came one soon after the other (see <see cref="RepeatPause"/>). At
+    /// most four: the pause after the fourth is longer than the window. A port seen to go away and
+    /// come back is a real replug, so it takes the board out again.
+    /// </summary>
+    private readonly Dictionary<string, (DateTime At, int InARow)> _reconnects = new(StringComparer.OrdinalIgnoreCase);
+
     private bool _running;
 
     /// <summary>One dropped device the reconnector waits for.</summary>
@@ -80,10 +112,20 @@ public sealed class UsbReplugReconnector
         public DateTime? PortBackAt { get; set; }
 
         /// <summary>
-        /// The port was seen absent at least once. A drop that leaves the port in place (repeated
-        /// I/O faults) is not a replug, and connecting at once would only fail the same way.
+        /// The port was seen absent at least once. Where the port name goes away with the device, a
+        /// drop that leaves the port in place (repeated I/O faults) is not a replug, and connecting
+        /// at once would only fail the same way.
         /// </summary>
         public bool PortWasGone { get; set; }
+
+        /// <summary>
+        /// The earliest next identity check while the port name never left the list. Used only
+        /// where the name outlives the device (Windows).
+        /// </summary>
+        public DateTime NextIdentifyAt { get; set; }
+
+        /// <summary>The automatic reconnects in a row before this drop.</summary>
+        public int ReconnectsInARow { get; init; }
     }
 
     /// <summary>The reconnector of the running app: the real ports and the shared connection manager.</summary>
@@ -95,7 +137,8 @@ public sealed class UsbReplugReconnector
             static device => ConnectionManager.Instance.Disconnect(device),
             static () => ConnectionManager.Instance.ConnectedDevices,
             static () => DateTime.UtcNow,
-            static interval => Task.Delay(interval))
+            static interval => Task.Delay(interval),
+            OperatingSystem.IsWindows())
     {
     }
 
@@ -110,6 +153,10 @@ public sealed class UsbReplugReconnector
     /// <param name="connectedDevices">The devices now connected.</param>
     /// <param name="utcNow">The clock.</param>
     /// <param name="delay">The wait between two passes.</param>
+    /// <param name="portNameOutlivesDevice">
+    /// True where the port name can stay in <paramref name="portNames"/> while the device is out
+    /// (Windows, issue #1330).
+    /// </param>
     internal UsbReplugReconnector(
         Func<IReadOnlyCollection<string>> portNames,
         Func<string, Task<IStreamingDevice?>> identify,
@@ -117,7 +164,8 @@ public sealed class UsbReplugReconnector
         Action<IStreamingDevice> disconnect,
         Func<IReadOnlyList<IStreamingDevice>> connectedDevices,
         Func<DateTime> utcNow,
-        Func<TimeSpan, Task> delay)
+        Func<TimeSpan, Task> delay,
+        bool portNameOutlivesDevice = false)
     {
         _portNames = portNames;
         _identify = identify;
@@ -126,6 +174,7 @@ public sealed class UsbReplugReconnector
         _connectedDevices = connectedDevices;
         _utcNow = utcNow;
         _delay = delay;
+        _portNameOutlivesDevice = portNameOutlivesDevice;
     }
 
     /// <summary>
@@ -164,12 +213,19 @@ public sealed class UsbReplugReconnector
             onGaveUp = replaced.OnGaveUp + onGaveUp;
         }
 
+        var now = _utcNow();
+        var last = _reconnects.GetValueOrDefault(DeviceSerials.ToDisplay(serialDevice.DeviceSerialNo));
+        var inARow = now - last.At < Window ? last.InARow : 0;
         var watch = new PendingReplug(
-            serialDevice.DeviceSerialNo, serialDevice.PortName, _utcNow() + Window, onReconnected, onGaveUp);
+            serialDevice.DeviceSerialNo, serialDevice.PortName, now + Window, onReconnected, onGaveUp)
+        {
+            ReconnectsInARow = inARow,
+            NextIdentifyAt = inARow == 0 ? now : last.At + RepeatPause * Math.Pow(2, inARow - 1),
+        };
 
-        // Core reports a USB drop when its port is gone, so the port is usually absent here. Record
-        // that now: a user who plugs the cable in again before the first pass must still be seen
-        // to have taken it out.
+        // Core reports a USB drop when its port is gone, so the port is usually absent here (not on
+        // Windows). Record that now: a user who plugs the cable in again before the first pass must
+        // still be seen to have taken it out.
         try
         {
             watch.PortWasGone = !IsPresent(_portNames(), watch.PortName);
@@ -261,6 +317,11 @@ public sealed class UsbReplugReconnector
                 watch.PortBackAt ??= now;
                 await TryReconnectAsync(watch);
             }
+            else if (_portNameOutlivesDevice && now >= watch.NextIdentifyAt)
+            {
+                await TryReconnectAsync(watch);
+                watch.NextIdentifyAt = _utcNow() + IdentifyInterval;
+            }
         }
     }
 
@@ -284,8 +345,14 @@ public sealed class UsbReplugReconnector
         if (device is null)
         {
             // Nothing answered yet: the board can still be starting up. The next pass asks again.
-            AppLogger.Instance.Information(
-                $"The USB port {watch.PortName} came back, but no device answered discovery ({identifyMs} ms); trying again.");
+            // A port that never left the list says nothing here: its cable can be out for the whole
+            // window, and that is a line every two seconds.
+            if (watch.PortWasGone)
+            {
+                AppLogger.Instance.Information(
+                    $"The USB port {watch.PortName} came back, but no device answered discovery ({identifyMs} ms); trying again.");
+            }
+
             return;
         }
 
@@ -327,6 +394,16 @@ public sealed class UsbReplugReconnector
             return;
         }
 
+        var serial = DeviceSerials.ToDisplay(watch.SerialNumber);
+        if (watch.PortWasGone)
+        {
+            _reconnects.Remove(serial);
+        }
+        else
+        {
+            _reconnects[serial] = (_utcNow(), watch.ReconnectsInARow + 1);
+        }
+
         if (!stillWatched)
         {
             // A new drop replaced this watch during the connect. The board is connected now, so the
@@ -336,10 +413,12 @@ public sealed class UsbReplugReconnector
 
         // The stages, so that a slow reconnect shows where its time went: the wait from the first
         // pass that saw the port back, the discovery pass that identified the board, the connect.
-        var sincePortBack = watch.PortBackAt is { } back ? (_utcNow() - back).TotalMilliseconds : 0;
+        var portBack = watch.PortBackAt is { } back
+            ? $"{(_utcNow() - back).TotalMilliseconds:0} ms since the port was seen back"
+            : "the port name never left the list";
         AppLogger.Instance.Information(
             $"{DeviceLabels.For(device)} connected again on {watch.PortName} after its cable came back " +
-            $"({sincePortBack:0} ms since the port was seen back; last discovery {identifyMs} ms, connect {connectMs} ms).");
+            $"({portBack}; last discovery {identifyMs} ms, connect {connectMs} ms).");
         watch.OnReconnected(device);
     }
 
@@ -367,14 +446,24 @@ public sealed class UsbReplugReconnector
     /// <summary>
     /// The board on <paramref name="portName"/>, from one discovery pass of Core's serial finder:
     /// the pass the connect dialog runs, which opens each DAQiFi port briefly and reads the board's
-    /// status. Null when no board on that port answered, or the pass failed.
+    /// status. Null when no board on that port answered, or the pass failed. Null too during a
+    /// firmware update: the pass opens every DAQiFi port, and it must not take the port of the board
+    /// that restarts or slow the write (issues #738 and #777).
     /// </summary>
     private static async Task<IStreamingDevice?> IdentifyBoardOnPortAsync(string portName)
     {
+        if (ConnectionManager.Instance.IsFirmwareUpdateInProgress
+            || App.ServiceProvider?.GetService<IBootloaderWatcher>()?.IsFlashInProgress == true)
+        {
+            return null;
+        }
+
         try
         {
+            // On a worker thread: on Windows the finder starts with a WMI query on the calling
+            // thread, and this can run every two seconds on the UI thread.
             using var finder = new SerialDeviceFinder();
-            var found = await finder.DiscoverAsync(IdentifyTimeout);
+            var found = await Task.Run(() => finder.DiscoverAsync(IdentifyTimeout));
             var info = found.FirstOrDefault(d =>
                 string.Equals(d.PortName?.Trim(), portName, StringComparison.OrdinalIgnoreCase));
             if (info is null)

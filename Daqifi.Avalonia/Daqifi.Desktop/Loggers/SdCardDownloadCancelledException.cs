@@ -18,7 +18,13 @@ public sealed class SdCardDownloadCancelledException : OperationCanceledExceptio
     }
 
     /// <summary>What to tell the user after a cancelled download, until daqifi-core#1215 is fixed.</summary>
+    /// <remarks>
+    /// The refresh is for daqifi-core#1222: SD logging can stay on, also after a reconnect, and a live
+    /// stream over USB then writes over the last log on the card. A completed list of the card switches
+    /// it off. The correction is in Core; this text can go when the app uses it.
+    /// </remarks>
     public const string ReconnectAdvice =
         "The device can stay in SD card mode after a cancelled download: its WiFi and its live stream can stay off. " +
-        "Disconnect the device and connect it again before you use them.";
+        "Disconnect the device and connect it again. Then refresh the SD card list before you start a live stream. " +
+        "If you do not, the stream can replace your last recording.";
 }

@@ -5,12 +5,12 @@ namespace Daqifi.Avalonia.Tests.Views;
 
 /// <summary>
 /// Pins the connection dialog's keyboard wiring and the accessible names of its two manual fields in
-/// the markup. (Enter on a list row is attached in the code-behind, as a tunnelling handler, so it
-/// is not visible here.)
+/// the markup. (Enter is attached in the code-behind, as a tunnelling handler, so it is not visible
+/// here. HeadlessBench's <c>EXPORT-FAIL/dialog-keys</c> check presses it on each tab.)
 ///
 /// <para>
 /// The XAML compiler checks that each named handler exists in the code-behind, but not that it is
-/// still attached: delete a <c>KeyDown="…"</c> attribute and the build stays green while Enter or
+/// still attached: delete the <c>KeyDown="…"</c> attribute and the build stays green while
 /// Escape simply stops doing anything. A missing <c>AutomationProperties.Name</c> is just as silent —
 /// the field has no label of its own, so VoiceOver reads "text field" and nothing else.
 /// </para>
@@ -25,16 +25,15 @@ public class ConnectionDialogKeyboardMarkupTests
     private static XElement Root => XDocument.Parse(BindingFacts.Source(View)).Root!;
 
     [Theory]
-    [InlineData("ManualIpInput", "IP address", "ManualIpInput_KeyDown")]
-    [InlineData("ManualPortInput", "Port", "ManualPortInput_KeyDown")]
-    public void Each_manual_field_is_named_and_connects_on_enter(string automationId, string name, string handler)
+    [InlineData("ManualIpInput", "IP address")]
+    [InlineData("ManualPortInput", "Port")]
+    public void Each_manual_field_is_named(string automationId, string name)
     {
         var field = Assert.Single(
             Root.Descendants(Avalonia + "TextBox"),
             e => (string?)e.Attribute("AutomationProperties.AutomationId") == automationId);
 
         Assert.Equal(name, (string?)field.Attribute("AutomationProperties.Name"));
-        Assert.Equal(handler, (string?)field.Attribute("KeyDown"));
     }
 
     [Theory]

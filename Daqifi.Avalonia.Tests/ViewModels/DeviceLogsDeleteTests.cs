@@ -178,7 +178,7 @@ public sealed class DeviceLogsDeleteTests : IDisposable
         Assert.Contains("Execution error", vm.ImportOutcomeMessage);
         Assert.DoesNotContain("reformat", vm.ImportOutcomeMessage);
         Assert.True(vm.ImportOutcomeIsFailure);
-        Assert.True(vm.ImportOutcomeIsDelete);
+        Assert.Equal("Delete Failed", vm.ImportOutcomeTitle);
         Assert.Equal([("Delete Failed", vm.ImportOutcomeMessage)], _dialogs.Shown);
         Assert.False(vm.IsBusy);
     }
@@ -196,7 +196,7 @@ public sealed class DeviceLogsDeleteTests : IDisposable
         Assert.Equal(
             $"Could not delete {TheName} (P001). It is still on the SD card. The device reported no error.",
             vm.ImportOutcomeMessage);
-        Assert.True(vm.ImportOutcomeIsDelete);
+        Assert.Equal("Delete Failed", vm.ImportOutcomeTitle);
         Assert.Single(_dialogs.Shown);
     }
 
@@ -377,17 +377,6 @@ public sealed class DeviceLogsDeleteTests : IDisposable
         Assert.Equal(end == "no answer" ? 2 : 1, device.SdCardListings);
     }
 
-    [Fact]
-    public async Task Dismissing_the_notice_clears_the_delete_flag()
-    {
-        var (vm, device) = await Pane();
-        device.OnDelete = _ => throw new SdOperationBlockedException(SdOperationBlockedReason.Streaming);
-        await DeleteAndConfirm(vm, _first);
-
-        vm.ClearImportOutcomeCommand.Execute(null);
-
-        Assert.False(vm.ImportOutcomeIsDelete);
-    }
     #endregion
 
     #region What closes the question
@@ -531,7 +520,7 @@ public sealed class DeviceLogsDeleteTests : IDisposable
     private void AssertSaysDeleted(DeviceLogsViewModel vm, string folder)
     {
         Assert.Equal($"{TheName} ({folder}) was deleted from the SD card.", vm.ImportOutcomeMessage);
-        Assert.True(vm.ImportOutcomeIsDelete);
+        Assert.Equal("Log Deleted", vm.ImportOutcomeTitle);
         Assert.False(vm.ImportOutcomeIsFailure);
         Assert.Empty(_dialogs.Shown);
     }

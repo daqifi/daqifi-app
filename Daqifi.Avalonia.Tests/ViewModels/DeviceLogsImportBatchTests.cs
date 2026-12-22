@@ -100,6 +100,19 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.DoesNotContain("Import stopped", summary);
     }
 
+    /// <summary>#1307: the busy overlay stayed behind the summary although the batch was over.</summary>
+    [Fact]
+    public async Task The_busy_overlay_is_gone_when_the_summary_opens()
+    {
+        var (vm, _, _) = await PaneWithThreeFiles();
+        bool? busy = null;
+        _dialogs.OnShow = () => busy = vm.IsBusy;
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.False(busy);
+    }
+
     /// <summary>
     /// And the other side of it: with no card in the slot every remaining file would fail the same
     /// way, so the batch stops instead of re-proving it once per file.
@@ -115,9 +128,9 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.Equal([FileA, FileB], importer.Requested);
         Assert.DoesNotContain(FileC, importer.Requested);
 
-        // Reported as where the run stopped, not as one more skipped file.
-        var summary = ImportAllSummary();
-        Assert.Contains($"Import stopped at {FileB}:", summary);
+        // Reported as where the run stopped, not as one more skipped file, and never as complete (#1346).
+        var summary = ImportStoppedSummary(vm);
+        Assert.StartsWith($"Imported 0 of 3 files.\n\nImport stopped at {FileB}:", summary);
         Assert.Contains("Skipped 1 file(s).", summary);
         Assert.DoesNotContain($"• {FileB}", summary);
     }
@@ -190,7 +203,8 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         await vm.ImportAllFilesCommand.ExecuteAsync(null);
 
         Assert.Equal([FileA], importer.Requested);
-        Assert.Contains("Import stopped early: the device disconnected.", ImportAllSummary());
+        Assert.StartsWith(
+            "Imported 0 of 3 files.\n\nImport stopped early: the device disconnected.", ImportStoppedSummary(vm));
     }
     #endregion
 
@@ -371,6 +385,8 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.StartsWith($"You cancelled the import of {FileA}. Nothing was imported.", dialog.Text);
         Assert.Contains(SdCardDownloadCancelledException.ReconnectAdvice, dialog.Text);
         Assert.False(vm.ImportOutcomeIsFailure);
+        Assert.True(vm.ImportOutcomeIsWarning); // Not the green of a good import.
+        Assert.Equal(dialog.Caption, vm.ImportOutcomeTitle);
         Assert.Equal(dialog.Text, vm.ImportOutcomeMessage);
     }
 
@@ -435,6 +451,8 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.Equal([FileA, FileB], importer.Requested);
         Assert.False(vm.IsBusy);
         var summary = Assert.Single(_dialogs.Shown, d => d.Caption == "Import Cancelled").Text;
+        Assert.Equal("Import Cancelled", vm.ImportOutcomeTitle);
+        Assert.True(vm.ImportOutcomeIsWarning);
         Assert.StartsWith("Imported 0 of 3 files.", summary);
         Assert.Contains("you cancelled it", summary);
         Assert.Contains($"• {FileA}", summary);
@@ -602,6 +620,22 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
     private string ImportAllSummary() =>
         Assert.Single(_dialogs.Shown, d => d.Caption == "Import Complete").Text;
 
+    /// <summary>
+    /// The body of the one dialog of a batch that stopped (#1346): "Import Stopped" as a warning, and
+    /// the phone's notice has the same title, text and look.
+    /// </summary>
+    private string ImportStoppedSummary(DeviceLogsViewModel vm)
+    {
+        var (caption, text) = Assert.Single(_dialogs.Shown);
+        Assert.Equal("Import Stopped", caption);
+        Assert.Equal(MessageBoxImage.Warning, _dialogs.LastIcon);
+        Assert.Equal(caption, vm.ImportOutcomeTitle);
+        Assert.Equal(text, vm.ImportOutcomeMessage);
+        Assert.True(vm.ImportOutcomeIsWarning);
+        Assert.False(vm.ImportOutcomeIsFailure);
+        return text;
+    }
+
     /// <summary>Waits out the SD listing the current selection started.</summary>
     private static async Task Settle(DeviceLogsViewModel vm)
     {
@@ -708,12 +742,20 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
     {
         internal List<(string Caption, string Text)> Shown { get; } = [];
 
+        /// <summary>Runs when a dialog opens, so a test can read what the pane shows behind it.</summary>
+        internal Action? OnShow { get; set; }
+
         public Task<MessageBoxResult> ShowAsync(
             string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
         {
+            OnShow?.Invoke();
             Shown.Add((caption, messageBoxText));
+            LastIcon = icon;
             return Task.FromResult(MessageBoxResult.OK);
         }
+
+        /// <summary>The icon of the last dialog.</summary>
+        internal MessageBoxImage LastIcon { get; private set; }
     }
     #endregion
 }

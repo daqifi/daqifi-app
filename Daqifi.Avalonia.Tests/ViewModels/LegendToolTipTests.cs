@@ -119,9 +119,35 @@ public sealed class LegendToolTipTests
                                       && ((string?)a.Attribute("Command"))?.Contains("ToggleLoggedSeriesVisibilityCommand") == true));
 
         Assert.Equal("CharacterEllipsis", (string?)name.Attribute("TextTrimming"));
-        Assert.True(double.TryParse((string?)name.Attribute("MaxWidth"), System.Globalization.CultureInfo.InvariantCulture, out var maxWidth)
-                    && maxWidth > 0,
+        Assert.Equal("legendName", (string?)name.Attribute("Classes"));
+        // Two: the usual width, and the smaller one of a narrow window (#1279).
+        var maxWidths = root.Descendants()
+            .Where(e => e.Name.LocalName == "Style" && (string?)e.Attribute("Selector") == "TextBlock.legendName")
+            .Select(s => Assert.Single(s.Elements(), x => (string?)x.Attribute("Property") == "MaxWidth"))
+            .Select(x => double.Parse((string)x.Attribute("Value")!, System.Globalization.CultureInfo.InvariantCulture))
+            .ToList();
+        Assert.True(maxWidths.Count == 2 && maxWidths.TrueForAll(w => w > 0),
                     "the chip name must have a MaxWidth: its StackPanel gives it unlimited width, so TextTrimming alone never trims.");
+    }
+
+    /// <summary>
+    /// Issue #1279: the VISIBLE RANGE table cuts a long name so that the numbers stay in the card.
+    /// The row's tooltip shows the name and the device in full, then the source of the numbers.
+    /// </summary>
+    [Fact]
+    public void A_statistics_row_tooltip_shows_the_full_name_the_device_and_the_source()
+    {
+        var item = new LoggedSeriesLegendItem(LongName, LongName, "SN1", OxyColors.Red, true, new LineSeries(), new PlotModel())
+        {
+            DeviceLabel = "Kiln"
+        };
+        var raised = new List<string?>();
+        item.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        item.VisibleStats = VisibleRangeStats.Empty;
+
+        Assert.Contains(nameof(LoggedSeriesLegendItem.StatsToolTipText), raised);
+        Assert.Equal($"{LongName}\nKiln\n{VisibleRangeStats.Empty.SourceDescription}", item.StatsToolTipText);
     }
 
     /// <summary>

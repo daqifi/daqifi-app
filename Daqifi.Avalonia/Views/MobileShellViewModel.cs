@@ -1900,11 +1900,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // Stream the inputs that are active on the device: the set the picker and the Channels tab
         // both show (#838). The start does not change that set; it used to enable the picker's own
         // selection, which overwrote what the Channels tab had chosen. Digital inputs the Channels
-        // tab turned on stream, count and record too; only the analog inputs are plotted. Read from
+        // tab turned on stream, count, record and plot too (#1313). Read from
         // the CURRENT DataChannels (immune to instance churn), and snapshotted, because Core
         // re-syncs that list from its own thread.
         var inputs = ActiveStreamedInputs(device);
-        var analog = inputs.Where(c => c.Type == ChannelType.Analog).ToList();
         if (inputs.Count == 0)
         {
             Status = NoChannelSelected;
@@ -1924,7 +1923,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         try { device.TurnDeviceOn(); }
         catch { /* best-effort; InitializeStreaming still gates on IsStreaming */ }
 
-        // One series per selected input, keyed by analog input INDEX, not by instance: enabling
+        // One series per selected input, keyed by its type and INDEX, not by instance: enabling
         // channels makes the device re-sync DataChannels with fresh instances, and the render tick
         // re-subscribes the CURRENT ones (see CountSamplesFrom). Not by name either: the user can
         // rename a channel in the Channels pane at any time, and give two channels one name (#668,
@@ -1932,12 +1931,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // finished map; each series is shown (added to Series) below.
         Series.Clear();
         var capacity = Math.Clamp(SampleRate * PlotWindowSeconds, 600, MaximumPlotPoints);
-        var seriesByIndex = analog.ToDictionary(
-            channel => channel.Index,
-            channel => new ChannelSeries(channel.Name, SeriesColorArgb(channel), capacity));
+        var seriesByInput = inputs.ToDictionary(
+            channel => (channel.Type, channel.Index),
+            channel => new ChannelSeries(channel.Name, SeriesColorArgb(channel), capacity,
+                isDigital: channel.Type == ChannelType.Digital));
         StopCountingSamples();
         Interlocked.Exchange(ref _totalSamples, 0);
-        BeginCountingSamples(seriesByIndex);
+        BeginCountingSamples(seriesByInput);
 
         // Everything that arms the device is inside one try, so a failure anywhere in it lands on
         // the same cleanup: StopStream disarms counting and detaches every subscription. Each
@@ -1947,9 +1947,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         _shellWritesDeviceRate = true;
         try
         {
-            foreach (var channel in analog)
+            foreach (var channel in inputs)
             {
-                Series.Add(seriesByIndex[channel.Index]);
+                Series.Add(seriesByInput[(channel.Type, channel.Index)]);
             }
 
             // Count every channel the device will actually stream. Whatever the device streams is
@@ -2706,7 +2706,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// lets that callback tell it is stale and drop its sample instead of crediting it to a
     /// stream it did not belong to.
     /// </remarks>
-    private void BeginCountingSamples(IReadOnlyDictionary<int, ChannelSeries> seriesByIndex)
+    private void BeginCountingSamples(IReadOnlyDictionary<(ChannelType, int), ChannelSeries> seriesByInput)
     {
         lock (_countedChannels)
         {
@@ -2729,8 +2729,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             {
                 if (Volatile.Read(ref _countingGeneration) != generation) { return; }
                 if (!Volatile.Read(ref published)) { Volatile.Write(ref published, true); }
-                if (sender is not IChannel { Type: ChannelType.Analog } channel
-                    || !seriesByIndex.TryGetValue(channel.Index, out var series)) { return; }
+                if (sender is not IChannel { IsOutput: false } channel
+                    || !seriesByInput.TryGetValue((channel.Type, channel.Index), out var series)) { return; }
                 var ticks = sample.TimestampTicks;
                 var start = Interlocked.CompareExchange(ref origin, ticks, long.MinValue);
                 if (start == long.MinValue) { start = ticks; }

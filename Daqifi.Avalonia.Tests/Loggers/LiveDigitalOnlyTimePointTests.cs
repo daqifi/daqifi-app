@@ -57,7 +57,8 @@ public sealed class LiveDigitalOnlyTimePointTests : IDisposable
         DatabaseMigrator.ApplyMigrations(_contexts, path);
         _manager = new LoggingManager(_contexts, Path.Combine(_directory, "profiles.xml"))
         {
-            CurrentMode = LoggingMode.Stream
+            CurrentMode = LoggingMode.Stream,
+            MarshalToUiThread = action => action()
         };
         _writer = new DatabaseLogger(_contexts);
         typeof(DatabaseLogger)

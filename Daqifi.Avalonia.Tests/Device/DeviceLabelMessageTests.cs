@@ -23,7 +23,7 @@ public class DeviceLabelMessageTests
     {
         var device = new DroppableTestDevice(BenchSerial) { DeviceType = DeviceType.Nyquist1 };
 
-        var start = LoggingFleet.Start([device], new RecordingAppLogger());
+        var start = LoggingFleet.Start([device], DeviceMode.StreamToApp, new RecordingAppLogger());
 
         var refusal = Assert.Single(start.Refusals);
         Assert.Equal("Nyquist 1 E898", refusal.DeviceName);

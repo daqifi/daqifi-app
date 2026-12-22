@@ -418,10 +418,7 @@ public class DeviceRefusalCrashTests : IDisposable
 
     /// <summary>
     /// The rollback's own failure. A device that accepted the new mode and then refuses to go back
-    /// is left in the mode the app is about to stop claiming it is in — and
-    /// <c>LoggingFleet.Start</c> picks each device's command from its ACTUAL <c>Mode</c>, so on the
-    /// next start it would log to its SD card while the app showed "Stream to App", producing a run
-    /// that never reaches the desktop and that the user has no reason to look for on the card.
+    /// is left in the mode the app is about to stop claiming it is in.
     /// Saying "the mode was left as X" over that is false, so the stranded device is named too.
     /// </summary>
     [Fact]

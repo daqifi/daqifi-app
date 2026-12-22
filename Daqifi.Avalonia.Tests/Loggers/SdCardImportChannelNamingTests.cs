@@ -777,15 +777,26 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// The record the device makes when it starts a log is the channel set Core reports for it
     /// (daqifi-core#1100): the enabled analog and digital channels, ascending. Core also sets the
     /// digital port enable from its own set, so the app sends none of its own: the board gets one.
+    /// The record also keeps the scale expression of each channel that applies one (#1345): not one
+    /// that is off, and not one that the app refuses.
     /// </summary>
-    [Fact]
-    public async Task Starting_a_log_records_the_channels_Core_reports_and_sends_one_port_enable()
+    [Theory]
+    [InlineData("x * 2", false)]
+    [InlineData("x * * 2", true)]
+    public async Task Starting_a_log_records_the_channels_Core_reports_and_sends_one_port_enable(
+        string scaleOfAi7, bool ai7ScalingOn)
     {
         // Core 2.1.0 empties the device's error queue before an SD log start (daqifi-core#1131).
         using var device = new CoreBackedBenchDevice(analogInputs: 8, digitalChannels: 2, usb: true, answersErrorQueue: true);
         device.DeviceSerialNo = "SD917" + Guid.NewGuid().ToString("N");
-        device.AddChannel(device.AddAnalogInput(7, "AI7"));
-        device.AddChannel(device.AddAnalogInput(5, "AI5"));
+        var ai7 = device.AddAnalogInput(7, "AI7");
+        var ai5 = device.AddAnalogInput(5, "AI5");
+        device.AddChannel(ai7);
+        device.AddChannel(ai5);
+        ai5.ScaleExpression = "x * 10 + 5";
+        ai5.IsScalingActive = true;
+        ai7.ScaleExpression = scaleOfAi7;
+        ai7.IsScalingActive = ai7ScalingOn;
         device.SwitchMode(DeviceMode.LogToDevice);
 
         await Task.Run(device.StartSdCardLogging).WaitAsync(TimeSpan.FromSeconds(30));
@@ -796,6 +807,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         Assert.NotNull(recorded);
         Assert.Equal([5, 7], recorded.Analog);
         Assert.Empty(recorded.Digital);
+        Assert.Equal(new Dictionary<int, string> { [5] = "x * 10 + 5" }, recorded.Scales);
     }
 
     /// <summary>The record is found by serial and file name, and survives a new store instance.</summary>    /// <summary>The record is found by serial and file name, and survives a new store instance.</summary>

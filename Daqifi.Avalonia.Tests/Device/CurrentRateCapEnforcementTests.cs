@@ -661,7 +661,7 @@ public class CurrentRateCapEnforcementTests
         harness.Transport.ClearSent();
 
         var stopwatch = Stopwatch.StartNew();
-        var start = LoggingFleet.Start([device], new Daqifi.Avalonia.Tests.RecordingAppLogger());
+        var start = LoggingFleet.Start([device], DeviceMode.StreamToApp, new Daqifi.Avalonia.Tests.RecordingAppLogger());
         stopwatch.Stop();
 
         Assert.True(

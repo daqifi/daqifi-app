@@ -27,10 +27,9 @@ public partial class ConnectionDialog : Window
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
 
-        // Tunnel, not the bubbling KeyDown attribute the other handlers use: the list handles Enter
-        // itself on the way back up, so a bubbling handler never sees it.
-        DeviceList.AddHandler(KeyDownEvent, DeviceList_KeyDown, RoutingStrategies.Tunnel);
-        SerialList.AddHandler(KeyDownEvent, DeviceList_KeyDown, RoutingStrategies.Tunnel);
+        // Tunnel, not the bubbling KeyDown attribute that Escape uses: a list handles Enter itself on
+        // the way back up, so a bubbling handler never sees it.
+        AddHandler(KeyDownEvent, Window_EnterKeyDown, RoutingStrategies.Tunnel);
     }
 
     // WPF's DependencyPropertyChangedEventArgs (with NewValue) → Avalonia's plain EventHandler;
@@ -104,30 +103,31 @@ public partial class ConnectionDialog : Window
         TryExecute(ConnectCommandFor(list), new[] { device });
     }
 
-    // Enter on the selected rows connects them, as the Connect button does.
-    private void DeviceList_KeyDown(object? sender, KeyEventArgs e)
+    // Enter presses the Connect button of the tab that shows, wherever the focus is (#1306). Not
+    // IsDefault on the buttons: a focused list row takes Enter before a default button does.
+    private void Window_EnterKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter || sender is not ListBox { SelectedItems.Count: > 0 } list) { return; }
+        if (e.Key != Key.Enter || DataContext is not ConnectionDialogViewModel vm) { return; }
 
-        e.Handled = true;
-        TryExecute(ConnectCommandFor(list), list.SelectedItems);
-    }
+        // Each tab has its own command, so a connect that runs does not stop the one of another tab.
+        if (vm.IsCommandRunning)
+        {
+            e.Handled = true;
+            return;
+        }
 
-    // Enter in a manual field presses that tab's Connect button.
-    private void ManualIpInput_KeyDown(object? sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.Enter) { return; }
+        // A focused button keeps its own Enter.
+        if ((e.Source as Visual)?.FindAncestorOfType<Button>(includeSelf: true) != null) { return; }
 
-        e.Handled = true;
-        TryExecute((DataContext as ConnectionDialogViewModel)?.ConnectManualWifiCommand, null);
-    }
-
-    private void ManualPortInput_KeyDown(object? sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.Enter) { return; }
-
-        e.Handled = true;
-        TryExecute((DataContext as ConnectionDialogViewModel)?.ConnectManualSerialCommand, null);
+        e.Handled = vm.SelectedTabIndex switch
+        {
+            ConnectionDialogViewModel.WiFiTabIndex => TryExecute(vm.ConnectCommand, vm.SelectedWiFiDevices),
+            ConnectionDialogViewModel.ManualWiFiTabIndex => TryExecute(vm.ConnectManualWifiCommand, null),
+            ConnectionDialogViewModel.UsbTabIndex => TryExecute(vm.ConnectSerialCommand, vm.SelectedSerialDevices),
+            ConnectionDialogViewModel.ManualUsbTabIndex => TryExecute(vm.ConnectManualSerialCommand, null),
+            // The Firmware tab: Enter must not lead to an update.
+            _ => false,
+        };
     }
 
     private ICommand? ConnectCommandFor(ListBox list) =>
@@ -137,8 +137,11 @@ public partial class ConnectionDialog : Window
 
     // CanExecute first, as a button does: an async command refuses while it is already running, so a
     // second Enter during a connect does not start a second one.
-    private static void TryExecute(ICommand? command, object? parameter)
+    private static bool TryExecute(ICommand? command, object? parameter)
     {
-        if (command?.CanExecute(parameter) == true) { command.Execute(parameter); }
+        if (command?.CanExecute(parameter) != true) { return false; }
+
+        command.Execute(parameter);
+        return true;
     }
 }

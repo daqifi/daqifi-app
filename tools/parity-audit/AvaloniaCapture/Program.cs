@@ -676,7 +676,10 @@ internal static partial class AvaloniaCapture
     // made one column of 16 rows. This check streams 16 seeded channels (AI0 to AI15) on the real
     // shell at 1.3x text at the A16's 384 x 800 and at 640 x 360, then renames AI15 to PWMOUT at
     // 360 x 740, and reads LivePlot.TracesHeight. In that order, because the legend's column width
-    // only grows while one series list is shown. It saves no screen, and it puts the view model,
+    // only grows while one series list is shown. Then it streams one digital input with no analog one,
+    // which was an empty grey box (#1313), and sets of digital inputs with gaps in their numbers: each
+    // must have its name in the legend or at its lane (review of PR #1338, LivePlot.NamedLanes). It
+    // saves no screen, and it puts the view model,
     // the text size and the window size back.
     private static void CheckLegendKeepsTraces(MobileMainView mobile, Window host)
     {
@@ -715,11 +718,39 @@ internal static partial class AvaloniaCapture
                 seen.Add(string.Create(CultureInfo.InvariantCulture,
                     $"{width}x{height}{(width == 360 ? " (PWMOUT)" : "")} {plot.TracesHeight:0} px"));
             }
+
+            var redraw = typeof(MobileShellView).GetMethod("RedrawPlot", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            foreach (var (analog, digital) in new[] { (0, 1), (0, 14), (4, 4), (16, 14) })
+            {
+                vm.Series.Clear();
+                for (var i = 0; i < analog; i++) { vm.Series.Add(Seeded($"AI{i}", i)); }
+                for (var i = 0; i < digital; i++)
+                {
+                    // DIO1, DIO2, DIO4, DIO5, DIO7, ...
+                    var series = new ChannelSeries($"DIO{1 + i + i / 2}", 0xFF1976D2, 100, isDigital: true);
+                    for (var k = 0; k < 100; k++) { series.Append(k / 10 % 2, k * 0.01); }
+                    vm.Series.Add(series);
+                }
+                foreach (var (width, height) in new[] { (384, 800), (820, 360), (640, 360), (360, 740), (326, 235), (240, 220), (221, 220) })
+                {
+                    Resize(host, width, height);
+                    // A redraw can ask for a higher plot, and the next one draws it. The last three
+                    // sizes are pop-up windows of a Galaxy phone. The two smallest can be too narrow for
+                    // the names and a trace, and the plot must say so then.
+                    for (var k = 0; k < 5; k++) { redraw.Invoke(shell, [true]); Pump(); Encode(host); }
+                    ok &= plot.TracesHeight >= 1 && (plot.TooNarrow
+                        ? width <= 240
+                        : plot.NamedLanes == digital && plot.TracesWidth >= 39);
+                    seen.Add(string.Create(CultureInfo.InvariantCulture,
+                        $"{width}x{height} {analog} AI + {digital} DIO {plot.TracesWidth:0}x{plot.TracesHeight:0} px, {(plot.TooNarrow ? "says too narrow" : $"{plot.NamedLanes} named")}"));
+                }
+            }
         }
         finally
         {
             Daqifi.Avalonia.Services.FontScale.ApplyToApplication(1.0);
             vm.IsStreaming = false;
+            plot.MinHeight = 0;
             vm.Series.Clear();
             vm.IsConnected = false;
             vm.ConnectedDeviceName = "";
@@ -729,7 +760,7 @@ internal static partial class AvaloniaCapture
 
         if (!ok) { _failed = true; }
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} at 1.3x, 16 channels: traces " +
-                          $"{string.Join(", ", seen)} (each must be at least 1 px)");
+                          $"{string.Join(", ", seen)} (each must be at least 1 px, and have the name of each digital input)");
     }
 
     // ---- Mobile: the landscape rate row follows an in-place text-size change (#982 review) ----
@@ -1211,7 +1242,7 @@ internal static partial class AvaloniaCapture
         var shell = mobile.FindControl<MobileShellView>("StreamView");
         var notice = shell?.FindControl<TextBlock>("RateNoticeText");
         var plot = shell?.FindControl<LivePlot>("Plot");
-        var recRow = shell?.FindControl<StackPanel>("RecRow");
+        var recRow = shell?.FindControl<Control>("RecRow");
         var status = shell?.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Classes.Contains("status"));
         var redrawPlot = typeof(MobileShellView).GetMethod("RedrawPlot", BindingFlags.Instance | BindingFlags.NonPublic);
         if (shell?.DataContext is not MobileShellViewModel vm || notice is null || plot is null || recRow is null
@@ -1719,6 +1750,8 @@ internal static partial class AvaloniaCapture
         CheckConnectionLayout(mobile, host);
         CheckDeviceBarNamesFit(mobile, host);
         CheckLegendKeepsTraces(mobile, host);
+        // Split screen and pop-up windows: see SmallWindowControls.cs (#1302).
+        CheckSmallWindowControls(mobile, host);
         if (NavClick(mobile, "NavChannels")) { Capture("mobile-portrait-2-channels", host); }
         if (NavClick(mobile, "NavStorage"))  { Capture("mobile-portrait-3-storage", host, StorageLoaded(mobile)); }
         if (NavClick(mobile, "NavProfiles")) { Capture("mobile-portrait-4-profiles", host); }
@@ -1765,8 +1798,13 @@ internal static partial class AvaloniaCapture
             CheckSessionPlotHeightInLandscape(mobile, host);
             CheckStatusBannerFits(mobile, host);
             CheckBusyOverlayInView(mobile, host); // BusyOverlayInView.cs (#1327)
+            CheckSessionQuestionsFit(mobile, host); // ConfirmQuestionFits.cs
         }
-        if (NavClick(mobile, "RailProfiles")) { Capture("mobile-landscape-4-profiles", host); }
+        if (NavClick(mobile, "RailProfiles"))
+        {
+            Capture("mobile-landscape-4-profiles", host);
+            CheckProfileQuestionsFit(mobile, host); // ConfirmQuestionFits.cs
+        }
         CheckRailFits(mobile, host);
         if (NavClick(mobile, "RailStream"))
         {
@@ -1784,6 +1822,7 @@ internal static partial class AvaloniaCapture
         CheckChannelsScanGoesToLiveGraph(mobile);
         CheckDeviceLogsFolderShows(mobile, host);
         CheckSdCardOutcomeShows(mobile, host);
+        CheckImportNoticeTitleShows(mobile, host); // ImportNoticeTitleShows.cs (#1346)
         // After the last mobile capture: see NotificationBadgeClear.cs (#1305).
         CheckNotificationBadgeClear(mobile, host);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
@@ -2635,28 +2674,26 @@ internal static partial class AvaloniaCapture
     // reads that text and the whole notice is on screen, with its OPEN and close buttons, at
     // 1440x900 and at the window's minimum size. (The desktop has no text scale: FontScale is the
     // phone's.) Then OPEN, pressed after the user left Logged Data on its SD card tab, must show
-    // the ON THIS COMPUTER tab, and both tabs must still select by a click after it. It saves no
+    // the ON THIS COMPUTER tab, and both tabs must still select by a click after it. The notice of a
+    // recording to the SD card (#1318) must fit too, and its OPEN must show the SD card tab. It saves no
     // screen: a new screen also needs the count in the workflow. It puts
     // the notice, the tab and the window size back as it found them.
     private static void CheckRecordingNoticeFits(Window? main)
     {
         const string name = "livegraph-recording-notice";
         var show = typeof(DaqifiViewModel).GetMethod("ShowRecordingOutcome", BindingFlags.Instance | BindingFlags.NonPublic);
-        if (main?.DataContext is not DaqifiViewModel vm || show is null || MinimumWindowSize(main) is not { } minimum)
+        var showText = typeof(DaqifiViewModel).GetMethod("SetRecordingOutcome", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (main?.DataContext is not DaqifiViewModel vm || show is null || showText is null || MinimumWindowSize(main) is not { } minimum)
         {
             _failed = true;
-            Console.WriteLine($"[FAIL] {name}: no MainWindow DaqifiViewModel, ShowRecordingOutcome or minimum size");
+            Console.WriteLine($"[FAIL] {name}: no MainWindow DaqifiViewModel, notice method or minimum size");
             return;
         }
 
         var cut = new List<string>();
-        try
+        // Every part of the notice is on screen, at both window sizes.
+        void RequireWhole(string what)
         {
-            Set(vm, "SelectedIndex", 0);
-            show.Invoke(vm, [new Daqifi.Desktop.Logger.LoggingSession(1, "Session 1"), Task.FromResult<long?>(3824)]);
-            Pump();
-            RequireRenderedText(main, name, "RecordingOutcomeText", "Session 1 saved: 3,824 samples.");
-
             foreach (var (width, height) in new[] { DesktopSize, minimum })
             {
                 Resize(main, width, height);
@@ -2670,9 +2707,19 @@ internal static partial class AvaloniaCapture
                                 && p.X + part.Bounds.Width <= main.Bounds.Width + 0.5
                                 && p.Y + part.Bounds.Height <= main.Bounds.Height + 0.5
                                 && part.Bounds.Height >= part.DesiredSize.Height - part.Margin.Top - part.Margin.Bottom - 0.5;
-                    if (!whole) { cut.Add($"{id} at {width}x{height}"); }
+                    if (!whole) { cut.Add($"{what}: {id} at {width}x{height}"); }
                 }
             }
+        }
+
+        try
+        {
+            Set(vm, "SelectedIndex", 0);
+            show.Invoke(vm, [new Daqifi.Desktop.Logger.LoggingSession(1, "Session 1"), Task.FromResult<long?>(3824)]);
+            Pump();
+            RequireRenderedText(main, name, "RecordingOutcomeText", "Session 1 saved: 3,824 samples.");
+
+            RequireWhole("a recording to the computer");
 
             // OPEN from the SD card tab comes back to ON THIS COMPUTER, where the recording is
             // (review of PR #1244), and the user can still switch tabs after it.
@@ -2720,6 +2767,41 @@ internal static partial class AvaloniaCapture
                     }
                 }
             }
+
+            // After a recording to the SD card (#1318): the same notice, with its own button, which
+            // shows the DAQiFi SD CARD tab. The first text is the one for a device that did not
+            // confirm its log.
+            var recorder = SeedSerialDevice();
+            foreach (var (text, warning) in new[]
+                     {
+                         ("The device did not confirm that the log on the SD card is closed. To check it, open Logged Data, DAQiFi SD CARD.", true),
+                         ("Logging to the SD card stopped (0:08). To get the log, open Logged Data, DAQiFi SD CARD.", false),
+                     })
+            {
+                Set(vm, "SelectedIndex", 0);
+                showText.Invoke(vm, [text, warning, null]);
+                Set(vm, nameof(DaqifiViewModel.RecordingOutcomeDevice), recorder);
+                Pump();
+                RequireRenderedText(main, name, "RecordingOutcomeText", text);
+                RequireWhole(text);
+                var open = main.GetVisualDescendants().OfType<Button>()
+                    .FirstOrDefault(b => AutomationProperties.GetAutomationId(b) == "OpenRecordingOutcomeButton");
+                if (open?.Content as string != "OPEN SD CARD LOGS") { cut.Add($"the SD card button reads '{open?.Content}'"); }
+            }
+
+            // OPEN needs the device that recorded in the pane's list.
+            vm.DeviceLogsViewModel.ConnectedDevices.Add(recorder);
+            vm.OpenRecordingOutcomeCommand.Execute(null);
+            Pump();
+            vm.DeviceLogsViewModel.ConnectedDevices.Remove(recorder);
+            vm.DeviceLogsViewModel.SelectedDevice = null!;
+            if (vm.SelectedIndex != 1 || Tab(DeviceLogsTabId)?.IsChecked != true || Tab("AppLogsTab")?.IsChecked == true)
+            {
+                cut.Add("OPEN SD CARD LOGS does not show the SD card tab");
+            }
+
+            vm.IsComputerLogsTabSelected = true;
+            Pump();
         }
         finally
         {

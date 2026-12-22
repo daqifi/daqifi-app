@@ -9,6 +9,8 @@ using Daqifi.Desktop.Services;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 using IStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
+using SdOperationBlockedException = Daqifi.Desktop.Device.SdOperationBlockedException;
+using SdOperationBlockedReason = Daqifi.Desktop.Device.SdOperationBlockedReason;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
 
@@ -124,6 +126,21 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
         var dialog = Assert.Single(_dialogs.Shown);
         Assert.Equal("Import Failed", dialog.Caption);
         Assert.Equal(dialog.Text, vm.ImportOutcomeMessage);
+    }
+
+    /// <summary>#1307: "Downloading ..." stayed behind the dialog although nothing downloaded.</summary>
+    [Fact]
+    public async Task The_busy_overlay_is_gone_when_the_dialog_opens()
+    {
+        var (vm, importer) = await PaneWithOneFile();
+        importer.Failures[TheFile] = new SdOperationBlockedException(SdOperationBlockedReason.Streaming);
+        bool? busy = null;
+        _dialogs.OnShow = () => busy = vm.IsBusy;
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+
+        Assert.False(busy);
+        Assert.True(vm.HasSdCardBusy);
     }
 
     /// <summary>
@@ -340,6 +357,8 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
 
         Assert.False(vm.HasImportOutcome);
         Assert.False(vm.ImportOutcomeIsFailure);
+        Assert.False(vm.ImportOutcomeIsWarning);
+        Assert.Equal(string.Empty, vm.ImportOutcomeTitle);
         Assert.Equal(string.Empty, vm.ImportOutcomeMessage);
     }
 
@@ -503,6 +522,8 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
     [InlineData("HasImportOutcome")]
     [InlineData("ImportOutcomeMessage")]
     [InlineData("ImportOutcomeIsFailure")]
+    [InlineData("ImportOutcomeIsWarning")]
+    [InlineData("ImportOutcomeTitle")]
     [InlineData("ClearImportOutcomeCommand")]
     [InlineData("CanOpenImportedSession")]
     [InlineData("OpenImportedSessionCommand")]
@@ -616,12 +637,16 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
         /// <summary>Each dialog, with the label of its action button, or null for OK only.</summary>
         internal List<(string Caption, string Text, string? Action)> Shown { get; } = [];
 
+        /// <summary>Runs when a dialog opens, so a test can read what the pane shows behind it.</summary>
+        internal Action? OnShow { get; set; }
+
         /// <summary>The button a dialog with an action answers with.</summary>
         internal MessageBoxResult ActionAnswer { get; set; } = MessageBoxResult.OK;
 
         public Task<MessageBoxResult> ShowAsync(
             string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
         {
+            OnShow?.Invoke();
             Shown.Add((caption, messageBoxText, null));
             return Task.FromResult(MessageBoxResult.OK);
         }

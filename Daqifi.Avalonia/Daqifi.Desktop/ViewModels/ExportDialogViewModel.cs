@@ -803,76 +803,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// </summary>
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.OpenExportLocation
-    private void OpenExportLocation()
-    {
-        try
-        {
-            if (string.IsNullOrWhiteSpace(ExportFilePath)) { return; }
-
-            if (Directory.Exists(ExportFilePath))
-            {
-                RevealInFileManager(ExportFilePath, selectTarget: false);
-            }
-            else if (File.Exists(ExportFilePath))
-            {
-                RevealInFileManager(ExportFilePath, selectTarget: true);
-            }
-            else
-            {
-                var directory = Path.GetDirectoryName(ExportFilePath);
-                if (!string.IsNullOrEmpty(directory) && Directory.Exists(directory))
-                {
-                    RevealInFileManager(directory, selectTarget: false);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Instance.Warning(ex, $"Could not open export location '{ExportFilePath}'.");
-        }
-    }
-
-    /// <summary>
-    /// Shows <paramref name="path"/> in the host's file manager. Upstream hard-codes
-    /// <c>explorer.exe</c>, which is inert on the non-Windows desktops this port exists to serve,
-    /// so the launcher is chosen per OS: Explorer on Windows, Finder (<c>open</c>) on macOS, and
-    /// the desktop-portal handler (<c>xdg-open</c>) on Linux.
-    /// </summary>
-    /// <param name="path">Absolute path to a file or a directory.</param>
-    /// <param name="selectTarget">When true, <paramref name="path"/> is a file that should be
-    /// revealed inside its folder rather than opened. <c>xdg-open</c> has no reveal verb, so on
-    /// Linux this degrades to opening the containing folder.</param>
-    private static void RevealInFileManager(string path, bool selectTarget)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            // Explorer's /select takes one comma-joined argument and rejects the escaping
-            // ArgumentList would apply, so this one keeps the raw argument string.
-            var arguments = selectTarget ? $"/select,\"{path}\"" : $"\"{path}\"";
-            ExternalLaunch.Start(new ProcessStartInfo("explorer.exe", arguments) { UseShellExecute = true })?.Dispose();
-            return;
-        }
-
-        var startInfo = new ProcessStartInfo { UseShellExecute = false };
-
-        if (OperatingSystem.IsMacOS())
-        {
-            // Absolute path on purpose: a .app launched from Finder inherits a minimal PATH, and
-            // /usr/bin/open is a fixed location on macOS. "-R" is Finder's reveal-and-select verb,
-            // the direct analogue of Explorer's "/select,".
-            startInfo.FileName = "/usr/bin/open";
-            if (selectTarget) { startInfo.ArgumentList.Add("-R"); }
-            startInfo.ArgumentList.Add(path);
-        }
-        else
-        {
-            // Resolved from PATH: xdg-open's location varies by distribution.
-            startInfo.FileName = "xdg-open";
-            startInfo.ArgumentList.Add(selectTarget ? Path.GetDirectoryName(path) ?? path : path);
-        }
-
-        ExternalLaunch.Start(startInfo)?.Dispose();
-    }
+    private void OpenExportLocation() => ExternalLaunch.ShowInFileManager(ExportFilePath);
 
     /// <returns>Whether the CSV was written; see <see cref="OptimizedLoggingSessionExporter.ExportLoggingSession"/>.</returns>
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.ExportAllSamples

@@ -184,6 +184,20 @@ public class SummaryFlyoutBindingTests
     }
 
     /// <summary>
+    /// A long channel name spans into the empty star column and ends in an ellipsis (#1279). In the
+    /// Auto column alone it pushed all the figures of its channel out of the drawer.
+    /// </summary>
+    [Fact]
+    public void A_long_channel_name_does_not_widen_the_label_column()
+    {
+        var name = Root().Descendants().Single(e => (string?)e.Attribute("Text") == "{Binding Name}");
+
+        Assert.Equal("2", (string?)name.Attribute("Grid.ColumnSpan"));
+        Assert.Equal("CharacterEllipsis", (string?)name.Attribute("TextTrimming"));
+        Assert.Equal("{Binding Name}", (string?)name.Attribute("ToolTip.Tip"));
+    }
+
+    /// <summary>
     /// The other half of the same fact, stated where a reader of the view will look for it: neither
     /// template declares a scope. This is not a style rule — it is the difference between the
     /// compiler's inference and an override of it, so a declaration appearing here later should be
@@ -333,22 +347,26 @@ public class SummaryFlyoutBindingTests
     /// while the device is measuring (<c>!IsMeasuring</c>). The rate and latency cells changed their
     /// paths (<c>SampleRateText</c> and the three latency texts), not their count.
     /// </para>
+    ///
+    /// <para>
+    /// 34 to 35 for #1279, in the inferred channel scope: the name's tooltip shows it in full.
+    /// </para>
     /// </summary>
     [Fact]
-    public void All_thirty_four_bindings_are_compile_checked()
+    public void All_thirty_five_bindings_are_compile_checked()
     {
         var bindings = Root().DescendantsAndSelf()
             .SelectMany(element => element.Attributes())
             .Count(attribute => attribute.Value.TrimStart().StartsWith("{Binding", StringComparison.Ordinal));
 
-        Assert.Equal(34, bindings);
+        Assert.Equal(35, bindings);
     }
 
     /// <summary>
     /// The hole the two tests above leave between them: <c>x:CompileBindings</c> is <b>inherited and
     /// overridable per subtree</b>, and neither of them looks below the root.
     /// <see cref="The_view_declares_its_data_type"/> reads the root attribute only, and
-    /// <see cref="All_thirty_four_bindings_are_compile_checked"/> counts binding text, which an
+    /// <see cref="All_thirty_five_bindings_are_compile_checked"/> counts binding text, which an
     /// opted-out binding still contributes to. Found by Qodo on PR #335 and measured there:
     /// <c>x:CompileBindings="False"</c> on a subtree plus a binding to a member that does not exist is
     /// <c>0 Error(s)</c> with every test green — the same defect this PR removes, one layer up.

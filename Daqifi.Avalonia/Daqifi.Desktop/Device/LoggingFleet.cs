@@ -43,11 +43,8 @@ public sealed record FleetCommandResult(
     /// so this is always empty for a start or a stop.
     /// </summary>
     /// <remarks>
-    /// Reported rather than swallowed because the consequence outlives the message:
-    /// <see cref="LoggingFleet.Start"/> picks each device's command from its ACTUAL
-    /// <see cref="IStreamingDevice.Mode"/>, so a device stranded in <c>LogToDevice</c> would log
-    /// to its SD card on the next start while the app showed "Stream to App" — a run whose data
-    /// never reaches the desktop and which the user has no reason to look for on the card.
+    /// Reported rather than swallowed because the device is not where the app says it is. The next
+    /// <see cref="LoggingFleet.Start"/> tries to move it again, and refuses it if it will not move.
     /// </remarks>
     public IReadOnlyList<DeviceCommandRefusal> Stranded { get; init; } = [];
 
@@ -113,22 +110,51 @@ public sealed record FleetCommandResult(
 public static class LoggingFleet
 {
     /// <summary>
-    /// Starts logging on every device, each in whichever mode it is currently in.
+    /// Starts logging on every device in <paramref name="mode"/>, the mode the app shows.
     /// </summary>
+    /// <remarks>
+    /// A device in the other mode is moved first, and one that cannot move is refused. It never
+    /// starts in its own mode: a device that streams while the app is in Log to Device mode records
+    /// nowhere, because the app drops its samples and nothing goes to the SD card (#1352).
+    /// </remarks>
     /// <param name="devices">The connected fleet. Enumerated once, up front.</param>
+    /// <param name="mode">The mode of the app.</param>
     /// <param name="appLogger">Logger for the per-device diagnostics.</param>
-    public static FleetCommandResult Start(IEnumerable<IStreamingDevice> devices, IAppLogger appLogger)
+    public static FleetCommandResult Start(
+        IEnumerable<IStreamingDevice> devices,
+        DeviceMode mode,
+        IAppLogger appLogger)
         => Issue(devices, appLogger, "start logging on", device =>
         {
-            if (device.Mode == DeviceMode.StreamToApp)
+            if (device.Mode != mode)
+            {
+                device.SwitchMode(mode);
+            }
+
+            if (mode == DeviceMode.StreamToApp)
             {
                 device.InitializeStreaming();
             }
-            else if (device.Mode == DeviceMode.LogToDevice)
+            else
             {
                 device.StartSdCardLogging();
             }
         });
+
+    /// <summary>
+    /// Moves each device that is not in <paramref name="mode"/> to it, and leaves the others alone.
+    /// A new device object always starts in Stream to App, so this gives it the mode of the app.
+    /// </summary>
+    /// <remarks>No rollback, unlike <see cref="SwitchMode"/>: the caller decides what a refusal means.</remarks>
+    /// <param name="devices">The connected fleet. Enumerated once, up front.</param>
+    /// <param name="mode">The mode of the app.</param>
+    /// <param name="appLogger">Logger for the per-device diagnostics.</param>
+    public static FleetCommandResult MatchMode(
+        IEnumerable<IStreamingDevice> devices,
+        DeviceMode mode,
+        IAppLogger appLogger)
+        => Issue(devices.Where(device => device.Mode != mode), appLogger, $"set {mode} logging mode on",
+            device => device.SwitchMode(mode));
 
     /// <summary>
     /// Stops logging on every device, each in whichever mode it is currently in.
@@ -226,8 +252,7 @@ public static class LoggingFleet
             {
                 // Recorded, not just logged. The rollback is what entitles the caller to say the
                 // fleet was left alone, and a device that would not go back makes that untrue —
-                // it stays in the new mode, and Start picks each device's command from its actual
-                // Mode, so it would log somewhere the UI is not showing.
+                // it stays in the new mode, which the UI is not showing.
                 appLogger.Warning(
                     rollbackException,
                     $"Failed to roll back logging mode for {Describe(device)}; it is stranded in {device.Mode}.");
