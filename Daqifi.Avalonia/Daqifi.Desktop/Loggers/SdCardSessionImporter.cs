@@ -1164,7 +1164,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         // (RawAdcCodesScaled). A value the device calibrated itself (a .bin float, a CSV value in
         // volts or millivolts) is not in raw ADC codes, so it is volts either way (daqifi-core#1089).
         // The session has one mark for all its rows, so the first analog reading sets the unit of the
-        // log, and an entry in the other unit is left out (#1345). Null until that reading.
+        // log, and an analog value in the other unit is left out (#1345). Null until that reading.
         bool? logIsRawCounts = null;
         long otherUnit = 0;
         bool RawCounts() => logIsRawCounts == true;
@@ -1298,19 +1298,6 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 }
 
                 sampleIndex++;
-
-                if (entry.AnalogValues.Count > 0)
-                {
-                    var isRawCounts = !logSession.RawAdcCodesScaled
-                                      && entry.SourceAnalogValueUnit == SdCardAnalogValueUnit.RawAdcCodes;
-                    logIsRawCounts ??= isRawCounts;
-                    if (isRawCounts != logIsRawCounts)
-                    {
-                        otherUnit += entry.AnalogValues.Count;
-                        continue;
-                    }
-                }
-
                 timestampQuality.Observe(entry);
 
                 if (analogChannels == null && entry.AnalogValues.Count > 0)
@@ -1323,9 +1310,22 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 // A JSON log names the channels reading by reading, so each entry's own list wins.
                 var entryChannels = entry.AnalogChannelNumbers ?? analogChannels;
 
+                var isRawCounts = !logSession.RawAdcCodesScaled
+                                  && entry.SourceAnalogValueUnit == SdCardAnalogValueUnit.RawAdcCodes;
+                if (entry.AnalogValues.Count > 0)
+                {
+                    logIsRawCounts ??= isRawCounts;
+                }
+
                 // Create analog samples
                 for (var i = 0; i < entry.AnalogValues.Count; i++)
                 {
+                    if (isRawCounts != logIsRawCounts)
+                    {
+                        otherUnit++;
+                        continue;
+                    }
+
                     // The live path's rule (#294, SessionSampleWriter.Add): SQLite's REAL has no
                     // NaN and Microsoft.Data.Sqlite refuses to bind one, so a NaN in the batch
                     // failed the whole import — everything the parser had not reached yet was

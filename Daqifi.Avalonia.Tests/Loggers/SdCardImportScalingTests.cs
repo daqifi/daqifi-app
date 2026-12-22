@@ -196,6 +196,53 @@ public sealed class SdCardImportScalingTests : IDisposable
     }
 
     /// <summary>
+    /// The digital readings of an entry have no unit, so they stay when its analog values are left out
+    /// (review of PR #1350), also when only the log itself says which digital channel was on.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_log_with_two_units_keeps_all_its_digital_readings(bool digitalRecorded)
+    {
+        var digitalPortsOnly = new SdCardDeviceConfiguration
+        {
+            AnalogPortCount = 0,
+            DigitalPortCount = 16,
+            TimestampFrequencyHz = 0,
+            DeviceSerialNumber = Serial,
+            DevicePartNumber = "Nq1",
+            FirmwareVersion = null,
+            CalibrationValues = null,
+        };
+        var log = new SdCardLogSession(FileName, DateTime.UtcNow, digitalPortsOnly, Alternating());
+
+        var result = await Importer().ImportSessionAsync(
+            log, progress: null, CancellationToken.None,
+            new SdCardSessionImporter.ImportChannelHints(Digital: digitalRecorded ? [0] : null));
+
+        Assert.Equal([1000, 1000], ValuesOf(result, "AI0"));
+        Assert.Equal([0, 1, 0, 1], ValuesOf(result, "DI0"));
+
+        static async IAsyncEnumerable<SdCardLogEntry> Alternating()
+        {
+            for (var i = 0; i < 4; i++)
+            {
+                var raw = i % 2 == 0;
+                yield return new SdCardLogEntry
+                {
+                    Timestamp = new DateTime(2026, 12, 21).AddMilliseconds(i * 10),
+                    AnalogValues = [raw ? 1000 : 2],
+                    DigitalData = raw ? 0u : 1u,
+                    HasDigitalData = true,
+                    AnalogTimestamps = null,
+                    SourceAnalogValueUnit = raw ? SdCardAnalogValueUnit.RawAdcCodes : SdCardAnalogValueUnit.Volts,
+                };
+                await Task.Yield();
+            }
+        }
+    }
+
+    /// <summary>
     /// A valid expression can have no result for some values. They are left out, as in a live
     /// recording (#540), and never stored as volts beside scaled values.
     /// </summary>
