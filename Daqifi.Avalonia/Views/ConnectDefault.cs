@@ -137,12 +137,15 @@ internal sealed class ConnectDefault(
     }
 
     /// <summary>Whether every channel is on, or the window ended and the timer is late.</summary>
-    private bool IsOver(Landing landing) =>
-        // The device's current channels, not the ones that were asked for: it can replace the instances.
-        landing.Device.DataChannels.ToList()
-            .Where(c => CanWaitFor(c) && landing.Keys.Contains((c.Type, c.Index)))
-            .All(c => c.IsActive)
-        || clock().GetElapsedTime(landing.RequestedAt) >= Window;
+    private bool IsOver(Landing landing)
+    {
+        // The device's current channels, not the ones that were asked for: it can replace the
+        // instances. Core does that on its own thread (Clear and AddRange), so an entry can be null
+        // or missing for a moment, and then the channel does not count as on.
+        var channels = landing.Device.DataChannels.ToList();
+        return landing.Keys.All(key => channels.Exists(c => c is { IsActive: true } && CanWaitFor(c) && (c.Type, c.Index) == key))
+            || clock().GetElapsedTime(landing.RequestedAt) >= Window;
+    }
 
     /// <summary>Any channel but an analog output, which shares its type and number with an analog input.</summary>
     private static bool CanWaitFor(IChannel channel) => !(channel.Type == ChannelType.Analog && channel.IsOutput);
