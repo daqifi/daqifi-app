@@ -40,7 +40,7 @@ public partial class DaqifiViewModel
     /// its log (<see cref="LoggingFleet.Stop"/> reads the mode).
     /// </summary>
     private ClosingSdRecording SdRecordingAboutToClose() => new(
-        ConnectedDevices.Where(d => d.Mode == DeviceMode.LogToDevice && IsKnownToBeSdLogging(d)).ToList(),
+        ConnectedDevices.Where(d => d.Mode == DeviceMode.LogToDevice && _loggingDevices.IsKnownToBeSdLogging(d)).ToList(),
         _isLogging ? _runClock?.Elapsed : null);
 
     /// <summary>
