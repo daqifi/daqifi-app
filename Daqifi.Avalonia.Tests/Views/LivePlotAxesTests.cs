@@ -363,6 +363,18 @@ public class LivePlotAxesTests
     public void A_low_window_leaves_names_out_of_the_strip(int count, int columns, double rowsThatFit, int shown) =>
         Assert.Equal(shown, LivePlot.ShownInStrip(count, columns, rowsThatFit));
 
+    /// <summary>
+    /// One long name among 16 on a phone at 1.3x text: the short names set two columns of 119 px, and the
+    /// long one needs more. Two columns of half the strip hold it, so one column of 16 rows is wrong.
+    /// </summary>
+    [Fact]
+    public void Columns_get_wider_before_there_are_fewer()
+    {
+        var strip = LivePlot.LegendStrip(140 + 68.6 + 16, 68.6, 332, 16, 117, 34.8, 46.8);
+
+        Assert.Equal((2, 166.0), strip);
+    }
+
     /// <summary>A long name keeps as much as a legend at the side gives it, not only an ellipsis (#1351).</summary>
     [Fact]
     public void A_long_name_in_a_small_window_keeps_its_start()
