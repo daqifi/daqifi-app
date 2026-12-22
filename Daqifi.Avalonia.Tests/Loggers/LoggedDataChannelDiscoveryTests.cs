@@ -91,9 +91,6 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
             CurrentMode = LoggingMode.Stream
         };
         using var logger = new DatabaseLogger(contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
         manager.AddLogger(logger);
 
         var channels = specs.Select(s =>
@@ -201,9 +198,6 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
 
         var repository = new SessionDataRepository(contexts, new RecordingAppLogger());
         using var logger = new DatabaseLogger(contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
 
         foreach (var (id, rows) in sessions)
         {
@@ -391,9 +385,6 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
             load.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList());
 
         using var logger = new DatabaseLogger(contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
         logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
 
         var s2 = Assert.Single(logger.PlotModel.Series.OfType<LineSeries>(),
@@ -462,9 +453,6 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         }
 
         using var logger = new DatabaseLogger(contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
         logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
 
         var s2 = logger.PlotModel.Series.OfType<LineSeries>()
@@ -539,9 +527,6 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
             load.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList());
 
         using var logger = new DatabaseLogger(contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
         logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
         var late = Assert.Single(logger.PlotModel.Series.OfType<LineSeries>(),
             series => series.Tag is (string serial, string _) && serial == "");
@@ -670,9 +655,6 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         // The desktop Logged Data pane: the full-range trace, then the zoom refresh over the second
         // half. With the limit of the app, a busy test machine got 128 of the 149 rows (#1315).
         using var logger = new DatabaseLogger(contexts) { TopUpBudget = TimeSpan.FromMinutes(1) };
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
         logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
         int TracePoints() => ((IEnumerable<DataPoint>)Assert.Single(logger.PlotModel.Series.OfType<LineSeries>(),
             s => s.Tag is (string serial, string _) && serial == "S2").ItemsSource!).Count();
