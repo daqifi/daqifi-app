@@ -141,7 +141,7 @@ public sealed class SessionDataRepository
     #endregion
 
     /// <summary>The time limit of the top-up in <see cref="LoadSampledData"/>; a test sets its own.</summary>
-    internal TimeSpan TopUpBudget { get; init; } = TOP_UP_BUDGET;
+    internal TimeSpan TopUpBudget { get; set; } = TOP_UP_BUDGET;
 
     #region Constructor
     /// <summary>

@@ -318,6 +318,13 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     }
     #endregion
 
+    /// <summary>The time limit of the top-up in a session load and in a zoom refresh; a test sets its own.</summary>
+    internal TimeSpan TopUpBudget
+    {
+        get => _sessionDataRepository.TopUpBudget;
+        set => _sessionDataRepository.TopUpBudget = value;
+    }
+
     #region Constructor
     public DatabaseLogger(IDbContextFactory<LoggingContext> loggingContext)
     {
@@ -1176,7 +1183,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 {
                     SessionDataRepository.TopUpUnderSampledChannels(
                         connection, sessionId, minTicks, maxTicks, firstTimeTicks, dbPoints, seekCount,
-                        SessionDataRepository.TOP_UP_BUDGET, ct);
+                        TopUpBudget, ct);
                     ct.ThrowIfCancellationRequested();
                 }
                 viewportGaps = LoggedPlotGaps.Find(dbPoints, rates, coverage);
