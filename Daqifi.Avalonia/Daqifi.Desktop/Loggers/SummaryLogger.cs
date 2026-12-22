@@ -599,7 +599,7 @@ public partial class SummaryLogger : ObservableObject, ILogger
     /// <summary>
     /// Renders the status codes seen for one device, or "-" when none have been.
     /// Internal rather than private so the rendering can be pinned by a test, the same seam
-    /// <c>DeviceLogsViewModel.BuildImportAllSummary</c> and <c>DiskSpaceMonitor.ClassifyLevel</c>
+    /// <c>SdCardImportReport.BuildImportAllSummary</c> and <c>DiskSpaceMonitor.ClassifyLevel</c>
     /// already use.
     /// </summary>
     internal static string FormatStatuses(HashSet<int> statuses)
