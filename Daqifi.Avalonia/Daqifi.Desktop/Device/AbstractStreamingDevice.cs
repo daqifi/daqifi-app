@@ -1301,6 +1301,16 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// </summary>
     private volatile bool _connectionLost;
 
+    /// <summary>
+    /// Makes <see cref="Disconnect"/> release the connection on the pool, also on a live link. The
+    /// caller limits its wait for <see cref="PendingRelease"/>. A quit does this: Core waits up to
+    /// 10 s for an operation in progress, and a serial port on Windows closes with no limit.
+    /// </summary>
+    internal bool ReleaseInBackground { get; set; }
+
+    /// <summary>Ends when the connection is released. Complete when no release runs on the pool.</summary>
+    internal Task PendingRelease => _releaseQueue;
+
     /// <summary>The release steps that run off the calling thread, in order.</summary>
     private Task _releaseQueue = Task.CompletedTask;
 
@@ -1343,12 +1353,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// (18.5 s before the import cancelled its download). The link is gone, so nothing waits on
     /// this release except a new connect of the same endpoint, which waits for it (see
     /// <see cref="Connect"/>). A cleanup the app starts on a live link releases on the calling
-    /// thread, as before.
+    /// thread, except with <see cref="ReleaseInBackground"/>.
     /// </remarks>
     /// <param name="release">The step. It must catch its own exceptions.</param>
     protected void ReleaseConnectionPart(Action release)
     {
-        if (!_connectionLost)
+        if (!_connectionLost && !ReleaseInBackground)
         {
             release();
             return;

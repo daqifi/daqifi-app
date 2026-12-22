@@ -694,9 +694,7 @@ public partial class ConnectionManager : ObservableObject
             var serial = device.DeviceSerialNo;
             if (string.IsNullOrWhiteSpace(serial) || _channelSetRecorded.TryGetValue(device, out _)) { return; }
 
-            // By serial number, as the drop teardown releases them: the device's own channel list
-            // can be empty for a moment while Core rebuilds it (see ChannelsToRelease, review of
-            // PR #884).
+            // The same channels that the teardown releases.
             ChannelSets.Remember(serial, ChannelsToRelease(device).Select(c => (c.Type, c.Index)));
             _channelSetRecorded.AddOrUpdate(device, new object());
         }
@@ -972,31 +970,8 @@ public partial class ConnectionManager : ObservableObject
     /// last. Counts every active channel on the device, not just the analog ones a given screen
     /// happens to be streaming.
     /// </summary>
-    internal static int ActiveChannelCount(IStreamingDevice device)
-    {
-        // Never let telemetry break teardown. DataChannels is a plain List<IChannel> that Core's
-        // background events rebuild wholesale (Clear + AddRange in RefreshChannels), so counting
-        // it from the UI thread can throw "collection was modified". That throw would land after
-        // the device was removed but before the context was set, stranding precisely the stale
-        // tags this call exists to clear — and it would escape into callers, only some of which
-        // wrap the unregister in a best-effort catch. A wrong channel count on one event is not
-        // worth any of that.
-        // Catch broadly on purpose. "Collection was modified" is only the tidiest way this
-        // fails: List<T> writes _items, _size and _version without a barrier, so a read racing
-        // AddRange's Grow can index past the end (IndexOutOfRangeException), and one landing
-        // inside Clear's Array.Clear can hand the predicate a null channel (NullReferenceException)
-        // — on ARM, which is every Android install. Narrowing to InvalidOperationException would
-        // let those escape RegisterConnectedDevice into UsbDeviceConnector's outer catch, which
-        // tears the device down and reports a SUCCESSFUL connect as a failure (audit #ec1ca58).
-        try
-        {
-            return device.DataChannels?.Count(c => c.IsActive) ?? 0;
-        }
-        catch (Exception)
-        {
-            return 0;
-        }
-    }
+    internal static int ActiveChannelCount(IStreamingDevice device) =>
+        device.DataChannels.Count(channel => channel.IsActive);
 
     public void UnregisterConnectedDevice(IStreamingDevice device)
     {
@@ -1288,22 +1263,20 @@ public partial class ConnectionManager : ObservableObject
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Asks the LOGGER what it is holding rather than asking the device what it owns, because only
-    /// the first question can be answered atomically. <c>DataChannels</c> is a plain <c>List</c>
-    /// that Core's background events rebuild wholesale (<c>Clear</c> then <c>AddRange</c>), so a
-    /// copy of it can legitimately come back short — or empty — without throwing anything, and
-    /// every channel missed that way stays in the logger marked active for the process lifetime,
-    /// still counting toward <c>CanToggleLogging</c>. That is the leak this whole class now exists
-    /// to close, reintroduced through a race. <c>SubscribedChannels</c> has no such window: it is
-    /// published copy-on-write, so a reader always gets a complete, immutable list.
+    /// Asks the logger what it holds, and not the device what it has: a channel that Core no longer
+    /// reports is gone from the device's list, but the logger can still hold it. A channel that stays
+    /// there counts toward <c>CanToggleLogging</c> until the app closes.
     /// </para>
     /// <para>
     /// Matching is by serial number, ordinally — serials are opaque identifiers, and it is the same
     /// discriminator <c>LoggingManager.Unsubscribe</c> resolves by. A device with no serial number
     /// cannot be matched that way (a blank serial would sweep up every other unidentified device's
-    /// channels), so that case alone falls back to the device's own list, best-effort and guarded:
-    /// this runs inside an action posted to the dispatcher, and an escaping exception would take the
-    /// whole teardown with it and leave the device connected, with nothing to catch it.
+    /// channels), so that case alone falls back to the device's own list.
+    /// </para>
+    /// <para>
+    /// Guarded, because the first use of <c>LoggingManager.Instance</c> builds it, and that can throw.
+    /// This runs inside an action posted to the dispatcher: an exception would end the teardown and
+    /// leave the device connected, with nothing to catch it.
     /// </para>
     /// </remarks>
     private List<IChannel> ChannelsToRelease(IStreamingDevice device)
@@ -1318,7 +1291,7 @@ public partial class ConnectionManager : ObservableObject
                     .ToList();
             }
 
-            return device.DataChannels?.ToList() ?? [];
+            return device.DataChannels.ToList();
         }
         catch (Exception ex)
         {

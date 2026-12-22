@@ -386,18 +386,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     internal void RefreshChannelSelectionHint()
     {
         if (!ShowChannelSelectionHint || _connected is not { } device) { return; }
-        // Core rebuilds this list on its receive thread. Clear can expose null entries and
-        // AddRange can race the copy (see ConnectionManager.ActiveChannelCount). A missed
-        // read here only keeps the hint until the next tick.
-        bool active;
-        try
-        {
-            active = device.DataChannels.ToList().Exists(c => c is not null && IsStreamedInput(c) && c.IsActive);
-        }
-        catch (Exception)
-        {
-            return;
-        }
+        var active = device.DataChannels.Exists(channel => IsStreamedInput(channel) && channel.IsActive);
         if (active) { Status = ""; }
     }
 
