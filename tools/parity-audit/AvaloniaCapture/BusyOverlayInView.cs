@@ -1,5 +1,6 @@
 using System.Globalization;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.VisualTree;
@@ -50,7 +51,7 @@ internal static partial class AvaloniaCapture
                         vm.BusyMessage = share ? $"Preparing to share… {percent}%" : "Deleting…";
                         Pump();
 
-                        var problem = BusyOverlayProblem(view, share ? percent : null);
+                        var problem = BusyOverlayProblem(view, vm.BusyMessage, share ? "LoggedSessionsCancelButton" : null, share ? percent : null);
                         if (problem is not null) { _failed = true; }
                         var label = $"{width}x{height} (pane {view.Bounds.Width:0}x{view.Bounds.Height:0}) " +
                                     $"font {scale.ToString("0.0", CultureInfo.InvariantCulture)} {(share ? "share" : "delete")}";
@@ -83,21 +84,24 @@ internal static partial class AvaloniaCapture
         }
     }
 
-    /// <summary>What is wrong with the overlay, or null. <paramref name="percent"/> is null for an
-    /// operation with no percentage, which has no Cancel.</summary>
-    private static string? BusyOverlayProblem(LoggedSessionsMobileView view, int? percent)
+    /// <summary>What is wrong with the busy cover of a phone pane, or null. <paramref name="cancelId"/> is
+    /// null for an operation with no Cancel, and <paramref name="percent"/> for one with no percentage:
+    /// its bar must move. Only a small pane can show the short text and not the message.</summary>
+    private static string? BusyOverlayProblem(Control pane, string message, string? cancelId, int? percent)
     {
-        var cancel = Find<Button>(view, "LoggedSessionsCancelButton");
-        if (view.FindControl<Border>("BusyCard") is not { IsEffectivelyVisible: true, Background: ISolidColorBrush { Color.A: 255, Opacity: 1 } } card)
-        {
-            return "no card hides the rows below";
-        }
+        var card = pane.GetVisualDescendants().OfType<Border>().SingleOrDefault(b => b.Name == "BusyCard" && b.IsEffectivelyVisible);
+        if (card is not { Background: ISolidColorBrush { Color.A: 255, Opacity: 1 } }) { return "no card hides the rows below"; }
 
-        if (!IsInside(card, view)) { return "the card is not whole in the pane"; }
-        var bar = view.FindControl<ProgressBar>("BusyBar")!;
+        if (!IsInside(card, pane)) { return "the card is not whole in the pane"; }
+        var bar = card.GetVisualDescendants().OfType<ProgressBar>().Single();
+        var cancel = card.GetVisualDescendants().OfType<Button>().SingleOrDefault(b => b.IsEffectivelyVisible);
         var texts = card.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("busyText") && t.IsEffectivelyVisible).ToList();
+        var small = pane.Bounds.Height <= 160 || (pane.Bounds.Height <= 260 && pane.Bounds.Width <= 300);
         if (texts is not [var text]) { return $"{texts.Count} texts show"; }
-        if (text.TextLayout.Width > text.Bounds.Width + 1 || text.TextLayout.Height > text.Bounds.Height + 1)
+        var shortText = percent is null ? message.Split(' ')[0].TrimEnd('.', '…') + "…" : $"{percent}%";
+        if (text.Text != message && !(small && text.Text == shortText)) { return $"the text is '{text.Text}'"; }
+        // A TextBlock drops the lines that have no room, so compare the text that it draws too.
+        if (text.TextLayout.Width > text.Bounds.Width + 1 || NoSpaces(ShownText(text)) != NoSpaces(text.Text))
         {
             return $"the text '{text.Text}' is cut";
         }
@@ -107,16 +111,16 @@ internal static partial class AvaloniaCapture
             if (part is not null && !IsInside(part, card)) { return $"{part.Name} is not whole on the card"; }
         }
 
-        if (percent is null)
+        if (cancelId is null != cancel is null) { return cancel is null ? "no Cancel shows" : "Cancel shows"; }
+        if (cancel is not null)
         {
-            return cancel is not null ? "Cancel shows" : bar.IsIndeterminate ? null : "the bar does not move";
+            if (AutomationProperties.GetAutomationId(cancel) != cancelId) { return $"Cancel is not {cancelId}"; }
+            // The pane itself can be less than 44 px high.
+            var least = Math.Min(44, pane.Bounds.Height - 6);
+            if (cancel.Bounds.Height < least) { return $"Cancel is {cancel.Bounds.Height:0} px high, not {least:0}"; }
         }
 
-        if (cancel is null) { return "no Cancel shows"; }
-        if (text.Text?.EndsWith($"{percent}%", StringComparison.Ordinal) != true) { return $"the text is '{text.Text}'"; }
-        // The pane itself can be less than 44 px high.
-        var least = Math.Min(44, view.Bounds.Height - 6);
-        if (cancel.Bounds.Height < least) { return $"Cancel is {cancel.Bounds.Height:0} px high, not {least:0}"; }
+        if (percent is null) { return bar.IsIndeterminate ? null : "the bar does not move"; }
         if (bar.IsIndeterminate) { return "the bar moves from side to side"; }
         var filled = bar.GetVisualDescendants().OfType<Border>().SingleOrDefault(b => b.Name == "PART_Indicator");
         if (filled is null) { return "the bar has no PART_Indicator"; }
@@ -124,7 +128,9 @@ internal static partial class AvaloniaCapture
         return Math.Abs(share - percent.Value) > 3 ? $"the bar is filled to {share:0}%, not {percent}%" : null;
     }
 
+    private static string NoSpaces(string? text) => string.Concat((text ?? "").Where(c => !char.IsWhiteSpace(c)));
+
     private static bool IsInside(Control part, Control whole) =>
-        part.TranslatePoint(default, whole) is { } at
-        && new Rect(whole.Bounds.Size).Inflate(0.5).Contains(new Rect(at, part.Bounds.Size));
+        part.TransformToVisual(whole) is { } place
+        && new Rect(whole.Bounds.Size).Inflate(0.5).Contains(new Rect(part.Bounds.Size).TransformToAABB(place));
 }

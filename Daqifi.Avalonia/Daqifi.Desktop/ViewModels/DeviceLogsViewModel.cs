@@ -236,6 +236,17 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private string _importOutcomeMessage = string.Empty;
 
     /// <summary>
+    /// The title of the outcome, the heading of the mobile notice. It is the caption of the desktop
+    /// dialog, so a stopped or cancelled import reads the same on both heads (#1346).
+    /// </summary>
+    [ObservableProperty]
+    private string _importOutcomeTitle = string.Empty;
+
+    /// <summary>Whether the outcome needs attention but is not a failure: an Import All that stopped (#1346).</summary>
+    [ObservableProperty]
+    private bool _importOutcomeIsWarning;
+
+    /// <summary>
     /// Whether <see cref="ImportOutcomeMessage"/> reports a failure rather than a completed import.
     /// Drives the notice's styling; the text itself says what happened either way.
     /// </summary>
@@ -244,7 +255,6 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Whether <see cref="ImportOutcomeMessage"/> reports a CSV export (#334) rather than an import.
-    /// Drives the mobile notice's heading.
     /// </summary>
     [ObservableProperty]
     private bool _importOutcomeIsExport;
@@ -266,6 +276,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     /// <summary>The label of the action that opens an imported session, on the dialog and the notice.</summary>
     internal const string OpenSessionLabel = "Open session";
+
+    /// <summary>The label of the action that shows an exported CSV in its folder, as on the Export window.</summary>
+    internal const string OpenFolderLabel = "Open folder";
+
+    /// <summary>Shows a file in the file manager; a test replaces it.</summary>
+    internal Action<string> ShowInFileManager { get; set; } = Helpers.ExternalLaunch.ShowInFileManager;
 
     /// <summary>
     /// Raised when the user asks to see the session that an import made (#1214). The host shows its
@@ -801,7 +817,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         RefreshIfStale();
     }
 
-    private void MarkFilesStale()
+    /// <summary>Lists the card again: now when the list is on screen and the device is idle, else at the next visit.</summary>
+    internal void MarkFilesStale()
     {
         _filesStale = true;
         RefreshFilesCommand.NotifyCanExecuteChanged();
@@ -1213,7 +1230,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     // line in the summary rather than being counted as one.
                     if (result.OutcomeGuidance.Length > 0)
                     {
-                        outcome.RecordNotice(result.OutcomeGuidance);
+                        outcome.RecordNotice(result.OutcomeGuidance, result.GuidanceNamesFile ? file.DisplayName : null);
                     }
 
                     if (result.TimestampQuality.HasDegenerateTimeAxis)
@@ -1250,11 +1267,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 }
             }
 
-            report = new ImportOutcome(
-                outcome.Cancelled ? "Import Cancelled"
-                    : outcome.PartialFiles.Count == 0 ? "Import Complete"
-                    : outcome.ImportedCount > 0 ? "Partial Import" : "Incomplete Recordings",
-                BuildImportAllSummary(outcome), IsFailure: false);
+            report = DescribeImportAll(outcome);
         }
         catch (Exception ex)
         {
@@ -1309,6 +1322,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         // Reported after EndBusy, as in ImportFile.
         ImportOutcome? report = null;
+        string? savedPath = null;
         var showDialog = true;
         using (destination)
         {
@@ -1373,7 +1387,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     earlierContentLost = outcome == StorageExportWriter.ReplaceOutcome.EarlierContentLost;
                 }
 
-                report = DescribeCsvExport(file.DisplayName, destination.Name, written, result, earlierContentLost);
+                // The full path where there is one (the desktop), so the user can find the file (#1318).
+                savedPath = written ? LocalPathOf(destination) : null;
+                report = DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost);
             }
             catch (OperationCanceledException ex)
             {
@@ -1404,7 +1420,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         if (report != null)
         {
-            await ReportImportOutcome(report, showDialog);
+            await ReportImportOutcome(report, showDialog, savedPath: savedPath);
         }
     }
 
@@ -1413,7 +1429,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// asserted without a device or a dialog (see <see cref="DescribeImport"/>).
     /// </summary>
     /// <param name="fileName">The log on the card.</param>
-    /// <param name="destinationName">The name of the picked file.</param>
+    /// <param name="destinationName">The full path of the picked file, or its name where it has no path.</param>
     /// <param name="written">Whether the picked file holds the complete CSV.</param>
     /// <param name="result">What the import of the log said, or <c>null</c> when it did not run.</param>
     /// <param name="earlierContentLost">The copy into a file that had content failed, and the
@@ -1443,7 +1459,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     $"{fileName} has no usable readings. No CSV was written.{DescribeIncompleteData(result)}",
                     IsFailure: false, IsExport: true);
             }
-            var why = result is { ReadingsDropped: > 0 }
+            var why = result is { ReadingsNotScaled: > 0 }
+                ? $"The scale expression of the recording gave no valid result for any reading in {fileName}"
+                : result is { ReadingsDropped: > 0 }
                 ? $"Every reading in {fileName} was NaN (it had no numeric value)"
                 : $"{fileName} holds no samples";
             return new ImportOutcome("Export Complete", $"{why}, so no CSV was written.", IsFailure: false, IsExport: true);
@@ -1517,6 +1535,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             Title = "Export SD card log to CSV",
             // No extension in the name: the picker appends DefaultExtension.
             SuggestedFileName = suggestedName,
+            // Documents, as the export of a session (#1318). A phone's picker keeps its own start.
+            SuggestedStartLocation = OperatingSystem.IsIOS() || OperatingSystem.IsAndroid()
+                ? null
+                : await top.StorageProvider.TryGetWellKnownFolderAsync(WellKnownFolder.Documents),
             DefaultExtension = ExportFileNamer.CsvExtension,
             FileTypeChoices =
             [
@@ -1550,7 +1572,22 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private const int MAX_LISTED_SKIPPED_FILES = 5;
 
     /// <summary>
-    /// Builds the text of the "Import Complete" dialog from what the batch actually did.
+    /// Words the end of an Import All. A batch that the device or the card stopped is a warning with
+    /// its own title: a user who reads "Import Complete" can format a card that still holds the only
+    /// copy of most logs (#1346).
+    /// </summary>
+    internal static ImportOutcome DescribeImportAll(ImportAllOutcome outcome)
+    {
+        var stopped = !outcome.Cancelled && (outcome.DisconnectedMidBatch || outcome.AbortingFailure != null);
+        var title = outcome.Cancelled ? "Import Cancelled"
+            : stopped ? "Import Stopped"
+            : outcome.PartialFiles.Count == 0 ? "Import Complete"
+            : outcome.ImportedCount > 0 ? "Partial Import" : "Incomplete Recordings";
+        return new ImportOutcome(title, BuildImportAllSummary(outcome), IsFailure: false, IsWarning: stopped);
+    }
+
+    /// <summary>
+    /// Builds the text of the dialog that ends an Import All from what the batch actually did.
     ///
     /// Skipped files are reported as skipped, by name, with the advice that applies to them — not
     /// as a card-wide abort, and not as a bare "N file(s) failed to import." with no way to tell
@@ -1566,6 +1603,33 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         var message = new StringBuilder();
         message.Append(CultureInfo.CurrentCulture, $"Imported {outcome.ImportedCount} of {outcome.TotalCount} files.");
+
+        // Why the batch stopped comes directly after the count, before the notes about files (#1346).
+        // Import All again would import the kept files a second time, so with a kept file it is not
+        // the advice.
+        const string importTheRest =
+            " The imported files are kept. You can import the remaining files one at a time from the file list.";
+        var keptFiles = outcome.ImportedCount > 0 || outcome.PartialFiles.Count > 0;
+        if (outcome.Cancelled)
+        {
+            message.Append("\n\nImport stopped: you cancelled it.").Append(importTheRest);
+            if (outcome.CancelledDuringDownload)
+            {
+                message.Append(CultureInfo.CurrentCulture, $"\n\n{SdCardDownloadCancelledException.ReconnectAdvice}");
+            }
+        }
+        else if (outcome.DisconnectedMidBatch)
+        {
+            // Say so explicitly, or the user cannot tell that the untouched files were not imported.
+            message.Append("\n\nImport stopped early: the device disconnected. Reconnect ");
+            message.Append(keptFiles ? "it." + importTheRest : "it and run Import All again.");
+        }
+        else if (outcome.AbortingFailure != null)
+        {
+            message.Append(CultureInfo.CurrentCulture,
+                $"\n\nImport stopped at {outcome.AbortedOnFile}: {outcome.AbortingFailure.Guidance}");
+            message.Append(keptFiles ? importTheRest : string.Empty);
+        }
 
         if (outcome.PartialFiles.Count > 0)
         {
@@ -1623,34 +1687,19 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         // Deduped the same way, but about files that DID import — the batch is not going to name
         // them one by one, and the advice is the same for all of them.
-        foreach (var notice in outcome.Notices)
+        // Values that are not scaled are the exception (#1345): the user must know which session has them.
+        foreach (var (notice, files) in outcome.Notices)
         {
             message.Append(CultureInfo.CurrentCulture, $"\n\n{notice}");
-        }
-
-        if (outcome.Cancelled)
-        {
-            // The files that imported are named by the count above; the rest are still on the card.
-            // Import All again would import the kept files a second time, so it is not the advice.
-            message.Append("\n\nImport stopped: you cancelled it. The imported files are kept. You can ");
-            message.Append("import the remaining files one at a time from the file list.");
-            if (outcome.CancelledDuringDownload)
+            foreach (var fileName in files.Take(MAX_LISTED_SKIPPED_FILES))
             {
-                message.Append(CultureInfo.CurrentCulture, $"\n\n{SdCardDownloadCancelledException.ReconnectAdvice}");
+                message.Append(CultureInfo.CurrentCulture, $"\n  • {fileName}");
             }
-        }
-        else if (outcome.DisconnectedMidBatch)
-        {
-            // Say so explicitly: without this a batch cut short by a disconnect reports the same
-            // "Import Complete" summary as a finished one, and the user has no way to tell that
-            // the untouched files were skipped rather than imported.
-            message.Append("\n\nImport stopped early: the device disconnected. Reconnect and run ");
-            message.Append("Import All again to pick up the remaining files.");
-        }
-        else if (outcome.AbortingFailure != null)
-        {
-            message.Append(CultureInfo.CurrentCulture,
-                $"\n\nImport stopped at {outcome.AbortedOnFile}: {outcome.AbortingFailure.Guidance}");
+
+            if (files.Count > MAX_LISTED_SKIPPED_FILES)
+            {
+                message.Append(CultureInfo.CurrentCulture, $"\n  • ...and {files.Count - MAX_LISTED_SKIPPED_FILES} more");
+            }
         }
 
         if (outcome.TimestampWarningCount > 0)
@@ -1742,12 +1791,13 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// What a finished import has to say, in the terms every surface reports it in. Built once and
     /// handed to <see cref="ReportImportOutcome"/>, which puts it on both of them.
     /// </summary>
-    /// <param name="Title">Dialog caption on the desktop head; not shown by the inline notice,
-    /// which gets its register from <paramref name="IsFailure"/> instead.</param>
+    /// <param name="Title">The dialog's caption on the desktop head, the notice's heading on the phone.</param>
     /// <param name="Message">The sentence(s) the user reads, identical on both heads.</param>
     /// <param name="IsFailure">Whether this reports an import that failed.</param>
     /// <param name="IsExport">Whether this reports a CSV export (#334) rather than an import.</param>
-    internal sealed record ImportOutcome(string Title, string Message, bool IsFailure, bool IsExport = false);
+    /// <param name="IsWarning">Whether the outcome is shown as a warning (#1346).</param>
+    internal sealed record ImportOutcome(
+        string Title, string Message, bool IsFailure, bool IsExport = false, bool IsWarning = false);
 
     /// <summary>
     /// Words the outcome of one import that did not throw: a persisted session, or a run that
@@ -1853,12 +1903,16 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// <param name="showDialog">False when another dialog already reports the same event (#890).</param>
     /// <param name="importedSession">The session the import made, which both surfaces then offer to
     /// open (#1214); null when there is none to open.</param>
+    /// <param name="savedPath">The full path of the CSV that an export wrote, which the desktop dialog
+    /// then offers to show in its folder (#1318); null when there is none.</param>
     internal async Task ReportImportOutcome(
-        ImportOutcome outcome, bool showDialog = true, LoggingSession? importedSession = null)
+        ImportOutcome outcome, bool showDialog = true, LoggingSession? importedSession = null, string? savedPath = null)
     {
         // The flag before the message: HasImportOutcome — what the notice's visibility binds to —
         // changes with the message, so setting the message last means the notice is never shown for
         // an instant carrying the previous outcome's colour and heading.
+        ImportOutcomeTitle = outcome.Title;
+        ImportOutcomeIsWarning = outcome.IsWarning;
         ImportOutcomeIsFailure = outcome.IsFailure;
         ImportOutcomeIsExport = outcome.IsExport;
         ImportedSession = importedSession;
@@ -1869,9 +1923,21 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (savedPath is not null)
+        {
+            if (await _messageBoxService.ShowWithActionAsync(
+                    outcome.Message, outcome.Title, OpenFolderLabel, MessageBoxImage.Information) == MessageBoxResult.Yes)
+            {
+                ShowInFileManager(savedPath);
+            }
+
+            return;
+        }
+
         if (importedSession is null)
         {
-            await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK);
+            await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK,
+                outcome.IsWarning ? MessageBoxImage.Warning : MessageBoxImage.Information);
             return;
         }
 
@@ -1904,6 +1970,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private void ClearImportOutcome()
     {
         ImportOutcomeMessage = string.Empty;
+        ImportOutcomeTitle = string.Empty;
+        ImportOutcomeIsWarning = false;
         ImportOutcomeIsFailure = false;
         ImportOutcomeIsExport = false;
         ImportedSession = null;
@@ -1912,9 +1980,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ShowMessage
     // MahApps ShowMessageAsync on the MetroWindow → IMessageBoxService (dialog_service
     // mechanism); MessageDialogStyle.Affirmative maps to MessageBoxButton.OK.
-    private async Task ShowMessage(string title, string message, MessageBoxButton button)
+    private async Task ShowMessage(
+        string title, string message, MessageBoxButton button, MessageBoxImage icon = MessageBoxImage.Information)
     {
-        await _messageBoxService.ShowAsync(message, title, button, MessageBoxImage.Information);
+        await _messageBoxService.ShowAsync(message, title, button, icon);
     }
 
     private readonly IMessageBoxService _messageBoxService;
@@ -1933,7 +2002,7 @@ internal sealed class ImportAllOutcome
 {
     private readonly List<string> _skippedFiles = [];
     private readonly List<string> _skipGuidance = [];
-    private readonly List<string> _notices = [];
+    private readonly List<(string Notice, List<string> Files)> _notices = [];
     private readonly List<(string Name, bool Truncated, int Skipped)> _partialFiles = [];
 
     // Independent of whether any samples were recovered. A cut first row is also a skipped file.
@@ -1978,15 +2047,23 @@ internal sealed class ImportAllOutcome
     /// Downstream addition: a log some of whose readings were NaN imports fine and still owes the
     /// user a word (#412), which is neither a skip nor a silence.
     /// </summary>
-    public IReadOnlyList<string> Notices => _notices;
+    public IReadOnlyList<(string Notice, List<string> Files)> Notices => _notices;
 
     /// <summary>Records a note about a file that imported successfully.</summary>
     /// <param name="notice">What the user should know. Deduped, so it must carry no file name.</param>
-    public void RecordNotice(string notice)
+    /// <param name="fileName">The file to list under the notice, or <c>null</c> to name none.</param>
+    public void RecordNotice(string notice, string? fileName = null)
     {
-        if (!_notices.Contains(notice))
+        var index = _notices.FindIndex(n => n.Notice == notice);
+        if (index < 0)
         {
-            _notices.Add(notice);
+            index = _notices.Count;
+            _notices.Add((notice, []));
+        }
+
+        if (fileName != null)
+        {
+            _notices[index].Files.Add(fileName);
         }
     }
 

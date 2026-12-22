@@ -19,7 +19,13 @@ namespace Daqifi.Desktop.Loggers;
 /// </remarks>
 /// <param name="Analog">Enabled analog channel numbers, ascending.</param>
 /// <param name="Digital">Enabled digital channel numbers, ascending.</param>
-public sealed record SdCardLogChannels(IReadOnlyList<int> Analog, IReadOnlyList<int> Digital);
+/// <param name="Scales">
+/// The scale expression of each analog channel that had SCALING on, by channel number (#1345); empty
+/// when none had. The log holds raw counts, so nothing else says how the user scaled them. <c>null</c>
+/// in a record from before the app kept this: the scaling of that recording is not known.
+/// </param>
+public sealed record SdCardLogChannels(
+    IReadOnlyList<int> Analog, IReadOnlyList<int> Digital, IReadOnlyDictionary<int, string>? Scales = null);
 
 /// <summary>
 /// Keeps the <see cref="SdCardLogChannels"/> of each SD card log this app started, in a small text
@@ -27,7 +33,9 @@ public sealed record SdCardLogChannels(IReadOnlyList<int> Analog, IReadOnlyList<
 /// (#777).
 /// </summary>
 /// <remarks>
-/// One line per log: serial, file name, analog channels, digital channels, separated by tabs.
+/// One line per log: serial, file name, analog channels, digital channels, scales, separated by tabs.
+/// A scale is <c>5:x%2A10</c>, its expression escaped so that no character of it can end the field or
+/// the line. A line with no field for the scales is a record from before #1345.
 /// Only the newest <see cref="MAX_ENTRIES"/> are kept. A missing or unreadable file, or a bad line,
 /// is no record; a failed write is logged and never stops a log from starting.
 /// </remarks>
@@ -58,6 +66,12 @@ public sealed class SdCardLogChannelStore(string path)
         }
 
         var line = string.Join('\t', serial, fileName, Join(channels.Analog), Join(channels.Digital));
+        if (channels.Scales is { } scales)
+        {
+            line += '\t' + string.Join(',', scales.Select(s =>
+                string.Create(CultureInfo.InvariantCulture, $"{s.Key}:{Uri.EscapeDataString(s.Value)}")));
+        }
+
         lock (_gate)
         {
             try
@@ -136,17 +150,19 @@ public sealed class SdCardLogChannelStore(string path)
             for (var i = lines.Length - 1; i >= 0; i--)
             {
                 var fields = lines[i].Split('\t');
-                if (fields.Length != 4
+                IReadOnlyDictionary<int, string>? scales = null;
+                if (fields.Length is not (4 or 5)
                     || !string.Equals(fields[0], serial, StringComparison.Ordinal)
                     || !inScope(fields[1])
                     || !IsLogOrPart(stem, Path.GetFileNameWithoutExtension(fields[1]))
                     || !TryParse(fields[2], out var analog)
-                    || !TryParse(fields[3], out var digital))
+                    || !TryParse(fields[3], out var digital)
+                    || (fields.Length == 5 && !TryParseScales(fields[4], out scales)))
                 {
                     continue;
                 }
 
-                return new SdCardLogChannels(analog, digital);
+                return new SdCardLogChannels(analog, digital, scales);
             }
 
             return null;
@@ -188,6 +204,24 @@ public sealed class SdCardLogChannelStore(string path)
 
     private static string Join(IReadOnlyList<int> numbers) =>
         string.Join(',', numbers.Select(n => n.ToString(CultureInfo.InvariantCulture)));
+
+    private static bool TryParseScales(string field, out IReadOnlyDictionary<int, string>? scales)
+    {
+        var parsed = new Dictionary<int, string>();
+        foreach (var part in field.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (part.Split(':') is not [var number, var expression]
+                || !int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var channel)
+                || !parsed.TryAdd(channel, Uri.UnescapeDataString(expression)))
+            {
+                scales = null;
+                return false;
+            }
+        }
+
+        scales = parsed;
+        return true;
+    }
 
     private static bool TryParse(string field, out IReadOnlyList<int> numbers)
     {

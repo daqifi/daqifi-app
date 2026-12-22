@@ -469,6 +469,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 return;
             }
 
+            // Before the notification, which clears the elapsed clock.
+            var closingSdRecording = SdRecordingAboutToClose();
             _isLogging = false;
             // Notify bindings on the normal start/stop path. The toggle is the binding
             // source so it flips on its own, but the "LOGGING ON/OFF" status label and
@@ -510,10 +512,17 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     "Logging stopped, but these devices did not confirm it:"
                     + Environment.NewLine + stop.RefusalSummary);
             }
+            else if (closingRecording is null)
+            {
+                ReportClosedSdRecording(closingSdRecording);
+            }
 
             OnPropertyChanged(nameof(IsLogging));
             OnPropertyChanged(nameof(IsSdCardLoggingActive));
             RefreshCanToggleLogging();
+
+            // For a device that connected during the run and cannot do the mode of the app (#1352).
+            ApplyLoggingModeToDevices();
         }
     }
 
@@ -600,7 +609,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <param name="devices">A snapshot of the fleet.</param>
     private FleetCommandResult StartDevices(IReadOnlyList<IStreamingDevice> devices)
     {
-        var start = LoggingFleet.Start(devices, _appLogger);
+        var start = LoggingFleet.Start(devices, SelectedDeviceMode, _appLogger);
         LoggingManager.Instance.RecordStreamingRates(devices);
         return start;
     }
@@ -689,6 +698,24 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             ReportLoggingProblem(
                 "Cannot Start Logging",
                 "Logging could not be started on any connected device." + Environment.NewLine + start.RefusalSummary);
+            // For a device that connected while the start ran, as after a normal stop (#1352).
+            ApplyLoggingModeToDevices();
+            return;
+        }
+
+        // The devices are commanded on another thread, so the list can change before they answer. If
+        // only devices that did not start are connected now, nothing records (#1352). With no device
+        // connected at all, the removal of the last one has already asked for the stop.
+        _runDevices.UnionWith(start.Succeeded);
+        if (_runDevices.Count > 0 && ConnectedDevices.Count > 0 && !ConnectedDevices.Any(_runDevices.Contains))
+        {
+            IsLogging = false;
+            ReportLoggingProblem(
+                "Logging Stopped",
+                "Logging stopped, because each device that started is now disconnected."
+                + (start.AnyRefused
+                    ? Environment.NewLine + "These devices did not start:" + Environment.NewLine + start.RefusalSummary
+                    : string.Empty));
             return;
         }
 
@@ -878,9 +905,16 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </summary>
     private bool _recordingReturnsToPreview;
 
-    /// <summary>Clears the run's preview state. Every path that ends a run calls it.</summary>
+    /// <summary>
+    /// The devices that took the start of this run. A device that connects later is not part of the
+    /// run, so it does not keep the run on when these have gone (<see cref="CloseSessionIfNoDeviceIsLeft"/>).
+    /// </summary>
+    private readonly HashSet<IStreamingDevice> _runDevices = new(ReferenceComparer<IStreamingDevice>.Instance);
+
+    /// <summary>Clears the state of the run. Every path that ends a run calls it.</summary>
     private void EndRunState()
     {
+        _runDevices.Clear();
         _isPreview = false;
         _recordingReturnsToPreview = false;
         _previewWaitsForInput = false;
@@ -1565,8 +1599,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
                     // A rollback that itself failed makes the sentence above untrue of part of the
                     // fleet, so it is never reported alone. The named device is still in the mode
-                    // that was just abandoned, and the next start would log it there — to its SD
-                    // card, with nothing reaching the desktop — while the app showed the other mode.
+                    // that was just abandoned.
                     if (switched.Stranded.Count > 0)
                     {
                         report += Environment.NewLine + Environment.NewLine
@@ -1585,6 +1618,53 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
                 OnPropertyChanged();
             }
+        }
+    }
+
+    /// <summary>The mode of the app, <see cref="SelectedLoggingMode"/>, as a device takes it.</summary>
+    private DeviceMode SelectedDeviceMode => IsLogToDeviceMode ? DeviceMode.LogToDevice : DeviceMode.StreamToApp;
+
+    /// <summary>
+    /// Gives the mode of the app to each connected device that is not in it (#1352). A device that
+    /// connects, also the same board after a replug, is a new object that starts in Stream to App.
+    /// Before this, a recording in Log to Device mode then streamed samples that the app dropped,
+    /// and nothing went to the SD card.
+    /// </summary>
+    /// <remarks>
+    /// A WiFi device cannot log to its SD card. The app has one mode for all devices, so it goes back
+    /// to Stream to App and says so, the same result as a refused click on LOG TO DEVICE. During a run
+    /// the mode does not change: the device is not part of the run, and the end of the run calls this again.
+    /// </remarks>
+    private void ApplyLoggingModeToDevices()
+    {
+        // A switch to Stream to App would stop an SD log that a device still runs on its own.
+        if (_isQuitting || (IsLogging && !IsLogToDeviceMode))
+        {
+            return;
+        }
+
+        var matched = LoggingFleet.MatchMode(ConnectedDevices, SelectedDeviceMode, _appLogger);
+        if (!matched.AnyRefused || IsLogging)
+        {
+            return;
+        }
+
+        if (!IsLogToDeviceMode)
+        {
+            ReportLoggingProblem(
+                "Cannot Change Logging Mode",
+                $"The logging mode is \"{StreamToAppMode}\", but these devices could not change to it:"
+                + Environment.NewLine + matched.RefusalSummary);
+            return;
+        }
+
+        // The setter reports it when a device refuses the way back.
+        if (SwitchToStreamToApp())
+        {
+            ReportLoggingProblem(
+                "Logging Mode Changed",
+                $"The logging mode is now \"{StreamToAppMode}\", because these devices cannot log to their SD card:"
+                + Environment.NewLine + matched.RefusalSummary);
         }
     }
 
@@ -3746,6 +3826,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // (issue #282).
         }
 
+        ApplyLoggingModeToDevices();
+
         return Task.CompletedTask;
     }
 
@@ -4373,7 +4455,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     }
 
     /// <summary>
-    /// Ends the logging session when the LAST connected device has gone, whatever took it: a
+    /// Ends the logging session when the LAST device of the run has gone, whatever took it: a
     /// spontaneous drop (issue #525) or the user's own DISCONNECT or REBOOT (issue #537).
     /// </summary>
     /// <remarks>
@@ -4408,8 +4490,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <b>Why only the LAST device.</b> One device dropping out of a fleet that is still streaming
     /// must not take the run away from the devices that are still recording — the same decision
     /// <c>LoggingFleet</c>'s partial-refusal handling already makes on the start path. So the stop
-    /// is behind "nothing is left connected", and a drop with siblings still present is a no-op
-    /// here.
+    /// is behind "no device of the run is left connected", and a drop with a recording sibling still
+    /// present is a no-op here. A sibling that connected after the start records nothing, so it does
+    /// not keep the run on (<see cref="_runDevices"/>, #1352).
     /// </para>
     /// <para>
     /// The count comes from <c>ConnectionManager.Instance.ConnectedDevices</c>, not from this view
@@ -4425,20 +4508,21 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </remarks>
     private void CloseSessionIfNoDeviceIsLeft()
     {
-        if (ConnectionManager.Instance.ConnectedDevices.Count > 0)
+        var connected = ConnectionManager.Instance.ConnectedDevices;
+        if (connected.Count > 0 && (_runDevices.Count == 0 || connected.Any(_runDevices.Contains)))
         {
             return;
         }
 
-        // With nothing connected, AnyDeviceActivelyLogging() is false by construction, so this is
-        // reading _isLogging: was there a session of this app's own to close?
+        // Was there a session to close? With nothing connected, AnyDeviceActivelyLogging() is false
+        // by construction, so this is reading _isLogging.
         if (!IsLogging)
         {
             return;
         }
 
         _appLogger.Information(
-            "The last connected device went away while logging; closing the session.");
+            "The last device of the run went away while logging; closing the session.");
 
         // Read before the stop: the stop ends the preview state and closes the session.
         var wasRecording = IsRecording;

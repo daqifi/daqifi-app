@@ -324,10 +324,36 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     /// </summary>
     private void ValidateScaleExpression()
     {
-        if (string.IsNullOrWhiteSpace(_scaledExpression))
+        // Built and checked in a local, and published only once it has passed. The device
+        // reader thread scales every sample with whatever Expression holds, so publishing first
+        // let it evaluate text nobody had checked: typing "x*2" passes through "x*", and a
+        // sample landing in that window threw, was dropped and counted as rejected after the
+        // count above was reset. Validating the published instance also had both threads
+        // writing its Parameters at once. Now the UI thread is done with the instance before
+        // the reader can see it.
+        if (!TryReadScaleExpression(_scaledExpression, out var expression, out var error))
         {
-            Reject(InvalidExpressionMessage);
+            Reject(error);
             return;
+        }
+
+        Expression = expression;
+        HasValidExpression = true;
+        ScaleExpressionError = InvalidExpressionMessage;
+    }
+
+    /// <summary>
+    /// Makes a new expression from <paramref name="text"/>, or says why the app refuses it. The one
+    /// check of scale text, for the SCALING box and for the expression that an SD card log was
+    /// recorded with (#1345).
+    /// </summary>
+    internal static bool TryReadScaleExpression(string text, out Expression? expression, out string error)
+    {
+        expression = null;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            error = InvalidExpressionMessage;
+            return false;
         }
 
         // Bound the text BEFORE it reaches NCalc. This is the one place user-entered
@@ -337,26 +363,18 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         // process dies with the logging session in it. Both bounds are pure functions of the
         // text, so the same expression is accepted or refused identically on an idle laptop
         // and a thrashing one (#311).
-        if (_scaledExpression.Length > MaxScaleExpressionLength)
+        if (text.Length > MaxScaleExpressionLength)
         {
-            Reject($"EXPRESSION TOO LONG (LIMIT {MaxScaleExpressionLength} CHARACTERS)");
-            return;
+            error = $"EXPRESSION TOO LONG (LIMIT {MaxScaleExpressionLength} CHARACTERS)";
+            return false;
         }
 
-        if (DeepestParenthesisNesting(_scaledExpression) > MaxScaleExpressionDepth)
+        if (DeepestParenthesisNesting(text) > MaxScaleExpressionDepth)
         {
-            Reject($"TOO MANY NESTED PARENTHESES (LIMIT {MaxScaleExpressionDepth})");
-            return;
+            error = $"TOO MANY NESTED PARENTHESES (LIMIT {MaxScaleExpressionDepth})";
+            return false;
         }
 
-        // Built and checked in a local, and published only once it has passed. The device
-        // reader thread scales every sample with whatever Expression holds, so publishing first
-        // let it evaluate text nobody had checked: typing "x*2" passes through "x*", and a
-        // sample landing in that window threw, was dropped and counted as rejected after the
-        // count above was reset. Validating the published instance also had both threads
-        // writing its Parameters at once. Now the UI thread is done with the instance before
-        // the reader can see it.
-        //
         // No wall-clock deadline around this parse, deliberately. An earlier revision of this
         // PR wrapped it in a 250 ms CancellationTokenSource as a backstop against the depth
         // counting disagreeing with NCalc's grammar a third time. That made the guard
@@ -367,15 +385,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         // A guard that refuses valid input is a worse defect than the freeze it was insuring
         // against, and the insurance was never load-bearing: see MaxScaleExpressionDepth for
         // why the caps bound a contiguous run of '(' lexically, whatever the grammar does.
-        if (!ScaleExpressionReader.TryRead(_scaledExpression, out var expression, out var error))
-        {
-            Reject(error);
-            return;
-        }
-
-        Expression = expression;
-        HasValidExpression = true;
-        ScaleExpressionError = InvalidExpressionMessage;
+        return ScaleExpressionReader.TryRead(text, out expression, out error);
     }
 
     /// <summary>
@@ -560,27 +570,15 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     /// </remarks>
     private bool TryScale(Expression expression, DataSample sample)
     {
-        try
+        if (!ScaleExpressionReader.TryScale(expression, sample.Value, out var scaledValue, out var reason))
         {
-            var scaledValue = ScaleExpressionReader.Evaluate(expression, sample.Value);
-
-            if (double.IsFinite(scaledValue))
-            {
-                sample.Value = scaledValue;
-                sample.IsScaled = true;
-                return true;
-            }
-
-            RecordRejectedScaleResult(
-                $"the scale expression gave {scaledValue.ToString("R", System.Globalization.CultureInfo.InvariantCulture)} " +
-                $"for the input {sample.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}");
-        }
-        catch (Exception ex)
-        {
-            RecordRejectedScaleResult($"the scale expression failed: {ex.Message}");
+            RecordRejectedScaleResult(reason);
+            return false;
         }
 
-        return false;
+        sample.Value = scaledValue;
+        sample.IsScaled = true;
+        return true;
     }
 
     /// <summary>

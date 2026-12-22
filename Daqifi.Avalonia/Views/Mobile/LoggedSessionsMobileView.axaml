@@ -32,101 +32,6 @@
          column scrolls sideways. The positions are set here and not on the elements, because a
          local value beats every style. The view sets the "wide" class itself, with the same
          width-greater-than-height test MobileMainView uses for its side rail. -->
-    <!-- The busy card (#1327): the bar, the text, and Cancel below them. The other layouts are for a
-         small split-screen or pop-up window, where Cancel was below the edge (review of PR #1336).
-         Android makes a window as small as 220x220, which leaves this pane about 130x125, or 40 px of
-         height. The positions are here for the same reason as the viewer's. -->
-    <Style Selector="Border#BusyCard">
-      <Setter Property="Margin" Value="12"/>
-      <Setter Property="Padding" Value="20"/>
-    </Style>
-    <Style Selector="ProgressBar#BusyBar">
-      <Setter Property="Grid.ColumnSpan" Value="2"/>
-    </Style>
-    <Style Selector="TextBlock.busyText">
-      <Setter Property="Grid.Row" Value="1"/>
-      <Setter Property="Grid.ColumnSpan" Value="2"/>
-      <Setter Property="Margin" Value="0,14,0,0"/>
-      <Setter Property="TextAlignment" Value="Center"/>
-      <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
-    </Style>
-    <Style Selector="TextBlock#BusyPercentText">
-      <Setter Property="IsVisible" Value="False"/>
-    </Style>
-    <Style Selector="Button#BusyCancel">
-      <Setter Property="Grid.Row" Value="2"/>
-      <Setter Property="Grid.ColumnSpan" Value="2"/>
-      <Setter Property="Margin" Value="0,14,0,0"/>
-      <Setter Property="MinHeight" Value="44"/>
-    </Style>
-    <!-- Short: Cancel is at the right of the bar and the text. -->
-    <ContainerQuery Name="busyPane" Query="max-height:215">
-      <Style Selector="Border#BusyCard">
-        <Setter Property="Margin" Value="4"/>
-        <Setter Property="Padding" Value="10"/>
-      </Style>
-      <Style Selector="ProgressBar#BusyBar">
-        <Setter Property="Grid.ColumnSpan" Value="1"/>
-      </Style>
-      <Style Selector="TextBlock.busyText">
-        <Setter Property="Grid.ColumnSpan" Value="1"/>
-        <Setter Property="Margin" Value="0,6,0,0"/>
-      </Style>
-      <Style Selector="Button#BusyCancel">
-        <Setter Property="Grid.Row" Value="0"/>
-        <Setter Property="Grid.RowSpan" Value="2"/>
-        <Setter Property="Grid.Column" Value="1"/>
-        <Setter Property="Grid.ColumnSpan" Value="1"/>
-        <Setter Property="Margin" Value="10,0,0,0"/>
-      </Style>
-    </ContainerQuery>
-    <!-- Short and narrow: Cancel is below again, and the text is the percentage only. -->
-    <ContainerQuery Name="busyPane" Query="max-height:215 and max-width:210">
-      <Style Selector="Border#BusyCard">
-        <Setter Property="Padding" Value="6"/>
-      </Style>
-      <Style Selector="ProgressBar#BusyBar, TextBlock.busyText">
-        <Setter Property="Grid.ColumnSpan" Value="2"/>
-      </Style>
-      <Style Selector="Button#BusyCancel">
-        <Setter Property="Grid.Row" Value="2"/>
-        <Setter Property="Grid.RowSpan" Value="1"/>
-        <Setter Property="Grid.Column" Value="0"/>
-        <Setter Property="Grid.ColumnSpan" Value="2"/>
-        <Setter Property="Margin" Value="0,6,0,0"/>
-      </Style>
-      <Style Selector="Grid.cancellable > TextBlock#BusyText">
-        <Setter Property="IsVisible" Value="False"/>
-      </Style>
-      <Style Selector="Grid.cancellable.percent > TextBlock#BusyPercentText">
-        <Setter Property="IsVisible" Value="True"/>
-      </Style>
-    </ContainerQuery>
-    <!-- One line: the percentage and Cancel. -->
-    <ContainerQuery Name="busyPane" Query="max-height:90">
-      <Style Selector="Border#BusyCard">
-        <Setter Property="Margin" Value="0"/>
-        <Setter Property="Padding" Value="10,1"/>
-      </Style>
-      <Style Selector="TextBlock.busyText">
-        <Setter Property="Margin" Value="0,2,0,0"/>
-      </Style>
-      <Style Selector="Grid.cancellable > TextBlock#BusyText">
-        <Setter Property="IsVisible" Value="False"/>
-      </Style>
-      <Style Selector="Grid.cancellable.percent > TextBlock#BusyPercentText">
-        <Setter Property="IsVisible" Value="True"/>
-      </Style>
-    </ContainerQuery>
-
-    <!-- The pane itself is less than 44 px high at 220x220 with large text. -->
-    <ContainerQuery Name="busyPane" Query="max-height:50">
-      <Style Selector="Button#BusyCancel">
-        <Setter Property="MinHeight" Value="36"/>
-      </Style>
-    </ContainerQuery>
-
     <Style Selector="Grid.viewerBody">
       <Setter Property="Margin" Value="16,20"/>
     </Style>
@@ -426,28 +331,12 @@
     <!-- Busy overlay. Above the session viewer (ZIndex 30), so a Share from the viewer shows its
          progress (review of PR #1031); ShowBusyOverlay keeps a background reload of the list from
          covering the viewer. Below the confirm (ZIndex 40). -->
-    <Border Grid.RowSpan="2" IsVisible="{Binding ShowBusyOverlay}" ZIndex="35" Background="{DynamicResource Scrim}"
-            Container.Name="busyPane" Container.Sizing="WidthAndHeight">
-      <!-- On a card, as the confirm: the rows show through the scrim, and the pill has no fill of its
-           own, so EXPORT showed through CANCEL (review of PR #1336). It takes the width of a narrow
-           pane, and its width does not follow the text. The styles are at the top. -->
-      <Border x:Name="BusyCard" Background="{DynamicResource SurfaceRaised}"
-              BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
-              CornerRadius="14" MaxWidth="300" VerticalAlignment="Center">
-        <!-- The star row: when Cancel is at the right, the text gets the height that Cancel adds. -->
-        <Grid RowDefinitions="Auto,*,Auto" ColumnDefinitions="*,Auto"
-              Classes.cancellable="{Binding CanCancelBusy}" Classes.percent="{Binding !IsBusyBarMoving}">
-          <ProgressBar x:Name="BusyBar" Value="{Binding BusyPercent}" IsIndeterminate="{Binding IsBusyBarMoving}" MinWidth="0" />
-          <TextBlock x:Name="BusyText" Classes="busyText" Text="{Binding BusyMessage}" TextWrapping="Wrap" />
-          <TextBlock x:Name="BusyPercentText" Classes="busyText" Text="{Binding BusyPercent, StringFormat={}{0}%}" />
-          <!-- #1327: an export or a share of a long recording can take a minute. Not for a delete. -->
-          <Button x:Name="BusyCancel" Content="Cancel" Theme="{StaticResource PillButton}"
-                  Command="{Binding CancelBusyCommand}"
-                  IsVisible="{Binding CanCancelBusy}"
-                  AutomationProperties.AutomationId="LoggedSessionsCancelButton"
-                  HorizontalAlignment="Center" VerticalAlignment="Center" />
-        </Grid>
-      </Border>
+    <Border Grid.RowSpan="2" IsVisible="{Binding ShowBusyOverlay}" ZIndex="35" Background="{DynamicResource Scrim}">
+      <!-- #1327: an export or a share of a long recording can take a minute. Not for a delete. -->
+      <mobile:MobileBusyCard Message="{Binding BusyMessage}"
+                             Percent="{Binding BusyPercent}" IsBarMoving="{Binding IsBusyBarMoving}"
+                             CanCancel="{Binding CanCancelBusy}" CancelCommand="{Binding CancelBusyCommand}"
+                             CancelAutomationId="LoggedSessionsCancelButton" />
     </Border>
 
     <!-- Session plot viewer (#7 phase-2): full-screen OxyPlot of a tapped session's logged data.
@@ -593,37 +482,7 @@
       </Grid>
     </Grid>
 
-    <!-- Destructive-action confirm overlay (delete / delete-all), topmost. Bound to the reusable
-         ConfirmOverlayViewModel; the scrim and CANCEL both fire NegativeCommand. -->
-    <Grid Grid.RowSpan="2" IsVisible="{Binding ConfirmOverlay.IsOpen}" ZIndex="40" Background="{DynamicResource Scrim}">
-      <Button Command="{Binding ConfirmOverlay.NegativeCommand}"
-              Background="Transparent" BorderThickness="0"
-              HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
-      <Border Background="{DynamicResource SurfaceRaised}"
-              BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
-              CornerRadius="14" Padding="20" MaxWidth="340" Margin="24"
-              VerticalAlignment="Center" HorizontalAlignment="Center">
-        <StackPanel Spacing="14">
-          <TextBlock Text="{Binding ConfirmOverlay.Title}"
-                     FontSize="{DynamicResource FontSizeTitle}" FontWeight="Bold"
-                     Foreground="{DynamicResource TextPrimary}" />
-          <TextBlock Text="{Binding ConfirmOverlay.Message}" TextWrapping="Wrap"
-                     Foreground="{DynamicResource TextSecondary}"
-                     FontSize="{DynamicResource FontSizeBody}" />
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-            <Button Content="CANCEL" Theme="{StaticResource PillButton}"
-                    Command="{Binding ConfirmOverlay.NegativeCommand}" MinHeight="36" />
-            <Button Content="{Binding ConfirmOverlay.AffirmativeLabel}"
-                    Theme="{StaticResource DangerPillButton}"
-                    Command="{Binding ConfirmOverlay.AffirmativeCommand}"
-                    IsVisible="{Binding ConfirmOverlay.AffirmativeIsDestructive}" MinHeight="36" />
-            <Button Content="{Binding ConfirmOverlay.AffirmativeLabel}"
-                    Theme="{StaticResource AccentPillButton}"
-                    Command="{Binding ConfirmOverlay.AffirmativeCommand}"
-                    IsVisible="{Binding !ConfirmOverlay.AffirmativeIsDestructive}" MinHeight="36" />
-          </StackPanel>
-        </StackPanel>
-      </Border>
-    </Grid>
+    <!-- The question before a delete or a delete of all sessions, topmost. -->
+    <mobile:ConfirmQuestion Grid.RowSpan="2" ZIndex="40" DataContext="{Binding ConfirmOverlay}" />
   </Grid>
 </UserControl>

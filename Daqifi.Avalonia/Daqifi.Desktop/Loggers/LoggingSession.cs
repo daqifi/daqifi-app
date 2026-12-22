@@ -323,7 +323,7 @@ public class LoggingSession : ObservableObject
     public string DurationDisplay => Duration is not { } duration ? string.Empty
         : FormatDuration(TimeSpan.FromSeconds(Math.Round(duration.TotalSeconds, MidpointRounding.AwayFromZero)));
 
-    private static string FormatDuration(TimeSpan duration) => duration.TotalHours >= 1
+    internal static string FormatDuration(TimeSpan duration) => duration.TotalHours >= 1
         ? $"{(long)duration.TotalHours}:{duration.Minutes:00}:{duration.Seconds:00}"
         : $"{duration.Minutes}:{duration.Seconds:00}";
 

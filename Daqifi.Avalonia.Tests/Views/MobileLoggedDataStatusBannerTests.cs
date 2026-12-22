@@ -52,12 +52,12 @@ public class MobileLoggedDataStatusBannerTests
 
     /// <summary>The overlays must still cover the whole pane, the banner row included.</summary>
     [Theory]
-    [InlineData("{Binding ShowBusyOverlay}")]
-    [InlineData("{Binding IsViewerOpen}")]
-    [InlineData("{Binding ConfirmOverlay.IsOpen}")]
-    public void Every_overlay_spans_the_banner_row(string isVisible)
+    [InlineData("IsVisible", "{Binding ShowBusyOverlay}")]
+    [InlineData("IsVisible", "{Binding IsViewerOpen}")]
+    [InlineData("DataContext", "{Binding ConfirmOverlay}")] // The ConfirmQuestion control.
+    public void Every_overlay_spans_the_banner_row(string attribute, string binding)
     {
-        var overlay = Assert.Single(PaneGrid().Elements(), e => (string?)e.Attribute("IsVisible") == isVisible);
+        var overlay = Assert.Single(PaneGrid().Elements(), e => (string?)e.Attribute(attribute) == binding);
 
         Assert.Equal("2", (string?)overlay.Attribute("Grid.RowSpan"));
     }

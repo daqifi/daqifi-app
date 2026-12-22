@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Daqifi.Desktop.Common;
+using Daqifi.Desktop.Common.Loggers;
 
 namespace Daqifi.Desktop.Helpers;
 
@@ -39,6 +40,81 @@ public static class ExternalLaunch
     /// <summary>Opens <paramref name="uri"/> with its default program, normally the browser.</summary>
     public static void OpenUri(string uri) =>
         Start(new ProcessStartInfo(uri) { UseShellExecute = true })?.Dispose();
+
+    /// <summary>
+    /// Shows <paramref name="path"/> in the host's file manager: a folder itself, or a file selected
+    /// in its folder. When the file is gone, its folder. A failure is logged, not thrown.
+    /// </summary>
+    public static void ShowInFileManager(string path)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path)) { return; }
+
+            if (Directory.Exists(path))
+            {
+                RevealInFileManager(path, selectTarget: false);
+            }
+            else if (File.Exists(path))
+            {
+                RevealInFileManager(path, selectTarget: true);
+            }
+            else
+            {
+                var directory = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(directory) && Directory.Exists(directory))
+                {
+                    RevealInFileManager(directory, selectTarget: false);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Could not open export location '{path}'.");
+        }
+    }
+
+    /// <summary>
+    /// Shows <paramref name="path"/> in the host's file manager. Upstream hard-codes
+    /// <c>explorer.exe</c>, which is inert on the non-Windows desktops this port exists to serve,
+    /// so the launcher is chosen per OS: Explorer on Windows, Finder (<c>open</c>) on macOS, and
+    /// the desktop-portal handler (<c>xdg-open</c>) on Linux.
+    /// </summary>
+    /// <param name="path">Absolute path to a file or a directory.</param>
+    /// <param name="selectTarget">When true, <paramref name="path"/> is a file that should be
+    /// revealed inside its folder rather than opened. <c>xdg-open</c> has no reveal verb, so on
+    /// Linux this degrades to opening the containing folder.</param>
+    private static void RevealInFileManager(string path, bool selectTarget)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // Explorer's /select takes one comma-joined argument and rejects the escaping
+            // ArgumentList would apply, so this one keeps the raw argument string.
+            var arguments = selectTarget ? $"/select,\"{path}\"" : $"\"{path}\"";
+            Start(new ProcessStartInfo("explorer.exe", arguments) { UseShellExecute = true })?.Dispose();
+            return;
+        }
+
+        var startInfo = new ProcessStartInfo { UseShellExecute = false };
+
+        if (OperatingSystem.IsMacOS())
+        {
+            // Absolute path on purpose: a .app launched from Finder inherits a minimal PATH, and
+            // /usr/bin/open is a fixed location on macOS. "-R" is Finder's reveal-and-select verb,
+            // the direct analogue of Explorer's "/select,".
+            startInfo.FileName = "/usr/bin/open";
+            if (selectTarget) { startInfo.ArgumentList.Add("-R"); }
+            startInfo.ArgumentList.Add(path);
+        }
+        else
+        {
+            // Resolved from PATH: xdg-open's location varies by distribution.
+            startInfo.FileName = "xdg-open";
+            startInfo.ArgumentList.Add(selectTarget ? Path.GetDirectoryName(path) ?? path : path);
+        }
+
+        Start(startInfo)?.Dispose();
+    }
 
     /// <summary>
     /// Changes this process's working directory to <see cref="NeutralDirectory"/> when it is in
