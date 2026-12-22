@@ -64,9 +64,10 @@ public class ConnectionManagerFirmwareUpdateGuardTests
     public void A_second_update_that_starts_before_the_cleanup_keeps_its_device()
     {
         var ui = new TestUiThread();
-        var manager = NewManager();
-        manager.UiThread = ui;
+        var released = new List<IChannel>();
+        var manager = new ConnectionManager(() => [], released.Add) { UiThread = ui };
         var device = Connected(manager, "SN-538-G");
+        device.DataChannels.Add(new FakeChannel("AI0", "SN-538-G"));
         manager.DeviceBeingUpdated = device;
 
         manager.DeviceBeingUpdated = null;
@@ -75,6 +76,7 @@ public class ConnectionManagerFirmwareUpdateGuardTests
 
         Assert.Contains(device, manager.ConnectedDevices);
         Assert.Equal(0, device.DisconnectCalls);
+        Assert.Empty(released);
     }
 
     [Fact]
