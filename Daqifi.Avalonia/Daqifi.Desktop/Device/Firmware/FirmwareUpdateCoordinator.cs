@@ -98,6 +98,9 @@ public class FirmwareUpdateCoordinator
         KickWifiApplyOnNotInitialized = false,
     };
 
+    /// <summary>The policy this instance uses. Tests take the pause out.</summary>
+    internal WifiChipInfoRetryOptions ChipInfoRetry { get; init; } = WifiChipInfoRetryOptions;
+
     // A test override of Core's PostWifiBridgeEntryDelay, the pace of the WiFi bridge
     // confirmation. Null in production: Core's default applies. Since Core 2.1.0 the update reads
     // the device back to confirm the USB-to-WINC bridge (daqifi-core#879) instead of waiting a
@@ -881,7 +884,7 @@ public class FirmwareUpdateCoordinator
         WifiMode? mode = metadata.WifiInfrastructureMode is WifiMode.ExistingNetwork or WifiMode.SelfHosted
             ? metadata.WifiInfrastructureMode
             : null;
-        var ssid = string.IsNullOrWhiteSpace(metadata.Ssid) ? null : metadata.Ssid.Trim();
+        var ssid = string.IsNullOrWhiteSpace(metadata.Ssid) ? null : metadata.Ssid;
         return mode is null && ssid is null ? null : new ReportedNetworkSettings(mode, ssid, null);
     }
 
@@ -1053,7 +1056,7 @@ public class FirmwareUpdateCoordinator
             // is the only record of WHY, and this outcome line is the only one that survives the
             // app's Information+ log floor (see DescribeUnreadableModule).
             var probe = await lanChipProvider.GetWifiChipInfoWithRetryAsync(
-                WifiChipInfoRetryOptions with { Progress = retryProgress }, _firmwareLogger, cancellationToken);
+                ChipInfoRetry with { Progress = retryProgress }, _firmwareLogger, cancellationToken);
             var chipInfo = probe.ChipInfo;
 
             if (chipInfo == null)

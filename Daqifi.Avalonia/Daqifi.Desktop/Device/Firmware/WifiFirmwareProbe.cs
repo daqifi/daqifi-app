@@ -71,6 +71,9 @@ public sealed class WifiFirmwareProbe
     /// <summary>How the probe, which can run on a pool thread, reaches the UI thread.</summary>
     internal UiThread UiThread { get; set; } = UiThread.App;
 
+    /// <summary>The policy of the coordinator, so the two probes try equally hard. Tests take the pause out.</summary>
+    internal WifiChipInfoRetryOptions ChipInfoRetry { get; set; } = FirmwareUpdateCoordinator.WifiChipInfoRetryOptions;
+
     /// <param name="connectionManager">Where the connected devices, and the device being updated, are read.</param>
     /// <param name="notifications">The shell's notification list, which holds the WiFi module notices.</param>
     /// <param name="isDebugModeEnabled">The probe is debug-gated: it does nothing while this is false.</param>
@@ -243,7 +246,7 @@ public sealed class WifiFirmwareProbe
                 // result is the only record of WHY, and the outcome line below is the only one
                 // that survives the app's Information+ log floor (see DescribeUnreadableModule).
                 var probe = await lanChipProvider.GetWifiChipInfoWithRetryAsync(
-                    FirmwareUpdateCoordinator.WifiChipInfoRetryOptions,
+                    ChipInfoRetry,
                     _firmwareLogger,
                     wifiCheckToken);
                 var chipInfo = probe.ChipInfo;

@@ -1053,6 +1053,7 @@
                                             CommandParameter="{Binding Channel}"
                                             Padding="14,9"
                                             Theme="{StaticResource LegendItemButton}"
+                                            AutomationProperties.Name="{Binding AutomationName}"
                                             ToolTip.Tip="{Binding ToolTipText}">
                                         <Grid ColumnDefinitions="Auto,*,Auto">
 

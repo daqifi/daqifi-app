@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:view="using:Daqifi.Desktop.View"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
              x:Class="Daqifi.Avalonia.Views.Mobile.DeviceMobileView"
              x:DataType="mobile:MobileDeviceSheetViewModel"
@@ -198,6 +199,8 @@
                      IsEnabled="{Binding !NetworkSettings.IsApplying}" />
             <TextBlock Classes="error" Text="{Binding NetworkSettings.SsidError}"
                        IsVisible="{Binding NetworkSettings.SsidError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock Classes="hint" Text="{Binding NetworkSettings.SsidNote}"
+                       IsVisible="{Binding NetworkSettings.SsidNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Text="PASSWORD" Classes="infoLabel" Margin="0,6,0,0" />
             <!-- Masked (review of PR #950): the sheet also opens just to read the device
                  information, and a screen recording must not show the WiFi passphrase. -->
@@ -205,7 +208,7 @@
                      PasswordChar="•"
                      FontSize="{DynamicResource FontSizeBody}"
                      Text="{Binding NetworkSettings.Password, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                     IsEnabled="{Binding !NetworkSettings.IsApplying}" />
+                     IsEnabled="{Binding NetworkSettings.CanEditPassword}" />
             <TextBlock Classes="error" Text="{Binding NetworkSettings.PasswordError}"
                        IsVisible="{Binding NetworkSettings.PasswordError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Classes="hint" IsVisible="{Binding !Tile.IsUsb}" Margin="0,4,0,0"
@@ -216,11 +219,14 @@
                     MinHeight="44" Margin="0,6,0,0"
                     FontSize="{DynamicResource FontSizeSmall}"
                     Command="{Binding NetworkSettings.ApplyCommand}" />
+            <TextBlock Classes="hint" Text="{Binding NetworkSettings.ApplyHint}"
+                       IsVisible="{Binding NetworkSettings.ApplyHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"
                        Text="Stop streaming to change the network settings." />
-            <!-- The device waits some seconds for its WiFi module; without this only the button dims. -->
             <TextBlock x:Name="NetworkApplying" Classes="hint" IsVisible="{Binding NetworkSettings.IsApplying}"
-                       Text="Sending the settings to the device…" />
+                       Text="The device restarts its WiFi now. This takes a few seconds." />
+            <TextBlock x:Name="NetworkNote" Classes="hint" Text="{Binding NetworkSettings.Note}"
+                       IsVisible="{Binding NetworkSettings.Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <StackPanel x:Name="NetworkApplied" Orientation="Horizontal" Spacing="6" IsVisible="{Binding NetworkSettings.Applied}">
               <i:Icon Value="mdi-check-circle-outline" FontSize="16" Foreground="{DynamicResource StatusGreen}" />
               <TextBlock Text="Settings applied" FontSize="{DynamicResource FontSizeCaption}"
@@ -235,18 +241,15 @@
         <Border Classes="card">
           <StackPanel Spacing="10">
             <TextBlock Text="ACTIONS" Classes="sectionLabel" />
-            <Button Theme="{StaticResource PillButton}" Content="Reboot"
-                    HorizontalAlignment="Left" MinHeight="44" Padding="24,0"
-                    FontSize="{DynamicResource FontSizeSmall}"
-                    AutomationProperties.Name="Reboot"
-                    IsVisible="{Binding !IsRebootConfirmationShown}"
-                    Command="{Binding RebootCommand}" />
-            <StackPanel x:Name="RebootQuestion" Spacing="10" IsVisible="{Binding IsRebootConfirmationShown}">
+            <!-- The question is before the button, so that it opens before the button goes away and it
+                 can give the focus back to the button. -->
+            <StackPanel x:Name="RebootQuestion" Spacing="10" IsVisible="{Binding IsRebootConfirmationShown}"
+                        view:BusyCover.IsQuestion="True">
               <TextBlock FontSize="{DynamicResource FontSizeBody}" Foreground="{DynamicResource TextPrimary}"
                          TextWrapping="Wrap"
                          Text="Reboot the device? The app disconnects from it. Connect again when it has restarted." />
               <StackPanel Orientation="Horizontal" Spacing="10">
-                <Button Theme="{StaticResource PillButton}" Content="Cancel"
+                <Button Theme="{StaticResource PillButton}" Content="Cancel" IsCancel="True"
                         MinHeight="44" Padding="24,0" FontSize="{DynamicResource FontSizeSmall}"
                         Command="{Binding CancelRebootCommand}" />
                 <Button Theme="{StaticResource DangerPillButton}" Content="Reboot"
@@ -255,6 +258,12 @@
                         Command="{Binding ConfirmRebootCommand}" />
               </StackPanel>
             </StackPanel>
+            <Button Theme="{StaticResource PillButton}" Content="Reboot"
+                    HorizontalAlignment="Left" MinHeight="44" Padding="24,0"
+                    FontSize="{DynamicResource FontSizeSmall}"
+                    AutomationProperties.Name="Reboot"
+                    IsVisible="{Binding !IsRebootConfirmationShown}"
+                    Command="{Binding RebootCommand}" />
             <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"
                        Text="Stop streaming to reboot the device." />
             <TextBlock x:Name="RebootAnswer" Classes="error" Text="{Binding RebootError}"

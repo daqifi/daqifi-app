@@ -564,6 +564,11 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`devicelogs-3-no-sd-card` was re-recorded 2026-12-22 (macOS 26.5, Apple silicon, .NET SDK 10.0.303)
+for #1439. The panel says "Insert a FAT32 card", not "FAT32-formatted": the app speaks of a format only
+with the warning that it erases all recordings. Three local `--determinism` runs agreed on all forty-one
+screens, and the hash is from run 1. The other forty hashes are `main`'s.
+
 `mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were
 re-recorded 2026-12-21 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for #1270. The capture has no
 device that connected before, so the Live Graph card now shows the three first-use steps in place of
@@ -849,6 +854,13 @@ its real pane: an SD card import and refresh, a load on Logged Data, an export o
 firmware upload. It then sends real mouse and key events. It fails the run when a click, Tab or Enter
 gets behind the cover, when Cancel does not answer the keyboard and the mouse, or when the focus does
 not come back afterwards.
+
+`question-holds-input` (#1425) does the same for each yes/no question of the two heads: the deletes, the
+profile switch, the firmware write, the reboot, and the two desktop dialogs. It opens a question with a
+real Enter. It fails the run when the held Enter answers, when Cancel does not have the focus, when Enter
+or Escape is not a no, when a click gets behind the question, when Tab or Shift+Tab leaves its two answers,
+or when the focus does not come back. On the phone a tap on another tab must answer no.
+It stops the yes answer before its command, so nothing is deleted.
 
 At the end of the mobile phase, `sd-card-busy-card-in-view` (#1347) holds the DAQiFi SD CARD page to
 the same rules, because both pages show the same `MobileBusyCard`. It poses the messages of

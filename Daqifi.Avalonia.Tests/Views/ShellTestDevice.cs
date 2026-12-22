@@ -3,6 +3,7 @@ using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Device.Firmware;
 using Xunit;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
 
@@ -14,7 +15,7 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// nothing here reads what the wrapper sends, and the silent transport these tests pair it with
 /// would not answer it anyway.
 /// </summary>
-internal sealed class ShellTestDevice : AbstractStreamingDevice
+internal sealed class ShellTestDevice : AbstractStreamingDevice, Daqifi.Desktop.Device.IStreamingDevice
 {
     public ShellTestDevice(string name)
     {
@@ -25,6 +26,13 @@ internal sealed class ShellTestDevice : AbstractStreamingDevice
     public ConnectionType Connection { get; set; } = ConnectionType.Wifi;
 
     public override ConnectionType ConnectionType => Connection;
+
+    /// <summary>What the device reports after an apply. Unset, it has the settings it was sent.</summary>
+    internal Func<ReportedNetworkSettings?>? ReportsNetworkSettings { get; set; }
+
+    public Task<ReportedNetworkSettings?> ReadNetworkSettingsAsync() => Task.FromResult(ReportsNetworkSettings is { } report
+        ? report()
+        : new ReportedNetworkSettings(NetworkConfiguration.Mode, NetworkConfiguration.Ssid, NetworkConfiguration.SecurityType));
 
     /// <summary>
     /// When true, SD-card commands (an SD log stop) go to the same Core device, as they do for a

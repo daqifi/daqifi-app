@@ -47,18 +47,18 @@ public class DeviceMobileViewBindingTests
 
     /// <summary>
     /// The network boxes are disabled while an apply runs (review of PR #950): the device gets the
-    /// values read at the tap, so an edit during the wait would not be sent.
+    /// values read at the tap, so an edit during the wait would not be sent. CanEditPassword is false then.
     /// </summary>
     [Theory]
-    [InlineData("SelectedItem", "{Binding NetworkSettings.Mode}")]
-    [InlineData("SelectedItem", "{Binding NetworkSettings.SecurityType}")]
-    [InlineData("Text", "{Binding NetworkSettings.Ssid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}")]
-    [InlineData("Text", "{Binding NetworkSettings.Password, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}")]
-    public void The_network_boxes_are_disabled_while_an_apply_runs(string attribute, string binding)
+    [InlineData("SelectedItem", "{Binding NetworkSettings.Mode}", "{Binding !NetworkSettings.IsApplying}")]
+    [InlineData("SelectedItem", "{Binding NetworkSettings.SecurityType}", "{Binding !NetworkSettings.IsApplying}")]
+    [InlineData("Text", "{Binding NetworkSettings.Ssid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}", "{Binding !NetworkSettings.IsApplying}")]
+    [InlineData("Text", "{Binding NetworkSettings.Password, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}", "{Binding NetworkSettings.CanEditPassword}")]
+    public void The_network_boxes_are_disabled_while_an_apply_runs(string attribute, string binding, string enabled)
     {
         var box = Assert.Single(XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants(),
             e => e.Attribute(attribute)?.Value == binding);
-        Assert.Equal("{Binding !NetworkSettings.IsApplying}", box.Attribute("IsEnabled")?.Value);
+        Assert.Equal(enabled, box.Attribute("IsEnabled")?.Value);
     }
 
     /// <summary>
