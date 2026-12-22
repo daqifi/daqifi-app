@@ -162,6 +162,45 @@ public class ImportAllSummaryTests
         Assert.Contains("the device disconnected", summary, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Import All starts at the first file and makes a session of each, so it is the advice only when
+    /// nothing was kept (review of PR #1348). A partial file is kept too.
+    /// </summary>
+    [Theory]
+    [InlineData(true, 2, false, true)]
+    [InlineData(true, 0, true, true)]
+    [InlineData(true, 0, false, false)]
+    [InlineData(false, 2, false, true)]
+    [InlineData(false, 0, false, false)]
+    public void After_a_stop_the_advice_does_not_import_the_kept_files_again(
+        bool disconnected, int imported, bool partialFile, bool oneAtATime)
+    {
+        var outcome = new ImportAllOutcome { TotalCount = 9, ImportedCount = imported, DisconnectedMidBatch = disconnected };
+        if (!disconnected)
+        {
+            outcome.AbortingFailure = Failure("Reconnect the device and try again.");
+            outcome.AbortedOnFile = "LOG_0003.bin";
+        }
+
+        if (partialFile)
+        {
+            outcome.RecordIncompleteData("LOG_0001.bin", new SdCardImportResult
+            {
+                Session = new LoggingSession(),
+                SessionPersisted = true,
+                SamplesImported = 12,
+                TimestampQuality = new ImportTimestampQuality(),
+                RowsSkipped = 1,
+                OutcomeGuidance = string.Empty,
+            });
+        }
+
+        var summary = DeviceLogsViewModel.BuildImportAllSummary(outcome);
+
+        Assert.Equal(disconnected && !oneAtATime, summary.Contains("Import All again", StringComparison.Ordinal));
+        Assert.Equal(oneAtATime, summary.Contains("remaining files one at a time", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void A_disconnect_wins_over_a_card_wide_failure_it_caused()
     {
@@ -214,8 +253,90 @@ public class ImportAllSummaryTests
         Assert.DoesNotContain(SdCardDownloadCancelledException.ReconnectAdvice, summary, StringComparison.Ordinal);
 
         outcome.CancelledDuringDownload = true;
-        Assert.EndsWith(SdCardDownloadCancelledException.ReconnectAdvice,
-            DeviceLogsViewModel.BuildImportAllSummary(outcome), StringComparison.Ordinal);
+        summary = DeviceLogsViewModel.BuildImportAllSummary(outcome);
+        Assert.EndsWith(SdCardDownloadCancelledException.ReconnectAdvice, summary, StringComparison.Ordinal);
+        // A reconnect alone does not protect the last log on the card (daqifi-core#1222).
+        Assert.Contains("refresh the SD card list before you start a live stream", summary, StringComparison.Ordinal);
+        Assert.Contains("the stream can replace your last recording", summary, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// #1346: a batch that lost its device after 5 of 87 files had the title "Import Complete". Each
+    /// end has its own title, and only a batch that the device or the card stopped is a warning. A
+    /// stop wins over partial files, whose list stays in the text.
+    /// </summary>
+    [Theory]
+    [InlineData("complete", false, "Import Complete", false)]
+    [InlineData("complete", true, "Partial Import", false)]
+    [InlineData("cancelled", false, "Import Cancelled", false)]
+    [InlineData("cancelled", true, "Import Cancelled", false)]
+    [InlineData("failure", false, "Import Stopped", true)]
+    [InlineData("failure", true, "Import Stopped", true)]
+    [InlineData("disconnected", false, "Import Stopped", true)]
+    [InlineData("disconnected", true, "Import Stopped", true)]
+    public void Each_end_of_a_batch_has_its_own_title(string end, bool partialFile, string title, bool isWarning)
+    {
+        var described = DeviceLogsViewModel.DescribeImportAll(BatchThatEnded(end, partialFile));
+
+        Assert.Equal(title, described.Title);
+        Assert.Equal(isWarning, described.IsWarning);
+        Assert.False(described.IsFailure);
+    }
+
+    /// <summary>
+    /// #1346: the reason was the last paragraph, below a note about channel names. It now comes
+    /// directly after the count, before every note about files.
+    /// </summary>
+    [Theory]
+    [InlineData("cancelled", "Import stopped: you cancelled it.")]
+    [InlineData("failure", "Import stopped at LOG_0006.bin: reconnect the device")]
+    [InlineData("disconnected", "Import stopped early: the device disconnected.")]
+    public void The_reason_for_a_stop_is_the_second_paragraph(string end, string reason)
+    {
+        var outcome = BatchThatEnded(end, partialFile: true);
+        outcome.RecordSkip("LOG_0002.bin", "advice A");
+        outcome.RecordNotice("a note about channel names");
+        outcome.TimestampWarningCount = 1;
+
+        var paragraphs = DeviceLogsViewModel.BuildImportAllSummary(outcome).Split("\n\n");
+
+        Assert.Equal("Imported 5 of 87 files.", paragraphs[0]);
+        Assert.StartsWith(reason, paragraphs[1], StringComparison.Ordinal);
+        Assert.Contains("a note about channel names", paragraphs[2..]);
+        Assert.StartsWith("Warning: 1 file(s)", paragraphs[^1], StringComparison.Ordinal);
+    }
+
+    private static ImportAllOutcome BatchThatEnded(string end, bool partialFile)
+    {
+        var outcome = new ImportAllOutcome { TotalCount = 87, ImportedCount = 5 };
+        switch (end)
+        {
+            case "cancelled":
+                outcome.Cancelled = true;
+                break;
+            case "failure":
+                outcome.AbortingFailure = Failure("reconnect the device");
+                outcome.AbortedOnFile = "LOG_0006.bin";
+                break;
+            case "disconnected":
+                outcome.DisconnectedMidBatch = true;
+                break;
+        }
+
+        if (partialFile)
+        {
+            outcome.RecordIncompleteData("LOG_0001.bin", new SdCardImportResult
+            {
+                Session = new LoggingSession(),
+                SessionPersisted = true,
+                SamplesImported = 12,
+                TimestampQuality = new ImportTimestampQuality(),
+                RowsSkipped = 1,
+                OutcomeGuidance = string.Empty,
+            });
+        }
+
+        return outcome;
     }
 
     [Fact]
