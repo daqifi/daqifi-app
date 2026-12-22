@@ -204,7 +204,7 @@ public sealed class RememberedStreamingFrequencyTests : IDisposable
         shell.SelectedStreamingFrequency = 15492;
         Assert.Equal(15492, settings.RememberedStreamingFrequency("SN-A"));
 
-        // What HoldRateToCurrentConfigurationCap does at the start of a session on one analog input
+        // What StreamRate.PrepareStart does at the start of a session on one analog input
         // of the bench Nq1: it writes the device, not the choice.
         device.StreamingFrequency = 7746;
         Assert.Equal(15492, settings.RememberedStreamingFrequency("SN-A"));

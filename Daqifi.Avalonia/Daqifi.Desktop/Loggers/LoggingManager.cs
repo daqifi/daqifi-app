@@ -571,7 +571,7 @@ public partial class LoggingManager : ObservableObject
     /// <remarks>
     /// The session row is saved before any device starts, so that the first sample has a session.
     /// But each device lowers its rate during its start to what its enabled channels can sustain
-    /// (<c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c>), so the row held the rate
+    /// (<c>StreamRate.PrepareStart</c>), so the row held the rate
     /// the user asked for: 22000 Hz for a recording made at 3518 Hz. Logged Data shows the stored
     /// rate. Only a rate that changed is written. Runs on any thread, and never throws: the
     /// recording goes on with the first rate if the write fails.

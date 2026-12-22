@@ -1667,7 +1667,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     /// <remarks>
     /// The device reads its capability document before it starts and blocks on that read
-    /// (<c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c>, up to the 5 s limit of
+    /// (<c>StreamRate.PrepareStart</c>, up to the 5 s limit of
     /// #547). On the UI thread, that froze the app on every start (#887; the desktop measured
     /// 1.5 s on the first start after a connect and 0.4 s on every later start, #871). So the
     /// default sends the work to the thread pool when it runs on Avalonia's own synchronization
@@ -1866,7 +1866,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     private static string WithLoweredRate(string status, AbstractStreamingDevice device, int requestedRate) =>
         device.RunningStreamingFrequency < requestedRate
-            ? $"{status.TrimEnd('.')}. {AbstractStreamingDevice.DescribeLoweredRate(requestedRate, device.RunningStreamingFrequency)}"
+            ? $"{status.TrimEnd('.')}. {StreamRate.DescribeLowered(requestedRate, device.RunningStreamingFrequency)}"
             : status;
 
     /// <summary>
