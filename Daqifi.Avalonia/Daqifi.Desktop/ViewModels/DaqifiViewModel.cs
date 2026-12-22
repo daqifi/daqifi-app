@@ -1705,7 +1705,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         FileImport = new SdCardLogFileImport(
             _sessionStore,
             reason => { LoggedDataBusyReason = reason ?? string.Empty; IsLoggedDataBusy = reason is not null; },
-            (title, message) => ShowMessage(title, message, MessageBoxButton.OK),
             _appLogger);
 
         // Track device-side logging/streaming state so the toggle and the Live Graph
@@ -2971,7 +2970,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             var selectedPath = files.Count > 0 ? files[0].TryGetLocalPath() : null;
             if (selectedPath == null) return;
 
-            await FileImport.ImportAsync(selectedPath);
+            await ImportLogFileAsync(selectedPath);
         }
         catch (Exception ex)
         {
@@ -2981,14 +2980,16 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 "Failed to import the selected file. Please verify the file is a valid SD card log file and try again.",
                 MessageBoxButton.OK);
         }
-        finally
-        {
-            IsLoggedDataBusy = false;
-            LoggedDataBusyReason = string.Empty;
-        }
     }
 
-    /// <summary>The import of a file from the disk, from the path that the picker gives.</summary>
+    /// <summary>Imports the file that the user picked, and tells the user the result.</summary>
+    internal async Task ImportLogFileAsync(string path)
+    {
+        var outcome = await FileImport.ImportAsync(path);
+        await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK);
+    }
+
+    /// <summary>The import of a file from the disk.</summary>
     internal SdCardLogFileImport FileImport { get; }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.GetLoggingContextFactory

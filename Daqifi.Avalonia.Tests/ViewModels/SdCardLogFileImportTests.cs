@@ -43,7 +43,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
     {
         var path = WriteLog("log_20261222_101500.csv", samples: 3);
 
-        await _shell.FileImport.ImportAsync(path);
+        await _shell.ImportLogFileAsync(path);
 
         var session = Assert.Single(_shell.LoggingSessions, s => s.Name.Contains("log_20261222_101500", StringComparison.Ordinal));
         try
@@ -74,16 +74,9 @@ public sealed class SdCardLogFileImportTests : IDisposable
     public async Task AnEmptyLog_AddsNoSession_AndSaysWhy()
     {
         var before = _shell.LoggingSessions.Count;
-        _shell.FileImport.ImportFile = (_, _) => Task.FromResult(new SdCardImportResult
-        {
-            Session = new LoggingSession(91_300, "SD Import - empty"),
-            SamplesImported = 0,
-            SessionPersisted = false,
-            OutcomeGuidance = "The log contained no samples, so no session was created.",
-            TimestampQuality = new ImportTimestampQuality(),
-        });
+        _shell.FileImport.ImportFile = (_, _) => Task.FromResult(EmptyLog());
 
-        await _shell.FileImport.ImportAsync(Path.Combine(_directory, "empty.bin"));
+        await _shell.ImportLogFileAsync(Path.Combine(_directory, "empty.bin"));
 
         Assert.Equal(before, _shell.LoggingSessions.Count);
         Assert.Equal(
@@ -100,7 +93,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
         var finish = new TaskCompletionSource<SdCardImportResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         _shell.FileImport.ImportFile = (_, _) => finish.Task;
 
-        var import = _shell.FileImport.ImportAsync(Path.Combine(_directory, "long.bin"));
+        var import = _shell.ImportLogFileAsync(Path.Combine(_directory, "long.bin"));
 
         Assert.True(_shell.IsLoggedDataBusy);
         Assert.Equal("Importing long.bin...", _shell.LoggedDataBusyReason);
@@ -132,7 +125,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
                 return Task.FromException<SdCardImportResult>(new InvalidOperationException("the end of the test"));
             };
 
-            await _shell.FileImport.ImportAsync(Path.Combine(_directory, "log.bin"));
+            await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
             progress!.Report(new ImportProgress(3000, null));
 
             Assert.Equal($"Importing... {2000:N0} samples", reason);
@@ -153,10 +146,50 @@ public sealed class SdCardLogFileImportTests : IDisposable
         using var purge = ((ILoggingSessionListHost)_shell).SessionStore.TryBeginPurge();
         Assert.NotNull(purge);
 
-        await _shell.FileImport.ImportAsync(Path.Combine(_directory, "log.bin"));
+        await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
 
         Assert.Equal(0, imports);
         Assert.Equal(("Cannot Import", SessionStoreGate.WaitForDeleteAll), Assert.Single(_messages.Shown));
+    }
+
+    /// <summary>
+    /// The File menu of macOS can start an import while Logged Data is busy with a delete. An import
+    /// that does not run, because DELETE ALL does or because no file was picked, must leave that busy
+    /// state: it covers the pane and holds back an app update.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnImportThatDoesNotRun_LeavesTheBusyStateOfTheDelete(bool filePicked)
+    {
+        using var purge = ((ILoggingSessionListHost)_shell).SessionStore.TryBeginPurge();
+        _shell.IsLoggedDataBusy = true;
+        _shell.LoggedDataBusyReason = "Deleting All Logged Data";
+
+        // With no window there is no picker, which ends as a picker that the user cancels does.
+        await (filePicked
+            ? _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"))
+            : _shell.ImportSdCardLogFileCommand.ExecuteAsync(null));
+
+        Assert.True(_shell.IsLoggedDataBusy);
+        Assert.Equal("Deleting All Logged Data", _shell.LoggedDataBusyReason);
+    }
+
+    /// <summary>"Importing ..." must not stay behind the box that says how the import ended, as #1307 for a device.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThePaneIsFree_WhenTheResultShows(bool fails)
+    {
+        _shell.FileImport.ImportFile = (_, _) => fails
+            ? Task.FromException<SdCardImportResult>(new InvalidOperationException())
+            : Task.FromResult(EmptyLog());
+        bool? busy = null;
+        _messages.OnShow = () => busy = _shell.IsLoggedDataBusy;
+
+        await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
+
+        Assert.False(busy);
     }
 
     /// <summary>Each failure ends the busy state, lists nothing, and has its own sentence.</summary>
@@ -185,7 +218,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
         var before = _shell.LoggingSessions.Count;
         _shell.FileImport.ImportFile = (_, _) => Task.FromException<SdCardImportResult>(failure);
 
-        await _shell.FileImport.ImportAsync(Path.Combine(_directory, "log.bin"));
+        await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
 
         var (title, text) = Assert.Single(_messages.Shown);
         Assert.Equal("Import Failed", title);
@@ -194,6 +227,15 @@ public sealed class SdCardLogFileImportTests : IDisposable
         Assert.Equal(before, _shell.LoggingSessions.Count);
         AssertIdle();
     }
+
+    private static SdCardImportResult EmptyLog() => new()
+    {
+        Session = new LoggingSession(91_300, "SD Import - empty"),
+        SamplesImported = 0,
+        SessionPersisted = false,
+        OutcomeGuidance = "The log contained no samples, so no session was created.",
+        TimestampQuality = new ImportTimestampQuality(),
+    };
 
     private static IDbContextFactory<LoggingContext> Contexts =>
         Daqifi.Desktop.App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
@@ -225,9 +267,13 @@ public sealed class SdCardLogFileImportTests : IDisposable
     {
         internal List<(string Title, string Text)> Shown { get; } = [];
 
+        /// <summary>Runs when a box opens, so a test can read what the pane shows behind it.</summary>
+        internal Action? OnShow { get; set; }
+
         public Task<MessageBoxResult> ShowAsync(
             string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
         {
+            OnShow?.Invoke();
             Shown.Add((caption, messageBoxText));
             return Task.FromResult(MessageBoxResult.OK);
         }
