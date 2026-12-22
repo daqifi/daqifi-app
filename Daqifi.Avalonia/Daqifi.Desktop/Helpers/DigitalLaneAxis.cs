@@ -12,24 +12,8 @@ namespace Daqifi.Desktop.Helpers;
 /// </summary>
 public sealed class DigitalLaneAxis : LinearAxis
 {
-    /// <summary>
-    /// The widest name, in device-independent pixels, that the axis draws in full. The user can give a
-    /// channel a name of any length, and the plot must keep its width; the legend has the full name.
-    /// </summary>
-    public const double MAX_LABEL_WIDTH = 96;
-
-    /// <summary>The widest name as a share of the plot's width, for a phone.</summary>
-    private const double MAX_LABEL_SHARE = 0.2;
-
-    /// <summary>The largest and the smallest text size of a name. It gets smaller with the lanes.</summary>
+    /// <summary>The text size of a name in a lane that has room for it.</summary>
     private const double MAX_FONT_SIZE = 12;
-    private const double MIN_FONT_SIZE = 9;
-
-    /// <summary>The lane height, in font sizes, that a name gets where there is room for it.</summary>
-    private const double LINE_HEIGHT = 1.25;
-
-    /// <summary>The height of a name, in font sizes, below which two names touch.</summary>
-    private const double MIN_LINE_HEIGHT = 1.12;
 
     private IReadOnlyList<string> _names = [];
 
@@ -73,28 +57,18 @@ public sealed class DigitalLaneAxis : LinearAxis
     }
 
     /// <inheritdoc />
-    /// <remarks>
-    /// Sets the text size too, which OxyPlot reads after this. Each lane of 10.1 pixels or more has its
-    /// name. Lower ones, such as 16 beside analog channels in a small window, have a name on each second
-    /// or third lane, so that none overlap; the legend has them all.
-    /// </remarks>
+    /// <remarks>Sets the text size too, which OxyPlot reads after this.</remarks>
     protected override double CalculateActualInterval(
         double availableSize, double maxIntervalSize, double minIntervalCount, double maxIntervalCount)
     {
-        if (availableSize <= 0 || _names.Count == 0)
-        {
-            return 1;
-        }
-
-        var laneHeight = availableSize / _names.Count;
-        FontSize = Math.Clamp(laneHeight / LINE_HEIGHT, MIN_FONT_SIZE, MAX_FONT_SIZE);
-        return Math.Ceiling(FontSize * MIN_LINE_HEIGHT / laneHeight);
+        (FontSize, var every) = DigitalLanes.FitLabels(_names.Count, availableSize, MAX_FONT_SIZE);
+        return every;
     }
 
     /// <inheritdoc />
     public override void Measure(IRenderContext rc)
     {
-        var width = Math.Min(MAX_LABEL_WIDTH, PlotModel.Width * MAX_LABEL_SHARE);
+        var width = Math.Min(DigitalLanes.MAX_LABEL_WIDTH, PlotModel.Width * DigitalLanes.MAX_LABEL_SHARE);
         if ((width, ActualFontSize) != _labelFit)
         {
             _labels = [.. _names.Select(name => Cut(name, text =>
