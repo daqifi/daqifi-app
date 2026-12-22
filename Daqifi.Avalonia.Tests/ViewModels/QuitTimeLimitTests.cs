@@ -48,9 +48,9 @@ public sealed class QuitTimeLimitTests : IDisposable
         _viewModel.Dispose();
     }
 
-    private CoreBackedBenchDevice AConnectedDevice(string serial)
+    private CoreBackedBenchDevice AConnectedDevice(string serial, bool usb = true)
     {
-        var device = new CoreBackedBenchDevice(usb: true) { DeviceSerialNo = serial, Name = serial };
+        var device = new CoreBackedBenchDevice(usb: usb) { DeviceSerialNo = serial, Name = serial };
         ConnectionManager.Instance.RegisterConnectedDevice(device);
         _viewModel.ConnectedDevices.Add(device);
         _devices.Add(device);
@@ -137,7 +137,9 @@ public sealed class QuitTimeLimitTests : IDisposable
     [Fact]
     public async Task The_stop_reaches_the_device_before_its_port_closes()
     {
-        var device = AConnectedDevice("Nq1-STOP");
+        // Not USB: over USB, Core starts a stream only after the board has answered that SD logging is
+        // off (daqifi-core#1223), and this transport does not answer.
+        var device = AConnectedDevice("Nq1-STOP", usb: false);
         device.Core.StartStreaming();
         device.IsStreaming = true;
         IReadOnlyList<string>? sentBeforeClose = null;
