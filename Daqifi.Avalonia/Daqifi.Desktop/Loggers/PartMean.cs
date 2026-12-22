@@ -12,10 +12,12 @@ internal struct PartMean
     // A power of two, so the scaled value is exact. The sum of 2^40 readings of any size is then finite.
     private const double SCALE = 1.0 / (1L << 60);
 
-    private double _firstX;
-    private double _lastX;
     private double _sum;
     private double _compensation;
+
+    /// <summary>The time of the first sample and of the last one.</summary>
+    public double FirstX { get; private set; }
+    public double LastX { get; private set; }
 
     public int Count { get; private set; }
 
@@ -24,8 +26,8 @@ internal struct PartMean
     {
         if (!double.IsFinite(point.Y)) { return; }
 
-        if (Count++ == 0) { _firstX = point.X; }
-        _lastX = point.X;
+        if (Count++ == 0) { FirstX = point.X; }
+        LastX = point.X;
         AddTo(ref _sum, ref _compensation, point.Y * SCALE);
     }
 
@@ -41,7 +43,7 @@ internal struct PartMean
         long count = 0;
         foreach (var part in parts)
         {
-            if (part._firstX < xMin || part._lastX > xMax) { continue; }
+            if (part.FirstX < xMin || part.LastX > xMax) { continue; }
 
             count += part.Count;
             AddTo(ref sum, ref compensation, part._sum);

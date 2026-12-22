@@ -663,7 +663,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                         if (series.Tag is (string deviceSerial, string channelName)
                             && _allSessionPoints.TryGetValue((deviceSerial, channelName), out var points))
                         {
-                            SetDisplayPoints(series, (deviceSerial, channelName), points, 0, points.Count, _plotGaps);
+                            Display(series, (deviceSerial, channelName), Reduce(series, (deviceSerial, channelName), points), _plotGaps);
                         }
                     }
 
@@ -838,7 +838,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             if (series.Tag is (string deviceSerial, string channelName)
                 && _allSessionPoints.TryGetValue((deviceSerial, channelName), out var points))
             {
-                SetDisplayPoints(series, (deviceSerial, channelName), points, 0, points.Count, _plotGaps);
+                Display(series, (deviceSerial, channelName), Reduce(series, (deviceSerial, channelName), points), _plotGaps);
             }
         }
 
@@ -1056,9 +1056,15 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         // starts on settle (mouse up, zoom buttons), when highFidelity=true.
         UpdateSeriesFromMemory(visibleMin, visibleMax);
         _plottedMeans = _sessionMeans;
-        if (highFidelity && NeedsMoreDetail(visibleMin, visibleMax))
+        if (!highFidelity || _sessionPointsComplete) { return; }
+
+        if (NeedsMoreDetail(visibleMin, visibleMax))
         {
             FetchViewportDataFromDb(visibleMin, visibleMax);
+        }
+        else
+        {
+            FetchPartsAtTheEdges(visibleMin, visibleMax);
         }
     }
 
@@ -1069,8 +1075,6 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// </summary>
     private bool NeedsMoreDetail(double visibleMin, double visibleMax)
     {
-        if (_sessionPointsComplete) { return false; }
-
         var start = double.MaxValue;
         var end = double.MinValue;
         foreach (var points in _allSessionPoints.Values)
@@ -1106,13 +1110,17 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 continue;
             }
 
-            var (startIdx, endIdx) = MinMaxDownsampler.FindVisibleRange(allPoints, visibleMin, visibleMax);
-            SetDisplayPoints(series, key, allPoints, startIdx, endIdx, _plotGaps);
+            Display(series, key, Reduce(series, key, allPoints, visibleMin, visibleMax), _plotGaps);
         }
     }
 
-    private void SetDisplayPoints(LineSeries series, (string, string) key, List<DataPoint> points,
-        int start, int end, LoggedPlotGaps gaps)
+    /// <summary>
+    /// The visible part of <paramref name="points"/>, in at most about two points for each
+    /// <see cref="MAIN_PLOT_BUCKET_COUNT"/>. The point next to the range at each end, which the line needs,
+    /// stays out of the buckets: it could hide a lower pulse that is in the range.
+    /// </summary>
+    private List<DataPoint> Reduce(LineSeries series, (string, string) key, List<DataPoint> points,
+        double visibleMin = double.NegativeInfinity, double visibleMax = double.PositiveInfinity)
     {
         if (!_downsampledCache.TryGetValue(key, out var cached))
         {
@@ -1121,20 +1129,25 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         }
 
         cached.Clear();
+        var (start, end) = MinMaxDownsampler.FindVisibleRange(points, visibleMin, visibleMax);
         if (end - start <= MAIN_PLOT_BUCKET_COUNT * 2)
         {
-            for (var i = start; i < end; i++)
-            {
-                cached.Add(points[i]);
-            }
+            cached.AddRange(points.GetRange(start, end - start));
         }
         else
         {
+            cached.Add(points[start]);
             cached.AddRange(MinMaxDownsampler.Downsample(
-                points, start, end, MAIN_PLOT_BUCKET_COUNT, series is ChannelLineSeries { IsDigital: true }));
+                points, start + 1, end - 1, MAIN_PLOT_BUCKET_COUNT - 1, series is ChannelLineSeries { IsDigital: true }));
+            cached.Add(points[end - 1]);
         }
 
-        var displayed = gaps.Apply(key, cached);
+        return cached;
+    }
+
+    private static void Display(LineSeries series, (string, string) key, List<DataPoint> points, LoggedPlotGaps gaps)
+    {
+        var displayed = gaps.Apply(key, points);
         if (series.ItemsSource != displayed)
         {
             series.ItemsSource = displayed;
@@ -1147,7 +1160,87 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// before it. The points in memory stay on the plot until then.
     /// </summary>
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.FetchViewportDataFromDb
-    private void FetchViewportDataFromDb(double visibleMin, double visibleMax)
+    private void FetchViewportDataFromDb(double visibleMin, double visibleMax) =>
+        FetchFromDb(read =>
+        {
+            // One percent more on each side, for the ends of the line.
+            var padding = Math.Max((visibleMax - visibleMin) / 100, 1);
+            return read(visibleMin - padding, visibleMax + padding, MAIN_PLOT_BUCKET_COUNT, visibleMin, visibleMax);
+        }, window =>
+        {
+            foreach (var (series, key) in ChannelLines())
+            {
+                if (window.Points.GetValueOrDefault(key) is { Count: > 0 } points) { Display(series, key, points, window.Gaps); }
+            }
+
+            _plottedMeans = window.Means;
+        });
+
+    /// <summary>
+    /// For a zoom whose points come from memory. The first and the last visible part of the session are
+    /// mostly only partly visible, so their extremes in memory can be outside the range and hide a lower
+    /// pulse that is in it. Reads the visible samples of those two parts, which are a few hundred for each
+    /// channel at most.
+    /// </summary>
+    private void FetchPartsAtTheEdges(double visibleMin, double visibleMax)
+    {
+        if (_sessionMeans is not { } means) { return; }
+
+        // The channels whose first and last visible part goes past the range, and the visible time of it.
+        var starts = Cut(part => part.FirstX < visibleMin && part.LastX >= visibleMin);
+        var ends = Cut(part => part.FirstX <= visibleMax && part.LastX > visibleMax);
+        var edges = new List<(double From, double To, Dictionary<(string, string), PartMean> Cut)>();
+        if (starts.Count > 0) { edges.Add((visibleMin, starts.Values.Max(part => part.LastX), starts)); }
+        if (ends.Count > 0) { edges.Add((ends.Values.Min(part => part.FirstX), visibleMax, ends)); }
+        if (edges.Count == 0) { return; }
+
+        Dictionary<(string, string), PartMean> Cut(Predicate<PartMean> isCut) => means
+            .Select(channel => (channel.Key, Part: channel.Value.Find(isCut)))
+            .Where(channel => channel.Part.Count > 0).ToDictionary();
+
+        FetchFromDb(
+            read => edges.ConvertAll(edge => read(edge.From, edge.To, 1, edge.From, edge.To)),
+            windows =>
+            {
+                var plotted = means.ToDictionary(channel => channel.Key, channel => channel.Value.ToList());
+                foreach (var (series, key) in ChannelLines())
+                {
+                    if (_allSessionPoints.GetValueOrDefault(key) is not { Count: > 0 } points) { continue; }
+
+                    var line = Reduce(series, key, points, visibleMin, visibleMax);
+                    foreach (var (edge, window) in edges.Zip(windows))
+                    {
+                        if (window.Points[key] is not { Count: > 0 } visible) { continue; }
+
+                        line = [.. line.TakeWhile(p => p.X < edge.From), .. visible, .. line.SkipWhile(p => p.X <= edge.To)];
+                        // A channel whose own part is completely visible has it in the mean already.
+                        if (edge.Cut.ContainsKey(key)) { plotted[key].AddRange(window.Means[key]); }
+                    }
+
+                    Display(series, key, line, _plotGaps);
+                }
+
+                _plottedMeans = plotted;
+            });
+    }
+
+    private IEnumerable<(LineSeries Series, (string deviceSerial, string channelName) Key)> ChannelLines()
+    {
+        foreach (var series in PlotModel.Series.OfType<LineSeries>())
+        {
+            if (series.Tag is ValueTuple<string, string> key) { yield return (series, key); }
+        }
+    }
+
+    /// <summary>Reads every sample from <paramref name="from"/> to <paramref name="to"/> on the X axis (<see cref="SessionDataRepository.ReadEnvelope"/>).</summary>
+    private delegate SessionDataRepository.SampleEnvelope ReadRange(
+        double from, double to, int parts, double visibleFrom, double visibleTo);
+
+    /// <summary>
+    /// Runs <paramref name="fetch"/> on a background thread and then <paramref name="draw"/> on the UI
+    /// thread, except when a later zoom started another fetch or the recording is gone.
+    /// </summary>
+    private void FetchFromDb<T>(Func<ReadRange, T> fetch, Action<T> draw)
     {
         if (CurrentSession is not { } session || !_firstTime.HasValue)
         {
@@ -1160,31 +1253,24 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         _fetchCts = new CancellationTokenSource();
         var ct = _fetchCts.Token;
 
-        var firstTimeTicks = _firstTime.Value.Ticks;
+        var firstTicks = _firstTime.Value.Ticks;
         var holdsValue = HoldsValue(PlotModel.Series.OfType<LineSeries>());
         var rates = _sessionDeviceFrequencyHz;
-
-        // Convert plot X (ms) back to DB ticks with padding
-        var minTicks = firstTimeTicks + (long)(visibleMin * 10000.0);
-        var maxTicks = firstTimeTicks + (long)(visibleMax * 10000.0);
-        var tickRange = maxTicks - minTicks;
-        var padding = Math.Max(tickRange / 100, 10000);
-        minTicks -= padding;
-        maxTicks += padding;
 
         IsRefiningData = true;
 
         Task.Run(() =>
         {
-            SessionDataRepository.SampleEnvelope window;
+            T fetched;
             try
             {
                 using var context = _loggingContext.CreateDbContext();
                 var connection = context.Database.GetDbConnection();
                 connection.Open();
-                window = SessionDataRepository.ReadEnvelope(
-                    connection, session.ID, minTicks, maxTicks, firstTimeTicks, holdsValue, rates, MAIN_PLOT_BUCKET_COUNT, ct,
-                    meansFrom: visibleMin, meansTo: visibleMax);
+                fetched = fetch((from, to, parts, visibleFrom, visibleTo) => SessionDataRepository.ReadEnvelope(
+                    connection, session.ID, firstTicks + (long)Math.Floor(from * 10000.0),
+                    firstTicks + (long)Math.Ceiling(to * 10000.0), firstTicks, holdsValue, rates, parts, ct,
+                    visibleFrom, visibleTo));
 
                 if (!_sessionDataRepository.IsStillStored(session))
                 {
@@ -1215,23 +1301,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     return;
                 }
 
-                foreach (var series in PlotModel.Series.OfType<LineSeries>())
-                {
-                    if (series.Tag is not (string deviceSerial, string channelName))
-                    {
-                        continue;
-                    }
-
-                    var key = (deviceSerial, channelName);
-                    if (!window.Points.TryGetValue(key, out var fetchedPoints) || fetchedPoints.Count == 0)
-                    {
-                        continue;
-                    }
-
-                    SetDisplayPoints(series, key, fetchedPoints, 0, fetchedPoints.Count, window.Gaps);
-                }
-
-                _plottedMeans = window.Means;
+                draw(fetched);
                 EndFetch();
                 PlotModel.InvalidatePlot(true);
             });

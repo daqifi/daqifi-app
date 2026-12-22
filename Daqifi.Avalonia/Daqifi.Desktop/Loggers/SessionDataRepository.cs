@@ -814,15 +814,16 @@ public sealed class SessionDataRepository
     /// <summary>
     /// The read of <see cref="LoadEnvelope"/> for a part of a session, from <paramref name="fromTicks"/>
     /// to <paramref name="toTicks"/> (included). About 0.3 s for a million rows on a desktop. It holds
-    /// only the reduced points in memory. The means are those of the samples from
-    /// <paramref name="meansFrom"/> to <paramref name="meansTo"/> on the X axis: a zoom also reads a little
-    /// next to the visible range, for the ends of the line, and a pulse there is not in the visible mean.
+    /// only the reduced points in memory. A zoom also reads a little next to the visible range, for the ends
+    /// of the line. The samples outside <paramref name="visibleFrom"/> to <paramref name="visibleTo"/> on the
+    /// X axis have parts of their own, so a pulse there does not hide a lower one in the visible range, and
+    /// they are not in the means.
     /// </summary>
     internal static SampleEnvelope ReadEnvelope(
         DbConnection connection, int sessionId, long fromTicks, long toTicks, long originTicks,
         IReadOnlyDictionary<(string deviceSerial, string channelName), bool> holdsValue,
         IReadOnlyDictionary<string, int> rates, int parts, CancellationToken cancellationToken,
-        double meansFrom = double.NegativeInfinity, double meansTo = double.PositiveInfinity)
+        double visibleFrom = double.NegativeInfinity, double visibleTo = double.PositiveInfinity)
     {
         var envelopes = holdsValue.ToDictionary(channel => channel.Key, channel => new ChannelEnvelope(
             channel.Value, rates.TryGetValue(channel.Key.deviceSerial, out var hz) && hz > 0 ? new(hz) : null));
@@ -850,7 +851,8 @@ public sealed class SessionDataRepository
 
                 var channel = rows.Read(reader, out var ticks, out var value);
                 var x = (ticks - originTicks) / 10000.0;
-                channel?.Add((ticks - fromTicks) / partTicks, new DataPoint(x, value), x >= meansFrom && x <= meansTo);
+                var side = x < visibleFrom ? 0 : x > visibleTo ? 2 : 1;
+                channel?.Add((ticks - fromTicks) / partTicks * 3 + side, new DataPoint(x, value), isInMean: side == 1);
             }
         }
 

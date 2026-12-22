@@ -113,7 +113,7 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
     [InlineData(1, 6_000, false)]
     [InlineData(0, 6_000, true)]
     [InlineData(-1, 6_000, true)]
-    [InlineData(1, 200_000, false)] // so wide that the zoom reads no more
+    [InlineData(1, 200_000, false)] // so wide that the zoom reads only the parts at its ends
     public async Task The_visible_mean_has_only_the_visible_samples(int startsAfterPulse, int width, bool hasPulse)
     {
         using var contexts = new HeldContexts(session.Database);
@@ -127,14 +127,49 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
 
         var stats = StatsOf(logger, "AI0");
         var visible = Enumerable.Range((int)from, width + 1).Select(LongSession.AnalogValue).ToList();
-        if (width > 10_000)
+        if (width < 10_000) { Assert.Equal(hasPulse ? 6.0 : 1.09, stats.Max, 9); }
+        Assert.Equal(visible.Average(), stats.Mean, 9);
+    }
+
+    /// <summary>
+    /// A pulse in the range, next to its start or its end, and a higher one just outside the range. Both can
+    /// be in one part of the read, and that part has only one highest point.
+    /// </summary>
+    [Theory]
+    [InlineData(50_000, 55_000, 49_999, 50_000)]
+    [InlineData(50_000, 59_000, 49_999, 50_001)]
+    [InlineData(50_000, 55_000, 55_001, 55_000)]
+    [InlineData(50_000, 250_000, 49_999, 50_010)]
+    [InlineData(50_000, 250_000, 49_999, 50_000)]
+    [InlineData(50_000, 250_000, 250_001, 249_990)]
+    [InlineData(50_000, 250_000, 250_001, 250_000)]
+    [InlineData(1_000, 309_000, 999, 1_001)]
+    public async Task A_higher_pulse_outside_the_zoom_does_not_hide_one_inside_it(int from, int to, int outside, int inside)
+    {
+        double Value(int i) => i == outside ? 6 : i == inside ? 5 : 1;
+        var directory = Directory.CreateTempSubdirectory("daqifi-every-sample-").FullName;
+        try
         {
-            Assert.Equal(visible.Average(), stats.Mean, 4);
+            var path = CreateDatabase(directory);
+            Insert(path, 1, 1000, Enumerable.Range(0, 310_000).Select(i => (Analog, Start + i * 10_000L, Value(i))));
+            using var contexts = new HeldContexts(path);
+            using var logger = OpenOnDesktop(contexts, path);
+            contexts.LetGo();
+            await ReadEnds(logger);
+
+            Zoom(logger, from, to);
+            await ReadEnds(logger);
+
+            var points = Points(logger.PlotModel, Analog);
+            Assert.Contains(points, p => p.X == inside && p.Y == 5);
+            Assert.Equal(points.OrderBy(p => p.X).Select(p => p.X), points.Select(p => p.X));
+            var stats = StatsOf(logger, "AI0");
+            Assert.Equal(5, stats.Max);
+            Assert.Equal(Enumerable.Range(from, to - from + 1).Average(Value), stats.Mean, 9);
         }
-        else
+        finally
         {
-            Assert.Equal(hasPulse ? 6.0 : 1.09, stats.Max, 9);
-            Assert.Equal(visible.Average(), stats.Mean, 9);
+            try { Directory.Delete(directory, recursive: true); } catch { /* best-effort cleanup */ }
         }
     }
 
