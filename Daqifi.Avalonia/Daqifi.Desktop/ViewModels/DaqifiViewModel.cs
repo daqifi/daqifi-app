@@ -2302,9 +2302,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     }
 
     /// <summary>
-    /// Ends the run and disconnects every device, with no wait: the part of a quit that runs when the
-    /// app cannot wait (#1218). The stop goes to each device first, and the session closes, so the
-    /// board does not stream on after the app quits. The sample count is saved in the background and
+    /// Ends the run and disconnects every device: the part of a quit that runs when the app cannot
+    /// wait for a question or a save (#1218). The stop goes to each device first, and the session
+    /// closes, so the board does not stream on after the app quits. It waits for the disconnects, up
+    /// to <see cref="QuitStepWait"/> for all of them. The sample count is saved in the background and
     /// is not waited for here; if the process ends first, the next start counts the rows.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.Shutdown
@@ -2313,7 +2314,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         SetQuitting(true);
         EndRunForQuit();
-        DisconnectAllForQuit();
+        if (!DisconnectAllForQuit().Wait(QuitStepWait))
+        {
+            WarnOfSlowRelease();
+        }
     }
 
     /// <summary>
@@ -2330,6 +2334,16 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     /// <summary>The longest wait of each step of a quit, so a device that does not answer never blocks it (#1218).</summary>
     internal TimeSpan QuitStepWait { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// The longest wait of a quit for recorded samples that are not in the database yet. Longer than
+    /// <see cref="QuitStepWait"/>, because those samples are lost when the process ends. Only a disk
+    /// that is very slow, or full, gets there.
+    /// </summary>
+    internal TimeSpan QuitSampleWait { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>True while recorded samples are not in the database yet. A test replaces it.</summary>
+    internal Func<bool> QuitHasUnsavedSamples { get; set; } = static () => LoggingManager.Instance.HasUnsavedSamples;
 
     /// <summary>
     /// True when the main window must do something before it closes (#1218): a run to end, or a
@@ -2352,8 +2366,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <summary>
     /// Gets the app ready to quit (#1218). While a recording runs it asks first. Then it ends the
     /// run (the stop goes to each device, and the session closes), waits for the session's sample
-    /// count to be saved, and disconnects each device. Each wait is limited to
-    /// <see cref="QuitStepWait"/>.
+    /// count to be saved, and disconnects the devices. Each wait is limited to
+    /// <see cref="QuitStepWait"/>, except the one for the samples themselves
+    /// (<see cref="QuitSampleWait"/>). The recording is saved before a device can hold the quit.
     /// </summary>
     /// <param name="confirm">Shows the question it is given; true to stop and quit.</param>
     /// <returns>False when the user chose to keep the recording. Nothing changed then.</returns>
@@ -2384,15 +2399,35 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
 
         // Awaited, not blocked on: the save sets the count on the UI thread at its end.
+        var waitForSave = System.Diagnostics.Stopwatch.StartNew();
         var save = EndRunForQuit();
         if (await Task.WhenAny(save, Task.Delay(QuitStepWait)) != save)
         {
             _appLogger.Warning($"Quit: the session's sample count was not saved within {QuitStepWait.TotalSeconds:0.#} s. The next start counts the rows.");
         }
 
-        DisconnectAllForQuit();
+        // The next start can count rows, but it cannot get back samples that were not written.
+        while (QuitHasUnsavedSamples() && waitForSave.Elapsed < QuitSampleWait)
+        {
+            await Task.Delay(50);
+        }
+
+        if (QuitHasUnsavedSamples())
+        {
+            _appLogger.Error($"Quit: some samples were not saved within {waitForSave.Elapsed.TotalSeconds:0.#} s. They are lost.");
+        }
+
+        var released = DisconnectAllForQuit();
+        if (await Task.WhenAny(released, Task.Delay(QuitStepWait)) != released)
+        {
+            WarnOfSlowRelease();
+        }
+
         return true;
     }
+
+    private void WarnOfSlowRelease() =>
+        _appLogger.Warning($"Quit: a device was not released within {QuitStepWait.TotalSeconds:0.#} s. The app closes now.");
 
     /// <summary>
     /// The save of the sample count of the session that ended last. A test replaces it, because the
@@ -2413,15 +2448,29 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     /// <summary>
     /// Disconnects each device the way the drawer's DISCONNECT does, also a device that this view
-    /// model's list does not hold yet. A device in a firmware update is left alone.
+    /// model's list does not hold yet. A device in a firmware update is left alone. The connections
+    /// are released at the same time, on the pool.
     /// </summary>
-    private void DisconnectAllForQuit()
+    /// <returns>Ends when each connection is released, which can be never.</returns>
+    private Task DisconnectAllForQuit()
     {
+        var releases = new List<Task>();
         foreach (var device in ConnectionManager.Instance.ConnectedDevices.Union(ConnectedDevices).ToList())
         {
             try
             {
+                var releasing = device as AbstractStreamingDevice;
+                if (releasing != null)
+                {
+                    releasing.ReleaseInBackground = true;
+                }
+
                 DisconnectDevice(device);
+
+                if (releasing != null)
+                {
+                    releases.Add(releasing.PendingRelease);
+                }
             }
             catch (Exception ex)
             {
@@ -2429,6 +2478,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 _appLogger.Warning(ex, $"Quit: could not disconnect {device.Name}.");
             }
         }
+
+        return Task.WhenAll(releases);
     }
 
     /// <summary>The NETWORK settings of the selected device in the Devices drawer.</summary>

@@ -51,6 +51,12 @@ internal class CoreBackedBenchDevice : AbstractStreamingDevice, IDisposable
 
     public override ConnectionType ConnectionType => ConnectionType.Usb;
 
+    /// <inheritdoc cref="CapturingTransport.BeforeClose"/>
+    public Action? BeforeClose
+    {
+        set => _transport.BeforeClose = value;
+    }
+
     /// <summary>The Core device behind this wrapper.</summary>
     public TestCoreDevice Core => _core;
 
