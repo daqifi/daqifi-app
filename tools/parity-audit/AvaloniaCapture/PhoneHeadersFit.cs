@@ -37,6 +37,7 @@ internal static partial class AvaloniaCapture
                     PoseProfiles(profiles, PinNames);
                     profiles.Profiles.Add(profiles.SelectedProfile!);
                     profiles.IsDrawerOpen = false;
+                    (profiles.ActiveProfileName, profiles.IsLoggingActive) = (LongName, true);
                     var page = new ProfilesMobileView { DataContext = profiles };
                     InPhoneWindow(page, width, height, scale, () => ReportTexts(name, $"{label} Profiles", page));
                 }

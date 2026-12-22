@@ -327,10 +327,12 @@
           <StackPanel Spacing="8"
                       IsVisible="{Binding TotalAnalogCount, Converter={StaticResource IntToVisibility}}">
             <Grid ColumnDefinitions="*,Auto">
-              <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+              <!-- The count goes below the title when a narrow phone with large text has no room for
+                   both beside the button. A StackPanel drew it below the button. -->
+              <WrapPanel Grid.Column="0" ItemSpacing="8" VerticalAlignment="Center">
                 <TextBlock Text="ANALOG IN" Classes="sectionLabel" />
                 <TextBlock Classes="sectionCount"><Run Text="&#x00B7; " /><Run Text="{Binding ActiveAnalogCount}" /><Run Text=" / " /><Run Text="{Binding TotalAnalogCount}" /><Run Text=" ACTIVE" /></TextBlock>
-              </StackPanel>
+              </WrapPanel>
               <Button Grid.Column="1"
                       Theme="{StaticResource PillButton}"
                       Content="Select all"
