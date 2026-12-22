@@ -338,12 +338,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     [RelayCommand]
     private async Task Reload()
     {
-        // On (re)entering the list, dismiss any viewer/confirm left open from a prior visit. The shell
-        // hides this pane by toggling IsVisible (no detach), so cleanup can't reliably hang off
-        // DetachedFromVisualTree on the common exit paths (the Stream/home tab, the APP↔DEVICE pivot);
-        // resetting here — Reload runs on every Storage visit — means returning always shows the fresh
-        // list and releases a large session's retained plot model. Harmless on the first load (nothing
-        // is open yet). Runs before the IsBusy guard so a re-entry still resets even mid-load.
+        // A tap on the Logged Data tab while its viewer or a question is open goes back to the list. Leaving
+        // the page has closed both already (SetViewVisible). Runs before the IsBusy guard so it still
+        // resets even mid-load.
         CloseViewer();
         ConfirmOverlay.Cancel();
 
@@ -959,7 +956,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// ID, so the session is found by its ID and its recording, and a session that is gone opens
     /// nothing and says so.
     /// </summary>
-    internal async Task OpenImportedSessionAsync(LoggingSession imported)
+    /// <param name="imported">The session that the import made.</param>
+    /// <param name="isShown">Whether the user is still on the page after the reload; if not, nothing opens.</param>
+    internal async Task OpenImportedSessionAsync(LoggingSession imported, Func<bool>? isShown = null)
     {
         // The pivot to IN THIS APP has just started a reload; an open with no reload reads one.
         if (ReloadCommand.ExecutionTask is { IsCompleted: false } reload)
@@ -970,6 +969,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         {
             await LoadSessionsAsync(keepOperationResult: true);
         }
+
+        if (isShown?.Invoke() == false) { return; }
 
         if (FindListed(imported) is { } listed)
         {
@@ -994,6 +995,19 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     {
         if (Dispatcher.UIThread.CheckAccess()) { action(); }
         else { Dispatcher.UIThread.Post(action); }
+    }
+
+    /// <summary>
+    /// The view tells whether the user can see it. When the user leaves the page, the viewer closes, which
+    /// stops its read of the samples (#1392): the read used one core for up to 18 s more on a Galaxy A16,
+    /// next to a stream on Live Graph, and its result was lost. A question that the user cannot see closes too.
+    /// </summary>
+    internal void SetViewVisible(bool visible)
+    {
+        if (visible) { return; }
+
+        ConfirmOverlay.Cancel();
+        CloseViewer();
     }
 
     /// <summary>Closes the viewer overlay and releases the plot model + legend so a large session's

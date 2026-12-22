@@ -19,7 +19,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// </para>
 ///
 /// <para>
-/// The views report visibility through <c>DeviceLogsVisibility</c>, which calls
+/// The views report visibility through <c>ViewVisibility</c>, which calls
 /// <see cref="DeviceLogsViewModel.SetViewVisible"/>; this project builds no Avalonia controls, so
 /// the tests call it directly.
 /// </para>

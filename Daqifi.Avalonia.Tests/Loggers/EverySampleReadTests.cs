@@ -366,6 +366,30 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
             Stored(session.Database), new DateTime(Start), new Dictionary<(string, string), bool> { [Analog] = false }, 3000, new CancellationToken(true)));
     }
 
+    /// <summary>
+    /// The user leaves the page while the phone reads. The capture check <c>session-viewer-closes-on-leave</c>
+    /// has the ways to leave; this has what each of them does. A read that goes on would wait here for a UI
+    /// thread to draw on, which this process does not have.
+    /// </summary>
+    [Fact]
+    public async Task The_phone_stops_the_read_when_the_user_leaves_the_page()
+    {
+        using var contexts = new HeldContexts(session.Database);
+        var viewer = new LoggedSessionsMobileViewModel(static () => [], static action => { action(); return Task.CompletedTask; });
+        typeof(LoggedSessionsMobileViewModel).GetField("_repository", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(viewer, new SessionDataRepository(contexts, new RecordingAppLogger()));
+        viewer.SetViewVisible(true);
+        var read = viewer.ViewSessionCommand.ExecuteAsync(Stored(session.Database));
+        Assert.True(viewer.IsViewerOpen);
+
+        viewer.SetViewVisible(false);
+        contexts.LetGo();
+
+        await read.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.False(viewer.IsViewerOpen);
+        Assert.Null(viewer.SessionPlotModel);
+    }
+
     /// <summary>Random sessions, each compared with a plain search of all its rows.</summary>
     [Theory]
     [InlineData(1)]
