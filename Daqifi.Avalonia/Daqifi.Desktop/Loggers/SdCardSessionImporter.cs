@@ -815,11 +815,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 : truncated || skipped > 0 ? "No complete readings could be recovered" : "The log contained no samples";
 
             sessionPersisted = false;
-            outcomeGuidance = RemoveSessions([session.ID])
-                ? $"{whyEmpty}, so no session was created."
-                : $"{whyEmpty}. The empty session entry it had already created "
-                  + "could not be removed, so it will appear in the session list as an incomplete "
-                  + "import until you delete it.";
+            outcomeGuidance = SdCardImportGuidance.NothingStored(whyEmpty, entryRemoved: RemoveSessions([session.ID]));
         }
         else
         {
@@ -829,71 +825,26 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             sessionPersisted = FinalizeSession(
                 session, samplesProcessed, SessionStatus.Complete, SessionNameFor(session, analogSource), rawCounts);
 
-            if (sessionPersisted)
-            {
-                outcomeGuidance = string.Empty;
-            }
-            else
-            {
-                // The samples are committed but the session could not be marked finished, so the
-                // row still reads as an import in progress. Reporting success here would put a
-                // session in the list that the next launch flags as incomplete with no
-                // explanation.
-                outcomeGuidance =
-                    "The samples were imported, but the session could not be recorded as finished. "
-                    + "It will appear in the session list as an incomplete import. Import the file "
-                    + "again for a complete session, then delete the incomplete one.";
-            }
-
-            if (readingsDropped > 0)
-            {
-                // Free of the count and the file name, like every other OutcomeGuidance sentence,
-                // so Import All reads it out once for a card of affected logs. The count is in the
-                // Warning above.
-                outcomeGuidance = outcomeGuidance.Length > 0
-                    ? $"{SdCardImportGuidance.NaNReadingsLeftOut} {outcomeGuidance}"
-                    : SdCardImportGuidance.NaNReadingsLeftOut;
-            }
-
-            // A channel name that is a guess must say so, or the user reads "AI0" as a fact (#777).
-            if (analogSource == AnalogChannelSource.Position)
-            {
-                outcomeGuidance = outcomeGuidance.Length > 0
-                    ? $"{SdCardImportGuidance.AnalogNamesByPosition} {outcomeGuidance}"
-                    : SdCardImportGuidance.AnalogNamesByPosition;
-            }
-
-            // Scaled and unscaled values look the same, so say which one this is (#1345).
-            var notScaled = scaling.NotUsed
-                || (hints is { Scales: null, DeviceHasScaling: true } && analogSource != AnalogChannelSource.None);
-            guidanceNamesFile = notScaled || scaling.Rejected > 0 || scaling.OtherUnit > 0;
-            if (scaling.OtherUnit > 0)
-            {
-                outcomeGuidance = $"{SdCardImportGuidance.OtherUnitLeftOut} {outcomeGuidance}".TrimEnd();
-            }
-
-            if (scaling.Rejected > 0)
-            {
-                outcomeGuidance = $"{SdCardImportGuidance.ReadingsNotScaledLeftOut} {outcomeGuidance}".TrimEnd();
-            }
-
-            if (notScaled)
-            {
-                var why = scaling.NotUsed ? SdCardImportGuidance.RecordedScalingNotUsed : SdCardImportGuidance.NoRecordOfScaling;
-                outcomeGuidance = $"{why} {outcomeGuidance}".TrimEnd();
-            }
-
-            // Counts must never read as volts (#801). The plot axis and the CSV header say so too.
             if (rawCounts)
             {
                 _logger.Warning(
                     $"SD card file '{logSession.FileName}' states no calibration and no connected device " +
                     "supplied one, so its analog values were stored as raw ADC counts, not volts.");
-                var countsReason = hints.SameNameInAnotherFolder ? SdCardImportGuidance.SameNameRawCounts : SdCardImportGuidance.CalibrationUnknownRawCounts;
-                outcomeGuidance = outcomeGuidance.Length > 0
-                    ? $"{countsReason} {outcomeGuidance}"
-                    : countsReason;
             }
+
+            var noRecordOfScaling = hints is { Scales: null, DeviceHasScaling: true } && analogSource != AnalogChannelSource.None;
+            guidanceNamesFile = scaling.NotUsed || noRecordOfScaling || scaling.Rejected > 0 || scaling.OtherUnit > 0;
+            outcomeGuidance = SdCardImportGuidance.Join(
+                !rawCounts ? null
+                    : hints.SameNameInAnotherFolder ? SdCardImportGuidance.SameNameRawCounts
+                    : SdCardImportGuidance.CalibrationUnknownRawCounts,
+                scaling.NotUsed ? SdCardImportGuidance.RecordedScalingNotUsed
+                    : noRecordOfScaling ? SdCardImportGuidance.NoRecordOfScaling : null,
+                scaling.Rejected > 0 ? SdCardImportGuidance.ReadingsNotScaledLeftOut : null,
+                scaling.OtherUnit > 0 ? SdCardImportGuidance.OtherUnitLeftOut : null,
+                analogSource == AnalogChannelSource.Position ? SdCardImportGuidance.AnalogNamesByPosition : null,
+                readingsDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
+                sessionPersisted ? null : SdCardImportGuidance.SessionNotFinished);
         }
 
         return new SdCardImportResult
