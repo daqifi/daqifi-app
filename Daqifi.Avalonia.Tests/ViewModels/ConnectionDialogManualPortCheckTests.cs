@@ -32,7 +32,7 @@ public class ConnectionDialogManualPortCheckTests
     {
         Assert.DoesNotContain(AbsentPort, SerialPort.GetPortNames(), StringComparer.OrdinalIgnoreCase);
 
-        var viewModel = CreateViewModel();
+        var viewModel = new ConnectionDialogViewModel(null!, null);
         try
         {
             var closeRequested = false;
@@ -104,7 +104,7 @@ public class ConnectionDialogManualPortCheckTests
     [InlineData("  ")]
     public async Task Connect_with_an_empty_box_says_what_to_enter(string? text)
     {
-        var viewModel = CreateViewModel();
+        var viewModel = new ConnectionDialogViewModel(null!, null);
         try
         {
             viewModel.ManualPortName = text;
@@ -156,19 +156,5 @@ public class ConnectionDialogManualPortCheckTests
             "IsPortAvailable", BindingFlags.Static | BindingFlags.NonPublic);
         Assert.NotNull(method);
         return (bool)method.Invoke(null, [portName])!;
-    }
-
-    /// <summary>
-    /// A view model with no bootloader watcher and its UI marshal replaced by a direct call — outside
-    /// a running Avalonia app <c>Dispatcher.UIThread</c> is never pumped.
-    /// </summary>
-    private static ConnectionDialogViewModel CreateViewModel()
-    {
-        var viewModel = new ConnectionDialogViewModel(null!, null);
-        var field = typeof(ConnectionDialogViewModel).GetField(
-            "_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(field);
-        field.SetValue(viewModel, (Action<Action>)(action => action()));
-        return viewModel;
     }
 }

@@ -258,8 +258,8 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
     {
         StartRun(preview: true);
         var host = new FakeHost(() => _device.AddedChannels.Count) { IsStartingPreview = true };
-        var posts = new List<Action>();
-        var pane = Pane(host, posts);
+        var ui = new TestUiThread { IsThisThread = true };
+        var pane = Pane(host, ui);
 
         using (Daqifi.Desktop.Device.StreamStartInProgress.Begin())
         {
@@ -276,12 +276,13 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
             Assert.True(Tile(pane, "AI1").IsActive);
             Assert.False(Tile(pane, "AI2").IsActive);
             Assert.Equal(2, pane.ActiveAnalogCount);
-            Assert.Empty(posts);
+            Assert.Equal(0, ui.PostedCount);
         }
 
         Assert.Empty(host.Log);
         host.IsStartingPreview = false;
-        Assert.Single(posts).Invoke();
+        Assert.Equal(1, ui.PostedCount);
+        ui.RunPosted();
 
         Assert.Equal(new[] { "stop", "apply 0->1", "start" }, host.Log);
         Assert.Equal(new[] { "AI1" }, AddedNames);
@@ -299,8 +300,8 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
     {
         StartRun(preview: true);
         var host = new FakeHost(() => _device.AddedChannels.Count) { IsStartingPreview = true };
-        var posts = new List<Action>();
-        var pane = Pane(host, posts);
+        var ui = new TestUiThread { IsThisThread = true };
+        var pane = Pane(host, ui);
 
         using (Daqifi.Desktop.Device.StreamStartInProgress.Begin())
         {
@@ -308,14 +309,14 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
             pane.ToggleChannelCommand.Execute(Tile(pane, "AI2"));
         }
         host.IsStartingPreview = false;
-        var apply = Assert.Single(posts);
+        Assert.Equal(1, ui.PostedCount);
 
         Assert.True(pane.ToggleChannelCommand.CanExecute(Tile(pane, "AI2")));
         pane.ToggleChannelCommand.Execute(Tile(pane, "AI2")); // takes the AI2 tap back
 
         Assert.Empty(host.Log);
         Assert.False(Tile(pane, "AI2").IsActive);
-        apply();
+        ui.RunPosted();
 
         Assert.Equal(new[] { "stop", "apply 0->1", "start" }, host.Log);
         Assert.Equal(new[] { "AI1" }, AddedNames);
@@ -326,8 +327,8 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
     {
         StartRun(preview: true);
         var host = new FakeHost(() => _device.AddedChannels.Count) { IsStartingPreview = true };
-        var posts = new List<Action>();
-        var pane = Pane(host, posts);
+        var ui = new TestUiThread { IsThisThread = true };
+        var pane = Pane(host, ui);
 
         using (Daqifi.Desktop.Device.StreamStartInProgress.Begin())
         {
@@ -340,7 +341,8 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         }
 
         host.IsStartingPreview = false;
-        Assert.Single(posts).Invoke();
+        Assert.Equal(1, ui.PostedCount);
+        ui.RunPosted();
 
         // AI0 was active and AI3 was not: the restart turns off AI0 and turns on AI3, and nothing else.
         Assert.Equal(new[] { "stop", "apply 0->1", "start" }, host.Log);
@@ -379,8 +381,8 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
     {
         StartRun(preview: true);
         var host = new FakeHost(() => _device.AddedChannels.Count) { IsStartingPreview = true };
-        var posts = new List<Action>();
-        var pane = Pane(host, posts);
+        var ui = new TestUiThread { IsThisThread = true };
+        var pane = Pane(host, ui);
 
         using (Daqifi.Desktop.Device.StreamStartInProgress.Begin())
         {
@@ -390,7 +392,8 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         }
 
         host.IsStartingPreview = false;
-        Assert.Single(posts).Invoke();
+        Assert.Equal(1, ui.PostedCount);
+        ui.RunPosted();
 
         Assert.Empty(host.Log);
         Assert.Empty(_device.AddedChannels);
@@ -523,8 +526,8 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         var shell = Shell();
         shell.StartWithFirstChannelCommand.Execute(null);
         var starts = new HeldStarts(shell);
-        var posts = new List<Action>();
-        var pane = Pane(shell, posts);
+        var ui = new TestUiThread { IsThisThread = true };
+        var pane = Pane(shell, ui);
 
         foreach (var click in clicks)
         {
@@ -535,7 +538,7 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         while (starts.Held > 0)
         {
             starts.EndNext();
-            foreach (var post in posts.ToList()) { posts.Remove(post); post(); }
+            ui.RunPosted();
         }
 
         Assert.Equal(clicks[^1], Assert.Single(shown));
@@ -669,8 +672,8 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         var shell = Shell();
         shell.StartWithFirstChannelCommand.Execute(null);
         var starts = new HeldStarts(shell);
-        var posts = new List<Action>();
-        var pane = Pane(shell, posts);
+        var ui = new TestUiThread { IsThisThread = true };
+        var pane = Pane(shell, ui);
 
         pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
         Assert.True(shell.IsStartingRun);
@@ -686,12 +689,13 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         Assert.True(Tile(pane, "AI3").IsActive);
         Assert.Equal(4, pane.ActiveAnalogCount);
         Assert.Equal(new[] { "AI1" }, AddedNames);
-        Assert.Empty(posts);
+        Assert.Equal(0, ui.PostedCount);
 
         starts.EndNext();
         Assert.False(shell.IsStartingRun);
         Assert.True(shell.IsPreviewing);
-        Assert.Single(posts).Invoke();
+        Assert.Equal(1, ui.PostedCount);
+        ui.RunPosted();
 
         // One restart for both clicks.
         Assert.Equal(1, starts.Held);
@@ -722,8 +726,8 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         var shell = Shell();
         shell.StartWithFirstChannelCommand.Execute(null);
         var starts = new HeldStarts(shell);
-        var posts = new List<Action>();
-        var pane = Pane(shell, posts);
+        var ui = new TestUiThread { IsThisThread = true };
+        var pane = Pane(shell, ui);
 
         pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
         for (var click = 0; click < clicksDuringRestart; click++)
@@ -735,7 +739,8 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         var on = (1 + clicksDuringRestart) % 2 == 1;
         Assert.Equal(on, Tile(pane, "AI1").IsActive);
         starts.EndNext();
-        Assert.Single(posts).Invoke();
+        Assert.Equal(1, ui.PostedCount);
+        ui.RunPosted();
         // A change restarts the preview once more. No change, no restart.
         Assert.Equal(on ? 0 : 1, starts.Held);
         if (!on)
@@ -821,29 +826,12 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         return shell;
     }
 
-    /// <summary>
-    /// A pane whose lock updates run inline: the test project pumps no dispatcher, so a posted
-    /// update would never run.
-    /// </summary>
-    private ChannelsPaneViewModel Pane(IChannelSelectionHost? host)
+    /// <summary>A pane whose posted work waits in <paramref name="ui"/>, when the test gives one.</summary>
+    private ChannelsPaneViewModel Pane(IChannelSelectionHost? host, TestUiThread? ui = null)
     {
         var pane = new ChannelsPaneViewModel(host);
+        if (ui is not null) { pane.UiThread = ui; }
         _disposables.Add(pane);
-        var field = typeof(ChannelsPaneViewModel).GetField(
-            "_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(field);
-        field.SetValue(pane, (Action<Action>)(action => action()));
-        return pane;
-    }
-
-    /// <summary>A pane whose posted work waits in <paramref name="posts"/> until the test runs it.</summary>
-    private ChannelsPaneViewModel Pane(IChannelSelectionHost host, List<Action> posts)
-    {
-        var pane = Pane(host);
-        var field = typeof(ChannelsPaneViewModel).GetField(
-            "_postToUiThread", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(field);
-        field.SetValue(pane, (Action<Action>)posts.Add);
         return pane;
     }
 

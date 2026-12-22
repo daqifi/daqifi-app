@@ -44,7 +44,6 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         {
             CurrentMode = LoggingMode.Stream,
             SessionSaveWait = TimeSpan.FromMilliseconds(500),
-            MarshalToUiThread = action => action(),
         };
         _writer = new DatabaseLogger(_writerContexts);
         _manager.AddLogger(_writer);

@@ -190,14 +190,14 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
         {
             viewModel.StartWiFiDiscovery();
 
-            Assert.True(await WaitUntilAsync(() => { lock (viewModel) { return viewModel.AvailableWiFiDevices.Count > 0; } }),
+            Assert.True(await WaitUntilAsync(() => viewModel.UiThread.Read(() => viewModel.AvailableWiFiDevices.Count > 0)),
                 "The recent board was never listed.");
-            lock (viewModel)
+            viewModel.UiThread.Invoke(() =>
             {
                 var listed = Assert.Single(viewModel.AvailableWiFiDevices);
                 Assert.Equal(Board.SerialNumber, listed.DeviceSerialNo);
                 Assert.Equal("192.168.1.30", listed.IpAddress);
-            }
+            });
         }
         finally
         {
@@ -214,7 +214,7 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
             viewModel.StartWiFiDiscovery();
 
             Assert.True(await WaitUntilAsync(() => Volatile.Read(ref passes.Count) >= 3), "The recent board was not asked.");
-            lock (viewModel) { Assert.Empty(viewModel.AvailableWiFiDevices); }
+            viewModel.UiThread.Invoke(() => Assert.Empty(viewModel.AvailableWiFiDevices));
         }
         finally
         {
@@ -290,8 +290,7 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
     {
         var count = new PassCount();
         passes = count;
-        var viewModel = new ConnectionDialogViewModel(null!);
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => { lock (viewModel) { action(); } }));
+        var viewModel = new ConnectionDialogViewModel(null!) { UiThread = new TestUiThread() };
         SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new UnicastOnlyFinder(reply, count)));
         SetPrivateField(viewModel, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
         SetPrivateField(viewModel, "_wifiScanInterval", TimeSpan.FromMilliseconds(10));

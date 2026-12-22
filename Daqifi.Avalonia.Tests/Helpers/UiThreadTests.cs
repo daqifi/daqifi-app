@@ -69,7 +69,8 @@ public sealed class UiThreadTests
     private sealed class ShutDownUiThread : UiThread
     {
         public override bool IsCurrent => false;
-        public override void Post(Action action) => throw new InvalidOperationException("shut down");
+        public override void Post(Action action, DispatcherPriority priority = default) =>
+            throw new InvalidOperationException("shut down");
         public override void Invoke(Action action) => throw new InvalidOperationException("shut down");
         public override Task InvokeAsync(Action action, DispatcherPriority priority = default) =>
             throw new InvalidOperationException("shut down");

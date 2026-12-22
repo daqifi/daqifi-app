@@ -469,7 +469,6 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
     {
         var viewModel = new ConnectionDialogViewModel(
             null!, null, new ManualConnectionMemory(Path.Combine(_directory, "ManualConnection.xml")));
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
         SetPrivateField(viewModel, "_isPortAvailable", (Func<string, bool>)(_ => true));
         SetPrivateField(viewModel, "_createSerialFinder", (Func<SerialDeviceFinder>)(() => new SilentSerialFinder()));
         SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new SilentWiFiFinder()));
