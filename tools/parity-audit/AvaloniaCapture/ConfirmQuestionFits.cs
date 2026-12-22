@@ -115,6 +115,7 @@ internal static partial class AvaloniaCapture
         if (fits)
         {
             host.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            host.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
         }
         else
         {

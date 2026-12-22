@@ -1,14 +1,18 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
+             xmlns:view="using:Daqifi.Desktop.View"
              x:Class="Daqifi.Avalonia.Views.Mobile.ConfirmQuestion"
              x:DataType="vm:ConfirmOverlayViewModel"
-             x:CompileBindings="True">
+             x:CompileBindings="True"
+             IsVisible="{Binding IsOpen, FallbackValue=False}" view:BusyCover.IsQuestion="True"
+             KeyboardNavigation.TabNavigation="Cycle">
   <!-- The yes/no question of a phone pane, such as the one before a delete. Put it over the whole pane,
-       with a ConfirmOverlayViewModel as its DataContext. The scrim and CANCEL both answer no. With a
+       with a ConfirmOverlayViewModel as its DataContext. While it shows, nothing behind it answers a tap or
+       a key, and CANCEL has the focus (BusyCover). The scrim and CANCEL both answer no. With a
        keyboard, Return and Escape do too, but only while the question is open: a button with
        IsDefault or IsCancel takes its key from the whole window. -->
-  <Grid x:Name="Question" IsVisible="{Binding IsOpen}" Background="{DynamicResource Scrim}">
+  <Grid Background="{DynamicResource Scrim}">
     <Button Command="{Binding NegativeCommand}"
             AutomationProperties.AccessibilityView="Raw" Focusable="False"
             Background="Transparent" BorderThickness="0"
