@@ -1094,14 +1094,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.CopyDiagnosticInfo
     private async Task CopyDiagnosticInfoAsync()
     {
+        var copied = false;
         try
         {
-            // WPF Clipboard.SetText → async clipboard of the TopLevel that shows the app.
-            if (TopLevel.GetTopLevel(ClipboardHost(Application.Current?.ApplicationLifetime))?.Clipboard is { } clipboard)
-            {
-                await clipboard.SetTextAsync(DiagnosticInfo());
-            }
-            else
+            copied = await CopyText(DiagnosticInfo());
+            if (!copied)
             {
                 _logger.Warning("Failed to copy diagnostic info: the app has no clipboard to copy to");
             }
@@ -1110,7 +1107,29 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         {
             _logger.Warning($"Failed to copy diagnostic info to clipboard: {ex.Message}");
         }
+
+        // The phone's notice says both. A dialog on the desktop is only for the failure.
+        await ReportImportOutcome(
+            copied
+                ? new SdCardOutcome("Copied", "Paste the diagnostics into your message to support.", IsFailure: false)
+                : new SdCardOutcome("Copy Failed", "The diagnostics were not copied. Try again, or send a screenshot of this page to support.", IsFailure: true),
+            showDialog: !copied);
     }
+
+    /// <summary>
+    /// Puts a text on the clipboard; a test replaces it. False when the app has no clipboard.
+    /// </summary>
+    internal Func<string, Task<bool>> CopyText { get; set; } = static async text =>
+    {
+        // WPF Clipboard.SetText → async clipboard of the TopLevel that shows the app.
+        if (TopLevel.GetTopLevel(ClipboardHost(Application.Current?.ApplicationLifetime))?.Clipboard is not { } clipboard)
+        {
+            return false;
+        }
+
+        await clipboard.SetTextAsync(text);
+        return true;
+    };
 
     /// <summary>
     /// The control whose TopLevel owns the clipboard and the save picker: the main window on the
