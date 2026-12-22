@@ -222,7 +222,7 @@
     </DataTemplate>
   </UserControl.Resources>
 
-  <Grid Background="{DynamicResource Surface}" RowDefinitions="Auto,*">
+  <Grid Background="{DynamicResource Surface}" RowDefinitions="Auto,*,Auto">
     <!-- Keep the reason for disabled commands in view when the list restores an offset. Not shown
          while a live preview restarts after a tap: the tiles still take taps then (#1168). -->
     <Panel IsVisible="{Binding !IsSettingsOpen}">
@@ -233,6 +233,24 @@
               Padding="10,5" Margin="16,8,16,0">
         <TextBlock AutomationProperties.AutomationId="SelectionLockNotice"
                    Text="{Binding SelectionLockedText}"
+                   TextWrapping="Wrap"
+                   FontSize="{DynamicResource FontSizeSmall}"
+                   FontWeight="SemiBold"
+                   Foreground="{DynamicResource StatusAmber}" />
+      </Border>
+    </Panel>
+
+    <!-- Why the stream stopped, and how to continue (#1340). Below the list: above it, the notice
+         would push the tiles down between the tap that turns the last channel off and the next tap,
+         which would then hit a different tile (#1287). -->
+    <Panel Grid.Row="2" IsVisible="{Binding !IsSettingsOpen}">
+      <Border x:Name="WaitingForInputNotice" IsVisible="{Binding IsWaitingForInput}"
+              Background="{DynamicResource SurfaceActive}"
+              BorderBrush="{DynamicResource StatusAmber}"
+              BorderThickness="1" CornerRadius="6"
+              Padding="10,5" Margin="16,8">
+        <TextBlock AutomationProperties.AutomationId="WaitingForInputNotice"
+                   Text="{Binding WaitingForInputText}"
                    TextWrapping="Wrap"
                    FontSize="{DynamicResource FontSizeSmall}"
                    FontWeight="SemiBold"
@@ -433,7 +451,7 @@
          code-behind scrolls the page to the top and moves the focus to Back on each open, and
          gives the focus back to the gear on close.
          ============================================================ -->
-    <ScrollViewer x:Name="SettingsPage" Grid.RowSpan="2"
+    <ScrollViewer x:Name="SettingsPage" Grid.RowSpan="3"
                   IsVisible="{Binding IsSettingsOpen}"
                   Background="{DynamicResource Surface}">
       <Border Margin="16"

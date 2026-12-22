@@ -629,6 +629,8 @@ public partial class MobileMainView : UserControl
     {
         public bool IsPreviewRunning => current()?.IsPreviewRunning == true;
 
+        public bool IsPreviewWaitingForInput => current()?.IsPreviewWaitingForInput == true;
+
         public void RestartPreview(Action applyChange) => current()?.RestartPreview(applyChange);
 
         public void StopRecording() => current()?.StopRecording();

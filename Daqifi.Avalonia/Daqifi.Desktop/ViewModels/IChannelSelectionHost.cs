@@ -18,7 +18,8 @@ public interface IChannelSelectionHost
     /// <summary>
     /// Stops the live preview, runs <paramref name="applyChange"/>, and starts the preview
     /// again. Does nothing when the run is not a preview. Does not run the change when a device
-    /// refuses the stop, and does not start again when the change leaves no input selected.
+    /// refuses the stop. When the change leaves no input selected, the preview waits
+    /// (<see cref="IsPreviewWaitingForInput"/>), and the next change with an input starts it again.
     /// The device drawer uses the same path for a rate change (#876).
     /// </summary>
     void RestartPreview(Action applyChange);
@@ -30,6 +31,14 @@ public interface IChannelSelectionHost
     /// answer (#898).
     /// </summary>
     bool IsPreviewRunning => LoggingManager.Instance.Active && LoggingManager.Instance.IsPreview;
+
+    /// <summary>
+    /// True after a change turned the last input off in a live preview, which stopped it (#1340).
+    /// A change must then go through <see cref="RestartPreview"/> too: it starts the preview again
+    /// when it turns an input on. START, STOP and a disconnect end the wait. Never true for a
+    /// recording, which keeps one channel set.
+    /// </summary>
+    bool IsPreviewWaitingForInput => false;
 
     /// <summary>Ends the recording, as the REC switch does when it goes off.</summary>
     void StopRecording();

@@ -22,6 +22,9 @@ internal static partial class AvaloniaCapture
     // scale 1.0 and 1.3 (FontScale.Max). It also requires that a tile that is off gives a screen reader
     // only its name and its type, with no empty and no old value. Like channel-settings-in-view, it uses
     // its own window and view-model and saves no screen, so the captures are unchanged.
+    //
+    // The pane's host says that a live stream waits for an input (#1340), so the notice for that shows
+    // with all channels off, and goes away with the first input. It must be whole, and move no tile.
     private static void CheckChannelTilesStayPut()
     {
         const string name = "channel-tiles-stay-put";
@@ -31,7 +34,7 @@ internal static partial class AvaloniaCapture
             {
                 foreach (var (width, height) in new[] { (384, 800), (820, 360) })
                 {
-                    var vm = new ChannelsPaneViewModel();
+                    var vm = new ChannelsPaneViewModel(new StreamWaitsForInput());
                     Pose(vm);
                     var view = new ChannelsMobileView { DataContext = vm };
                     var host = new Window
@@ -71,6 +74,7 @@ internal static partial class AvaloniaCapture
     private static string? MovedTile(ChannelsMobileView view, ChannelsPaneViewModel vm)
     {
         SetActiveChannels(vm, 0, 0);
+        if (NoticeProblem(view, shows: true) is { } missing) { return missing; }
         var allOff = TileListBounds(view);
         if (allOff.Count(b => b.Key.StartsWith("AI", StringComparison.Ordinal)) != 16
             || allOff.Count(b => b.Key.StartsWith("DIO", StringComparison.Ordinal)) != 16
@@ -82,6 +86,7 @@ internal static partial class AvaloniaCapture
         foreach (var (analog, digital) in new[] { (1, 0), (0, 1), (16, 16), (0, 0) })
         {
             SetActiveChannels(vm, analog, digital);
+            if (NoticeProblem(view, shows: analog + digital == 0) is { } notice) { return notice; }
             foreach (var (item, bounds) in TileListBounds(view))
             {
                 if (bounds != allOff[item])
@@ -107,6 +112,25 @@ internal static partial class AvaloniaCapture
             }
         }
         return null;
+    }
+
+    private sealed class StreamWaitsForInput : IChannelSelectionHost
+    {
+        public bool IsPreviewRunning => false;
+        public bool IsPreviewWaitingForInput => true;
+        public void RestartPreview(Action applyChange) => applyChange();
+        public void StopRecording() { }
+    }
+
+    private static string? NoticeProblem(ChannelsMobileView view, bool shows)
+    {
+        var notice = view.FindControl<Border>("WaitingForInputNotice")!;
+        if (notice.IsEffectivelyVisible != shows) { return $"the notice that the stream waits for an input {(shows ? "does not show" : "stays")}"; }
+        if (!shows) { return null; }
+        var top = notice.TranslatePoint(default, view)!.Value.Y;
+        return top < 0 || top + notice.Bounds.Height > view.Bounds.Height
+            ? $"the notice is at y = {top:0} to {top + notice.Bounds.Height:0}, and the view is {view.Bounds.Height:0} high"
+            : null;
     }
 
     /// <summary>Sets the first channels of each section on and the others off, as a tap does.</summary>

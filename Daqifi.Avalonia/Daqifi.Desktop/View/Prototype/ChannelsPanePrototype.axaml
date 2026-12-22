@@ -637,6 +637,24 @@
                                 IsVisible="{Binding CanStopRecording}"
                                 Command="{Binding StopRecordingCommand}"/>
                     </StackPanel>
+                    <!-- Why the preview stopped, and how to continue (#1340). -->
+                    <Border Grid.Column="1"
+                            Background="#2A1A0A"
+                            BorderBrush="#F59E0B"
+                            BorderThickness="1"
+                            CornerRadius="3"
+                            Padding="8,3"
+                            Margin="16,0"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Center"
+                            IsVisible="{Binding IsWaitingForInput}">
+                        <TextBlock FontSize="10"
+                                   FontWeight="SemiBold"
+                                   Foreground="#F59E0B"
+                                   TextWrapping="Wrap"
+                                   AutomationProperties.AutomationId="WaitingForInputNotice"
+                                   Text="{Binding WaitingForInputText}"/>
+                    </Border>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button Theme="{StaticResource PillButton}"
                                 Content="CLEAR ALL"
