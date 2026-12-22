@@ -1850,6 +1850,8 @@ internal static partial class AvaloniaCapture
         CheckDeviceAnswerInView(mobile); // DeviceAnswerInView.cs
         // In its own window, with its own view-model: see ChannelTilesStayPut.cs (#1287).
         CheckChannelTilesStayPut();
+        // In its own windows, with its own view-models: see LongDeviceNames.cs (#1429).
+        CheckLongDeviceNames();
         // In its own window, with its own shell: see FirstUseGuide.cs.
         CheckFirstUseGuide();
     }

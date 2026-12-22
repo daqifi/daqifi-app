@@ -355,9 +355,9 @@ public partial class ConnectionManager : ObservableObject
         _namedDevices = devices;
 
         var alone = devices.Select(d => (Label: DeviceLabels.Alone(d), Serial: (string?)d.DeviceSerialNo)).ToList();
-        foreach (var (device, own, label) in devices.Zip(alone, DeviceLabels.Together(alone)))
+        foreach (var (device, label) in devices.Zip(DeviceLabels.TogetherInPieces(alone)))
         {
-            device.LabelSuffix = label[own.Label.Length..];
+            device.LabelSuffix = label.Serial;
         }
     }
 

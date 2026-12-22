@@ -285,7 +285,9 @@ internal static partial class AvaloniaCapture
         public override bool IsActive => _active;
         public override bool IsPwmCapable => IsDigital;
         public override int Index => 0;
-        public override string PhysicalName => _name;
+        /// <summary>The pin, when the name is a custom one.</summary>
+        public string? Pin { get; init; }
+        public override string PhysicalName => Pin ?? _name;
         public override ChannelType Type { get; }
         public override bool IsDigital => Type == ChannelType.Digital;
         public override bool IsAnalog => Type == ChannelType.Analog;
