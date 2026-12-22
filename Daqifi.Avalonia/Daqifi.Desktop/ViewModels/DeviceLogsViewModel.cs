@@ -881,7 +881,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// </remarks>
     private void RefreshIfStale()
     {
-        if (_disposed || !_filesStale || !_isViewVisible || IsBusy || !CanAccessSdCard)
+        if (_disposed || !_filesStale || !_isViewVisible || IsBusy || _isSaveDialogOpen || !CanAccessSdCard)
         {
             return;
         }
@@ -1392,6 +1392,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// The save dialog of a CSV export is open. An automatic listing waits for its end, or the export
+    /// that the user just gave a file would be refused (review of PR #1416).
+    /// </summary>
+    private bool _isSaveDialogOpen;
+
+    /// <summary>
     /// Writes one SD card log straight to a CSV file the user picks, with no session in the app
     /// (#334). The columns are named, scaled and labelled as an import and an export of the log
     /// would name them (see <see cref="SdCardCsvExporter"/>).
@@ -1412,19 +1418,27 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         ClearImportOutcome();
 
         IStorageFile? destination;
+        _isSaveDialogOpen = true;
         try
         {
             destination = await PickCsvFile(SuggestedCsvName(file));
+            _isSaveDialogOpen = false;
         }
         catch (Exception ex)
         {
+            _isSaveDialogOpen = false;
+            RefreshIfStale();
             _logger.Error(ex, "Problem showing the SD card CSV export file picker.");
             await ReportImportOutcome(new SdCardOutcome(
                 "Export Failed", "Could not open the save dialog. Please try again.", IsFailure: true));
             return;
         }
 
-        if (destination == null) return; // the user backed out of the picker
+        if (destination == null) // the user backed out of the picker
+        {
+            RefreshIfStale();
+            return;
+        }
 
         // Reported after EndBusy, as in ImportFile.
         SdCardOutcome? report = null;
@@ -1432,8 +1446,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         var showDialog = true;
         using (destination)
         {
-            // An import can start behind a save dialog that does not hold the app's window.
-            if (CanCancelBusyOperation && await RefuseWhileBusy()) return;
+            // The user can start something behind a save dialog that does not hold the app's window.
+            if (await RefuseWhileBusy()) return;
 
             try
             {

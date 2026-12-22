@@ -79,10 +79,12 @@ internal static partial class AvaloniaCapture
 
             if (start is Button)
             {
-                // The key that starts the work repeats while it is down. The repeat must not push Cancel.
+                // The key that starts the work repeats while it is down. The repeat must not push Cancel,
+                // also when a different key goes down and up in between.
                 onClick = () => { onClick = null; show(true); };
                 window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
                 Pump();
+                Press(Key.LeftShift, PhysicalKey.ShiftLeft);
                 clicks.Clear();
                 window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
                 Pump();

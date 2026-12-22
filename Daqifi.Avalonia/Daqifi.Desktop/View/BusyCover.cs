@@ -56,12 +56,14 @@ public static class BusyCover
                 _window = TopLevel.GetTopLevel(cover);
                 _window?.AddHandler(InputElement.KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
                 _window?.AddHandler(InputElement.KeyUpEvent, OnKeyUp, RoutingStrategies.Tunnel, handledEventsToo: true);
+                if (_window is WindowBase window) { window.Deactivated += OnDeactivated; }
                 Update();
             };
             cover.DetachedFromVisualTree += (_, _) =>
             {
                 _window?.RemoveHandler(InputElement.KeyDownEvent, OnKeyDown);
                 _window?.RemoveHandler(InputElement.KeyUpEvent, OnKeyUp);
+                if (_window is WindowBase window) { window.Deactivated -= OnDeactivated; }
                 _window = null;
                 _down = _held = null;
                 ForgetReturn();
@@ -152,6 +154,14 @@ public static class BusyCover
             _down = e.Key;
         }
 
-        private void OnKeyUp(object? sender, KeyEventArgs e) => _down = _held = null;
+        // Only its own release ends the block: Shift can go down and up while Enter is down.
+        private void OnKeyUp(object? sender, KeyEventArgs e)
+        {
+            if (e.Key == _held) { _held = null; }
+            if (e.Key == _down) { _down = null; }
+        }
+
+        // The save dialog that Enter opened gets the release of that Enter.
+        private void OnDeactivated(object? sender, EventArgs e) => _down = _held = null;
     }
 }
