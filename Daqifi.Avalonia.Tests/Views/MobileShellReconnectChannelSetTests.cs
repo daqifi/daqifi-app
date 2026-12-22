@@ -167,6 +167,38 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
     }
 
     /// <summary>
+    /// The default landed late, and then the Channels tab turned one input off. The set to give back
+    /// is the one the user made, although the window of the default is not over.
+    /// </summary>
+    [Fact]
+    public async Task An_input_turned_off_after_the_default_landed_stays_off_at_the_next_connect()
+    {
+        var held = NewDevice(out var heldCore);
+        var release = await HoldTheDeviceAsync(heldCore);
+        var landed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            Connect(held);
+            _shell.Channels[^1].PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(ChannelToggle.IsSelected) && _shell.Channels[^1].IsSelected) { landed.TrySetResult(); }
+            };
+        }
+        finally
+        {
+            await release();
+        }
+        await landed.Task.WaitAsync(Patience);
+
+        held.RemoveChannel(held.DataChannels.Single(c => c.Type == ChannelType.Analog && c.Index == 1));
+        Assert.Equal([0, 2, 3], SelectedInPicker());
+        _shell.DisconnectCommand.Execute(null);
+        Connect(NewDevice(out _));
+
+        Assert.Equal([0, 2, 3], SelectedInPicker());
+    }
+
+    /// <summary>
     /// Start tapped while the restore is held waits for it, as for the default, and then streams
     /// the restored set only.
     /// </summary>

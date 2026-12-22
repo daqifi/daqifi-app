@@ -119,14 +119,14 @@ internal sealed class ConnectDefault(
 
     private void OnChannelChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(IChannel.IsActive) && _landing is { StartIsQueued: true } landing && IsOver(landing))
+        if (e.PropertyName == nameof(IChannel.IsActive) && _landing is { } landing && IsOver(landing))
         {
             postToUiThread(() => EndWait(landing));
         }
     }
 
     /// <summary>
-    /// Runs a queued Start with whatever is active, which can be nothing when the window ended. It is
+    /// Ends the wait, and runs a queued Start with whatever is active, which can be nothing when the window ended. It is
     /// posted, so a cancel, a newer connect or a tap can come first, and then it does nothing.
     /// </summary>
     private void EndWait(Landing landing)

@@ -64,8 +64,9 @@ public sealed class ConnectDefaultTests
         RunPosted();
 
         Assert.Empty(_started);
-        Assert.False(_connectDefault.TryQueueStart());
+        Assert.Empty(_connectDefault.Pending);
         Assert.Equal(0, _clock.LiveTimers);
+        Assert.False(_connectDefault.TryQueueStart());
     }
 
     [Fact]
