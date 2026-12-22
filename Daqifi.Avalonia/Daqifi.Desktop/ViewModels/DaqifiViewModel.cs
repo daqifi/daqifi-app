@@ -245,7 +245,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private CancellationTokenSource? _networkSettingsAppliedCts;
     private CancellationTokenSource? _friendlyNameAppliedCts;
     private DispatcherTimer? _loggingElapsedTimer;
-    private long? _loggingStartedAt;
+    private RunClock? _runClock;
 
     /// <summary>
     /// Reads the Live Graph legend's values 4 times a second, and runs only while a session streams.
@@ -3987,38 +3987,39 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             (IsLogging || (IsLogToDeviceMode ? ActiveChannels.Count : ActiveInputChannels.Count) > 0);
 
     /// <summary>
-    /// How long the current logging session has run, as HH:mm:ss, in either logging mode. The
-    /// hours keep counting past 24, because a session can run for days. Reads 00:00:00 while no
-    /// session runs; the header hides the chip then.
+    /// How long the current logging session has run, as HH:mm:ss, in either logging mode. A stream
+    /// counts from its first sample (#1108). The hours keep counting past 24, because a session can
+    /// run for days. Reads 00:00:00 while no session runs and while
+    /// <see cref="IsWaitingForFirstSample"/>; the header hides the chip then.
     /// </summary>
     public string LoggingElapsed
     {
         get
         {
-            if (_loggingStartedAt is not { } start)
-            {
-                return "00:00:00";
-            }
-
-            var elapsed = LoggingClock.GetElapsedTime(start);
+            var elapsed = _runClock?.Elapsed ?? TimeSpan.Zero;
             return $"{(int)elapsed.TotalHours:D2}:{elapsed.Minutes:D2}:{elapsed.Seconds:D2}";
         }
     }
+
+    /// <summary>
+    /// True while a stream runs and has sent no sample yet (#1108). The header then says that it
+    /// waits, in place of LIVE or REC and the clock, because nothing is recorded. The name is the
+    /// phone's, where only a recording waits.
+    /// </summary>
+    public bool IsWaitingForFirstSample => _runClock?.IsWaiting == true;
 
     /// <summary>How long a stream may run with no sample before the Live Graph says what to do (#860).</summary>
     internal static readonly TimeSpan FirstSampleHintDelay = TimeSpan.FromSeconds(10);
 
     /// <summary>
-    /// Whether the session has run for <see cref="FirstSampleHintDelay"/> on the elapsed clock and
-    /// the plot still has no sample. The Live Graph's STARTING STREAM state then shows a
+    /// Whether the stream has waited for its first sample for <see cref="FirstSampleHintDelay"/> and
+    /// the plot still has none. The Live Graph's STARTING STREAM state then shows a
     /// troubleshooting line in place of "Waiting for the first sample" (#860). Announced on each tick
     /// of the elapsed clock, so it needs no timer of its own; false on the first sample and when the
     /// session stops.
     /// </summary>
     public bool IsFirstSampleOverdue =>
-        _loggingStartedAt is { } start
-        && LoggingClock.GetElapsedTime(start) >= FirstSampleHintDelay
-        && Plotter?.HasPlotData != true;
+        _runClock?.Waited >= FirstSampleHintDelay && Plotter?.HasPlotData != true;
 
     /// <summary>
     /// The Live Graph's line when <see cref="IsFirstSampleOverdue"/>: what to do about a stream that
@@ -4092,20 +4093,28 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // Set while a stream to the app runs; null otherwise.
     private StreamStallWatch? _stallWatch;
 
+    // Every device that sent data in this stream is silent now.
+    private bool _streamIsSilent;
+
     /// <summary>
     /// Judges each streaming device for silence: sets <see cref="StreamStallMessage"/>, and treats a
     /// device as lost after <see cref="StreamStallWatch.LostAfter"/>. Runs on the elapsed clock's tick.
     /// </summary>
+    /// <remarks>
+    /// Not while the devices are still starting: they start one after the other, and one that has not
+    /// had its start command yet must not read as silent.
+    /// </remarks>
     private void CheckForStalledStream()
     {
-        if (_stallWatch is null)
+        if (_stallWatch is null || IsStartingRun)
         {
             return;
         }
 
         var warnings = new List<string>();
         var lost = new List<(IStreamingDevice Device, string Reason)>();
-        foreach (var (device, silentFor) in _stallWatch.Poll(DevicesThatMustSendData()))
+        var judged = _stallWatch.Poll(DevicesThatMustSendData());
+        foreach (var (device, silentFor) in judged)
         {
             var rate = device.RunningStreamingFrequency;
             if (silentFor < StreamStallWatch.WarnAfter(rate))
@@ -4123,6 +4132,22 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                                   "treats its connection as lost."));
             }
         }
+
+        _streamIsSilent = judged.Count > 0 && warnings.Count == judged.Count;
+        if (judged.Count > warnings.Count && Plotter?.HasPlotData == true)
+        {
+            // For a REC that came while the stream was silent: the plot had its data already.
+            OnSampleArrived();
+        }
+
+        // Another device sent data, so the STARTING STREAM hint does not speak for these (#1108). Only
+        // the devices of the run: one that connected later was not told to start. They get the warning
+        // and are never treated as lost, as when no device sends.
+        warnings.AddRange(_stallWatch.WithoutFirstFrame()
+            .Where(waiting => _runDevices.Contains(waiting.Device)
+                              && waiting.SilentFor >= StreamStallWatch.WarnAfter(waiting.Device.RunningStreamingFrequency))
+            .Select(waiting => StreamStallWatch.DescribeNoFirstFrame(
+                DeviceLabels.For(waiting.Device), waiting.Device.ConnectionType)));
 
         StreamStallMessage = string.Join(Environment.NewLine, warnings);
         foreach (var (device, reason) in lost)
@@ -4227,24 +4252,32 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         var active = IsLogging;
         if (active && _loggingElapsedTimer == null)
         {
-            _loggingStartedAt = LoggingClock.GetTimestamp();
             _elapsedCountsStream = _isLogging && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
+            // The plot can still hold the last run's trace here, so the wait ends on the plot's next
+            // change to "has data" and not on what it holds now.
+            _runClock = new RunClock(LoggingClock, waitForSample: _elapsedCountsStream);
             _elapsedCountsRecording = IsRecording;
             // Here, before the start commands the devices (ShowRunOn announces IsLogging first).
             _stallWatch = _elapsedCountsStream ? new StreamStallWatch(LoggingClock, ConnectedDevices) : null;
             _loggingElapsedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _loggingElapsedTimer.Tick += OnLoggingElapsedTimerTick;
             _loggingElapsedTimer.Start();
-            OnPropertyChanged(nameof(LoggingElapsed));
+            RaiseRunClockChanged();
         }
         else if (active && IsRecording != _elapsedCountsRecording)
         {
             // Record on or off during a stream (#845): ELAPSED counts the state the header shows,
-            // so a recording's clock starts at zero, as its session does.
-            _loggingStartedAt = LoggingClock.GetTimestamp();
+            // so a recording's clock starts at zero, as its session does. A stream that still waits
+            // for its first sample goes on waiting, and a recording that starts while the stream is
+            // silent has no sample yet, so it waits too.
             _elapsedCountsRecording = IsRecording;
-            OnPropertyChanged(nameof(LoggingElapsed));
-            OnPropertyChanged(nameof(IsFirstSampleOverdue));
+            if (!IsWaitingForFirstSample)
+            {
+                _runClock?.Restart(waitForSample: IsRecording && _streamIsSilent);
+                RestartElapsedTick();
+            }
+
+            RaiseRunClockChanged();
         }
         else if (!active && _loggingElapsedTimer != null)
         {
@@ -4255,10 +4288,34 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             }
             StopLoggingElapsedTimer();
             _stallWatch = null;
+            _streamIsSilent = false;
             StreamStallMessage = "";
-            OnPropertyChanged(nameof(LoggingElapsed));
-            OnPropertyChanged(nameof(IsFirstSampleOverdue));
+            RaiseRunClockChanged();
         }
+    }
+
+    /// <summary>A sample of this run reached the app: the wait ends and the clock starts (#1108).</summary>
+    private void OnSampleArrived()
+    {
+        if (_runClock?.SampleArrived() == true)
+        {
+            RestartElapsedTick();
+            RaiseRunClockChanged();
+        }
+    }
+
+    /// <summary>Puts the tick on the clock's full seconds, so the header does not show them up to 1 s late.</summary>
+    private void RestartElapsedTick()
+    {
+        _loggingElapsedTimer?.Stop();
+        _loggingElapsedTimer?.Start();
+    }
+
+    private void RaiseRunClockChanged()
+    {
+        OnPropertyChanged(nameof(IsWaitingForFirstSample));
+        OnPropertyChanged(nameof(LoggingElapsed));
+        OnPropertyChanged(nameof(IsFirstSampleOverdue));
     }
 
     private void StopLoggingElapsedTimer()
@@ -4271,7 +4328,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _loggingElapsedTimer.Stop();
         _loggingElapsedTimer.Tick -= OnLoggingElapsedTimerTick;
         _loggingElapsedTimer = null;
-        _loggingStartedAt = null;
+        _runClock = null;
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OnSdLoggingTimerTick
@@ -4345,6 +4402,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     private void OnPlotChanged(object? sender, PropertyChangedEventArgs args)
     {
+        // The plot gets data only on its render tick, so this is on the UI thread.
+        if (args.PropertyName == nameof(PlotLogger.HasPlotData) && Plotter.HasPlotData) { OnSampleArrived(); }
+
         if (args.PropertyName != nameof(PlotLogger.PlotModel)) { return; }
         // The render tick runs on the UI thread, but a new acquisition can clear its
         // predecessor's plot on a worker. The bound collection belongs to the UI.
