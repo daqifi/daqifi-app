@@ -1796,8 +1796,13 @@ internal static partial class AvaloniaCapture
             CheckSessionPlotHeightInLandscape(mobile, host);
             CheckStatusBannerFits(mobile, host);
             CheckBusyOverlayInView(mobile, host); // BusyOverlayInView.cs (#1327)
+            CheckSessionQuestionsFit(mobile, host); // ConfirmQuestionFits.cs
         }
-        if (NavClick(mobile, "RailProfiles")) { Capture("mobile-landscape-4-profiles", host); }
+        if (NavClick(mobile, "RailProfiles"))
+        {
+            Capture("mobile-landscape-4-profiles", host);
+            CheckProfileQuestionsFit(mobile, host); // ConfirmQuestionFits.cs
+        }
         CheckRailFits(mobile, host);
         if (NavClick(mobile, "RailStream"))
         {

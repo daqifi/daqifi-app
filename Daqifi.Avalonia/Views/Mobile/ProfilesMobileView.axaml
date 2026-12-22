@@ -654,58 +654,8 @@
     </Border>
 
     <!-- ========== CONFIRM OVERLAY (modal, over everything) ========== -->
-    <!-- desktop: Grid.IsVisible (ConfirmOverlay.IsOpen). Spans all rows so the scrim
-         also covers the header and bottom status bar. -->
-    <Border Grid.Row="0" Grid.RowSpan="3"
-            Background="{DynamicResource Scrim}"
-            IsVisible="{Binding ConfirmOverlay.IsOpen}">
-      <Border MaxWidth="420"
-              Margin="24"
-              HorizontalAlignment="Center"
-              VerticalAlignment="Center"
-              Background="{DynamicResource SurfaceRaised}"
-              BorderBrush="{DynamicResource BorderDim}"
-              BorderThickness="1"
-              CornerRadius="8"
-              Padding="24">
-        <StackPanel Spacing="12">
-          <!-- desktop: TextBlock.Text (ConfirmOverlay.Title) -->
-          <TextBlock Text="{Binding ConfirmOverlay.Title}"
-                     FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
-                     Foreground="{DynamicResource TextPrimary}"
-                     TextWrapping="Wrap"/>
-          <!-- desktop: TextBlock.Text (ConfirmOverlay.Message) -->
-          <TextBlock Text="{Binding ConfirmOverlay.Message}"
-                     FontSize="{DynamicResource FontSizeCaption}"
-                     Foreground="{DynamicResource TextSecondary}"
-                     TextWrapping="Wrap"/>
-          <StackPanel Orientation="Horizontal"
-                      HorizontalAlignment="Right"
-                      Spacing="10"
-                      Margin="0,8,0,0">
-            <!-- desktop: Button.Command (ConfirmOverlay.NegativeCommand) — negative → PillButton -->
-            <Button Theme="{StaticResource PillButton}"
-                    MinHeight="44"
-                    Content="CANCEL"
-                    Command="{Binding ConfirmOverlay.NegativeCommand}"/>
-            <!-- desktop: Button.Content (ConfirmOverlay.AffirmativeLabel) +
-                 Button.Command (ConfirmOverlay.AffirmativeCommand). Two styles, one visible:
-                 DangerPillButton when the action is destructive (DELETE), AccentPillButton
-                 otherwise (SWITCH). Same pattern as LoggedSessionsMobileView. -->
-            <Button Theme="{StaticResource AccentPillButton}"
-                    MinHeight="44"
-                    Content="{Binding ConfirmOverlay.AffirmativeLabel}"
-                    Command="{Binding ConfirmOverlay.AffirmativeCommand}"
-                    IsVisible="{Binding !ConfirmOverlay.AffirmativeIsDestructive}"/>
-            <Button Theme="{StaticResource DangerPillButton}"
-                    MinHeight="44"
-                    Content="{Binding ConfirmOverlay.AffirmativeLabel}"
-                    Command="{Binding ConfirmOverlay.AffirmativeCommand}"
-                    IsVisible="{Binding ConfirmOverlay.AffirmativeIsDestructive}"/>
-          </StackPanel>
-        </StackPanel>
-      </Border>
-    </Border>
+    <!-- Spans all rows so the scrim also covers the header and bottom status bar. -->
+    <mobile:ConfirmQuestion Grid.Row="0" Grid.RowSpan="3" DataContext="{Binding ConfirmOverlay}" />
 
   </Grid>
 </UserControl>
