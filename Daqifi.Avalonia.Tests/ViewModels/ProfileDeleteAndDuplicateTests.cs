@@ -86,6 +86,27 @@ public sealed class ProfileDeleteAndDuplicateTests : IDisposable
     private static bool InList(Profile profile) =>
         LoggingManager.Instance.SubscribedProfiles.Any(p => p.ProfileId == profile.ProfileId);
 
+    /// <summary>The phone scrolls to the error when it changes. The same refusal must change it too,
+    /// or a second tap on DELETE at the end of the editor shows nothing.</summary>
+    [Fact]
+    public async Task A_second_refused_delete_shows_the_reason_again()
+    {
+        var profile = Saved("In use");
+        profile.IsProfileActive = true;
+        var pane = Pane();
+        pane.OpenEditDrawerCommand.Execute(profile);
+        await pane.DeleteProfileCommand.ExecuteAsync(profile);
+        var shown = new List<string>();
+        pane.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(pane.DrawerError)) { shown.Add(pane.DrawerError); }
+        };
+
+        await pane.DeleteProfileCommand.ExecuteAsync(profile);
+
+        Assert.Equal(["", "Deactivate 'In use' before you delete it."], shown);
+    }
+
     [Fact]
     public async Task Delete_asks_first_and_cancel_keeps_the_profile()
     {

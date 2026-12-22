@@ -1197,6 +1197,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     private async Task DeleteProfile(Profile? profile)
     {
         if (profile == null) return;
+        DrawerError = string.Empty; // The same refusal again must show again.
         if (RefusedDelete(profile)) return;
 
         // A delete cannot be undone, and the button sits under ACTIVATE in the drawer.
@@ -1264,6 +1265,8 @@ public partial class ProfilesPaneViewModel : ObservableObject
     {
         if (profile == null) return;
 
+        DrawerError = string.Empty; // The same refusal again must show again.
+
         // The drawer shows the copy next, so save an edit open on the original first (#541).
         if (SaveOpenEdit() is { } unsaved)
         {
@@ -1326,6 +1329,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     private void SaveNewProfile()
     {
         if (!CanSaveNewProfile()) return;
+        DrawerError = string.Empty; // The same refusal again must show again.
         if (ProfileNameProblem(NewProfileName) is { } nameProblem)
         {
             DrawerError = nameProblem;
@@ -1382,6 +1386,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.SaveCurrentSettings
     private void SaveCurrentSettings()
     {
+        DrawerError = string.Empty; // The same refusal again must show again.
         var connected = ConnectionManager.Instance.ConnectedDevices.ToList();
         if (connected.Count == 0)
         {
