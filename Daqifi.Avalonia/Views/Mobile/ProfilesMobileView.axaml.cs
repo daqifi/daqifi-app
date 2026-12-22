@@ -35,9 +35,17 @@ public partial class ProfilesMobileView : UserControl
 
     private void HookViewModel()
     {
-        if (_vm is not null) { _vm.PropertyChanged -= OnViewModelChanged; }
+        if (_vm is not null)
+        {
+            _vm.PropertyChanged -= OnViewModelChanged;
+            _vm.DrawerTopRequested -= OnDrawerTopRequested;
+        }
         _vm = DataContext as ProfilesPaneViewModel;
-        if (_vm is not null) { _vm.PropertyChanged += OnViewModelChanged; }
+        if (_vm is not null)
+        {
+            _vm.PropertyChanged += OnViewModelChanged;
+            _vm.DrawerTopRequested += OnDrawerTopRequested;
+        }
         ApplyLayout();
     }
 
@@ -51,17 +59,14 @@ public partial class ProfilesMobileView : UserControl
         {
             ApplyLayout();
         }
-
-        // The editor is below the whole list. With many profiles it opened off the screen, and with
-        // it the reason for a refused ACTIVATE in a row (#1290). DUPLICATE, DELETE and SAVE are at the
-        // end of the editor, and its name and its error are at the top. EDIT on another row changes
-        // only the open editor. Posted: the binding shows the change first.
-        if (e.PropertyName is nameof(ProfilesPaneViewModel.IsDrawerOpen) or nameof(ProfilesPaneViewModel.SelectedProfile)
-            || (e.PropertyName == nameof(ProfilesPaneViewModel.DrawerError) && _vm is { HasDrawerError: true }))
-        {
-            Dispatcher.UIThread.Post(ShowTopOfEditor, DispatcherPriority.Loaded);
-        }
     }
+
+    /// <summary>
+    /// The editor is below the whole list. With many profiles it opened off the screen, and with it the
+    /// reason for a refused ACTIVATE in a row (#1290). DUPLICATE, DELETE and SAVE are at the end of the
+    /// editor, and its name and its error are at the top. Posted: the binding shows the change first.
+    /// </summary>
+    private void OnDrawerTopRequested() => Dispatcher.UIThread.Post(ShowTopOfEditor, DispatcherPriority.Loaded);
 
     /// <summary>
     /// Scrolls to the top of the open editor. It asks for one screen of the editor: for a control that

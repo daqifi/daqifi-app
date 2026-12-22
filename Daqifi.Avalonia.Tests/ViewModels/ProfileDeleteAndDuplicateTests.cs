@@ -86,25 +86,32 @@ public sealed class ProfileDeleteAndDuplicateTests : IDisposable
     private static bool InList(Profile profile) =>
         LoggingManager.Instance.SubscribedProfiles.Any(p => p.ProfileId == profile.ProfileId);
 
-    /// <summary>The phone scrolls to the error when it changes. The same refusal must change it too,
-    /// or a second tap on DELETE at the end of the editor shows nothing.</summary>
+    /// <summary>
+    /// The phone scrolls to the top of the editor on this event. The same refusal again, and EDIT on the
+    /// profile that is open, change no property, so the event must come each time.
+    /// </summary>
     [Fact]
-    public async Task A_second_refused_delete_shows_the_reason_again()
+    public async Task Each_edit_and_each_refusal_asks_for_the_top_of_the_editor()
     {
         var profile = Saved("In use");
-        profile.IsProfileActive = true;
         var pane = Pane();
+        var requests = 0;
+        pane.DrawerTopRequested += () => requests++;
+
         pane.OpenEditDrawerCommand.Execute(profile);
-        await pane.DeleteProfileCommand.ExecuteAsync(profile);
-        var shown = new List<string>();
-        pane.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName == nameof(pane.DrawerError)) { shown.Add(pane.DrawerError); }
-        };
+        pane.OpenEditDrawerCommand.Execute(profile);
+        Assert.Equal(2, requests);
 
-        await pane.DeleteProfileCommand.ExecuteAsync(profile);
+        await pane.ActivateProfileCommand.ExecuteAsync(profile);
+        await pane.ActivateProfileCommand.ExecuteAsync(profile);
+        Assert.Equal("No connected devices match this profile.", pane.DrawerError);
+        Assert.Equal(4, requests);
 
-        Assert.Equal(["", "Deactivate 'In use' before you delete it."], shown);
+        profile.IsProfileActive = true;
+        await pane.DeleteProfileCommand.ExecuteAsync(profile);
+        await pane.DeleteProfileCommand.ExecuteAsync(profile);
+        Assert.Equal("Deactivate 'In use' before you delete it.", pane.DrawerError);
+        Assert.Equal(6, requests);
     }
 
     [Fact]
