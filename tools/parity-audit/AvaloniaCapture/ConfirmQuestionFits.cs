@@ -37,6 +37,8 @@ internal static partial class AvaloniaCapture
         var view = mobile.GetVisualDescendants().OfType<ProfilesMobileView>().FirstOrDefault();
         CheckConfirmQuestionFits("profiles", view, (view?.DataContext as ProfilesPaneViewModel)?.ConfirmOverlay, host,
             ("Delete profile", $"Delete profile '{LongName}'? This can't be undone.", "DELETE", true),
+            // Lower than the least height that a long text needs.
+            ("Delete profile", "Delete profile 'Bench'? This can't be undone.", "DELETE", true),
             ("Switch profile?", $"'{LongName}' is currently active. Switch to '{LongName} (2)'?", "SWITCH", false));
     }
 
@@ -68,7 +70,7 @@ internal static partial class AvaloniaCapture
                         overlay.Cancel();
                         if (problem is not null) { _failed = true; }
                         var at = string.Create(CultureInfo.InvariantCulture,
-                            $"{name} {pane} '{title}' {width}x{height} (pane {view.Bounds.Width:0}x{view.Bounds.Height:0}) font {scale:0.0}");
+                            $"{name} {pane} '{title}' ({message.Length} characters) {width}x{height} (pane {view.Bounds.Width:0}x{view.Bounds.Height:0}) font {scale:0.0}");
                         Console.WriteLine(problem is null ? $"[OK]   {at}: {(fits ? "whole" : "asks for a larger window")}" : $"[FAIL] {at}: {problem}");
                     }
                 }
