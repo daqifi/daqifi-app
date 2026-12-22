@@ -284,9 +284,8 @@ public static class SdCardFailureClassifier
                 IsCardUnavailable: false),
 
             // The transfer stopped making progress before the end-of-file marker arrived. Core
-            // raises this directly for a transport that returned an empty read or closed; the
-            // importer raises it for its own stall watchdog and for Core's hard download deadline
-            // (see SdCardSessionImporter.DownloadWithStallWatchdogAsync).
+            // raises this directly for a transport that returned an empty read or closed;
+            // SdCardFileDownloader raises it when the device sends nothing or went away.
             //
             // Reason is what decides how far the failure generalises — the typed replacement for
             // this port's old binary "was the device quiet for the full window" measurement

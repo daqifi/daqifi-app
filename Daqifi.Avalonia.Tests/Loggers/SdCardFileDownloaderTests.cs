@@ -7,8 +7,8 @@ using Xunit;
 namespace Daqifi.Avalonia.Tests.Loggers;
 
 /// <summary>
-/// The rules of one SD card download that <see cref="SdCardImportConnectionLostTests"/> does not
-/// cover: what a stall reports, and which refusals are tried again after a cancel (#1252).
+/// The rules of <see cref="SdCardFileDownloader"/> that <see cref="SdCardImportConnectionLostTests"/>
+/// does not cover: what a stall reports, and which refusals are tried again after a cancel (#1252).
 /// </summary>
 public sealed class SdCardFileDownloaderTests
 {
@@ -165,20 +165,12 @@ public sealed class SdCardFileDownloaderTests
 
     #region Helpers
 
-    /// <summary>Each call makes its own importer, as each import in the app does.</summary>
-    private static async Task DownloadAsync(
-        RecordingStreamingDevice device, TimeSpan? stallTimeout = null, CancellationToken ct = default)
-    {
-        var importer = new SdCardSessionImporter(null!, stallTimeout ?? LongStallTimeout, new RecordingAppLogger());
-        try
-        {
-            await importer.ImportFromDeviceAsync(device, FileName, ct: ct).WaitAsync(HangGuard, CancellationToken.None);
-        }
-        catch (InvalidOperationException ex) when (ex.Message.EndsWith("reported success without producing a local file."))
-        {
-            // The download ended. Its result here names no file, so the import goes no further.
-        }
-    }
+    /// <summary>Each call makes its own downloader, as each import in the app does.</summary>
+    private static Task DownloadAsync(
+        RecordingStreamingDevice device, TimeSpan? stallTimeout = null, CancellationToken ct = default) =>
+        new SdCardFileDownloader(new RecordingAppLogger(), stallTimeout ?? LongStallTimeout)
+            .DownloadAsync(device, FileName, progress: null, ct)
+            .WaitAsync(HangGuard, CancellationToken.None);
 
     private static SdCardBusyException Busy() => new("A previous SD card download is still in flight.");
 
@@ -213,22 +205,7 @@ public sealed class SdCardFileDownloaderTests
     private static SdCardDownloadResult Result(string name) =>
         new() { FileName = name, SizeInBytes = 0, Duration = TimeSpan.Zero, FilePath = null };
 
-    private static RecordingStreamingDevice Nyquist() => new("SN-890")
-    {
-        SdCardConfiguration = new SdCardDeviceConfiguration
-        {
-            AnalogPortCount = 1,
-            DigitalPortCount = 0,
-            TimestampFrequencyHz = 42_000_000,
-            DeviceSerialNumber = "SN-890",
-            DevicePartNumber = "Nq1",
-            FirmwareVersion = "3.9.1",
-            CalibrationValues = [(1.0, 0.0)],
-            FullScaleCount = 4096,
-            PortRange = [10.0],
-            InternalScaleM = [1.0],
-        },
-    };
+    private static RecordingStreamingDevice Nyquist() => new("SN-890");
 
     #endregion
 }

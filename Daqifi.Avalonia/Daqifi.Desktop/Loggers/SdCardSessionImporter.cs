@@ -63,8 +63,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     private readonly IAppLogger _logger;
     private readonly SdCardLogChannelStore _channelStore;
 
-    /// <inheritdoc cref="SdCardFileDownloader.DOWNLOAD_STALL_TIMEOUT"/>
-    internal static readonly TimeSpan DOWNLOAD_STALL_TIMEOUT = SdCardFileDownloader.DOWNLOAD_STALL_TIMEOUT;
+    /// <inheritdoc cref="SdCardFileDownloader.DefaultStallTimeout"/>
+    internal static readonly TimeSpan DOWNLOAD_STALL_TIMEOUT = SdCardFileDownloader.DefaultStallTimeout;
 
     private readonly SdCardFileDownloader _downloader;
 
@@ -184,10 +184,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         var deviceHasScaling = device.DataChannels.ToList()
             .Any(channel => channel is { IsAnalog: true, AppliesScaling: true });
 
-        // Download to temp file, bounded by a stall watchdog. Core exposes no timeout on either
-        // public DownloadSdCardFileAsync overload, so the desktop has to impose the bound itself or
-        // a silent device leaves the import hanging forever (issue #754).
-        var downloadResult = await _downloader.DownloadAfterACancelAsync(device, fileName, progress, ct);
+        var downloadResult = await _downloader.DownloadAsync(device, fileName, progress, ct);
         progress?.Report(new ImportProgress(0, null)); // The download is over; the parse starts.
 
         if (string.IsNullOrEmpty(downloadResult.FilePath))
