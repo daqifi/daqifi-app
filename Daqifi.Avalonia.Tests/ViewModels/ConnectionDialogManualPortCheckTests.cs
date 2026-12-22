@@ -1,5 +1,6 @@
 using System.IO.Ports;
 using System.Reflection;
+using Daqifi.Desktop;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 
@@ -22,7 +23,6 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// none, only the negative leg runs (xUnit 2 has no dynamic skip to report that).
 /// </para>
 /// </summary>
-[Collection(ConnectionManagerSingletonCollection.Name)]
 public class ConnectionDialogManualPortCheckTests
 {
     private const string AbsentPort = "DAQIFI-TEST-NO-SUCH-PORT";
@@ -32,7 +32,7 @@ public class ConnectionDialogManualPortCheckTests
     {
         Assert.DoesNotContain(AbsentPort, SerialPort.GetPortNames(), StringComparer.OrdinalIgnoreCase);
 
-        var viewModel = new ConnectionDialogViewModel(null!, null);
+        var viewModel = new ConnectionDialogViewModel(null!, null, connectionManager: new ConnectionManager(() => [], _ => { }));
         try
         {
             var closeRequested = false;
@@ -104,7 +104,7 @@ public class ConnectionDialogManualPortCheckTests
     [InlineData("  ")]
     public async Task Connect_with_an_empty_box_says_what_to_enter(string? text)
     {
-        var viewModel = new ConnectionDialogViewModel(null!, null);
+        var viewModel = new ConnectionDialogViewModel(null!, null, connectionManager: new ConnectionManager(() => [], _ => { }));
         try
         {
             viewModel.ManualPortName = text;

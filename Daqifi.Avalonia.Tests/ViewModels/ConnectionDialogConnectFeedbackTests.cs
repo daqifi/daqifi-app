@@ -30,12 +30,11 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 ///
 /// <para>
 /// No test here reaches a device. The connect is replaced through the <c>_connectDevice</c> seam,
-/// except in the two loopback tests, which connect through the real <c>ConnectionManager</c> to a
+/// except in the loopback tests, which connect through a real <c>ConnectionManager</c> to a
 /// local port that refuses or that accepts and closes at once. The finders that a failed attempt
 /// restarts are silent stand-ins.
 /// </para>
 /// </summary>
-[Collection(ConnectionManagerSingletonCollection.Name)]
 public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
 {
     private readonly string _directory =
@@ -43,7 +42,6 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
 
     public void Dispose()
     {
-        ConnectionManager.Instance.ConnectionStatus = DAQiFiConnectionStatus.Disconnected;
         try { Directory.Delete(_directory, recursive: true); } catch { /* best effort */ }
     }
 
@@ -477,7 +475,8 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
     private ClosingViewModel CreateViewModel(bool realConnect = false)
     {
         var viewModel = new ConnectionDialogViewModel(
-            null!, null, new ManualConnectionMemory(Path.Combine(_directory, "ManualConnection.xml")));
+            null!, null, new ManualConnectionMemory(Path.Combine(_directory, "ManualConnection.xml")),
+            new ConnectionManager(() => [], _ => { }));
         SetPrivateField(viewModel, "_isPortAvailable", (Func<string, bool>)(_ => true));
         SetPrivateField(viewModel, "_createSerialFinder", (Func<SerialDeviceFinder>)(() => new SilentSerialFinder()));
         SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new SilentWiFiFinder()));
