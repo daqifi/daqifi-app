@@ -608,6 +608,113 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         Assert.Contains("connection refused", _shell.Status, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The end of a sweep that the user stopped and replaced can run late. It must not end the new
+    /// sweep, which would release the multicast lock that the new sweep holds.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_late_end_of_a_replaced_sweep_leaves_the_new_sweep_running(bool faulted)
+    {
+        var posted = new Queue<Action>();
+        _shell.PostToUiThread = action => { lock (posted) { posted.Enqueue(action); } };
+        _shell.CreateWifiFinder = () => new ScriptedFinder(_ => null) { Fault = faulted ? new InvalidOperationException("no socket") : null };
+        _shell.WifiSweepLimit = TimeSpan.FromMilliseconds(200);
+        _shell.ScanCommand.Execute(null);
+        Assert.True(await WaitUntilAsync(() => { lock (posted) { return posted.Count > 0; } }), "The end was never posted.");
+
+        _shell.ScanCommand.Execute(null);   // Stop
+        _shell.CreateWifiFinder = () => new ScriptedFinder(_ => null);
+        _shell.WifiSweepLimit = TimeSpan.FromMinutes(5);
+        _shell.ScanCommand.Execute(null);
+        Assert.True(await WaitUntilAsync(() => _scope.Entered == 2), "The new sweep never started.");
+        RunPosted(posted);
+
+        Assert.True(_shell.IsScanning);
+        Assert.False(_shell.ScanFoundNothing);
+        Assert.Equal(MobileShellViewModel.ScanningStatus, _shell.Status);
+        Assert.Equal(1, _scope.Disposed);
+    }
+
+    /// <summary>A reply that a replaced sweep heard is not a result of the new sweep.</summary>
+    [Fact]
+    public async Task A_late_reply_of_a_replaced_sweep_is_not_listed_by_the_new_sweep()
+    {
+        var posted = new Queue<Action>();
+        _shell.PostToUiThread = action => { lock (posted) { posted.Enqueue(action); } };
+        _shell.CreateWifiFinder = () => new ScriptedFinder(_ => Board);
+        _shell.ScanCommand.Execute(null);
+        Assert.True(await WaitUntilAsync(() => { lock (posted) { return posted.Count > 0; } }), "The reply was never posted.");
+
+        _shell.ScanCommand.Execute(null);   // Stop
+        _shell.CreateWifiFinder = () => new ScriptedFinder(_ => null);
+        _shell.ScanCommand.Execute(null);
+        RunPosted(posted);
+
+        Assert.Empty(_shell.Devices);
+        Assert.Equal(MobileShellViewModel.ScanningStatus, _shell.Status);
+    }
+
+    /// <summary>A new scan starts with an empty list, and a stop keeps what the scan found.</summary>
+    [Theory]
+    [InlineData(false, "Scan stopped — 1 device.")]
+    [InlineData(true, "Scan stopped — the app went to the background. 1 device found — tap one to connect.")]
+    public void A_stop_keeps_the_list_until_the_next_scan(bool background, string status)
+    {
+        _shell.CreateWifiFinder = () => new ScriptedFinder(_ => null);
+        _shell.ScanCommand.Execute(null);
+        lock (_uiGate) { _shell.RefreshDiscoveryRow(Board); }
+        Assert.Equal("1 device found — tap one to connect.", _shell.Status);
+
+        if (background) { _shell.StopScanForBackground(); }
+        else { _shell.ScanCommand.Execute(null); }
+
+        Assert.Equal(status, _shell.Status);
+        Assert.Single(_shell.Devices);
+        _shell.ScanCommand.Execute(null);
+        Assert.Empty(_shell.Devices);
+    }
+
+    /// <summary>A sweep that faults did not search to the end, so it does not say "NO DEVICE FOUND".</summary>
+    [Fact]
+    public async Task A_faulted_sweep_does_not_claim_that_no_device_is_there()
+    {
+        _shell.CreateWifiFinder = () => new ScriptedFinder(_ => null) { Fault = new InvalidOperationException("no socket") };
+
+        _shell.ScanCommand.Execute(null);
+
+        Assert.True(await WaitUntilAsync(() => { lock (_uiGate) { return !_shell.IsScanning; } }), "The sweep did not end.");
+        lock (_uiGate) { Assert.False(_shell.ScanFoundNothing); }
+    }
+
+    /// <summary>The view that goes away with a sweep running releases the discovery scope.</summary>
+    [Fact]
+    public async Task Disposing_the_shell_ends_its_sweep()
+    {
+        _shell.CreateWifiFinder = () => new ScriptedFinder(_ => null);
+        _shell.ScanCommand.Execute(null);
+        Assert.True(await WaitUntilAsync(() => _scope.Entered == 1), "Arrangement: the sweep never started.");
+
+        lock (_uiGate) { _shell.Dispose(); }
+
+        Assert.False(_shell.IsScanning);
+        Assert.True(await WaitUntilAsync(() => _scope.Disposed == 1), "The disposed shell kept the discovery scope.");
+    }
+
+    /// <summary>A reply with no address gives nothing to connect to.</summary>
+    [Fact]
+    public async Task A_reply_without_an_address_is_not_listed()
+    {
+        var finder = new ScriptedFinder(_ => (DeviceInfo)Board with { IpAddress = null });
+        _shell.CreateWifiFinder = () => finder;
+
+        _shell.ScanCommand.Execute(null);
+
+        Assert.True(await WaitUntilAsync(() => finder.Passes >= 3), $"Only {finder.Passes} pass(es) ran.");
+        lock (_uiGate) { Assert.Empty(_shell.Devices); }
+    }
+
     private static void RunPosted(Queue<Action> posted)
     {
         while (true)
