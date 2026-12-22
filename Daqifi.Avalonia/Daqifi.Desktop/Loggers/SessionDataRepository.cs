@@ -100,13 +100,6 @@ public sealed class SessionDataRepository
     internal const int INITIAL_LOAD_POINTS = 100_000;
 
     /// <summary>
-    /// The Phase-1 rows of a session larger than <see cref="INITIAL_LOAD_POINTS"/> for a caller that
-    /// does not draw them, as the phone viewer: enough to find the channels of the first frames. The
-    /// full batch took 1.2 s on a Galaxy A16 (#1136).
-    /// </summary>
-    internal const int CHANNEL_DISCOVERY_ROWS = 1000;
-
-    /// <summary>
     /// Number of time-range segments <see cref="LoadSampledData"/> seeks across, i.e. the approximate
     /// number of points produced per channel for the full-range view. <see cref="DatabaseLogger"/>'s
     /// viewport-density heuristic reads the same constant so the "is this channel sampled vs. fully
@@ -192,13 +185,14 @@ public sealed class SessionDataRepository
     /// </para>
     /// </summary>
     /// <param name="sessionId">The session to load.</param>
-    /// <param name="partialRows">
-    /// How many rows to read when the session is larger than <see cref="INITIAL_LOAD_POINTS"/>. A
-    /// caller that draws only the full-range load gives <see cref="CHANNEL_DISCOVERY_ROWS"/>.
+    /// <param name="drawsPartialBatch">
+    /// False for a caller that draws the batch only when it is the whole session, as the phone viewer.
+    /// The read of a larger session then stops when it has found every channel that the session lists,
+    /// which is nearly always in the first frame (#1136). The channels are the same in both cases.
     /// </param>
     /// <returns>The discovered channels, their seeded-and-filled point lists, the first timestamp, and whether the batch holds the whole session.</returns>
     // @port: Daqifi.Desktop.Logger.SessionDataRepository.LoadInitialSession
-    internal InitialSessionLoad LoadInitialSession(int sessionId, int partialRows = INITIAL_LOAD_POINTS)
+    internal InitialSessionLoad LoadInitialSession(int sessionId, bool drawsPartialBatch = true)
     {
         using var context = _loggingContext.CreateDbContext();
         context.ChangeTracker.AutoDetectChangesEnabled = false;
@@ -260,14 +254,22 @@ public sealed class SessionDataRepository
         // The batch holds the whole session when no readable row comes after INITIAL_LOAD_POINTS of
         // them: one step past that many rows on the composite index, not a COUNT.
         var readWholeSession = !readableQuery.OrderBy(s => s.TimestampTicks).Skip(INITIAL_LOAD_POINTS).Any();
-        var batchRows = readWholeSession ? INITIAL_LOAD_POINTS : partialRows;
+
+        // The listed channels that the batch has not found yet, when it can stop at the last of them.
+        // Null when it cannot, also when a row has a channel that no list names.
+        HashSet<(string DeviceSerialNo, string Name)>? notFound = null;
+        if (!readWholeSession && !drawsPartialBatch
+            && LoadChannelLists(sessionId) is { ListsEveryDevice: true } lists)
+        {
+            notFound = lists.Channels.ToHashSet();
+        }
 
         // Load the initial batch for fast display and discover the channels in the same pass: a
         // (serial, channel) key gets its point list, and its Type and Color, from the first row the
-        // batch reads for it. A channel need not have a row at the first timestamp — a
-        // second device starts on its own clock, and a scale expression can refuse a channel's first
-        // reading (#540) — so discovery must not look at that one timestamp only (#677). Keying the
-        // dictionary also collapses duplicate rows of a channel to one series (#572).
+        // batch reads for it. A channel need not have a row at the first timestamp — a second device
+        // starts on its own clock, and a scale expression can refuse a channel's first reading (#540) —
+        // so discovery must not look at that one timestamp only (#677). Keying the dictionary also
+        // collapses duplicate rows of a channel to one series (#572).
         //
         // The origin is known before the loop starts — it is the readable minimum, and the batch is
         // ordered by the same column — so the delta is a subtraction of two values already inside the
@@ -289,11 +291,13 @@ public sealed class SessionDataRepository
             AddParameter(batch, "@id", sessionId);
             AddParameter(batch, "@from", firstTicks);
             AddParameter(batch, "@maxReadable", MAX_READABLE_TICKS);
-            AddParameter(batch, "@limit", batchRows);
+            AddParameter(batch, "@limit", INITIAL_LOAD_POINTS);
 
             using var reader = (SqliteDataReader)batch.ExecuteReader();
             var rows = new SampleRows((deviceSerial, channelName) =>
             {
+                if (notFound?.Remove((deviceSerial, channelName)) == false) { notFound = null; }
+
                 // A legacy store can hold NULL in Color (#231) and in DeviceName.
                 discovered.Add(new SessionChannelInfo(
                     channelName, deviceSerial, (ChannelType)reader.GetInt32(4),
@@ -304,6 +308,7 @@ public sealed class SessionDataRepository
             while (reader.Read())
             {
                 rows.Read(reader, out lastTicks, out var value)!.Add(new DataPoint((lastTicks - firstTicks) / 10000.0, value));
+                if (notFound is { Count: 0 }) { break; }
             }
         }
 

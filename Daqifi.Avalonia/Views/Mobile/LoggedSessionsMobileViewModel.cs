@@ -914,13 +914,13 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         SessionDataRepository repo, LoggingSession session, CancellationToken ct)
     {
         var sessionId = session.ID;
-        var initial = repo.LoadInitialSession(sessionId, partialRows: SessionDataRepository.CHANNEL_DISCOVERY_ROWS);
+        var initial = repo.LoadInitialSession(sessionId, drawsPartialBatch: false);
         ct.ThrowIfCancellationRequested();
         if (initial.IsEmpty) { return null; }
 
         var points = initial.Points;
         SessionDataRepository.SeekCoverage? coverage = null;
-        // The Phase-1 batch of a session past the cap holds only its first rows, to find the channels.
+        // The Phase-1 batch of a session past the cap covers only its start, and gives only the channels.
         // Plot the uniformly-sampled full-range view instead (Phase 2 on the desktop).
         if (!initial.ReadWholeSession)
         {
