@@ -244,4 +244,15 @@ public class ExportDialogBindingTests
     /// </summary>
     [Fact]
     public void The_view_opens_no_escape_hatch() => BindingFacts.AssertNoEscapeHatch(View);
+
+    /// <summary>#1277: with no name, a screen reader says only "edit" for each box.</summary>
+    [Fact]
+    public void Each_text_box_has_a_screen_reader_name()
+    {
+        var boxes = Root().Descendants().Where(e => e.Name.LocalName == "TextBox");
+
+        Assert.Equal(
+            ["Export location", "Samples per average"],
+            boxes.Select(box => (string?)box.Attribute("AutomationProperties.Name")));
+    }
 }

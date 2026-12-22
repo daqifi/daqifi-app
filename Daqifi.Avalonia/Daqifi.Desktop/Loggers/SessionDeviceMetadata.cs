@@ -143,7 +143,7 @@ public class SessionDeviceMetadata
 /// <summary>One channel as a session recorded it; see <see cref="SessionDeviceMetadata.Channels"/>.</summary>
 /// <param name="Name">The name the samples carry (<see cref="Daqifi.Desktop.Channel.IChannel.RecordedName"/>).</param>
 /// <param name="Input">The input the channel reads, "AI5" or "DIO0".</param>
-/// <param name="Scaled">True when a scale expression was on at the start, so the values are not volts.</param>
+/// <param name="Scaled">True when a valid scale expression was on at the start, so the values are not volts.</param>
 public sealed record RecordedChannel(string Name, string Input, bool Scaled)
 {
     /// <summary>The analog unit when the source states none: the app records analog values in volts.</summary>

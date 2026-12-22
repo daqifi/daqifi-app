@@ -74,6 +74,13 @@ internal static class TestDatabase
             .ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning))
             .Options;
 
+    /// <summary>
+    /// Options for contexts that share the open <paramref name="connection"/>. A context does not
+    /// close a connection it did not open, so a test can look at it after the context is gone.
+    /// </summary>
+    internal static DbContextOptions<LoggingContext> Options(SqliteConnection connection) =>
+        new DbContextOptionsBuilder<LoggingContext>().UseSqlite(connection).Options;
+
     private sealed class TestContextFactory(string databasePath) : IDbContextFactory<LoggingContext>
     {
         public LoggingContext CreateDbContext() => new(Options(databasePath));

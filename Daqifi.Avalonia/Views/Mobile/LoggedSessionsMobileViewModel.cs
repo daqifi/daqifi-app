@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -16,6 +17,7 @@ using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -89,6 +91,39 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     // otherwise render as "NO LOGGED SESSIONS" and hide that the list couldn't load.
     public bool HasNoSessions => Loaded && !LoadFailedFlag && Sessions.Count == 0;
 
+    /// <summary>
+    /// How the app records now, or null when it does not. The list does not have a recording until
+    /// its first samples are committed, and never one on the SD card, so the empty state says that
+    /// it runs instead of how to start one (#1265).
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NoSessionsTitle))]
+    [NotifyPropertyChangedFor(nameof(NoSessionsText))]
+    private LoggingMode? _recordingMode;
+
+    public string NoSessionsTitle => RecordingMode is null ? "NO LOGGED SESSIONS" : "RECORDING IN PROGRESS";
+
+    public string NoSessionsText => RecordingMode switch
+    {
+        null => "In Live Graph, turn on “Record in this app” and tap “Start recording”. Imported sessions also appear here.",
+        LoggingMode.SdCard => DaqifiViewModel.RecordingOnSdCardText,
+        _ => DaqifiViewModel.RecordingShowsHereText,
+    };
+
+    /// <summary>The <see cref="RecordingMode"/> of the app-wide run state.</summary>
+    internal static LoggingMode? AppRecordingMode() =>
+        LoggingManager.Instance is { IsRecording: true } manager ? manager.CurrentMode : null;
+
+    /// <summary>
+    /// Follows the app-wide run state. Every start and end of a recording changes it, also a start
+    /// that fails, which raises neither <see cref="MobileShellViewModel.StreamingStopped"/> nor
+    /// <see cref="MobileShellViewModel.RecordingCommitted"/> (review of PR #1275).
+    /// </summary>
+    internal void OnRunStateChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(LoggingManager.IsRecording)) { RecordingMode = _readRecordingMode(); }
+    }
+
     /// <summary>True when the last load threw — the view shows an error + Retry instead
     /// of the definitive empty state.</summary>
     public bool LoadFailed => LoadFailedFlag;
@@ -133,6 +168,55 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// </summary>
     [ObservableProperty]
     private string _busyMessage = string.Empty;
+
+    /// <summary>The percentage the overlay's bar shows, when <see cref="IsBusyBarMoving"/> is false.</summary>
+    [ObservableProperty]
+    private int _busyPercent;
+
+    /// <summary>True while an operation runs with no percentage: before an export's first report, and
+    /// for a delete. The bar then moves from side to side.</summary>
+    [ObservableProperty]
+    private bool _isBusyBarMoving;
+
+    /// <summary>True while an export or a share runs that the overlay's Cancel can stop (#1327).</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CancelBusyCommand))]
+    private bool _canCancelBusy;
+
+    /// <summary>The export or share that runs now, or null.</summary>
+    private CancellationTokenSource? _busyCancellation;
+
+    /// <summary>Shows Cancel, and gives the token to pass to the work. Cancel goes away when
+    /// <see cref="IsBusy"/> does.</summary>
+    internal CancellationToken AllowCancel()
+    {
+        _busyCancellation = new CancellationTokenSource();
+        CanCancelBusy = true;
+        return _busyCancellation.Token;
+    }
+
+    /// <summary>
+    /// Stops the export or the share (#1327), as Cancel does for the desktop export and for an SD
+    /// card operation. Android Back does the same (<see cref="MobileBackNavigation"/>). The overlay
+    /// stays until the work has stopped and its files are removed.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanCancelBusy))]
+    private void CancelBusy()
+    {
+        if (!CanCancelBusy) { return; }
+
+        CanCancelBusy = false;
+        BusyMessage = "Cancelling…";
+        _appLogger.Information("Mobile: the user cancelled an export or a share.");
+        // CancelAsync: the token's callbacks run on the pool, not on the UI thread.
+        _ = _busyCancellation?.CancelAsync();
+    }
+
+    /// <summary>The status line after a cancelled export that left no file.</summary>
+    internal const string ExportCancelled = "Export cancelled.";
+
+    /// <summary>The status line after a cancelled share.</summary>
+    internal const string ShareCancelled = "Share cancelled.";
 
     // --- Session viewer + delete (#7 phase-2) ---
 
@@ -215,10 +299,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>Runs the bound-collection mutation on the UI thread; completes once it has run.</summary>
     private readonly Func<Action, Task> _invokeOnUiAsync;
 
+    /// <summary>Reads <see cref="RecordingMode"/>.</summary>
+    private readonly Func<LoggingMode?> _readRecordingMode;
+
     public LoggedSessionsMobileViewModel()
         : this(
             static () => LoggingManager.Instance.GetLoggingSessionsSnapshot(),
-            static action => Dispatcher.UIThread.InvokeAsync(action).GetTask())
+            static action => Dispatcher.UIThread.InvokeAsync(action).GetTask(),
+            AppRecordingMode)
     {
     }
 
@@ -230,10 +318,12 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// </summary>
     internal LoggedSessionsMobileViewModel(
         Func<IReadOnlyList<LoggingSession>> loadSnapshot,
-        Func<Action, Task> invokeOnUiAsync)
+        Func<Action, Task> invokeOnUiAsync,
+        Func<LoggingMode?>? readRecordingMode = null)
     {
         _loadSnapshot = loadSnapshot;
         _invokeOnUiAsync = invokeOnUiAsync;
+        _readRecordingMode = readRecordingMode ?? (static () => null);
         ViewerChannels.CollectionChanged += (_, _) => OnViewerChannelVisibilityChanged();
         // Fire-and-forget: Reload hydrates off the UI thread and handles its own
         // errors, so there is nothing to await at construction.
@@ -285,7 +375,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
     partial void OnIsBusyChanged(bool value)
     {
-        if (!value) { BusyMessage = string.Empty; }
+        IsBusyBarMoving = value;
+        if (!value)
+        {
+            BusyMessage = string.Empty;
+            CanCancelBusy = false;
+            _busyCancellation = null;
+        }
+
         if (value || !_refreshPending) { return; }
         _refreshPending = false;
         // The busy operation that just ended may be an export or a delete that has written its
@@ -335,6 +432,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 {
                     Sessions.Add(session);
                 }
+                RecordingMode = _readRecordingMode();
             });
             LoadFailedFlag = false;
             // Clear any prior load error on success — otherwise a successful retry against an
@@ -424,14 +522,18 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                     // One exporter for the operation captures the CSV delimiter ONCE (its ctor
                     // reads DaqifiSettings.CsvDelimiter), so toggling the delimiter in Settings
                     // mid-export can't change it under us.
+                    var cancellationToken = AllowCancel();
                     var exporter = NewExporter();
-                    var progress = BusyProgress("Exporting…");
+                    var progress = BusyProgress("Exporting…", cancellationToken);
                     var outcome = await writer.WriteAsync(file,
-                        staging => ExportOne(exporter, single, staging, sessionIndex: 0, totalSessions: 1, progress));
+                        staging => ExportOne(exporter, single, staging, sessionIndex: 0, totalSessions: 1, progress, cancellationToken),
+                        cancellationToken);
                     // A listed session always has samples, so NotWritten here means the export
                     // FAILED (unwritable destination, disk full) — not that it was "empty". The
                     // picked file is then as it was, earlier content included (#943).
-                    StatusMessage = SingleExportStatus(outcome, file.Name);
+                    StatusMessage = outcome == StorageExportWriter.ReplaceOutcome.NotWritten && cancellationToken.IsCancellationRequested
+                        ? ExportCancelled
+                        : SingleExportStatus(outcome, file.Name);
                 }
             }
             else
@@ -457,25 +559,27 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                     // One exporter for the WHOLE batch captures the CSV delimiter once (its ctor
                     // reads DaqifiSettings.CsvDelimiter), so toggling the delimiter in Settings
                     // mid-"Export all" can't produce a folder of mixed-delimiter CSVs.
+                    var cancellationToken = AllowCancel();
                     var exporter = NewExporter();
-                    var progress = BusyProgress("Exporting…");
+                    var progress = BusyProgress("Exporting…", cancellationToken);
                     // Disambiguate duplicate / sanitization-colliding names so two sessions never
                     // target the same file. Shared with the desktop Export dialog, which has to
                     // make the same promise.
                     var namer = new ExportFileNamer();
                     var written = new List<string>();
-                    for (var i = 0; i < toExport.Length; i++)
+                    for (var i = 0; i < toExport.Length && !cancellationToken.IsCancellationRequested; i++)
                     {
                         var session = toExport[i];
                         var index = i;
                         var name = await writer.WriteNewAsync(folder, namer.NextCsvName(session.Name, session.ID),
-                            staging => ExportOne(exporter, session, staging, sessionIndex: index, totalSessions: toExport.Length, progress));
+                            staging => ExportOne(exporter, session, staging, sessionIndex: index, totalSessions: toExport.Length, progress, cancellationToken),
+                            cancellationToken);
                         if (name is not null) { written.Add(name); }
                     }
 
                     // Off the UI thread for a content:// folder, and never throws (#1234, review of PR #1243).
                     var folderName = await FolderDisplayName.OfAsync(folder.Path, () => folder.Name);
-                    StatusMessage = ExportAllStatus(written, toExport.Length, folderName);
+                    StatusMessage = ExportAllStatus(written, toExport.Length, folderName, cancellationToken.IsCancellationRequested);
                 }
             }
         }
@@ -514,6 +618,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         IsSharing = true;
         IsBusy = true;
         BusyMessage = PreparingToShare;
+        var cancellationToken = AllowCancel();
         try
         {
             StatusMessage = string.Empty;
@@ -522,9 +627,13 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             try
             {
                 var exporter = NewExporter();
-                var progress = BusyProgress(PreparingToShare);
+                var progress = BusyProgress(PreparingToShare, cancellationToken);
                 var directory = sharer.ShareDirectory;
-                path = await Task.Run(() => WriteShareFile(exporter, directory, session, progress, _appLogger));
+                path = await Task.Run(() => WriteShareFile(exporter, directory, session, progress, _appLogger, cancellationToken));
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                path = null;
             }
             catch (Exception ex)
             {
@@ -532,6 +641,17 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 path = null;
             }
 
+            if (cancellationToken.IsCancellationRequested)
+            {
+                // A tap on Cancel after the last row: the file is complete, but the user does not want it.
+                if (path is not null) { DeleteShareFolder(Path.GetDirectoryName(path)!); }
+                // Only on the status line: the viewer's own notice is for a failure.
+                StatusMessage = ShareCancelled;
+                return;
+            }
+
+            // The sheet is next, and it has its own way to close.
+            CanCancelBusy = false;
             if (path is null)
             {
                 ReportShareFailure("Couldn't prepare the session to share. Nothing was shared. Try again, or use Export.");
@@ -576,8 +696,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// replace or delete a file that an earlier receiver has not read yet (review of PR #1031).
     /// </remarks>
     /// <returns>The CSV's path, or null when the export wrote nothing.</returns>
+    /// <exception cref="OperationCanceledException">The user cancelled. The folder is removed.</exception>
     internal static string? WriteShareFile(OptimizedLoggingSessionExporter exporter, string shareRoot,
-        LoggingSession session, IProgress<int> progress, IAppLogger logger)
+        LoggingSession session, IProgress<int> progress, IAppLogger logger, CancellationToken cancellationToken)
     {
         if (!FileSharer.DeleteExpiredShares(shareRoot, DateTime.UtcNow))
         {
@@ -588,21 +709,40 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory,
             ExportFileNamer.SafeName(session.Name, session.ID) + "." + ExportFileNamer.CsvExtension);
-        if (ExportOne(exporter, session, path, sessionIndex: 0, totalSessions: 1, progress)) { return path; }
+        var written = false;
+        try
+        {
+            written = ExportOne(exporter, session, path, sessionIndex: 0, totalSessions: 1, progress, cancellationToken);
+            return written ? path : null;
+        }
+        finally
+        {
+            // Nothing to share: do not leave an empty folder until it expires.
+            if (!written) { DeleteShareFolder(directory); }
+        }
+    }
 
-        // Nothing to share: do not leave an empty folder until it expires.
+    private static void DeleteShareFolder(string directory)
+    {
         try { Directory.Delete(directory, recursive: true); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* the expiry deletes it */ }
-        return null;
     }
 
     /// <summary>
-    /// Shows an export's percentage in the busy overlay, so a long export of a large session shows
-    /// that it moves. Made on the UI thread, so its reports come back to the UI thread. A late
-    /// report after the operation ends changes nothing.
+    /// Shows an export's percentage in the busy overlay, in the text and in the bar, so a long export
+    /// of a large session shows that it moves. Made on the UI thread, so its reports come back to the
+    /// UI thread. A late report, after Cancel or after the operation ends, changes nothing, also when
+    /// the next operation runs by then.
     /// </summary>
-    private IProgress<int> BusyProgress(string action) =>
-        new Progress<int>(percent => { if (IsBusy) { BusyMessage = $"{action} {percent}%"; } });
+    internal IProgress<int> BusyProgress(string action, CancellationToken cancellationToken) =>
+        new Progress<int>(percent =>
+        {
+            if (cancellationToken.IsCancellationRequested || _busyCancellation?.Token != cancellationToken) { return; }
+
+            BusyMessage = $"{action} {percent}%";
+            BusyPercent = percent;
+            IsBusyBarMoving = false;
+        });
 
     // ---- Session viewer (#7 phase-2): tap a session → plot its logged data ----
 
@@ -855,7 +995,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         TraceStyles.Apply(legend.Select(item => (item.DeviceSerialNo, item.ChannelName, item.ActualSeries)));
 
         PlotModelFactory.LabelAnalogAxis(model, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
-        PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(model);
+        PlotModelFactory.LayOutValueAxes(model);
         return model.Series.Count == 0 ? null : (model, legend);
     }
 
@@ -1119,8 +1259,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// and the file when there is exactly one. The count shows one time (#1234).</summary>
     /// <param name="folderName">The folder's display name, or null when there is none to show (an
     /// Android folder whose provider gives no name): the message then says "the folder you chose".</param>
-    internal static string ExportAllStatus(IReadOnlyList<string> written, int total, string? folderName)
+    /// <param name="cancelled">The user cancelled. The files written before that stay, as on the desktop.</param>
+    internal static string ExportAllStatus(IReadOnlyList<string> written, int total, string? folderName, bool cancelled = false)
     {
+        if (cancelled && written.Count == 0) { return ExportCancelled; }
+
         var folder = folderName is null ? "the folder you chose" : $"the folder {ShownName(folderName)}";
         if (written.Count == 0)
         {
@@ -1128,8 +1271,13 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         }
 
         var file = written.Count == 1 ? $" as {ShownName(written[0])}" : string.Empty;
-        return written.Count == total
-            ? $"Exported {total} {(total == 1 ? "session" : "sessions")} to {folder}{file}."
+        if (written.Count == total)
+        {
+            return $"Exported {total} {(total == 1 ? "session" : "sessions")} to {folder}{file}.";
+        }
+
+        return cancelled
+            ? $"{ExportCancelled} {written.Count} of {total} sessions are in {folder}{file}."
             : $"Exported {written.Count} of {total} sessions to {folder}{file}. The others failed. {ExportRetryHint}";
     }
 
@@ -1155,10 +1303,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     }
 
     private static bool ExportOne(OptimizedLoggingSessionExporter exporter, LoggingSession session, string filepath,
-        int sessionIndex, int totalSessions, IProgress<int> progress) =>
+        int sessionIndex, int totalSessions, IProgress<int> progress, CancellationToken cancellationToken) =>
         exporter.TryExportLoggingSession(
             session, filepath, exportRelativeTime: false,
-            progress, CancellationToken.None,
+            progress, cancellationToken,
             sessionIndex, totalSessions);
 
 }

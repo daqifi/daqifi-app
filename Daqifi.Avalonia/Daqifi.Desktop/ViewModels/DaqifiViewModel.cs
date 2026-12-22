@@ -299,6 +299,24 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.HasLoggingSessions
     public bool HasLoggingSessions => LoggingSessions.Count > 0;
 
+    /// <summary>
+    /// The Logged Data empty state. A recording joins <see cref="LoggingSessions"/> only when it
+    /// stops, so while one runs the state says so instead of asking for REC (#1265).
+    /// </summary>
+    public string NoSessionsTitle => IsRecording ? "RECORDING IN PROGRESS" : "NO SESSIONS";
+
+    /// <summary>The line under <see cref="NoSessionsTitle"/>. A recording on the device's SD card
+    /// never joins the list by itself: the user imports it.</summary>
+    public string NoSessionsText =>
+        !IsRecording ? "Turn on REC in Live Graph to record a session, or import an SD card log or a CSV export."
+        : _isLogging && !IsLogToDeviceMode ? RecordingShowsHereText
+        : RecordingOnSdCardText;
+
+    /// <summary>The two recording lines, which the phone's empty state shows too.</summary>
+    internal const string RecordingShowsHereText = "The session shows here when you stop the recording.";
+    internal const string RecordingOnSdCardText =
+        "The device records to its SD card. After you stop the recording, import it from DAQiFi SD CARD.";
+
     /// <summary>The text in the search box above the Logged Data session list.</summary>
     public string SessionSearchText
     {
@@ -531,6 +549,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private void ShowRunOn()
     {
         DismissRecordingOutcome();
+        _previewWaitsForInput = false;
         _isLogging = true;
         // The label and the header chips refresh only on this notification; see the stop path.
         OnPropertyChanged(nameof(IsLogging));
@@ -568,6 +587,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         if (!_isPreview)
         {
             _diskSpaceCoordinator?.StartMonitoring(suppressInitialWarning: preSessionWarningShown);
+            ReportRefusedScaling();
         }
 
         return true;
@@ -863,6 +883,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         _isPreview = false;
         _recordingReturnsToPreview = false;
+        _previewWaitsForInput = false;
     }
 
     /// <summary>
@@ -1001,6 +1022,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         _recordingReturnsToPreview = true;
         _diskSpaceCoordinator?.StartMonitoring(suppressInitialWarning);
+        ReportRefusedScaling();
         RaiseRunStateChanged();
     }
 
@@ -2144,23 +2166,28 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// When a device refuses the stop, the setter reports it and the change is not applied: that
     /// device can still stream and ignore the change, and the pane would then show a selection the
     /// board does not have (review of #870). When the change leaves no input selected, the run
-    /// stays stopped, because a preview with no input shows nothing: the Live Graph plots inputs
+    /// stops, because a preview with no input shows nothing: the Live Graph plots inputs
     /// only, the same set as <see cref="ActiveInputChannels"/> (review of #870).
-    /// A selected output stays selected.
+    /// A selected output stays selected. The next change that selects an input starts the preview
+    /// again (#1340).
     /// </remarks>
     public void RestartPreview(Action applyChange)
     {
-        // Not while the preview is still starting (#871): the stop below would wait for the start,
-        // the change would reach the devices while they start, and the restart would be dropped.
-        if (!IsPreviewing || IsStartingRun)
+        // A preview that waits for an input has no stream to stop.
+        if (!((IChannelSelectionHost)this).IsPreviewWaitingForInput)
         {
-            return;
-        }
+            // Not while the preview is still starting (#871): the stop below would wait for the start,
+            // the change would reach the devices while they start, and the restart would be dropped.
+            if (!IsPreviewing || IsStartingRun)
+            {
+                return;
+            }
 
-        IsLogging = false;
-        if (_lastStopRefused)
-        {
-            return;
+            IsLogging = false;
+            if (_lastStopRefused)
+            {
+                return;
+            }
         }
 
         applyChange();
@@ -2168,7 +2195,20 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         {
             StartPreview();
         }
+        else
+        {
+            _previewWaitsForInput = true;
+        }
     }
+
+    /// <summary>
+    /// A channel change stopped the preview because it left no input (#1340). Each start and stop
+    /// of a run and each change of the connected devices clears it.
+    /// </summary>
+    private bool _previewWaitsForInput;
+
+    /// <summary>Not in Log to Device mode: a start would then log to the SD card.</summary>
+    bool IChannelSelectionHost.IsPreviewWaitingForInput => _previewWaitsForInput && !IsLogToDeviceMode;
 
     /// <summary>
     /// The last stop that the <see cref="IsLogging"/> setter sent was refused by a device, so that
@@ -2946,7 +2986,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         var files = await main.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             AllowMultiple = false,
-            FileTypeFilter = new[] { new FilePickerFileType("Firmware Files (*.hex)") { Patterns = new[] { "*.hex" } } }
+            FileTypeFilter = new[] { new FilePickerFileType("Firmware Files (*.hex)") { Patterns = new[] { "*.hex" } }.IgnoringCase() }
         });
 
         var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
@@ -3899,6 +3939,24 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         && Plotter?.HasPlotData != true;
 
     /// <summary>
+    /// The Live Graph's line when <see cref="IsFirstSampleOverdue"/>: what to do about a stream that
+    /// sends no sample (#860).
+    /// </summary>
+    /// <remarks>
+    /// Over WiFi the usual cause is a board whose WiFi console stopped answering at the stream
+    /// start. STOP and START do not bring it back; switching the board off and on does (#1262).
+    /// Read on each tick of the elapsed clock, with <see cref="IsFirstSampleOverdue"/>.
+    /// </remarks>
+    public string FirstSampleOverdueHint =>
+        DevicesThatMustSendData().Any(device => device.ConnectionType == ConnectionType.Wifi)
+            ? $"No data yet. The device may have stopped answering. Push STOP. {Daqifi.Desktop.Device.WiFiDevice.WifiNoAnswer.Recovery}"
+            : FirstSampleOverdueUsbHint;
+
+    /// <summary>The <see cref="FirstSampleOverdueHint"/> for a stream with no WiFi device.</summary>
+    internal const string FirstSampleOverdueUsbHint =
+        "No data yet. Check the device connection, then press STOP and START again.";
+
+    /// <summary>
     /// What the Live Graph says while a streaming device sends no data (#1152), for example "No data
     /// from Nq1 E898 for 8 s. Check the WiFi connection." One line for each silent device; empty
     /// when every device sends data.
@@ -4067,6 +4125,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         else if (e.PropertyName == nameof(IsRecording))
         {
             OnPropertyChanged(nameof(CanToggleRecording));
+            OnPropertyChanged(nameof(NoSessionsTitle));
+            OnPropertyChanged(nameof(NoSessionsText));
             UpdateLoggingElapsedTimer();
         }
     }
@@ -4137,6 +4197,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         OnPropertyChanged(nameof(LoggingElapsed));
         OnPropertyChanged(nameof(IsFirstSampleOverdue));
+        OnPropertyChanged(nameof(FirstSampleOverdueHint));
         CheckForStalledStream();
     }
 
@@ -4234,6 +4295,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             case "ConnectedDevices":
                 // Every change of the list starts with no run closed by it; see _runClosedByDeviceLoss.
                 _runClosedByDeviceLoss = null;
+                _previewWaitsForInput = false;
                 ConnectedDevices.Clear();
                 await UpdateConnectedDeviceUI();
 
@@ -4446,7 +4508,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         string? sessionName,
         Task<long?>? save)
     {
-        var state = new DeviceLostNotice.State(reason, outcome, sessionName, null, ReconnectsOnReplug: false);
+        var state = new DeviceLostNotice.State(reason, outcome, sessionName, null, ReconnectsOnReplug: false,
+            IsWifi: dropped?.ConnectionType == ConnectionType.Wifi);
         var notice = new ErrorDialogViewModel(string.Empty, DeviceLostNotice.Title);
         void Show(DeviceLostNotice.State next)
         {

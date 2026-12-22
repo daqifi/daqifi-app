@@ -449,7 +449,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             CurrentSessionSampleCount = 0;
             CurrentSessionChannelCount = 0;
             PlotModel.Series.Clear();
-            PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(PlotModel);
+            PlotModelFactory.LayOutValueAxes(PlotModel);
             PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false);
             LegendItems.Clear();
             AllChannelsHidden = false;
@@ -535,7 +535,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             }
 
             var unknownAnalogUnit = false;
-            foreach (var chInfo in initial.Channels)
+            // By device, as the legend shows them: the digital lanes have the order of the series.
+            foreach (var chInfo in initial.Channels.GroupBy(c => c.DeviceSerialNo).SelectMany(device => device))
             {
                 var (series, legendItem) = _plotModelFactory.CreateChannelSeries(
                     chInfo.ChannelName, chInfo.DeviceSerialNo, chInfo.Type, chInfo.Color, PlotModel, this,
@@ -675,22 +676,22 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// Prepares downsampled minimap series data from the given point dictionary on the background thread.
     /// </summary>
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.PrepareMinimapData
-    private List<(string channelName, string deviceSerial, OxyColor color, List<DataPoint> downsampled)>
+    private List<(string channelName, string deviceSerial, OxyColor color, bool isDigital, List<DataPoint> downsampled)>
         PrepareMinimapData(
             List<LineSeries> seriesList,
             Dictionary<(string deviceSerial, string channelName), List<DataPoint>> pointData,
             LoggedPlotGaps gaps)
     {
-        var result = new List<(string channelName, string deviceSerial, OxyColor color, List<DataPoint> downsampled)>();
-        foreach (var kvp in pointData)
+        var result = new List<(string channelName, string deviceSerial, OxyColor color, bool isDigital, List<DataPoint> downsampled)>();
+        // In the order of the series, so the overview has its lanes in the order of the main plot.
+        foreach (var series in seriesList)
         {
-            if (kvp.Value.Count > 0)
+            if (series.Tag is (string deviceSerial, string channelName)
+                && pointData.TryGetValue((deviceSerial, channelName), out var points) && points.Count > 0)
             {
-                var downsampled = MinMaxDownsampler.Downsample(kvp.Value, MINIMAP_BUCKET_COUNT);
-                var matchingSeries = seriesList.FirstOrDefault(s =>
-                    s.Tag is (string ds, string cn) && ds == kvp.Key.deviceSerial && cn == kvp.Key.channelName);
-                result.Add((kvp.Key.channelName, kvp.Key.deviceSerial, matchingSeries?.Color ?? OxyColors.Gray,
-                    gaps.Apply(kvp.Key, downsampled)));
+                var isDigital = series is ChannelLineSeries { IsDigital: true };
+                var downsampled = MinMaxDownsampler.Downsample(points, 0, points.Count, MINIMAP_BUCKET_COUNT, isDigital);
+                result.Add((channelName, deviceSerial, series.Color, isDigital, gaps.Apply((deviceSerial, channelName), downsampled)));
             }
         }
         return result;
@@ -734,7 +735,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             }
         }
 
-        PlotModelFactory.ShowDigitalAxisOnlyWhenUsed(PlotModel);
+        PlotModelFactory.LayOutValueAxes(PlotModel);
     }
 
     /// <summary>
@@ -742,15 +743,15 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// </summary>
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.SetupMinimapSeries
     private void SetupMinimapSeries(
-        List<(string channelName, string deviceSerial, OxyColor color, List<DataPoint> downsampled)> minimapData)
+        List<(string channelName, string deviceSerial, OxyColor color, bool isDigital, List<DataPoint> downsampled)> minimapData)
     {
         MinimapPlotModel.Series.Clear();
         _minimapSeries.Clear();
-        foreach (var (channelName, deviceSerial, color, downsampled) in minimapData)
+        foreach (var (channelName, deviceSerial, color, isDigital, downsampled) in minimapData)
         {
             // Series construction is pure (PlotModelFactory); adding it to the live model, tracking it
             // for visibility sync, and the axis/annotation/invalidate work below all stay here.
-            var minimapLine = _plotModelFactory.CreateMinimapSeries(color, downsampled);
+            var minimapLine = _plotModelFactory.CreateMinimapSeries(color, downsampled, isDigital);
             MinimapPlotModel.Series.Add(minimapLine);
             _minimapSeries[(deviceSerial, channelName)] = minimapLine;
         }
@@ -760,8 +761,12 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             if (_minimapSeries.TryGetValue((item.DeviceSerialNo, item.ChannelName), out var line))
             {
                 line.Dashes = item.ActualSeries.Dashes;
+                // The user can hide a channel while the full range still loads.
+                line.IsVisible = item.IsVisible;
             }
         }
+
+        PlotModelFactory.LayOutValueAxes(MinimapPlotModel);
 
         // Set minimap axes from source data bounds (not auto-range, which
         // reads downsampled ItemsSource and may have shifted boundaries)
@@ -1022,7 +1027,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         }
         else
         {
-            cached.AddRange(MinMaxDownsampler.Downsample(points, start, end, MAIN_PLOT_BUCKET_COUNT));
+            cached.AddRange(MinMaxDownsampler.Downsample(
+                points, start, end, MAIN_PLOT_BUCKET_COUNT, series is ChannelLineSeries { IsDigital: true }));
         }
 
         var displayed = gaps.Apply(key, cached);
@@ -1254,6 +1260,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         if (_minimapSeries.TryGetValue((deviceSerialNo, channelName), out var series))
         {
             series.IsVisible = visible;
+            PlotModelFactory.LayOutValueAxes(MinimapPlotModel);
             MinimapPlotModel.InvalidatePlot(false);
         }
     }

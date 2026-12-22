@@ -82,7 +82,12 @@ public partial class LoggedSeriesLegendItem : ObservableObject
 
                 void ApplyVisibility()
                 {
-                    _plotModel?.InvalidatePlot(true);
+                    if (_plotModel is not null)
+                    {
+                        PlotModelFactory.LayOutValueAxes(_plotModel);
+                        _plotModel.InvalidatePlot(true);
+                    }
+
                     _databaseLogger?.SetMinimapSeriesVisibility(DeviceSerialNo, ChannelName, _isVisible);
                 }
 

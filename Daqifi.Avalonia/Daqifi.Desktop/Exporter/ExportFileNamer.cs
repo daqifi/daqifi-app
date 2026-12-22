@@ -250,6 +250,48 @@ internal sealed class ExportFileNamer
     private static bool IsNoncharacter(int codePoint) =>
         (codePoint & 0xFFFE) == 0xFFFE || codePoint is >= 0xFDD0 and <= 0xFDEF;
 
+    /// <summary>The extensions a typed name keeps. Any other text after a dot is part of the name.</summary>
+    private static readonly string[] TextExtensions = ["." + CsvExtension, ".txt", ".tsv"];
+
+    /// <summary>
+    /// <paramref name="text"/> as a path: without the quotation marks that Windows "Copy as path"
+    /// adds, and with <c>~/</c> as the home folder on macOS and Linux. It can be a relative path.
+    /// </summary>
+    internal static string TypedPath(string text)
+    {
+        var path = text.Trim();
+        if (path.Length > 2 && path[0] == '"' && path[^1] == '"') { path = path[1..^1]; }
+
+        return !OperatingSystem.IsWindows() && path.StartsWith("~/", StringComparison.Ordinal)
+            ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + path[1..]
+            : path;
+    }
+
+    /// <summary>
+    /// The folder Export All means by <paramref name="text"/>. A full path is taken as it is, because
+    /// a folder name on macOS and Linux can end in a space. Any other text is a <see cref="TypedPath"/>.
+    /// </summary>
+    internal static string TypedFolder(string text) => Path.IsPathFullyQualified(text) ? text : TypedPath(text);
+
+    /// <summary>
+    /// The file a one-file export means by <paramref name="text"/>: its <see cref="TypedPath"/>, with
+    /// <c>.csv</c> unless it already ends in one of <see cref="TextExtensions"/> (issue #1280).
+    /// </summary>
+    /// <remarks>
+    /// The extensions are a list because users type names such as <c>run 1.5</c> and
+    /// <c>2026.12.21</c>, where <see cref="Path.HasExtension(string)"/> sees an extension. Text that
+    /// ends in a separator names no file and stays as it is. This reads the text only: it runs for
+    /// each change in the path box, and a folder on a network share can take seconds to answer.
+    /// </remarks>
+    internal static string CompleteCsvPath(string text)
+    {
+        var path = TypedPath(text);
+        return Path.GetFileName(path).Trim(' ', '.').Length == 0
+            || TextExtensions.Any(e => path.EndsWith(e, StringComparison.OrdinalIgnoreCase))
+            ? path
+            : $"{path.TrimEnd(' ', '.')}.{CsvExtension}";
+    }
+
     /// <summary>
     /// For a user-typed path, follow the current file system rather than sanitizing a name for
     /// every OS. Skip the root (including a drive colon or UNC prefix) and the separators.

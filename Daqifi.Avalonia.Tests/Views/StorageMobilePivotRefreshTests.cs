@@ -53,6 +53,17 @@ public class StorageMobilePivotRefreshTests
             + "DEVICE LOGS half leaves it reading NO LOGGED SESSIONS (#463).");
 
     /// <summary>
+    /// Issue #1265: the empty list follows the app-wide run state while the pane is attached.
+    /// <c>MobileDeviceLogChannelLockTests</c> has what the list then says.
+    /// </summary>
+    [Fact]
+    public void The_empty_list_follows_the_run_state()
+    {
+        Assert.Contains("LoggingManager.Instance.PropertyChanged += _appLogs.OnRunStateChanged;", BodyOf("OnAttachedToVisualTree"), StringComparison.Ordinal);
+        Assert.Contains("LoggingManager.Instance.PropertyChanged -= _appLogs.OnRunStateChanged;", BodyOf("OnDetachedFromVisualTree"), StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The call has to be in the handler, not merely in the file. Pins that the method this guard
     /// reads is the pivot handler and that it is non-empty, so a rename or a gutted body fails
     /// loudly here instead of passing on a stray match elsewhere in the class.

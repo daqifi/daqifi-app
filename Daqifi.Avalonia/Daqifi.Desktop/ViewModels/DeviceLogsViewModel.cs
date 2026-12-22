@@ -1718,7 +1718,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 {
                     Patterns = ["*." + ExportFileNamer.CsvExtension],
                     MimeTypes = ["text/csv"],
-                },
+                }.IgnoringCase(),
             ],
         });
     }

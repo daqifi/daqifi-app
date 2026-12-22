@@ -115,15 +115,16 @@ public sealed class SuggestedFileNamesTests
     }
 
     [Fact]
-    public void The_export_browse_picker_suggests_the_session_csv_name()
+    public async Task The_export_browse_picker_suggests_the_session_csv_name()
     {
         var contexts = TestDatabase.Contexts(Path.Combine(Path.GetTempPath(), $"daqifi-suggested-{Guid.NewGuid():N}.db"));
         var viewModel = new ExportDialogViewModel(contexts, 12, id => id == 12 ? "Pump test" : null);
 
-        var options = viewModel.ExportFilePickerOptions();
+        var options = viewModel.ExportFilePickerOptions(await viewModel.DestinationAsync());
 
         Assert.Equal("Pump test.csv", options.SuggestedFileName);
         Assert.Equal("Export logged data", options.Title);
         Assert.Equal("csv", options.DefaultExtension);
+        Assert.Equal("CSV file", Assert.Single(options.FileTypeChoices!).Name);
     }
 }

@@ -1,5 +1,6 @@
 using Avalonia.Platform.Storage;
 using Daqifi.Core.Device.SdCard;
+using Daqifi.Desktop.Helpers;
 
 namespace Daqifi.Desktop.Models;
 
@@ -94,14 +95,14 @@ public static class SdCardLogFormatInfo
 
         var types = new List<FilePickerFileType>
         {
-            new($"SD Card Logs and CSV Exports ({string.Join(";", patterns)})") { Patterns = patterns }
+            new FilePickerFileType($"SD Card Logs and CSV Exports ({string.Join(";", patterns)})") { Patterns = patterns }.IgnoringCase()
         };
 
         types.AddRange(patterns.Select(pattern =>
             new FilePickerFileType($"{DisplayNameFor(pattern)} ({pattern})")
             {
                 Patterns = new[] { pattern }
-            }));
+            }.IgnoringCase()));
 
         types.Add(FilePickerFileTypes.All);
         return types;

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device;
@@ -221,6 +222,9 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
 
         Assert.False(closeRequested);
         Assert.StartsWith("Could not connect to 'Refusing board'.", viewModel.Value.WiFiConnectError);
+        // A board that refuses is not one that stopped answering (#1262).
+        Assert.Contains("on the same network", viewModel.Value.WiFiConnectError);
+        Assert.DoesNotContain("off and then on", viewModel.Value.WiFiConnectError);
         Assert.Null(viewModel.Value.ConnectingText);
     }
 
@@ -240,7 +244,71 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
         await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { device });
 
         Assert.False(closeRequested);
-        Assert.StartsWith("Could not connect to 'Busy board'.", viewModel.Value.WiFiConnectError);
+        // A taken slot and a mute board (PR #1263 board check) both do this: both steps, in order.
+        Assert.Equal(
+            "Could not connect to 'Busy board'. The device accepts one connection at a time. Close any " +
+            "other app that uses the device. If none does, switch the device off and then on, wait 30 s, " +
+            "and connect again.",
+            viewModel.Value.WiFiConnectError);
+    }
+
+    /// <summary>
+    /// #1262: a board whose WiFi console stopped answering accepts the TCP connection and sends
+    /// nothing. No other app holds it and the network is good, so the message must say to switch
+    /// it off and on, not to close other apps.
+    /// </summary>
+    [Fact]
+    public async Task A_board_that_accepts_and_does_not_answer_says_switch_it_off_and_on()
+    {
+        using var board = new SilentLoopbackBoard();
+        using var viewModel = CreateViewModel(realConnect: true);
+        var device = new DaqifiStreamingDevice(IPAddress.Loopback, board.Port, "Mute board");
+
+        await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { device });
+
+        Assert.Equal(
+            "Could not connect to 'Mute board'. The device accepted the connection but did not answer. " +
+            "Switch the device off and then on, wait 30 s, and connect again.",
+            viewModel.Value.WiFiConnectError);
+    }
+
+    /// <summary>
+    /// #1262, Manual WiFi. Manual WiFi always uses the board's port 9760, so the connect is
+    /// replaced with one to a loopback port; the device is a real WiFi device that connected there.
+    /// </summary>
+    [Theory]
+    [InlineData("silent", "The device accepted the connection but did not answer. " +
+                          "Switch the device off and then on, wait 30 s, and connect again.")]
+    // The real mute board on fw 3.9.1 can also accept and close at once (PR #1263 board check).
+    [InlineData("closes", "The device accepts one connection at a time. Close any other app that " +
+                          "uses the device. If none does, switch the device off and then on, wait 30 s, " +
+                          "and connect again.")]
+    [InlineData("refuses", "Verify the device is powered on and reachable on this network.")]
+    public async Task Manual_wifi_names_the_step_for_how_the_board_failed(string boardKind, string expectedStep)
+    {
+        using var silent = new SilentLoopbackBoard();
+        using var closing = new AcceptAndCloseListener();
+        using var viewModel = CreateViewModel();
+        var port = boardKind switch
+        {
+            "silent" => silent.Port,
+            "closes" => closing.Port,
+            _ => ClosedLoopbackPort(),
+        };
+        SetPrivateField(
+            viewModel.Value,
+            "_connectDevice",
+            (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(async _ =>
+            {
+                var device = new DaqifiStreamingDevice(IPAddress.Loopback, port, "Manual IP Device");
+                Assert.False(await Task.Run(device.Connect));
+                return new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Error);
+            }));
+        viewModel.Value.ManualIpAddress = "127.0.0.1";
+
+        await viewModel.Value.ConnectManualWifiCommand.ExecuteAsync(null);
+
+        Assert.Equal($"Could not connect to '127.0.0.1'. {expectedStep}", viewModel.Value.ManualWifiError);
     }
 
     [Fact]

@@ -6,6 +6,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Daqifi.Avalonia.Views;
 using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Desktop.View.Prototype;
@@ -16,6 +17,7 @@ public partial class ChannelsPanePrototype : UserControl
     public ChannelsPanePrototype()
     {
         InitializeComponent();
+        ErrorReveal.Attach(ScaleExpressionBox, ScaleExpressionErrorText);
     }
 
     // On attach, not on Loaded as upstream does: Loaded runs below Render, so the pane was

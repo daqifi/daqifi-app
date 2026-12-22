@@ -73,8 +73,9 @@ public partial class MobileMainView : UserControl
         RailScroll.SizeChanged += (_, _) => UpdateRailDensity();
         RailStreamLabel.PropertyChanged += (_, change) =>
         {
-            if (change.Property == TextBlock.FontSizeProperty) { UpdateRailDensity(); }
+            if (change.Property == TextBlock.FontSizeProperty) { UpdateRailDensity(); UpdateTopBarDensity(); }
         };
+        TopBar.SizeChanged += (_, _) => UpdateTopBarDensity();
         // Discovery can insert a result above a focused IP or port after the keyboard
         // has settled. Only watch this row, not every layout pass of the live graph.
         StreamView.ManualConnectRow.PropertyChanged += (_, change) =>
@@ -151,6 +152,7 @@ public partial class MobileMainView : UserControl
         if (_backSource is not null) { _backSource.BackRequested += OnBackRequested; }
         AbstractChannel.ScaleResultsRejected += OnScaleResultsRejected;
         AbstractStreamingDevice.StreamGapDetected += OnStreamGapDetected;
+        Services.BackgroundActivityStatus.RecordingEndedEarly += OnRecordingEndedEarly;
         // The on-screen keyboard (#589). Only a phone top level has an input pane.
         _inputPane = TopLevel.GetTopLevel(this)?.InputPane;
         if (_inputPane is not null) { _inputPane.StateChanged += OnInputPaneStateChanged; }
@@ -170,6 +172,7 @@ public partial class MobileMainView : UserControl
         _backSource = null;
         AbstractChannel.ScaleResultsRejected -= OnScaleResultsRejected;
         AbstractStreamingDevice.StreamGapDetected -= OnStreamGapDetected;
+        Services.BackgroundActivityStatus.RecordingEndedEarly -= OnRecordingEndedEarly;
         if (_inputPane is not null) { _inputPane.StateChanged -= OnInputPaneStateChanged; }
         _inputPane = null;
         if (_insets is not null) { _insets.SafeAreaChanged -= OnSafeAreaChanged; }
@@ -215,6 +218,7 @@ public partial class MobileMainView : UserControl
     {
         var safe = _insets?.SafeAreaPadding ?? default;
         TopBar.Padding = SafeAreaLayout.TopBar(safe);
+        UpdateTopBarDensity();
         SideNav.Padding = SafeAreaLayout.SideNav(safe);
         BottomNav.Padding = SafeAreaLayout.BottomNav(safe);
         ContentSlot.Margin = SafeAreaLayout.Content(safe, landscape: SideNav.IsVisible);
@@ -341,6 +345,15 @@ public partial class MobileMainView : UserControl
     private void OnStreamGapDetected(AbstractStreamingDevice device, Notifications notice) =>
         _notifications.Add(notice);
 
+    /// <summary>
+    /// A recording ended and the user did not stop it (#1283). Only the final text, which says what
+    /// is saved. The user can be on another tab, where the banner on Live Graph does not show.
+    /// </summary>
+    private void OnRecordingEndedEarly(Services.EarlyRecordingEnd end)
+    {
+        if (!end.Saving) { _notifications.Add(new Notifications { Message = end.Text }); }
+    }
+
     /// <summary>Landscape → desktop-style left rail; portrait → bottom nav.</summary>
     private void UpdateOrientation()
     {
@@ -366,10 +379,33 @@ public partial class MobileMainView : UserControl
     internal static bool CompactsRail(double railHeight, double textScale) =>
         railHeight < RailTabsHeight * Math.Max(1, textScale);
 
-    private void UpdateRailDensity()
+    private double TextScale => RailStreamLabel.FontSize / Services.FontScale.DesignedSizes["FontSizeSmall"];
+
+    private void UpdateRailDensity() =>
+        SideNav.Classes.Set("compact", CompactsRail(RailScroll.Bounds.Height, TextScale));
+
+    /// <summary>
+    /// Whether the top bar buttons must be compact to fit (#1305). Measured headless, the bar is
+    /// 142 px of icons and space and 167 px of words, which grow with the system font. Each word
+    /// takes whole pixels, which adds up to 1 px. A "99+" badge adds 15 px.
+    /// </summary>
+    internal static bool CompactsTopBar(double barWidth, double textScale) =>
+        barWidth < 143 + 15 + 167 * Math.Max(1, textScale);
+
+    /// <summary>
+    /// Whether the top bar has no room for the words even when compact, so it shows only the icons:
+    /// a small split-screen or pop-up window (#1305). The compact bar has 57 px less space.
+    /// </summary>
+    internal static bool ShowsTopBarIconsOnly(double barWidth, double textScale) =>
+        CompactsTopBar(barWidth + 57, textScale);
+
+    private void UpdateTopBarDensity()
     {
-        var scale = RailStreamLabel.FontSize / Services.FontScale.DesignedSizes["FontSizeSmall"];
-        SideNav.Classes.Set("compact", CompactsRail(RailScroll.Bounds.Height, scale));
+        var width = TopBar.Bounds.Width - TopBar.Padding.Left - TopBar.Padding.Right;
+        if (width <= 0) { return; } // before the first layout
+        var iconsOnly = ShowsTopBarIconsOnly(width, TextScale);
+        TopCommandBar.Classes.Set("iconsOnly", iconsOnly);
+        TopCommandBar.Classes.Set("compact", !iconsOnly && CompactsTopBar(width, TextScale));
     }
 
     private void ShowStream()
@@ -618,6 +654,8 @@ public partial class MobileMainView : UserControl
     private sealed class CurrentShellHost(Func<IChannelSelectionHost?> current) : IChannelSelectionHost
     {
         public bool IsPreviewRunning => current()?.IsPreviewRunning == true;
+
+        public bool IsPreviewWaitingForInput => current()?.IsPreviewWaitingForInput == true;
 
         public void RestartPreview(Action applyChange) => current()?.RestartPreview(applyChange);
 

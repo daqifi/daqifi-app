@@ -7,6 +7,7 @@ using Daqifi.Desktop.Common;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Services;
+using Daqifi.Desktop.View;
 using Daqifi.Desktop.ViewModels;
 using System;
 using System.Linq;
@@ -34,9 +35,7 @@ public partial class MainWindow : Window
     private readonly string _placementPath = WindowPlacement.DefaultPath;
     private readonly DispatcherTimer _placementSaveTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool _isTrackingPlacement;
-    private PixelPoint _normalPosition;
-    private Size _normalSize;
-    private bool _isMaximized;
+    private readonly WindowPlacementTracker _placement = new();
 
     /// <summary>
     /// "DAQiFi v3.3.0-beta.39": the version a release was tagged with, prerelease label included,
@@ -99,8 +98,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            _normalPosition = Position;
-            _normalSize = new Size(Width, Height);
+            _placement.SetNormalBounds(Position, new Size(Width, Height));
 
             if (DataContext is not DaqifiViewModel viewModel) { return; }
 
@@ -114,8 +112,8 @@ public partial class MainWindow : Window
             if (bounds is { } fitted)
             {
                 WindowStartupLocation = WindowStartupLocation.Manual;
-                Position = _normalPosition = fitted.Position;
-                _normalSize = fitted.Size;
+                Position = fitted.Position;
+                _placement.SetNormalBounds(fitted.Position, fitted.Size);
                 // Width and Height are bound to these.
                 viewModel.Width = (int)Math.Round(fitted.Size.Width);
                 viewModel.Height = (int)Math.Round(fitted.Size.Height);
@@ -130,9 +128,16 @@ public partial class MainWindow : Window
 
                 if (saved.IsMaximized)
                 {
-                    _isMaximized = true;
-                    // SetCurrentValue keeps the WindowState binding to the view model.
-                    SetCurrentValue(WindowStateProperty, WindowState.Maximized);
+                    _placement.RestoreMaximized(isPending: OperatingSystem.IsLinux());
+                    if (_placement.IsMaximizePending)
+                    {
+                        MaximizeAfterShow();
+                    }
+                    else
+                    {
+                        // SetCurrentValue keeps the WindowState binding to the view model.
+                        SetCurrentValue(WindowStateProperty, WindowState.Maximized);
+                    }
                 }
             }
 
@@ -151,9 +156,56 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// Maximizes the window on Linux when the window manager has placed it (#1311). GNOME's window
+    /// manager (mutter) before version 49 loses the maximized state of an X11 window that has it
+    /// when it first shows: the window opens at its normal size, and the first move by the title bar
+    /// then maximizes it (mutter issue 3385). A request that comes after the placement works.
+    /// </summary>
+    /// <remarks>
+    /// <c>Opened</c> is too early: it comes before the window manager has seen the window. The window
+    /// gets the focus only after its placement, so the first <c>Activated</c> is the moment. The timer
+    /// is for a window that opens without the focus.
+    /// </remarks>
+    private void MaximizeAfterShow()
+    {
+        Activated += (_, _) => RequestPendingMaximize();
+        Opened += (_, _) =>
+        {
+            var requestsLeft = 3;
+            DispatcherTimer.Run(() =>
+            {
+                if (requestsLeft-- > 0)
+                {
+                    RequestPendingMaximize();
+                }
+                else
+                {
+                    _placement.StopWaitingForMaximize();
+                }
+
+                return _placement.IsMaximizePending && _isTrackingPlacement;
+            }, TimeSpan.FromSeconds(1));
+        };
+    }
+
+    private void RequestPendingMaximize()
+    {
+        // Normal only: a request would also bring back a window that the user has minimized.
+        if (_placement.IsMaximizePending && _isTrackingPlacement && WindowState == WindowState.Normal)
+        {
+            SetCurrentValue(WindowStateProperty, WindowState.Maximized);
+        }
+    }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
+        if (change.Property == WindowStateProperty)
+        {
+            _placement.OnWindowStateChanged(WindowState);
+        }
+
         if (change.Property == ClientSizeProperty || change.Property == WindowStateProperty)
         {
             OnPlacementChanged();
@@ -304,20 +356,9 @@ public partial class MainWindow : Window
         _placementSaveTimer.Start();
     }
 
-    /// <summary>Reads the normal bounds while the window is in its normal state; otherwise keeps the last ones.</summary>
     private void CaptureNormalBounds()
     {
-        if (!_isTrackingPlacement) { return; }
-        if (WindowState == WindowState.Normal)
-        {
-            _normalPosition = Position;
-            _normalSize = ClientSize;
-            _isMaximized = false;
-        }
-        else if (WindowState == WindowState.Maximized)
-        {
-            _isMaximized = true;
-        }
+        if (_isTrackingPlacement) { _placement.Capture(WindowState, Position, ClientSize); }
     }
 
     private void SavePlacement()
@@ -325,7 +366,8 @@ public partial class MainWindow : Window
         _placementSaveTimer.Stop();
         CaptureNormalBounds();
         var selectedTab = DataContext is DaqifiViewModel viewModel ? Math.Max(viewModel.SelectedIndex, 0) : 0;
-        new WindowPlacement(_normalPosition.X, _normalPosition.Y, _normalSize.Width, _normalSize.Height, _isMaximized, selectedTab)
+        new WindowPlacement(_placement.NormalPosition.X, _placement.NormalPosition.Y,
+                _placement.NormalSize.Width, _placement.NormalSize.Height, _placement.IsMaximized, selectedTab)
             .Save(_placementPath);
     }
 
@@ -342,8 +384,7 @@ public partial class MainWindow : Window
             if (!DrawerPane.IsKeyboardFocusWithin && FocusManager?.GetFocusedElement() is Control source)
             {
                 _drawerOpener = source;
-                // Preserve the keyboard focus ring without inventing one on a pointer or programmatic open.
-                _drawerNavigation = source.Classes.Contains(":focus-visible") ? NavigationMethod.Tab : NavigationMethod.Unspecified;
+                _drawerNavigation = FocusReturn.MethodFor(source);
             }
             // Let visibility bindings and the newly visible header's template settle first.
             Dispatcher.UIThread.Post(() =>
