@@ -16,8 +16,8 @@ namespace Daqifi.Avalonia.Services;
 /// covers the pointer. On the desktop a tooltip is a window of its own, and that window took the
 /// click: a button near the lower edge of the screen did nothing after its tooltip opened.
 ///
-/// The rules are defaults of the framework's own properties, so a new control with a tooltip needs
-/// nothing. The cost is that a tooltip cannot hold a control to click. The app has none.
+/// The rules apply to each control that opens a tooltip, so a new one needs nothing. The cost is that
+/// a tooltip cannot hold a control to click. The app has none.
 /// </summary>
 internal static class ToolTipRules
 {
@@ -45,8 +45,13 @@ internal static class ToolTipRules
             RoutingStrategies.Tunnel,
             handledEventsToo: true);
 
-        ToolTip.PlacementProperty.OverrideDefaultValue<Control>(PlacementMode.Custom);
-        ToolTip.CustomPopupPlacementCallbackProperty.OverrideDefaultValue<Control>(Place);
+        // The event comes on the control just before its tooltip opens. The defaults of these two
+        // properties are fixed: Avalonia refuses an override for Control.
+        ToolTip.ToolTipOpeningEvent.AddClassHandler<Control>((control, _) =>
+        {
+            control.SetCurrentValue(ToolTip.CustomPopupPlacementCallbackProperty, Place);
+            control.SetCurrentValue(ToolTip.PlacementProperty, PlacementMode.Custom);
+        });
     }
 
     /// <summary>Applies the rules. A second call does nothing.</summary>
