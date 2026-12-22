@@ -80,6 +80,35 @@ public sealed class LivePlotRenamedChannelVisibilityTests : IDisposable
     }
 
     /// <summary>
+    /// #816: the hover text names the device as the legend does. It named it "...-VIS". A brace in
+    /// either name must not break the text: OxyPlot formats it on each hover.
+    /// </summary>
+    [Fact]
+    public void The_tracker_names_the_device_as_the_legend_does()
+    {
+        _device.FriendlyName = "Kiln {1}";
+        var channel = Digital(3);
+        try
+        {
+            var start = DateTime.UtcNow;
+            for (var i = 0; i <= 10; i++) { _plot.Log(new DataSample(_device, channel, start.AddMilliseconds(100 * i), 1)); }
+            _plot.DrainPendingSamples();
+            channel.Name = "Relay {9}";
+            RenderTick();
+            LaneNames(); // Renders, which gives the axes their scale.
+
+            var line = _plot.LoggedChannels[(Serial, "DIO3")];
+            Assert.Equal(_device.ShortLabel, line.DeviceLabel);
+            var middle = new ScreenPoint(line.XAxis.Transform(500), line.YAxis.Transform(1));
+            Assert.StartsWith("Relay {9} (Kiln (1))\n", line.GetNearestPoint(middle, true)!.Text);
+        }
+        finally
+        {
+            LoggingManager.Instance.Unsubscribe(channel);
+        }
+    }
+
+    /// <summary>
     /// In Sweep mode the echo of the last sweep hides after its channel. The axis must not wait for it:
     /// no later tick looks at the axes again.
     /// </summary>

@@ -2,6 +2,7 @@ using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Loggers;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -53,6 +54,21 @@ public sealed class CsvColumnHeadersTests : IDisposable
             [Analog("Nq1", SerialE898, "AI0"), Analog("Nq2", Serial1234, "AI0")], [], analogUnit: null);
 
         Assert.Equal(["Nyquist 1 E898 · AI0 (V)", "Nyquist 2 1234 · AI0 (V)"], headers);
+    }
+
+    /// <summary>#816: the file names a renamed board as Logged Data does.</summary>
+    [Fact]
+    public void A_renamed_device_has_its_name_in_front()
+    {
+        var headers = CsvColumnHeaders.Channels(
+            [Analog("", SerialE898, "AI0"), Analog("", Serial1234, "AI0")],
+            [
+                new SessionDeviceMetadata { DeviceSerialNo = SerialE898, DeviceName = "Nq1", DeviceLabel = "Kiln rig" },
+                new SessionDeviceMetadata { DeviceSerialNo = Serial1234, DeviceName = "Nq2" },
+            ],
+            analogUnit: null);
+
+        Assert.Equal(["Kiln rig · AI0 (V)", "Nyquist 2 1234 · AI0 (V)"], headers);
     }
 
     [Fact]
@@ -189,6 +205,63 @@ public sealed class CsvColumnHeadersTests : IDisposable
         });
 
         Assert.Equal("Time,\"a,b (V)\",'=SUM(A1) (V)" + Environment.NewLine, core.ToString());
+    }
+
+    /// <summary>
+    /// PR #1395 review: Core writes "@Rig" as "'@Rig", which can also be the name of the other device.
+    /// The file must still tell the two apart, or the import puts the readings of both under one device.
+    /// </summary>
+    [Theory]
+    [InlineData("Kiln rig", "Kiln rig", "Kiln rig (E898)", "Kiln rig (1234)")]
+    [InlineData("@Rig", "'@Rig", "@Rig (E898)", "@Rig (1234)")]
+    [InlineData("=1+1", "'=1+1", "=1+1 (E898)", "=1+1 (1234)")]
+    [InlineData("@Rig", "@Oven", "@Rig", "@Oven")]
+    public async Task Two_devices_stay_two_devices_through_the_file(string first, string second, string firstRead, string secondRead)
+    {
+        var channels = new List<ChannelDescriptor> { Analog("", SerialE898, "AI0"), Analog("", Serial1234, "AI0") };
+        SessionDeviceMetadata[] metadata =
+        [
+            new() { DeviceSerialNo = SerialE898, DeviceName = "Nq1", DeviceLabel = first },
+            new() { DeviceSerialNo = Serial1234, DeviceName = "Nq1", DeviceLabel = second },
+        ];
+        var core = new StringWriter();
+
+        await new CsvExporter().ExportAsync(new HeaderOnlySource(channels), core, new CsvExportOptions
+        {
+            ColumnHeader = CsvColumnHeaders.For(channels, metadata, analogUnit: null),
+        });
+
+        var file = CsvExportFile.FromHeader(core.ToString().Split(Environment.NewLine)[0]);
+        Assert.NotNull(file);
+        Assert.Equal([firstRead, secondRead], file.Columns.Select(c => c.Device));
+        Assert.All(file.Columns, c => Assert.Equal("AI0", c.Name));
+    }
+
+    /// <summary>
+    /// PR #1395 review: two boards with one name and one serial tail get the full serial, and the name
+    /// of the third board looks like the label of the first one.
+    /// </summary>
+    [Fact]
+    public async Task A_name_that_looks_like_a_made_label_stays_its_own_device_in_the_file()
+    {
+        (string Serial, string Name)[] boards =
+        [
+            ("7E2815916200E898", "Rig"), ("7E2815916201E898", "Rig"), ("7E2815916200E899", "Rig (7E2815916200E898)"),
+        ];
+        var channels = boards.Select(b => Analog("", b.Serial, "AI0")).ToList();
+        var metadata = boards
+            .Select(b => new SessionDeviceMetadata { DeviceSerialNo = b.Serial, DeviceName = "Nq1", DeviceLabel = b.Name }).ToArray();
+        var core = new StringWriter();
+
+        await new CsvExporter().ExportAsync(new HeaderOnlySource(channels), core, new CsvExportOptions
+        {
+            ColumnHeader = CsvColumnHeaders.For(channels, metadata, analogUnit: null),
+        });
+
+        var file = CsvExportFile.FromHeader(core.ToString().Split(Environment.NewLine)[0]);
+        Assert.NotNull(file);
+        Assert.Equal(3, file.Columns.Select(c => c.Device).Distinct().Count());
+        Assert.All(file.Columns, c => Assert.Equal("AI0", c.Name));
     }
 
     /// <summary>

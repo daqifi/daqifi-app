@@ -331,6 +331,47 @@ public partial class ConnectionManager : ObservableObject
 
     #endregion
 
+    #region Names of the connected devices (issue #816)
+
+    /// <summary>The devices whose names <see cref="NameDevicesApart"/> follows.</summary>
+    private List<AbstractStreamingDevice> _namedDevices = [];
+
+    /// <summary>Before the event, so that a view that now reads the devices gets the names they have together.</summary>
+    protected override void OnPropertyChanged(PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ConnectedDevices)) { NameDevicesApart(); }
+        base.OnPropertyChanged(e);
+    }
+
+    /// <summary>
+    /// Gives each connected device the part of its serial that its label needs next to the others
+    /// (<see cref="DeviceLabels.Together"/>): two devices can have one friendly name.
+    /// </summary>
+    private void NameDevicesApart()
+    {
+        var devices = ConnectedDevices.OfType<AbstractStreamingDevice>().ToList();
+        foreach (var gone in _namedDevices.Except(devices)) { gone.PropertyChanged -= OnNamePartChanged; }
+        foreach (var added in devices.Except(_namedDevices)) { added.PropertyChanged += OnNamePartChanged; }
+        _namedDevices = devices;
+
+        var alone = devices.Select(d => (Label: DeviceLabels.Alone(d), Serial: (string?)d.DeviceSerialNo)).ToList();
+        foreach (var (device, own, label) in devices.Zip(alone, DeviceLabels.Together(alone)))
+        {
+            device.LabelSuffix = label[own.Label.Length..];
+        }
+    }
+
+    private void OnNamePartChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(IStreamingDevice.FriendlyName) or nameof(IStreamingDevice.DeviceSerialNo)
+            or nameof(IStreamingDevice.DeviceType) or nameof(IStreamingDevice.DevicePartNumber))
+        {
+            UiThread.RunOrPost(NameDevicesApart);
+        }
+    }
+
+    #endregion
+
     /// <summary>
     /// Connects <paramref name="device"/> and reports what happened to <em>that</em> device.
     /// </summary>

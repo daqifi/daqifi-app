@@ -379,9 +379,9 @@ public sealed class WifiFirmwareProbe
         var versionText = string.Equals(reportedVersion, "Unknown", StringComparison.OrdinalIgnoreCase)
             ? "could not be read"
             : $"is out of date ({reportedVersion})";
-        // The text shows the serial in its display form (#493); the notice keeps the stored serial
+        // The text has the label that every other notice has (#816); the notice keeps the stored serial
         // below, because de-duplication and the per-device pruning compare that one.
-        var message = $"Device {DeviceSerials.ToDisplay(device.DeviceSerialNo)}: WiFi module firmware {versionText} " +
+        var message = $"{DeviceLabels.For(device)}: WiFi module firmware {versionText} " +
                       $"(minimum {FirmwareUpdateServiceOptions.DefaultMinimumSupportedWifiFirmwareVersion}). Click below to update just the WiFi module.";
 
         var existingNotification = _notifications.FirstOrDefault(n => n.IsWifiFirmwareUpdate

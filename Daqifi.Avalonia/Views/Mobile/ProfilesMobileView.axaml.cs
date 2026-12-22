@@ -4,9 +4,11 @@
 // it reproduces is fixed by the projection spec; layout is authored by the
 // apply loop from the mobile dialect brief.
 using System.ComponentModel;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Avalonia.Views.Mobile;
@@ -33,9 +35,17 @@ public partial class ProfilesMobileView : UserControl
 
     private void HookViewModel()
     {
-        if (_vm is not null) { _vm.PropertyChanged -= OnViewModelChanged; }
+        if (_vm is not null)
+        {
+            _vm.PropertyChanged -= OnViewModelChanged;
+            _vm.DrawerTopRequested -= OnDrawerTopRequested;
+        }
         _vm = DataContext as ProfilesPaneViewModel;
-        if (_vm is not null) { _vm.PropertyChanged += OnViewModelChanged; }
+        if (_vm is not null)
+        {
+            _vm.PropertyChanged += OnViewModelChanged;
+            _vm.DrawerTopRequested += OnDrawerTopRequested;
+        }
         ApplyLayout();
     }
 
@@ -49,13 +59,23 @@ public partial class ProfilesMobileView : UserControl
         {
             ApplyLayout();
         }
+    }
 
-        // The editor is below the whole list. With many profiles it opened off the screen, and with
-        // it the reason for a refused ACTIVATE in a row (#1290). Posted: the binding shows it first.
-        if (e.PropertyName == nameof(ProfilesPaneViewModel.IsDrawerOpen) && _vm?.IsDrawerOpen == true)
-        {
-            Dispatcher.UIThread.Post(() => Drawer.BringIntoView(), DispatcherPriority.Loaded);
-        }
+    /// <summary>
+    /// The editor is below the whole list. With many profiles it opened off the screen, and with it the
+    /// reason for a refused ACTIVATE in a row (#1290). DUPLICATE, DELETE and SAVE are at the end of the
+    /// editor, and its name and its error are at the top. Posted: the binding shows the change first.
+    /// </summary>
+    private void OnDrawerTopRequested() => Dispatcher.UIThread.Post(ShowTopOfEditor, DispatcherPriority.Loaded);
+
+    /// <summary>
+    /// Scrolls to the top of the open editor. It asks for one screen of the editor: for a control that
+    /// is higher than the screen and already fills it, <c>BringIntoView</c> does not scroll.
+    /// </summary>
+    private void ShowTopOfEditor()
+    {
+        if (!Drawer.IsVisible || Drawer.FindAncestorOfType<ScrollViewer>() is not { } page) { return; }
+        Drawer.BringIntoView(new Rect(0, 0, Drawer.Bounds.Width, Math.Min(Drawer.Bounds.Height, page.Viewport.Height - 1)));
     }
 
     /// <summary>Landscape → desktop-style bottom status bar + ADD in the bar,
