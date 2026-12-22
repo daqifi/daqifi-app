@@ -48,7 +48,10 @@ public partial class LoggedSeriesLegendItem : ObservableObject
     /// (<see cref="DeviceLabels.ForStored"/>); without either it is made from the serial alone.
     /// </summary>
     // Replaces the upstream TruncatedSerialNo ("...4104", the decimal serial's tail).
-    public string DeviceLabel { get; init; }
+    public string DeviceLabel => DeviceParts.Text;
+
+    /// <summary><see cref="DeviceLabel"/> in its two pieces, which the statistics row shows.</summary>
+    public DeviceLabel DeviceParts { get; init; }
 
     [ObservableProperty]
     private OxyColor _seriesColor;
@@ -146,7 +149,7 @@ public partial class LoggedSeriesLegendItem : ObservableObject
         _displayName = displayName;
         _channelName = channelName;
         _deviceSerialNo = deviceSerialNo;
-        DeviceLabel = DeviceLabels.ForStored(null, deviceSerialNo);
+        DeviceParts = DeviceLabels.ForStored(null, deviceSerialNo);
         _seriesColor = seriesColor;
         _isVisible = isVisible; // Initialize the backing field
         ActualSeries = actualSeries;

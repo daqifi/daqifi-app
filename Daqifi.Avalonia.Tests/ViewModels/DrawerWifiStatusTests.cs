@@ -139,8 +139,10 @@ public class DrawerWifiStatusTests
         Assert.Null(shell.NetworkSettings.Note);
     }
 
-    [Fact]
-    public async Task Closing_the_drawer_stops_the_poll()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Closing_the_drawer_or_its_pane_stops_the_poll(bool disposePane)
     {
         var shell = new DaqifiViewModel(new NullDialogService());
         var device = new ScriptedWifiDevice(WifiLinkState.NoLink);
@@ -152,7 +154,8 @@ public class DrawerWifiStatusTests
         shell.NetworkSettings.Applied = true;
         await Eventually.True(() => device.Reads > 3, "The poll must start.");
 
-        pane.CloseSettingsCommand.Execute(null);
+        if (disposePane) { pane.Dispose(); }
+        else { pane.CloseSettingsCommand.Execute(null); }
         var readsAtClose = device.Reads;
         await Task.Delay(TimeSpan.FromMilliseconds(200));
 

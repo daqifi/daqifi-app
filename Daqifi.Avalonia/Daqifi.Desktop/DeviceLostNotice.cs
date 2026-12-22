@@ -19,10 +19,30 @@ public static class DeviceLostNotice
     /// <summary>The window title after the reconnector connected the same board again.</summary>
     public const string ReconnectedTitle = "Device connected again";
 
+    /// <summary>
+    /// What the notice says about the log of a device that dropped while it logged to its SD card
+    /// (#1439). A board with a battery or a power supply continues to log without its cable. A board
+    /// with only USB power goes off with it. The app cannot know which.
+    /// </summary>
+    internal const string SdCardLogText =
+        "The device was logging to its SD card. If it still has power, it can continue to log until the app " +
+        "connects to it again. To get the log, connect the device and open Logged Data, DAQiFi SD CARD.";
+
+    /// <summary>
+    /// The same after the device is connected again, on the desktop and on the phone. Core stops a
+    /// stream that a board still runs when it connects, and that stop closes the log. It does not say
+    /// that the log is complete: the board can have lost its power. The log comes before the next start because Core 2.2.0 and older do not
+    /// switch the card off for a live stream over USB, and the board then writes that stream over the
+    /// last log (daqifi-core#1222).
+    /// </summary>
+    public const string SdCardLogEndedText =
+        "The log on the SD card ended. Get it before you start again: open Logged Data, DAQiFi SD CARD. If the " +
+        "device lost its power, the log can stop at that time.";
+
     /// <summary>What the drop did to the stream that was running.</summary>
     public enum RunOutcome
     {
-        /// <summary>Nothing was streaming, or the run is not one this notice describes (SD card).</summary>
+        /// <summary>Nothing was streaming.</summary>
         None,
 
         /// <summary>The last device went away during a live preview, so the preview stopped.</summary>
@@ -45,6 +65,12 @@ public static class DeviceLostNotice
 
         /// <summary>Other devices are still connected, and the recording continues on them.</summary>
         RecordingContinues,
+
+        /// <summary>The device logged to its SD card, and no other device logs.</summary>
+        SdCardLog,
+
+        /// <summary>The device logged to its SD card, and other devices continue to log to theirs.</summary>
+        SdCardLogOthersContinue,
     }
 
     /// <summary>What the notice knows now.</summary>
@@ -91,6 +117,9 @@ public static class DeviceLostNotice
             RunOutcome.RecordingNotSaved => "The recording stopped before it got samples. Nothing was saved.",
             RunOutcome.PreviewContinues => "The live view continues on the other connected devices.",
             RunOutcome.RecordingContinues => "The recording continues on the other connected devices.",
+            RunOutcome.SdCardLog or RunOutcome.SdCardLogOthersContinue =>
+                (state.ReconnectedLabel is null ? SdCardLogText : SdCardLogEndedText) +
+                (state.Outcome == RunOutcome.SdCardLogOthersContinue ? " The other connected devices continue to log." : ""),
             _ => null,
         };
         if (run is not null)
@@ -106,6 +135,9 @@ public static class DeviceLostNotice
                 "It does not join the live view that continues. It streams in the next run that you start.",
             (not null, RunOutcome.RecordingContinues) =>
                 "It does not join the recording that continues. It streams in the next run that you start.",
+            (not null, RunOutcome.SdCardLogOthersContinue) =>
+                "It does not log again now. It logs in the next run that you start.",
+            (not null, RunOutcome.SdCardLog) => "The app does not start a new log.",
             (not null, _) => "The app does not start a stream. Push START when you are ready.",
             _ when state.ReconnectsOnReplug => "Plug the cable in again. The app then connects the device again.",
             // A board whose WiFi console stopped answering accepts the next connect and does not

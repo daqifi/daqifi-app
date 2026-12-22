@@ -26,10 +26,10 @@ public sealed class LegendChannelViewModel : ObservableObject, IDisposable
     /// <summary>Creates a row for <paramref name="channel"/> and reads its current value.</summary>
     /// <param name="channel">The channel this row shows.</param>
     /// <param name="deviceLabel">The short device name under the channel name, or null for none.</param>
-    public LegendChannelViewModel(IChannel channel, string? deviceLabel = null)
+    public LegendChannelViewModel(IChannel channel, DeviceLabel? deviceLabel = null)
     {
         Channel = channel;
-        DeviceLabel = deviceLabel;
+        DeviceParts = deviceLabel;
         Value = ChannelValueFormatter.Format(channel);
         if (channel is INotifyPropertyChanged notifier)
         {
@@ -43,7 +43,7 @@ public sealed class LegendChannelViewModel : ObservableObject, IDisposable
     /// change (#776 review). <see cref="Dispose"/> stops following it.
     /// </summary>
     private LegendChannelViewModel(IChannel channel, IStreamingDevice device)
-        : this(channel, device.ShortLabel)
+        : this(channel, DeviceLabels.InPieces(device))
     {
         _device = device;
         if (device is INotifyPropertyChanged notifier)
@@ -74,7 +74,10 @@ public sealed class LegendChannelViewModel : ObservableObject, IDisposable
     /// when the legend shows one device only, where a device line in every row says nothing
     /// (issue #776).
     /// </summary>
-    public string? DeviceLabel { get; private set; }
+    public string? DeviceLabel => DeviceParts?.Text;
+
+    /// <summary><see cref="DeviceLabel"/> in its two pieces, which the row shows.</summary>
+    public DeviceLabel? DeviceParts { get; private set; }
 
     /// <summary>
     /// The row's tooltip: the full channel name, which the row cuts with an ellipsis when it is
@@ -131,9 +134,10 @@ public sealed class LegendChannelViewModel : ObservableObject, IDisposable
     private void OnDevicePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(IStreamingDevice.ShortLabel)) return;
-        var label = _device!.ShortLabel;
-        if (label == DeviceLabel) return;
-        DeviceLabel = label;
+        var label = DeviceLabels.InPieces(_device!);
+        if (label == DeviceParts) return;
+        DeviceParts = label;
+        OnPropertyChanged(nameof(DeviceParts));
         OnPropertyChanged(nameof(DeviceLabel));
         OnPropertyChanged(nameof(ToolTipText));
         OnPropertyChanged(nameof(AutomationName));

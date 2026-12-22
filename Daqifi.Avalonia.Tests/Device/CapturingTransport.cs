@@ -46,6 +46,10 @@ internal sealed class CapturingTransport : IStreamTransport
 
     public void ClearSent() => _stream.ClearWritten();
 
+    /// <summary>Cancelled when <c>LAN:APPLY</c> is on the wire. As a device's
+    /// <c>NetworkRestartWaitEnd</c>, it lets an apply end without the 2 s wait.</summary>
+    public CancellationToken LanApplySent => _stream.LanApplySent;
+
     /// <summary>Ends the parked read without reporting a transport-level disconnect.</summary>
     public void CloseStream() => _stream.Dispose();
 
@@ -136,6 +140,7 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
     private readonly MemoryStream _written = new();
     private readonly SemaphoreSlim _answerReady = new(0);
     private readonly Queue<byte> _answers = new();
+    private readonly CancellationTokenSource _lanApplySent = new();
     private bool _bridgeRequested;
     private bool _inBridge;
 
@@ -154,6 +159,8 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
         get => throw new NotSupportedException();
         set => throw new NotSupportedException();
     }
+
+    public CancellationToken LanApplySent => _lanApplySent.Token;
 
     public string WrittenText
     {
@@ -229,6 +236,12 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
         {
             _written.Write(buffer, offset, count);
             var written = buffer.AsSpan(offset, count);
+            if (written.IndexOf(LanApply) >= 0)
+            {
+                // Not on this thread: it is Core's writer, and it holds the lock.
+                _ = _lanApplySent.CancelAsync();
+            }
+
             if (entersWifiBridge)
             {
                 if (written.IndexOf(BridgeRequest) >= 0)

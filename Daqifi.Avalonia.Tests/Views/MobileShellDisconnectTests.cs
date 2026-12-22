@@ -427,6 +427,8 @@ public sealed class MobileShellDisconnectTests : IDisposable
 
             Assert.False(_shell.IsConnected);
             Assert.Equal("Lost connection to Nyquist 1 E898. Tap Connect via USB to reconnect.", _shell.Status);
+            // The steps for a new WiFi device are wrong for a user who had a USB device a moment ago.
+            Assert.False(_shell.IsFirstUse);
         }
         finally
         {

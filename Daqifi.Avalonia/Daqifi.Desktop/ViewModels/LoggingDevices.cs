@@ -251,7 +251,7 @@ internal sealed class LoggingDevices(
             {
                 slot.Show(Notifications.ForDevice(
                     device.DeviceSerialNo,
-                    $"{device.ShortLabel}: {AbstractStreamingDevice.DescribeLoweredRate(device.StreamingFrequency, device.RunningStreamingFrequency)}"));
+                    $"{device.ShortLabel}: {StreamRate.DescribeLowered(device.StreamingFrequency, device.RunningStreamingFrequency)}"));
             }
         }
     }

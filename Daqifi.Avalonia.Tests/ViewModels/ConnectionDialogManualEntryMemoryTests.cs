@@ -21,7 +21,6 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// its own memory file in its own temp directory.
 /// </para>
 /// </summary>
-[Collection(ConnectionManagerSingletonCollection.Name)]
 public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
 {
     private readonly string _directory =
@@ -308,7 +307,7 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
     #region Harness
     private static ClosingViewModel CreateViewModel(ManualConnectionMemory memory)
     {
-        var viewModel = new ConnectionDialogViewModel(null!, null, memory);
+        var viewModel = new ConnectionDialogViewModel(null!, null, memory, new ConnectionManager(() => [], _ => { }));
         SetPrivateField(viewModel, "_isPortAvailable", (Func<string, bool>)(_ => true));
         SetPrivateField(
             viewModel,

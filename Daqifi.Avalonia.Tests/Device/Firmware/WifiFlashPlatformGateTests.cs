@@ -231,7 +231,7 @@ public class WifiFlashPlatformGateTests : IDisposable
         };
         shell.SelectedDevice = device;
 
-        await shell.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
+        await shell.Firmware.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
 
         Assert.Contains(
             "Please connect device Nyquist 1 E898 before attempting a WiFi firmware update.",
@@ -539,7 +539,7 @@ public class WifiFlashPlatformGateTests : IDisposable
 
         Assert.Equal(
             FirmwareUpdateCoordinator.CanFlashWifiModule,
-            shell.UpdateWifiFirmwareOnlyCommand.CanExecute(null));
+            shell.Firmware.UpdateWifiFirmwareOnlyCommand.CanExecute(null));
     }
 
     /// <summary>
@@ -553,7 +553,7 @@ public class WifiFlashPlatformGateTests : IDisposable
         var shell = NewShell();
         shell.SelectedDevice = new SerialStreamingDevice("COM-TEST-330-NOWINC");
 
-        Assert.False(shell.UpdateWifiFirmwareOnlyCommand.CanExecute(null));
+        Assert.False(shell.Firmware.UpdateWifiFirmwareOnlyCommand.CanExecute(null));
     }
 
     /// <summary>
@@ -564,12 +564,12 @@ public class WifiFlashPlatformGateTests : IDisposable
     public void The_device_pane_explains_why_the_button_is_disabled()
     {
         const string viewPath = "Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/DevicesPanePrototype.axaml";
-        BindingFacts.AssertBinds(viewPath, "{Binding Shell.WifiFlashUnavailableMessage}");
-        BindingFacts.AssertBinds(viewPath, "IsVisible=\"{Binding !Shell.CanFlashWifiModule}\"");
+        BindingFacts.AssertBinds(viewPath, "{Binding Shell.Firmware.WifiFlashUnavailableMessage}");
+        BindingFacts.AssertBinds(viewPath, "IsVisible=\"{Binding !Shell.Firmware.CanFlashWifiModule}\"");
 
-        BindingFacts.AssertExposes(typeof(DaqifiViewModel), nameof(DaqifiViewModel.CanFlashWifiModule));
+        BindingFacts.AssertExposes(typeof(FirmwareUpdateViewModel), nameof(FirmwareUpdateViewModel.CanFlashWifiModule));
         BindingFacts.AssertExposes(
-            typeof(DaqifiViewModel), nameof(DaqifiViewModel.WifiFlashUnavailableMessage));
+            typeof(FirmwareUpdateViewModel), nameof(FirmwareUpdateViewModel.WifiFlashUnavailableMessage));
     }
     #endregion
 

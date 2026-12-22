@@ -72,6 +72,55 @@ public class DeviceLabelsTests
         string first, string? firstSerial, string second, string? secondSerial, string firstLabel, string secondLabel) =>
         Assert.Equal([firstLabel, secondLabel], DeviceLabels.Together([(first, firstSerial), (second, secondSerial)]));
 
+    /// <summary>
+    /// A view cuts a long name and never the serial, so it gets them apart (#1429). A name that looks
+    /// like a label with a serial is still a name.
+    /// </summary>
+    [Fact]
+    public void The_pieces_are_the_name_and_the_serial_after_it()
+    {
+        var labels = DeviceLabels.TogetherInPieces(
+            [("Kiln rig (E898)", "4660"), ("Kiln rig", BenchSerial), ("Kiln rig", "59545"), ("Oven", "1")]);
+
+        Assert.Equal(
+            [
+                new("Kiln rig (E898)", "(0000000000001234)"), new("Kiln rig", "(7E2815916200E898)"),
+                new("Kiln rig", "(E899)"), new("Oven"),
+            ], labels);
+        Assert.Equal("Kiln rig (E899)", labels[2].Text);
+        Assert.Equal("Oven", labels[3].Text);
+    }
+
+    /// <summary>A line with no room for a full serial shows the part of it that differs (#1429).</summary>
+    [Theory]
+    [InlineData("000100000000E898", "000200000000E898", "(0001…)", "(0002…)")]
+    [InlineData("AAAA1000BBBBE898", "AAAA2000BBBBE898", "(…AAA1…)", "(…AAA2…)")]
+    public void A_full_serial_has_a_short_form_that_differs(string first, string second, string firstShort, string secondShort)
+    {
+        static string Stored(string hex) => ulong.Parse(hex, System.Globalization.NumberStyles.HexNumber).ToString();
+        var labels = DeviceLabels.TogetherInPieces([("Kiln", Stored(first)), ("Kiln", Stored(second)), ("Kiln", "59545")]);
+
+        Assert.Equal([$"({first})", $"({second})", "(E899)"], labels.Select(l => l.Serial));
+        Assert.Equal([firstShort, secondShort, ""], labels.Select(l => l.ShortSerial));
+    }
+
+    /// <summary>A device with no stated serial has the name only, also beside full serials (#1431).</summary>
+    [Theory]
+    [InlineData("Unknown")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void A_device_with_no_stated_serial_has_no_serial_piece(string? notStated)
+    {
+        var labels = DeviceLabels.TogetherInPieces(
+            [("Kiln", notStated), ("Kiln", "281474976770200"), ("Kiln", "562949953480856"), ("Oven", notStated)]);
+
+        Assert.Equal(new DeviceLabel("Kiln"), labels[0]);
+        Assert.Equal("Kiln", labels[0].Text);
+        Assert.Equal(["(0001…)", "(0002…)"], labels.Skip(1).Take(2).Select(l => l.ShortSerial));
+        Assert.Equal(new DeviceLabel("Oven"), labels[3]);
+        Assert.Equal(new DeviceLabel("Kiln"), DeviceLabels.TogetherInPieces([("Kiln", notStated), ("Kiln", "59544")])[0]);
+    }
+
     /// <summary>A name can look like the label that another device would get.</summary>
     [Fact]
     public void A_name_that_holds_a_serial_part_does_not_take_the_label_of_another_device()
@@ -112,6 +161,7 @@ public class DeviceLabelsTests
         manager.RegisterConnectedDevice(second);
         Assert.Equal(("Kiln rig (E898)", "Kiln rig (1234)"), (first.ShortLabel, DeviceLabels.For(second)));
         Assert.Equal("Kiln rig (E898) · USB", first.PickerLabel);
+        Assert.Equal(new DeviceLabel("Kiln rig", "(E898)"), DeviceLabels.InPieces(first));
 
         second.FriendlyName = "Oven";
         Assert.Equal(("Kiln rig", "Oven"), (first.ShortLabel, second.ShortLabel));

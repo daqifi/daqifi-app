@@ -68,6 +68,29 @@ public sealed class DeviceLostNoticeTextTests
     }
 
     /// <summary>
+    /// #1439: a board with its own power goes on with its log when the cable is pulled, and the notice
+    /// said nothing about it, so the log seemed lost. It must not promise a complete log: a board with
+    /// only USB power goes off with the cable.
+    /// </summary>
+    [Theory]
+    [InlineData(RunOutcome.SdCardLog, "", "The app does not start a new log.")]
+    [InlineData(RunOutcome.SdCardLogOthersContinue, " The other connected devices continue to log.",
+        "It does not log again now. It logs in the next run that you start.")]
+    public void A_board_that_logged_to_its_card_can_still_log_and_the_notice_says_where_the_log_is(
+        RunOutcome outcome, string others, string lastLine)
+    {
+        var state = new DeviceLostNotice.State(Reason, outcome, null, null, ReconnectsOnReplug: true);
+
+        Assert.Equal(
+            string.Join(Gap, Reason, DeviceLostNotice.SdCardLogText + others,
+                "Plug the cable in again. The app then connects the device again."),
+            DeviceLostNotice.Compose(state));
+        Assert.Equal(
+            string.Join(Gap, "Nyquist 1 0441 is connected again.", DeviceLostNotice.SdCardLogEndedText + others, lastLine),
+            DeviceLostNotice.Compose(state with { ReconnectedLabel = "Nyquist 1 0441" }));
+    }
+
+    /// <summary>
     /// Review of PR #894: a run that continues on the other devices is still running, so the
     /// notice does not tell the user to push START. It says that the board that is back does not
     /// join that run.
@@ -244,6 +267,22 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
         var notice = DropDevice(device);
 
         Assert.Contains("Nothing was saved.", notice.ErrorMessage);
+    }
+
+    /// <summary>#1439: the notice said nothing about a log that the board itself writes.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_drop_during_a_log_to_the_SD_card_says_where_the_log_is(bool anotherLogs)
+    {
+        var dropping = AConnectedDevice("Nq1-SD-DROP");
+        dropping.StartSdCardLogging();
+        if (anotherLogs) { AConnectedDevice("Nq1-SD-STAYS").StartSdCardLogging(); }
+
+        var notice = DropDevice(dropping);
+
+        Assert.Contains(DeviceLostNotice.SdCardLogText, notice.ErrorMessage);
+        Assert.Equal(anotherLogs, notice.ErrorMessage.Contains("The other connected devices continue to log."));
     }
 
     [Fact]

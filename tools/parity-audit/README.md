@@ -564,6 +564,11 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`devicelogs-5-sd-card-error` was re-recorded 2026-12-22 (macOS 26.5, Apple silicon, .NET SDK 10.0.303)
+for #1439. The panel says "An unexpected error occurred. Details: …" in place of only the text of the
+exception. Three local `--determinism` runs agreed on all forty-one screens, and the hash is from run 1.
+The other forty hashes are `main`'s.
+
 `devicelogs-3-no-sd-card` was re-recorded 2026-12-22 (macOS 26.5, Apple silicon, .NET SDK 10.0.303)
 for #1439. The panel says "Insert a FAT32 card", not "FAT32-formatted": the app speaks of a format only
 with the warning that it erases all recordings. Three local `--determinism` runs agreed on all forty-one

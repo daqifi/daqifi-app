@@ -15,11 +15,9 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// a list of one device has that device selected, and Connect is disabled while nothing is selected.
 /// </summary>
 /// <remarks>
-/// In the <c>ConnectionManager</c> singleton collection because the view model's constructor
-/// subscribes to that singleton and the discovery starts read its firmware gate. Both finder seams
-/// are replaced by finders that report nothing, so nothing here opens a port or binds a socket.
+/// Both finder seams are replaced by finders that report nothing, so nothing here opens a port or
+/// binds a socket.
 /// </remarks>
-[Collection(ConnectionManagerSingletonCollection.Name)]
 public class ConnectionDialogFirstConnectTests
 {
     #region USB tab
@@ -285,7 +283,7 @@ public class ConnectionDialogFirstConnectTests
     /// </summary>
     private static ClosingViewModel CreateStartedViewModel()
     {
-        var viewModel = new ConnectionDialogViewModel(null!, null);
+        var viewModel = new ConnectionDialogViewModel(null!, null, connectionManager: new ConnectionManager(() => [], _ => { }));
         SetPrivateField(viewModel, "_createSerialFinder", (Func<SerialDeviceFinder>)(() => new SilentSerialFinder()));
         SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new SilentWiFiFinder()));
         SetPrivateField(viewModel, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));

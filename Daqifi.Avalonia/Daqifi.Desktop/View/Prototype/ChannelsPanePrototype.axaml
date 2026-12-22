@@ -5,6 +5,7 @@
              xmlns:iac="using:Avalonia.Xaml.Interactions.Core"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:prototype="using:Daqifi.Desktop.View.Prototype"
+             xmlns:views="using:Daqifi.Avalonia.Views"
              x:Class="Daqifi.Desktop.View.Prototype.ChannelsPanePrototype"
              x:DataType="vm:ChannelsPaneViewModel"
              x:CompileBindings="True"
@@ -187,7 +188,7 @@
             <!-- Fill, border and border width come from the Border.channelTile styles below,
                  keyed on the "active" class (issue #494). No local value here: a local value
                  beats every style setter, so the active state could not override it. -->
-            <Border Width="148" Height="88" Margin="0,0,10,10"
+            <Border Width="148" MinHeight="88" Margin="0,0,10,10"
                     Classes="channelTile"
                     Classes.active="{Binding IsActive}"
                     Classes.loggingLocked="{Binding $parent[UserControl].DataContext.ShowSelectionLockNotice}"
@@ -205,6 +206,7 @@
                          command keeps the click for after the restart (#1255). -->
                     <prototype:ChannelTileToggle Grid.ColumnSpan="2"
                                                  Classes.customName="{Binding HasCustomName}"
+                                                 Classes.withDevice="{Binding ShowDeviceLabel}"
                                                  Theme="{StaticResource ChannelTileToggleTheme}"
                                                  IsChecked="{Binding IsActive, Mode=OneWay}"
                                                  AutomationProperties.Name="{Binding AutomationName}"
@@ -219,7 +221,9 @@
                                IsVisible="{Binding IsActive}"
                                IsHitTestVisible="False"/>
                     <Rectangle Grid.Column="0" Fill="{Binding StripeBrush}" IsHitTestVisible="False"/>
-                    <Grid Grid.Column="1" Margin="12,10,10,10">
+                    <!-- Two rows, so a tile whose device name has a second line gets higher, and
+                         the line does not go over the value (#1429). -->
+                    <Grid Grid.Column="1" Margin="12,10,10,10" RowDefinitions="*,Auto">
                         <StackPanel>
                             <!-- The name has its own column, which ends before the ACTIVE pill, so
                                  the pill never covers it (issue #779). A name the user typed is
@@ -280,7 +284,7 @@
                             </StackPanel>
                         </StackPanel>
                         <!-- The right margin keeps the labels clear of the gear. -->
-                        <StackPanel HorizontalAlignment="Left"
+                        <StackPanel Grid.Row="1" HorizontalAlignment="Left"
                                     VerticalAlignment="Bottom"
                                     Margin="0,0,22,0"
                                     IsHitTestVisible="False">
@@ -290,14 +294,15 @@
                                        FontSize="9"
                                        FontWeight="SemiBold"
                                        TextTrimming="CharacterEllipsis"/>
-                            <TextBlock Text="{Binding DeviceName}"
-                                       Foreground="{DynamicResource TextTertiary}"
-                                       FontSize="9"
+                            <!-- The tile's tooltip shows a long name in full (#1429). -->
+                            <views:DeviceNameText Label="{Binding DeviceParts}"
+                                       TextElement.Foreground="{DynamicResource TextTertiary}"
+                                       TextElement.FontSize="9"
                                        Opacity="0.7"
                                        Margin="0,2,0,0"
                                        IsVisible="{Binding ShowDeviceLabel}"/>
                         </StackPanel>
-                        <Button AutomationProperties.Name="Channel settings" HorizontalAlignment="Right"
+                        <Button Grid.RowSpan="2" AutomationProperties.Name="Channel settings" HorizontalAlignment="Right"
                                 VerticalAlignment="Bottom"
                                 Width="22" Height="22"
                                 Padding="0"
@@ -444,7 +449,10 @@
             <Setter Property="MaxLines" Value="1"/>
         </Style>
         <Style Selector="prototype|ChannelTileToggle.customName" x:DataType="vm:ChannelTileViewModel">
-            <Setter Property="ToolTip.Tip" Value="{Binding Name}"/>
+            <Setter Property="ToolTip.Tip" Value="{Binding ToolTipText}"/>
+        </Style>
+        <Style Selector="prototype|ChannelTileToggle.withDevice" x:DataType="vm:ChannelTileViewModel">
+            <Setter Property="ToolTip.Tip" Value="{Binding ToolTipText}"/>
         </Style>
 
     </UserControl.Styles>

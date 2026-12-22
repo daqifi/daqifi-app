@@ -13,7 +13,7 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// and that the status line describing it is actually rendered.
 ///
 /// <para>
-/// Both commands (<c>DaqifiViewModel.CancelFirmwareUploadCommand</c> and
+/// Both commands (<c>FirmwareUpdateViewModel.CancelFirmwareUploadCommand</c> and
 /// <c>FirmwareDialogViewModel.CancelUploadFirmwareCommand</c>) were implemented, correct and bound by
 /// no view; <c>FirmwareUpdateStatusText</c> was assigned 18 times and read zero times. Nothing in C#
 /// could detect either, because both are absences in XAML — and Avalonia bindings here are resolved
@@ -200,7 +200,7 @@ public class FirmwareUploadAffordanceTests : IDisposable
     [Fact]
     public void The_shell_view_model_no_longer_writes_the_status_line_itself()
     {
-        var source = BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/ViewModels/DaqifiViewModel.cs");
+        var source = BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/ViewModels/FirmwareUpdateViewModel.cs");
 
         Assert.DoesNotContain("FirmwareUpdateStatusText =", source, StringComparison.Ordinal);
     }
@@ -234,16 +234,16 @@ public class FirmwareUploadAffordanceTests : IDisposable
     public void The_device_pane_binds_cancel_and_the_status_line()
     {
         const string viewPath = "Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/DevicesPanePrototype.axaml";
-        BindingFacts.AssertBinds(viewPath, "{Binding Shell.CancelFirmwareUploadCommand}");
-        BindingFacts.AssertBinds(viewPath, "{Binding Shell.FirmwareUpdateStatusText}");
+        BindingFacts.AssertBinds(viewPath, "{Binding Shell.Firmware.CancelFirmwareUploadCommand}");
+        BindingFacts.AssertBinds(viewPath, "{Binding Shell.Firmware.FirmwareUpdateStatusText}");
 
         // Both are gated on the uploading flag, which is what keeps a finished run's last message off
         // the screen and the cancel button out of an idle pane.
-        BindingFacts.AssertBinds(viewPath, "IsVisible=\"{Binding Shell.IsFirmwareUploading}\"");
+        BindingFacts.AssertBinds(viewPath, "IsVisible=\"{Binding Shell.Firmware.IsFirmwareUploading}\"");
 
-        BindingFacts.AssertExposes(typeof(DaqifiViewModel), "CancelFirmwareUploadCommand");
-        BindingFacts.AssertExposes(typeof(DaqifiViewModel), "FirmwareUpdateStatusText");
-        BindingFacts.AssertExposes(typeof(DaqifiViewModel), "IsFirmwareUploading");
+        BindingFacts.AssertExposes(typeof(FirmwareUpdateViewModel), "CancelFirmwareUploadCommand");
+        BindingFacts.AssertExposes(typeof(FirmwareUpdateViewModel), "FirmwareUpdateStatusText");
+        BindingFacts.AssertExposes(typeof(FirmwareUpdateViewModel), "IsFirmwareUploading");
     }
     #endregion
 

@@ -48,7 +48,7 @@ public class DrawerCommandsDuringFirmwareUpdateTests : IDisposable
 
         Assert.True(shell.NetworkSettings.ApplyCommand.CanExecute(null));
         Assert.True(shell.SetFriendlyNameCommand.CanExecute(null));
-        Assert.True(shell.BrowseForFirmwareCommand.CanExecute(null));
+        Assert.True(shell.Firmware.BrowseForFirmwareCommand.CanExecute(null));
         Assert.True(pane.SetLoggingModeCommand.CanExecute("Stream to App"));
         Assert.True(pane.CanUseDeviceCommands);
         Assert.Null(pane.DeviceActionsToolTip);
@@ -75,7 +75,7 @@ public class DrawerCommandsDuringFirmwareUpdateTests : IDisposable
         StartUpdate(pane, device);
 
         Assert.False(shell.SetFriendlyNameCommand.CanExecute(null));
-        Assert.False(shell.BrowseForFirmwareCommand.CanExecute(null));
+        Assert.False(shell.Firmware.BrowseForFirmwareCommand.CanExecute(null));
         Assert.False(pane.SetLoggingModeCommand.CanExecute("Log to Device"));
         Assert.False(pane.CanUseDeviceCommands);
         Assert.Equal("Not available during a firmware update.", pane.DeviceActionsToolTip);
@@ -90,7 +90,7 @@ public class DrawerCommandsDuringFirmwareUpdateTests : IDisposable
         EndUpdate(pane);
 
         Assert.True(shell.SetFriendlyNameCommand.CanExecute(null));
-        Assert.True(shell.BrowseForFirmwareCommand.CanExecute(null));
+        Assert.True(shell.Firmware.BrowseForFirmwareCommand.CanExecute(null));
         Assert.True(pane.SetLoggingModeCommand.CanExecute("Log to Device"));
         Assert.True(pane.CanUseDeviceCommands);
         Assert.Null(pane.DeviceActionsToolTip);
@@ -103,11 +103,11 @@ public class DrawerCommandsDuringFirmwareUpdateTests : IDisposable
     public void Cancel_update_stays_available_during_an_update()
     {
         var (shell, pane, device) = DrawerOpen("COM-TEST-643-E");
-        shell.IsFirmwareUploading = true;
+        shell.Firmware.IsFirmwareUploading = true;
 
         StartUpdate(pane, device);
 
-        Assert.True(shell.CancelFirmwareUploadCommand.CanExecute(null));
+        Assert.True(shell.Firmware.CancelFirmwareUploadCommand.CanExecute(null));
     }
 
     /// <summary>
@@ -125,7 +125,7 @@ public class DrawerCommandsDuringFirmwareUpdateTests : IDisposable
         };
         shell.NetworkSettings.ApplyCommand.CanExecuteChanged += (_, _) => raised["apply"]++;
         shell.SetFriendlyNameCommand.CanExecuteChanged += (_, _) => raised["name"]++;
-        shell.BrowseForFirmwareCommand.CanExecuteChanged += (_, _) => raised["browse"]++;
+        shell.Firmware.BrowseForFirmwareCommand.CanExecuteChanged += (_, _) => raised["browse"]++;
         pane.SetLoggingModeCommand.CanExecuteChanged += (_, _) => raised["mode"]++;
         var announced = new List<string?>();
         pane.PropertyChanged += (_, e) => announced.Add(e.PropertyName);

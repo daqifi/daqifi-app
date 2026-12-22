@@ -180,13 +180,13 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         ConnectionManager.Instance.RegisterConnectedDevice(device);
         _registered.Add(device);
         var shell = ShellReadyToProbe();
-        shell.FirmwareUpdateStatusText = LastUpdateOutcome;
+        shell.Firmware.FirmwareUpdateStatusText = LastUpdateOutcome;
         var statusWrites = new List<string>();
-        shell.PropertyChanged += (_, e) =>
+        shell.Firmware.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(DaqifiViewModel.FirmwareUpdateStatusText))
+            if (e.PropertyName == nameof(FirmwareUpdateViewModel.FirmwareUpdateStatusText))
             {
-                statusWrites.Add(shell.FirmwareUpdateStatusText);
+                statusWrites.Add(shell.Firmware.FirmwareUpdateStatusText);
             }
         };
 
@@ -195,7 +195,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         Assert.Equal(2, device.Queries);
         Assert.Equal(MinimumWifiVersion, device.WifiFirmwareVersion);
         Assert.Empty(await _ui.Get(() => statusWrites.ToList()));
-        Assert.Equal(LastUpdateOutcome, shell.FirmwareUpdateStatusText);
+        Assert.Equal(LastUpdateOutcome, shell.Firmware.FirmwareUpdateStatusText);
     }
 
     /// <summary>
@@ -211,7 +211,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         var shell = new DaqifiViewModel(new NullDialogService());
 
         Assert.Same(FirmwareUpdateCoordinator.WifiChipInfoRetryOptions, coordinator.ChipInfoRetry);
-        Assert.Same(FirmwareUpdateCoordinator.WifiChipInfoRetryOptions, shell.WifiFirmwareProbe.ChipInfoRetry);
+        Assert.Same(FirmwareUpdateCoordinator.WifiChipInfoRetryOptions, shell.Firmware.WifiFirmwareProbe.ChipInfoRetry);
     }
 
     #region Helpers
@@ -232,7 +232,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
             new FakeFirmwareUpdateService { RefuseFlashes = true },
             new FakeFirmwareDownloadService { RefuseLookups = true, RefuseDownloads = true });
         SetPrivateField(shell, "_isDebugModeEnabled", true);
-        shell.WifiFirmwareProbe.ChipInfoRetry = WifiChipInfoProbeTests.FastPolicy();
+        shell.Firmware.WifiFirmwareProbe.ChipInfoRetry = WifiChipInfoProbeTests.FastPolicy();
         return shell;
     }
 
@@ -240,7 +240,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
     /// Starts the probe the shell wires up, through the method that every trigger reaches (a connect
     /// and debug mode on), and returns its task, so the test can wait until the probe has finished.
     /// </summary>
-    private static Task RunConnectTimeProbe(DaqifiViewModel shell) => shell.WifiFirmwareProbe.CheckAsync();
+    private static Task RunConnectTimeProbe(DaqifiViewModel shell) => shell.Firmware.WifiFirmwareProbe.CheckAsync();
 
     private static void SetPrivateField(object target, string fieldName, object value)
     {

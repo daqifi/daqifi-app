@@ -494,7 +494,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
             foreach (var channel in ChannelOrder.ByHardwarePlace(device.DataChannels.ToList()))
             {
                 _channelOwners[channel] = device;
-                var tile = new ChannelTileViewModel(channel, this, device.ShortLabel, HasMultipleDevices);
+                var tile = new ChannelTileViewModel(channel, this, DeviceLabels.InPieces(device), HasMultipleDevices);
                 if (channel.IsAnalog && channel.Direction == ChannelDirection.Input)
                 {
                     AnalogInputs.Add(tile);

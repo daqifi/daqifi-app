@@ -22,19 +22,16 @@ using Daqifi.Desktop.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Device.SerialDevice;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
-using System.Net.Http;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -44,7 +41,7 @@ using ChannelType = Daqifi.Core.Channel.ChannelType;
 namespace Daqifi.Desktop.ViewModels;
 
 // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel
-public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, ILoggedDataHost, IDiskSpaceMonitorHost, IChannelSelectionHost, ILoggingRunHost, IDisposable
+public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, ILoggedDataHost, IDiskSpaceMonitorHost, IChannelSelectionHost, ILoggingRunHost, IDisposable
 {
     private readonly AppLogger _appLogger = AppLogger.Instance;
 
@@ -54,7 +51,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// the during-a-flash probe does rather than discarding Core's per-attempt diagnostics.
     /// Production routes it back into <c>DAQifiAppLog.log</c> via <see cref="AppLoggerLoggerProvider"/>.
     /// </summary>
-    private readonly ILogger<FirmwareUpdateService> _firmwareLogger;
 
     #region Private Variables
     [ObservableProperty]
@@ -122,14 +118,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ConfirmOverlay
     public ConfirmOverlayViewModel ConfirmOverlay { get; } = new();
 
-    /// <summary>
-    /// Backs the prompt the Devices pane shows before a firmware write (issue #564). A separate
-    /// instance from <see cref="ConfirmOverlay"/>, which the Logged Data pane binds: one shared
-    /// instance would open both panes' overlays at once, and the hidden pane's focus handler would
-    /// then act on a prompt it does not show.
-    /// </summary>
-    public ConfirmOverlayViewModel FirmwareUpdateConfirm { get; } = new();
-
     private SettingsViewModel? _appSettings;
 
     /// <summary>
@@ -149,10 +137,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private readonly IDialogService _dialogService;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(UpdateWifiFirmwareOnlyCommand))]
     // Issue #643: the drawer commands that talk to the device need a selected device.
     [NotifyCanExecuteChangedFor(nameof(SetFriendlyNameCommand))]
-    [NotifyCanExecuteChangedFor(nameof(BrowseForFirmwareCommand))]
     // The RATE chip reads the selected device's rate, so selecting a different device moves it.
     [NotifyPropertyChangedFor(nameof(SelectedStreamingFrequency))]
     private IStreamingDevice? _selectedDevice;
@@ -163,32 +149,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     [ObservableProperty]
     private DebugDataCollection _debugData = new();
     private bool _canToggleLogging;
-    [ObservableProperty]
-    private string _firmwareFilePath;
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(CancelFirmwareUploadCommand))]
-    [NotifyCanExecuteChangedFor(nameof(UpdateWifiFirmwareOnlyCommand))]
-    private bool _isFirmwareUploading;
-    [ObservableProperty]
-    private bool _isUploadComplete;
-    [ObservableProperty]
-    private bool _hasErrorOccured;
-    [ObservableProperty]
-    private int _uploadFirmwareProgress;
-    [ObservableProperty]
-    private int _uploadWiFiProgress;
-    [ObservableProperty]
-    private string _firmwareUpdateStatusText = string.Empty;
-    [ObservableProperty]
-    private bool _selectedDeviceSupportsFirmwareUpdate;
     private readonly IDbContextFactory<LoggingContext>? _loggingContextFactory;
-    private readonly FirmwareUpdateCoordinator _firmwareCoordinator;
-
-    /// <summary>
-    /// The connect-time WiFi module probe: its once-per-connection cache, cancellation and notices.
-    /// Internal so tests can drive it through the shell that wires it.
-    /// </summary>
-    internal WifiFirmwareProbe WifiFirmwareProbe { get; }
 
     private CancellationTokenSource? _friendlyNameAppliedCts;
     private DispatcherTimer? _loggingElapsedTimer;
@@ -235,6 +196,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// empty-state swap, the same way <see cref="HasLoggingSessions"/> drives the Logged Data pane's.
     /// </summary>
     public bool HasNotifications => NotificationCount > 0;
+
+    /// <summary>The firmware of the selected device: its update, its WiFi module, and the newest release.</summary>
+    public FirmwareUpdateViewModel Firmware { get; }
 
     /// <summary>The sessions on this computer: the list, its search, and what the user does with a session.</summary>
     public LoggedDataViewModel LoggedData { get; }
@@ -334,37 +298,19 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // The same for a firmware update that is being prepared: the Devices pane that shows its
             // prompt detaches on a tab change, and a "yes" must never arrive for a prompt the user
             // can no longer see — nor a prompt open later for a lookup that finishes now (#564).
-            CancelFirmwareUpdatePreparation();
+            Firmware.CancelFirmwareUpdatePreparation();
             OnPropertyChanged();
         }
     }
 
-    #region Firmware update availability (issue #569)
+    #region The section of a device drawer that a notification opens (issue #569)
     /// <summary>The <see cref="SelectedIndex"/> of the Devices tab in <c>MainWindow.axaml</c>.</summary>
     internal const int DevicesTabIndex = 3;
 
-    private string _latestFirmwareVersion = string.Empty;
-    private Uri? _latestFirmwareReleaseNotesUri;
     private DeviceSectionRequest? _pendingDeviceSection;
 
     /// <summary>A request to open the drawer of the device with <paramref name="Serial"/> at <paramref name="Section"/>.</summary>
     internal sealed record DeviceSectionRequest(string Serial, DeviceDrawerSection Section);
-
-    /// <summary>
-    /// The newest published firmware version, or an empty string until a check has succeeded.
-    /// The Devices drawer shows it beside the installed version.
-    /// </summary>
-    /// <remarks>
-    /// Announced after every check, also when the value did not change: the check records each
-    /// device's comparison (<see cref="RecordFirmwareComparison"/>) before this is written, and
-    /// nothing else announces those results, so this is what tells the drawer to read them again.
-    /// </remarks>
-    // Downstream-only: no upstream counterpart.
-    public string LatestFirmwareVersion => _latestFirmwareVersion;
-
-    /// <summary>The release-notes page of <see cref="LatestFirmwareVersion"/>, or <c>null</c> when it is not known.</summary>
-    // Downstream-only: no upstream counterpart.
-    public Uri? LatestFirmwareReleaseNotesUri => _latestFirmwareReleaseNotesUri;
 
     /// <summary>
     /// Raised when <see cref="ShowFirmwareSection"/> or <see cref="ShowNetworkSection"/> asks for a
@@ -372,30 +318,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <see cref="TakeDeviceSectionRequest"/>; a pane built after the request takes it when it is built.
     /// </summary>
     internal event EventHandler? DeviceSectionRequested;
-
-    /// <summary>
-    /// Records the newest release and announces it. <paramref name="tag"/> is the GitHub release tag
-    /// (for example <c>v3.9.0</c>); the release-notes link is made from it. The coordinator calls
-    /// this at the end of every version check, through <see cref="IFirmwareUpdateHost"/>.
-    /// </summary>
-    /// <remarks>
-    /// The check can resume off the UI thread, so this can run there. It is deliberately not
-    /// marshalled: it writes two reference fields and raises <c>PropertyChanged</c>, and the only
-    /// listener is <c>DevicesPaneViewModel</c>, which only raises <c>PropertyChanged</c> in turn for
-    /// bindings. Avalonia's <c>InpcPropertyAccessorPlugin</c> subscribes through
-    /// <c>WeakEvents.ThreadSafePropertyChanged</c>, which moves the update to the UI thread before it
-    /// sets a target (issue #264) — the same reasoning as <c>DevicesPaneViewModel.OnSelectedDeviceStateChanged</c>.
-    /// The comparison results the drawer then reads are behind a lock.
-    /// </remarks>
-    public void SetLatestFirmwareRelease(string version, string tag)
-    {
-        _latestFirmwareVersion = version ?? string.Empty;
-        _latestFirmwareReleaseNotesUri = string.IsNullOrWhiteSpace(_latestFirmwareVersion) || string.IsNullOrWhiteSpace(tag)
-            ? null
-            : new Uri($"https://github.com/daqifi/daqifi-nyquist-firmware/releases/tag/{Uri.EscapeDataString(tag)}");
-        OnPropertyChanged(nameof(LatestFirmwareReleaseNotesUri));
-        OnPropertyChanged(nameof(LatestFirmwareVersion));
-    }
 
     /// <summary>
     /// Opens the Devices tab and asks the Devices pane to open <paramref name="device"/>'s drawer at
@@ -422,63 +344,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             : new DeviceSectionRequest(device.DeviceSerialNo, section);
         SelectedIndex = DevicesTabIndex;
         DeviceSectionRequested?.Invoke(this, EventArgs.Empty);
-    }
-
-    // Keyed by serial with the same rule as DeviceSerials.SameDevice (ordinal, case-insensitive).
-    // Written by the coordinator's version check, which can run off the UI thread; read by the
-    // drawer on the UI thread.
-    private readonly Dictionary<string, FirmwareComparison> _firmwareComparisons =
-        new(StringComparer.OrdinalIgnoreCase);
-
-    private sealed record FirmwareComparison(string DeviceVersion, string LatestVersion, bool IsOutdated);
-
-    /// <summary>
-    /// Records what the version check found for <paramref name="device"/>. The result keeps the
-    /// installed version and the newest version it was made with — the values the comparison used,
-    /// which the coordinator passes in, not the device's version read again after the await — so it stops counting when either
-    /// one changes: after a firmware write, or when a newer release appears.
-    /// </summary>
-    // Downstream-only: no upstream counterpart.
-    public void RecordFirmwareComparison(
-        IStreamingDevice device, string installedVersion, string latestVersion, bool isOutdated)
-    {
-        if (string.IsNullOrWhiteSpace(device.DeviceSerialNo)) return;
-        lock (_firmwareComparisons)
-        {
-            _firmwareComparisons[device.DeviceSerialNo] =
-                new FirmwareComparison(installedVersion ?? string.Empty, latestVersion ?? string.Empty, isOutdated);
-        }
-    }
-
-    /// <summary>
-    /// Whether <paramref name="device"/> is older than <see cref="LatestFirmwareVersion"/>: <c>true</c>
-    /// or <c>false</c> from its own completed comparison, or <c>null</c> when no comparison of its
-    /// installed version with the current newest version has completed — not run yet, or failed.
-    /// </summary>
-    /// <remarks>
-    /// Not the device's <c>IsFirmwareOutdated</c> flag: that flag starts <c>false</c>, so it cannot
-    /// tell "current" from "not compared", and a drawer reading it said "up to date" for a device
-    /// that had just connected while another device had already supplied the newest version
-    /// (review of PR #576).
-    /// </remarks>
-    internal bool? FirmwareComparisonFor(IStreamingDevice? device)
-    {
-        if (device == null || string.IsNullOrWhiteSpace(device.DeviceSerialNo) || _latestFirmwareVersion.Length == 0)
-        {
-            return null;
-        }
-
-        FirmwareComparison? result;
-        lock (_firmwareComparisons)
-        {
-            _firmwareComparisons.TryGetValue(device.DeviceSerialNo, out result);
-        }
-
-        return result != null
-               && result.DeviceVersion == (device.DeviceVersion ?? string.Empty)
-               && result.LatestVersion == _latestFirmwareVersion
-            ? result.IsOutdated
-            : null;
     }
 
     /// <summary>Returns the pending drawer-section request and clears it, or <c>null</c> when none is pending.</summary>
@@ -536,10 +401,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </summary>
     /// <remarks>
     /// A read-through, not a cached copy. The rate is the device's to change and it does change it:
-    /// <c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c> lowers the rate of each
+    /// <c>StreamRate.PrepareStart</c> lowers the rate of each
     /// start to what the enabled channel set can sustain (7746 Hz for one analog input on the
     /// bench Nq1, against a 22000 Hz advertised ceiling), and
-    /// <c>ClampRateToAdvertisedCeiling</c> lowers it when a re-described device moves that ceiling.
+    /// <c>StreamRate.HoldToCeiling</c> lowers it when a re-described device moves that ceiling.
     /// A copy written only by this setter therefore stated the rate the user last asked for while
     /// the session recorded at another one (issue #282). The lowered rate is
     /// <c>RunningStreamingFrequency</c>, and after the stop the chip shows the rate set again
@@ -662,12 +527,14 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <param name="firmwareUpdateService">Firmware update service for PIC32 updates.</param>
     /// <param name="firmwareDownloadService">Firmware download service for package acquisition.</param>
     /// <param name="firmwareLogger">Logger used when creating the default firmware update service.</param>
+    /// <param name="canFlashWifiModule">Whether this computer can flash the WiFi module; null asks the platform. For a test.</param>
     public DaqifiViewModel(
         IDialogService dialogService,
         IFirmwareUpdateService? firmwareUpdateService = null,
         IFirmwareDownloadService? firmwareDownloadService = null,
         ILogger<FirmwareUpdateService>? firmwareLogger = null,
-        IDbContextFactory<LoggingContext>? loggingContextFactory = null)
+        IDbContextFactory<LoggingContext>? loggingContextFactory = null,
+        bool? canFlashWifiModule = null)
     {
         _dialogService = dialogService ?? throw new ArgumentNullException(nameof(dialogService));
         _loggingContextFactory = loggingContextFactory;
@@ -677,35 +544,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         Run.PropertyChanged += (_, e) => OnPropertyChanged(e);
         NetworkSettings = new NetworkSettingsEditor(() => IsDeviceSetupLockedByRun);
 
-        // Firmware update orchestration and version-checking live in the coordinator (issue #592).
-        // The view model is the composition root: it builds the production service defaults here when
-        // DI supplied none, so the coordinator itself never news up service clients or reaches into
-        // singletons. The view model keeps only the bound properties + thin command bindings and
-        // feeds the coordinator through the IFirmwareUpdateHost seam (which it implements below).
-        var firmwareDownload = firmwareDownloadService ?? CreateDefaultFirmwareDownloadService();
-        var resolvedFirmwareLogger = firmwareLogger ?? NullLogger<FirmwareUpdateService>.Instance;
-        _firmwareLogger = resolvedFirmwareLogger;
-        var firmwareUpdate = firmwareUpdateService
-            ?? CreateDefaultFirmwareUpdateService(firmwareDownload, resolvedFirmwareLogger);
-        _firmwareCoordinator = new FirmwareUpdateCoordinator(
-            this,
-            firmwareUpdate,
-            firmwareDownload,
-            resolvedFirmwareLogger,
-            _appLogger,
-            Common.AppDataPaths.DataDirectory,
-            // Suspend the app-global bootloader watcher's discovery during the PIC32 flash so it doesn't
-            // grab the connected device when it reboots into the bootloader mid-update.
-            watcher: App.ServiceProvider?.GetService<IBootloaderWatcher>());
-
-        WifiFirmwareProbe = new WifiFirmwareProbe(
-            ConnectionManager.Instance,
-            NotificationList,
-            isDebugModeEnabled: () => IsDebugModeEnabled,
-            isFirmwareUploading: () => IsFirmwareUploading,
-            probeResultApplied: () => UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged(),
-            appLogger: _appLogger,
-            firmwareLogger: resolvedFirmwareLogger);
+        Firmware = new FirmwareUpdateViewModel(
+            this, _notificationCenter, dialogService, _appLogger, firmwareUpdateService, firmwareDownloadService, firmwareLogger, canFlashWifiModule);
 
         LoggedData = new LoggedDataViewModel(this, Run, _loggingDevices, _sessionStore, GetLoggingContextFactory, dialogService, _appLogger);
         LoggedData.PropertyChanged += OnLoggedDataPropertyChanged;
@@ -840,33 +680,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             ? null
             : LoggingManager.Instance;
     }
-
-    /// <summary>
-    /// Builds the production firmware download service used when DI supplies none. Lives here at the
-    /// composition root so <see cref="FirmwareUpdateCoordinator"/> receives a ready-made instance
-    /// rather than constructing its own service clients.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CreateDefaultFirmwareDownloadService
-    private static IFirmwareDownloadService CreateDefaultFirmwareDownloadService()
-    {
-        return new GitHubFirmwareDownloadService(new HttpClient());
-    }
-
-    /// <summary>
-    /// Builds the production PIC32 firmware update service used when DI supplies none.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CreateDefaultFirmwareUpdateService
-    private static IFirmwareUpdateService CreateDefaultFirmwareUpdateService(
-        IFirmwareDownloadService firmwareDownloadService,
-        ILogger<FirmwareUpdateService> logger)
-    {
-        return new FirmwareUpdateService(
-            Daqifi.Core.Communication.Transport.HidTransport.ForPic32Bootloader(),
-            firmwareDownloadService,
-            new ProcessExternalProcessRunner(),
-            logger);
-    }
-
     #endregion
 
     #region Register Command
@@ -905,35 +718,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     #region Command Callback Methods
 
-    #region Updload firmware and update processes
-
-    [RelayCommand(CanExecute = nameof(CanUploadFirmware))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UploadFirmware
-    private Task UploadFirmware()
-    {
-        // The button is disabled during a run (#699); this is the backstop for any other route.
-        if (RefusedDuringRun("Cannot Update Firmware", FirmwareLockedByRunMessage))
-        {
-            return Task.CompletedTask;
-        }
-
-        return _firmwareCoordinator.UploadFirmwareAsync();
-    }
-
-    // Downstream-only: no upstream counterpart.
-    private bool CanUploadFirmware() => !IsDeviceSetupLockedByRun;
-
-    [RelayCommand(CanExecute = nameof(CanCancelFirmwareUpload))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CancelFirmwareUpload
-    private void CancelFirmwareUpload() => _firmwareCoordinator.CancelUpload();
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CanCancelFirmwareUpload
-    private bool CanCancelFirmwareUpload()
-    {
-        return IsFirmwareUploading;
-    }
-
-    #endregion
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowConnectionDialog
     private async Task ShowConnectionDialogAsync()
@@ -1057,7 +841,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <summary>The <see cref="SelectedIndex"/> of the Logged Data tab in <c>MainWindow.axaml</c>.</summary>
     internal const int LoggedDataTabIndex = 1;
 
-    private bool CanUseShortcut() => !ConfirmOverlay.IsOpen && !FirmwareUpdateConfirm.IsOpen;
+    private bool CanUseShortcut() => !ConfirmOverlay.IsOpen && !Firmware.FirmwareUpdateConfirm.IsOpen;
 
     /// <summary>Ctrl/Cmd+1 to 5: shows the main tab at <paramref name="index"/>.</summary>
     [RelayCommand(CanExecute = nameof(CanUseShortcut))]
@@ -1259,7 +1043,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // Every channel the logger holds for the board, a parked one too (#899).
         ConnectionManager.Instance.ReleaseChannels(deviceToDisconnect);
         ConnectionManager.Instance.Disconnect(deviceToDisconnect);
-        _firmwareCoordinator.RemoveFirmwareNotification(deviceToDisconnect);
+        Firmware.RemoveFirmwareNotification(deviceToDisconnect);
 
         if (deviceToDisconnect.Equals(SelectedDevice))
         {
@@ -1559,14 +1343,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // Downstream-only: no upstream counterpart.
     public bool IsDeviceSetupLockedByRun => IsLogging || IsStartingRun;
 
-    /// <summary>Why the firmware UPDATE and FLASH WIFI are refused during a run (#699).</summary>
-    internal const string FirmwareLockedByRunMessage = "Stop streaming before you update the firmware.";
-
     /// <summary>
     /// Refuses a firmware command during a run (#699) and says why, as the logging mode does (#536).
     /// Returns true when it refused.
     /// </summary>
-    private bool RefusedDuringRun(string title, string message)
+    public bool RefusedDuringRun(string title, string message)
     {
         if (!IsDeviceSetupLockedByRun) return false;
         ReportLoggingProblem(title, message);
@@ -1590,13 +1371,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         if (IsDeviceSetupLockedByRun)
         {
-            _firmwareCoordinator?.CancelPreparation();
+            Firmware.CancelFirmwareUpdatePreparation();
         }
 
         OnPropertyChanged(nameof(IsDeviceSetupLockedByRun));
         NetworkSettings.ApplyCommand.NotifyCanExecuteChanged();
-        UploadFirmwareCommand.NotifyCanExecuteChanged();
-        UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged();
+        Firmware.UploadFirmwareCommand.NotifyCanExecuteChanged();
+        Firmware.UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>The last firmware-update state that <see cref="ApplyFirmwareUpdateState"/> saw.</summary>
@@ -1618,7 +1399,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         NetworkSettings.ApplyCommand.NotifyCanExecuteChanged();
         SetFriendlyNameCommand.NotifyCanExecuteChanged();
-        BrowseForFirmwareCommand.NotifyCanExecuteChanged();
+        Firmware.BrowseForFirmwareCommand.NotifyCanExecuteChanged();
 
         var inProgress = ConnectionManager.Instance.IsFirmwareUpdateInProgress;
         if (inProgress == _firmwareUpdateWasInProgress) return;
@@ -1693,7 +1474,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // A firmware update prepared for one device must not prompt, or write, for another (#564).
         if (!ReferenceEquals(oldValue, newValue))
         {
-            CancelFirmwareUpdatePreparation();
+            Firmware.CancelFirmwareUpdatePreparation();
         }
 
         if (oldValue is INotifyPropertyChanged oldNotifier)
@@ -1706,9 +1487,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
 
         NetworkSettings.Device = newValue;
-
-        // A failed update belongs to the device it ran on (#1180).
-        OnPropertyChanged(nameof(SelectedDeviceFirmwareUpdateFailed));
+        Firmware.OnSelectedDeviceChanged();
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OnSelectedDeviceFriendlyNameChanged
@@ -1780,30 +1559,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanUseDeviceCommands))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.BrowseForFirmware
-    public async Task BrowseForFirmwareAsync()
-    {
-        // WinForms OpenFileDialog → StorageProvider picker owned by the app main window
-        // (hal: file_pickers).
-        if (GetMainWindow() is not { } main)
-        {
-            return;
-        }
-
-        var files = await main.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            AllowMultiple = false,
-            FileTypeFilter = new[] { new FilePickerFileType("Firmware Files (*.hex)") { Patterns = new[] { "*.hex" } }.IgnoringCase() }
-        });
-
-        var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
-        if (path != null)
-        {
-            FirmwareFilePath = path;
-        }
-    }
-
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OpenLiveGraphSettings
     private void OpenLiveGraphSettings()
@@ -1812,24 +1567,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         IsLiveGraphSettingsOpen = true;
         LoggedData.IsLoggingSessionSettingsOpen = false;
         CloseDrawersExcept(nameof(IsLiveGraphSettingsOpen));
-    }
-
-    /// <summary>
-    /// Starts the WiFi version probe for the connected USB devices and tracks the running task so a
-    /// subsequent flash can await it draining (see <see cref="QuiesceWifiFirmwareProbeAsync"/>) — that
-    /// tracking is load-bearing for the "no probe SCPI during a PIC32 flash" guarantee.
-    /// Triggered on connect and when debug mode is enabled (the probe itself is debug-gated and a no-op
-    /// otherwise). All probe-start paths must go through here, never a bare <c>WifiFirmwareProbe.CheckAsync()</c>.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.TriggerWifiFirmwareProbe
-    private void TriggerWifiFirmwareProbe()
-    {
-        // The FLASH WIFI button's CanExecute reads SelectedDevice.HasWincWifiModule, which comes from
-        // Core's device capabilities — populated asynchronously on connect — so refresh it here (the
-        // probe result also re-notifies once it lands).
-        UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged();
-
-        WifiFirmwareProbe.Start();
     }
 
     [RelayCommand]
@@ -2098,20 +1835,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateConnectedDeviceUI
     public Task UpdateConnectedDeviceUI()
     {
-        UploadFirmwareProgress = 0;
-        UploadWiFiProgress = 0;
+        Firmware.UploadFirmwareProgress = 0;
+        Firmware.UploadWiFiProgress = 0;
 
         foreach (var connectedDevice in ConnectionManager.Instance.ConnectedDevices)
         {
-            var latestFirmwareVersion = _firmwareCoordinator.LatestFirmwareVersion;
-            // The coordinator's rule (issue #569). FirmwareVersion.Compare sorts a version that does
-            // not parse before every release, which would mark an unknown version outdated; Core
-            // 1.10.0 offers no update for it, and neither does the app (issue #583).
-            if (FirmwareVersion.TryParse(latestFirmwareVersion, out var latestRelease))
-            {
-                connectedDevice.IsFirmwareOutdated =
-                    FirmwareUpdateCoordinator.CompareWithRelease(connectedDevice.DeviceVersion, latestRelease) == true;
-            }
+            Firmware.MarkIfOutdated(connectedDevice);
 
             ConnectedDevices.Add(connectedDevice);
 
@@ -2772,7 +2501,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 // out → "unknown", which is the correct display. The per-connection guard
                 // (in WifiFirmwareProbe) keeps this to one probe each. Go through
                 // TriggerWifiFirmwareProbe so the task is tracked for the pre-flash quiesce.
-                TriggerWifiFirmwareProbe();
+                Firmware.TriggerWifiFirmwareProbe();
                 break;
             case nameof(LoggingManager.SubscribedChannels):
                 UnwatchChannelDirections();
@@ -2818,7 +2547,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 break;
         }
         RefreshCanToggleLogging();
-        _ = _firmwareCoordinator.RefreshFirmwareUpdatesAsync();
+        _ = Firmware.RefreshFirmwareUpdatesAsync();
         RemoveNotification();
     }
 
@@ -2944,7 +2673,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         var closed = _runClosedByDeviceLoss;
         _runClosedByDeviceLoss = null;
 
-        ShowDeviceLostNotice(reason, dropped, RunOutcomeOfDeviceLoss(closed), closed?.Session?.Name, closed?.Save);
+        ShowDeviceLostNotice(reason, dropped, RunOutcomeOfDeviceLoss(closed, dropped), closed?.Session?.Name, closed?.Save);
     }
 
     /// <summary>
@@ -3015,8 +2744,17 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     }
 
     /// <summary>What the drop did to the run, for the connection-lost notice.</summary>
-    private DeviceLostNotice.RunOutcome RunOutcomeOfDeviceLoss(ClosedRun? closed)
+    private DeviceLostNotice.RunOutcome RunOutcomeOfDeviceLoss(ClosedRun? closed, IStreamingDevice? dropped)
     {
+        // The board writes this log itself, so the loss of the cable does not have to end it (#1439).
+        if (dropped is { IsLoggingToSdCard: true })
+        {
+            // The list can still hold the dropped device here: see _runClosedByDeviceLoss.
+            return ConnectedDevices.Any(d => !ReferenceEquals(d, dropped) && _loggingDevices.IsKnownToBeSdLogging(d))
+                ? DeviceLostNotice.RunOutcome.SdCardLogOthersContinue
+                : DeviceLostNotice.RunOutcome.SdCardLog;
+        }
+
         if (closed is not null)
         {
             if (!closed.WasRecording)
@@ -3073,7 +2811,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // write; this view model's covers an upload from the Devices pane; the bootloader watcher's
         // is the only one a manual flash from the connection dialog raises.
         if (ConnectionManager.Instance.IsFirmwareUpdateInProgress
-            || IsFirmwareUploading
+            || Firmware.IsFirmwareUploading
             || App.ServiceProvider?.GetService<IBootloaderWatcher>()?.IsFlashInProgress == true)
         {
             return UpdateBlocker.FirmwareUpdate;
@@ -3180,334 +2918,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     }
 
     /// <summary>
-    /// The serial number of the device whose last firmware update failed, or null (#1180).
-    /// </summary>
-    private string? _failedFirmwareUpdateSerial;
-
-    /// <summary>
-    /// True when the last firmware update (UPDATE or FLASH WIFI) of the selected device failed. The
-    /// drawer then shows a line that says so under the UPDATE button (#1180). Before, only the
-    /// failure dialog said it, and the drawer looked as it did before the update.
-    /// </summary>
-    /// <remarks>
-    /// <see cref="HasErrorOccured"/> is set only on a genuine failure and is cleared when the next
-    /// update starts, so the line goes away with the next attempt. A cancel and a post-flash
-    /// reconnect timeout do not set it. The flag is for the whole app, so the device it belongs to
-    /// is kept too: another device's drawer must not say that its update failed.
-    /// </remarks>
-    // Downstream-only: no upstream counterpart.
-    public bool SelectedDeviceFirmwareUpdateFailed =>
-        HasErrorOccured
-        && _failedFirmwareUpdateSerial is not null
-        && DeviceSerials.SameDevice(SelectedDevice?.DeviceSerialNo, _failedFirmwareUpdateSerial);
-
-    partial void OnHasErrorOccuredChanged(bool value)
-    {
-        // Both update paths set the flag while DeviceBeingUpdated still holds the device. The
-        // selected device is the fallback, for a failure before that is set.
-        _failedFirmwareUpdateSerial = value
-            ? (ConnectionManager.Instance.DeviceBeingUpdated ?? SelectedDevice)?.DeviceSerialNo
-            : null;
-        OnPropertyChanged(nameof(SelectedDeviceFirmwareUpdateFailed));
-    }
-
-    #region IFirmwareUpdateHost implementation
-
-    // The firmware coordinator reaches the view model's bound progress/status properties
-    // (SelectedDevice, FirmwareFilePath, IsFirmwareUploading, UploadFirmwareProgress, etc.)
-    // through their existing public [ObservableProperty] members, which already satisfy the
-    // IFirmwareUpdateHost setters implicitly. Only the members below need an explicit bridge
-    // because they map onto differently-named state or onto desktop singletons the coordinator
-    // intentionally never touches directly.
-
-    /// <summary>
-    /// Devices the firmware version check iterates. Sourced from <see cref="ConnectionManager"/>
-    /// (not the UI-facing <see cref="ConnectedDevices"/> collection) to exactly preserve the
-    /// pre-refactor behavior.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.ConnectedDevices
-    IReadOnlyList<IStreamingDevice> IFirmwareUpdateHost.ConnectedDevices =>
-        ConnectionManager.Instance.ConnectedDevices;
-
-    /// <summary>The shared, bound notification collection the coordinator mutates.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.Notifications
-    ObservableCollection<Notifications> IFirmwareUpdateHost.Notifications => NotificationList;
-
-    /// <summary>Routes the in-progress-update flag to the connection manager.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.DeviceBeingUpdated
-    IStreamingDevice? IFirmwareUpdateHost.DeviceBeingUpdated
-    {
-        set => ConnectionManager.Instance.DeviceBeingUpdated = value;
-    }
-
-    /// <summary>
-    /// Presents a firmware error dialog on the UI thread. Dialog presentation is a view concern,
-    /// so the coordinator delegates it here and stays free of WPF dependencies.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.ShowFirmwareError
-    void IFirmwareUpdateHost.ShowFirmwareError(string message)
-        => ShowDialogOnUiThread<ErrorDialog>(new ErrorDialogViewModel(message));
-
-    /// <summary>
-    /// Presents the firmware-update success dialog on the UI thread and closes the firmware flyout.
-    /// The coordinator writes the text, which names the device and both versions (issue #570).
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.ShowFirmwareUpdateSucceeded
-    void IFirmwareUpdateHost.ShowFirmwareUpdateSucceeded(string message)
-    {
-        ShowDialogOnUiThread<SuccessDialog>(new SuccessDialogViewModel(message));
-        CloseFlyouts();
-    }
-
-    /// <summary>
-    /// Shows the firmware-update prompt in the Devices pane (issue #564). The affirmative button is
-    /// the danger style because the write can erase the device's WiFi settings and calibration; the
-    /// pane moves focus to CANCEL, so Enter does not start a write.
-    /// </summary>
-    async Task<bool> IFirmwareUpdateHost.ConfirmFirmwareUpdateAsync(
-        string title,
-        string message,
-        CancellationToken cancellationToken)
-    {
-        if (cancellationToken.IsCancellationRequested)
-        {
-            return false;
-        }
-
-        var answer = FirmwareUpdateConfirm.ShowAsync(title, message, "UPDATE", isDestructive: true);
-
-        // The preparation's token closes the prompt, so CancelFirmwareUpdatePreparation is the one
-        // place that ends both a pending lookup and an open prompt. Cancel() runs the callback on
-        // the thread that cancels, which is the UI thread for every caller.
-        await using (cancellationToken.Register(FirmwareUpdateConfirm.Cancel))
-        {
-            return await answer;
-        }
-    }
-
-    /// <summary>
-    /// Ends a firmware update that is being prepared (issue #564): stops a pending release lookup
-    /// and closes an open "Update firmware?" prompt. Called whenever the place the user clicked
-    /// UPDATE goes away — another tab, a closed drawer, another device, the Devices pane detaching —
-    /// so a lookup that finishes later opens nothing. Never stops a write that has already started;
-    /// the drawer's CANCEL UPDATE button does that.
-    /// </summary>
-    public void CancelFirmwareUpdatePreparation() => _firmwareCoordinator.CancelPreparation();
-
-    /// <summary>
-    /// Cancels any in-flight connect-time WiFi firmware probe AND waits for it to fully unwind before
-    /// a PIC32 flash proceeds. Cancelling the token alone does not abort an SCPI exchange already on
-    /// the wire. See <see cref="IFirmwareUpdateHost.QuiesceWifiFirmwareProbeAsync"/>.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.QuiesceWifiFirmwareProbeAsync
-    public Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default) =>
-        WifiFirmwareProbe.QuiesceAsync(cancellationToken);
-
-    #endregion
-
-    #region WiFi-only flash (the probe itself is WifiFirmwareProbe)
-
-    [RelayCommand(CanExecute = nameof(CanUpdateWifiFirmwareOnly))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateWifiFirmwareOnly
-    private async Task UpdateWifiFirmwareOnly()
-    {
-        if (IsFirmwareUploading)
-        {
-            return;
-        }
-
-        // Disabled during a run (#699); this is the backstop for any other route.
-        if (RefusedDuringRun("Cannot Update WiFi Firmware", FirmwareLockedByRunMessage))
-        {
-            return;
-        }
-
-        if (SelectedDevice?.ConnectionType != Device.ConnectionType.Usb ||
-            SelectedDevice is not SerialStreamingDevice serialStreamingDevice)
-        {
-            return;
-        }
-
-        SelectedDeviceSupportsFirmwareUpdate = true;
-        HasErrorOccured = false;
-        IsUploadComplete = false;
-        UploadWiFiProgress = 0;
-
-        ConnectionManager.Instance.DeviceBeingUpdated = SelectedDevice;
-
-        WifiFirmwareProbe.Cancel();
-        _appLogger.AddBreadcrumb("firmware", $"WiFi-only firmware update started for {serialStreamingDevice.Name}");
-
-        try
-        {
-            if (!serialStreamingDevice.ConnectedCoreStreamingDevice.IsConnected)
-            {
-                _appLogger.Error($"Device {serialStreamingDevice.Name} is not connected. Cannot update WiFi firmware on a disconnected device.");
-                _notificationCenter.Add(new Notifications
-                {
-                    Message = $"Please connect device {DeviceLabels.For(serialStreamingDevice)} before attempting a WiFi firmware update.",
-                    DeviceSerialNo = serialStreamingDevice.DeviceSerialNo
-                });
-
-                return;
-            }
-
-            // The coordinator owns the run's cancellation source, so the Cancel button — which routes
-            // to FirmwareUpdateCoordinator.CancelUpload — signals the token this flash is running on
-            // rather than a second, unrelated source held here (issue #234).
-            await _firmwareCoordinator.UpdateWifiModuleOnlyAsync(serialStreamingDevice);
-
-            IsUploadComplete = true;
-            _appLogger.AddBreadcrumb("firmware", "WiFi firmware update completed");
-
-            // Clear the outdated state and allow a fresh probe on reconnect.
-            SelectedDevice.IsWifiFirmwareOutdated = false;
-            WifiFirmwareProbe.Forget(SelectedDevice);
-            UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged();
-
-            ShowUploadSuccessMessage("WiFi firmware");
-        }
-        catch (OperationCanceledException)
-        {
-            // No FirmwareUpdateStatusText here: the coordinator's finally has already cleared
-            // IsFirmwareUploading by the time this catch runs, and the status line is rendered only
-            // while that flag is true (issue #241). The user's feedback for a cancel is the pane
-            // returning to its idle state; "Canceling firmware update..." — written by
-            // FirmwareUpdateCoordinator.CancelUpload while the run is still unwinding — is the
-            // message they actually see.
-            _appLogger.Warning("WiFi firmware update canceled by user.");
-            _appLogger.AddBreadcrumb("firmware", "WiFi firmware update cancelled", Common.Loggers.BreadcrumbLevel.Warning);
-        }
-        catch (FirmwareUpdateException ex)
-        {
-            // Same carve-out as the combined auto-update path (FirmwareUpdateCoordinator): a
-            // post-flash reconnect timeout means the WINC image was written and its success marker
-            // confirmed, and only the device's serial re-enumeration ran out of time. That is a
-            // device/environmental condition a power-cycle finishes — Warning (no Sentry) and an
-            // "installed, power-cycle" message, not a scary flash-failure dialog telling the user to
-            // re-flash firmware that is already on the board (upstream issue #776).
-            if (FirmwareFailureClassifier.IsPostFlashReconnectTimeout(ex))
-            {
-                _appLogger.AddBreadcrumb(
-                    "firmware",
-                    $"WiFi firmware installed but device did not reconnect: {ex.FailedState}",
-                    Common.Loggers.BreadcrumbLevel.Warning);
-                _appLogger.Warning(
-                    ex,
-                    "WiFi firmware was installed and verified, but the device did not automatically " +
-                    "return to normal mode after the flash. This is a device/environmental condition " +
-                    "(power-cycle recovers it), not an app failure.");
-
-                ShowWifiFirmwareInstalledPowerCycleDialog(ex.FailedState);
-                return;
-            }
-
-            // Set only on the genuine-failure path — see the coordinator's matching comment.
-            HasErrorOccured = true;
-
-            _appLogger.Error(ex, $"WiFi firmware flash failed during '{ex.Operation}' ({ex.FailedState}).");
-            _appLogger.AddBreadcrumb("firmware", $"WiFi firmware update failed: {ex.FailedState}", Common.Loggers.BreadcrumbLevel.Error);
-            ShowWifiFlashFailedDialog();
-        }
-        catch (Exception ex)
-        {
-            HasErrorOccured = true;
-            _appLogger.Error(ex, "Problem Uploading WiFi Firmware");
-            _appLogger.AddBreadcrumb("firmware", "WiFi firmware update failed", Common.Loggers.BreadcrumbLevel.Error);
-            ShowWifiFlashFailedDialog();
-        }
-        finally
-        {
-            ConnectionManager.Instance.DeviceBeingUpdated = null;
-        }
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CanUpdateWifiFirmwareOnly
-    private bool CanUpdateWifiFirmwareOnly()
-    {
-        // Allowed on demand for any USB WINC1500 device — not gated on IsWifiFirmwareOutdated — so the
-        // line can re-flash a module that reports as current (e.g. a prior flash that didn't take).
-        // The command force-flashes regardless of the reported version.
-        //
-        // CanFlashWifiModule is the platform half: off Windows the flash cannot run at all, and this
-        // is the guard that keeps the command from starting one. It matters beyond greying the
-        // button — the body reports success on return, so a run that silently did nothing would be
-        // announced as "WiFi firmware update completed successfully" (issue #330). Same shape as the
-        // HasWincWifiModule term above, which the body likewise does not re-check.
-        return !IsFirmwareUploading
-            && !IsDeviceSetupLockedByRun
-            && SelectedDevice?.ConnectionType == Device.ConnectionType.Usb
-            && SelectedDevice.HasWincWifiModule
-            && FirmwareUpdateCoordinator.CanFlashWifiModule;
-    }
-
-    /// <summary>
-    /// Whether this machine can flash the WINC module. Bound by the device panes so a disabled
-    /// FLASH WIFI button comes with the reason next to it rather than as an unexplained grey pill.
-    /// </summary>
-    public bool CanFlashWifiModule => FirmwareUpdateCoordinator.CanFlashWifiModule;
-
-    /// <summary>
-    /// The reason, for the panes to show when <see cref="CanFlashWifiModule"/> is false. Surfaced
-    /// from the coordinator rather than restated in each view, so the message the pane shows and the
-    /// message the firmware run logs cannot drift apart.
-    /// </summary>
-    public string WifiFlashUnavailableMessage => FirmwareUpdateCoordinator.WifiFlashUnavailableMessage;
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowUploadSuccessMessage
-    private void ShowUploadSuccessMessage(string firmwareLabel)
-    {
-        ShowDialogOnUiThread<SuccessDialog>(
-            new SuccessDialogViewModel($"{firmwareLabel} update completed successfully."));
-        CloseFlyouts();
-    }
-
-    /// <summary>
-    /// User-facing message for a failed WiFi-module flash. A failed WINC bridge/program can leave
-    /// the module in a confused state, so the reliable recovery is a full power-cycle before retrying
-    /// (the cleanup path has already pulled the device out of transparent mode).
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowWifiFlashFailedDialog
-    private void ShowWifiFlashFailedDialog()
-        => ShowDialogOnUiThread<ErrorDialog>(new ErrorDialogViewModel(
-            "WiFi firmware flash failed. Disconnect the device, ensure power is cycled, and try again."));
-
-    /// <summary>
-    /// User-facing message for a WiFi flash that completed but whose post-flash serial reconnect timed
-    /// out. The image is on the module — only the device's return to normal mode is outstanding — so
-    /// the user is told it installed and asked to power-cycle, not that the flash failed (upstream
-    /// issue #776). Presented through the same dialog as a failure because the user still has an
-    /// action to take; the wording, and the Warning-level logging behind it, are what differ.
-    /// </summary>
-    /// <param name="failedState">
-    /// The state Core failed in, which selects the wording. This path only runs on a WiFi-module
-    /// flash, so it is <c>ReconnectingAfterFlash</c> in practice.
-    /// </param>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowWifiFirmwareInstalledPowerCycleDialog
-    private void ShowWifiFirmwareInstalledPowerCycleDialog(FirmwareUpdateState failedState)
-        => ShowDialogOnUiThread<ErrorDialog>(new ErrorDialogViewModel(
-            FirmwareFailureClassifier.BuildInstalledButNotReconnectedMessage(failedState)));
-
-    /// <summary>
-    /// Shows a dialog from any thread and does not wait for the user to close it. Firmware runs
-    /// report their result from a worker thread.
-    /// </summary>
-    private void ShowDialogOnUiThread<TDialog>(object dialogViewModel) where TDialog : Window
-    {
-        void ShowDialog() => _ = _dialogService.ShowDialogAsync<TDialog>(this, dialogViewModel);
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            ShowDialog();
-            return;
-        }
-
-        Dispatcher.UIThread.Invoke(ShowDialog);
-    }
-
-    #endregion
-
-    /// <summary>
     /// Handles debug mode toggle changes
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OnIsDebugModeEnabledChanged
@@ -3519,14 +2929,14 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             DebugData.Clear();
             // WiFi firmware is debug-gated; now that it's visible, read the version for the
             // already-connected devices (the per-connection guard runs it at most once each).
-            TriggerWifiFirmwareProbe();
+            Firmware.TriggerWifiFirmwareProbe();
         }
         else
         {
             _appLogger.Information("[DEBUG_MODE] Debug mode disabled");
             // Hide all WiFi-firmware concerns from the normal view: drop any "WiFi firmware out of
             // date" prompts and forget which devices were checked so re-enabling re-probes fresh.
-            WifiFirmwareProbe.Reset(ConnectedDevices.ToList());
+            Firmware.WifiFirmwareProbe.Reset(ConnectedDevices.ToList());
         }
 
         // Notify all connected devices about debug mode change
@@ -3690,8 +3100,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         // Per-device subscriptions (logging-state PropertyChanged + debug-data) wired up as devices
         // are added in OnConnectedDevicesCollectionChanged. Left subscribed, a device keeps this VM
-        // rooted and a late debug callback would marshal onto the UI thread during shutdown
-        // (OnDebugDataReceived -> DebugData.AddEntry uses Dispatcher.Invoke).
+        // rooted, and a late debug callback would queue work for the UI thread during shutdown.
         foreach (var device in _subscribedDevices)
         {
             UnsubscribeDeviceEvents(device);

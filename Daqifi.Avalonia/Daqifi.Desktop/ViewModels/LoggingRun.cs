@@ -407,7 +407,7 @@ internal sealed partial class LoggingRun(
     /// <remarks>
     /// The same start as the <see cref="IsLogging"/> setter, but the devices are commanded off the
     /// UI thread. Each device reads its capability document before it starts (see
-    /// <c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c>), and on the bench board
+    /// <c>StreamRate.PrepareStart</c>), and on the bench board
     /// that kept the window frozen for approximately 0.4 s on every start, 1.5 s on the first start
     /// after a connect, and up to the 5 s limit of #547 on a busy device. The order on each device
     /// does not change: capability read, rate cap, then the start.

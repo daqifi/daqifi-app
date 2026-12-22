@@ -153,6 +153,42 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
         }
     }
 
+    /// <summary>
+    /// Writes the rate of each device of a CSV import on its device row, which <see cref="Create"/> made
+    /// before a row of the file was read (#1450), and on the session object, which nothing binds to yet.
+    /// Without a rate only the breaks at a gap and the text of the rate are missing, so a failure is a
+    /// warning and the import goes on.
+    /// </summary>
+    /// <param name="session">The session the import created.</param>
+    /// <param name="hzBySerial">The rate by the stored serial of the device. 0 is not known.</param>
+    internal void StoreRates(LoggingSession session, IReadOnlyDictionary<string, int> hzBySerial)
+    {
+        try
+        {
+            using (var context = loggingContext.CreateDbContext())
+            using (var transaction = context.Database.BeginTransaction())
+            {
+                foreach (var (serial, hz) in hzBySerial)
+                {
+                    context.SessionDeviceMetadata
+                        .Where(m => m.LoggingSessionID == session.ID && m.DeviceSerialNo == serial)
+                        .ExecuteUpdate(set => set.SetProperty(m => m.SamplingFrequencyHz, hz));
+                }
+
+                transaction.Commit();
+            }
+
+            foreach (var device in session.DeviceMetadata)
+            {
+                device.SamplingFrequencyHz = hzBySerial.GetValueOrDefault(device.DeviceSerialNo);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.Warning($"Could not store the sample rate of imported session {session.ID}: {ex.Message}");
+        }
+    }
+
     /// <summary>Writes <paramref name="metadata"/> over the row a batch of the same import wrote before, if any.</summary>
     private static void ReplaceChannelList(LoggingContext context, SessionDeviceMetadata metadata)
     {

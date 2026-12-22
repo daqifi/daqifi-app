@@ -92,6 +92,24 @@ public sealed class ChannelTileAutomationNameTests
         Assert.Equal("Garage door light sensor north, AI5, analog input, inactive", tile.AutomationName);
     }
 
+    /// <summary>A narrow tile cuts a long name, so the tooltip has the names in full (#779, #1429).</summary>
+    [Theory]
+    [InlineData(false, "Garage door light sensor north")]
+    [InlineData(true, "Garage door light sensor north\nKiln 4 third floor, left oven B (1A2B)")]
+    public void The_tooltip_shows_the_names_in_full(bool twoDevices, string expected)
+    {
+        var channel = new AnalogChannel(new RecordingStreamingDevice(), new CoreAnalogChannel(5)) { Name = "AI5" };
+        using var tile = new ChannelTileViewModel(channel, parent: null,
+            deviceName: "Kiln 4 third floor, left oven B (1A2B)", showDeviceLabel: twoDevices);
+        var raised = new List<string?>();
+        tile.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        channel.Name = "Garage door light sensor north";
+
+        Assert.Contains(nameof(ChannelTileViewModel.ToolTipText), raised);
+        Assert.Equal(expected, tile.ToolTipText);
+    }
+
     /// <summary>
     /// A direction change moves a digital tile between DIGITAL IN and DIGITAL OUT, so the type in
     /// the name must follow it.

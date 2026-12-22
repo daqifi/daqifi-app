@@ -15,11 +15,9 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// bootloader has that bootloader selected.
 /// </summary>
 /// <remarks>
-/// In the <c>ConnectionManager</c> singleton collection because the view model's constructor
-/// subscribes to that singleton. Discovery is never started, and the bootloaders come from a watcher
-/// that only keeps a list, so nothing here opens a port or a HID handle.
+/// Discovery is never started, and the bootloaders come from a watcher that only keeps a list, so
+/// nothing here opens a port or a HID handle.
 /// </remarks>
-[Collection(ConnectionManagerSingletonCollection.Name)]
 public class ConnectionDialogFirmwareTabSelectionTests
 {
     [Fact]
@@ -182,7 +180,7 @@ public class ConnectionDialogFirmwareTabSelectionTests
     /// </summary>
     private static ClosingViewModel CreateViewModel(ListOnlyBootloaderWatcher? watcher, UiThread? uiThread = null)
     {
-        var viewModel = new ConnectionDialogViewModel(null!, watcher)
+        var viewModel = new ConnectionDialogViewModel(null!, watcher, connectionManager: new ConnectionManager(() => [], _ => { }))
         {
             UiThread = uiThread ?? new TestUiThread { PostTo = static action => action() },
         };

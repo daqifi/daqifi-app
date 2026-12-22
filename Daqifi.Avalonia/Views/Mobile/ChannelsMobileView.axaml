@@ -3,6 +3,7 @@
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
+             xmlns:views="using:Daqifi.Avalonia.Views"
              x:Class="Daqifi.Avalonia.Views.Mobile.ChannelsMobileView"
              x:DataType="vm:ChannelsPaneViewModel"
              x:CompileBindings="True">
@@ -196,17 +197,19 @@
                            FontSize="{DynamicResource FontSizeLabel}"
                            Foreground="{DynamicResource TextPrimary}" />
               </Grid>
-              <StackPanel Orientation="Horizontal" Spacing="8">
+              <!-- The device goes below the type when both do not fit in one line. -->
+              <WrapPanel ItemSpacing="8">
                 <!-- "AI5 · ANALOG IN" once the name no longer shows the pin (issue #779). -->
                 <TextBlock Text="{Binding FooterLabel}"
                            FontSize="{DynamicResource FontSizeSmall}"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource TextPrimary}" />
-                <TextBlock Text="{Binding DeviceName}"
+                <!-- A long name gets an ellipsis; the chips at the top show it in full (#1429). -->
+                <views:DeviceNameText Label="{Binding DeviceParts}"
                            IsVisible="{Binding ShowDeviceLabel}"
-                           FontSize="{DynamicResource FontSizeSmall}"
-                           Foreground="{DynamicResource TextPrimary}" />
-              </StackPanel>
+                           TextElement.FontSize="{DynamicResource FontSizeSmall}"
+                           TextElement.Foreground="{DynamicResource TextPrimary}" />
+              </WrapPanel>
             </StackPanel>
           </Button>
 
@@ -273,24 +276,26 @@
                        FontWeight="Bold"
                        Foreground="{DynamicResource TextTertiary}" />
 
-            <!-- Single-device header -->
-            <StackPanel Orientation="Horizontal"
-                        Spacing="10"
-                        IsVisible="{Binding !HasMultipleDevices}">
+            <!-- Single-device header. A long name wraps, then CONNECTED goes below it (#1429). -->
+            <WrapPanel ItemSpacing="10"
+                       IsVisible="{Binding !HasMultipleDevices}">
               <TextBlock Text="{Binding DeviceName}"
                          FontSize="{DynamicResource FontSizeTitle}"
                          FontWeight="Light"
                          Foreground="{DynamicResource TextPrimary}"
+                         TextWrapping="Wrap"
                          VerticalAlignment="Center" />
-              <Ellipse Width="7" Height="7"
-                       Fill="{DynamicResource StatusGreen}"
-                       VerticalAlignment="Center" />
-              <TextBlock Text="CONNECTED"
-                         FontSize="{DynamicResource FontSizeSmall}"
-                         FontWeight="SemiBold"
-                         Foreground="{DynamicResource StatusGreen}"
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <Ellipse Width="7" Height="7"
+                         Fill="{DynamicResource StatusGreen}"
                          VerticalAlignment="Center" />
-            </StackPanel>
+                <TextBlock Text="CONNECTED"
+                           FontSize="{DynamicResource FontSizeSmall}"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource StatusGreen}"
+                           VerticalAlignment="Center" />
+              </StackPanel>
+            </WrapPanel>
 
             <!-- Multi-device header -->
             <StackPanel Spacing="8" IsVisible="{Binding HasMultipleDevices}">
@@ -306,16 +311,17 @@
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
                     <Border Classes="chip" Margin="0,0,6,6">
-                      <StackPanel Orientation="Horizontal" Spacing="8">
+                      <!-- A long name wraps in its chip (#1429). -->
+                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                         <Ellipse Width="6" Height="6"
                                  Fill="{DynamicResource StatusGreen}"
                                  VerticalAlignment="Center" />
-                        <TextBlock Text="{Binding}"
+                        <TextBlock Grid.Column="1" Text="{Binding}" TextWrapping="Wrap"
                                    FontSize="{DynamicResource FontSizeSmall}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextSecondary}"
                                    VerticalAlignment="Center" />
-                      </StackPanel>
+                      </Grid>
                     </Border>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
@@ -327,10 +333,12 @@
           <StackPanel Spacing="8"
                       IsVisible="{Binding TotalAnalogCount, Converter={StaticResource IntToVisibility}}">
             <Grid ColumnDefinitions="*,Auto">
-              <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+              <!-- The count goes below the title when a narrow phone with large text has no room for
+                   both beside the button. A StackPanel drew it below the button. -->
+              <WrapPanel Grid.Column="0" ItemSpacing="8" VerticalAlignment="Center">
                 <TextBlock Text="ANALOG IN" Classes="sectionLabel" />
                 <TextBlock Classes="sectionCount"><Run Text="&#x00B7; " /><Run Text="{Binding ActiveAnalogCount}" /><Run Text=" / " /><Run Text="{Binding TotalAnalogCount}" /><Run Text=" ACTIVE" /></TextBlock>
-              </StackPanel>
+              </WrapPanel>
               <Button Grid.Column="1"
                       Theme="{StaticResource PillButton}"
                       Content="Select all"
