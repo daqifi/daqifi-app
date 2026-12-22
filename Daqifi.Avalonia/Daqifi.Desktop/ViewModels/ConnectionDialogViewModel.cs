@@ -50,6 +50,11 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private int _serialConsecutiveFaults;
     private int _wifiConsecutiveFaults;
 
+    // What the tests read of the two scans.
+    internal ContinuousDeviceFinder? WiFiFinder => _wifiFinder;
+    internal ContinuousDeviceFinder? SerialFinder => _serialFinder;
+    internal int SerialConsecutiveFaults => _serialConsecutiveFaults;
+
     private readonly IDialogService _dialogService;
 
     /// <summary>
@@ -635,14 +640,14 @@ public partial class ConnectionDialogViewModel : ObservableObject
     }
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.StartWiFiDiscovery
-    private void StartWiFiDiscovery() => StartWiFiFinder(clearDiscoveredDevices: true);
+    internal void StartWiFiDiscovery() => StartWiFiFinder(clearDiscoveredDevices: true);
 
     /// <summary>
     /// The WiFi counterpart of <see cref="ResumeSerialDiscoveryKeepingDiscoveredDevices"/>, for the
     /// WiFi list's failed connect (#1131): the device that failed stays listed and picked, so the
     /// user can press Connect again at once.
     /// </summary>
-    private void ResumeWiFiDiscoveryKeepingDiscoveredDevices() =>
+    internal void ResumeWiFiDiscoveryKeepingDiscoveredDevices() =>
         StartWiFiFinder(clearDiscoveredDevices: false);
 
     /// <summary>
@@ -739,7 +744,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// paths, where the list is what the user is about to press Connect on again.
     /// </remarks>
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.StartSerialDiscovery
-    private void StartSerialDiscovery() => StartSerialFinder(clearDiscoveredDevices: true);
+    internal void StartSerialDiscovery() => StartSerialFinder(clearDiscoveredDevices: true);
 
     /// <summary>
     /// Recreates the serial finder but keeps <see cref="AvailableSerialDevices"/> as it is.
@@ -750,7 +755,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// two seconds — blanking the list back to "Scanning for USB devices…" would take the retry
     /// target away from them for no gain. Upstream <c>daqifi-desktop</c> does not clear here either.
     /// </remarks>
-    private void ResumeSerialDiscoveryKeepingDiscoveredDevices() =>
+    internal void ResumeSerialDiscoveryKeepingDiscoveredDevices() =>
         StartSerialFinder(clearDiscoveredDevices: false);
 
     /// <summary>
@@ -1762,7 +1767,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// because the dialog must not hang on a wedged port.
     /// </remarks>
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.StopSerialDiscoveryAsync
-    private Task StopSerialDiscoveryAsync()
+    internal Task StopSerialDiscoveryAsync()
     {
         // Atomic take: whoever wins gets the finder, everyone else gets null and returns. A stop can
         // be started from Core's scan-loop thread (the third-fault give-up) at the same moment the UI
@@ -1806,7 +1811,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// so a running UDP discovery cycle isn't still live when the flash begins.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.StopWiFiDiscoveryAsync
-    private Task StopWiFiDiscoveryAsync()
+    internal Task StopWiFiDiscoveryAsync()
     {
         // Atomic take — see StopSerialDiscoveryAsync.
         var finder = Interlocked.Exchange(ref _wifiFinder, null);

@@ -63,7 +63,7 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
         Assert.StartsWith("Could not connect to 'Bench board'.", viewModel.Value.WiFiConnectError);
         Assert.Contains("one connection at a time", viewModel.Value.WiFiConnectError);
         Assert.Contains(device, viewModel.Value.AvailableWiFiDevices);
-        Assert.NotNull(GetPrivateField(viewModel.Value, "_wifiFinder"));
+        Assert.NotNull(viewModel.Value.WiFiFinder);
         Assert.Null(viewModel.Value.ConnectingText);
     }
 
@@ -80,7 +80,7 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
 
         Assert.False(closeRequested);
         Assert.Null(viewModel.Value.WiFiConnectError);
-        Assert.NotNull(GetPrivateField(viewModel.Value, "_wifiFinder"));
+        Assert.NotNull(viewModel.Value.WiFiFinder);
     }
 
     [Fact]
@@ -179,7 +179,7 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
 
         await viewModel.Value.ConnectCommand.ExecuteAsync(viewModel.Value.SelectedWiFiDevices);
         viewModel.Value.HandleCoreWifiDeviceDiscovered(
-            GetPrivateField(viewModel.Value, "_wifiFinder"), new DeviceDiscoveredEventArgs(BoardAt("192.0.2.11")));
+            viewModel.Value.WiFiFinder, new DeviceDiscoveredEventArgs(BoardAt("192.0.2.11")));
         await viewModel.Value.ConnectCommand.ExecuteAsync(viewModel.Value.SelectedWiFiDevices);
 
         Assert.Equal(["192.0.2.10", "192.0.2.11"], targets);
@@ -200,7 +200,7 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
 
         await viewModel.Value.ConnectCommand.ExecuteAsync(viewModel.Value.SelectedWiFiDevices);
         viewModel.Value.HandleCoreWifiDeviceDiscovered(
-            GetPrivateField(viewModel.Value, "_wifiFinder"), new DeviceDiscoveredEventArgs(BoardAt("192.0.2.10")));
+            viewModel.Value.WiFiFinder, new DeviceDiscoveredEventArgs(BoardAt("192.0.2.10")));
 
         Assert.Same(row, Assert.Single(viewModel.Value.AvailableWiFiDevices));
         Assert.Same(row, Assert.Single(viewModel.Value.SelectedWiFiDevices));
@@ -515,14 +515,6 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();
         return port;
-    }
-
-    private static object? GetPrivateField(ConnectionDialogViewModel viewModel, string fieldName)
-    {
-        var field = typeof(ConnectionDialogViewModel).GetField(
-            fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(field);
-        return field.GetValue(viewModel);
     }
 
     private static void SetPrivateField(ConnectionDialogViewModel viewModel, string fieldName, object? value)

@@ -174,7 +174,7 @@ public sealed class MdnsWifiDiscoveryTests
             mdns: new ScriptedFinder(MdnsRecord, OtherMdnsRecord));
         try
         {
-            InvokePrivate(viewModel, "StartWiFiDiscovery");
+            viewModel.StartWiFiDiscovery();
 
             Assert.True(await WaitUntilAsync(() => { lock (viewModel) { return viewModel.AvailableWiFiDevices.Count == 2; } }),
                 "The two mDNS boards were never both listed.");
@@ -201,7 +201,7 @@ public sealed class MdnsWifiDiscoveryTests
         var (viewModel, _) = DialogWith(broadcast: new ScriptedFinder(), mdns: new ScriptedFinder(first, second));
         try
         {
-            InvokePrivate(viewModel, "StartWiFiDiscovery");
+            viewModel.StartWiFiDiscovery();
 
             Assert.True(await WaitUntilAsync(() => { lock (viewModel) { return viewModel.AvailableWiFiDevices.Count == 2; } }),
                 "The two mDNS boards without a serial number were never both listed.");
@@ -226,7 +226,7 @@ public sealed class MdnsWifiDiscoveryTests
         var (viewModel, maxListed) = DialogWith(broadcast, mdns);
         try
         {
-            InvokePrivate(viewModel, "StartWiFiDiscovery");
+            viewModel.StartWiFiDiscovery();
 
             // Well past the miss threshold (2) of passes without the broadcast reply.
             Assert.True(await WaitUntilAsync(() => Volatile.Read(ref broadcast.PassCount) >= 8), "The scan did not run.");
@@ -334,13 +334,6 @@ public sealed class MdnsWifiDiscoveryTests
         }
 
         return condition();
-    }
-
-    private static void InvokePrivate(ConnectionDialogViewModel viewModel, string methodName)
-    {
-        var method = typeof(ConnectionDialogViewModel).GetMethod(methodName, BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(method);
-        method.Invoke(viewModel, null);
     }
 
     private static void SetPrivateField(ConnectionDialogViewModel viewModel, string fieldName, object? value)

@@ -245,9 +245,7 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
             "_createWifiFinder",
             (Func<WifiDeviceFinder>)(() => new BlockingWiFiFinder(passCanFinish.Task)));
         SetPrivateField(viewModel.Value, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
-        typeof(ConnectionDialogViewModel)
-            .GetMethod("StartWiFiDiscovery", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(viewModel.Value, null);
+        viewModel.Value.StartWiFiDiscovery();
 
         Assert.False(viewModel.Value.IsCommandRunning);
 
