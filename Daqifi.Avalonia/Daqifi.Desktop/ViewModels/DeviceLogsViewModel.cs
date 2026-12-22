@@ -1419,7 +1419,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     $"{fileName} has no usable readings. No CSV was written.{DescribeIncompleteData(result)}",
                     IsFailure: false, IsExport: true);
             }
-            var why = result is { ReadingsDropped: > 0 }
+            var why = result is { ReadingsNotScaled: > 0 }
+                ? $"The scale expression of the recording gave no valid result for any reading in {fileName}"
+                : result is { ReadingsDropped: > 0 }
                 ? $"Every reading in {fileName} was NaN (it had no numeric value)"
                 : $"{fileName} holds no samples";
             return new ImportOutcome("Export Complete", $"{why}, so no CSV was written.", IsFailure: false, IsExport: true);

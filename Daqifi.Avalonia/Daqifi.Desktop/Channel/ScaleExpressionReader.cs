@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using NCalc;
 using NCalc.Exceptions;
@@ -6,7 +7,8 @@ namespace Daqifi.Desktop.Channel;
 
 /// <summary>
 /// The one place that turns the text of a SCALING box into an NCalc expression and evaluates it.
-/// The check at entry and the scaling of each sample both use it, so they cannot disagree (#1276).
+/// The check at entry, the scaling of each live sample and the import of an SD card log (#1345) all
+/// use it, so they cannot disagree (#1276).
 /// </summary>
 internal static partial class ScaleExpressionReader
 {
@@ -106,6 +108,34 @@ internal static partial class ScaleExpressionReader
     {
         expression.Parameters["x"] = x;
         return Convert.ToDouble(expression.Evaluate());
+    }
+
+    /// <summary>
+    /// Scales one value. False when a valid expression has no finite result for this value (the root
+    /// of a negative number, 1 / x at zero); the caller must then drop the value (#540).
+    /// </summary>
+    /// <param name="reason">Why there is no result, for the log; otherwise empty.</param>
+    internal static bool TryScale(Expression expression, double x, out double scaled, out string reason)
+    {
+        reason = string.Empty;
+        try
+        {
+            scaled = Evaluate(expression, x);
+            if (double.IsFinite(scaled))
+            {
+                return true;
+            }
+
+            reason = $"the scale expression gave {scaled.ToString("R", CultureInfo.InvariantCulture)} " +
+                     $"for the input {x.ToString("R", CultureInfo.InvariantCulture)}";
+        }
+        catch (Exception ex)
+        {
+            scaled = double.NaN;
+            reason = $"the scale expression failed: {ex.Message}";
+        }
+
+        return false;
     }
 
     // NCalc's two forms of string (with \ as the escape) and its two forms of delimited name.

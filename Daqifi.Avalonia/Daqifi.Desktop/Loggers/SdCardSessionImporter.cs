@@ -15,6 +15,7 @@ using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels; // SdCardFailureClassifier.ClassifyLocalStorageFault (a full disk is not an Error)
 using EFCore.BulkExtensions;
 using Microsoft.EntityFrameworkCore;
+using NCalc;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -139,6 +140,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         var recordedChannels = string.IsNullOrWhiteSpace(fileSerial)
             ? null
             : _channelStore.Find(fileSerial, Path.GetFileName(filePath));
+        var scales = recordedChannels?.Scales;
         if (RecordedAnalog(recordedChannels) is { } analog)
         {
             var width = await AnalogWidthAsync(logSession, ct);
@@ -150,12 +152,13 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             else
             {
                 LogRecordDoesNotFit(logSession.FileName, width, analog);
+                scales = null;
             }
         }
 
         return await ImportSessionAsync(
             logSession, progress, ct,
-            new ImportChannelHints(recordedChannels?.Digital, DeviceAnalogPortCount: 0), feedback);
+            new ImportChannelHints(recordedChannels?.Digital, DeviceAnalogPortCount: 0, Scales: scales), feedback);
     }
 
     /// <inheritdoc />
@@ -186,6 +189,12 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 $"Device {device.DeviceSerialNo} is not connected or reported no analog channels, so " +
                 $"'{fileName}' cannot be converted to volts. The import was not started.");
         }
+
+        // Also before the download, because a disconnect clears the channels. Only for a sentence to
+        // the user: the expressions on the device now are never used for a log, because they can
+        // have changed since it was recorded (#1345).
+        var deviceHasScaling = device.DataChannels.ToList()
+            .Any(channel => channel is { IsAnalog: true, AppliesScaling: true });
 
         // Download to temp file, bounded by a stall watchdog. Core exposes no timeout on either
         // public DownloadSdCardFileAsync overload, so the desktop has to impose the bound itself or
@@ -256,6 +265,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             var nameIsUnique = device.SdCardFiles.Count(f =>
                 string.Equals(f.FileName, leafName, StringComparison.OrdinalIgnoreCase)) <= 1;
             var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName, nameIsUnique);
+            var scales = recordedChannels?.Scales;
             var feedback = new ParseFeedback();
             var parseOptions = new SdCardParseOptions
             {
@@ -293,6 +303,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 // A record of another size cannot be the set that wrote the log. Parse again
                 // without it, so the values are named and scaled by position, and say so.
                 LogRecordDoesNotFit(logSession.FileName, width, analog);
+                scales = null;
                 fileStream.Position = 0;
                 logSession = await SdCardLogFile.ParseAsync(
                     fileStream, downloadResult.FileName, parseOptions with { AnalogChannelNumbers = null }, ct);
@@ -327,7 +338,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 
             var result = await ImportSessionAsync(
                 logSession, progress, ct,
-                new ImportChannelHints(recordedChannels?.Digital, deviceConfig.AnalogPortCount, sameNameElsewhere), feedback);
+                new ImportChannelHints(
+                    recordedChannels?.Digital, deviceConfig.AnalogPortCount, sameNameElsewhere, scales, deviceHasScaling),
+                feedback);
 
             _logger.Information(
                 $"Imported '{fileName}' from device {device.DeviceSerialNo}: " +
@@ -729,7 +742,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 "factor.");
         }
 
-        var (samplesProcessed, readingsDropped, channelCount, analogSource, rawCounts) = await WriteSamplesAsync(
+        var (samplesProcessed, readingsDropped, channelCount, analogSource, rawCounts, scaling) = await WriteSamplesAsync(
             logSession, session, timestampQuality, hints, progress, ct);
 
         _logger.Information($"Imported {samplesProcessed} samples for session '{session.Name}' (ID={session.ID})");
@@ -742,6 +755,14 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             _logger.Warning(
                 $"SD card import of '{logSession.FileName}' left out {readingsDropped:N0} reading(s) of NaN, " +
                 "which the database cannot store; every other reading was written.");
+        }
+
+        if (scaling.Rejected > 0)
+        {
+            // Once per import, as for NaN: a bad expression can reject every sample of a long log.
+            _logger.Warning(
+                $"SD card import of '{logSession.FileName}' left out {scaling.Rejected:N0} reading(s) that the " +
+                $"recorded scale expression could not scale. The first: {scaling.FirstRejection}.");
         }
 
         if (timestampQuality.HasDegenerateTimeAxis)
@@ -777,7 +798,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 $"DeviceConfig present: {config != null}. Removing the empty session row.");
 
             // A log whose every reading was NaN held samples, so "no samples" would be untrue.
-            var whyEmpty = readingsDropped > 0
+            var whyEmpty = scaling.Rejected > 0
+                ? "The scale expression of the recording gave no valid result for any reading, so nothing could be stored"
+                : readingsDropped > 0
                 ? "Every reading in the log was NaN (it had no numeric value), so nothing could be stored"
                 : truncated || skipped > 0 ? "No complete readings could be recovered" : "The log contained no samples";
 
@@ -830,6 +853,21 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     : AnalogNamesByPosition;
             }
 
+            // Scaled and unscaled values look the same, so say which one this is (#1345).
+            if (scaling.Rejected > 0)
+            {
+                outcomeGuidance = $"{ReadingsNotScaledLeftOut} {outcomeGuidance}".TrimEnd();
+            }
+
+            if (scaling.NotUsed)
+            {
+                outcomeGuidance = $"{RecordedScalingNotUsed} {outcomeGuidance}".TrimEnd();
+            }
+            else if (hints is { Scales: null, DeviceHasScaling: true } && analogSource != AnalogChannelSource.None)
+            {
+                outcomeGuidance = $"{NoRecordOfScaling} {outcomeGuidance}".TrimEnd();
+            }
+
             // Counts must never read as volts (#801). The plot axis and the CSV header say so too.
             if (rawCounts)
             {
@@ -852,6 +890,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             SamplesImported = samplesProcessed,
             ChannelCount = channelCount,
             ReadingsDropped = readingsDropped,
+            ReadingsNotScaled = scaling.Rejected,
             SessionPersisted = sessionPersisted,
             OutcomeGuidance = outcomeGuidance
         };
@@ -870,6 +909,24 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     private const string NaNReadingsLeftOut =
         "Some readings in the log were NaN (they had no numeric value) and were left out; "
         + "every other reading was imported.";
+
+    /// <summary>
+    /// What the user is told when the app has no record of the scaling of a log and the device has a
+    /// channel with SCALING on now (#1345): the log is from another computer, or from before the app
+    /// kept the scaling.
+    /// </summary>
+    internal const string NoRecordOfScaling =
+        "The log was imported without scaling: the app has no record of the scale expressions that "
+        + "were on during the recording.";
+
+    /// <summary>What the user is told when a recorded scale expression was not used (#1345).</summary>
+    internal const string RecordedScalingNotUsed =
+        "The log was imported without scaling for one or more channels: the app could not use the "
+        + "scale expression of the recording.";
+
+    /// <summary>What the user is told when a scale expression had no result for some readings (#1345).</summary>
+    internal const string ReadingsNotScaledLeftOut =
+        "The scale expression gave no valid result for some readings, and they were left out.";
 
     /// <summary>What the user is told when the analog values could not be scaled to volts (#801).</summary>
     internal const string CalibrationUnknownRawCounts =
@@ -909,10 +966,23 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// Another folder on the card holds a log of the same name, and the app could not tell which
     /// channels this one recorded, so its analog values were kept as raw counts (#1085).
     /// </param>
+    /// <param name="Scales">
+    /// The scale expressions of the recording by analog channel number (#1345), or <c>null</c> when
+    /// its scaling is not known.
+    /// </param>
+    /// <param name="DeviceHasScaling">Whether a channel of the connected device has scaling on now.</param>
     internal sealed record ImportChannelHints(
         IReadOnlyList<int>? Digital = null,
         int DeviceAnalogPortCount = 0,
-        bool SameNameInAnotherFolder = false);
+        bool SameNameInAnotherFolder = false,
+        IReadOnlyDictionary<int, string>? Scales = null,
+        bool DeviceHasScaling = false);
+
+    /// <summary>What the scale expressions of the recording did in an import (#1345).</summary>
+    /// <param name="NotUsed">A channel of the log has a recorded expression that was not used.</param>
+    /// <param name="Rejected">How many readings an expression had no valid result for.</param>
+    /// <param name="FirstRejection">Why, for the first of them.</param>
+    private sealed record ScalingOutcome(bool NotUsed, long Rejected, string FirstRejection);
 
     /// <summary>
     /// The analog channels of <paramref name="recorded"/> to give the parse, or <c>null</c> when
@@ -1014,7 +1084,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// Parses <paramref name="logSession"/> and bulk-inserts its samples against
     /// <paramref name="session"/>, returning how many were committed, how many NaN readings were
     /// left out because the database cannot store them, how many channels got samples, where
-    /// the analog channel numbers came from, and whether the analog values are raw counts.
+    /// the analog channel numbers came from, whether the analog values are raw counts, and what the
+    /// scale expressions of the recording did.
     /// </summary>
     /// <remarks>
     /// <para>Extracted from <see cref="ImportSessionAsync"/> so the whole parse can sit inside one
@@ -1035,7 +1106,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// <para>Time points (#800). In a log with analog values, an entry with no analog values gets no
     /// digital row either, so every channel has one row per analog time point.</para>
     /// </remarks>
-    private async Task<(long Written, long NaNDropped, int Channels, AnalogChannelSource AnalogSource, bool RawCounts)> WriteSamplesAsync(
+    private async Task<(long Written, long NaNDropped, int Channels, AnalogChannelSource AnalogSource, bool RawCounts, ScalingOutcome Scaling)> WriteSamplesAsync(
         SdCardLogSession logSession,
         LoggingSession session,
         ImportTimestampQuality timestampQuality,
@@ -1077,6 +1148,38 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         bool RawCounts() => !logSession.RawAdcCodesScaled
                             && analogChannels != null
                             && allValuesAreRawCodes;
+
+        // The scale expression of each channel of the log, compiled one time on first use, or null.
+        // The recording's own (#1345): a sample of a live recording is scaled by the same evaluator.
+        var scaleOf = new Dictionary<int, Expression?>();
+        var scaledChannels = new HashSet<string>(StringComparer.Ordinal);
+        var scalingNotUsed = false;
+        long scaleRejected = 0;
+        var firstRejection = string.Empty;
+
+        Expression? ScaleFor(int channel)
+        {
+            if (hints.Scales is not { Count: > 0 } recorded)
+            {
+                return null;
+            }
+
+            if (!scaleOf.TryGetValue(channel, out var scale))
+            {
+                if (recorded.TryGetValue(channel, out var text)
+                    && !AbstractChannel.TryReadScaleExpression(text, out scale, out var error))
+                {
+                    scalingNotUsed = true;
+                    _logger.Warning(
+                        $"SD card file '{logSession.FileName}': the recorded scale expression of AI{channel} " +
+                        $"was refused ({error}), so the values of that channel are not scaled.");
+                }
+
+                scaleOf[channel] = scale;
+            }
+
+            return scale;
+        }
 
         // What the Sessions row says now. The row is created in volts; each batch that changes the
         // answer writes it in the transaction that commits the batch, so a session whose import
@@ -1127,8 +1230,21 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 return;
             }
 
+            // A channel is scaled or not from its first row, so the first batch with a new scaled
+            // channel also writes the list that says so. A session whose import stops then never
+            // shows scaled values as volts (#1345), as for raw counts below.
+            SessionDeviceMetadata? scaledList = null;
+            if (scaledChannels.Count > 0)
+            {
+                var listed = committedChannels.Union(batch.Select(sample => sample.ChannelName), StringComparer.Ordinal).ToList();
+                if (listed.Count > committedChannels.Count)
+                {
+                    scaledList = ChannelList(session.ID, deviceSerialNo, deviceName, listed, scaledChannels, samplingFrequencyHz: 0);
+                }
+            }
+
             var rawCounts = RawCounts();
-            await FlushBatchAsync(batch, ct, rawCounts == persistedRawCounts ? null : (session.ID, rawCounts));
+            await FlushBatchAsync(batch, ct, rawCounts == persistedRawCounts ? null : (session.ID, rawCounts), scaledList);
             persistedRawCounts = rawCounts;
             // Only a committed row puts its channel in the list (#1158): a channel whose rows are
             // still in the buffer when an import stops has no row, and a listed channel with no row
@@ -1199,7 +1315,34 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     // position rather than being dropped. Firmware writes every enabled channel in
                     // each analog entry, so this does not occur in a device log.
                     var channel = i < entryChannels!.Count ? entryChannels[i] : i;
-                    AddSample($"AI{channel}", ChannelType.Analog, channel, entry.AnalogValues[i], entry);
+                    var name = $"AI{channel}";
+                    var value = entry.AnalogValues[i];
+                    if (ScaleFor(channel) is { } scale)
+                    {
+                        if (entry.SourceAnalogValueUnit == SdCardAnalogValueUnit.RawAdcCodes && !logSession.RawAdcCodesScaled)
+                        {
+                            // The expression is for volts, and this value is a raw count (#801).
+                            scalingNotUsed = true;
+                        }
+                        else if (ScaleExpressionReader.TryScale(scale, value, out var scaled, out var reason))
+                        {
+                            value = scaled;
+                            scaledChannels.Add(name);
+                        }
+                        else
+                        {
+                            // Left out, as in a live recording (#540): the volts must not go in a
+                            // column of scaled values.
+                            if (scaleRejected++ == 0)
+                            {
+                                firstRejection = $"AI{channel}, {reason}";
+                            }
+
+                            continue;
+                        }
+                    }
+
+                    AddSample(name, ChannelType.Analog, channel, value, entry);
                 }
 
                 // An entry that gets digital rows is a time point of every channel (#800).
@@ -1256,7 +1399,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 
             // Flush remaining samples
             await FlushAsync(onlyIfFull: false);
-            ListChannels(session, deviceSerialNo, deviceName, committedChannels, RateOf(logSession, rate));
+            ListChannels(session, ChannelList(
+                session.ID, deviceSerialNo, deviceName, committedChannels, scaledChannels, RateOf(logSession, rate)));
         }
         catch (Exception ex)
         {
@@ -1295,7 +1439,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 LogImportFailure(ex, parseFailure,
                     $"SD card import of '{logSession.FileName}' failed after {samplesProcessed} samples; " +
                     $"session {session.ID} keeps them and is flagged as an incomplete import");
-                ListChannels(session, deviceSerialNo, deviceName, committedChannels, RateOf(logSession, rate));
+                ListChannels(session, ChannelList(
+                    session.ID, deviceSerialNo, deviceName, committedChannels, scaledChannels, RateOf(logSession, rate)));
                 FinalizeSession(
                     session, samplesProcessed, SessionStatus.ImportFailed, SessionNameFor(session, analogSource), RawCounts());
             }
@@ -1304,7 +1449,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         }
 
         // Every channel with a colour got at least one sample: a colour is given on first use.
-        return (samplesProcessed, readingsDropped, channelColors.Count, analogSource, RawCounts());
+        return (samplesProcessed, readingsDropped, channelColors.Count, analogSource, RawCounts(),
+            new ScalingOutcome(scalingNotUsed, scaleRejected, firstRejection));
     }
 
     /// <summary>Writes where an import's analog names came from (#777).</summary>
@@ -1404,9 +1550,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// recorded session writes its list when it starts (<c>LoggingManager</c>); an import knows its
     /// channels only at the end.
     /// <para>
-    /// Each channel's input is its stored name and it is not scaled, so the CSV headers and the units
-    /// are the same as for an import with no list. The log states its timestamp clock, not the rate
-    /// it was recorded at, so the rate comes from the steps between its timestamps
+    /// The log states its timestamp clock, not the rate it was recorded at, so the rate comes from the steps between its timestamps
     /// (<see cref="ImportedSampleRate"/>, #1214); 0 when they are not regular, which every reader
     /// takes as not known. A failure here costs only load time, so it is a warning and the import
     /// goes on.
@@ -1414,33 +1558,21 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// <para>The row is also put on the session object, which the caller adds to the session list
     /// after the import, so the list row shows the rate at once and not only after a restart.</para>
     /// </summary>
-    private void ListChannels(
-        LoggingSession session, string deviceSerialNo, string deviceName, ICollection<string> channelNames, int samplingFrequencyHz)
+    private void ListChannels(LoggingSession session, SessionDeviceMetadata? metadata)
     {
-        var sessionId = session.ID;
-
         // An import that wrote no row removes its session, so it needs no list.
-        if (channelNames.Count == 0)
+        if (metadata is null)
         {
             return;
         }
 
         try
         {
-            var metadata = new SessionDeviceMetadata
-            {
-                LoggingSessionID = sessionId,
-                DeviceSerialNo = deviceSerialNo,
-                DeviceName = deviceName,
-                SamplingFrequencyHz = samplingFrequencyHz,
-                Channels = SessionDeviceMetadata.SerializeChannels(
-                    channelNames.Select(name => new RecordedChannel(name, name, Scaled: false)))
-            };
-
             using (var context = _loggingContext.CreateDbContext())
+            using (var transaction = context.Database.BeginTransaction())
             {
-                context.SessionDeviceMetadata.Add(metadata);
-                context.SaveChanges();
+                ReplaceChannelList(context, metadata);
+                transaction.Commit();
             }
 
             // Not published yet: nothing binds to the session until the caller lists it.
@@ -1448,8 +1580,38 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         }
         catch (Exception ex)
         {
-            _logger.Warning($"Could not store the channel list of imported session {sessionId}: {ex.Message}");
+            _logger.Warning($"Could not store the channel list of imported session {session.ID}: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// The device row of an import, or <c>null</c> with no channel to list. Each channel's input is
+    /// its stored name. A channel in <paramref name="scaledChannels"/> has the mark that a recording
+    /// to the app gives a scaled channel, so its CSV header and its unit are the same (#1345).
+    /// </summary>
+    private static SessionDeviceMetadata? ChannelList(
+        int sessionId, string deviceSerialNo, string deviceName,
+        ICollection<string> channelNames, HashSet<string> scaledChannels, int samplingFrequencyHz) =>
+        channelNames.Count == 0
+            ? null
+            : new SessionDeviceMetadata
+            {
+                LoggingSessionID = sessionId,
+                DeviceSerialNo = deviceSerialNo,
+                DeviceName = deviceName,
+                SamplingFrequencyHz = samplingFrequencyHz,
+                Channels = SessionDeviceMetadata.SerializeChannels(
+                    channelNames.Select(name => new RecordedChannel(name, name, scaledChannels.Contains(name))))
+            };
+
+    /// <summary>Writes <paramref name="metadata"/> over the row a batch of the same import wrote before, if any.</summary>
+    private static void ReplaceChannelList(LoggingContext context, SessionDeviceMetadata metadata)
+    {
+        context.SessionDeviceMetadata
+            .Where(m => m.LoggingSessionID == metadata.LoggingSessionID && m.DeviceSerialNo == metadata.DeviceSerialNo)
+            .ExecuteDelete();
+        context.SessionDeviceMetadata.Add(metadata);
+        context.SaveChanges();
     }
 
     /// <summary>The rate of the log from its timestamps (#1214), written to the app log.</summary>
@@ -1625,8 +1787,10 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// When set, the session whose <c>AnalogValuesAreRawCounts</c> is written in the same
     /// transaction as the batch, so the batch is never committed under the wrong unit (#801).
     /// </param>
+    /// <param name="channelList">When set, written in the same transaction, for the same reason (#1345).</param>
     private async Task FlushBatchAsync(
-        List<DataSample> batch, CancellationToken ct, (int SessionId, bool RawCounts)? units = null)
+        List<DataSample> batch, CancellationToken ct, (int SessionId, bool RawCounts)? units = null,
+        SessionDeviceMetadata? channelList = null)
     {
         ct.ThrowIfCancellationRequested();
 
@@ -1636,6 +1800,10 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         {
             context.Sessions.Where(s => s.ID == u.SessionId)
                 .ExecuteUpdate(set => set.SetProperty(s => s.AnalogValuesAreRawCounts, u.RawCounts));
+        }
+        if (channelList != null)
+        {
+            ReplaceChannelList(context, channelList);
         }
         context.BulkInsert(batch);
         transaction.Commit();
@@ -1698,6 +1866,12 @@ public sealed class SdCardImportResult
     /// the SD card CSV export can tell a log of NaN readings from an empty one (#334).
     /// </summary>
     public long ReadingsDropped { get; init; }
+
+    /// <summary>
+    /// How many readings the import left out because the scale expression of the recording gave no
+    /// valid result for them (#1345).
+    /// </summary>
+    public long ReadingsNotScaled { get; init; }
 
     /// <summary>Core discarded an incomplete final record. Keep all preceding complete samples.</summary>
     public bool TruncatedFinalRow { get; init; }

@@ -2160,6 +2160,13 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // above says nothing about. A start over that cap is refused, not clamped (#272).
             HoldRateToCurrentConfigurationCap(coreDevice, busyDeadline);
 
+            // The board writes raw counts and does not know the scaling, so the record of the log
+            // keeps the expressions that are on now (#1345). An expression that is refused is not
+            // on, as in a recording to the app.
+            var scales = DataChannels.ToList()
+                .Where(channel => channel is { IsAnalog: true, AppliesScaling: true })
+                .ToDictionary(channel => channel.Index, channel => channel.ScaleExpression);
+
             // The Core package resumes StartSdCardLoggingAsync continuations on the caller's
             // synchronization context. Running it on the thread pool prevents UI deadlocks.
             var recording = Task.Run(() => coreDevice.StartSdCardLoggingAsync(format: SdCardLogFormat)).GetAwaiter().GetResult();
@@ -2170,7 +2177,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             SdCardLogChannelStore.Default.Record(
                 DeviceSerialNo,
                 recording.FileName,
-                new SdCardLogChannels(recording.AnalogChannelNumbers, recording.DigitalChannelNumbers));
+                new SdCardLogChannels(recording.AnalogChannelNumbers, recording.DigitalChannelNumbers, scales));
 
             IsLoggingToSdCard = coreDevice.IsLoggingToSdCard;
             IsStreaming = true; // We're streaming to SD card
