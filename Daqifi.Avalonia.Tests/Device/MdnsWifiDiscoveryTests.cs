@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
@@ -176,14 +177,33 @@ public sealed class MdnsWifiDiscoveryTests
             viewModel.StartWiFiDiscovery();
 
             await Eventually.True(
-                () => { lock (viewModel) { return viewModel.AvailableWiFiDevices.Count == 2; } },
+                () => viewModel.UiThread.Read(() => viewModel.AvailableWiFiDevices.Count == 2),
                 "The two mDNS boards were never both listed.");
-            lock (viewModel)
+            viewModel.UiThread.Invoke(() =>
             {
                 Assert.Equal(
                     [OtherMdnsRecord.SerialNumber, MdnsRecord.SerialNumber],
                     viewModel.AvailableWiFiDevices.Select(d => d.DeviceSerialNo).Order());
-            }
+            });
+        }
+        finally
+        {
+            viewModel.Close();
+        }
+    }
+
+    [Fact]
+    public async Task The_connect_dialog_changes_its_list_on_the_ui_thread_only()
+    {
+        var (viewModel, _) = DialogWith(broadcast: new ScriptedFinder(), mdns: new ScriptedFinder(MdnsRecord));
+        var changes = new ConcurrentBag<bool>();
+        viewModel.AvailableWiFiDevices.CollectionChanged += (_, _) => changes.Add(viewModel.UiThread.IsCurrent);
+        try
+        {
+            viewModel.StartWiFiDiscovery();
+
+            await Eventually.True(() => !changes.IsEmpty, "The board was never listed.");
+            Assert.DoesNotContain(false, changes);
         }
         finally
         {
@@ -204,12 +224,12 @@ public sealed class MdnsWifiDiscoveryTests
             viewModel.StartWiFiDiscovery();
 
             await Eventually.True(
-                () => { lock (viewModel) { return viewModel.AvailableWiFiDevices.Count == 2; } },
+                () => viewModel.UiThread.Read(() => viewModel.AvailableWiFiDevices.Count == 2),
                 "The two mDNS boards without a serial number were never both listed.");
-            lock (viewModel)
+            viewModel.UiThread.Invoke(() =>
             {
                 Assert.Equal(["192.168.1.60", "192.168.1.61"], viewModel.AvailableWiFiDevices.Select(d => d.IpAddress).Order());
-            }
+            });
         }
         finally
         {
@@ -231,12 +251,12 @@ public sealed class MdnsWifiDiscoveryTests
 
             // Well past the miss threshold (2) of passes without the broadcast reply.
             await Eventually.True(() => Volatile.Read(ref broadcast.PassCount) >= 8, "The scan did not run.");
-            lock (viewModel)
+            viewModel.UiThread.Invoke(() =>
             {
                 var listed = Assert.Single(viewModel.AvailableWiFiDevices);
                 Assert.Equal(BroadcastReply.SerialNumber, listed.DeviceSerialNo);
                 Assert.Equal(1, maxListed.Value);
-            }
+            });
         }
         finally
         {
@@ -270,11 +290,10 @@ public sealed class MdnsWifiDiscoveryTests
 
     private static (ConnectionDialogViewModel ViewModel, Counter MaxListed) DialogWith(ScriptedFinder broadcast, ScriptedFinder mdns)
     {
-        var viewModel = new ConnectionDialogViewModel(null!);
+        var viewModel = new ConnectionDialogViewModel(null!) { UiThread = new TestUiThread() };
         var maxListed = new Counter();
         viewModel.AvailableWiFiDevices.CollectionChanged += (_, _) =>
             maxListed.Value = Math.Max(maxListed.Value, viewModel.AvailableWiFiDevices.Count);
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => { lock (viewModel) { action(); } }));
         SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new BroadcastAdapter(broadcast)));
         SetPrivateField(viewModel, "_createMdnsFinder", (Func<IDeviceFinder?>)(() => mdns));
         SetPrivateField(viewModel, "_wifiScanInterval", TimeSpan.FromMilliseconds(10));

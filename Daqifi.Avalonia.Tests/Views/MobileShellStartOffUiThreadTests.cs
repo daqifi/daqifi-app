@@ -203,9 +203,6 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
     {
         Daqifi.Desktop.App.InitializeMobile();
         using var pane = new ChannelsPaneViewModel();
-        typeof(ChannelsPaneViewModel)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(pane, (Action<Action>)(action => action()));
         var tile = Assert.Single(pane.AnalogInputs, t => t.Name == "AI0");
         Assert.False(pane.IsSelectionLocked);
         Assert.True(pane.ToggleChannelCommand.CanExecute(tile));
@@ -240,13 +237,10 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
     public void A_tap_during_a_preview_start_restarts_the_preview_with_it_when_the_start_ends()
     {
         Daqifi.Desktop.App.InitializeMobile();
-        using var pane = new ChannelsPaneViewModel(_shell);
-        typeof(ChannelsPaneViewModel)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(pane, (Action<Action>)(action => action()));
-        typeof(ChannelsPaneViewModel)
-            .GetField("_postToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(pane, (Action<Action>)(action => SynchronizationContext.Current!.Post(_ => action(), null)));
+        using var pane = new ChannelsPaneViewModel(_shell)
+        {
+            UiThread = new TestUiThread { IsThisThread = true, PostTo = action => _uiThread.Post(_ => action(), null) },
+        };
         var tile = Assert.Single(pane.AnalogInputs, t => t.Name == "AI0");
         Assert.True(tile.IsActive, "Arrangement: every input is selected.");
 
@@ -287,13 +281,10 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
     public void A_tap_between_the_start_end_and_the_apply_joins_the_kept_taps()
     {
         Daqifi.Desktop.App.InitializeMobile();
-        using var pane = new ChannelsPaneViewModel(_shell);
-        typeof(ChannelsPaneViewModel)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(pane, (Action<Action>)(action => action()));
-        typeof(ChannelsPaneViewModel)
-            .GetField("_postToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(pane, (Action<Action>)(action => SynchronizationContext.Current!.Post(_ => action(), null)));
+        using var pane = new ChannelsPaneViewModel(_shell)
+        {
+            UiThread = new TestUiThread { IsThisThread = true, PostTo = action => _uiThread.Post(_ => action(), null) },
+        };
         var ai0 = Assert.Single(pane.AnalogInputs, t => t.Name == "AI0");
         var ai1 = Assert.Single(pane.AnalogInputs, t => t.Name == "AI1");
 
@@ -328,9 +319,6 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
     {
         Daqifi.Desktop.App.InitializeMobile();
         using var pane = new ChannelsPaneViewModel(_shell);
-        typeof(ChannelsPaneViewModel)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(pane, (Action<Action>)(action => action()));
         var tile = Assert.Single(pane.AnalogInputs, t => t.Name == "AI0");
         _shell.RecordStream = true;
 

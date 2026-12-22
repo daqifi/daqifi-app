@@ -316,15 +316,10 @@ public class ConnectionDialogSerialConnectErrorTests : IDisposable
         await task;
     }
 
-    /// <summary>
-    /// Builds a view model with no bootloader watcher and its UI marshal replaced by a direct call —
-    /// outside a running Avalonia app <c>Dispatcher.UIThread</c> is never pumped, so the production
-    /// marshal's blocking <c>Invoke</c> would never return.
-    /// </summary>
+    /// <summary>Builds a view model with no bootloader watcher.</summary>
     private static ClosingViewModel CreateViewModel()
     {
         var viewModel = new ConnectionDialogViewModel(null!, null);
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
         return new ClosingViewModel(viewModel);
     }
 

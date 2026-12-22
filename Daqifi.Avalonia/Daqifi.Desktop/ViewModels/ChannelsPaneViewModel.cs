@@ -44,28 +44,8 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     /// </summary>
     private readonly List<INotifyPropertyChanged> _labelSources = [];
 
-    /// <summary>
-    /// Runs a rebuild on the UI thread: at once when the caller is on it, else posted. A field so a
-    /// test can run it inline, because the test project pumps no dispatcher (the same seam as
-    /// <c>ConnectionDialogViewModel._marshalToUiThread</c>).
-    /// </summary>
-    private Action<Action> _marshalToUiThread = static action =>
-    {
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            action();
-        }
-        else
-        {
-            Dispatcher.UIThread.Post(action);
-        }
-    };
-
-    /// <summary>
-    /// Runs an action later on the UI thread, after the work that is running now. A field so a test
-    /// can pump it, for the same reason as <see cref="_marshalToUiThread"/>.
-    /// </summary>
-    private Action<Action> _postToUiThread = static action => Dispatcher.UIThread.Post(action);
+    /// <summary>How the pane reaches the UI thread, which owns its tiles.</summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
 
     /// <summary>
     /// The channel changes taken while the shell starts a live preview (#1168, #1255): for each channel, the
@@ -306,7 +286,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     {
         if (e.PropertyName == nameof(IChannelSelectionHost.IsStartingRun))
         {
-            _marshalToUiThread(() =>
+            UiThread.RunOrPost(() =>
             {
                 NotifySelectionCommandsChanged();
                 OnPropertyChanged(nameof(ShowSelectionLockNotice));
@@ -315,7 +295,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
                 {
                     // Posted, as on the phone: the desktop shell completes the start (FinishStart)
                     // after IsStartingRun ends, and the change must see the preview running (#1255).
-                    _postToUiThread(ApplyQueuedChanges);
+                    UiThread.Post(ApplyQueuedChanges);
                 }
             });
         }
@@ -377,7 +357,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     /// <summary>A device start began or ended off the UI thread (#887).</summary>
     // Downstream-only: no upstream counterpart.
     private void OnStreamStartChanged() =>
-        _marshalToUiThread(() =>
+        UiThread.RunOrPost(() =>
         {
             IsStreamStarting = StreamStartInProgress.IsActive;
             IsSelectionLocked = ReadSelectionLocked();
@@ -385,7 +365,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
             {
                 // Posted: the shell completes the start (IsStreaming) after the start ends, and the
                 // change must see the preview running to restart it.
-                _postToUiThread(ApplyQueuedChanges);
+                UiThread.Post(ApplyQueuedChanges);
             }
         });
 
@@ -396,7 +376,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         {
             // Marshal to the UI thread — Active can be toggled from background
             // threads (e.g., disk-space monitor stopping a session).
-            _marshalToUiThread(() => IsSelectionLocked = ReadSelectionLocked());
+            UiThread.RunOrPost(() => IsSelectionLocked = ReadSelectionLocked());
         }
     }
 
@@ -418,7 +398,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
             // thread. Matches OnLoggingManagerPropertyChanged and the Devices/DeviceLogs
             // handlers; on desktop (already UI-thread) CheckAccess short-circuits so
             // there's no behavior change (adversarial audit hardening).
-            _marshalToUiThread(Rebuild);
+            UiThread.RunOrPost(Rebuild);
         }
     }
 
@@ -431,7 +411,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     {
         if (e.PropertyName == nameof(Daqifi.Desktop.Device.IStreamingDevice.ShortLabel))
         {
-            _marshalToUiThread(Rebuild);
+            UiThread.RunOrPost(Rebuild);
         }
     }
 
@@ -454,7 +434,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.RequestSectionReshuffle
     internal void RequestSectionReshuffle()
     {
-        Dispatcher.UIThread.Post(Rebuild, DispatcherPriority.Background);
+        UiThread.Post(Rebuild, DispatcherPriority.Background);
     }
 
     /// <summary>
@@ -472,19 +452,11 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         if (_disposed) return;
         if (Interlocked.Exchange(ref _countsRefreshPending, 1) == 1) return;
 
-        try
+        UiThread.Post(() =>
         {
-            Dispatcher.UIThread.Post(() =>
-            {
-                Volatile.Write(ref _countsRefreshPending, 0);
-                if (!_disposed) RecomputeCounts();
-            }, DispatcherPriority.Background);
-        }
-        catch (Exception)
-        {
-            // Dispatcher unavailable / shutting down — the counts no longer have a view to update.
             Volatile.Write(ref _countsRefreshPending, 0);
-        }
+            if (!_disposed) RecomputeCounts();
+        }, DispatcherPriority.Background);
     }
 
     /// <summary>1 while a recount posted by <see cref="RequestCountsRefresh"/> has not run yet.</summary>

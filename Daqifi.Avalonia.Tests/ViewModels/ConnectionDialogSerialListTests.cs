@@ -367,14 +367,11 @@ public class ConnectionDialogSerialListTests
     }
 
     /// <summary>
-    /// A view model with no bootloader watcher, its UI marshal replaced by a direct call (outside a
-    /// running Avalonia app <c>Dispatcher.UIThread</c> is never pumped) and its serial finder
-    /// replaced by one that never touches a port.
+    /// A view model with no bootloader watcher, and its serial finder replaced by one that never touches a port.
     /// </summary>
     private static ClosingViewModel CreateViewModel()
     {
         var viewModel = new ConnectionDialogViewModel(null!, null);
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
         SetPrivateField(
             viewModel,
             "_createSerialFinder",
