@@ -16,30 +16,33 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// it met a probe of the app's own USB scan. Core's stop abandons the probe that is in progress, so
 /// the port can still be open when the connect opens it.
 /// </summary>
-/// <remarks>
-/// The order of events drives the tests, not the clock: the probe closes the port only after it
-/// refused an open. The device's real <c>Connect</c> runs, over a scripted board.
-/// </remarks>
+/// <remarks>The device's real <c>Connect</c> runs, over a scripted board.</remarks>
 [Collection(ConnectionManagerSingletonCollection.Name)]
 public sealed class ConnectionDialogOwnProbeTests
 {
     private const string PortName = "COM-TEST-1331";
 
+    /// <summary>
+    /// The probe closes the port after it refused one open, or after 1.2 s: a board that did not
+    /// answer yet keeps Core's probe for that long, and the first limit of 1 s was too short for it.
+    /// </summary>
     [Theory]
-    [InlineData(SerialPortConnectFailure.InUse)]
-    [InlineData(SerialPortConnectFailure.AccessDenied)] // Linux
-    public async Task Connect_waits_for_the_probe_of_its_own_scan_and_shows_no_error(SerialPortConnectFailure reason)
+    [InlineData(SerialPortConnectFailure.InUse, 0)]
+    [InlineData(SerialPortConnectFailure.InUse, 1200)]
+    [InlineData(SerialPortConnectFailure.AccessDenied, 0)] // Linux
+    public async Task Connect_waits_for_the_probe_of_its_own_scan_and_shows_no_error(
+        SerialPortConnectFailure reason, int probeKeepsPortMs)
     {
-        var port = new Port(reason);
+        var port = new Port(reason) { ClosesAfter = TimeSpan.FromMilliseconds(probeKeepsPortMs) };
         var (viewModel, closed) = await ScanningDialog(port);
-        var device = port.Device(TimeSpan.FromSeconds(30));
+        var device = port.Device();
         try
         {
             await viewModel.ConnectSerialCommand.ExecuteAsync(new[] { device });
 
             Assert.Null(viewModel.SerialConnectError);
             Assert.True(device.IsConnected, device.LastConnectError?.ToString());
-            Assert.Equal(1, port.RefusedOpens);
+            Assert.True(port.RefusedOpens > 0);
             Assert.True(closed.Task.IsCompleted, "A connect that succeeds closes the dialog.");
         }
         finally
@@ -50,21 +53,22 @@ public sealed class ConnectionDialogOwnProbeTests
     }
 
     /// <summary>
-    /// A port that another program holds still gets the message, with the same reason. Until then
-    /// the dialog says that it connects.
+    /// A port that the scan found open in another program gets the message after the short limit, also
+    /// while the scan runs. Until then the dialog says that it connects.
     /// </summary>
     [Fact]
-    public async Task A_port_that_stays_in_use_still_shows_the_error()
+    public async Task A_port_that_another_program_holds_shows_the_error_after_the_short_limit()
     {
-        var port = new Port(SerialPortConnectFailure.InUse) { NeverCloses = true };
-        var (viewModel, closed) = await ScanningDialog(port);
-        var device = port.Device(TimeSpan.FromMilliseconds(250));
+        var port = new Port(SerialPortConnectFailure.InUse) { ClosesAfter = Timeout.InfiniteTimeSpan };
+        var (viewModel, closed) = await ScanningDialog(port, reportedBusy: true);
+        var device = port.Device();
         var textAtEachOpen = new List<string?>();
         port.OpenRefused = () => textAtEachOpen.Add(viewModel.ConnectingText);
         try
         {
             await viewModel.ConnectSerialCommand.ExecuteAsync(new[] { device });
 
+            Assert.Equal(SerialStreamingDevice.DefaultPortInUseRetryLimit, device.PortInUseRetryLimit);
             Assert.Equal(
                 $"Could not connect to '{PortName}'. The device may be in use by another application or not responding.",
                 viewModel.SerialConnectError);
@@ -81,43 +85,77 @@ public sealed class ConnectionDialogOwnProbeTests
         }
     }
 
+    /// <summary>
+    /// With no scan, no probe of this app can have the port. The device keeps the long limit of an
+    /// earlier connect until the dialog sets it again.
+    /// </summary>
+    [Fact]
+    public async Task A_connect_with_no_scan_uses_the_short_limit()
+    {
+        var port = new Port(SerialPortConnectFailure.NotFound) { ClosesAfter = Timeout.InfiniteTimeSpan };
+        var viewModel = Dialog(port, reportedBusy: false);
+        var device = port.Device();
+        device.PortInUseRetryLimit = SerialStreamingDevice.OwnScanPortInUseRetryLimit;
+        try
+        {
+            await viewModel.ConnectSerialCommand.ExecuteAsync(new[] { device });
+
+            Assert.Equal(SerialStreamingDevice.DefaultPortInUseRetryLimit, device.PortInUseRetryLimit);
+        }
+        finally
+        {
+            viewModel.Close();
+        }
+    }
+
+    /// <summary>Manual USB meets the same probe.</summary>
+    [Fact]
+    public async Task A_manual_connect_during_a_scan_uses_the_long_limit()
+    {
+        var port = new Port(SerialPortConnectFailure.InUse);
+        var (viewModel, _) = await ScanningDialog(port);
+        SerialStreamingDevice? connected = null;
+        SetPrivateField(viewModel, "_isPortAvailable", (Func<string, bool>)(_ => true));
+        SetPrivateField(
+            viewModel,
+            "_connectDevice",
+            (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(device =>
+            {
+                connected = (SerialStreamingDevice)device;
+                return Task.FromResult(new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Error));
+            }));
+        viewModel.ManualPortName = PortName;
+        try
+        {
+            await viewModel.ConnectManualSerialCommand.ExecuteAsync(null);
+
+            Assert.Equal(SerialStreamingDevice.OwnScanPortInUseRetryLimit, connected?.PortInUseRetryLimit);
+        }
+        finally
+        {
+            viewModel.Close();
+        }
+    }
+
     /// <summary>Only a held port can become free: any other failure shows at once.</summary>
     [Theory]
     [InlineData(SerialPortConnectFailure.NotFound)]
     [InlineData(SerialPortConnectFailure.Unknown)]
     public void Another_open_failure_is_not_tried_again(SerialPortConnectFailure reason)
     {
-        var port = new Port(reason) { NeverCloses = true };
+        var port = new Port(reason) { ClosesAfter = Timeout.InfiniteTimeSpan };
 
-        Assert.False(port.Device(TimeSpan.FromSeconds(30)).Connect());
+        Assert.False(port.Device().Connect());
 
         Assert.Equal(1, port.RefusedOpens);
     }
 
-    /// <summary>
-    /// Longer than Core's slowest known probe teardown (1.8 s), and short enough that the message for
-    /// a port that is really held shows in about 3 s (#1331).
-    /// </summary>
-    [Fact]
-    public void The_app_tries_for_two_and_a_half_seconds()
-    {
-        Assert.Equal(TimeSpan.FromSeconds(2.5), new SerialStreamingDevice(PortName).PortInUseRetryLimit);
-    }
-
     #region Harness
     /// <summary>A dialog whose USB scan has a probe in progress on <paramref name="port"/>.</summary>
-    private static async Task<(ConnectionDialogViewModel ViewModel, TaskCompletionSource Closed)> ScanningDialog(Port port)
+    private static async Task<(ConnectionDialogViewModel ViewModel, TaskCompletionSource Closed)> ScanningDialog(
+        Port port, bool reportedBusy = false)
     {
-        var viewModel = new ConnectionDialogViewModel(null!, null);
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
-        SetPrivateField(viewModel, "_createSerialFinder", (Func<SerialDeviceFinder>)(() => new AbandoningFinder(port)));
-        SetPrivateField(
-            viewModel,
-            "_connectDevice",
-            (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(async device => new ConnectionAttemptResult(
-                device,
-                await Task.Run(device.Connect) ? DAQiFiConnectionStatus.Connected : DAQiFiConnectionStatus.Error)));
-
+        var viewModel = Dialog(port, reportedBusy);
         var closed = new TaskCompletionSource();
         viewModel.CloseRequested += (_, _) => closed.TrySetResult();
 
@@ -129,6 +167,27 @@ public sealed class ConnectionDialogOwnProbeTests
         return (viewModel, closed);
     }
 
+    private static ConnectionDialogViewModel Dialog(Port port, bool reportedBusy)
+    {
+        var viewModel = new ConnectionDialogViewModel(null!, null);
+        SetPrivateField(viewModel, "_serialScanInterval", TimeSpan.FromMilliseconds(1));
+        SetPrivateField(viewModel, "_isAnotherWindowOpen", (Func<bool>)(() => false));
+        SetPrivateField(
+            viewModel,
+            "_busyPortsOf",
+            (Func<DiscoveryPassReport, IReadOnlyList<BusySerialPort>>)(_ =>
+                reportedBusy ? [new BusySerialPort { PortName = PortName.ToLowerInvariant(), Holders = [] }] : []));
+        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
+        SetPrivateField(viewModel, "_createSerialFinder", (Func<SerialDeviceFinder>)(() => new AbandoningFinder(port)));
+        SetPrivateField(
+            viewModel,
+            "_connectDevice",
+            (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(async device => new ConnectionAttemptResult(
+                device,
+                await Task.Run(device.Connect) ? DAQiFiConnectionStatus.Connected : DAQiFiConnectionStatus.Error)));
+        return viewModel;
+    }
+
     private static void SetPrivateField(ConnectionDialogViewModel viewModel, string fieldName, object? value)
     {
         var field = typeof(ConnectionDialogViewModel).GetField(
@@ -137,10 +196,13 @@ public sealed class ConnectionDialogOwnProbeTests
         field.SetValue(viewModel, value);
     }
 
-    /// <summary>A port that a probe has open until it has refused one open.</summary>
+    /// <summary>A port that a probe or another program has open. It always refuses the first open.</summary>
     private sealed class Port(SerialPortConnectFailure reason)
     {
-        public bool NeverCloses { get; init; }
+        private readonly System.Diagnostics.Stopwatch _sinceFirstRefusal = new();
+
+        /// <summary>How long after its first refused open the port is free, or infinite for never.</summary>
+        public TimeSpan ClosesAfter { get; init; }
 
         public int RefusedOpens { get; private set; }
 
@@ -148,16 +210,20 @@ public sealed class ConnectionDialogOwnProbeTests
 
         public TaskCompletionSource ProbeStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public SerialStreamingDevice Device(TimeSpan retryLimit) => new(PortName)
+        public SerialStreamingDevice Device() => new(PortName)
         {
             FindOtherPortHolders = _ => [],
             CreateTransport = _ => new PortTransport(this),
-            PortInUseRetryLimit = retryLimit,
         };
 
         public void Open()
         {
-            if (RefusedOpens > 0 && !NeverCloses) { return; }
+            if (RefusedOpens > 0 && ClosesAfter != Timeout.InfiniteTimeSpan && _sinceFirstRefusal.Elapsed >= ClosesAfter)
+            {
+                return;
+            }
+
+            _sinceFirstRefusal.Start();
 
             RefusedOpens++;
             OpenRefused?.Invoke();
@@ -167,13 +233,17 @@ public sealed class ConnectionDialogOwnProbeTests
     }
 
     /// <summary>
-    /// Ends its pass at once on a cancel, as Core's finder does, and leaves the port open: the
-    /// <see cref="Port"/> closes later.
+    /// Completes one pass. The next one ends at once on a cancel, as in Core's finder, and leaves the
+    /// port open: the <see cref="Port"/> closes later.
     /// </summary>
     private sealed class AbandoningFinder(Port port) : SerialDeviceFinder
     {
+        private int _passes;
+
         protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken passToken)
         {
+            if (_passes++ == 0) { return []; }
+
             port.ProbeStarted.TrySetResult();
             await Task.Delay(Timeout.Infinite, passToken);
             return [];

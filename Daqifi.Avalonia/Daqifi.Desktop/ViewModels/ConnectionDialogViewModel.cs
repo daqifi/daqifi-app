@@ -122,6 +122,12 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private Func<DiscoveryPassReport, IReadOnlyList<BusySerialPort>> _busyPortsOf = static report => report.BusyPorts;
 
     /// <summary>
+    /// The ports that the last serial pass found open in another program. See
+    /// <see cref="StopSerialDiscoveryForConnectAsync"/>.
+    /// </summary>
+    private volatile IReadOnlyList<BusySerialPort> _lastBusySerialPorts = [];
+
+    /// <summary>
     /// The ports of the USB devices that this app has connected. On Windows Core reports such a port
     /// busy with no holders, so the busy-port hint must leave it out by name (#1145). Read on the UI
     /// thread. The same test-only seam as <see cref="_busyPortsOf"/>.
@@ -755,6 +761,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         });
 
         _serialConsecutiveFaults = 0;
+        _lastBusySerialPorts = [];
 
         var inner = _createSerialFinder();
 
@@ -809,6 +816,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private void UpdateSerialPortBusyHint(DiscoveryPassReport report)
     {
         var busyPorts = _busyPortsOf(report);
+        _lastBusySerialPorts = busyPorts;
         var ownProcessId = Environment.ProcessId;
         var ownProcessName = SerialPortHolderCheck.OwnProcessName;
 
@@ -1035,7 +1043,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         SerialConnectError = null;
         using var connecting = BeginConnecting(DeviceLabels.ForDiscovery(selectedDevices[0]));
 
-        await StopSerialDiscoveryAsync();
+        await StopSerialDiscoveryForConnectAsync(selectedDevices.OfType<SerialStreamingDevice>());
 
         // Act on each device's OWN result, per device. A discovered device can fail here (e.g. one
         // left streaming over WiFi returns a SCPI error when told to switch to USB), and without
@@ -1105,9 +1113,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
         // the port and the open fails "in use by another process". This is the common path for a device
         // stranded in transparent mode: it isn't auto-discovered, so the user connects to it by port
         // here while discovery is still hammering it.
-        await StopSerialDiscoveryAsync();
-
         ManualSerialDevice = new SerialStreamingDevice(portName);
+        await StopSerialDiscoveryForConnectAsync([ManualSerialDevice]);
+
         var result = await _connectDevice(ManualSerialDevice);
 
         // Post-connect check covers failures the pre-flight enumeration cannot catch — most notably
@@ -1674,6 +1682,30 @@ public partial class ConnectionDialogViewModel : ObservableObject
         finder.DeviceLost -= HandleCoreSerialDeviceLost;
         finder.ScanError -= HandleSerialScanError;
         return StopDiscoveryAsync(finder, _serialPassTimeout, "serial");
+    }
+
+    /// <summary>
+    /// Stops serial discovery before a connect to <paramref name="devices"/>, and gives each one the
+    /// time that a probe of this scan can still need to close its port (#1331).
+    /// </summary>
+    /// <remarks>
+    /// Not when no scan ran, and not for a port that the scan itself found open in another program:
+    /// there the user must see the "in use" message soon.
+    /// </remarks>
+    private Task StopSerialDiscoveryForConnectAsync(IEnumerable<SerialStreamingDevice> devices)
+    {
+        var scanning = _serialFinder != null;
+        var busyPorts = _lastBusySerialPorts;
+        foreach (var device in devices)
+        {
+            var heldElsewhere = busyPorts.Any(port =>
+                string.Equals(port.PortName, device.PortName, StringComparison.OrdinalIgnoreCase));
+            device.PortInUseRetryLimit = scanning && !heldElsewhere
+                ? SerialStreamingDevice.OwnScanPortInUseRetryLimit
+                : SerialStreamingDevice.DefaultPortInUseRetryLimit;
+        }
+
+        return StopSerialDiscoveryAsync();
     }
 
     /// <summary>

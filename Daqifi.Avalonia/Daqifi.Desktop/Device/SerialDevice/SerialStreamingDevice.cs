@@ -88,15 +88,22 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
 
     /// <summary>
     /// How long a connect tries again while its port is in use (#1331). See <see cref="OpenPort"/>.
-    /// Settable only so a test does not depend on the load of the machine.
+    /// </summary>
+    internal TimeSpan PortInUseRetryLimit { get; set; } = DefaultPortInUseRetryLimit;
+
+    internal static readonly TimeSpan DefaultPortInUseRetryLimit = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// The limit for a port that a USB scan of this app can still have open: longer than an abandoned
+    /// probe of Core 2.2.0 keeps it.
     /// </summary>
     /// <remarks>
-    /// Longer than an abandoned probe of Core 2.2.0 keeps the port. Its teardown waits for a read of
-    /// up to 1 s, then 50 ms after DTR goes off: 1.1 s when the board did not answer yet, and about
-    /// 1.8 s when its writes are blocked too. The rest is margin for a slow PC, because the USB
-    /// location lookup on Windows, which the probe does with the port open, has no limit.
+    /// The teardown of that probe waits for a read of up to 1 s, then 50 ms after DTR goes off: 1.1 s
+    /// when the board did not answer yet, and about 1.8 s when its writes are blocked too. The rest is
+    /// margin for a slow PC, because the USB location lookup on Windows, which the probe does with the
+    /// port open, has no limit.
     /// </remarks>
-    internal TimeSpan PortInUseRetryLimit { get; set; } = TimeSpan.FromSeconds(2.5);
+    internal static readonly TimeSpan OwnScanPortInUseRetryLimit = TimeSpan.FromSeconds(2.5);
 
     private static readonly TimeSpan PortInUseRetryInterval = TimeSpan.FromMilliseconds(100);
 
