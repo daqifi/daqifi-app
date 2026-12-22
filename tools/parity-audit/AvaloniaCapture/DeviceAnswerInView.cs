@@ -28,6 +28,8 @@ internal static partial class AvaloniaCapture
             "If it does not join the network in one minute, check the password.";
         const string sentOverWifi = "Settings sent. The device now joins \"Lab\", so this connection ends. Connect to it again from that network. " +
             "If you cannot find it, connect it over USB and check the network name and the password.";
+        const string joinFailed = "Not connected to WiFi. The device did not join the network. Check the network name and the password, " +
+            "and that the network is in range and uses 2.4 GHz.";
         if (mobile.FindControl<MobileShellView>("StreamView")?.DataContext is not MobileShellViewModel shell)
         {
             _failed = true;
@@ -75,6 +77,17 @@ internal static partial class AvaloniaCapture
                         Check("Apply network settings", () => network.IsApplying = true, () => network.IsApplying = false, "The device restarts its WiFi now. This takes a few seconds.");
                         Check("Apply network settings", () => network.Note = sentOverWifi, () => network.Note = null, sentOverWifi);
                         Check("Apply network settings", () => network.Note = passwordNotConfirmed, () => network.Note = null, passwordNotConfirmed);
+                        // The result of the join comes later, below the note. The sheet's device is on WiFi and
+                        // has no join, so the text goes straight into the line.
+                        var join = view.FindControl<TextBlock>("NetworkJoin")!;
+                        void Join(string? text)
+                        {
+                            join.SetCurrentValue(TextBlock.TextProperty, text);
+                            join.SetCurrentValue(Visual.IsVisibleProperty, text is not null);
+                        }
+                        network.Note = passwordNotConfirmed;
+                        Check("Apply network settings", () => Join(joinFailed), () => Join(null), joinFailed);
+                        network.Note = null;
                         Check("Apply network settings", () => network.Applied = true, () => network.Applied = false, "Settings applied");
                         Check("Apply network settings", () => network.Error = refused, () => network.Error = null, refused);
                         Check("Reboot", () => sheet.IsRebootConfirmationShown = true, () => sheet.IsRebootConfirmationShown = false,

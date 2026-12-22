@@ -5,11 +5,9 @@
 
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Net;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using WifiDeviceFinder = Daqifi.Core.Device.Discovery.WifiDeviceFinder;
 using Daqifi.Core.Device.Network;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Common.Loggers;
@@ -65,7 +63,6 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(UpdateFirmwareButtonText))]
     [NotifyPropertyChangedFor(nameof(ShowsFirmwareUpdateButton))]
     [NotifyPropertyChangedFor(nameof(ReinstallFirmwareButtonText))]
-    [NotifyPropertyChangedFor(nameof(WifiStatusText))]
     private DeviceTileViewModel? _selectedTile;
 
     private DeviceDrawerSection? _sectionScrollPending;
@@ -75,6 +72,10 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     /// <summary>The underlying device of the tile shown in the settings drawer.</summary>
     // @port: Daqifi.Desktop.ViewModels.DevicesPaneViewModel.SelectedDevice
     public IStreamingDevice? SelectedDevice => SelectedTile?.Device;
+
+    /// <summary>The line under NETWORK in the drawer: what the device's WiFi does now (issue #775).</summary>
+    // Downstream-only: no upstream counterpart.
+    public WifiStatusMonitor WifiStatus { get; }
 
     /// <summary>True when the selected device is USB-connected (firmware update path).</summary>
     // @port: Daqifi.Desktop.ViewModels.DevicesPaneViewModel.SelectedDeviceSupportsFirmwareUpdate
@@ -261,273 +262,6 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     }
     #endregion
 
-    #region WiFi status
-    /// <summary>
-    /// How long the drawer reads the WiFi state again after APPLY NETWORK SETTINGS, while the
-    /// device joins or starts the network (issue #775).
-    /// </summary>
-    internal TimeSpan WifiStatusPollDuration { get; set; } = TimeSpan.FromSeconds(60);
-
-    /// <summary>The time between two reads of that poll.</summary>
-    internal TimeSpan WifiStatusPollInterval { get; set; } = TimeSpan.FromSeconds(3);
-
-    private CancellationTokenSource? _wifiStatusPoll;
-
-    /// <summary>How long the reachability probe waits for the device to answer.</summary>
-    private static readonly TimeSpan ReachabilityProbeTimeout = TimeSpan.FromSeconds(2);
-
-    /// <summary>
-    /// Asks the address a USB device reports whether it answers this computer, and gives the TCP
-    /// data port of the answer. The default sends one unicast UDP discovery query (Daqifi.Core
-    /// <c>WifiDeviceFinder.ProbeTcpDataPortAsync</c>, port 30303) and waits for the reply. It does
-    /// not open TCP 9760: the device accepts one TCP client only. Settable so tests send no packet.
-    /// </summary>
-    /// <remarks>
-    /// Null means only that discovery did not confirm the address: Core returns no port for a lost
-    /// UDP reply, and for a reply without a usable port, and the firmware on the bench board
-    /// accepts connections only some of the time. A manual connect to the address can still work,
-    /// so the line names the discovery result and does not call the board unreachable (review of
-    /// PR #786).
-    /// </remarks>
-    internal Func<IPAddress, CancellationToken, Task<int?>> ProbeReachableAsync { get; set; } =
-        static (address, token) => WifiDeviceFinder.ProbeTcpDataPortAsync(address, ReachabilityProbeTimeout, token);
-
-    /// <summary>
-    /// Where an address that the probe confirmed is remembered as a recent WiFi device (issue
-    /// #1132); <c>null</c> for nowhere. Settable so tests use their own file.
-    /// </summary>
-    internal Func<DaqifiSettings?> RecentWifiDeviceMemory { get; set; } = static () => DaqifiSettings.Instance;
-
-    /// <summary>The answer of the last reachability probe, for one device and one address.</summary>
-    private (IStreamingDevice Device, string Address, bool Reachable)? _reachability;
-
-    /// <summary>
-    /// The line under NETWORK in the drawer that tells what the device's WiFi is doing now, or null
-    /// to hide the line (issue #775).
-    /// </summary>
-    // Downstream-only: no upstream counterpart.
-    public string? WifiStatusText =>
-        _joinFailedDevice is { WifiLinkState: WifiLinkState.NoLink } failed && ReferenceEquals(failed, SelectedDevice)
-            ? JoinFailedText
-            : DescribeWifiStatus(SelectedDevice, ReachabilityOf(SelectedDevice));
-
-    /// <summary>
-    /// Shown when a device has no link at the end of the poll after an apply. The device does not
-    /// report the reason, so the text names the usual ones. Its WiFi module has only the 2.4 GHz band.
-    /// </summary>
-    internal const string JoinFailedText =
-        "Not connected to WiFi. The device did not join the network. Check the network name and the password, " +
-        "and that the network is in range and uses 2.4 GHz.";
-
-    /// <summary>The device that <see cref="JoinFailedText"/> is about, or null.</summary>
-    private IStreamingDevice? _joinFailedDevice;
-
-    /// <summary>
-    /// The probe answer for <paramref name="device"/> at the address it reports now, or null when
-    /// no probe answered for that address.
-    /// </summary>
-    private bool? ReachabilityOf(IStreamingDevice? device) =>
-        device is not null
-        && _reachability is { } probe
-        && ReferenceEquals(probe.Device, device)
-        && probe.Address == UsableAddress(device)
-            ? probe.Reachable
-            : null;
-
-    /// <summary>The text of <see cref="WifiStatusText"/> for <paramref name="device"/>.</summary>
-    /// <remarks>
-    /// <para>
-    /// A device on WiFi is connected: the app speaks to it at its address now. A device on USB
-    /// reports its own state (<see cref="IStreamingDevice.RefreshWifiLinkStateAsync"/>), and the
-    /// text says only that. A board that reports a joined network and an address can still be
-    /// unreachable from this computer: on the bench it answered no UDP discovery and no TCP on
-    /// port 9760 while it reported 192.168.1.30 (real-device check of PR #786). So a self-report
-    /// never reads "Connected", and the address is marked as reported by the device.
-    /// </para>
-    /// <para>
-    /// The address is shown only when the device has one; firmware reports <c>0.0.0.0</c> when the
-    /// link is down.
-    /// </para>
-    /// <para>
-    /// <paramref name="reachable"/> is the answer of the reachability probe for a joined device:
-    /// true when WiFi discovery from this computer found the address, false when it did not confirm
-    /// it, null when no probe answered yet.
-    /// </para>
-    /// </remarks>
-    internal static string? DescribeWifiStatus(IStreamingDevice? device, bool? reachable = null)
-    {
-        if (device is null) return null;
-
-        var address = UsableAddress(device);
-        if (device.ConnectionType == ConnectionType.Wifi)
-        {
-            return address is null ? "Connected over WiFi" : $"Connected over WiFi · {address}";
-        }
-
-        var reported = address is null ? string.Empty : $" · {address} (reported by the device)";
-
-        return device.WifiLinkState switch
-        {
-            WifiLinkState.Connected => (address, reachable) switch
-            {
-                (not null, true) => $"Joined WiFi · {address} · Found by WiFi discovery from this computer",
-                (not null, false) => $"Joined WiFi{reported} · Not confirmed by WiFi discovery from this computer",
-                _ => $"Joined WiFi{reported}",
-            },
-            WifiLinkState.AccessPointIdle => $"Own network on, nobody joined{reported}",
-            WifiLinkState.NoLink => "Not connected to WiFi",
-            WifiLinkState.Initializing => "WiFi is starting",
-            WifiLinkState.InitializationFault => "WiFi module fault: it does not start",
-            WifiLinkState.Unavailable => "WiFi is off",
-            _ => null,
-        };
-    }
-
-    /// <summary>The device's address, or null when it has none (firmware reports <c>0.0.0.0</c>).</summary>
-    private static string? UsableAddress(IStreamingDevice device) =>
-        string.IsNullOrWhiteSpace(device.IpAddress) || device.IpAddress == "0.0.0.0" ? null : device.IpAddress;
-
-    /// <summary>
-    /// Reads the WiFi state of <paramref name="device"/> again: once, or until the new link has
-    /// settled and at most for <see cref="WifiStatusPollDuration"/>. A new call stops the previous
-    /// one.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// After an apply, one "Connected" is not enough to stop (review of PR #786). The firmware
-    /// latches Connected from an association event, and it can report it for the old link while
-    /// the new one is not up yet (daqifi-nyquist-firmware#1060). The address can also still be
-    /// <c>0.0.0.0</c>. So the poll stops only when two reads in a row report a link with the same
-    /// address. Otherwise it goes on to the end of the window, and the line ends on the last state.
-    /// </para>
-    /// <para>
-    /// No read occurs during a firmware update (<see cref="DeviceCommandAvailability"/>): the
-    /// update owns the device's connection, as for every other drawer command.
-    /// </para>
-    /// </remarks>
-    private void RefreshWifiStatus(IStreamingDevice? device, bool untilLinked)
-    {
-        _wifiStatusPoll?.Cancel();
-        _wifiStatusPoll?.Dispose();
-        _wifiStatusPoll = null;
-        _reachability = null;
-        _joinFailedDevice = null;
-        if (device is null || _disposed) return;
-        OnPropertyChanged(nameof(WifiStatusText));
-
-        _wifiStatusPoll = new CancellationTokenSource();
-        _ = PollWifiStatusAsync(device, untilLinked, _wifiStatusPoll.Token);
-    }
-
-    private async Task PollWifiStatusAsync(IStreamingDevice device, bool untilLinked, CancellationToken token)
-    {
-        var deadline = DateTime.UtcNow + WifiStatusPollDuration;
-        string? linkedAddress = null;
-        var joins = untilLinked && device.NetworkConfiguration.Mode == WifiMode.ExistingNetwork;
-        try
-        {
-            while (DeviceCommandAvailability.IsAvailable(device))
-            {
-                await device.RefreshWifiLinkStateAsync(token);
-                if (!untilLinked || DateTime.UtcNow >= deadline) break;
-
-                var address = device.WifiLinkState is WifiLinkState.Connected or WifiLinkState.AccessPointIdle
-                    ? UsableAddress(device)
-                    : null;
-                if (address is not null && address == linkedAddress) break;
-                linkedAddress = address;
-
-                await Task.Delay(WifiStatusPollInterval, token);
-            }
-
-            if (joins && DateTime.UtcNow >= deadline && device.WifiLinkState == WifiLinkState.NoLink)
-            {
-                _joinFailedDevice = device;
-                OnPropertyChanged(nameof(WifiStatusText));
-            }
-
-            await ProbeReachabilityAsync(device, token);
-        }
-        catch (OperationCanceledException)
-        {
-            // The drawer moved to another device, closed, or a new read started.
-        }
-    }
-
-    /// <summary>
-    /// For a USB device that reports a joined network and an address, asks that address whether it
-    /// answers this computer, and shows the answer (real-device check of PR #786).
-    /// </summary>
-    /// <remarks>
-    /// Only <see cref="WifiLinkState.Connected"/> is probed. A device that hosts its own network
-    /// (<see cref="WifiLinkState.AccessPointIdle"/>) is reachable only from a computer that joined
-    /// that network, so a failed probe would say nothing useful. A probe that faults (for example,
-    /// this computer has no network) gives no answer, and the line stays as the device reports it.
-    /// </remarks>
-    private async Task ProbeReachabilityAsync(IStreamingDevice device, CancellationToken token)
-    {
-        if (device.ConnectionType != ConnectionType.Usb
-            || device.WifiLinkState != WifiLinkState.Connected
-            || !DeviceCommandAvailability.IsAvailable(device)
-            || UsableAddress(device) is not { } address
-            || !IPAddress.TryParse(address, out var ip))
-        {
-            return;
-        }
-
-        int? port;
-        try
-        {
-            port = await ProbeReachableAsync(ip, token);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            return;
-        }
-
-        token.ThrowIfCancellationRequested();
-        _reachability = (device, address, port is not null);
-        OnPropertyChanged(nameof(WifiStatusText));
-
-        if (port is { } tcpPort)
-        {
-            RememberConfirmedAddress(device, address, tcpPort);
-        }
-    }
-
-    /// <summary>
-    /// Remembers a USB device whose reported address answered the probe as a recent WiFi device, so
-    /// the WiFi tab of ADD DEVICE asks that address by unicast and finds the board also on a
-    /// network that drops broadcast (issue #1132). Only a WiFi connect added one before, so on a new
-    /// install the WiFi tab found nothing until the user typed the address.
-    /// </summary>
-    /// <remarks>
-    /// Only an address that the probe confirmed is kept, never the device's own report (a board
-    /// once reported an address that answered nothing, real-device check of PR #786). The WiFi tab
-    /// still lists the board only when it answers there. A device without a serial number is not
-    /// kept: the serial number is what a later WiFi connect replaces the entry by. Best effort: a
-    /// failure is logged, and the drawer goes on.
-    /// </remarks>
-    private void RememberConfirmedAddress(IStreamingDevice device, string address, int port)
-    {
-        try
-        {
-            if (string.IsNullOrWhiteSpace(device.DeviceSerialNo)
-                || RecentWifiDeviceMemory() is not { } settings)
-            {
-                return;
-            }
-
-            settings.RememberRecentWifiDevice(new RecentWifiDevice(
-                device.DeviceSerialNo, device.ShortLabel, address, port, DateTime.UtcNow));
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Instance.Warning(ex, $"Could not remember {device.DeviceDisplayName} as a recent WiFi device.");
-        }
-    }
-    #endregion
-
     #region Firmware update availability (issue #569)
     /// <summary>
     /// The newest published firmware version, or an empty string until the version check has
@@ -691,16 +425,6 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void OnNetworkSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if ((e.PropertyName == nameof(NetworkSettingsEditor.Applied) && _shell?.NetworkSettings.Applied == true)
-            || (e.PropertyName == nameof(NetworkSettingsEditor.Note) && _shell?.NetworkSettings.Note is not null))
-        {
-            // The device restarts its WiFi with the new settings, so follow it until it has a link.
-            RefreshWifiStatus(SelectedDevice, untilLinked: true);
-        }
-    }
-
     private void RaiseFirmwareAvailabilityChanged()
     {
         OnPropertyChanged(nameof(SelectedDeviceHasFirmwareUpdate));
@@ -747,6 +471,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         // WPF Dispatcher.CurrentDispatcher → the ONE Avalonia UI dispatcher (VMs are
         // constructed on the UI thread, same assumption as upstream).
         _dispatcher = Dispatcher.UIThread;
+        WifiStatus = new WifiStatusMonitor(shell?.NetworkSettings);
 
         // Not after Dispose: its own Clear must not announce to a view that is leaving.
         Devices.CollectionChanged += (_, _) =>
@@ -764,7 +489,6 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         if (_shell != null)
         {
             _shell.PropertyChanged += OnShellPropertyChanged;
-            _shell.NetworkSettings.PropertyChanged += OnNetworkSettingsPropertyChanged;
             _shell.DeviceSectionRequested += OnShellDeviceSectionRequested;
         }
 
@@ -870,7 +594,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         if (!ReferenceEquals(oldValue?.Device, newValue?.Device))
         {
             ClearDeviceInfoCopied();
-            RefreshWifiStatus(newValue?.Device, untilLinked: false);
+            WifiStatus.Device = newValue?.Device;
         }
 
         RaiseDeviceActionsChanged();
@@ -913,10 +637,6 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         else if (e.PropertyName == nameof(IStreamingDevice.DeviceVersion))
         {
             RaiseFirmwareAvailabilityChanged();
-        }
-        else if (e.PropertyName is nameof(IStreamingDevice.WifiLinkState) or nameof(IStreamingDevice.IpAddress))
-        {
-            OnPropertyChanged(nameof(WifiStatusText));
         }
     }
 
@@ -1062,11 +782,10 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         ConnectionManager.Instance.PropertyChanged -= OnConnectionManagerPropertyChanged;
         ConnectionManager.Instance.FirmwareUpdateInProgressChanged -= OnFirmwareUpdateInProgressChanged;
         Unfollow(SelectedDevice);
-        RefreshWifiStatus(null, untilLinked: false);
+        WifiStatus.Dispose();
         if (_shell != null)
         {
             _shell.PropertyChanged -= OnShellPropertyChanged;
-            _shell.NetworkSettings.PropertyChanged -= OnNetworkSettingsPropertyChanged;
             _shell.DeviceSectionRequested -= OnShellDeviceSectionRequested;
         }
 

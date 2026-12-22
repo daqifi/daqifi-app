@@ -3508,7 +3508,16 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // one that kept them said the settings had changed. Core 2.1.0 sets its metadata to the
             // applied SSID, mode and security as the apply goes out (daqifi-core#1108), with the
             // SSID as sent, untrimmed (issue #700).
-            Metadata = coreDevice.Metadata;
+            //
+            // The three values come from the apply and not from Core: Core waits two seconds after it,
+            // and a late status in that time puts the old ones back in Core's metadata. The answer to
+            // the apply would then look the same as the status before it, and a refusal was not seen.
+            Metadata = coreDevice.Metadata with
+            {
+                Ssid = sent.Ssid,
+                WifiSecurityMode = sent.SecurityType,
+                WifiInfrastructureMode = sent.Mode,
+            };
             _unansweredApply = sent;
         }
         finally

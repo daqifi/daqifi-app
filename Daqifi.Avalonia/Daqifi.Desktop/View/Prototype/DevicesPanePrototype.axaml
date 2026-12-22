@@ -816,9 +816,9 @@
                                        Classes="sectionLabel drawerSectionLabel"/>
 
                             <!-- What the WiFi does now, not the stored settings below (issue #775). -->
-                            <TextBlock Text="{Binding WifiStatusText}"
+                            <TextBlock Text="{Binding WifiStatus.Text}"
                                        AutomationProperties.AutomationId="WifiStatusText"
-                                       IsVisible="{Binding WifiStatusText, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                       IsVisible="{Binding WifiStatus.Text, Converter={x:Static ObjectConverters.IsNotNull}}"
                                        Foreground="{DynamicResource TextPrimary}"
                                        FontSize="12"
                                        TextWrapping="Wrap"

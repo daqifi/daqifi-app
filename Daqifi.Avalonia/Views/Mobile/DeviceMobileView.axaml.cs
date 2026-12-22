@@ -13,5 +13,7 @@ public partial class DeviceMobileView : UserControl
         {
             ErrorReveal.Attach(answer);
         }
+        // This one comes up to a minute after the tap, and must not move the page while the user types.
+        ErrorReveal.Attach(NetworkJoin, () => !NetworkSsid.IsFocused && !NetworkPassword.IsFocused);
     }
 }

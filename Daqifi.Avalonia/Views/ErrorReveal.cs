@@ -21,7 +21,8 @@ internal static class ErrorReveal
     /// <summary>Scrolls <paramref name="answer"/> into view when it shows, and when its text changes.</summary>
     public static void Attach(Control answer) => Attach(answer, static () => true);
 
-    private static void Attach(Control answer, Func<bool> applies) =>
+    /// <summary>The same, but only while <paramref name="applies"/> gives true.</summary>
+    public static void Attach(Control answer, Func<bool> applies) =>
         answer.PropertyChanged += (_, e) =>
         {
             if (e.Property != Visual.IsVisibleProperty && e.Property != TextBlock.TextProperty) { return; }
