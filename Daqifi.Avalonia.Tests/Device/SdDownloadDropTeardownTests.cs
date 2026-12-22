@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Communication.Producers;
@@ -76,6 +77,10 @@ public sealed class SdDownloadDropTeardownTests
     /// link waits for it and never races the port while it closes: from the same wrapper, and
     /// from a new wrapper, which is what a reconnect builds.
     /// </summary>
+    /// <remarks>
+    /// The test holds the closing link. The parked read does not hold the release: Core does not wait
+    /// for a cancelled download, and it closes the link after about 1 s.
+    /// </remarks>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -83,35 +88,41 @@ public sealed class SdDownloadDropTeardownTests
     {
         var (device, transport) = ConnectedBoard();
         var reconnecting = newWrapper ? new UsbStreamingDevice(transport, "DAQiFi") : device;
-        Task<bool>? reconnect = null;
+        var letGo = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
-            using var cancel = new CancellationTokenSource();
-            device.ConnectionLost += (_, _) => cancel.Cancel();
-            var download = Task.Run(() => device.DownloadSdCardFileAsync(FileName, null, cancel.Token));
-            await UntilTheDownloadWaitsInItsRead(transport, download);
-            transport.Disconnect();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(StepTimeout));
-            device.Disconnect();
+            await DropDuringADownload(device, transport, letGo);
+            var release = device.PendingRelease;
 
             var commandsBefore = transport.Commands.Count;
-            var linkBefore = transport.IsConnected;
-            reconnect = Task.Run(reconnecting.Connect);
+            var opens = new ConcurrentQueue<string>();
+            transport.StatusChanged += (_, e) =>
+            {
+                if (e.IsConnected) { opens.Enqueue(letGo.Task.IsCompleted ? "after the release" : "during the release"); }
+            };
+            var reconnect = Task.Run(reconnecting.Connect);
+
+            // Gives a connect that does not wait the time to show it. A longer time changes nothing
+            // for a connect that waits.
             await Task.Delay(TimeSpan.FromMilliseconds(500));
 
             // Nothing of the new session reached the link: no connect, no command.
+            Assert.False(release.IsCompleted, "The release did not wait for the link, so this proves nothing.");
             Assert.False(reconnect.IsCompleted, "The connect did not wait for the release of the old link.");
-            Assert.Equal(linkBefore, transport.IsConnected);
+            Assert.False(transport.IsConnected);
             Assert.Equal(commandsBefore, transport.Commands.Count);
+
+            // The release ends, and the connect then opens the link. Its result does not matter here:
+            // the release disposed the scripted link.
+            letGo.SetResult();
+            await reconnect.WaitAsync(TimeSpan.FromSeconds(60));
+            Assert.Equal(["after the release"], opens);
         }
         finally
         {
+            letGo.TrySetResult();
             transport.Dispose();
         }
-
-        // The release ends with the parked read; the connect then goes on. Its result does not
-        // matter here: the scripted link is gone.
-        await reconnect!.WaitAsync(TimeSpan.FromSeconds(60));
     }
 
     /// <summary>
@@ -151,25 +162,22 @@ public sealed class SdDownloadDropTeardownTests
     public async Task A_release_on_one_link_does_not_hold_up_another_link()
     {
         var (device, transport) = ConnectedBoard();
+        var letGo = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         ScriptedReplyTransport? other = null;
         try
         {
-            using var cancel = new CancellationTokenSource();
-            device.ConnectionLost += (_, _) => cancel.Cancel();
-            var download = Task.Run(() => device.DownloadSdCardFileAsync(FileName, null, cancel.Token));
-            await UntilTheDownloadWaitsInItsRead(transport, download);
-            transport.Disconnect();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(StepTimeout));
-            device.Disconnect();
+            await DropDuringADownload(device, transport, letGo);
 
-            // The first link's release is still parked; the second board connects all the same.
+            // The first link still closes; the second board connects all the same.
             var (otherDevice, otherTransport) = ConnectedBoard();
             other = otherTransport;
             Assert.True(otherDevice.IsConnected);
+            Assert.False(device.PendingRelease.IsCompleted, "The first release ended before the second board connected.");
             otherDevice.Disconnect();
         }
         finally
         {
+            letGo.TrySetResult();
             transport.Dispose();
             other?.Dispose();
         }
@@ -266,6 +274,28 @@ public sealed class SdDownloadDropTeardownTests
         var device = new UsbStreamingDevice(transport, "DAQiFi");
         Assert.True(device.Connect(), device.LastConnectError?.ToString());
         return (device, transport);
+    }
+
+    /// <summary>
+    /// An unplug during a download, and the teardown that follows it. Returns when the release on the
+    /// pool closes the link, which it cannot finish until the test completes <paramref name="letGo"/>.
+    /// </summary>
+    private static async Task DropDuringADownload(
+        UsbStreamingDevice device, ScriptedReplyTransport transport, TaskCompletionSource letGo)
+    {
+        using var cancel = new CancellationTokenSource();
+        device.ConnectionLost += (_, _) => cancel.Cancel();
+
+        // Only the close of the release waits. A new connect closes the link too before it opens it,
+        // and a connect that does not wait for the release must not wait here in its place.
+        var closing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.OnDisconnectAsync = () => closing.TrySetResult() ? letGo.Task : Task.CompletedTask;
+        var download = Task.Run(() => device.DownloadSdCardFileAsync(FileName, null, cancel.Token));
+        await UntilTheDownloadWaitsInItsRead(transport, download);
+        transport.Disconnect();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(StepTimeout));
+        device.Disconnect();
+        await closing.Task.WaitAsync(StepTimeout);
     }
 
     /// <summary>
