@@ -13,7 +13,10 @@ namespace Daqifi.Avalonia.Views;
 /// The phone's WiFi scan: Core's finder, pass after pass, until <see cref="End"/> or the time limit,
 /// and the list of the boards that answered. The words on the screen belong to the shell.
 /// </summary>
-/// <remarks>Call it on the UI thread. The events come there too.</remarks>
+/// <remarks>
+/// Call it on the UI thread. The events come there too, and only from the sweep that runs now: a
+/// reply, a fault or a time limit that was posted before a stop does nothing after it (#591).
+/// </remarks>
 /// <param name="createRow">Makes the row of a board from its reply and its IP address.</param>
 /// <param name="reportFailure">Logs a fault, on the thread of the sweep, and gives the reason for the user.</param>
 internal sealed class DiscoverySweep(
@@ -21,31 +24,33 @@ internal sealed class DiscoverySweep(
     Func<IDeviceInfo, string, MobileDeviceItem> createRow,
     Func<Exception, string> reportFailure)
 {
+    /// <summary>The sweep that runs now, or <c>null</c>.</summary>
     private CancellationTokenSource? _cts;
+
+    /// <summary>The targets that <see cref="Reject"/> took off the list, until the next <see cref="Start"/>.</summary>
     private readonly HashSet<(string Address, int Port, ulong Serial)> _staleTargets = [];
 
     /// <summary>
-    /// How the discovery sweep makes its finder, how long one pass listens for replies, how long
-    /// the sweep waits before it broadcasts again, and how long the whole sweep runs before it ends
-    /// by itself. See <see cref="RunDiscoveryPassesAsync"/> and <see cref="Start"/>.
+    /// The broadcast finder of a sweep. This and the next four are fields only so that the tests and
+    /// the capture tool (by name) can script a sweep: a real finder binds UDP 30303 on every NIC, and
+    /// a test must not sweep a developer's attached board. Nothing in the app sets them.
     /// </summary>
-    /// <remarks>
-    /// Fields, not constants, only so the tests can script the finder and run the loop at a test
-    /// cadence; nothing in the app assigns them. The same seam as the connect dialog's
-    /// <c>_createWifiFinder</c>: a real <see cref="WifiDeviceFinder"/> binds UDP 30303 on every NIC,
-    /// and a test must not sweep a developer's attached board.
-    /// </remarks>
     internal Func<WifiDeviceFinder> CreateWifiFinder = static () => new WifiDeviceFinder();
 
-    /// <summary>
-    /// The mDNS finder a sweep runs beside the broadcast pass (issue #333), or <c>null</c> for none.
-    /// A seam for the same reason as <see cref="CreateWifiFinder"/>: a test must not browse a
-    /// developer's network.
-    /// </summary>
+    /// <summary>The mDNS finder that runs beside the broadcast pass (#333), or <c>null</c> for none.</summary>
     internal Func<IDeviceFinder?> CreateMdnsFinder = static () => new MdnsDeviceFinder();
 
+    /// <summary>How long one pass listens for replies.</summary>
     internal TimeSpan WifiPassWindow = TimeSpan.FromSeconds(3);
+
+    /// <summary>The wait before the next pass broadcasts again.</summary>
     internal TimeSpan WifiPassPause = TimeSpan.FromMilliseconds(1500);
+
+    /// <summary>
+    /// When a sweep ends by itself (#591), so that a network with no device gives a result and
+    /// Android's multicast lock is not held until somebody taps Stop. It allows several passes,
+    /// because one pass is not reliable (#516).
+    /// </summary>
     internal TimeSpan WifiSweepLimit = TimeSpan.FromSeconds(30);
 
     /// <summary>The boards that answered, one row each. They stay after the sweep, until the next one.</summary>
@@ -67,66 +72,33 @@ internal sealed class DiscoverySweep(
         Devices.Clear();
         _staleTargets.Clear();
 
-        var cts = new CancellationTokenSource();
-        _cts = cts;
+        var cts = _cts = new CancellationTokenSource();
         var token = cts.Token;
-        var createFinder = CreateWifiFinder;
-        var createMdnsFinder = CreateMdnsFinder;
-        var window = WifiPassWindow;
-        var pause = WifiPassPause;
-        var limit = WifiSweepLimit;
+        // Read here, on the UI thread, not on the thread of the sweep.
+        var (createFinder, createMdnsFinder, limit) = (CreateWifiFinder, CreateMdnsFinder, WifiSweepLimit);
+        var (window, pause) = (WifiPassWindow, WifiPassPause);
         _ = Task.Run(async () =>
         {
-            // Hold the platform discovery scope for the whole sweep — on
-            // Android this is the WifiManager MulticastLock that lets the
-            // UDP replies through the WiFi power-save filter. Core's finder
-            // needs it exactly as much as the old local sweep did.
+            // Held for the whole sweep: on Android this is the WifiManager MulticastLock that lets
+            // the UDP and mDNS replies through the WiFi power-save filter.
             using var scope = NetworkDiscoveryScope.Enter();
             try
             {
-                // The broadcast pass, plus a unicast query to each WiFi device that connected
-                // before and an mDNS browse, so a board on a network that drops broadcast is still
-                // listed (#837, #333). The multicast lock above lets the mDNS replies through too.
                 using var finder = new RecentWifiDeviceFinder(createFinder(), recentDevices, createMdnsFinder());
-                finder.ReplyReceived += (_, e) => OnDeviceFound(e.DeviceInfo, cts);
-                // A sweep has a time limit (#591). It used to run until the user tapped Stop, so
-                // a scan on a network with no device never gave a result, and it kept the
-                // multicast lock (and kept broadcasting) for as long as nobody came back to stop
-                // it. The limit allows several passes, because one pass is not reliable (#516).
+                finder.ReplyReceived += (_, e) => PostIfCurrent(cts, () => RefreshDiscoveryRow(e.DeviceInfo));
                 using var sweep = CancellationTokenSource.CreateLinkedTokenSource(token);
                 sweep.CancelAfter(limit);
                 await RunDiscoveryPassesAsync(finder, window, pause, sweep.Token);
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
-                // The time limit ended the sweep, not a stop. Only if THIS sweep is still the
-                // current one — the same rule as the fault path below.
-                postToUiThread(() =>
-                {
-                    if (!ReferenceEquals(_cts, cts)) { return; }
-                    End();
-                    Ended?.Invoke(null);
-                });
+                PostIfCurrent(cts, () => EndByItself(null));
             }
             catch (OperationCanceledException) { /* stop requested */ }
             catch (Exception ex)
             {
                 var reason = reportFailure(ex);
-                postToUiThread(() =>
-                {
-                    // Only if THIS sweep is still the current one: the user may have tapped Scan
-                    // again in the meantime, and ending that newer sweep would release a lock it
-                    // is still relying on. A sweep that was already stopped (by the user, a
-                    // connect or the app going to the background) has said why, and its fault
-                    // must not overwrite that (#591 review).
-                    if (!ReferenceEquals(_cts, cts)) { return; }
-                    // The sweep is over and the scope already released by the time this runs,
-                    // so the button must stop offering to stop it — otherwise the next tap
-                    // lands on the stop branch above and the user has to tap Scan twice to
-                    // scan again (#359).
-                    End();
-                    Ended?.Invoke(reason);
-                });
+                PostIfCurrent(cts, () => EndByItself(reason));
             }
         }, token);
     }
@@ -142,11 +114,13 @@ internal sealed class DiscoverySweep(
         _cts = null;
     }
 
-    /// <summary>Takes a target off the list whose board did not have the serial number of the row.</summary>
+    /// <summary>
+    /// Takes a target off the list whose board did not have the serial number of the row. A newer
+    /// reply can already have replaced that row: then the new row stays. Late replies of the refused
+    /// target are ignored until the next <see cref="Start"/>.
+    /// </summary>
     public void Reject(string address, int port, ulong serial)
     {
-        // A newer reply may already have replaced the stale row during the
-        // connect. Keep that row and ignore old announcements until a new scan.
         _staleTargets.Add((address, port, serial));
         var stale = Devices.FirstOrDefault(d => d.Key == address && d.Device.Port == port
             && WifiIdentity.Serial(d.Device.SerialNumber) == serial);
@@ -154,54 +128,9 @@ internal sealed class DiscoverySweep(
     }
 
     /// <summary>
-    /// Run Core's WiFi finder pass after pass until <paramref name="token"/> is cancelled: listen
-    /// for <paramref name="window"/>, wait <paramref name="pause"/>, broadcast again.
+    /// Puts a reply in the list. A board can change its address between passes, and another board can
+    /// take the address, so both are looked up first (#1097, #1098).
     /// </summary>
-    /// <remarks>
-    /// The repetition is the point, not a leftover. On a Galaxy A16 (#516), ONE
-    /// <c>DiscoverAsync</c> window found the bench board in only 4 of 8 scans, while a sweep that
-    /// kept broadcasting found it almost every time. A pass that misses costs the user one more
-    /// pass, not a "no devices" result. Each pass is its own window: the finder reports a device
-    /// through its <c>DeviceDiscovered</c> event as each reply arrives, so the
-    /// caller dedupes across passes.
-    /// <para>
-    /// A pass that ends because its own window closed is a normal pass, even when the finder
-    /// reports it as a cancellation. Only <paramref name="token"/> ends the loop, with
-    /// <see cref="OperationCanceledException"/>.
-    /// </para>
-    /// </remarks>
-    internal static async Task RunDiscoveryPassesAsync(
-        IDeviceFinder finder, TimeSpan window, TimeSpan pause, CancellationToken token)
-    {
-        while (true)
-        {
-            token.ThrowIfCancellationRequested();
-
-            // Core 2.0 takes the pass window as a timeout: reaching it returns what the pass found
-            // (the replies already went to DeviceDiscovered), and only a real stop throws.
-            await finder.DiscoverAsync(window, token).ConfigureAwait(false);
-
-            await Task.Delay(pause, token).ConfigureAwait(false);
-        }
-    }
-
-    /// <param name="device">The device that replied.</param>
-    /// <param name="sweep">
-    /// The sweep that heard it. A reply posted just before that sweep was stopped can run after
-    /// the stop; it must not change the list or the status that the stop wrote (#591 review).
-    /// </param>
-    private void OnDeviceFound(IDeviceInfo device, CancellationTokenSource sweep)
-    {
-        if (device.IpAddress == null) { return; }
-        postToUiThread(() =>
-        {
-            if (!ReferenceEquals(_cts, sweep)) { return; }
-            RefreshDiscoveryRow(device);
-        });
-    }
-
-    // One board can change addresses between passes, or another board can take its
-    // address. Resolve both before updating the list, on the UI thread (#1097, #1098).
     internal void RefreshDiscoveryRow(IDeviceInfo reply)
     {
         if (reply.IpAddress is not { } ip) { return; }
@@ -234,5 +163,37 @@ internal sealed class DiscoverySweep(
             Devices[Devices.IndexOf(row)] = createRow(next, key);
         }
         DeviceListed?.Invoke();
+    }
+
+    /// <summary>
+    /// Runs passes until <paramref name="token"/> is cancelled, and then throws
+    /// <see cref="OperationCanceledException"/>. A pass whose own window closed is a normal pass.
+    /// </summary>
+    /// <remarks>
+    /// The repetition is necessary. On a Galaxy A16 (#516), one <c>DiscoverAsync</c> window found the
+    /// bench board in only 4 of 8 scans, and a sweep that kept broadcasting found it almost every time.
+    /// </remarks>
+    internal static async Task RunDiscoveryPassesAsync(
+        IDeviceFinder finder, TimeSpan window, TimeSpan pause, CancellationToken token)
+    {
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            await finder.DiscoverAsync(window, token).ConfigureAwait(false);
+            await Task.Delay(pause, token).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/> on the UI thread if <paramref name="sweep"/> is still the one
+    /// that runs. The user can stop it, or start a new one, before the post runs.
+    /// </summary>
+    private void PostIfCurrent(CancellationTokenSource sweep, Action action) =>
+        postToUiThread(() => { if (ReferenceEquals(_cts, sweep)) { action(); } });
+
+    private void EndByItself(string? failure)
+    {
+        End();
+        Ended?.Invoke(failure);
     }
 }

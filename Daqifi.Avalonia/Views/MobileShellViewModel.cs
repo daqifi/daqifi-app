@@ -1049,15 +1049,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             "discovery", $"Discovery reached its time limit — {Devices.Count} device(s) found");
     }
 
-    /// <summary>
-    /// End the discovery sweep: cancel it, which disposes the platform discovery scope the
-    /// sweep holds (on Android, releases the <c>WifiManager.MulticastLock</c>), and clear the
-    /// scanning state so the button reads "Scan for devices" again.
-    /// </summary>
-    /// <remarks>
-    /// Leaves <see cref="Status"/> alone — every caller says its own thing about why the sweep
-    /// ended, and a connect in particular has a far more useful line to show.
-    /// </remarks>
+    /// <summary>Ends the sweep. The caller says why in <see cref="Status"/>.</summary>
     private void EndScanSweep()
     {
         IsScanning = false;
