@@ -3262,7 +3262,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             }
 
             // The sample count and any recovery warnings must agree with device imports.
-            var outcome = DeviceLogsViewModel.DescribeImport(System.IO.Path.GetFileName(selectedPath), result);
+            var outcome = SdCardImportReport.DescribeImport(System.IO.Path.GetFileName(selectedPath), result);
             await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK);
         }
         catch (OperationCanceledException)

@@ -47,7 +47,7 @@ public sealed class SdCardImportReportTests : IDisposable
     [MemberData(nameof(Imports))]
     public void An_import_says(string log, string title, string message)
     {
-        var outcome = DeviceLogsViewModel.DescribeImport("a.bin", Result(log)!);
+        var outcome = SdCardImportReport.DescribeImport("a.bin", Result(log)!);
 
         Assert.Equal((title, message), (outcome.Title, outcome.Message));
         Assert.False(outcome.IsFailure || outcome.IsWarning || outcome.IsCancelled);
@@ -72,7 +72,7 @@ public sealed class SdCardImportReportTests : IDisposable
     [MemberData(nameof(Exports))]
     public void An_export_says(string log, string title, string message)
     {
-        var outcome = DeviceLogsViewModel.DescribeCsvExport("a.bin", "a.csv", written: true, Result(log));
+        var outcome = SdCardImportReport.DescribeCsvExport("a.bin", "a.csv", written: true, Result(log));
 
         Assert.Equal((title, message), (outcome.Title, outcome.Message));
         Assert.False(outcome.IsFailure || outcome.IsWarning || outcome.IsCancelled);
@@ -86,7 +86,7 @@ public sealed class SdCardImportReportTests : IDisposable
                                       "in the app's temporary files; its location is in the app log.")]
     public void An_export_that_failed_says(string log, bool earlierContentLost, string message)
     {
-        var outcome = DeviceLogsViewModel.DescribeCsvExport("a.bin", "a.csv", written: false, Result(log), earlierContentLost);
+        var outcome = SdCardImportReport.DescribeCsvExport("a.bin", "a.csv", written: false, Result(log), earlierContentLost);
 
         Assert.Equal(("Export Failed", message), (outcome.Title, outcome.Message));
         Assert.True(outcome.IsFailure);
@@ -95,7 +95,7 @@ public sealed class SdCardImportReportTests : IDisposable
     [Fact]
     public void An_import_that_failed_says()
     {
-        var outcome = DeviceLogsViewModel.DescribeImportFailure("a.bin", Failure);
+        var outcome = SdCardImportReport.DescribeImportFailure("a.bin", Failure);
 
         Assert.Equal(("Import Failed", "Could not import a.bin.\n\nadvice"), (outcome.Title, outcome.Message));
         Assert.True(outcome.IsFailure);
@@ -170,7 +170,7 @@ public sealed class SdCardImportReportTests : IDisposable
                 break;
         }
 
-        var outcome = DeviceLogsViewModel.DescribeImportAll(batch);
+        var outcome = SdCardImportReport.DescribeImportAll(batch);
 
         Assert.Equal((title, message), (outcome.Title, outcome.Message));
         Assert.Equal(title == "Import Stopped", outcome.IsWarning);
