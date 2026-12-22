@@ -175,6 +175,24 @@ public sealed class SdCardLogFileImportTests : IDisposable
         Assert.Equal("Deleting All Logged Data", _shell.LoggedDataBusyReason);
     }
 
+    /// <summary>
+    /// A second operation would end the busy state of the first: an import that ends while a session
+    /// is still being deleted. The overlay covers the button, but not the File menu of macOS.
+    /// </summary>
+    [Fact]
+    public void WhileThePaneIsBusy_NoImportCanStart()
+    {
+        var changes = 0;
+        _shell.ImportSdCardLogFileCommand.CanExecuteChanged += (_, _) => changes++;
+
+        _shell.IsLoggedDataBusy = true;
+        Assert.False(_shell.ImportSdCardLogFileCommand.CanExecute(null));
+
+        _shell.IsLoggedDataBusy = false;
+        Assert.True(_shell.ImportSdCardLogFileCommand.CanExecute(null));
+        Assert.Equal(2, changes);
+    }
+
     /// <summary>"Importing ..." must not stay behind the box that says how the import ended, as #1307 for a device.</summary>
     [Theory]
     [InlineData(true)]

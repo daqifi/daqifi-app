@@ -58,6 +58,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     [ObservableProperty]
     private bool _isBusy;
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ImportSdCardLogFileCommand))]
     private bool _isLoggedDataBusy;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsAnyDrawerOpen))]
@@ -2944,7 +2945,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ExportAllLoggingSession
     private Task ExportAllLoggingSession() => _loggingSessionList.ExportAllSessionsAsync();
 
-    [RelayCommand]
+    private bool CanImportSdCardLogFile => !IsLoggedDataBusy;
+
+    [RelayCommand(CanExecute = nameof(CanImportSdCardLogFile))]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ImportSdCardLogFile
     private async Task ImportSdCardLogFile()
     {
