@@ -387,6 +387,108 @@ internal sealed class ProfileXmlStore
             : null;
 
     /// <summary>
+    /// Builds the <c>&lt;Profile&gt;</c> element written to the file.
+    /// </summary>
+    /// <remarks>
+    /// ONE builder for both writers. They used to be separate and disagreed about the same file:
+    /// the add path always emitted <c>&lt;Channels&gt;</c> and put <c>&lt;SamplingFrequency&gt;</c>
+    /// after it, while the update path omitted <c>&lt;Channels&gt;</c> when no channel was active
+    /// and ordered the two the other way round. The reader carried a comment explaining the
+    /// difference; it now only has to explain the older files.
+    /// <para>
+    /// Every text value goes through <see cref="XmlText"/>, because one character that XML cannot
+    /// hold made <c>XDocument.Save</c> throw and the whole profile was not saved (see that method).
+    /// </para>
+    /// </remarks>
+    internal static XElement BuildProfileElement(Profile profile) =>
+        new("Profile",
+            new XElement("Name", XmlText(profile.Name)),
+            new XElement("ProfileID", profile.ProfileId),
+            new XElement("CreatedOn", profile.CreatedOn),
+            new XElement("Devices",
+                from device in profile.Devices
+                select new XElement("Device",
+                    new XElement("DeviceName", XmlText(device.DeviceName)),
+                    new XElement("DevicePartNumber", XmlText(device.DevicePartName)),
+                    new XElement("MACAddress", XmlText(device.MacAddress)),
+                    new XElement("DeviceSerialNo", XmlText(device.DeviceSerialNo)),
+                    // The serial as the app shows it, for a person who edits the file (#553). Left
+                    // out when the stored serial is not a decimal number, so it never names a
+                    // different board. A hand edit the reader could not read is written back as
+                    // it is, so a save does not turn it into the board of the decimal serial.
+                    (device.InvalidSerialHex ?? Daqifi.Core.Device.DeviceIdentity.FormatSerialHex(device.DeviceSerialNo)) is { } hex
+                        ? new XElement(DeviceSerialHexElement, XmlText(hex))
+                        : null,
+                    new XElement("Channels",
+                        from channel in device.Channels
+                        where channel.IsChannelActive
+                        select new XElement("Channel",
+                            new XElement("Name", XmlText(channel.Name)),
+                            new XElement("Type", XmlText(channel.Type)),
+                            new XElement("IsActive", channel.IsChannelActive),
+                            // Left out when unknown, so a file stays in the shape older readers know.
+                            channel.Index is int index ? new XElement("Index", index) : null
+                        )
+                    ),
+                    new XElement("SamplingFrequency", device.SamplingFrequency)
+                )
+            )
+        );
+
+    /// <summary>
+    /// <paramref name="text"/> with each character that XML 1.0 cannot hold replaced by U+FFFD,
+    /// the Unicode replacement character.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <c>XDocument.Save</c> throws <see cref="ArgumentException"/> for a control character such as
+    /// U+0007, for a lone surrogate such as U+D800 and for U+FFFE and U+FFFF. Only the profile
+    /// name is checked before a save (the Profiles pane refuses it). A channel name comes from the
+    /// NAME box, which takes anything the user pastes, and the device fields come from the board.
+    /// So one such character in one channel name stopped the whole profile saving, and the only
+    /// trace was an error in the log.
+    /// </para>
+    /// <para>
+    /// Replace, not drop: the rest of the name stays as it was, the user can see where the
+    /// character was, and two names that differed only by that character do not both become the
+    /// shorter name. U+FFFD is valid XML, so the name reads back the same and saves again
+    /// unchanged. A valid surrogate pair, such as an emoji, is kept.
+    /// </para>
+    /// </remarks>
+    // Downstream-only: upstream let the writer throw.
+    internal static string? XmlText(string? text)
+    {
+        if (text is null || text.All(XmlConvert.IsXmlChar))
+        {
+            return text;
+        }
+
+        var chars = text.ToCharArray();
+        for (var i = 0; i < chars.Length; i++)
+        {
+            if (i + 1 < chars.Length && XmlConvert.IsXmlSurrogatePair(chars[i + 1], chars[i]))
+            {
+                i++;
+            }
+            else if (!XmlConvert.IsXmlChar(chars[i]))
+            {
+                chars[i] = '\uFFFD';
+            }
+        }
+
+        return new string(chars);
+    }
+
+    /// <summary>
+    /// Finds a profile element by id, tolerating entries with no <c>&lt;ProfileID&gt;</c> at all —
+    /// a cast to <c>Guid</c> throws on those, which would take out the whole operation over one
+    /// damaged entry.
+    /// </summary>
+    internal static XElement? FindProfileElement(XDocument document, Guid profileId) =>
+        document.Descendants("Profile")
+            .FirstOrDefault(p => (Guid?)p.Element("ProfileID") == profileId);
+
+    /// <summary>
     /// Whether an exception means the file's CONTENT is unusable — as opposed to the file being
     /// momentarily out of reach, which must never cost the user their profiles.
     /// </summary>
