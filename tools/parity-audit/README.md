@@ -824,6 +824,14 @@ scan. The checks stay offline: before the press they put a WiFi finder that open
 shell's finder seam, and no mDNS finder, and they stop the scan again. They run after the last mobile capture because they leave the
 Storage pane on DEVICE LOGS.
 
+In landscape the mobile phase also runs `busy-overlay-in-view` (#1327), which saves no screen. It
+poses a share at 72% and then a delete over six rows of the phone Logged Data view, in the full shell
+at sizes from 384x800 down to 220x220 (the smallest window of Android), with 1.0x and 1.3x text. It
+fails the run when the bar, the text or Cancel is not whole on an opaque card inside the pane. For the
+share it also fails when the text has no percentage, when the bar is not filled to 72%, or when Cancel
+is less than 44 px high in a pane that has the height for it. For the delete it also fails when Cancel
+shows or when the bar does not move.
+
 `mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were
 re-recorded 2026-11-29 for the Live Graph tablet layout (#742). The phone stream screen's column
 now stretches to the window width (it was centred and only as wide as its widest text), and the
