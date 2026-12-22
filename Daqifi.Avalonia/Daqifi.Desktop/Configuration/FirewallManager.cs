@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.IO;
 using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop.Common;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Services;
 using Daqifi.Desktop.Common.Loggers;
 
@@ -70,8 +71,11 @@ public static class FirewallConfiguration
         {
             Logger.Error(ex, "Failed to initialize firewall rules for DAQiFi Desktop");
             _ = MessageBox.ShowAsync(
-                "Unable to configure firewall rules automatically. You may need to manually add firewall rules " +
-                "for both private and public networks.\n\nError: " + ex.Message,
+                FailureText.WithDetails(
+                    "The app could not add its rule to the Windows firewall, so it can fail to find devices over WiFi. " +
+                    "To allow the app, open Windows Security, Firewall & network protection, Allow an app through " +
+                    "firewall, and select private and public networks. A device connected by USB needs no rule.",
+                    ex.Message),
                 "Firewall Configuration Error",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
