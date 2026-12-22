@@ -417,7 +417,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
             _shell.StreamToggleCommand.Execute(null);
             Assert.Equal("Turning on the channels. Streaming starts when they are on.", _shell.Status);
 
-            _clock.Advance(MobileShellViewModel.ConnectDefaultWindow);
+            _clock.Advance(ConnectDefault.Window);
             _clock.FireTimers();
 
             Assert.False(_shell.IsStreaming);
@@ -445,7 +445,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
             (_core, _device) = NewDevice();
             Connect();
-            _clock.Advance(MobileShellViewModel.ConnectDefaultWindow);
+            _clock.Advance(ConnectDefault.Window);
             _clock.FireTimers();
 
             Assert.False(_shell.IsStreaming, "The Start queued on the first connection ran on the second.");
@@ -474,7 +474,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
             await release();
         }
         await WaitUntil(() => SelectedInPicker().Length == AnalogPorts);
-        _clock.Advance(MobileShellViewModel.ConnectDefaultWindow);
+        _clock.Advance(ConnectDefault.Window);
         _clock.FireTimers();
 
         Assert.False(_shell.IsStreaming, "The queued Start ran after the user changed the set.");
@@ -510,7 +510,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         try
         {
             Connect();
-            _clock.Advance(MobileShellViewModel.ConnectDefaultWindow);
+            _clock.Advance(ConnectDefault.Window);
 
             _shell.StreamToggleCommand.Execute(null);
 

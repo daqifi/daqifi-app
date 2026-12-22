@@ -116,8 +116,15 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     private volatile bool _disposed;
 
+    private readonly ConnectDefault _connectDefault;
+
     public MobileShellViewModel()
     {
+        // Late-bound, because the tests replace the clock and the post after the construction.
+        _connectDefault = new ConnectDefault(
+            () => WatchdogClock,
+            action => PostToUiThread(action),
+            device => { if (ReferenceEquals(_connected, device) && !IsStreaming) { StreamToggle(); } });
         // Static, so this subscription outlives the view-model unless Dispose runs — which it
         // does when MobileShellView is detached (ViewAttachmentLifetime, #763).
         MobileUsbConnector.AvailabilityChanged += OnUsbAvailabilityChanged;
@@ -1426,7 +1433,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             {
                 // The reason, not "see device log": the phone has no log screen, and DEVICE LOGS
                 // lists the SD card (#593).
-                var reason = DescribeConnectFailure(device.LastConnectError);
+                var reason = MobileFailureText.DescribeConnectFailure(device.LastConnectError);
                 var detail = device.LastConnectError is SocketException socket
                     ? $"SocketException {socket.SocketErrorCode}"
                     : device.LastConnectError?.GetType().Name ?? "no exception";
@@ -1439,111 +1446,20 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         catch (Exception ex)
         {
             ReportFailure($"Mobile: the connect to {label} threw", ex);
-            Status = $"Could not connect to {label} — {DescribeConnectFailure(ex)}. " +
+            Status = $"Could not connect to {label} — {MobileFailureText.DescribeConnectFailure(ex)}. " +
                      "Make sure that both devices are on the same WiFi network.";
         }
     }
 
     /// <summary>
-    /// A short reason for a failed connect, for the status line (#593).
-    /// </summary>
-    /// <remarks>
-    /// Looks through the inner exceptions too, because the socket error can arrive wrapped.
-    /// Anything not recognised is "an unexpected error occurred", never the exception's own
-    /// message, which is written for a developer (#1177). The log has the exception.
-    /// </remarks>
-    /// <param name="error">
-    /// <see cref="AbstractStreamingDevice.LastConnectError"/>; <c>null</c> when the connect failed
-    /// without an exception.
-    /// </param>
-    internal static string DescribeConnectFailure(Exception? error)
-    {
-        for (var ex = error; ex != null; ex = ex.InnerException)
-        {
-            switch (ex)
-            {
-                case TimeoutException:
-                    return "no reply (timeout)";
-                case SocketException socket:
-                    return socket.SocketErrorCode switch
-                    {
-                        SocketError.TimedOut => "no reply (timeout)",
-                        SocketError.ConnectionRefused => "connection refused",
-                        SocketError.HostUnreachable or SocketError.HostDown => "the address cannot be reached",
-                        SocketError.NetworkUnreachable or SocketError.NetworkDown => "the network cannot be reached",
-                        SocketError.ConnectionReset or SocketError.ConnectionAborted or SocketError.Shutdown =>
-                            "the connection closed during setup",
-                        // The code is for a developer; the breadcrumb has it (review of PR #1191).
-                        _ => "a network error occurred",
-                    };
-                // Core's DeviceNotConnectedException: the TCP connect was accepted and the peer
-                // closed it at once, for example a port forward with nothing behind it (A16 check
-                // of PR #1191, through adb reverse).
-                case TransportNotConnectedException or Daqifi.Core.Device.DeviceNotConnectedException:
-                    return "the connection closed during setup";
-                case Daqifi.Core.Device.ScpiInitializationErrorException:
-                    return "the device returned an error during setup";
-            }
-        }
-
-        return error == null ? "no connection was made" : "an unexpected error occurred";
-    }
-
-    /// <summary>The reason <see cref="DescribeFailure"/> gives for an exception it does not know.</summary>
-    internal const string UnexpectedFailure =
-        "An unexpected error occurred. Try again. If the problem continues, restart the app.";
-
-    /// <summary>
-    /// What went wrong and what the user can do, in plain words, for the status line after an
-    /// operation threw (#1177). The caller says which operation failed, before this text.
-    /// </summary>
-    /// <remarks>
-    /// Never the exception's own message for an exception it does not know: that text is written
-    /// for a developer ("A task was canceled.") and gives no next step. The exceptions that the app
-    /// writes for a person (<see cref="DeviceBusyException"/>,
-    /// <see cref="SdOperationBlockedException"/>, <see cref="CaptureStartBlockedException"/>) keep
-    /// their message. Looks through the inner
-    /// exceptions too, as <see cref="DescribeConnectFailure"/> does.
-    /// </remarks>
-    internal static string DescribeFailure(Exception error)
-    {
-        for (var ex = error; ex != null; ex = ex.InnerException)
-        {
-            switch (ex)
-            {
-                case DeviceBusyException or SdOperationBlockedException or CaptureStartBlockedException:
-                    return ex.Message;
-                // The board's WiFi console can stop answering with the connection open, and only
-                // switching the board off and on brings it back (#1262).
-                case TimeoutException or OperationCanceledException:
-                    return "The device did not answer. If it is on and in range, switch it off and " +
-                           "then on, wait 30 s, and connect again.";
-                case SocketException:
-                    return "A network error occurred. Check the WiFi connection and try again.";
-                case TransportNotConnectedException or Daqifi.Core.Device.DeviceNotConnectedException or IOException:
-                    return "The connection to the device closed. Connect to the device again.";
-                case Daqifi.Core.Device.SdCard.SdCardNotPresentException:
-                    return "No SD card is installed in the device. Insert a card and try again.";
-                case Daqifi.Core.Device.SdCard.SdCardLogStartRefusedException:
-                    return "The device refused to start the log. Make sure that the SD card is " +
-                           "installed and has free space, and try again.";
-                case Daqifi.Core.Device.ScpiInitializationErrorException or Daqifi.Core.Device.DeviceCommandFailedException:
-                    return "The device refused the command. Try again.";
-            }
-        }
-
-        return UnexpectedFailure;
-    }
-
-    /// <summary>
-    /// Logs <paramref name="ex"/> with its stack trace and returns <see cref="DescribeFailure"/> for
+    /// Logs <paramref name="ex"/> with its stack trace and returns <see cref="MobileFailureText.DescribeFailure"/> for
     /// it (#1177). A known device or network condition is a warning; an exception that
-    /// <see cref="DescribeFailure"/> does not know is an error, which Sentry reports.
+    /// <see cref="MobileFailureText.DescribeFailure"/> does not know is an error, which Sentry reports.
     /// </summary>
     private static string ReportFailure(string context, Exception ex)
     {
-        var reason = DescribeFailure(ex);
-        if (reason == UnexpectedFailure) { AppLogger.Instance.Error(ex, context); }
+        var reason = MobileFailureText.DescribeFailure(ex);
+        if (reason == MobileFailureText.UnexpectedFailure) { AppLogger.Instance.Error(ex, context); }
         else { AppLogger.Instance.Warning(ex, context); }
         return reason;
     }
@@ -1626,7 +1542,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             toggle.PropertyChanged += OnChannelToggleChanged;
             Channels.Add(toggle);
         }
-        ApplyConnectDefault(device, analog);
+        _connectDefault.Apply(device, analog, ChannelSets);
         IsStreaming = false;
         IsLoggingToDevice = false;
         ShowDeviceIdentity(device);
@@ -1638,167 +1554,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     /// <summary>
-    /// How long Start waits for the connect default to land before it streams whatever is active.
-    /// Core holds a change behind the connect's own status read; on the bench Nq1 that took about
-    /// 1 s.
-    /// </summary>
-    internal static readonly TimeSpan ConnectDefaultWindow = TimeSpan.FromSeconds(5);
-
-    /// <summary>The channels (type and number) the connect default turned on that the device has not recorded yet.</summary>
-    private readonly HashSet<(ChannelType Type, int Index)> _connectDefaultPending = [];
-
-    /// <summary>
-    /// The channels of the connect default that have no box in the picker (a restored digital
-    /// input, #1200). Their own change tells a queued Start that they landed.
-    /// </summary>
-    private readonly List<IChannel> _connectDefaultWatched = [];
-    private long _connectDefaultRequestedAt;
-    private bool _startWhenConnectDefaultLands;
-
-    /// <summary>
-    /// Fires once when <see cref="ConnectDefaultWindow"/> ends, so a Start queued behind a default
-    /// that never lands (the board holds or refuses it, and announces nothing more) still runs.
-    /// </summary>
-    private ITimer? _connectDefaultDeadline;
-
-    /// <summary>Which connect default a deadline belongs to; a newer one, or a cancel, makes an older deadline do nothing.</summary>
-    private int _connectDefaultGeneration;
-
-    /// <summary>Stops waiting for the connect default: a new connect, a disconnect, or a pick by hand.</summary>
-    private void CancelConnectDefault()
-    {
-        _connectDefaultGeneration++;
-        _connectDefaultPending.Clear();
-        foreach (var channel in _connectDefaultWatched)
-        {
-            if (channel is INotifyPropertyChanged source) { source.PropertyChanged -= OnConnectDefaultChannelChanged; }
-        }
-        _connectDefaultWatched.Clear();
-        _startWhenConnectDefaultLands = false;
-        _connectDefaultDeadline?.Dispose();
-        _connectDefaultDeadline = null;
-    }
-
-    /// <summary>
-    /// The phone's connect default (#838): every analog input on, through the channels' own active
-    /// state, so the Channels tab reads 16 / 16 ACTIVE, the picker shows every box checked, and a
-    /// fresh connect plus one tap on Start streams. A board that already left once in this run gets
-    /// the set it had then instead (#1200), as on the desktop (#878).
-    /// </summary>
-    /// <remarks>
-    /// An active profile that applied when the device was listed wins: its channels stay as they
-    /// are. A set the device reported as already enabled is not adopted. The connect cleared it
-    /// (<see cref="AbstractStreamingDevice.AdoptDeviceChannelSet"/>, #165), because the app owns
-    /// the active set, and this default is the app's set. A remembered set comes back as it was,
-    /// also when it is empty; an input the board no longer has is skipped.
-    /// </remarks>
-    private void ApplyConnectDefault(AbstractStreamingDevice device, List<IChannel> analog)
-    {
-        CancelConnectDefault();
-        if (AnActiveProfileConfigured(device))
-        {
-            AppLogger.Instance.AddBreadcrumb("profile", "Connect default skipped — an active profile configured the device");
-            return;
-        }
-
-        var wanted = analog;
-        if (ChannelSets.Recall(device.DeviceSerialNo) is { } remembered)
-        {
-            wanted = device.DataChannels.ToList().Where(c => remembered.Contains((c.Type, c.Index))).ToList();
-            AppLogger.Instance.AddBreadcrumb(
-                "device", $"Connect default: {wanted.Count} channel(s) of {device.ShortLabel} again, the set it had when it left");
-        }
-
-        var inactive = wanted.Where(c => !c.IsActive).ToList();
-        if (inactive.Count == 0) { return; }
-        try { device.AddChannels(inactive); }
-        catch (Exception ex)
-        {
-            AppLogger.Instance.Warning(ex, "Could not turn on the analog inputs at connect.");
-            return;
-        }
-
-        // Core may hold the enable behind another operation and record it later (see
-        // AbstractStreamingDevice.SetChannelsEnabled). Until it lands, Start waits for it.
-        foreach (var channel in inactive.Where(c => IsConnectDefaultKind(c) && !c.IsActive))
-        {
-            _connectDefaultPending.Add((channel.Type, channel.Index));
-            if (channel.Type != ChannelType.Analog && channel is INotifyPropertyChanged source)
-            {
-                source.PropertyChanged += OnConnectDefaultChannelChanged;
-                _connectDefaultWatched.Add(channel);
-            }
-        }
-        if (_connectDefaultPending.Count == 0) { return; }
-        _connectDefaultRequestedAt = WatchdogClock.GetTimestamp();
-        var generation = _connectDefaultGeneration;
-        _connectDefaultDeadline = WatchdogClock.CreateTimer(
-            _ => PostToUiThread(() => OnConnectDefaultDeadline(generation, device)),
-            null, ConnectDefaultWindow, Timeout.InfiniteTimeSpan);
-    }
-
-    /// <summary>
-    /// The window for the connect default has ended. A Start that is still waiting runs now, with
-    /// whatever is active: the inputs that did land, or none, and then it says so.
-    /// </summary>
-    private void OnConnectDefaultDeadline(int generation, AbstractStreamingDevice device)
-    {
-        if (generation != _connectDefaultGeneration || !ReferenceEquals(_connected, device)) { return; }
-        var startWasWaiting = _startWhenConnectDefaultLands;
-        CancelConnectDefault();
-        if (startWasWaiting && !IsStreaming) { StreamToggle(); }
-    }
-
-    /// <summary>Whether an active profile turned on this device's channels when it was listed (#829).</summary>
-    /// <remarks>
-    /// With no app services there is no profile store, so no profile can be active. That is checked
-    /// first because reading <c>LoggingManager.Instance</c> then would fail and its lazy singleton
-    /// would keep the failure for the rest of the process (review of PR #841). A lookup that fails
-    /// for another reason keeps the device's set: a profile that could not be read must not be
-    /// overwritten by the default.
-    /// </remarks>
-    private static bool AnActiveProfileConfigured(IStreamingDevice device)
-    {
-        if (Daqifi.Desktop.App.ServiceProvider is null) { return false; }
-        try
-        {
-            return Daqifi.Desktop.Logger.LoggingManager.Instance.SubscribedProfiles.Any(profile =>
-                profile.IsProfileActive && profile.ActivatedDevices.Any(a => ReferenceEquals(a.Device, device)));
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Instance.Warning(ex, "Could not read the active profiles at connect; the channels are left as they are.");
-            return true;
-        }
-    }
-
-    /// <summary>
-    /// Whether the connect default is still on its way to the device. Ends when every input it
-    /// turned on is active, when the user changes the picker, or after <see cref="ConnectDefaultWindow"/>.
-    /// </summary>
-    private bool ConnectDefaultStillLanding(AbstractStreamingDevice device)
-    {
-        if (_connectDefaultPending.Count == 0) { return false; }
-        var landed = device.DataChannels.ToList()
-            .Where(c => IsConnectDefaultKind(c) && _connectDefaultPending.Contains((c.Type, c.Index)))
-            .All(c => c.IsActive);
-        if (landed || WatchdogClock.GetElapsedTime(_connectDefaultRequestedAt) >= ConnectDefaultWindow)
-        {
-            var startWasWaiting = _startWhenConnectDefaultLands;
-            CancelConnectDefault();
-            _startWhenConnectDefaultLands = startWasWaiting;
-            return false;
-        }
-        return true;
-    }
-
-    /// <summary>
-    /// Whether the connect default can wait for <paramref name="channel"/>: any channel but an
-    /// analog output, which shares its type and number with an analog input.
-    /// </summary>
-    private static bool IsConnectDefaultKind(IChannel channel) => !(channel.Type == ChannelType.Analog && channel.IsOutput);
-
-    /// <summary>
     /// A box the user changed replaces the connect default, so Start no longer waits for it. A
     /// stopped stream no longer waits for an input either (#1340): the picker goes away while a
     /// stream runs, so a start at the first box would stop the user from picking a second one.
@@ -1806,7 +1561,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     private void OnChannelPickedByHand()
     {
-        CancelConnectDefault();
+        _connectDefault.Cancel();
         _previewWaitsForInput = false;
     }
 
@@ -1815,26 +1570,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         if (e.PropertyName != nameof(ChannelToggle.IsSelected)) { return; }
         RefreshChannelSelectionHint();
-        StartIfConnectDefaultLanded();
-    }
-
-    /// <summary>A restored channel with no box in the picker changed: a queued Start may run now (#1200).</summary>
-    private void OnConnectDefaultChannelChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(IChannel.IsActive)) { StartIfConnectDefaultLanded(); }
-    }
-
-    /// <summary>Runs the Start that was queued behind the connect default, once every channel of it is on.</summary>
-    private void StartIfConnectDefaultLanded()
-    {
-        if (!_startWhenConnectDefaultLands) { return; }
-        var device = _connected;
-        if (device == null || ConnectDefaultStillLanding(device)) { return; }
-        _startWhenConnectDefaultLands = false;
-        PostToUiThread(() =>
-        {
-            if (ReferenceEquals(_connected, device) && !IsStreaming) { StreamToggle(); }
-        });
+        _connectDefault.StartIfLanded();
     }
 
     [RelayCommand(CanExecute = nameof(CanToggleStream))]
@@ -1882,14 +1618,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         // A tap right after the connect must not stream a set the connect default has not
         // finished turning on. Start once it lands instead.
-        if (ConnectDefaultStillLanding(device))
+        if (_connectDefault.StillLanding(device))
         {
             AppLogger.Instance.AddBreadcrumb("ui", "Tapped Start streaming — waiting for the connect default");
-            _startWhenConnectDefaultLands = true;
+            _connectDefault.StartWhenLanded();
             Status = "Turning on the channels. Streaming starts when they are on.";
             return;
         }
-        _startWhenConnectDefaultLands = false;
 
         if (IsLogToDeviceMode)
         {
@@ -3291,7 +3026,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         // First: the cancel below forgets the inputs the connect default is still turning on.
         if (_connected is { } device) { RememberChannelSet(device); }
-        CancelConnectDefault();
+        _connectDefault.Cancel();
         CancelChannelChangeWait();
         _connected = null;
         IsStreaming = false;
@@ -3323,7 +3058,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             ChannelSets.Remember(
                 device.DeviceSerialNo,
                 channels.Where(c => c.IsActive).Select(c => (c.Type, c.Index))
-                    .Concat(_connectDefaultPending));
+                    .Concat(_connectDefault.Pending));
         }
         catch (Exception ex)
         {
