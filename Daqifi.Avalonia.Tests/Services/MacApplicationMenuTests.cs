@@ -98,8 +98,8 @@ public sealed class MacApplicationMenuTests : IDisposable
 
         var file = Menu(viewModel, "File");
         Assert.Equal(new[] { "Import File…", "Export All Sessions…" }, file.Select(i => i!.Header));
-        Assert.Same(viewModel.ImportSdCardLogFileCommand, file[0]!.Command);
-        Assert.Same(viewModel.ExportAllLoggingSessionCommand, file[1]!.Command);
+        Assert.Same(viewModel.LoggedData.ImportSdCardLogFileCommand, file[0]!.Command);
+        Assert.Same(viewModel.LoggedData.ExportAllLoggingSessionCommand, file[1]!.Command);
 
         var help = Assert.Single(Menu(viewModel, "Help"));
         Assert.Equal("DAQiFi Help", help!.Header);

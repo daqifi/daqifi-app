@@ -27,7 +27,7 @@ internal static partial class HeadlessBench
         foreach (var activateInClose in new[] { true, false })
         {
             var export = (Button)ByAutomationId(main, "ExportSessionButton")!;
-            var exportCommand = shell.ExportLoggingSessionCommand;
+            var exportCommand = shell.LoggedData.ExportLoggingSessionCommand;
             Check("Export with keys", export, exportCommand, false, () => export.IsFocused && Ring(export));
             if (shot is null) { Capture(main, "t1-dialog-focus-keys"); }
             Check("Export with the mouse", export, exportCommand, true, () => export.IsFocused && !Ring(export));
@@ -68,7 +68,7 @@ internal static partial class HeadlessBench
             // next key would replace it.
             search.Focus(NavigationMethod.Tab);
             main.KeyTextInput("Kiln");
-            var running = exportCommand.ExecuteAsync(shell.LoggingSessions[0]);
+            var running = exportCommand.ExecuteAsync(shell.LoggedData.LoggingSessions[0]);
             PumpUntil(() => main.OwnedWindows.Count == 1, KeysStepTimeout);
             main.OwnedWindows.Single().Close();
             PumpUntil(() => running.IsCompleted, KeysStepTimeout);
@@ -77,7 +77,7 @@ internal static partial class HeadlessBench
             ok &= typing;
             evidence.Add($"Dialog opened while the user typed in the search box: {(typing ? "ok" : "WRONG")} " +
                          $"(focused={search.IsFocused}, selection {search.SelectionStart}..{search.SelectionEnd})");
-            shell.ClearSessionSearchCommand.Execute(null);
+            shell.LoggedData.ClearSessionSearchCommand.Execute(null);
             Pump();
 
             // Opens the dialog with the button, runs whileOpen, closes the dialog and waits for the command.

@@ -2403,7 +2403,7 @@ internal static partial class AvaloniaCapture
             CreatedDate = new DateTime(2026, 12, 21, 10, i, 25),
         })];
         var sessions = Enumerable.Range(1, 60).Select(i => new LoggingSession { ID = -i, Name = $"Session {i}" }).ToList();
-        foreach (var session in sessions) { vm.LoggingSessions.Add(session); }
+        foreach (var session in sessions) { vm.LoggedData.LoggingSessions.Add(session); }
 
         var problems = new List<string>();
         foreach (var (width, height) in new[] { DesktopSize, minimum })
@@ -2433,7 +2433,7 @@ internal static partial class AvaloniaCapture
         }
 
         main.MouseMove(new Point(1, 1), RawInputModifiers.None);
-        foreach (var session in sessions) { vm.LoggingSessions.Remove(session); }
+        foreach (var session in sessions) { vm.LoggedData.LoggingSessions.Remove(session); }
         logs.DeviceFiles = [];
         vm.IsDeviceLogsTabSelected = true;
         Resize(main, DesktopSize.Width, DesktopSize.Height);

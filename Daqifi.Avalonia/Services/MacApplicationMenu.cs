@@ -136,8 +136,8 @@ internal static class MacApplicationMenu
     [
         ("File",
         [
-            new("Import File\u2026", Command: viewModel?.ImportSdCardLogFileCommand),
-            new("Export All Sessions\u2026", Command: viewModel?.ExportAllLoggingSessionCommand),
+            new("Import File\u2026", Command: viewModel?.LoggedData.ImportSdCardLogFileCommand),
+            new("Export All Sessions\u2026", Command: viewModel?.LoggedData.ExportAllLoggingSessionCommand),
         ]),
 
         // The macOS menu takes a Command-key press before the window sees it (Avalonia's view

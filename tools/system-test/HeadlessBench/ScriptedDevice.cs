@@ -298,7 +298,7 @@ internal sealed class ScriptedDevice : IStreamingDevice
     {
         if (newMode == DeviceMode.LogToDevice && ConnectionType != ConnectionType.Usb)
         {
-            throw new InvalidOperationException("SD Card logging is only available when connected via USB");
+            throw new Daqifi.Core.Device.SdCard.SdCardRequiresUsbException("SD Card logging is only available when connected via USB");
         }
 
         Mode = newMode;

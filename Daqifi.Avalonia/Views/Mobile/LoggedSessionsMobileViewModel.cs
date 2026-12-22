@@ -106,8 +106,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     public string NoSessionsText => RecordingMode switch
     {
         null => "In Live Graph, turn on “Record in this app” and tap “Start recording”. Imported sessions also appear here.",
-        LoggingMode.SdCard => DaqifiViewModel.RecordingOnSdCardText,
-        _ => DaqifiViewModel.RecordingShowsHereText,
+        LoggingMode.SdCard => LoggedDataViewModel.RecordingOnSdCardText,
+        _ => LoggedDataViewModel.RecordingShowsHereText,
     };
 
     /// <summary>The <see cref="RecordingMode"/> of the app-wide run state.</summary>
