@@ -1977,14 +1977,15 @@ internal static partial class AvaloniaCapture
             return;
         }
 
-        // Internal seams of the view model (fields, as the unit tests set them).
+        // Internal seams of the shell's DiscoverySweep (fields, as the unit tests set them).
         const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
-        var wifiSeam = typeof(MobileShellViewModel).GetField("CreateWifiFinder", flags)!;
-        var mdnsSeam = typeof(MobileShellViewModel).GetField("CreateMdnsFinder", flags)!;
-        var (wifi, mdns) = (wifiSeam.GetValue(vm), mdnsSeam.GetValue(vm));
+        var sweep = typeof(MobileShellViewModel).GetProperty("Discovery", flags)!.GetValue(vm)!;
+        var wifiSeam = sweep.GetType().GetField("CreateWifiFinder", flags)!;
+        var mdnsSeam = sweep.GetType().GetField("CreateMdnsFinder", flags)!;
+        var (wifi, mdns) = (wifiSeam.GetValue(sweep), mdnsSeam.GetValue(sweep));
         var finder = new OfflineWifiFinder();
-        wifiSeam.SetValue(vm, (Func<WifiDeviceFinder>)(() => finder));
-        mdnsSeam.SetValue(vm, (Func<IDeviceFinder?>)(() => null));
+        wifiSeam.SetValue(sweep, (Func<WifiDeviceFinder>)(() => finder));
+        mdnsSeam.SetValue(sweep, (Func<IDeviceFinder?>)(() => null));
         try
         {
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -2002,8 +2003,8 @@ internal static partial class AvaloniaCapture
         }
         finally
         {
-            wifiSeam.SetValue(vm, wifi);
-            mdnsSeam.SetValue(vm, mdns);
+            wifiSeam.SetValue(sweep, wifi);
+            mdnsSeam.SetValue(sweep, mdns);
         }
     }
 
