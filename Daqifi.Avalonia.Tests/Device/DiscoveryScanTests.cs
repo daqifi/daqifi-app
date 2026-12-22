@@ -61,7 +61,7 @@ public class DiscoveryScanTests
         await finder.Disposed.Task.WaitAsync(Patience);
     }
 
-    /// <summary>The owner sees the reason for the stop before the stop, and the scan can start again.</summary>
+    /// <summary>The owner is told once the scan is stopped, and the scan can start again.</summary>
     [Fact]
     public async Task A_scan_that_gave_up_can_start_again()
     {

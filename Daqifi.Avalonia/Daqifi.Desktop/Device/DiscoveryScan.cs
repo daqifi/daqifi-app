@@ -39,7 +39,10 @@ internal sealed class DiscoveryScan
     /// <summary>A pass of the current scan ended without a failure.</summary>
     public required Action<DiscoveryPassReport> PassCompleted { get; init; }
 
-    /// <summary>The scan gave up after <see cref="MaxConsecutiveFaults"/> and is about to stop.</summary>
+    /// <summary>
+    /// The scan gave up after <see cref="MaxConsecutiveFaults"/> and is stopped. A handler that
+    /// marshals must ask <see cref="IsRunning"/> after the marshal: the scan can be started again.
+    /// </summary>
     public required Action GaveUp { get; init; }
 
     /// <summary>The running finder, or null while stopped.</summary>
@@ -97,12 +100,12 @@ internal sealed class DiscoveryScan
     /// </remarks>
     public async Task StopAsync()
     {
-        // Atomic take: the give-up stops the scan from the scan thread, possibly while the UI thread
-        // stops it too and starts it again. A read and a later write of null could then drop the new
-        // finder, which would scan on with nobody to stop it.
-        var finder = Interlocked.Exchange(ref _finder, null);
-        if (finder is null) { return; }
+        // Atomic take: the give-up takes the finder too, from the scan thread. Only one may stop it.
+        if (Interlocked.Exchange(ref _finder, null) is { } finder) { await StopAsync(finder); }
+    }
 
+    private async Task StopAsync(ContinuousDeviceFinder finder)
+    {
         finder.DeviceDiscovered -= DeviceDiscovered;
         finder.DeviceLost -= DeviceLost;
         finder.ScanError -= OnScanError;
@@ -143,10 +146,14 @@ internal sealed class DiscoveryScan
         AppLogger.Instance.Error(e.Error, $"{Name} discovery pass failed (fault {faults}/{MaxConsecutiveFaults}).");
         if (faults < MaxConsecutiveFaults) { return; }
 
-        GaveUp();
+        // Take only the finder that failed, and before GaveUp: that can wait for the UI thread, which
+        // can start the next scan in the meantime.
+        var failed = (ContinuousDeviceFinder)sender!;
+        if (Interlocked.CompareExchange(ref _finder, null, failed) != failed) { return; }
 
         // Not awaited: this is Core's scan thread, and the stop waits for the loop on it to exit.
-        _ = StopAsync();
+        _ = StopAsync(failed);
+        GaveUp();
     }
 
     /// <summary>

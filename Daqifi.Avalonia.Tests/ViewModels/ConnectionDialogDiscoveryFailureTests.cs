@@ -313,6 +313,44 @@ public class ConnectionDialogDiscoveryFailureTests
     }
 
     /// <summary>
+    /// A scan gives up on Core's thread, and its message waits for the UI thread. A firmware update
+    /// can stop and restart the scan there first. The give-up must then not stop the new scan, nor
+    /// put the message of the old one over it.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_give_up_that_waits_for_the_ui_thread_leaves_the_scan_that_replaced_it_alone(bool wifi)
+    {
+        using var viewModel = CreateViewModel(SilentScript());
+        Start(viewModel.Value, wifi);
+        var failed = Finder(viewModel.Value, wifi)!;
+        var fault = HandlerOf<ContinuousDiscoveryErrorEventArgs>(failed, "ScanError");
+        var replaced = false;
+        SetPrivateField(viewModel.Value, "_marshalToUiThread", (Action<Action>)(action =>
+        {
+            if (!replaced)
+            {
+                replaced = true;
+                _ = Stop(viewModel.Value, wifi);
+                Start(viewModel.Value, wifi);
+            }
+
+            action();
+        }));
+
+        for (var i = 0; i < MaxConsecutiveDiscoveryFaults; i++)
+        {
+            fault(failed, new ContinuousDiscoveryErrorEventArgs(new IOException("broken")));
+        }
+
+        Assert.True(replaced);
+        Assert.NotNull(Finder(viewModel.Value, wifi));
+        Assert.NotSame(failed, Finder(viewModel.Value, wifi));
+        Assert.Null(GiveUpMessage(viewModel.Value, wifi));
+    }
+
+    /// <summary>
     /// The finder binds sockets or lists ports when it is made, and that can throw. The scan must
     /// not count as running then, or the next start does nothing and the dialog finds no device.
     /// </summary>

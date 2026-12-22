@@ -511,9 +511,14 @@ public partial class ConnectionDialogViewModel : ObservableObject
                 if (report.LiveDeviceCount == 0) { _marshalToUiThread(() => WiFiScanFoundNothing = true); }
             },
             // The give-up has to reach the dialog, not just the log: the animated "Scanning…" text
-            // looks the same over a scan that has stopped for good (issue #290).
-            GaveUp = () => _marshalToUiThread(() => WiFiDiscoveryError =
-                "WiFi discovery stopped after repeated errors. Close and reopen this window to search again."),
+            // looks the same over a scan that has stopped for good (issue #290). Not over a scan that
+            // a firmware update restarted while this waited for the UI thread.
+            GaveUp = () => _marshalToUiThread(() =>
+            {
+                if (_wifiScan!.IsRunning) { return; }
+                WiFiDiscoveryError =
+                    "WiFi discovery stopped after repeated errors. Close and reopen this window to search again.";
+            }),
         };
         _serialScan = new DiscoveryScan
         {
@@ -530,8 +535,12 @@ public partial class ConnectionDialogViewModel : ObservableObject
             DeviceDiscovered = HandleCoreSerialDeviceDiscovered,
             DeviceLost = HandleCoreSerialDeviceLost,
             PassCompleted = UpdateSerialPortBusyHint,
-            GaveUp = () => _marshalToUiThread(() => SerialDiscoveryError =
-                "USB discovery stopped after repeated errors. Close and reopen this window to search again."),
+            GaveUp = () => _marshalToUiThread(() =>
+            {
+                if (_serialScan!.IsRunning) { return; }
+                SerialDiscoveryError =
+                    "USB discovery stopped after repeated errors. Close and reopen this window to search again.";
+            }),
         };
 
         // The watcher holds bootloaders app-wide, so its list may already be populated before the dialog
