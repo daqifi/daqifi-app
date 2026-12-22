@@ -94,6 +94,7 @@ public class LoggingSessionListViewModel
                     _appLogger.Error(ex, $"Failed to display logging session {session.ID}.");
                 }
             });
+            ClearPlotOfReplacedRecording(); // it can be replaced during the load
         }
         finally
         {
@@ -236,6 +237,11 @@ public class LoggingSessionListViewModel
         const string replacedMessage = "This session was changed or deleted outside this list, so nothing was deleted. "
                                        + "The list now shows what is stored.";
 
+        const string notFinishedTitle = "Recording Not Finished";
+        const string notFinishedMessage = "Another DAQiFi window is open and may still be recording this session, so "
+                                          + "nothing was deleted. Stop the recording there, or close that window, "
+                                          + "and try again.";
+
         // Held over the busy flag's finally so the dialog is shown after the pane stops saying it is
         // deleting, rather than behind a spinner that never clears — as DeleteAllSessionsAsync does.
         (string Title, string Message)? dialog = null;
@@ -288,6 +294,17 @@ public class LoggingSessionListViewModel
                     // host shows what is stored at that ID now. Expected, so not an Error.
                     _appLogger.Warning(replaced, $"Session {session.ID} changed before its delete, so nothing was deleted.");
                     dialog = (replacedTitle, replacedMessage);
+
+                    // What the plot shows is not stored any more, so a zoom would read other samples.
+                    if (_host.DisplayedSession is { } shown && shown.ID == session.ID && shown.RecordingId == session.RecordingId)
+                    {
+                        _host.ClearPlot();
+                    }
+                }
+                catch (SessionNotFinishedException notFinished)
+                {
+                    _appLogger.Warning(notFinished, $"Session {session.ID} may still be recorded in another window, so it was not deleted.");
+                    dialog = (notFinishedTitle, notFinishedMessage);
                 }
                 catch (Exception dbEx)
                 {
@@ -311,7 +328,7 @@ public class LoggingSessionListViewModel
                     // plot shows it, the plot, its header and its statistics go back to the empty
                     // state. The drawer shows the selected session, which is this one (set above),
                     // so it closes.
-                    if (_host.DisplayedSessionId == session.ID)
+                    if (_host.DisplayedSession?.ID == session.ID)
                     {
                         _host.ClearPlot();
                     }
@@ -597,8 +614,29 @@ public class LoggingSessionListViewModel
     // @port: Daqifi.Desktop.ViewModels.LoggingSessionListViewModel.OnLoggingSessionsCollectionChanged
     private void OnLoggingSessionsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        ClearPlotOfReplacedRecording();
+
         // The host owns the UI-thread marshalling so this class stays dispatcher-free.
         _host.NotifyLoggingSessionsChanged();
+    }
+
+    /// <summary>
+    /// Clears the plot when the list has another recording at the ID of the one it shows. The plot
+    /// reads by ID, so a zoom would draw the samples of the new recording under the old name. A new
+    /// object for the same recording leaves the plot as it is.
+    /// </summary>
+    private void ClearPlotOfReplacedRecording()
+    {
+        if (_host.DisplayedSession is not { } shown)
+        {
+            return;
+        }
+
+        var listed = _host.LoggingSessions.Where(s => s.ID == shown.ID).ToList();
+        if (listed.Count > 0 && listed.All(s => s.RecordingId != shown.RecordingId))
+        {
+            _host.ClearPlot();
+        }
     }
     #endregion
 }

@@ -226,7 +226,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
                     $"its series holds {load.Points[key].Count}, or they differ in time or value");
             }
 
-            logger.DisplayLoggingSession(new LoggingSession(id, $"Session {id}"));
+            logger.DisplayLoggingSession(new LoggingSession(id, $"Session {id}").AsStored(path));
             Assert.Equal(
                 expected.Keys.OrderBy(k => k).ToList(),
                 logger.PlotModel.Series.OfType<LineSeries>()
@@ -385,7 +385,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
             load.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList());
 
         using var logger = new DatabaseLogger(contexts);
-        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
+        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1").AsStored(path));
 
         var s2 = Assert.Single(logger.PlotModel.Series.OfType<LineSeries>(),
             s => s.Tag is (string serial, string _) && serial == "S2");
@@ -453,7 +453,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         }
 
         using var logger = new DatabaseLogger(contexts);
-        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
+        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1").AsStored(path));
 
         var s2 = logger.PlotModel.Series.OfType<LineSeries>()
             .Where(s => s.Tag is (string serial, string _) && serial == "S2")
@@ -527,7 +527,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
             load.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList());
 
         using var logger = new DatabaseLogger(contexts);
-        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
+        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1").AsStored(path));
         var late = Assert.Single(logger.PlotModel.Series.OfType<LineSeries>(),
             series => series.Tag is (string serial, string _) && serial == "");
         Assert.Equal([2.0, 3.0], ((IEnumerable<DataPoint>)late.ItemsSource!).Select(p => p.Y));
@@ -655,7 +655,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         // The desktop Logged Data pane: the full-range trace, then the zoom refresh over the second
         // half. With the limit of the app, a busy test machine got 128 of the 149 rows (#1315).
         using var logger = new DatabaseLogger(contexts) { TopUpBudget = TimeSpan.FromMinutes(1) };
-        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
+        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1").AsStored(path));
         int TracePoints() => ((IEnumerable<DataPoint>)Assert.Single(logger.PlotModel.Series.OfType<LineSeries>(),
             s => s.Tag is (string serial, string _) && serial == "S2").ItemsSource!).Count();
         Assert.True(TracePoints() >= 0.9 * slowRows, $"desktop: S2 trace has {TracePoints()} of {slowRows} rows");

@@ -331,6 +331,18 @@ public sealed class SessionDataRepository
     }
 
     /// <summary>
+    /// Whether the database still holds this recording at its ID. Ask it after the reads, before their
+    /// result is shown. The reads are by ID, which another window can delete and give to a new recording;
+    /// a <see cref="LoggingSession.RecordingId"/> is given once. So a yes proves that every read before
+    /// this call was from this recording. A session with no identity is never a match.
+    /// </summary>
+    internal bool IsStillStored(LoggingSession session)
+    {
+        using var context = _loggingContext.CreateDbContext();
+        return context.Sessions.Any(s => s.ID == session.ID && s.RecordingId != null && s.RecordingId == session.RecordingId);
+    }
+
+    /// <summary>
     /// The number of the session's sample rows that can be placed on a time axis (#237). This reads
     /// the whole session index (about 1.5 s for 9.6 million rows), so a caller must use the stored
     /// <see cref="LoggingSession.SampleCount"/> when it has one (#1136).
@@ -1259,6 +1271,10 @@ public sealed class SessionDataRepository
     /// The stored row with the session's ID is gone, holds another recording (another
     /// <see cref="LoggingSession.RecordingId"/>), or either side has no identity. Nothing was deleted.
     /// </exception>
+    /// <exception cref="SessionNotFinishedException">
+    /// The recording has no saved end, and another window is open that can still record it. Nothing was
+    /// deleted.
+    /// </exception>
     /// <exception cref="Exception">Rethrown when the delete transaction fails.</exception>
     // @port: Daqifi.Desktop.Logger.SessionDataRepository.DeleteSession
     public void DeleteSession(LoggingSession session)
@@ -1289,13 +1305,21 @@ public sealed class SessionDataRepository
             using (var cmd = connection.CreateCommand())
             {
                 cmd.Transaction = transaction;
-                cmd.CommandText = "SELECT RecordingId FROM Sessions WHERE ID = @id";
+                cmd.CommandText = "SELECT RecordingId, SampleCount FROM Sessions WHERE ID = @id";
                 AddParameter(cmd, "@id", session.ID);
                 using var reader = cmd.ExecuteReader();
                 var stored = reader.Read() && !reader.IsDBNull(0) ? reader.GetGuid(0) : (Guid?)null;
                 if (stored is null || session.RecordingId is null || stored != session.RecordingId)
                 {
                     throw new SessionReplacedException(session.ID);
+                }
+
+                // A recording has no sample count until its window saved the last sample. Another window
+                // can still write to such a row: a delete would lose the rest of its samples, or put
+                // them into the next recording that gets the ID.
+                if (reader.IsDBNull(1) && DatabaseMigrator.AnotherWindowCanWrite(connection.DataSource))
+                {
+                    throw new SessionNotFinishedException(session.ID);
                 }
             }
 
@@ -1321,7 +1345,7 @@ public sealed class SessionDataRepository
 
             transaction.Commit();
         }
-        catch (SessionReplacedException)
+        catch (Exception ex) when (ex is SessionReplacedException or SessionNotFinishedException)
         {
             // Nothing was deleted (the transaction rolls back unused). Expected, not a fault: the
             // caller tells the user and shows what is stored now.
