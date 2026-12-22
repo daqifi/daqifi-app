@@ -1223,7 +1223,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     // line in the summary rather than being counted as one.
                     if (result.OutcomeGuidance.Length > 0)
                     {
-                        outcome.RecordNotice(result.OutcomeGuidance);
+                        outcome.RecordNotice(result.OutcomeGuidance, result.GuidanceNamesFile ? file.DisplayName : null);
                     }
 
                     if (result.TimestampQuality.HasDegenerateTimeAxis)
@@ -1449,7 +1449,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     $"{fileName} has no usable readings. No CSV was written.{DescribeIncompleteData(result)}",
                     IsFailure: false, IsExport: true);
             }
-            var why = result is { ReadingsDropped: > 0 }
+            var why = result is { ReadingsNotScaled: > 0 }
+                ? $"The scale expression of the recording gave no valid result for any reading in {fileName}"
+                : result is { ReadingsDropped: > 0 }
                 ? $"Every reading in {fileName} was NaN (it had no numeric value)"
                 : $"{fileName} holds no samples";
             return new ImportOutcome("Export Complete", $"{why}, so no CSV was written.", IsFailure: false, IsExport: true);
@@ -1671,9 +1673,19 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         // Deduped the same way, but about files that DID import — the batch is not going to name
         // them one by one, and the advice is the same for all of them.
-        foreach (var notice in outcome.Notices)
+        // Values that are not scaled are the exception (#1345): the user must know which session has them.
+        foreach (var (notice, files) in outcome.Notices)
         {
             message.Append(CultureInfo.CurrentCulture, $"\n\n{notice}");
+            foreach (var fileName in files.Take(MAX_LISTED_SKIPPED_FILES))
+            {
+                message.Append(CultureInfo.CurrentCulture, $"\n  • {fileName}");
+            }
+
+            if (files.Count > MAX_LISTED_SKIPPED_FILES)
+            {
+                message.Append(CultureInfo.CurrentCulture, $"\n  • ...and {files.Count - MAX_LISTED_SKIPPED_FILES} more");
+            }
         }
 
         if (outcome.TimestampWarningCount > 0)
@@ -1963,7 +1975,7 @@ internal sealed class ImportAllOutcome
 {
     private readonly List<string> _skippedFiles = [];
     private readonly List<string> _skipGuidance = [];
-    private readonly List<string> _notices = [];
+    private readonly List<(string Notice, List<string> Files)> _notices = [];
     private readonly List<(string Name, bool Truncated, int Skipped)> _partialFiles = [];
 
     // Independent of whether any samples were recovered. A cut first row is also a skipped file.
@@ -2008,15 +2020,23 @@ internal sealed class ImportAllOutcome
     /// Downstream addition: a log some of whose readings were NaN imports fine and still owes the
     /// user a word (#412), which is neither a skip nor a silence.
     /// </summary>
-    public IReadOnlyList<string> Notices => _notices;
+    public IReadOnlyList<(string Notice, List<string> Files)> Notices => _notices;
 
     /// <summary>Records a note about a file that imported successfully.</summary>
     /// <param name="notice">What the user should know. Deduped, so it must carry no file name.</param>
-    public void RecordNotice(string notice)
+    /// <param name="fileName">The file to list under the notice, or <c>null</c> to name none.</param>
+    public void RecordNotice(string notice, string? fileName = null)
     {
-        if (!_notices.Contains(notice))
+        var index = _notices.FindIndex(n => n.Notice == notice);
+        if (index < 0)
         {
-            _notices.Add(notice);
+            index = _notices.Count;
+            _notices.Add((notice, []));
+        }
+
+        if (fileName != null)
+        {
+            _notices[index].Files.Add(fileName);
         }
     }
 
