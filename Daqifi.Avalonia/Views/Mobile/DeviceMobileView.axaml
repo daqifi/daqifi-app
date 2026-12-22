@@ -198,6 +198,8 @@
                      IsEnabled="{Binding !NetworkSettings.IsApplying}" />
             <TextBlock Classes="error" Text="{Binding NetworkSettings.SsidError}"
                        IsVisible="{Binding NetworkSettings.SsidError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock Classes="hint" Text="{Binding NetworkSettings.SsidNote}"
+                       IsVisible="{Binding NetworkSettings.SsidNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Text="PASSWORD" Classes="infoLabel" Margin="0,6,0,0" />
             <!-- Masked (review of PR #950): the sheet also opens just to read the device
                  information, and a screen recording must not show the WiFi passphrase. -->
@@ -205,7 +207,7 @@
                      PasswordChar="•"
                      FontSize="{DynamicResource FontSizeBody}"
                      Text="{Binding NetworkSettings.Password, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                     IsEnabled="{Binding !NetworkSettings.IsApplying}" />
+                     IsEnabled="{Binding NetworkSettings.CanEditPassword}" />
             <TextBlock Classes="error" Text="{Binding NetworkSettings.PasswordError}"
                        IsVisible="{Binding NetworkSettings.PasswordError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Classes="hint" IsVisible="{Binding !Tile.IsUsb}" Margin="0,4,0,0"

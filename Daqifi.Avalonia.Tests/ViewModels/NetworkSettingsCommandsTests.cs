@@ -55,9 +55,12 @@ public sealed class NetworkSettingsCommandsTests
         new("open network, a password is left in the box", "old-password", new(Security: WifiSecurityType.None, Ssid: "Guest"),
             Open(1, "Guest")),
         new("name only, password known", "old-password", new(Ssid: "Lab B"), Wpa(1, "Lab B", "old-password")),
-        new("name only, password not known", "", new(Ssid: "Lab B"), [], "Enter a password of 8 to 63 characters."),
+        new("name only, password not known", "", new(Ssid: "Lab B"), [], NoPassword),
         new("nothing changed", "old-password", new(), Wpa(1, "Old net", "old-password")),
     ];
+
+    private const string NoPassword =
+        "Enter a password of 8 to 63 characters. For a network with no password, set SECURITY to None (Open Network).";
 
     private static string[] Wpa(int mode, string ssid, string password) =>
     [
@@ -142,7 +145,7 @@ public sealed class NetworkSettingsCommandsTests
     {
         using var bench = new Bench(side, knownPassword: "");
         await bench.ApplyAsync().WaitAsync(Timeout);
-        Assert.Equal("Enter a password of 8 to 63 characters.", bench.Error);
+        Assert.Equal(NoPassword, bench.Error);
 
         bench.Enter(new(Password: "site-pass"));
 
@@ -160,7 +163,22 @@ public sealed class NetworkSettingsCommandsTests
 
         bench.Enter(new(Mode: WifiMode.SelfHosted));
 
-        Assert.Equal("Enter a password of 8 to 63 characters.", bench.PasswordError);
+        Assert.Equal(NoPassword, bench.PasswordError);
+    }
+
+    /// <summary>An open network gets no password, so its box cannot take one.</summary>
+    [Fact]
+    public void The_password_box_follows_the_security()
+    {
+        using var bench = new Bench(Side.Desktop, knownPassword: "");
+        var changed = new List<string?>();
+        bench.Editor.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        Assert.True(bench.Editor.CanEditPassword);
+
+        bench.Enter(new(Security: WifiSecurityType.None));
+
+        Assert.False(bench.Editor.CanEditPassword);
+        Assert.Contains(nameof(NetworkSettingsEditor.CanEditPassword), changed);
     }
 
     /// <summary>
@@ -293,7 +311,7 @@ public sealed class NetworkSettingsCommandsTests
         public string[] SentCommands =>
             _transport.SentText.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
 
-        private NetworkSettingsEditor Editor => _desktop?.NetworkSettings ?? _phone!.NetworkSettings;
+        public NetworkSettingsEditor Editor => _desktop?.NetworkSettings ?? _phone!.NetworkSettings;
 
         public bool Applied => Editor.Applied;
 

@@ -372,7 +372,37 @@ public class DrawerWifiStatusTests
         shell.NetworkSettings.Applied = true;
 
         await WaitFor(() => device.WifiLinkState == WifiLinkState.NoLink, "The poll must not stop on the first Connected.");
+        Assert.StartsWith("Not connected to WiFi", pane.WifiStatusText, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// With a wrong password the device takes the settings and never joins. It does not report why, so
+    /// the line says what to check. The text goes when the device joins, and an own network has no join.
+    /// </summary>
+    [Theory]
+    [InlineData(WifiMode.ExistingNetwork, DevicesPaneViewModel.JoinFailedText)]
+    [InlineData(WifiMode.SelfHosted, "Not connected to WiFi")]
+    public async Task A_device_that_does_not_join_after_an_apply_says_what_to_check(WifiMode mode, string expected)
+    {
+        var shell = new DaqifiViewModel(new NullDialogService());
+        var device = new ScriptedWifiDevice(WifiLinkState.NoLink);
+        device.NetworkConfiguration.Mode = mode;
+        using var pane = new DevicesPaneViewModel(shell)
+        {
+            ProbeReachableAsync = NoAnswer,
+            WifiStatusPollInterval = TimeSpan.FromMilliseconds(1),
+            WifiStatusPollDuration = TimeSpan.FromMilliseconds(50),
+        };
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
         Assert.Equal("Not connected to WiFi", pane.WifiStatusText);
+
+        shell.NetworkSettings.Applied = true;
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        await WaitFor(() => pane.WifiStatusText == expected, "The line must say what to check.");
+
+        device.Script.Enqueue(WifiLinkState.Connected);
+        await device.RefreshWifiLinkStateAsync();
+        Assert.StartsWith("Joined WiFi", pane.WifiStatusText, StringComparison.Ordinal);
     }
 
     [Fact]

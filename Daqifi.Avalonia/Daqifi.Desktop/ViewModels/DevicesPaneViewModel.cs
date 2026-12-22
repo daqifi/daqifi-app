@@ -303,7 +303,21 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     /// to hide the line (issue #775).
     /// </summary>
     // Downstream-only: no upstream counterpart.
-    public string? WifiStatusText => DescribeWifiStatus(SelectedDevice, ReachabilityOf(SelectedDevice));
+    public string? WifiStatusText =>
+        _joinFailedDevice is { WifiLinkState: WifiLinkState.NoLink } failed && ReferenceEquals(failed, SelectedDevice)
+            ? JoinFailedText
+            : DescribeWifiStatus(SelectedDevice, ReachabilityOf(SelectedDevice));
+
+    /// <summary>
+    /// Shown when a device has no link at the end of the poll after an apply. The device does not
+    /// report the reason, so the text names the usual ones. Its WiFi module has only the 2.4 GHz band.
+    /// </summary>
+    internal const string JoinFailedText =
+        "Not connected to WiFi. The device did not join the network. Check the network name and the password, " +
+        "and that the network is in range and uses 2.4 GHz.";
+
+    /// <summary>The device that <see cref="JoinFailedText"/> is about, or null.</summary>
+    private IStreamingDevice? _joinFailedDevice;
 
     /// <summary>
     /// The probe answer for <paramref name="device"/> at the address it reports now, or null when
@@ -394,6 +408,8 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         _wifiStatusPoll?.Dispose();
         _wifiStatusPoll = null;
         _reachability = null;
+        _joinFailedDevice = null;
+        OnPropertyChanged(nameof(WifiStatusText));
         if (device is null || _disposed) return;
 
         _wifiStatusPoll = new CancellationTokenSource();
@@ -404,6 +420,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     {
         var deadline = DateTime.UtcNow + WifiStatusPollDuration;
         string? linkedAddress = null;
+        var joins = untilLinked && device.NetworkConfiguration.Mode == WifiMode.ExistingNetwork;
         try
         {
             while (DeviceCommandAvailability.IsAvailable(device))
@@ -418,6 +435,12 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
                 linkedAddress = address;
 
                 await Task.Delay(WifiStatusPollInterval, token);
+            }
+
+            if (joins && DateTime.UtcNow >= deadline && device.WifiLinkState == WifiLinkState.NoLink)
+            {
+                _joinFailedDevice = device;
+                OnPropertyChanged(nameof(WifiStatusText));
             }
 
             await ProbeReachabilityAsync(device, token);

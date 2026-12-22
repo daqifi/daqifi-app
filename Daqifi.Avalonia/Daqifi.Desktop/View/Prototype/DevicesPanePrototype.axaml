@@ -878,8 +878,15 @@
                                            VerticalAlignment="Center"/>
                             </StackPanel>
 
+                            <TextBlock Text="{Binding Shell.NetworkSettings.SsidNote}"
+                                       IsVisible="{Binding Shell.NetworkSettings.SsidNote, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                       FontSize="11"
+                                       Margin="0,6,0,0"
+                                       Foreground="{DynamicResource TextSecondary}"
+                                       TextWrapping="Wrap"/>
+
                             <TextBlock Text="PASSWORD" Classes="infoLabel" Margin="0,14,0,6"/>
-                            <Border Classes="drawerTextField" IsEnabled="{Binding !Shell.NetworkSettings.IsApplying}">
+                            <Border Classes="drawerTextField" IsEnabled="{Binding Shell.NetworkSettings.CanEditPassword}">
                                 <!-- Masked, as on the phone (#985): a screen recording must not show the
                                      WiFi password. -->
                                 <TextBox Classes="drawerTextBox"

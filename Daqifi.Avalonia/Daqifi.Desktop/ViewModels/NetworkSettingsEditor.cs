@@ -86,6 +86,12 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
     /// <summary>Why the device cannot take the SSID in the box, or null (issue #700).</summary>
     public string? SsidError => _isEdited ? SsidProblem : null;
 
+    /// <summary>A note about a space at the start or the end of the SSID, or null. It does not stop APPLY.</summary>
+    public string? SsidNote => WifiSettingsRule.DescribeOuterSpace(Ssid);
+
+    /// <summary>False for an open network, which gets no password, and while an apply runs.</summary>
+    public bool CanEditPassword => !IsApplying && SecurityType == WifiSecurityType.WpaPskPhrase;
+
     /// <summary>Why the device cannot take the password in the box, or null (issue #700).</summary>
     public string? PasswordError => _isEdited ? PasswordProblem : null;
 
@@ -128,7 +134,9 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
         OnPropertyChanged(nameof(Ssid));
         OnPropertyChanged(nameof(Password));
         OnPropertyChanged(nameof(SsidError));
+        OnPropertyChanged(nameof(SsidNote));
         OnPropertyChanged(nameof(PasswordError));
+        OnPropertyChanged(nameof(CanEditPassword));
         ApplyCommand.NotifyCanExecuteChanged();
     }
 
@@ -154,6 +162,7 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
     /// <summary>True while an apply runs. The device waits some seconds for its WiFi module.</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ApplyCommand))]
+    [NotifyPropertyChangedFor(nameof(CanEditPassword))]
     private bool _isApplying;
 
     /// <summary>Sends the device's settings; returns null, or why it failed. A test can hold it open.</summary>

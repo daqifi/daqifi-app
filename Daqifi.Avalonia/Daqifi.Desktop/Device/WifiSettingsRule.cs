@@ -77,7 +77,8 @@ public static class WifiSettingsRule
 
         if (string.IsNullOrEmpty(password))
         {
-            return $"Enter a password of {PasswordMinLength} to {PasswordMaxLength} characters.";
+            return $"Enter a password of {PasswordMinLength} to {PasswordMaxLength} characters. For a network " +
+                   "with no password, set SECURITY to None (Open Network).";
         }
 
         return DescribeCharacters(password, "password", "Change the network's password to use")
@@ -86,6 +87,15 @@ public static class WifiSettingsRule
                    : null)
                ?? (ScpiMessageProducer.IsWifiPassphraseValid(password) ? null : RuleText);
     }
+
+    /// <summary>
+    /// A note for a network name with a space at its start or end, or null. The device takes the name
+    /// as typed, and a phone keyboard adds a space after a word that it completes.
+    /// </summary>
+    public static string? DescribeOuterSpace(string? ssid) =>
+        !string.IsNullOrWhiteSpace(ssid) && ssid != ssid.Trim()
+            ? "This name starts or ends with a space. The device uses the space as a part of the name."
+            : null;
 
     /// <summary>The message when the device did not take the settings for a reason the app cannot name.</summary>
     public const string ApplyFailedText = "Failed to apply WiFi settings. See the application log for details.";
