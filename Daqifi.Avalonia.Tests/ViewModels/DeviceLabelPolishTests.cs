@@ -49,6 +49,26 @@ public class DeviceLabelPolishTests
         Assert.Equal(expected, entry.DeviceLabel);
     }
 
+    /// <summary>#1415: the friendly name comes first, as on the other screens, also in the text of a refusal.</summary>
+    [Theory]
+    [InlineData("Kiln rig", "Kiln rig")]
+    [InlineData("", "Nyquist 1 E898")]
+    [InlineData(null, "Nyquist 1 E898")]
+    public void A_saved_profile_entry_names_its_board_by_the_friendly_name(string? friendlyName, string expected)
+    {
+        var entry = new ProfileDevice { DeviceName = "Nq1", DevicePartName = "Nq1", DeviceSerialNo = BenchSerial };
+        var raised = new List<string?>();
+        entry.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        entry.FriendlyName = friendlyName;
+
+        Assert.Equal(expected, entry.DeviceLabel);
+        Assert.Equal(friendlyName is not null, raised.Contains(nameof(ProfileDevice.DeviceLabel)));
+        Assert.StartsWith(
+            $"This profile is for the device \"{expected}\" (serial number 7E2815916200E898), which is not connected.",
+            ProfilesPaneViewModel.SavedDeviceNotConnectedMessage(entry));
+    }
+
     [Fact]
     public void A_saved_profile_entry_announces_its_label_when_a_part_changes()
     {
