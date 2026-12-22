@@ -286,7 +286,7 @@ public class ConnectionDialogDiscoveryFailureTests
     [InlineData(false)]
     public async Task A_late_event_of_a_stopped_scan_does_not_touch_the_scan_that_replaced_it(bool wifi)
     {
-        using var viewModel = CreateViewModel(SilentScript());
+        using var viewModel = CreateViewModelWithOpenPasses();
         Start(viewModel.Value, wifi);
         var stopped = Finder(viewModel.Value, wifi)!;
         var lateFound = HandlerOf<DeviceDiscoveredEventArgs>(stopped, "DeviceDiscovered");
@@ -322,7 +322,7 @@ public class ConnectionDialogDiscoveryFailureTests
     [InlineData(false)]
     public void A_give_up_that_waits_for_the_ui_thread_leaves_the_scan_that_replaced_it_alone(bool wifi)
     {
-        using var viewModel = CreateViewModel(SilentScript());
+        using var viewModel = CreateViewModelWithOpenPasses();
         Start(viewModel.Value, wifi);
         var failed = Finder(viewModel.Value, wifi)!;
         var fault = HandlerOf<ContinuousDiscoveryErrorEventArgs>(failed, "ScanError");
@@ -341,6 +341,8 @@ public class ConnectionDialogDiscoveryFailureTests
 
         for (var i = 0; i < MaxConsecutiveDiscoveryFaults; i++)
         {
+            // Only the give-up may replace the scan, or this test checks nothing.
+            Assert.False(replaced);
             fault(failed, new ContinuousDiscoveryErrorEventArgs(new IOException("broken")));
         }
 
@@ -1179,6 +1181,20 @@ public class ConnectionDialogDiscoveryFailureTests
     private static SweepScript SilentScript() => new(_ => NoDevices());
 
     /// <summary>
+    /// For a test that raises the finder's events by hand: no pass of either transport ends while it
+    /// runs. A pass that ends between two faults sent by hand clears the fault count, so the scan
+    /// does not give up, and its report uses the marshal that the test watches.
+    /// </summary>
+    private static ClosingViewModel CreateViewModelWithOpenPasses()
+    {
+        var script = new SweepScript(_ => new TaskCompletionSource<IEnumerable<IDeviceInfo>>().Task) { EndsOnCancel = true };
+        var viewModel = CreateViewModel(script, wifiScript: script);
+        SetPrivateField(viewModel.Value, "_serialPassTimeout", TimeSpan.FromHours(1));
+        SetPrivateField(viewModel.Value, "_wifiPassTimeout", TimeSpan.FromHours(1));
+        return viewModel;
+    }
+
+    /// <summary>
     /// Waits for a bound property to reach the state under test, driven by the view model's own
     /// change notifications rather than by polling.
     /// </summary>
@@ -1288,7 +1304,14 @@ public class ConnectionDialogDiscoveryFailureTests
 
         public int Sweeps => Volatile.Read(ref _sweeps);
 
-        public Task<IEnumerable<IDeviceInfo>> NextSweep() => decide(Interlocked.Increment(ref _sweeps));
+        /// <summary>A stop ends the sweep, as in Core's finders. Without it, a stop waits for the pass timeout.</summary>
+        public bool EndsOnCancel { get; init; }
+
+        public Task<IEnumerable<IDeviceInfo>> NextSweep(CancellationToken cancellationToken)
+        {
+            var sweep = decide(Interlocked.Increment(ref _sweeps));
+            return EndsOnCancel ? sweep.WaitAsync(cancellationToken) : sweep;
+        }
     }
 
     /// <summary>
@@ -1306,7 +1329,7 @@ public class ConnectionDialogDiscoveryFailureTests
     {
         protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
         {
-            var found = await script.NextSweep().ConfigureAwait(false);
+            var found = await script.NextSweep(cancellationToken).ConfigureAwait(false);
             return [.. found];
         }
     }
@@ -1316,7 +1339,7 @@ public class ConnectionDialogDiscoveryFailureTests
     {
         protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
         {
-            var found = await script.NextSweep().ConfigureAwait(false);
+            var found = await script.NextSweep(cancellationToken).ConfigureAwait(false);
             return [.. found];
         }
     }

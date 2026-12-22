@@ -35,7 +35,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// </para>
 ///
 /// <para>
-/// No WiFi pass ends while a test runs (#1179). The marshal runs inline here, so a pass report runs
+/// No pass ends while a test runs (#1179). The marshal runs inline here, so a pass report runs
 /// its UI work on the scan thread, at the same time as the test thread. In 5 to 10 % of idle runs
 /// the report set <c>WiFiScanFoundNothing</c> while the test thread was in <c>RaiseWifiDiscovery</c>,
 /// and both threads wrote to the same unlocked list of raised names. Such a write can lose the name
@@ -256,7 +256,7 @@ public class ConnectionDialogScanningOverlayListTests
     /// <summary>
     /// A view model with its UI marshal run inline (the test host never pumps
     /// <c>Dispatcher.UIThread</c>) and both finders replaced by ones that report nothing and touch no
-    /// hardware. A WiFi pass lasts an hour, so no pass report runs on the scan thread during a test.
+    /// hardware. A pass lasts an hour, so no pass report runs on the scan thread during a test.
     /// </summary>
     private static ClosingViewModel CreateViewModel(IBootloaderWatcher? watcher = null)
     {
@@ -268,6 +268,7 @@ public class ConnectionDialogScanningOverlayListTests
         // The silent finder replaces the whole pass, unicast too, so this sends nothing either way;
         // it keeps the harness off the shared settings, as the other dialog tests do.
         SetPrivateField(viewModel, "_recentWifiDevices", (Func<IReadOnlyList<RecentWifiDevice>>)(static () => []));
+        SetPrivateField(viewModel, "_serialPassTimeout", TimeSpan.FromHours(1));
         SetPrivateField(viewModel, "_wifiPassTimeout", TimeSpan.FromHours(1));
         return new ClosingViewModel(viewModel);
     }
@@ -279,10 +280,14 @@ public class ConnectionDialogScanningOverlayListTests
         public void Dispose() => Value.Close();
     }
 
+    /// <summary>A serial pass that never ends on its own, so that no report of it runs during a test.</summary>
     private sealed class SilentSerialFinder : SerialDeviceFinder
     {
-        protected override Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<IDeviceInfo>>([]);
+        protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return [];
+        }
     }
 
     /// <summary>A WiFi pass listens until its window ends, as Core's does. This one hears nothing.</summary>
