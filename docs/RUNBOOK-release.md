@@ -150,6 +150,22 @@ The README of the tool has the steps:
 [`tools/android-startup-profile/README.md`](../tools/android-startup-profile/README.md). Merge the
 new profile into `main` before you make the tag.
 
+### 1b. Test the iOS build on a real iPhone
+
+This step is for the iOS app only, which the tag does not build. Do it before you send a build to App
+Store review. CI builds for the simulator only, and that build is not trimmed. The build for a device
+is trimmed and compiled ahead of time, so a method that is missing shows only there, when the app
+runs. The changes to the database code in #1438 and #1451 did not run on a real iPhone yet.
+
+Make the IPA as [`RUNBOOK-macos-ios.md`](RUNBOOK-macos-ios.md#building-the-app-store-ipa-first-done-2026-11-30)
+says, and install it from TestFlight. Then do these steps with a device:
+
+1. Delete the app first, then install and start it. It makes a new database.
+2. Record for 10 seconds, and stop. The session is in the list, with a sample count.
+3. Open the session in the plot. Export it, and import a log file.
+4. Delete one session.
+5. Close the app and start it again. The list and the sample counts are the same as before.
+
 ### 2. Push the tag
 
 ```
