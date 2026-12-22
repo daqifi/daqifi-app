@@ -23,8 +23,8 @@ namespace Daqifi.Desktop.ViewModels;
 public sealed class WifiStatusMonitor : ObservableObject, IDisposable
 {
     /// <summary>
-    /// Shown when a device has no link at the end of the reads after an apply. The device does not
-    /// report the reason, so the text names the usual ones. Its WiFi module has only the 2.4 GHz band.
+    /// Shown when a device has no link, or no address, at the end of the reads after an apply. The
+    /// device does not report the reason, so the text names the usual ones. Its WiFi module has only the 2.4 GHz band.
     /// </summary>
     internal const string JoinFailedText =
         "Not connected to WiFi. The device did not join the network. Check the network name and the password, " +
@@ -42,6 +42,9 @@ public sealed class WifiStatusMonitor : ObservableObject, IDisposable
     private IStreamingDevice? _device;
     private CancellationTokenSource? _reads;
     private Join _join;
+
+    /// <summary>True from the start of an apply until the next read, which can be of another device.</summary>
+    private bool _isReadDue;
 
     /// <summary>The answer of the last reachability probe, for one address of the device.</summary>
     private (string Address, bool Reachable)? _reachability;
@@ -98,15 +101,20 @@ public sealed class WifiStatusMonitor : ObservableObject, IDisposable
     public string? Text => IsJoinFailed ? JoinFailedText : Describe(_device, Reachable, _here);
 
     /// <summary>
-    /// How the device joins the network of the last apply: in progress, then the result. Null when
-    /// there was no such apply, while the next one runs, and when the device does not report its state.
+    /// How the device joins the network of the last apply: in progress, then the result. It goes with
+    /// the other results of that apply (an edit, the next apply), and it is null when the device does
+    /// not report its state.
     /// </summary>
     public string? JoinText =>
-        _join == Join.None || _device?.WifiLinkState is null || _settings?.IsApplying == true ? null
+        _join == Join.None || _device?.WifiLinkState is null || _settings is { Applied: false, Note: null } ? null
         : _join == Join.InProgress ? JoiningText : Text;
 
     /// <summary>True when the device did not join the network of the last apply.</summary>
-    public bool IsJoinFailed => _join == Join.Failed && _device?.WifiLinkState == WifiLinkState.NoLink;
+    public bool IsJoinFailed => _join == Join.Failed && _device is not null && IsOffNetwork(_device);
+
+    private static bool IsOffNetwork(IStreamingDevice device) =>
+        device.WifiLinkState == WifiLinkState.NoLink
+        || (device.WifiLinkState == WifiLinkState.Connected && UsableAddress(device) is null);
 
     /// <summary>The probe answer for the address that the device reports now, or null for none.</summary>
     private bool? Reachable =>
@@ -165,6 +173,10 @@ public sealed class WifiStatusMonitor : ObservableObject, IDisposable
     private static string? UsableAddress(IStreamingDevice device) =>
         string.IsNullOrWhiteSpace(device.IpAddress) || device.IpAddress == "0.0.0.0" ? null : device.IpAddress;
 
+    /// <summary>The address of a link that is up, or null.</summary>
+    private static string? LinkedAddress(IStreamingDevice device) =>
+        device.WifiLinkState is WifiLinkState.Connected or WifiLinkState.AccessPointIdle ? UsableAddress(device) : null;
+
     private void Follow(IStreamingDevice? device)
     {
         if (_device is INotifyPropertyChanged before) { before.PropertyChanged -= OnDevicePropertyChanged; }
@@ -182,15 +194,27 @@ public sealed class WifiStatusMonitor : ObservableObject, IDisposable
 
     private void OnSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if ((e.PropertyName == nameof(NetworkSettingsEditor.Applied) && _settings!.Applied)
-            || (e.PropertyName == nameof(NetworkSettingsEditor.Note) && _settings!.Note is not null))
+        switch (e.PropertyName)
         {
             // The device restarts its WiFi with the new settings, so follow it until it has a link.
-            Read(untilLinked: true);
-        }
-        else if (e.PropertyName == nameof(NetworkSettingsEditor.IsApplying))
-        {
-            OnPropertyChanged(nameof(JoinText));
+            case nameof(NetworkSettingsEditor.Applied) when _settings!.Applied:
+            case nameof(NetworkSettingsEditor.Note) when _settings!.Note is not null:
+                Read(untilLinked: true);
+                break;
+            case nameof(NetworkSettingsEditor.Applied):
+            case nameof(NetworkSettingsEditor.Note):
+                OnPropertyChanged(nameof(JoinText));
+                break;
+            // An apply ends the join before it. When it fails, one read shows what the WiFi does now.
+            case nameof(NetworkSettingsEditor.IsApplying) when _settings!.IsApplying:
+                StopReads();
+                _join = Join.None;
+                _isReadDue = true;
+                RaiseTextChanged();
+                break;
+            case nameof(NetworkSettingsEditor.IsApplying) when _isReadDue:
+                Read(untilLinked: false);
+                break;
         }
     }
 
@@ -214,6 +238,10 @@ public sealed class WifiStatusMonitor : ObservableObject, IDisposable
     /// address. Otherwise they go on to the end of the window, and the line ends on the last state.
     /// </para>
     /// <para>
+    /// The address from before the apply can be of the old link, for more than two reads. It counts
+    /// only after a read with no link, or at the end of the window.
+    /// </para>
+    /// <para>
     /// No read occurs during a firmware update (<see cref="DeviceCommandAvailability"/>): the
     /// update owns the device's connection, as for every other drawer command.
     /// </para>
@@ -221,6 +249,7 @@ public sealed class WifiStatusMonitor : ObservableObject, IDisposable
     private void Read(bool untilLinked)
     {
         StopReads();
+        _isReadDue = false;
         _reachability = null;
         _join = untilLinked && _device?.NetworkConfiguration.Mode == WifiMode.ExistingNetwork ? Join.InProgress : Join.None;
         RaiseTextChanged();
@@ -241,6 +270,7 @@ public sealed class WifiStatusMonitor : ObservableObject, IDisposable
     {
         var deadline = DateTime.UtcNow + Duration;
         var isTimeUp = false;
+        var oldAddress = LinkedAddress(device);
         string? linkedAddress = null;
         try
         {
@@ -253,10 +283,9 @@ public sealed class WifiStatusMonitor : ObservableObject, IDisposable
                     isTimeUp = DateTime.UtcNow >= deadline;
                     if (!untilLinked || isTimeUp) break;
 
-                    var address = device.WifiLinkState is WifiLinkState.Connected or WifiLinkState.AccessPointIdle
-                        ? UsableAddress(device)
-                        : null;
-                    if (address is not null && address == linkedAddress) break;
+                    var address = LinkedAddress(device);
+                    if (address is null) { oldAddress = null; }
+                    else if (address == linkedAddress && address != oldAddress) { break; }
                     linkedAddress = address;
                 }
 
@@ -266,7 +295,7 @@ public sealed class WifiStatusMonitor : ObservableObject, IDisposable
             token.ThrowIfCancellationRequested();
             if (_join == Join.InProgress)
             {
-                _join = isTimeUp && device.WifiLinkState == WifiLinkState.NoLink ? Join.Failed : Join.Ended;
+                _join = isTimeUp && IsOffNetwork(device) ? Join.Failed : Join.Ended;
                 RaiseTextChanged();
             }
 

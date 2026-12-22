@@ -98,6 +98,55 @@ public sealed class MobileDeviceSheetWifiTests : IDisposable
         Assert.Equal(WifiStatusMonitor.JoinFailedText, sheet.WifiStatus.JoinText);
     }
 
+    /// <summary>
+    /// The result is about the network of its own apply. After an edit it is not next to the new name, and
+    /// an apply that runs or fails does not bring it back (review of PR #1472).
+    /// </summary>
+    [Fact]
+    public async Task A_failed_second_apply_does_not_show_the_result_of_the_first()
+    {
+        var sheet = OpenSheet();
+        await sheet.NetworkSettings.ApplyCommand.ExecuteAsync(null);
+        _state = WifiLinkState.Connected;
+        await Eventually.True(() => sheet.WifiStatus.JoinText?.StartsWith("Joined", StringComparison.Ordinal) == true);
+
+        sheet.NetworkSettings.Ssid = "Lab C";
+        Assert.Null(sheet.WifiStatus.JoinText);
+
+        var send = new TaskCompletionSource<string?>();
+        sheet.NetworkSettings.Send = _ => send.Task;
+        var apply = sheet.NetworkSettings.ApplyCommand.ExecuteAsync(null);
+        send.SetResult("The device refused the settings.");
+        await apply;
+
+        Assert.Equal("The device refused the settings.", sheet.NetworkSettings.Error);
+        Assert.Null(sheet.WifiStatus.JoinText);
+        Assert.StartsWith("Joined WiFi", sheet.WifiStatus.Text, StringComparison.Ordinal);
+    }
+
+    /// <summary>The reads of a join stop while the next apply runs. When it fails, one read follows.</summary>
+    [Fact]
+    public async Task The_next_apply_stops_the_reads_of_the_join()
+    {
+        var sheet = OpenSheet();
+        await sheet.NetworkSettings.ApplyCommand.ExecuteAsync(null);
+        await Eventually.True(() => Volatile.Read(ref _reads) > 3, "The queries must run.");
+
+        var send = new TaskCompletionSource<string?>();
+        sheet.NetworkSettings.Send = _ => send.Task;
+        var apply = sheet.NetworkSettings.ApplyCommand.ExecuteAsync(null);
+        await Task.Delay(TimeSpan.FromMilliseconds(50)); // One read may already be on its way.
+        var reads = Volatile.Read(ref _reads);
+        await Task.Delay(TimeSpan.FromMilliseconds(100));
+        Assert.Equal(reads, Volatile.Read(ref _reads));
+
+        send.SetResult("The device refused the settings.");
+        await apply;
+        await Task.Delay(TimeSpan.FromMilliseconds(100));
+        Assert.Equal(reads + 1, Volatile.Read(ref _reads));
+        Assert.Equal("Not connected to WiFi", sheet.WifiStatus.Text);
+    }
+
     /// <summary>The close button and a pulled cable both end the queries. A new sheet has no old result.</summary>
     [Theory]
     [InlineData(false)]
