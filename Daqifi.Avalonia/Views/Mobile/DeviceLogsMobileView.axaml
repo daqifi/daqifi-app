@@ -3,6 +3,7 @@
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
+             xmlns:view="using:Daqifi.Desktop.View"
              x:Class="Daqifi.Avalonia.Views.Mobile.DeviceLogsMobileView"
              x:DataType="vm:DeviceLogsViewModel"
              x:CompileBindings="True">
@@ -338,7 +339,7 @@
     </ScrollViewer>
 
     <!-- Busy overlay -->
-    <Border Grid.RowSpan="2" IsVisible="{Binding IsBusy}" Background="{DynamicResource Scrim}">
+    <Border Grid.RowSpan="2" IsVisible="{Binding IsBusy}" view:BusyCover.IsCover="True" Background="{DynamicResource Scrim}">
       <!-- The bar fills while a log arrives from the card, and moves for the rest. Cancel (#1252): a
            stalled card download otherwise holds the screen for 90 s. -->
       <mobile:MobileBusyCard Message="{Binding BusyMessage}" MessageAutomationId="DeviceLogsBusyMessage"
