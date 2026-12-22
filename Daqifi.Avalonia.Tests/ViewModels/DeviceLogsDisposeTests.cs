@@ -99,6 +99,30 @@ public sealed class DeviceLogsDisposeTests : IDisposable
         Assert.Equal(0, device.SdCardListings);
     }
 
+    /// <summary>
+    /// A device that connects on another thread must not wait for the pane, because the UI thread can
+    /// be busy or can wait for that connect. The pane then shows the devices of the time when it
+    /// updates, not those of the event.
+    /// </summary>
+    [Fact]
+    public void A_connect_on_another_thread_does_not_wait_for_the_pane()
+    {
+        var ui = new TestUiThread();
+        var pane = OpenPane(ui);
+        var gone = new RecordingStreamingDevice("AAAA0001");
+        var stays = new RecordingStreamingDevice("BBBB0002");
+
+        Register(gone);
+        Register(stays);
+        ConnectionManager.Instance.UnregisterConnectedDevice(gone);
+        Assert.Empty(pane.ConnectedDevices);
+
+        ui.RunPosted();
+        Assert.Same(stays, Assert.Single(pane.ConnectedDevices));
+        Assert.Same(stays, pane.SelectedDevice);
+        Assert.Equal(0, gone.SdCardListings);
+    }
+
     /// <summary>The same for a queued SD-activity event from the selected device.</summary>
     [Fact]
     public async Task A_queued_device_event_does_not_list_the_card_after_dispose()

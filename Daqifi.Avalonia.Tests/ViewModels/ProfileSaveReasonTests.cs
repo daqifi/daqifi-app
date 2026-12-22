@@ -217,6 +217,25 @@ public sealed class ProfileSaveReasonTests : IDisposable
         Assert.False(pane.SaveNewProfileCommand.CanExecute(null));
     }
 
+    /// <summary>The phone can register a device from another thread, and the list is bound to the form.</summary>
+    [Fact]
+    public void A_connect_on_another_thread_changes_the_open_form_on_the_ui_thread_only()
+    {
+        var pane = Pane();
+        pane.OpenNewDrawerCommand.Execute(null);
+        var ui = new TestUiThread();
+        pane.UiThread = ui;
+        var changedOnUiThread = new List<bool>();
+        pane.NewDeviceItems.CollectionChanged += (_, _) => changedOnUiThread.Add(ui.IsCurrent);
+
+        Connect("PROFILE-SAVE-REASON-THREAD");
+        Assert.Empty(pane.NewDeviceItems);
+
+        ui.RunPosted();
+        Assert.Single(pane.NewDeviceItems);
+        Assert.Equal([true], changedOnUiThread);
+    }
+
     /// <summary>Only an open new-profile form follows the devices: a closed form is built again when it opens.</summary>
     [Fact]
     public void A_closed_form_does_not_follow_the_devices()

@@ -648,7 +648,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             RaiseSdGateChanged();
         }
 
-        UiThread.Invoke(Update);
+        // Does not wait: a connect or a drop on another thread needs no answer from this pane, and
+        // Update reads the devices when it runs.
+        UiThread.RunOrPost(Update);
     }
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.OnSelectedDeviceChanged
