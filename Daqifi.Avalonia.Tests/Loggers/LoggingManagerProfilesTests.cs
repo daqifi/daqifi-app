@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Microsoft.EntityFrameworkCore;
@@ -143,6 +145,114 @@ public sealed class LoggingManagerProfilesTests : IDisposable
         Assert.False(manager.UnsubscribeProfile(profile));
 
         Assert.Same(profile, Assert.Single(manager.SubscribedProfiles));
+    }
+
+    /// <summary>
+    /// A profiles file as this version writes it: a scaled-down copy of what a user has on disk. It
+    /// is written by hand here, so a change of the writer or the reader cannot also change it.
+    /// </summary>
+    private const string PresentVersionXml = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <Profiles importedFromEarlierVersion="true">
+          <Profile>
+            <Name>Bench &amp; rig</Name>
+            <ProfileID>3f2504e0-4f89-11d3-9a0c-0305e82c3301</ProfileID>
+            <CreatedOn>2026-12-20T21:04:05.1234567Z</CreatedOn>
+            <Devices>
+              <Device>
+                <DeviceName>Nyquist 1</DeviceName>
+                <DevicePartNumber>Nq1</DevicePartNumber>
+                <MACAddress>00:11:22:33:44:55</MACAddress>
+                <DeviceSerialNo>1024</DeviceSerialNo>
+                <DeviceSerialHex>0000000000000400</DeviceSerialHex>
+                <Channels>
+                  <Channel>
+                    <Name>Temp °C</Name>
+                    <Type>Analog</Type>
+                    <IsActive>true</IsActive>
+                    <Index>3</Index>
+                  </Channel>
+                  <Channel>
+                    <Name>DIO0</Name>
+                    <Type>Digital</Type>
+                    <IsActive>true</IsActive>
+                  </Channel>
+                </Channels>
+                <SamplingFrequency>1000</SamplingFrequency>
+              </Device>
+              <Device>
+                <DeviceName>Nyquist 3</DeviceName>
+                <DevicePartNumber>Nq3</DevicePartNumber>
+                <MACAddress></MACAddress>
+                <DeviceSerialNo>400</DeviceSerialNo>
+                <DeviceSerialHex>0x400</DeviceSerialHex>
+                <Channels />
+                <SamplingFrequency>1</SamplingFrequency>
+              </Device>
+            </Devices>
+          </Profile>
+          <Profile>
+            <Name>No devices</Name>
+            <ProfileID>6ba7b810-9dad-11d1-80b4-00c04fd430c8</ProfileID>
+            <CreatedOn>2026-01-02T03:04:05</CreatedOn>
+            <Devices />
+          </Profile>
+        </Profiles>
+        """;
+
+    /// <summary>
+    /// The file of a user loads, and an edit of each profile, a delete and a new save write the same
+    /// content back, element by element and in the same order.
+    /// </summary>
+    [Fact]
+    public void A_file_of_the_present_version_loads_and_saves_with_the_same_content()
+    {
+        File.WriteAllText(ProfilePath, PresentVersionXml);
+        var manager = NewManager();
+        manager.LoadSavedProfiles();
+
+        var bench = manager.SubscribedProfiles[0];
+        Assert.Equal(["Bench & rig", "No devices"], manager.SubscribedProfiles.Select(p => p.Name));
+        Assert.Equal(["1024", "400"], bench.Devices.Select(d => d.DeviceSerialNo));
+        Assert.Equal([3, null], bench.Devices[0].Channels.Select(c => c.Index));
+
+        foreach (var profile in manager.SubscribedProfiles)
+        {
+            Assert.True(manager.UpdateProfileInXml(profile));
+        }
+        AssertPresentVersionOnDisk();
+
+        // The last one, so the order in the file does not change.
+        var last = manager.SubscribedProfiles[1];
+        Assert.True(manager.UnsubscribeProfile(last));
+        Assert.True(manager.SubscribeProfile(last));
+        AssertPresentVersionOnDisk();
+
+        void AssertPresentVersionOnDisk() => Assert.Equal(
+            PresentVersionXml.ReplaceLineEndings("\n"), File.ReadAllText(ProfilePath).ReplaceLineEndings("\n"));
+    }
+
+    /// <summary>
+    /// A delete also empties the channel selection. A delete that failed, and one of a profile that is
+    /// not here, leave the selection as it was.
+    /// </summary>
+    [Fact]
+    public void Only_a_delete_that_worked_empties_the_channel_selection()
+    {
+        var manager = NewManager();
+        var profile = NewProfile();
+        Assert.True(manager.SubscribeProfile(profile));
+        manager.Subscribe(new AnalogChannel(new RecordingStreamingDevice(), new Daqifi.Core.Channel.AnalogChannel(0)));
+
+        Assert.True(manager.UnsubscribeProfile(NewProfile("Not here")));
+        using (new FileStream(ProfilePath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.False(manager.UnsubscribeProfile(profile));
+        }
+        Assert.Single(manager.SubscribedChannels);
+
+        Assert.True(manager.UnsubscribeProfile(profile));
+        Assert.Empty(manager.SubscribedChannels);
     }
 
     [Fact]

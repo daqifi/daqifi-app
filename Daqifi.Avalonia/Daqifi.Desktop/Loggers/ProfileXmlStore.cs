@@ -42,7 +42,7 @@ namespace Daqifi.Desktop.Logger;
 /// <item><description>
 /// A failure is <b>returned</b>, never swallowed into a log line the user never sees.
 /// <see cref="TryLoad"/> says so with <c>false</c>; <see cref="Open"/> and <see cref="Save"/>
-/// throw, and their callers in <see cref="LoggingManager"/> turn that into a <c>false</c> the
+/// throw, and their callers in <see cref="ProfileLibrary"/> turn that into a <c>false</c> the
 /// Profiles pane shows.
 /// </description></item>
 /// </list>
@@ -385,6 +385,90 @@ internal sealed class ProfileXmlStore
         && !Daqifi.Core.Device.DeviceIdentity.TryParseSerialHex(text, out _)
             ? text
             : null;
+
+    /// <summary>
+    /// Builds the <c>&lt;Profile&gt;</c> element written to the file, for a new and for an edited
+    /// profile. Each text value goes through <see cref="XmlText"/>: one character that XML cannot
+    /// hold makes the save of the whole file throw.
+    /// </summary>
+    internal static XElement BuildProfileElement(Profile profile) =>
+        new(ProfileElementName,
+            new XElement("Name", XmlText(profile.Name)),
+            new XElement("ProfileID", profile.ProfileId),
+            new XElement("CreatedOn", profile.CreatedOn),
+            new XElement("Devices",
+                from device in profile.Devices
+                select new XElement("Device",
+                    new XElement("DeviceName", XmlText(device.DeviceName)),
+                    new XElement("DevicePartNumber", XmlText(device.DevicePartName)),
+                    new XElement("MACAddress", XmlText(device.MacAddress)),
+                    new XElement("DeviceSerialNo", XmlText(device.DeviceSerialNo)),
+                    // The serial as the app shows it, for a person who edits the file (#553). Left
+                    // out when the stored serial is not a decimal number, so it never names a
+                    // different board. A hand edit the reader could not read is written back as
+                    // it is, so a save does not turn it into the board of the decimal serial.
+                    (device.InvalidSerialHex ?? Daqifi.Core.Device.DeviceIdentity.FormatSerialHex(device.DeviceSerialNo)) is { } hex
+                        ? new XElement(DeviceSerialHexElement, XmlText(hex))
+                        : null,
+                    new XElement("Channels",
+                        from channel in device.Channels
+                        where channel.IsChannelActive
+                        select new XElement("Channel",
+                            new XElement("Name", XmlText(channel.Name)),
+                            new XElement("Type", XmlText(channel.Type)),
+                            new XElement("IsActive", channel.IsChannelActive),
+                            // Left out when unknown, so a file stays in the shape older readers know.
+                            channel.Index is int index ? new XElement("Index", index) : null
+                        )
+                    ),
+                    new XElement("SamplingFrequency", device.SamplingFrequency)
+                )
+            )
+        );
+
+    /// <summary>
+    /// <paramref name="text"/> with each character that XML 1.0 cannot hold replaced by U+FFFD,
+    /// the Unicode replacement character.
+    /// </summary>
+    /// <remarks>
+    /// <c>XDocument.Save</c> throws <see cref="ArgumentException"/> for a control character such as
+    /// U+0007, for a lone surrogate such as U+D800 and for U+FFFE and U+FFFF. A channel name can hold
+    /// one, because the NAME box takes anything the user pastes, and so can the device fields, which
+    /// come from the board. Replaced, not dropped: the user sees where the character was, and two
+    /// names that differ only there stay different. The new name reads back and saves unchanged. A
+    /// valid surrogate pair, such as an emoji, is kept.
+    /// </remarks>
+    private static string? XmlText(string? text)
+    {
+        if (text is null || text.All(XmlConvert.IsXmlChar))
+        {
+            return text;
+        }
+
+        var chars = text.ToCharArray();
+        for (var i = 0; i < chars.Length; i++)
+        {
+            if (i + 1 < chars.Length && XmlConvert.IsXmlSurrogatePair(chars[i + 1], chars[i]))
+            {
+                i++;
+            }
+            else if (!XmlConvert.IsXmlChar(chars[i]))
+            {
+                chars[i] = '\uFFFD';
+            }
+        }
+
+        return new string(chars);
+    }
+
+    /// <summary>
+    /// Finds a profile element by id, tolerating entries with no <c>&lt;ProfileID&gt;</c> at all —
+    /// a cast to <c>Guid</c> throws on those, which would take out the whole operation over one
+    /// damaged entry.
+    /// </summary>
+    internal static XElement? FindProfileElement(XDocument document, Guid profileId) =>
+        document.Descendants(ProfileElementName)
+            .FirstOrDefault(p => (Guid?)p.Element("ProfileID") == profileId);
 
     /// <summary>
     /// Whether an exception means the file's CONTENT is unusable — as opposed to the file being

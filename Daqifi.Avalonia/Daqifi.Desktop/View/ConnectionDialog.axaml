@@ -318,19 +318,31 @@
                         <!-- Scanning overlay (MahApps ProgressRing → indeterminate ProgressBar).
                              IsWiFiDiscoveryScanning is false once a device is listed or discovery
                              has given up (#290). -->
-                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center"
-                                    IsVisible="{Binding IsWiFiDiscoveryScanning}">
-                            <ProgressBar IsIndeterminate="True" Width="120" Height="4"
-                                         Foreground="{StaticResource Accent}"/>
-                            <TextBlock Text="Scanning for WiFi devices…"
-                                       Foreground="{StaticResource TextSecondary}"
-                                       FontSize="11" Margin="0,10,0,0"
-                                       HorizontalAlignment="Center"/>
-                            <!-- After one full pass found nothing (#775). -->
-                            <TextBlock Text="No device found yet. This computer and the device must be on the same network. To see the WiFi state of a device on USB, open its settings on the Devices tab and look under NETWORK."
-                                       AutomationProperties.AutomationId="WiFiScanHelp"
-                                       IsVisible="{Binding WiFiScanFoundNothing}"
-                                       Foreground="{StaticResource TextSecondary}"
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                            <StackPanel IsVisible="{Binding IsWiFiDiscoveryScanning}">
+                                <ProgressBar IsIndeterminate="True" Width="120" Height="4"
+                                             Foreground="{StaticResource Accent}"/>
+                                <TextBlock Text="Scanning for WiFi devices…"
+                                           Foreground="{StaticResource TextSecondary}"
+                                           FontSize="11" Margin="0,10,0,0"
+                                           HorizontalAlignment="Center"/>
+                                <!-- After one full pass found nothing (#775). -->
+                                <TextBlock Text="No device found yet. This computer and the device must be on the same network. To see the WiFi state of a device on USB, open its settings on the Devices tab and look under NETWORK."
+                                           AutomationProperties.AutomationId="WiFiScanHelp"
+                                           IsVisible="{Binding WiFiScanFoundNothing}"
+                                           Foreground="{StaticResource TextSecondary}"
+                                           FontSize="11" Margin="0,10,0,0"
+                                           MaxWidth="320" TextWrapping="Wrap"
+                                           TextAlignment="Center"
+                                           HorizontalAlignment="Center"/>
+                            </StackPanel>
+                            <!-- The USB tab's busy-port hint, here too: the dialog opens on this tab
+                                 (#885). Outside the overlay above, so it also shows when WiFi
+                                 discovery has stopped. -->
+                            <SelectableTextBlock Text="{Binding WiFiTabUsbPortHint}"
+                                       AutomationProperties.AutomationId="WiFiTabUsbPortHint"
+                                       IsVisible="{Binding WiFiTabUsbPortHint, Converter={StaticResource NotNullToVis}}"
+                                       Foreground="{StaticResource StatusAmber}"
                                        FontSize="11" Margin="0,10,0,0"
                                        MaxWidth="320" TextWrapping="Wrap"
                                        TextAlignment="Center"

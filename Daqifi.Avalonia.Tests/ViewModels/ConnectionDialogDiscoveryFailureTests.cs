@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Net;
 using System.Reflection;
+using System.Xml.Linq;
 using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.ViewModels;
@@ -456,6 +457,151 @@ public class ConnectionDialogDiscoveryFailureTests
         StartSerialDiscovery(viewModel.Value);
 
         Assert.Null(viewModel.Value.SerialPortBusyHint);
+    }
+
+    #endregion
+
+    #region The busy-port hint on the WiFi tab (#885)
+
+    /// <summary>
+    /// The dialog opens on the WiFi tab and a port that another program has open does not move it, so
+    /// the hint was only on a tab that the user did not see. The WiFi tab must show it too. The
+    /// dialog must not move: the busy port can belong to a device that is not a DAQiFi device.
+    /// </summary>
+    [Fact]
+    public async Task The_wifi_tab_names_the_program_that_has_a_usb_port_open()
+    {
+        using var viewModel = CreateViewModel(SilentScript(), busyPorts: CatHoldsTheBoardPort);
+        var shown = BoundWiFiTabHint(viewModel.Value);
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitFor(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
+
+        Assert.Equal(ConnectionDialogViewModel.WiFiTabIndex, viewModel.Value.SelectedTabIndex);
+    }
+
+    [Fact]
+    public async Task The_wifi_tab_says_how_to_get_access_to_a_usb_port()
+    {
+        using var viewModel = CreateViewModel(
+            SilentScript(),
+            busyPorts: () => [new BusySerialPort { PortName = "/dev/ttyACM0" }],
+            deniedPorts: ["/dev/ttyACM0"]);
+        var shown = BoundWiFiTabHint(viewModel.Value);
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitFor(
+            () => shown() == SerialPortPermission.Describe("/dev/ttyACM0"),
+            "The WiFi tab must say how to get access to the port.");
+    }
+
+    /// <summary>With a WiFi device to connect to, the busy USB port is not the user's problem.</summary>
+    [Fact]
+    public async Task The_wifi_tab_shows_the_hint_only_while_no_wifi_device_is_listed()
+    {
+        using var viewModel = CreateViewModel(
+            SilentScript(),
+            wifiScript: new SweepScript(_ => OneWifiDevice()),
+            busyPorts: CatHoldsTheBoardPort);
+        var shown = BoundWiFiTabHint(viewModel.Value);
+        StartSerialDiscovery(viewModel.Value);
+        await WaitFor(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
+
+        StartWiFiDiscovery(viewModel.Value);
+
+        await WaitFor(() => shown() is null, "The WiFi tab must hide the busy-port hint.");
+        Assert.Single(viewModel.Value.AvailableWiFiDevices);
+        Assert.Equal(BusyHint, viewModel.Value.SerialPortBusyHint);
+    }
+
+    /// <summary>The user is on another tab and types an address: the hint must not take them away.</summary>
+    [Fact]
+    public async Task The_hint_does_not_move_a_user_who_chose_a_tab()
+    {
+        using var viewModel = CreateViewModel(SilentScript(), busyPorts: CatHoldsTheBoardPort);
+        viewModel.Value.SelectedTabIndex = ConnectionDialogViewModel.ManualWiFiTabIndex;
+        viewModel.Value.ManualIpAddress = "192.0.2.";
+        var shown = BoundWiFiTabHint(viewModel.Value);
+
+        StartSerialDiscovery(viewModel.Value);
+        await WaitFor(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
+
+        Assert.Equal(ConnectionDialogViewModel.ManualWiFiTabIndex, viewModel.Value.SelectedTabIndex);
+        Assert.Equal("192.0.2.", viewModel.Value.ManualIpAddress);
+    }
+
+    [Fact]
+    public async Task The_wifi_tab_hint_goes_away_when_the_other_program_closes_the_port()
+    {
+        var held = 1;
+        using var viewModel = CreateViewModel(
+            SilentScript(),
+            busyPorts: () => Volatile.Read(ref held) == 1 ? CatHoldsTheBoardPort() : []);
+        var shown = BoundWiFiTabHint(viewModel.Value);
+        StartSerialDiscovery(viewModel.Value);
+        await WaitFor(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
+
+        Volatile.Write(ref held, 0);
+
+        await WaitFor(() => shown() is null, "The WiFi tab must hide the busy-port hint.");
+    }
+
+    /// <summary>
+    /// When the USB search has stopped, nothing updates the hint, so the USB tab hides it. The WiFi
+    /// tab must hide it too.
+    /// </summary>
+    [Fact]
+    public async Task The_wifi_tab_hint_goes_away_when_the_usb_search_stops()
+    {
+        var broken = 0;
+        using var viewModel = CreateViewModel(
+            new SweepScript(_ => Volatile.Read(ref broken) == 1 ? Fault() : NoDevices()),
+            busyPorts: CatHoldsTheBoardPort);
+        var shown = BoundWiFiTabHint(viewModel.Value);
+        StartSerialDiscovery(viewModel.Value);
+
+        await WaitFor(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
+
+        Volatile.Write(ref broken, 1);
+
+        await WaitFor(() => shown() is null, "The WiFi tab must hide the busy-port hint.");
+        Assert.NotNull(viewModel.Value.SerialDiscoveryError);
+    }
+
+    /// <summary>
+    /// The hint must be on the WiFi tab, and not inside its "Scanning…" overlay: that overlay hides
+    /// when WiFi discovery stops, and the user then still needs the reason.
+    /// </summary>
+    [Fact]
+    public void The_wifi_tab_binds_the_hint_outside_its_scanning_overlay()
+    {
+        var hint = Assert.Single(
+            XDocument.Parse(BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/View/ConnectionDialog.axaml")).Descendants(),
+            e => (string?)e.Attribute("Text") == "{Binding WiFiTabUsbPortHint}");
+
+        Assert.Equal(
+            "{Binding WiFiTabUsbPortHint, Converter={StaticResource NotNullToVis}}",
+            (string?)hint.Attribute("IsVisible"));
+        Assert.Contains(
+            hint.Ancestors(), e => (string?)e.Attribute("AutomationProperties.AutomationId") == "ConnTab_Wifi");
+        Assert.DoesNotContain(hint.Ancestors(), e => e.Attribute("IsVisible") is not null);
+    }
+
+    /// <summary>
+    /// What a binding to <see cref="ConnectionDialogViewModel.WiFiTabUsbPortHint"/> shows: the value
+    /// at the last change notification for that property. Get it before the scan starts.
+    /// </summary>
+    private static Func<string?> BoundWiFiTabHint(ConnectionDialogViewModel viewModel)
+    {
+        var shown = viewModel.WiFiTabUsbPortHint;
+        viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ConnectionDialogViewModel.WiFiTabUsbPortHint))
+            {
+                Volatile.Write(ref shown, viewModel.WiFiTabUsbPortHint);
+            }
+        };
+        return () => Volatile.Read(ref shown);
     }
 
     #endregion

@@ -247,11 +247,8 @@ public class NonFiniteStreamedReadingTests
     /// count that has already passed its next power of ten.
     /// </summary>
     /// <remarks>
-    /// This reads the tally the warning's occurrence number is drawn from rather than the log
-    /// line, because <c>AppLogger</c> is a process-wide singleton that discards its NLog logger in
-    /// test mode — there is nothing to assert against. What the tally cannot show is that the line
-    /// was written; what it can show, and what matters to the design, is that the bookkeeping is
-    /// per channel.
+    /// This reads the tally the warning's occurrence number is drawn from.
+    /// <see cref="StreamLossReportTests"/> reads the log lines.
     /// </remarks>
     [Fact]
     public void Each_channel_keeps_its_own_tally_of_discarded_readings()
