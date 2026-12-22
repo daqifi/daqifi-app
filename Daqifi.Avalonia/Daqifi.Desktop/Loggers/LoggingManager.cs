@@ -620,9 +620,10 @@ public partial class LoggingManager : ObservableObject
     /// Keeps other windows from removing a session row of this process that has no samples yet
     /// (<see cref="RemoveAbandonedEmptySessions"/>). Taken with the first row and held until the process
     /// ends, a crash included, when the system releases it. So there is no moment to get wrong between
-    /// the first row and the last sample that the writer stores.
+    /// the first row and the last sample that the writer stores. Internal so that a test can dispose it,
+    /// as the end of the process does.
     /// </summary>
-    private IDisposable? _recordingLease;
+    internal IDisposable? _recordingLease;
     private object? _recordingLeaseLock;
 
     /// <summary>
@@ -1273,7 +1274,7 @@ public partial class LoggingManager : ObservableObject
         // One-time backfill: any session created before the SampleCount column
         // existed (or whose count was lost mid-run) gets counted in a single
         // GROUP BY query, then UPDATEd. Subsequent loads pay no cost.
-        BackfillMissingSampleCounts(context);
+        BackfillMissingSampleCounts(context, otherWindowsCanRecord: true);
 
         var sessions = context.Sessions
             .AsNoTracking()
@@ -1398,7 +1399,7 @@ public partial class LoggingManager : ObservableObject
     public ObservableCollection<LoggingSession> GetLoggingSessionsSnapshot()
     {
         using var context = _loggingContext.CreateDbContext();
-        BackfillMissingSampleCounts(context);
+        BackfillMissingSampleCounts(context, otherWindowsCanRecord: false); // the phone has one process
         var sessions = context.Sessions
             .AsNoTracking()
             .Include(session => session.DeviceMetadata)
@@ -1656,14 +1657,15 @@ public partial class LoggingManager : ObservableObject
     /// </summary>
     /// <remarks>
     /// A session counted here must have no writer left: a count taken while samples still arrive
-    /// is too low, and nothing repairs a low count. So two kinds of row wait (#1181). A row that this
+    /// is too low, and nothing repairs a low count. So three kinds of row wait (#1181). A row that this
     /// process created for a recording gets its count from this process when the recording stops.
     /// A row that an import writes (<see cref="SessionStatus.Importing"/>) gets its count when the
-    /// import ends. What is left is a row whose writer has ended, for example a recording that a
-    /// force-stop or a crash cut.
+    /// import ends. While another window that recorded still runs, every row waits for a later start.
+    /// What is left is a row whose writer has ended, for example a recording that a force-stop or a
+    /// crash cut.
     /// </remarks>
     // @port: Daqifi.Desktop.Logger.LoggingManager.BackfillMissingSampleCounts
-    private void BackfillMissingSampleCounts(LoggingContext context)
+    private void BackfillMissingSampleCounts(LoggingContext context, bool otherWindowsCanRecord)
     {
         try
         {
@@ -1672,18 +1674,26 @@ public partial class LoggingManager : ObservableObject
             var sessionsMissingCount = context.Sessions
                 .AsNoTracking()
                 .Where(s => s.SampleCount == null && s.Status != SessionStatus.Importing)
-                .Select(s => new { s.ID, s.RecordingId })
+                .Select(s => s.RecordingId)
                 .ToList()
-                .Where(s => s.RecordingId is not { } id || !_recordingsCreatedHere.ContainsKey(id))
-                .Select(s => s.ID)
+                .Where(recording => recording is { } id && !_recordingsCreatedHere.ContainsKey(id))
                 .ToList();
 
             if (sessionsMissingCount.Count == 0) { return; }
 
+            if (otherWindowsCanRecord)
+            {
+                // After the read: the lease proves that each process that saved one of these rows has
+                // ended. So it need not be held during the count, which can take long, and a recording
+                // that starts in another window does not wait for it.
+                using var lease = ImportLease.TryReclaimRecordings(context.Database.GetDbConnection().DataSource);
+                if (lease is null) { return; }
+            }
+
             // One UPDATE that counts and writes together, and only while the row still has no count
             // and no import owns it. A count that another writer saved after the read above stays.
             context.Sessions
-                .Where(s => sessionsMissingCount.Contains(s.ID)
+                .Where(s => sessionsMissingCount.Contains(s.RecordingId)
                             && s.SampleCount == null
                             && s.Status != SessionStatus.Importing)
                 .ExecuteUpdate(setters => setters.SetProperty(

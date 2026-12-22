@@ -92,6 +92,10 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         _manager.Active = true;
         var session = _manager.Session;
 
+        // A second window that starts now must not count this recording as 0: nothing repairs that.
+        NewWindow().LoadPersistedLoggingSessions();
+        Assert.Null(StoredCount(session.ID));
+
         _writerContexts.Fail = true;
         Sample(1);
         Sample(2);
@@ -117,11 +121,20 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         _manager.GetLoggingSessionsSnapshot();
         Assert.Null(StoredCount(session.ID));
 
-        // The next load is the next start: a new process, so a new manager.
-        new LoggingManager(_contexts, Path.Combine(_directory, "profiles.xml")).LoadPersistedLoggingSessions();
+        // Nor does a second window, while this one runs.
+        NewWindow().LoadPersistedLoggingSessions();
+        Assert.Null(StoredCount(session.ID));
+
+        // This process ends. The next load is the next start: a new process, so a new manager.
+        _manager._recordingLease!.Dispose();
+        NewWindow().LoadPersistedLoggingSessions();
 
         Assert.Equal(3, StoredCount(session.ID));
     }
+
+    /// <summary>Another start of the app on the same database.</summary>
+    private LoggingManager NewWindow() =>
+        new(_contexts, Path.Combine(_directory, "profiles.xml")) { CurrentMode = LoggingMode.Stream };
 
     /// <summary>
     /// A second window starts while this one records and has no sample yet. The start-up of the second
@@ -136,7 +149,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         if (rowOnlyPrepared) { _manager.PrepareApplicationSession(); }
         else { _manager.Active = true; }
 
-        var second = new LoggingManager(_contexts, Path.Combine(_directory, "profiles.xml")) { CurrentMode = LoggingMode.Stream };
+        var second = NewWindow();
         second.LoadPersistedLoggingSessions();
         second.Active = true;
 
