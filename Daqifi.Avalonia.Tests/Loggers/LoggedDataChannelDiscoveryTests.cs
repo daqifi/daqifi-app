@@ -674,6 +674,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
             .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(logger, (Action<Action>)(action => action()));
         logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
+        await RefreshEnd();
         int TracePoints() => ((IEnumerable<DataPoint>)Assert.Single(logger.PlotModel.Series.OfType<LineSeries>(),
             s => s.Tag is (string serial, string _) && serial == "S2").ItemsSource!).Count();
         Assert.True(TracePoints() >= 0.9 * slowRows, $"desktop: S2 trace has {TracePoints()} of {slowRows} rows");
@@ -682,17 +683,21 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
             .GetMethod("FetchViewportDataFromDb", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(logger, [halfX, (end - Start) / 10000.0]);
 
+        await RefreshEnd();
+        Assert.True(TracePoints() >= 0.9 * inHalf, $"desktop zoom: S2 trace has {TracePoints()} of {inHalf} rows");
+
         // Await the refresh; do not spin for it (#1179). The refresh is a Task.Run from this
         // pool thread, so it waits in this thread's own queue. A spin keeps the thread, and on a
         // busy pool no other thread takes the work: the refresh did not finish in 30 s.
-        var refreshEnd = DateTime.UtcNow + TimeSpan.FromSeconds(30);
-        while (logger.IsRefiningData)
+        async Task RefreshEnd()
         {
-            Assert.True(DateTime.UtcNow < refreshEnd, "the zoom refresh did not finish");
-            await Task.Delay(10);
+            var refreshEnd = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+            while (logger.IsRefiningData)
+            {
+                Assert.True(DateTime.UtcNow < refreshEnd, "the refresh did not finish");
+                await Task.Delay(10);
+            }
         }
-
-        Assert.True(TracePoints() >= 0.9 * inHalf, $"desktop zoom: S2 trace has {TracePoints()} of {inHalf} rows");
     }
 
     /// <summary>The app stops the top-up after 1 s, so that a very large session still opens fast (#945).</summary>

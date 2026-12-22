@@ -60,6 +60,10 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     private DispatcherTimer _settleTimer;
     private int? _currentSessionId;
     private CancellationTokenSource? _fetchCts;
+
+    /// <summary>Stops the read of every sample of the open session; null when none runs.</summary>
+    private CancellationTokenSource? _envelopeCts;
+    private Task _envelopeRead = Task.CompletedTask;
     private DispatcherTimer _statsTimer;
 
     /// <summary>
@@ -68,6 +72,11 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// visible-range statistics can be exact rather than estimated from the plotted points.
     /// </summary>
     private bool _sessionPointsComplete;
+
+    /// <summary>The means of a session that is not held in full, from the read of every sample; null before
+    /// it. <see cref="_plottedMeans"/> has those of the points on the plot, which a zoom reads again.</summary>
+    private Dictionary<(string deviceSerial, string channelName), List<PartMean>>? _sessionMeans;
+    private Dictionary<(string deviceSerial, string channelName), List<PartMean>>? _plottedMeans;
 
     /// <summary>
     /// How this logger marshals onto the UI thread. Nothing in the app ever reassigns it — it is an
@@ -312,13 +321,17 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             return VisibleRangeStats.Compute(allPoints, xMin, xMax, isExact: true);
         }
 
-        return series.ItemsSource is IReadOnlyList<DataPoint> plotted
-            ? VisibleRangeStats.Compute(plotted, xMin, xMax, isExact: false)
-            : VisibleRangeStats.Empty;
+        if (series.ItemsSource is not IReadOnlyList<DataPoint> plotted) { return VisibleRangeStats.Empty; }
+
+        var stats = VisibleRangeStats.Compute(plotted, xMin, xMax, isExact: false);
+        return stats.Count > 0 && series.Tag is ValueTuple<string, string> key
+            && _plottedMeans?.GetValueOrDefault(key) is { } means
+            ? stats with { Mean = PartMean.Over(means, xMin, xMax) ?? stats.Mean }
+            : stats;
     }
     #endregion
 
-    /// <summary>The time limit of the top-up in a session load and in a zoom refresh; a test sets its own.</summary>
+    /// <summary>The time limit of the top-up in a session load; a test sets its own.</summary>
     internal TimeSpan TopUpBudget
     {
         get => _sessionDataRepository.TopUpBudget;
@@ -442,10 +455,13 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             // @port: Daqifi.Desktop.Logger.DatabaseLogger.Dispose
             _fetchCts?.Dispose();
             _fetchCts = null;
+            _envelopeCts?.Cancel();
+            _envelopeCts = null;
             IsRefiningData = false;
             _settleTimer.Stop();
             _statsTimer.Stop();
             _sessionPointsComplete = false;
+            _sessionMeans = _plottedMeans = null;
             _allSessionPoints.Clear();
             _plotGaps = new();
             _downsampledCache.Clear();
@@ -670,6 +686,11 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     _lastViewportMin = double.NaN;
                     _lastViewportMax = double.NaN;
                     PlotModel.InvalidatePlot(true);
+
+                    if (coverage is { ReadEveryRow: false })
+                    {
+                        ReadEverySample(session.ID, phase2FirstTime.Value, tempSeriesList);
+                    }
                 });
             }
         }
@@ -678,6 +699,75 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             _appLogger.Error(ex, "Failed in DisplayLoggingSession");
         }
     }
+
+    /// <summary>
+    /// Reads every sample of the open session in the background and then draws the lowest and the highest
+    /// of each part of the time range (<see cref="SessionDataRepository.LoadEnvelope"/>). Until then the
+    /// plot shows a part of the samples and can miss a short pulse, and <see cref="IsRefiningData"/> is
+    /// true. Call it on the UI thread.
+    /// </summary>
+    private void ReadEverySample(int sessionId, DateTime firstTime, List<LineSeries> seriesList)
+    {
+        var cts = _envelopeCts = new CancellationTokenSource();
+        var holdsValue = HoldsValue(seriesList);
+        IsRefiningData = true;
+        var read = Task.Run(() =>
+        {
+            try
+            {
+                return _sessionDataRepository.LoadEnvelope(
+                    sessionId, firstTime, holdsValue, SessionDataRepository.SAMPLED_POINTS_PER_CHANNEL, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return null;
+            }
+            catch (Exception ex)
+            {
+                _appLogger.Error(ex, "Failed to read every sample of the session");
+                return null;
+            }
+        });
+        // The read alone, without the part on the UI thread, so SuspendConsumer can wait for it anywhere.
+        _envelopeRead = read;
+        _ = Task.Run(async () =>
+        {
+            var envelope = await read;
+            var minimapData = envelope is null ? null : PrepareMinimapData(seriesList, envelope.Points, envelope.Gaps);
+            _marshalToUiThread(() =>
+            {
+                // ClearPlot, on this thread, forgets this read when another session opens.
+                if (_envelopeCts != cts) { return; }
+
+                _envelopeCts = null;
+                if (envelope is null || minimapData is null)
+                {
+                    IsRefiningData = _fetchCts is not null;
+                    PlotModel.Subtitle = "\nNot all samples could be read. Short pulses can be missing.";
+                    PlotModel.InvalidatePlot(true);
+                    return;
+                }
+
+                _allSessionPoints = envelope.Points;
+                _plotGaps = envelope.Gaps;
+                _sessionMeans = envelope.Means;
+                SetupMinimapSeries(minimapData, keepSelection: true);
+                // The user can have zoomed in meanwhile, so draw the range that shows now. The axis has it
+                // only after an update of the model, which a plot on a hidden tab did not get yet.
+                ((IPlotModel)PlotModel).Update(true);
+                _lastViewportMin = double.NaN;
+                _lastViewportMax = double.NaN;
+                UpdateMainPlotViewport();
+                IsRefiningData = _fetchCts is not null;
+                PlotModel.InvalidatePlot(true);
+            });
+        });
+    }
+
+    /// <summary>Each channel of <paramref name="seriesList"/>, and whether its line holds its value (digital).</summary>
+    private static Dictionary<(string deviceSerial, string channelName), bool> HoldsValue(IEnumerable<LineSeries> seriesList) =>
+        seriesList.Where(series => series.Tag is (string, string))
+            .ToDictionary(series => ((string, string))series.Tag, series => series is ChannelLineSeries { IsDigital: true });
 
     /// <summary>
     /// Prepares downsampled minimap series data from the given point dictionary on the background thread.
@@ -750,7 +840,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// </summary>
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.SetupMinimapSeries
     private void SetupMinimapSeries(
-        List<(string channelName, string deviceSerial, OxyColor color, bool isDigital, List<DataPoint> downsampled)> minimapData)
+        List<(string channelName, string deviceSerial, OxyColor color, bool isDigital, List<DataPoint> downsampled)> minimapData,
+        bool keepSelection = false)
     {
         MinimapPlotModel.Series.Clear();
         _minimapSeries.Clear();
@@ -789,10 +880,14 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             var minimapYAxis = MinimapPlotModel.Axes.FirstOrDefault(a => a.Key == PlotModelFactory.MINIMAP_Y_AXIS_KEY);
             minimapYAxis?.Reset();
 
-            _minimapSelectionRect.MinimumX = dataMinX;
-            _minimapSelectionRect.MaximumX = dataMaxX;
-            _minimapDimLeft.MaximumX = dataMinX;
-            _minimapDimRight.MinimumX = dataMaxX;
+            // The user can zoom while every sample is read; the range that shows then stays marked.
+            if (!keepSelection)
+            {
+                _minimapSelectionRect.MinimumX = dataMinX;
+                _minimapSelectionRect.MaximumX = dataMaxX;
+                _minimapDimLeft.MaximumX = dataMinX;
+                _minimapDimRight.MinimumX = dataMaxX;
+            }
         }
 
         MinimapPlotModel.InvalidatePlot(true);
@@ -838,7 +933,13 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// Must be followed by <see cref="ResumeConsumer"/>.
     /// </summary>
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.SuspendConsumer
-    public void SuspendConsumer() => _sampleWriter.SuspendConsumer();
+    public void SuspendConsumer()
+    {
+        // The read of every sample holds the database open for some seconds, and the caller replaces it.
+        _envelopeCts?.Cancel();
+        _envelopeRead.Wait(TimeSpan.FromSeconds(5));
+        _sampleWriter.SuspendConsumer();
+    }
 
     /// <summary>
     /// Resumes the background consumer thread after a <see cref="SuspendConsumer"/> call.
@@ -938,56 +1039,41 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         if (_fetchCts != null)
         {
             _fetchCts.Cancel();
-            _fetchCts.Dispose();
-            _fetchCts = null;
-            IsRefiningData = false;
+            EndFetch();
         }
 
-        // During drag (highFidelity=false), always use fast in-memory data to
-        // maintain smooth 60fps. DB fetches only happen on settle (mouse up,
-        // zoom buttons) when highFidelity=true.
-        if (!highFidelity)
-        {
-            UpdateSeriesFromMemory(visibleMin, visibleMax);
-            return;
-        }
-
-        // Check if ANY channel's sampled in-memory data is too sparse for
-        // this zoom level. If so, fetch full-resolution data from the DB.
-        var needsDbFetch = false;
-        if (_currentSessionId.HasValue && _firstTime.HasValue)
-        {
-            foreach (var kvp in _allSessionPoints)
-            {
-                if (kvp.Value.Count == 0)
-                {
-                    continue;
-                }
-
-                // Only check channels that are actually sampled (not full datasets)
-                if (kvp.Value.Count < SessionDataRepository.SAMPLED_POINTS_PER_CHANNEL / 2)
-                {
-                    continue;
-                }
-
-                var (si, ei) = MinMaxDownsampler.FindVisibleRange(kvp.Value, visibleMin, visibleMax);
-                var sampledVisible = ei - si;
-                if (sampledVisible < MAIN_PLOT_BUCKET_COUNT)
-                {
-                    needsDbFetch = true;
-                    break;
-                }
-            }
-        }
-
-        if (needsDbFetch)
+        // The points in memory draw at once, so a drag stays at 60 fps. A read of the database only
+        // starts on settle (mouse up, zoom buttons), when highFidelity=true.
+        UpdateSeriesFromMemory(visibleMin, visibleMax);
+        _plottedMeans = _sessionMeans;
+        if (highFidelity && NeedsMoreDetail(visibleMin, visibleMax))
         {
             FetchViewportDataFromDb(visibleMin, visibleMax);
         }
-        else
+    }
+
+    /// <summary>
+    /// Whether the range that shows is so short that the points in memory are coarser than the plot can
+    /// draw. By time, not by the number of points: a slow channel has few points at any zoom, and more
+    /// reads give it no more.
+    /// </summary>
+    private bool NeedsMoreDetail(double visibleMin, double visibleMax)
+    {
+        if (_sessionPointsComplete) { return false; }
+
+        var start = double.MaxValue;
+        var end = double.MinValue;
+        foreach (var points in _allSessionPoints.Values)
         {
-            UpdateSeriesFromMemory(visibleMin, visibleMax);
+            if (points.Count == 0) { continue; }
+
+            start = Math.Min(start, points[0].X);
+            end = Math.Max(end, points[^1].X);
         }
+
+        // Each part gives two points, the lowest and the highest.
+        var visibleParts = (visibleMax - visibleMin) / (end - start) * SessionDataRepository.SAMPLED_POINTS_PER_CHANNEL;
+        return end > start && visibleParts < MAIN_PLOT_BUCKET_COUNT / 2;
     }
 
     /// <summary>
@@ -1046,10 +1132,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     }
 
     /// <summary>
-    /// Fetches high-resolution data from the database for the visible time window
-    /// using sampled index seeks (same technique as LoadSampledData). Runs on a
-    /// background thread to keep the UI responsive. Cancels any in-flight fetch
-    /// when a new one starts. Results are marshaled back to the UI thread.
+    /// Reads every sample of the visible time window, on a background thread, and draws the lowest and the
+    /// highest of each of <see cref="MAIN_PLOT_BUCKET_COUNT"/> parts of it. A new call cancels the one
+    /// before it. The points in memory stay on the plot until then.
     /// </summary>
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.FetchViewportDataFromDb
     private void FetchViewportDataFromDb(double visibleMin, double visibleMax)
@@ -1067,7 +1152,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
 
         var sessionId = _currentSessionId.Value;
         var firstTimeTicks = _firstTime.Value.Ticks;
-        var channelKeys = _allSessionPoints.Keys.ToList();
+        var holdsValue = HoldsValue(PlotModel.Series.OfType<LineSeries>());
         var rates = _sessionDeviceFrequencyHz;
 
         // Convert plot X (ms) back to DB ticks with padding
@@ -1082,111 +1167,14 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
 
         Task.Run(() =>
         {
-            var dbPoints = new Dictionary<(string, string), List<DataPoint>>();
-            LoggedPlotGaps viewportGaps;
-            foreach (var key in channelKeys)
-            {
-                dbPoints[key] = new List<DataPoint>();
-            }
-
+            SessionDataRepository.SampleEnvelope window;
             try
             {
-                ct.ThrowIfCancellationRequested();
-
                 using var context = _loggingContext.CreateDbContext();
                 var connection = context.Database.GetDbConnection();
                 connection.Open();
-
-                // Use sampled seeks: divide the visible window into
-                // MAIN_PLOT_BUCKET_COUNT segments and read a small batch
-                // at each position. This reads ~4000 * channelCount rows
-                // instead of potentially millions.
-                var seekCount = MAIN_PLOT_BUCKET_COUNT;
-                var seekTickStep = (maxTicks - minTicks) / seekCount;
-                var batchSize = Math.Max(channelKeys.Count * 2, 100);
-
-                using var seekCmd = connection.CreateCommand();
-                seekCmd.CommandText = @"
-                    SELECT ChannelName, DeviceSerialNo, TimestampTicks, Value
-                    FROM Samples
-                    WHERE LoggingSessionID = @id
-                      AND TimestampTicks >= @t
-                      AND TimestampTicks <= @maxT
-                    ORDER BY TimestampTicks
-                    LIMIT @limit";
-
-                var idParam = seekCmd.CreateParameter();
-                idParam.ParameterName = "@id";
-                idParam.Value = sessionId;
-                seekCmd.Parameters.Add(idParam);
-
-                var tParam = seekCmd.CreateParameter();
-                tParam.ParameterName = "@t";
-                tParam.Value = minTicks;
-                seekCmd.Parameters.Add(tParam);
-
-                var maxTParam = seekCmd.CreateParameter();
-                maxTParam.ParameterName = "@maxT";
-                maxTParam.Value = maxTicks;
-                seekCmd.Parameters.Add(maxTParam);
-
-                var limitParam = seekCmd.CreateParameter();
-                limitParam.ParameterName = "@limit";
-                limitParam.Value = batchSize;
-                seekCmd.Parameters.Add(limitParam);
-
-                seekCmd.Prepare();
-
-                var lastAddedTimestamp = new Dictionary<(string, string), long>();
-                var coverage = new SessionDataRepository.SeekCoverage(batchSize, firstTimeTicks);
-
-                for (var i = 0; i < seekCount; i++)
-                {
-                    ct.ThrowIfCancellationRequested();
-
-                    var seekTicks = minTicks + i * seekTickStep;
-                    tParam.Value = seekTicks;
-
-                    using var reader = seekCmd.ExecuteReader();
-                    var rowsRead = 0;
-                    var lastTicks = seekTicks;
-                    while (reader.Read())
-                    {
-                        var channelName = reader.GetString(0);
-                        var deviceSerialNo = reader.GetString(1);
-                        var timestampTicks = reader.GetInt64(2);
-                        var value = reader.GetDouble(3);
-                        rowsRead++;
-                        lastTicks = timestampTicks;
-
-                        var key = (deviceSerialNo, channelName);
-
-                        if (lastAddedTimestamp.TryGetValue(key, out var lastT) && timestampTicks <= lastT)
-                        {
-                            continue;
-                        }
-
-                        lastAddedTimestamp[key] = timestampTicks;
-                        var deltaTime = (timestampTicks - firstTimeTicks) / 10000.0;
-
-                        if (dbPoints.TryGetValue(key, out var points))
-                        {
-                            points.Add(new DataPoint(deltaTime, value));
-                        }
-                    }
-
-                    coverage.Record(rowsRead, lastTicks, i + 1 < seekCount ? minTicks + (i + 1) * seekTickStep : maxTicks + 1);
-                }
-
-                // A slow device next to a fast one gets few rows from the shared seeks (#945).
-                if (!coverage.ReadEveryRow)
-                {
-                    SessionDataRepository.TopUpUnderSampledChannels(
-                        connection, sessionId, minTicks, maxTicks, firstTimeTicks, dbPoints, seekCount,
-                        TopUpBudget, ct);
-                    ct.ThrowIfCancellationRequested();
-                }
-                viewportGaps = LoggedPlotGaps.Find(dbPoints, rates, coverage);
+                window = SessionDataRepository.ReadEnvelope(
+                    connection, sessionId, minTicks, maxTicks, firstTimeTicks, holdsValue, rates, MAIN_PLOT_BUCKET_COUNT, ct);
             }
             catch (OperationCanceledException)
             {
@@ -1197,9 +1185,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 _appLogger.Error(ex, "Failed to fetch viewport data from DB");
                 _marshalToUiThread(() =>
                 {
-                    IsRefiningData = false;
-                    UpdateSeriesFromMemory(visibleMin, visibleMax);
-                    PlotModel.InvalidatePlot(true);
+                    if (!ct.IsCancellationRequested) { EndFetch(); }
                 });
                 return;
             }
@@ -1220,18 +1206,26 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     }
 
                     var key = (deviceSerial, channelName);
-                    if (!dbPoints.TryGetValue(key, out var fetchedPoints) || fetchedPoints.Count == 0)
+                    if (!window.Points.TryGetValue(key, out var fetchedPoints) || fetchedPoints.Count == 0)
                     {
                         continue;
                     }
 
-                    SetDisplayPoints(series, key, fetchedPoints, 0, fetchedPoints.Count, viewportGaps);
+                    SetDisplayPoints(series, key, fetchedPoints, 0, fetchedPoints.Count, window.Gaps);
                 }
 
-                IsRefiningData = false;
+                _plottedMeans = window.Means;
+                EndFetch();
                 PlotModel.InvalidatePlot(true);
             });
         }, ct);
+    }
+
+    private void EndFetch()
+    {
+        _fetchCts?.Dispose();
+        _fetchCts = null;
+        IsRefiningData = _envelopeCts is not null;
     }
 
     /// <summary>
@@ -1374,6 +1368,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
 #pragma warning restore CS0618
         _fetchCts?.Cancel();
         _fetchCts?.Dispose();
+        _envelopeCts?.Cancel();
 
         var timeAxis = PlotModel.Axes.FirstOrDefault(a => a.Key == PlotModelFactory.TIME_AXIS_KEY);
         if (timeAxis != null)

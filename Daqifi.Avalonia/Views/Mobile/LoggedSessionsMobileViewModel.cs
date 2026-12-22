@@ -260,6 +260,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
     public bool ViewerHasNotice => !string.IsNullOrEmpty(ViewerNotice);
 
+    /// <summary>True while the plot shows a part of the samples and the viewer reads all of them, as the
+    /// desktop's <c>IsRefiningData</c>. A short pulse can be missing until then.</summary>
+    [ObservableProperty]
+    private bool _isViewerRefining;
+
     /// <summary>True while the viewer is loading the session's samples off the UI thread.</summary>
     [ObservableProperty]
     private bool _isViewerLoading;
@@ -792,6 +797,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         ViewerNotice = string.Empty;
         IsViewerOpen = true;
         IsViewerLoading = true;
+        IsViewerRefining = false;
         try
         {
             var repo = Repo();
@@ -820,7 +826,16 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 foreach (var channel in built.Value.channels) { ViewerChannels.Add(channel); }
                 SessionPlotModel = built.Value.model;
                 ViewerStatus = string.Empty;
+                IsViewerLoading = false;
+                IsViewerRefining = built.Value.sampledFrom is not null;
             });
+
+            if (built?.sampledFrom is { } firstTime)
+            {
+                var model = built.Value.model;
+                var draw = await Task.Run(() => ReadEverySample(repo, session.ID, firstTime, model, cts.Token), cts.Token);
+                await Dispatcher.UIThread.InvokeAsync(() => { if (token == _viewToken) { draw(); } });
+            }
         }
         catch (OperationCanceledException)
         {
@@ -830,7 +845,13 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         {
             _appLogger.Error(ex, "Mobile: failed to load session plot");
             // Marshalled: the post-await catch may run off the UI thread, and ViewerStatus is UI-bound.
-            OnUi(() => { if (token == _viewToken) { ViewerStatus = "Couldn't load this session's data. Close it and open it again."; } });
+            OnUi(() =>
+            {
+                if (token != _viewToken) { return; }
+
+                if (SessionPlotModel is null) { ViewerStatus = "Couldn't load this session's data. Close it and open it again."; }
+                else { ViewerNotice = NotEverySampleRead; }
+            });
         }
         finally
         {
@@ -840,8 +861,39 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             // harmless no-op), never a disposed one. _viewCts holds the newest source until replaced,
             // and GC reclaims superseded ones. Only the UI-bound spinner needs the UI thread + the
             // current-load guard (a superseded load must not clear a newer load's "Loading…").
-            OnUi(() => { if (token == _viewToken) { IsViewerLoading = false; } });
+            OnUi(() => { if (token == _viewToken) { IsViewerLoading = false; IsViewerRefining = false; } });
         }
+    }
+
+    /// <summary>The notice over a plot that shows only a part of the samples, after the read of all failed.</summary>
+    internal const string NotEverySampleRead =
+        "Not all samples could be read. Short pulses can be missing. Close the session and open it again.";
+
+    /// <summary>
+    /// The parts of the time range that the viewer draws, each as its lowest and its highest sample. Half
+    /// of the desktop's number: that gives about as many points as the first picture has, so a pan or a
+    /// pinch stays as fast, and it is still more parts than a phone's plot has pixels.
+    /// </summary>
+    private const int VIEWER_PARTS = SessionDataRepository.SAMPLED_POINTS_PER_CHANNEL / 2;
+
+    /// <summary>
+    /// Reads every sample of a session whose first picture holds only a part of them
+    /// (<see cref="SessionDataRepository.LoadEnvelope"/>), so that a pulse of one sample shows too.
+    /// Returns the change to the plot, which the caller runs on the UI thread. The zoom stays as it is.
+    /// </summary>
+    internal static Action ReadEverySample(
+        SessionDataRepository repo, int sessionId, DateTime firstTime, PlotModel model, CancellationToken ct)
+    {
+        var lines = model.Series.OfType<ChannelLineSeries>().ToDictionary(line => ((string, string))line.Tag);
+        var envelope = repo.LoadEnvelope(
+                sessionId, firstTime, lines.ToDictionary(line => line.Key, line => line.Value.IsDigital), VIEWER_PARTS, ct)
+            ?? throw new InvalidOperationException("The session is no longer stored.");
+        var drawn = lines.ToDictionary(line => line.Value, line => envelope.Gaps.Apply(line.Key, envelope.Points[line.Key]));
+        return () =>
+        {
+            foreach (var (line, points) in drawn) { line.ItemsSource = points; }
+            model.InvalidatePlot(true);
+        };
     }
 
     /// <summary>The status line when the session that an SD import made is gone (#1214).</summary>
@@ -899,6 +951,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         _viewCts?.Cancel();       // and cancel it so it stops early instead of running to completion
         _viewedSessionId = null;
         IsViewerOpen = false;
+        IsViewerRefining = false;
         IsViewerLoading = false;  // release the re-entry spinner so the next View tap isn't dropped
         SessionPlotModel = null;
         ViewerChannels.Clear();
@@ -909,8 +962,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>Builds a styled OxyPlot model (analog/digital/time axes, dark theme) with one line
     /// series per channel from a session's samples, plus the matching legend chips. Runs entirely on
     /// a background thread — the OxyPlot objects are unattached POCOs until assigned to the bound
-    /// property. Returns null for a session that yields no plottable channel. </summary>
-    internal (PlotModel model, List<LoggedSeriesLegendItem> channels)? BuildSessionPlot(
+    /// property. Returns null for a session that yields no plottable channel. <c>sampledFrom</c> is the time
+    /// of X = 0 when the plot holds only a part of the samples (<see cref="ReadEverySample"/>), else null.</summary>
+    internal (PlotModel model, List<LoggedSeriesLegendItem> channels, DateTime? sampledFrom)? BuildSessionPlot(
         SessionDataRepository repo, LoggingSession session, CancellationToken ct)
     {
         var sessionId = session.ID;
@@ -920,6 +974,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
         var points = initial.Points;
         SessionDataRepository.SeekCoverage? coverage = null;
+        DateTime? sampledFrom = null;
         // The Phase-1 batch of a session past the cap covers only its start, and gives only the channels.
         // Plot the uniformly-sampled full-range view instead (Phase 2 on the desktop).
         if (!initial.ReadWholeSession)
@@ -933,6 +988,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             }
 
             var firstTime = repo.LoadSampledData(sessionId, initial.Channels.Count, points, out coverage);
+            sampledFrom = coverage is { ReadEveryRow: false } ? firstTime : null;
             if (firstTime is null && _factory is not null)
             {
                 // Degenerate case: every sample shares one timestamp, so LoadSampledData can't
@@ -990,7 +1046,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
         PlotModelFactory.LabelAnalogAxis(model, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
         PlotModelFactory.LayOutValueAxes(model);
-        return model.Series.Count == 0 ? null : (model, legend);
+        return model.Series.Count == 0 ? null : (model, legend, sampledFrom);
     }
 
     // ---- Legend chips (#1137): show and hide channels, as the desktop legend does ----
