@@ -914,31 +914,26 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         SessionDataRepository repo, LoggingSession session, CancellationToken ct)
     {
         var sessionId = session.ID;
-        var initial = repo.LoadInitialSession(sessionId);
+        var initial = repo.LoadInitialSession(sessionId, drawsPartialBatch: false);
         ct.ThrowIfCancellationRequested();
         if (initial.IsEmpty) { return null; }
 
         var points = initial.Points;
         SessionDataRepository.SeekCoverage? coverage = null;
-        // The Phase-1 initial batch is capped and only covers the START of a large session, so for
-        // sessions past the cap pull a uniformly-sampled full-range view instead (same two-phase
-        // strategy the desktop uses). Keep the initial batch if the full-range load found nothing.
+        // The Phase-1 batch of a session past the cap covers only its start, and gives only the channels.
+        // Plot the uniformly-sampled full-range view instead (Phase 2 on the desktop).
         if (!initial.ReadWholeSession)
         {
             // Skip the expensive multi-query full-range load if a newer view/close already superseded us.
             ct.ThrowIfCancellationRequested();
-            var seeded = new Dictionary<(string deviceSerial, string channelName), List<DataPoint>>();
+            points = [];
             foreach (var channel in initial.Channels)
             {
-                seeded[(channel.DeviceSerialNo, channel.ChannelName)] = new List<DataPoint>();
+                points[(channel.DeviceSerialNo, channel.ChannelName)] = [];
             }
 
-            var firstTime = repo.LoadSampledData(sessionId, initial.Channels.Count, seeded, out coverage);
-            if (firstTime is not null && seeded.Values.Any(p => p.Count > 0))
-            {
-                points = seeded;
-            }
-            else if (_factory is not null)
+            var firstTime = repo.LoadSampledData(sessionId, initial.Channels.Count, points, out coverage);
+            if (firstTime is null && _factory is not null)
             {
                 // Degenerate case: every sample shares one timestamp, so LoadSampledData can't
                 // sample a zero-width time range and returns null. Fall back to per-channel MIN/MAX
@@ -947,8 +942,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 var channelKeys = initial.Channels
                     .Select(c => (c.DeviceSerialNo, c.ChannelName))
                     .ToList();
-                var spreads = SessionDataRepository.LoadSingleTickValueSpread(_factory, sessionId, channelKeys);
-                if (spreads.Values.Any(p => p.Count > 0)) { points = spreads; }
+                points = SessionDataRepository.LoadSingleTickValueSpread(_factory, sessionId, channelKeys);
             }
         }
 

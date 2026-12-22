@@ -13,7 +13,6 @@ using Daqifi.Core.Device.Network;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 using Daqifi.Desktop.Models;
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 using ScpiMessageProducer = Daqifi.Core.Communication.Producers.ScpiMessageProducer;
@@ -35,6 +34,14 @@ namespace Daqifi.Desktop.Device;
 // @port: Daqifi.Desktop.Device.AbstractStreamingDevice
 public abstract partial class AbstractStreamingDevice : ObservableObject, IStreamingDevice
 {
+    private readonly ParkedCommandFollower _parkedCommands;
+
+    protected AbstractStreamingDevice()
+    {
+        _parkedCommands = new ParkedCommandFollower(
+            () => CoreDevice, notify => MarshalChannelNotification(notify), AppLogger, () => DeviceDisplayName);
+    }
+
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.ConnectionType
     public abstract ConnectionType ConnectionType { get; }
 
@@ -401,16 +408,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     private long _debugDataFailureCount;
     private long _deviceMessageFailureCount;
 
-    /// <summary>
-    /// How many non-finite readings have been discarded on each analog channel index in the
-    /// current streaming session — see <see cref="ReportNonFiniteReading"/> for why the tally is
-    /// per channel. Cleared with the failure counters above when streaming starts.
-    /// </summary>
-    /// <remarks>
-    /// Concurrent because the per-message path is reached from the transport's callback thread and
-    /// the counters above are already <see cref="Interlocked"/>-updated for the same reason.
-    /// </remarks>
-    private readonly ConcurrentDictionary<int, long> _nonFiniteReadingCounts = new();
+    /// <summary>What the stream lost in the current session. Reset with the counters above.</summary>
+    private readonly StreamLossReport _losses = new(AppLogger.Instance);
 
     // Protocol handler for automatic message routing
     private ProtobufProtocolHandler? _protocolHandler;
@@ -1413,13 +1412,18 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             _gapMarkCarried = true;
         }
 
-        ReportStreamGap(e);
+        if (_losses.ReportGap(Name, e))
+        {
+            StreamGapDetected?.Invoke(
+                this, Notifications.ForDevice(DeviceSerialNo, StreamLossReport.DescribeGap(ShortLabel, e)));
+        }
     }
 
     /// <summary>
     /// Raised, on Core's consumer thread, for the FIRST gap Core finds in a streaming session of a
-    /// device (issue #595), with the notice to show: its text (<see cref="DescribeStreamGap"/>) and
-    /// the device's serial. Once per device per session, however many gaps follow.
+    /// device (issue #595), with the notice to show: its text
+    /// (<see cref="StreamLossReport.DescribeGap"/>) and the device's serial. Once per device per
+    /// session, however many gaps follow.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -1435,85 +1439,18 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// </remarks>
     public static event Action<AbstractStreamingDevice, Notifications>? StreamGapDetected;
 
-    private long _streamGapCount;
-    private long _streamGapTicks;
-
-    // What the next device message reports (#334): the gaps and the refused readings since the
-    // message before it. OnCoreStreamFrameDecoded takes each with one Interlocked.Exchange, so each
-    // event is in exactly one message, whichever frame it happened in.
-    private int _unreportedStreamGaps;
-    private long _unreportedStreamGapTicks;
-    private int _unreportedRefusedReadings;
-
     /// <summary>
     /// How many gaps Core found in this device's stream since streaming last started. Each one is a
     /// time the device sent no frames, so its samples are missing from the live graph and from the
     /// logged session. Read by HeadlessBench and the tests.
     /// </summary>
-    public long StreamGapCount => Interlocked.Read(ref _streamGapCount);
+    public long StreamGapCount => _losses.GapCount;
 
     /// <summary>
     /// The sum of the gaps' lengths (Core's device-clock interval across each gap) since streaming
     /// last started: about how long this session has no samples for.
     /// </summary>
-    public TimeSpan StreamGapTime => TimeSpan.FromTicks(Interlocked.Read(ref _streamGapTicks));
-
-    /// <summary>
-    /// Counts a gap Core found, logs it (throttled the way every per-message report here is), and
-    /// raises <see cref="StreamGapDetected"/> for the first gap of the session.
-    /// </summary>
-    /// <remarks>
-    /// Before this, the gap broke the live plot's line and nothing else: the session closed as a
-    /// normal session, and the user was not told that samples were missing (issue #595). The reset
-    /// in <see cref="InitializeStreaming"/> races a frame still in decode, as the sibling counters'
-    /// reset does; Core's frame gate keeps the previous session's frames out of the new one. The
-    /// throttle can hide the longest gap, so <see cref="StopStreaming"/> logs the totals.
-    /// </remarks>
-    private void ReportStreamGap(TimestampGapEventArgs gap)
-    {
-        var occurrence = Interlocked.Increment(ref _streamGapCount);
-        var gapTicks = TimeSpan.FromSeconds(gap.SecondsSincePreviousMessage).Ticks;
-        Interlocked.Add(ref _streamGapTicks, gapTicks);
-        Interlocked.Increment(ref _unreportedStreamGaps);
-        Interlocked.Add(ref _unreportedStreamGapTicks, gapTicks);
-
-        if (IsReportedDiscardOccurrence(occurrence))
-        {
-            AppLogger.Warning(
-                $"Gap in the data stream from {Name}: no frame for " +
-                $"{gap.SecondsSincePreviousMessage.ToString("F3", CultureInfo.InvariantCulture)} s before " +
-                $"{gap.Timestamp.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)} " +
-                $"(device counter {gap.DeviceTimestamp.ToString(CultureInfo.InvariantCulture)}). The samples of " +
-                $"that time are missing. {occurrence.ToString(CultureInfo.InvariantCulture)} gaps so far this session.");
-        }
-
-        if (occurrence == 1)
-        {
-            StreamGapDetected?.Invoke(
-                this, Notifications.ForDevice(DeviceSerialNo, DescribeStreamGap(ShortLabel, gap)));
-        }
-    }
-
-    /// <summary>The notification text for the first gap of a session.</summary>
-    /// <remarks>
-    /// <para>
-    /// The gap starts at the frame before it. Core makes each host timestamp the one before plus the
-    /// device-clock interval, so that frame's time is the gap frame's time less the interval.
-    /// </para>
-    /// <para>
-    /// No length, on purpose. On the bench Nq1, a reader held for 20 s gave 13 gaps, and the first
-    /// was 10 ms of a 7.6 s loss: the first gap of an outage says little about its size. The count
-    /// and the lost time go to the log when the stream stops.
-    /// </para>
-    /// </remarks>
-    internal static string DescribeStreamGap(string deviceName, TimestampGapEventArgs gap)
-    {
-        var start = gap.Timestamp.AddSeconds(-gap.SecondsSincePreviousMessage)
-            .ToString("T", CultureInfo.CurrentCulture);
-
-        return $"{deviceName}: samples are missing. The data stream from the device had its first gap " +
-               $"at {start}. The live graph shows each gap as a break in the line.";
-    }
+    public TimeSpan StreamGapTime => _losses.GapTime;
 
     /// <summary>
     /// Ends the gap mark of the frame before, when Core holds back a frame (second review of PR
@@ -1876,6 +1813,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         try
         {
+            var losses = _losses.TakeUnreported();
             DispatchDeviceMessage(new DeviceMessage
             {
                 DeviceName = Name,
@@ -1891,9 +1829,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                 PowerStatus = (int)e.Health.PowerStatus,
                 TempStatus = e.Health.BoardTemperatureCelsius ?? 0,
                 Rollover = raw?.Rollover ?? false,
-                StreamGaps = Interlocked.Exchange(ref _unreportedStreamGaps, 0),
-                StreamGapTicks = Interlocked.Exchange(ref _unreportedStreamGapTicks, 0),
-                RefusedReadings = Interlocked.Exchange(ref _unreportedRefusedReadings, 0),
+                StreamGaps = losses.Gaps,
+                StreamGapTicks = losses.GapTicks,
+                RefusedReadings = losses.RefusedReadings,
             });
         }
         catch (Exception ex)
@@ -2046,7 +1984,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // defence in depth against a Core regression.
             if (!double.IsFinite(value))
             {
-                ReportNonFiniteReading((AnalogChannel)channel, value);
+                _losses.ReportRefusedReading(Name, channel, value);
                 return;
             }
         }
@@ -2574,13 +2512,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         Interlocked.Exchange(ref _digitalProcessingFailureCount, 0);
         Interlocked.Exchange(ref _debugDataFailureCount, 0);
         Interlocked.Exchange(ref _deviceMessageFailureCount, 0);
-        _nonFiniteReadingCounts.Clear();
         // Each session gets its own gap count, and with it its own notification (#595).
-        Interlocked.Exchange(ref _streamGapCount, 0);
-        Interlocked.Exchange(ref _streamGapTicks, 0);
-        Interlocked.Exchange(ref _unreportedStreamGaps, 0);
-        Interlocked.Exchange(ref _unreportedStreamGapTicks, 0);
-        Interlocked.Exchange(ref _unreportedRefusedReadings, 0);
+        _losses.Reset();
 
         // Each session gets its own count of samples the scale expression dropped, and with it its
         // own first-occurrence notification (#540). ToList: the channel list is replaced wholesale
@@ -2678,99 +2611,24 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// <summary>
     /// How many occurrences of a per-message fault are logged in full before the report thins
     /// out to powers of ten — a decode failure (<see cref="ReportStreamProcessingFailure"/>) or a
-    /// discarded non-finite reading (<see cref="ReportNonFiniteReading"/>). Ten is enough to
-    /// capture a transient fault end to end while staying a small fraction of the bounded
-    /// breadcrumb ring.
+    /// discarded sample (<see cref="IsReportedDiscardOccurrence"/>). Ten is enough to capture a
+    /// transient fault end to end while staying a small fraction of the bounded breadcrumb ring.
     /// </summary>
     private const int FullyLoggedFailureCount = 10;
 
     /// <summary>
-    /// Reports a reading refused by <see cref="PublishCoreSample"/> for not being a finite
-    /// number, throttled the way every other per-message report in this class is.
+    /// Whether the <paramref name="occurrence"/>-th lost sample or stream gap gets a log line: the
+    /// first <see cref="FullyLoggedFailureCount"/> in full, then powers of ten. For the reason of the
+    /// first ones, see <see cref="StreamLossReport"/>.
     /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Counted <b>per channel</b>, not once for the device, and that is the difference between a
-    /// diagnosis and a misleading silence: a board that starts emitting NaN on a second channel an
-    /// hour into a run would say nothing at all if the first channel had already pushed a shared
-    /// count past the next power of ten. Every channel gets its own occurrence 1.
-    /// </para>
-    /// <para>
-    /// The first <see cref="FullyLoggedFailureCount"/> occurrences on a channel are logged in
-    /// full and the report then thins to powers of ten — the same two-band shape
-    /// <see cref="ReportStreamProcessingFailure"/> uses, for the same reasons it documents at
-    /// length: a channel whose every reading is bad keeps announcing itself once per decade of
-    /// samples, which is often enough to be found and rare enough that it cannot flush the
-    /// bounded Sentry breadcrumb ring or turn the log into a write storm.
-    /// </para>
-    /// <para>
-    /// The opening band is not decoration, and a powers-of-ten-only throttle was wrong without
-    /// it. The per-session reset below races in-flight callbacks — a handler already past the
-    /// <c>IsStreaming</c> guard when a restart clears the tally can increment afterwards, which
-    /// pushes the new session's first real discard to occurrence 2. That race is accepted here
-    /// exactly as it is for the three sibling counters (closing it needs a stream generation
-    /// threaded through every dispatched message, real work in the per-message path to make a log
-    /// line's ordinal exact); what must not be accepted is the race turning a channel's first
-    /// discard <em>silent</em>, which is what powers of ten alone would have done.
-    /// </para>
-    /// <para>
-    /// <b>No notification</b>: it is a warning in the log plus a Sentry breadcrumb, the same answer
-    /// <c>SessionSampleWriter</c> gives for the rows it refuses. The count reaches the Log Summary
-    /// flyout as "Refused readings", through the next <see cref="DeviceMessage.RefusedReadings"/>
-    /// (#334). Otherwise what the user sees is the absence of the symptom — the Average stays a
-    /// number, and a channel whose readings are unusable stops updating rather than showing NaN.
-    /// </para>
-    /// </remarks>
-    private void ReportNonFiniteReading(AnalogChannel channel, double value)
-    {
-        var occurrence = _nonFiniteReadingCounts.AddOrUpdate(
-            channel.Index, 1L, static (_, previous) => previous + 1);
-        Interlocked.Increment(ref _unreportedRefusedReadings);
-
-        if (!IsReportedDiscardOccurrence(occurrence))
-        {
-            // Silent: the next power-of-ten report carries the count.
-            return;
-        }
-
-        // Invariant formatting for the value, so a NaN or an infinity is written the way it is
-        // searched for regardless of the machine's locale.
-        AppLogger.Warning(
-            $"Discarded a non-finite reading ({value.ToString("R", CultureInfo.InvariantCulture)}) from " +
-            $"channel {channel.Name} on {Name}: it is not a measurement and would corrupt this " +
-            $"channel's statistics for the rest of the session. " +
-            $"{occurrence.ToString(CultureInfo.InvariantCulture)} discarded on this channel so far " +
-            $"this session.");
-    }
-
-    /// <summary>
-    /// Whether the <paramref name="occurrence"/>-th discard on a channel gets a log line: the
-    /// first <see cref="FullyLoggedFailureCount"/> in full, then powers of ten.
-    /// </summary>
-    /// <remarks>
-    /// Internal rather than private so the throttle can be pinned by a test — the same seam
-    /// <c>SummaryLogger.FormatStatuses</c> and <c>PlotLogger.BuildPlotStatsSummary</c> already
-    /// use, and the only way to hold the opening band in place: <see cref="AppLogger"/> discards
-    /// its NLog logger in test mode, so the lines themselves cannot be asserted on, and narrowing
-    /// this back to powers of ten alone would silently reintroduce the hole
-    /// <see cref="ReportNonFiniteReading"/> describes.
-    /// </remarks>
     internal static bool IsReportedDiscardOccurrence(long occurrence) =>
         occurrence < FullyLoggedFailureCount || IsPowerOfTen(occurrence);
 
     /// <summary>
     /// How many non-finite readings this device has discarded on the analog channel with
-    /// <paramref name="channelIndex"/> since streaming last started.
+    /// <paramref name="channelIndex"/> since streaming last started. Read by the tests.
     /// </summary>
-    /// <remarks>
-    /// Visible to <c>Daqifi.Avalonia.Tests</c> only, via InternalsVisibleTo in
-    /// Daqifi.Avalonia.csproj. It is the tally <see cref="ReportNonFiniteReading"/> draws its
-    /// occurrence number from, and the only way to pin that the tally is kept per channel rather
-    /// than per device — <see cref="AppLogger"/> is a singleton that discards its NLog logger in
-    /// test mode, so the warning line itself cannot be asserted on.
-    /// </remarks>
-    internal long DiscardedNonFiniteReadings(int channelIndex) =>
-        _nonFiniteReadingCounts.TryGetValue(channelIndex, out var count) ? count : 0;
+    internal long DiscardedNonFiniteReadings(int channelIndex) => _losses.RefusedReadings(channelIndex);
 
     /// <summary>Whether <paramref name="value"/> is 1, 10, 100, 1000, …</summary>
     private static bool IsPowerOfTen(long value)
@@ -2798,13 +2656,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         AppLogger.AddBreadcrumb("streaming", "Streaming stopped");
 
         // The totals, which the throttled per-gap lines can leave out (#595).
-        if (StreamGapCount > 0)
-        {
-            AppLogger.Warning(
-                $"Streaming stopped on {Name} with {StreamGapCount.ToString(CultureInfo.InvariantCulture)} gaps " +
-                $"in the data stream this session, " +
-                $"{StreamGapTime.TotalSeconds.ToString("F3", CultureInfo.InvariantCulture)} s in all.");
-        }
+        _losses.LogTotals(Name);
 
         foreach (var channel in DataChannels)
         {
@@ -2905,216 +2757,33 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             }
         });
 
-        // Core sends a command at once unless another operation holds the device (a status read
-        // or an SD listing, as right after a connect), and then it parks the command and sends it
-        // when that operation ends. It records the new state only when the command goes out, and
-        // announces nothing then. Measured on the bench Nq1 (fw 3.9.1) right after a connect: the
-        // enable went out about 1 s after the click. So follow a parked change until it lands, or
-        // the tile and the pane's counts would keep the old state until something else refreshed.
-        // Only a command that was handed to Core: one that failed will not land. Which channels
-        // are still pending is read BEFORE the first announcement: a command that lands while a
-        // handler of that announcement runs must still get the follow-up's (third review of
-        // PR #706).
+        // Core parks a command while another operation holds the device, and announces nothing when
+        // it goes out: right after a connect, about 1 s after the click (bench Nq1, fw 3.9.1). So
+        // follow the change, or the tile and the pane's counts would keep the old state. A command
+        // that failed will not land. Follow BEFORE the first announcement: a command that lands
+        // while a handler of that announcement runs must still get the follow-up's.
         if (sent)
         {
-            FollowParkedCommand(channels, ActiveProperty, channel => channel.IsActive == enabled,
-                pending => RaiseIsActiveChangedNow(pending));
+            _parkedCommands.Follow(channels, ActiveProperty, channel => channel.IsActive == enabled,
+                RaiseIsActiveChangedNow);
         }
 
         RaiseIsActiveChangedOnUiThread(channels);
     }
 
-    /// <summary>The property a channel enable or disable changes, for <see cref="FollowParkedCommand{T}"/>.</summary>
+    /// <summary>The property a channel enable or disable changes, for <see cref="ParkedCommandFollower.Follow{T}"/>.</summary>
     private const string ActiveProperty = nameof(IChannel.IsActive);
 
     /// <summary>
-    /// How long a parked command is followed. Generous on purpose: the operation it waits behind
-    /// can be an SD card download, which takes minutes.
-    /// </summary>
-    private static readonly TimeSpan ParkedChannelChangeWindow = TimeSpan.FromMinutes(10);
-
-    /// <summary>
-    /// For each (target, property) pair being followed, the latest follow-up that follows it; it
-    /// completes once that follow-up has announced. Guarded by itself.
-    /// </summary>
-    private readonly Dictionary<(object Target, string Property), Task> _followUps = [];
-
-    /// <summary>
-    /// Completes when every channel enable or disable that Core parked behind another operation has
-    /// gone out, or its follow-up gave up (<see cref="FollowParkedCommand{T}"/>). Already complete
-    /// when Core sent every change at once. Never faults.
+    /// Completes when every parked channel enable or disable has gone out, or its follow-up gave up
+    /// (<see cref="ParkedCommandFollower.WhenSentAsync"/>).
     /// </summary>
     /// <remarks>
     /// The phone restarts a stream around a channel change (#898). The restart must stream the new
     /// set, so it waits for this before it reads which channels are active.
     /// </remarks>
     // Downstream-only: no upstream counterpart.
-    public Task WhenChannelChangesSentAsync()
-    {
-        lock (_followUps)
-        {
-            var pending = _followUps
-                .Where(followUp => followUp.Key.Property == ActiveProperty && !followUp.Value.IsCompleted)
-                .Select(followUp => followUp.Value)
-                .Distinct()
-                .ToList();
-            return pending.Count == 0 ? Task.CompletedTask : Task.WhenAll(pending);
-        }
-    }
-
-    /// <summary>
-    /// How many parked commands Core sends when an exclusive operation ends. Core 2.0.0's private
-    /// <c>OperationSerializer.MaxDeferredSendsPerFlush</c>; re-check it on a Core uptake.
-    /// </summary>
-    private const int CoreParkedSendsPerRelease = 64;
-
-    /// <summary>
-    /// How many empty exclusive operations prove that every command parked before the first of
-    /// them has gone out. Core keeps at most <see cref="Daqifi.Core.Device.DaqifiDevice.DefaultMaximumDeferredSends"/>
-    /// parked commands, sends them in order, drops the oldest on overflow, and sends the next
-    /// <see cref="CoreParkedSendsPerRelease"/> (or all that are left) as each operation ends. So
-    /// the commands ahead of a followed one only shrink, and this many releases send them all.
-    /// </summary>
-    private const int ReleasesThatDrainCore =
-        Daqifi.Core.Device.DaqifiDevice.DefaultMaximumDeferredSends / CoreParkedSendsPerRelease + 1;
-
-    /// <summary>
-    /// Follows a command that was just handed to Core for each of <paramref name="targets"/>, if
-    /// Core may have parked it behind another operation. Once it has gone out, the device is gone,
-    /// or <see cref="ParkedChannelChangeWindow"/> has passed, runs <paramref name="announce"/> with
-    /// the followed targets on the UI thread.
-    /// </summary>
-    /// <returns>The targets being followed, empty when Core applied the command at once.</returns>
-    /// <remarks>
-    /// <para>
-    /// Core records a channel, direction or PWM change only when its command goes out, and raises
-    /// nothing then. It sends parked commands in order when the operation holding the device ends,
-    /// at most 64 per release, and hands the rest to a background drain. So the follow-up runs
-    /// empty exclusive operations, each of which ends with another release, until it knows the
-    /// command has gone out.
-    /// </para>
-    /// <para>
-    /// It knows in one of two ways. The target reads the requested state, when it did not before
-    /// and no earlier follow-up for it is still waiting: then this command is what changed it.
-    /// Or <see cref="ReleasesThatDrainCore"/> releases have passed, which send everything parked
-    /// ahead of it. The second covers a command whose effect never shows: profile activation parks
-    /// "disable all" and then "enable the profile's channels", and a channel in the profile can
-    /// read on throughout.
-    /// </para>
-    /// <para>
-    /// A target an earlier follow-up is still waiting on is followed even when it already reads
-    /// the requested state, and its state counts only once that follow-up has finished. A profile
-    /// that keeps an active input re-enables it behind a "disable all" that has not gone out. When
-    /// the two go out in different releases, the input reads off in between, and a view refreshed
-    /// then must be refreshed again once the re-enable has gone out (fourth and fifth reviews of
-    /// PR #706). Each follow-up announces only after its own command went out, so the last
-    /// announcement for a target comes after the last command for it.
-    /// </para>
-    /// <para>
-    /// Call it right after the command and before the first announcement of the change, so a
-    /// command that lands while that announcement's handlers run is still followed.
-    /// </para>
-    /// </remarks>
-    private List<T> FollowParkedCommand<T>(
-        IEnumerable<T> targets, string property, Func<T, bool> landed, Action<IReadOnlyList<T>> announce)
-        where T : notnull
-    {
-        var coreDevice = CoreDevice is { IsConnected: true } connected ? connected : null;
-        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var earlier = new Dictionary<T, Task>();
-        var pending = new List<T>();
-        lock (_followUps)
-        {
-            foreach (var target in targets)
-            {
-                var key = ((object)target, property);
-                if (_followUps.TryGetValue(key, out var followUp) && !followUp.IsCompleted)
-                {
-                    earlier[target] = followUp;
-                }
-
-                if (earlier.ContainsKey(target) || !landed(target))
-                {
-                    pending.Add(target);
-                    if (coreDevice != null)
-                    {
-                        _followUps[key] = finished.Task;
-                    }
-                }
-            }
-        }
-
-        if (pending.Count == 0 || coreDevice == null)
-        {
-            return pending;
-        }
-
-        bool Landed(T target) =>
-            (!earlier.TryGetValue(target, out var followUp) || followUp.IsCompleted) && landed(target);
-
-        void Finish()
-        {
-            lock (_followUps)
-            {
-                foreach (var target in pending)
-                {
-                    if (_followUps.TryGetValue((target, property), out var followUp) && followUp == finished.Task)
-                    {
-                        _followUps.Remove((target, property));
-                    }
-                }
-            }
-
-            finished.TrySetResult();
-        }
-
-        _ = Task.Run(() => FollowParkedCommandAsync(
-            coreDevice, () => pending.All(Landed), () => announce(pending), Finish));
-
-        return pending;
-    }
-
-    private async Task FollowParkedCommandAsync(
-        CoreStreamingDevice coreDevice, Func<bool> landed, Action announce, Action finished)
-    {
-        using var window = new CancellationTokenSource(ParkedChannelChangeWindow);
-        try
-        {
-            for (var releases = 0;
-                 releases < ReleasesThatDrainCore && !landed()
-                 && ReferenceEquals(CoreDevice, coreDevice) && coreDevice.IsConnected;
-                 releases++)
-            {
-                // Waits for the operation holding the device; its end, and this one's, each send
-                // the next batch Core parked.
-                await coreDevice.RunExclusiveAsync(_ => Task.CompletedTask, window.Token).ConfigureAwait(false);
-            }
-        }
-        catch (Exception ex) when (ex is OperationCanceledException or DeviceNotConnectedException or ObjectDisposedException)
-        {
-            // Given up, or the device is gone. The views still read whatever Core recorded.
-        }
-        catch (Exception ex)
-        {
-            // Fire-and-forget: nothing awaits this, so a fault must end here, in the log.
-            AppLogger.Warning(ex, $"Could not follow a channel change on device {DeviceDisplayName}.");
-        }
-
-        try
-        {
-            MarshalChannelNotification(announce);
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Warning(ex, $"Could not announce a channel change on device {DeviceDisplayName}.");
-        }
-        finally
-        {
-            // After the announcement is raised or posted, so a later follow-up waiting on this one
-            // announces after it.
-            finished();
-        }
-    }
+    public Task WhenChannelChangesSentAsync() => _parkedCommands.WhenSentAsync(ActiveProperty);
 
     /// <summary>
     /// Raises <see cref="IChannel.IsActive"/> for <paramref name="channels"/> on the UI thread,
@@ -3228,8 +2897,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         var channels = DataChannels.ToList();
         if (sent)
         {
-            FollowParkedCommand(channels, ActiveProperty, channel => !channel.IsActive,
-                pending => RaiseIsActiveChangedNow(pending));
+            _parkedCommands.Follow(channels, ActiveProperty, channel => !channel.IsActive,
+                RaiseIsActiveChangedNow);
         }
 
         RaiseIsActiveChangedOnUiThread(channels);
@@ -3268,10 +2937,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             (coreDevice, coreChannel) => coreDevice.SetDioDirection(coreChannel, direction));
 
         // Parked behind another operation: the drawer shows the pin's state again once it lands.
-        // See FollowParkedCommand.
+        // See ParkedCommandFollower.
         if (sent && channel is DigitalChannel digital)
         {
-            FollowParkedCommand([digital], nameof(DigitalChannel.Direction),
+            _parkedCommands.Follow([digital], nameof(DigitalChannel.Direction),
                 pin => pin.CoreChannel.Direction == direction, _ => digital.RefreshCommandedState());
         }
     }
@@ -3322,10 +2991,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             }
         });
 
-        // Parked behind another operation; see FollowParkedCommand.
+        // Parked behind another operation; see ParkedCommandFollower.
         if (sent && channel is DigitalChannel digital)
         {
-            FollowParkedCommand([digital], nameof(DigitalChannel.IsPwmEnabled),
+            _parkedCommands.Follow([digital], nameof(DigitalChannel.IsPwmEnabled),
                 pin => pin.CoreChannel.IsPwmEnabled == enabled,
                 _ => digital.OnPwmCommandLanded(enabled, outputCommandsBefore));
         }
@@ -3343,10 +3012,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         var sent = ExecuteDioCommand(channel, "set PWM duty cycle",
             (coreDevice, coreChannel) => coreDevice.SetPwmDutyCycle(coreChannel, dutyCyclePercent));
 
-        // Parked behind another operation; see FollowParkedCommand.
+        // Parked behind another operation; see ParkedCommandFollower.
         if (sent && channel is DigitalChannel digital)
         {
-            FollowParkedCommand([digital], nameof(DigitalChannel.PwmDutyCyclePercent),
+            _parkedCommands.Follow([digital], nameof(DigitalChannel.PwmDutyCyclePercent),
                 pin => pin.CoreChannel.PwmDutyCyclePercent == dutyCyclePercent, _ => digital.RefreshCommandedState());
         }
     }
@@ -3417,7 +3086,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.ExecuteDeviceCommand
     /// <returns>
     /// Whether the command was handed to Core without an error. Core may still be holding it behind
-    /// another operation; see <see cref="FollowParkedCommand{T}"/>.
+    /// another operation; see <see cref="ParkedCommandFollower.Follow{T}"/>.
     /// </returns>
     private bool ExecuteDeviceCommand(string operation, string target, Action<CoreStreamingDevice> command)
     {
