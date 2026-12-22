@@ -25,6 +25,7 @@ public partial class LoggingManager : ObservableObject
     // @port: Daqifi.Desktop.Logger.LoggingManager.Instance
     private readonly AppLogger AppLogger = AppLogger.Instance;
     private readonly IDbContextFactory<LoggingContext> _loggingContext;
+    private readonly ConnectionManager _connectionManager;
     private readonly ProfileLibrary _profiles;
 
     /// <summary>
@@ -774,8 +775,15 @@ public partial class LoggingManager : ObservableObject
     /// Profiles XML file to read and write. Defaults to the real one under the application data
     /// directory; a test passes a throwaway path so it never touches the developer's profiles.
     /// </param>
-    internal LoggingManager(IDbContextFactory<LoggingContext> loggingContext, string? profileSettingsPath = null)
+    /// <param name="connectionManager">
+    /// Holds the connected devices that a new session names; <see cref="ConnectionManager.Instance"/> when null.
+    /// </param>
+    internal LoggingManager(
+        IDbContextFactory<LoggingContext> loggingContext,
+        string? profileSettingsPath = null,
+        ConnectionManager? connectionManager = null)
     {
+        _connectionManager = connectionManager ?? ConnectionManager.Instance;
         Loggers = [];
         // _subscribedChannels starts empty via its field initializer; it has no setter (copy-on-write).
         _loggingContext = loggingContext;
@@ -1010,7 +1018,7 @@ public partial class LoggingManager : ObservableObject
         // Snapshot inputs before iterating to avoid concurrent-modification
         // exceptions on the underlying mutable lists.
         var subscribedChannelsSnapshot = channels.Keys.ToList();
-        var connectedDevicesSnapshot = ConnectionManager.Instance.ConnectedDevices?.ToList()
+        var connectedDevicesSnapshot = _connectionManager.ConnectedDevices?.ToList()
             ?? new List<IStreamingDevice>();
 
         // A device with a blank serial gets a row too, under the blank serial its samples carry, so
