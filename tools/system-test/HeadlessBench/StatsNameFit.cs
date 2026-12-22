@@ -4,7 +4,6 @@ using Avalonia.VisualTree;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
-using EFCore.BulkExtensions;
 
 // Long channel names in the Logged Data VISIBLE RANGE table (issue #1279). It runs in the
 // legend-chip-trim state, which seeds this third session for it.
@@ -40,7 +39,7 @@ internal static partial class HeadlessBench
         metadata.DeviceLabel = StatsNameDevice;
         db.SessionDeviceMetadata.Add(metadata);
         db.SaveChanges();
-        db.BulkInsert(Enumerable.Range(0, LegendSeedSamples)
+        SeedSamples(Enumerable.Range(0, LegendSeedSamples)
             .SelectMany(i => StatsNames.Select((name, ch) =>
             {
                 var sample = NewSample(StatsNameSessionId, start.AddSeconds(i), -(ch + i * 0.01));
@@ -55,8 +54,7 @@ internal static partial class HeadlessBench
                     Value = sample.Value,
                     TimestampTicks = sample.TimestampTicks,
                 };
-            }))
-            .ToList());
+            })));
         return (long)LegendSeedSamples * StatsNames.Length;
     }
 

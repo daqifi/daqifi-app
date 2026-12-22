@@ -715,7 +715,7 @@ finds devices, **tap-to-connect works**, stream + plot 16 ch @ 100 Hz renders,
 
 #### The interpreter is scoped to EF Core, and cannot yet be removed (#102)
 
-The head sets `MtouchInterpreter` to a list of five EF assemblies. It used to set
+The head sets `MtouchInterpreter` to a list of three EF assemblies. It used to set
 `UseInterpreter=true`, which the .NET for iOS SDK treats as the exact same
 property set to `all` (`Xamarin.Shared.props`: *"Accept 'UseInterpreter' as an
 alternative for 'MtouchInterpreter'"*), i.e. **interpret the entire app**.
@@ -738,7 +738,7 @@ the isolation experiment:
 | config | app binary | `.app` | dlls in bundle | trimmed? | warnings |
 |---|---|---|---|---|---|
 | `UseInterpreter=true` in the csproj (what the head shipped) | 2.0 MB | 53 MB | 34 MB | yes, `SdkOnly` | 1248 |
-| the five EF assemblies (today) | 35.5 MB + 5.6 MB deduped generics | 136 MB | 79 MB | **no**, `None` | 293 |
+| the five EF assemblies of that time (three since #1451) | 35.5 MB + 5.6 MB deduped generics | 136 MB | 79 MB | **no**, `None` | 293 |
 | `-p:MtouchInterpreter=all` on the command line | 6.7 MB | 103 MB | 79 MB | no, `None` | 293 |
 
 The 6.7 MB binary in row 3 is the tell: under `all` there is essentially **no AOT

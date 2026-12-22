@@ -12,7 +12,6 @@ using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
-using EFCore.BulkExtensions;
 
 // The Logged Data session list's keys and search box, kept out of Program.cs like SessionNameBox.cs,
 // so the rows other PRs edit there do not collide with this one.
@@ -55,10 +54,9 @@ internal static partial class HeadlessBench
             db.SessionDeviceMetadata.Add(NewMetadata(id));
         }
         db.SaveChanges();
-        db.BulkInsert(Enumerable.Range(1, KeysSeedNames.Length)
+        SeedSamples(Enumerable.Range(1, KeysSeedNames.Length)
             .SelectMany(id => Enumerable.Range(0, KeysSeedSamples)
-                .Select(i => NewSample(id, KeysSeedStart.AddDays(id).AddSeconds(i), i * 0.01)))
-            .ToList());
+                .Select(i => NewSample(id, KeysSeedStart.AddDays(id).AddSeconds(i), i * 0.01))));
         return (KeysSeedNames.Length, (long)KeysSeedNames.Length * KeysSeedSamples);
     }
 
