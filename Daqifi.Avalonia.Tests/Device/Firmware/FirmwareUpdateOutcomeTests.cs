@@ -1040,8 +1040,6 @@ public class FirmwareUpdateOutcomeTests : IDisposable
 
         public DesktopStreamingDevice? DeviceBeingUpdated { get; set; }
 
-        public void RefreshNotificationCount() { }
-
         public List<string> ErrorMessages { get; } = [];
 
         public void ShowFirmwareError(string message) => ErrorMessages.Add(message);

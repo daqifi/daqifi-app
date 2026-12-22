@@ -310,8 +310,6 @@ public class WifiChipInfoRetryStatusTests : IDisposable
 
         public DesktopStreamingDevice? DeviceBeingUpdated { get; set; }
 
-        public void RefreshNotificationCount() { }
-
         public void ShowFirmwareError(string message) { }
 
         public void ShowFirmwareUpdateSucceeded(string message) { }

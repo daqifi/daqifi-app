@@ -147,7 +147,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.Equal(Latest, _device.DeviceVersion);
         Assert.False(_device.IsFirmwareOutdated);
         Assert.DoesNotContain(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -266,7 +265,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.False(_host.IsFirmwareUploading);
         Assert.False(_device.IsFirmwareOutdated);
         Assert.DoesNotContain(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -288,7 +286,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.False(_host.IsFirmwareUploading);
         Assert.False(_device.IsFirmwareOutdated);
         Assert.DoesNotContain(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -349,7 +346,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.True(_host.UpdateSucceeded);
         Assert.False(_device.IsFirmwareOutdated);
         Assert.DoesNotContain(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -374,7 +370,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.True(_device.IsFirmwareOutdated);
         var notification = Assert.Single(_host.Notifications, n => n.IsFirmwareUpdate);
         Assert.Equal(Serial, notification.DeviceSerialNo);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -393,7 +388,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.True(_host.UpdateSucceeded);
         Assert.True(_device.IsFirmwareOutdated);
         Assert.Single(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -416,7 +410,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.Equal(Latest, _device.DeviceVersion);
         Assert.False(_device.IsFirmwareOutdated);
         Assert.Equal(0, _host.FirmwareNotificationsWhenSucceeded);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -447,7 +440,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.Equal(Previous, _device.DeviceVersion);
         Assert.True(_device.IsFirmwareOutdated);
         Assert.Single(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -908,9 +900,8 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
     }
 
     /// <summary>
-    /// Host seam. <see cref="RefreshNotificationCount"/> does what the shell's does
-    /// (<c>NotificationCount = NotificationList.Count</c>), and the success dialog records what the
-    /// bell and the tile would show at the moment it opens.
+    /// Host seam. The success dialog records what the bell and the tile would show at the moment it
+    /// opens.
     /// </summary>
     private sealed class FakeHost : IFirmwareUpdateHost
     {
@@ -940,8 +931,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
 
         public DesktopStreamingDevice? DeviceBeingUpdated { get; set; }
 
-        public int NotificationCount { get; set; }
-
         /// <summary>Set by the test's download service so the dialog can record how many lookups preceded it.</summary>
         public Func<int>? CountLookups { get; set; }
 
@@ -952,8 +941,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         public bool WasOutdatedWhenSucceeded { get; private set; }
 
         public int LookupsWhenSucceeded { get; private set; } = -1;
-
-        public void RefreshNotificationCount() => NotificationCount = Notifications.Count;
 
         public void ShowFirmwareError(string message) { }
 

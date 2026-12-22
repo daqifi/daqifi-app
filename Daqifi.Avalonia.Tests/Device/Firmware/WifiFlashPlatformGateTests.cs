@@ -191,7 +191,6 @@ public class WifiFlashPlatformGateTests : IDisposable
 
         var notification = Assert.Single(_host.Notifications);
         Assert.Contains(FirmwareUpdateCoordinator.WifiFlashUnavailableMessage, notification.Message);
-        Assert.True(_host.NotificationCountRefreshed, "the notification badge was not re-synced.");
     }
 
     /// <summary>
@@ -746,11 +745,6 @@ public class WifiFlashPlatformGateTests : IDisposable
         public ObservableCollection<Notifications> Notifications { get; } = [];
 
         public DesktopStreamingDevice? DeviceBeingUpdated { get; set; }
-
-        /// <summary>The badge re-sync a notification the user is meant to see depends on.</summary>
-        public bool NotificationCountRefreshed { get; private set; }
-
-        public void RefreshNotificationCount() => NotificationCountRefreshed = true;
 
         public void ShowFirmwareError(string message) { }
 

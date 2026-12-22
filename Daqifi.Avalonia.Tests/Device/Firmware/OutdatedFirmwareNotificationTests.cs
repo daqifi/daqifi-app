@@ -483,7 +483,6 @@ public class OutdatedFirmwareNotificationTests : IDisposable
         public string FirmwareUpdateStatusText { set { } }
         public ObservableCollection<Notifications> Notifications { get; } = [];
         public DesktopStreamingDevice? DeviceBeingUpdated { set { } }
-        public void RefreshNotificationCount() { }
         public void ShowFirmwareError(string message) { }
         public void ShowFirmwareUpdateSucceeded(string message) { }
         // No test here reaches a firmware write, so the prompt is never asked; refuse if it is.

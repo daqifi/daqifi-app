@@ -1700,7 +1700,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         WifiFirmwareProbe = new WifiFirmwareProbe(
             ConnectionManager.Instance,
             NotificationList,
-            refreshNotificationCount: () => { },
             isDebugModeEnabled: () => IsDebugModeEnabled,
             isFirmwareUploading: () => IsFirmwareUploading,
             probeResultApplied: () => UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged(),
@@ -4635,10 +4634,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         set => ConnectionManager.Instance.DeviceBeingUpdated = value;
     }
-
-    /// <summary>Re-syncs the notification badge after the coordinator adds/removes a notification.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.RefreshNotificationCount
-    void IFirmwareUpdateHost.RefreshNotificationCount() { }
 
     /// <summary>
     /// Presents a firmware error dialog on the UI thread. Dialog presentation is a view concern,

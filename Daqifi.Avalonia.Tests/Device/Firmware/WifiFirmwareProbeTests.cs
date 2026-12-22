@@ -32,13 +32,11 @@ public class WifiFirmwareProbeTests
     private readonly ObservableCollection<Notifications> _notifications = [];
     private bool _debugMode = true;
     private bool _uploading;
-    private int _notificationCount;
     private int _resultsApplied;
 
     private WifiFirmwareProbe CreateProbe() =>
         new(_connections,
             _notifications,
-            refreshNotificationCount: () => _notificationCount = _notifications.Count,
             isDebugModeEnabled: () => _debugMode,
             isFirmwareUploading: () => _uploading,
             probeResultApplied: () => _resultsApplied++,
@@ -188,12 +186,10 @@ public class WifiFirmwareProbeTests
         Assert.True(device.IsWifiFirmwareOutdated);
         var notice = Assert.Single(_notifications);
         Assert.True(notice.IsWifiFirmwareUpdate);
-        Assert.Equal(1, _notificationCount);
 
         // Debug mode off then on again: the notice goes, and the module is read again.
         probe.Reset(_connections.ConnectedDevices);
         Assert.Empty(_notifications);
-        Assert.Equal(0, _notificationCount);
         await probe.CheckAsync();
 
         Assert.Equal(2, device.Queries);
@@ -213,7 +209,6 @@ public class WifiFirmwareProbeTests
         probe.Forget(device);
 
         Assert.Empty(_notifications);
-        Assert.Equal(0, _notificationCount);
         await probe.CheckAsync();
         Assert.Equal(2, device.Queries);
     }

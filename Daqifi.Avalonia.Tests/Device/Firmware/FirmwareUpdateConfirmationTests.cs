@@ -296,7 +296,6 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         // No WiFi settings were known before or after the write, so the text cannot say what changed.
         Assert.Equal(FirmwareUpdateMessages.WifiSettingsMayBeErased("Bench Nq1"), notification.Message);
         Assert.False(notification.IsFirmwareUpdate);
-        Assert.Equal(1, _host.RefreshCount);
     }
 
     /// <summary>A failed write changed nothing the user must redo, so it adds no such notification.</summary>
@@ -840,8 +839,6 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
 
         public int QuiesceCount { get; private set; }
 
-        public int RefreshCount { get; private set; }
-
         public List<string> StatusWrites { get; } = [];
 
         public DesktopStreamingDevice? SelectedDevice { get; set; }
@@ -878,8 +875,6 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         public ObservableCollection<Notifications> Notifications { get; } = [];
 
         public DesktopStreamingDevice? DeviceBeingUpdated { get; set; }
-
-        public void RefreshNotificationCount() => RefreshCount++;
 
         public void ShowFirmwareError(string message) => Errors.Add(message);
 

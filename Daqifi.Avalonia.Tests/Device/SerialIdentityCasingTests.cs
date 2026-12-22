@@ -164,7 +164,6 @@ public class SerialIdentityCasingTests : IDisposable
         CreateCoordinator().RemoveFirmwareNotification(Device("SN-0001"));
 
         Assert.Empty(_host.Notifications);
-        Assert.True(_host.NotificationCountRefreshed, "the notification badge was not re-synced.");
     }
 
     /// <summary>
@@ -271,10 +270,6 @@ public class SerialIdentityCasingTests : IDisposable
         public ObservableCollection<Notifications> Notifications { get; } = [];
 
         public DesktopStreamingDevice? DeviceBeingUpdated { get; set; }
-
-        public bool NotificationCountRefreshed { get; private set; }
-
-        public void RefreshNotificationCount() => NotificationCountRefreshed = true;
 
         public void ShowFirmwareError(string message) { }
 
