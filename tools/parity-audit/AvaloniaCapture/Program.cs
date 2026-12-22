@@ -1801,6 +1801,7 @@ internal static partial class AvaloniaCapture
             CheckSessionPlotHeightInLandscape(mobile, host);
             CheckStatusBannerFits(mobile, host);
             CheckLoggedDataResultInView(mobile, host); // LoggedDataResultInView.cs (#1123)
+            CheckLoggedDataListRows(); // LoggedDataListRows.cs (#1409)
             CheckBusyOverlayInView(mobile, host); // BusyOverlayInView.cs (#1327)
             CheckSessionQuestionsFit(mobile, host); // ConfirmQuestionFits.cs
         }
