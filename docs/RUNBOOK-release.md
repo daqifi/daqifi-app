@@ -125,6 +125,31 @@ packages the updater compares wrongly and a Sentry release under the wrong name.
 Only these suffixes exist, and their order is the order the in-app updater uses:
 `-alpha.N`, `-beta.N`, `-rc.N`, then the bare stable version. Anything else the run refuses.
 
+### 1a. Record the start profile of the Android app again, if it is old
+
+This step is for the Android bundle only. The tag does not build that bundle, but the bundle for
+Play must come from the same tree, so do this before the tag.
+
+`Daqifi.Avalonia.Android/startup.aotprofile` names the methods that the build compiles ahead of
+time for the first screen (#844). An old profile is safe: the app works, but the phone must compile
+the methods that the profile does not name, so the start is slower.
+
+Record it again when one of these is true since the last recording
+(`git log -1 -- Daqifi.Avalonia.Android/startup.aotprofile`):
+
+- Avalonia or .NET has a new version.
+- The first screen changed much.
+- The start is slower than before. Compare a cold start of a Release build,
+  `adb shell am force-stop com.daqifi.app`, then
+  `adb shell am start -W -n <package>/<activity>` (get the name with
+  `adb shell cmd package resolve-activity --brief com.daqifi.app`), with the table in the README
+  below. Use the same phone model and the median of 10 starts or more. 0.3 s more is a reason to
+  record.
+
+The README of the tool has the steps:
+[`tools/android-startup-profile/README.md`](../tools/android-startup-profile/README.md). Merge the
+new profile into `main` before you make the tag.
+
 ### 2. Push the tag
 
 ```
