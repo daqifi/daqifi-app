@@ -692,6 +692,24 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             ReportLoggingProblem(
                 "Cannot Start Logging",
                 "Logging could not be started on any connected device." + Environment.NewLine + start.RefusalSummary);
+            // For a device that connected while the start ran, as after a normal stop (#1352).
+            ApplyLoggingModeToDevices();
+            return;
+        }
+
+        // The devices are commanded on another thread, so the list can change before they answer. If
+        // only devices that did not start are connected now, nothing records (#1352). With no device
+        // connected at all, the removal of the last one has already asked for the stop.
+        _runDevices.UnionWith(start.Succeeded);
+        if (_runDevices.Count > 0 && ConnectedDevices.Count > 0 && !ConnectedDevices.Any(_runDevices.Contains))
+        {
+            IsLogging = false;
+            ReportLoggingProblem(
+                "Logging Stopped",
+                "Logging stopped, because each device that started is now disconnected."
+                + (start.AnyRefused
+                    ? Environment.NewLine + "These devices did not start:" + Environment.NewLine + start.RefusalSummary
+                    : string.Empty));
             return;
         }
 
@@ -706,7 +724,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 + Environment.NewLine + start.RefusalSummary);
         }
 
-        _runDevices.UnionWith(start.Succeeded);
         ReportLoweredRates(start);
 
         OnPropertyChanged(nameof(IsLogging));

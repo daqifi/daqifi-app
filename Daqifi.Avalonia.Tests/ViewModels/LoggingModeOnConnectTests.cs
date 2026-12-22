@@ -229,4 +229,94 @@ public sealed class LoggingModeOnConnectTests : IDisposable
         Assert.False(late.IsLoggingToSdCard);
         AssertAppMode(mode);
     }
+
+    /// <summary>
+    /// Runs the devices' start, then <paramref name="meanwhile"/>, before the shell gets the
+    /// answers: the list of devices changes while the start runs on another thread.
+    /// </summary>
+    private void StartRecordingWhile(Action meanwhile)
+    {
+        _viewModel.RunDeviceStart = work =>
+        {
+            var result = work();
+            meanwhile();
+            return Task.FromResult(result);
+        };
+        _viewModel.IsRecording = true;
+    }
+
+    /// <summary>Review of #1354: the same, when the board that started goes before the start ends.</summary>
+    [Theory]
+    [InlineData(StreamToApp, true)]
+    [InlineData(StreamToApp, false)]
+    [InlineData(LogToDevice, true)]
+    [InlineData(LogToDevice, false)]
+    public void A_run_ends_when_the_board_that_started_goes_during_the_start(string mode, bool lateConnectsFirst)
+    {
+        var started = Connect(Usb("Nq1-A"));
+        _viewModel.SelectedLoggingMode = mode;
+
+        StartRecordingWhile(() =>
+        {
+            if (lateConnectsFirst) { Connect(Usb("Nq1-B")); }
+            Disconnect(started);
+            if (!lateConnectsFirst) { Connect(Usb("Nq1-B")); }
+        });
+
+        Assert.False(_viewModel.IsRecording);
+        Assert.False(LoggingManager.Instance.Active);
+        AssertAppMode(mode);
+    }
+
+    /// <summary>The board that stays was there at the start but refused it. The message names it.</summary>
+    [Fact]
+    public void A_run_ends_when_only_a_board_that_refused_the_start_is_left()
+    {
+        var started = Connect(Usb("Nq1-A"));
+        var refused = Connect(Usb("Nq1-B"));
+        refused.Refusals["InitializeStreaming"] = new InvalidOperationException("The device is busy.");
+
+        StartRecordingWhile(() => Disconnect(started));
+
+        Assert.False(_viewModel.IsRecording);
+        Assert.False(LoggingManager.Instance.Active);
+        var message = Assert.Single(_viewModel.NotificationList).Message;
+        Assert.Contains("each device that started is now disconnected", message, StringComparison.Ordinal);
+        Assert.Contains("The device is busy.", message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The guard on the two above: a device that records is still there, so the run stays on.</summary>
+    [Fact]
+    public void A_run_stays_on_when_one_board_that_started_is_left_after_the_start()
+    {
+        var leaves = Connect(Usb("Nq1-A"));
+        Connect(Usb("Nq1-B"));
+
+        StartRecordingWhile(() => Disconnect(leaves));
+
+        Assert.True(_viewModel.IsRecording);
+        Assert.True(LoggingManager.Instance.IsRecording);
+        Assert.Empty(_viewModel.NotificationList);
+    }
+
+    /// <summary>
+    /// Review of #1354: a WiFi device connects while a start runs that every device then refuses.
+    /// The run is over, so the app takes the mode that is true.
+    /// </summary>
+    [Fact]
+    public void A_WiFi_device_that_connects_during_a_refused_start_changes_the_mode()
+    {
+        var usb = Connect(Usb("Nq1-USB"));
+        _viewModel.SelectedLoggingMode = LogToDevice;
+        usb.Refusals["StartSdCardLogging"] = new InvalidOperationException("No SD card is installed in the device.");
+
+        StartRecordingWhile(() => Connect(Wifi("Nq1-WIFI")));
+
+        Assert.False(_viewModel.IsRecording);
+        AssertAppMode(StreamToApp);
+        Assert.Equal(DeviceMode.StreamToApp, usb.Mode);
+        Assert.Contains(_viewModel.NotificationList, n =>
+            n.Message.Contains("The logging mode is now", StringComparison.Ordinal)
+            && n.Message.Contains("Nq1-WIFI", StringComparison.Ordinal));
+    }
 }
