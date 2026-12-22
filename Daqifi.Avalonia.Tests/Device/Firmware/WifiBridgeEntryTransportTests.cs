@@ -28,46 +28,19 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// between is the coordinator's and Core's production code.
 /// </para>
 /// </remarks>
-public sealed class WifiBridgeEntryTransportTests : IDisposable
+public sealed class WifiBridgeEntryTransportTests(WifiBridgeEntryTransportTests.SuccessfulFlash flashed)
+    : IClassFixture<WifiBridgeEntryTransportTests.SuccessfulFlash>
 {
     private const string FlashSucceeded = "Operation completed successfully";
-
-    // Core 2.1.0 empties the error queue before LAN:APPLY and confirms the bridge when the console
-    // goes quiet after it (daqifi-core#879).
-    private readonly CapturingTransport _transport = new(answersErrorQueue: true, entersWifiBridge: true);
-    private readonly DaqifiStreamingDevice _coreDevice;
-    private readonly SerialStreamingDevice _device;
-    private readonly string _dataDirectory =
-        Path.Combine(Path.GetTempPath(), "daqifi-wifi-bridge-entry-tests", Guid.NewGuid().ToString("N"));
-
-    public WifiBridgeEntryTransportTests()
-    {
-        _coreDevice = new TestCoreDevice("core", _transport, NullLogger.Instance);
-        _coreDevice.Connect();
-        _device = new SerialStreamingDevice("COM-TEST-582", _coreDevice);
-        _device.Metadata = _device.Metadata with { Capabilities = _device.Metadata.Capabilities with { HasWincWifiModule = true } };
-    }
-
-    public void Dispose()
-    {
-        _coreDevice.Dispose();
-        _transport.Dispose();
-        if (Directory.Exists(_dataDirectory))
-        {
-            Directory.Delete(_dataDirectory, recursive: true);
-        }
-    }
 
     /// <summary>
     /// The finding itself: the APPLY that enters the bridge is on the wire before the tool starts,
     /// after the request it acts on, and the port has been let go so the tool can open it.
     /// </summary>
     [Fact]
-    public async Task The_bridge_entry_apply_is_written_before_the_flash_tool_starts()
+    public void The_bridge_entry_apply_is_written_before_the_flash_tool_starts()
     {
-        var tool = new WireRecordingToolRunner(_transport, FlashSucceeded);
-
-        await CreateCoordinator(tool).UpdateWifiModuleOnlyAsync(_device);
+        var tool = flashed.Tool;
 
         Assert.Equal(1, tool.Runs);
         var wire = tool.WireAtStart!;
@@ -87,11 +60,9 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
     /// now answers chip-info queries, so this is a real risk and not a theoretical one.
     /// </summary>
     [Fact]
-    public async Task Core_does_not_ask_the_module_its_version_before_the_flash()
+    public void Core_does_not_ask_the_module_its_version_before_the_flash()
     {
-        var tool = new WireRecordingToolRunner(_transport, FlashSucceeded);
-
-        await CreateCoordinator(tool).UpdateWifiModuleOnlyAsync(_device);
+        var tool = flashed.Tool;
 
         Assert.DoesNotContain(ScpiMessageProducer.GetLanChipInfo.Data, tool.WireAtStart!, StringComparison.Ordinal);
     }
@@ -104,11 +75,9 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
     [Fact]
     public async Task After_the_flash_the_device_leaves_the_bridge_and_restores_the_lan()
     {
-        var tool = new WireRecordingToolRunner(_transport, FlashSucceeded);
+        var tool = flashed.Tool;
 
-        await CreateCoordinator(tool).UpdateWifiModuleOnlyAsync(_device);
-
-        var afterTool = await WireAfterToolAsync(tool, ScpiMessageProducer.SaveNetworkLan.Data);
+        var afterTool = await flashed.Rig.WireAfterToolAsync(tool, ScpiMessageProducer.SaveNetworkLan.Data);
         var exit = afterTool.IndexOf(ScpiMessageProducer.SetUsbTransparencyMode(false).Data, StringComparison.Ordinal);
         var apply = afterTool.IndexOf(ScpiMessageProducer.ApplyNetworkLan.Data, StringComparison.Ordinal);
         var save = afterTool.IndexOf(ScpiMessageProducer.SaveNetworkLan.Data, StringComparison.Ordinal);
@@ -116,7 +85,7 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
         Assert.True(exit >= 0, $"The transparent-mode exit was not written after the tool. Wire after the tool: {afterTool}");
         Assert.True(apply > exit, $"LAN:APPLY was not written after the exit. Wire after the tool: {afterTool}");
         Assert.True(save > apply, $"LAN:SAVE was not written after LAN:APPLY. Wire after the tool: {afterTool}");
-        Assert.True(_device.IsConnected, "The device was not reconnected after the flash.");
+        Assert.True(flashed.Rig.Device.IsConnected, "The device was not reconnected after the flash.");
     }
 
     /// <summary>
@@ -126,11 +95,12 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
     [Fact]
     public async Task A_failed_flash_leaves_the_bridge_through_the_device()
     {
-        var tool = new WireRecordingToolRunner(_transport, "Programming failed");
+        using var rig = new FlashRig();
+        var tool = new WireRecordingToolRunner(rig.Transport, "Programming failed");
 
-        await Assert.ThrowsAnyAsync<Exception>(() => CreateCoordinator(tool).UpdateWifiModuleOnlyAsync(_device));
+        await Assert.ThrowsAnyAsync<Exception>(() => rig.CreateCoordinator(tool).UpdateWifiModuleOnlyAsync(rig.Device));
 
-        var afterTool = await WireAfterToolAsync(tool, ScpiMessageProducer.ApplyNetworkLan.Data);
+        var afterTool = await rig.WireAfterToolAsync(tool, ScpiMessageProducer.ApplyNetworkLan.Data);
         var exit = afterTool.IndexOf(ScpiMessageProducer.SetUsbTransparencyMode(false).Data, StringComparison.Ordinal);
         var apply = afterTool.IndexOf(ScpiMessageProducer.ApplyNetworkLan.Data, StringComparison.Ordinal);
 
@@ -145,11 +115,9 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
     /// refuses to start a flash without one. The version is the package's.
     /// </summary>
     [Fact]
-    public async Task The_flash_tool_is_told_the_version_of_the_package()
+    public void The_flash_tool_is_told_the_version_of_the_package()
     {
-        var tool = new WireRecordingToolRunner(_transport, FlashSucceeded);
-
-        await CreateCoordinator(tool).UpdateWifiModuleOnlyAsync(_device);
+        var tool = flashed.Tool;
 
         Assert.Equal(1, tool.Runs);
         Assert.Contains("/v 19.7.7", tool.ArgumentsAtStart, StringComparison.Ordinal);
@@ -169,9 +137,10 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
     {
         var request = ScpiMessageProducer.SetLanFirmwareUpdateMode.Data;
         var apply = ScpiMessageProducer.ApplyNetworkLan.Data;
-        var tool = new WireRecordingToolRunner(_transport, FlashSucceeded);
+        using var rig = new FlashRig();
+        var tool = new WireRecordingToolRunner(rig.Transport, FlashSucceeded);
 
-        var flash = CreateCoordinator(tool).UpdateWifiModuleOnlyAsync(_device);
+        var flash = rig.CreateCoordinator(tool).UpdateWifiModuleOnlyAsync(rig.Device);
 
         // The first LAN:APPLY after LAN:FWUpdate enters the bridge. Core then checks that the
         // console goes quiet, which takes at least one console check (1 s), and it holds the
@@ -179,14 +148,14 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
         var applyWritten = SpinWait.SpinUntil(
             () =>
             {
-                var wire = _transport.SentText;
+                var wire = rig.Transport.SentText;
                 var requestAt = wire.IndexOf(request, StringComparison.Ordinal);
                 return requestAt >= 0 && wire.IndexOf(apply, requestAt, StringComparison.Ordinal) > requestAt;
             },
             TimeSpan.FromSeconds(10));
-        Assert.True(applyWritten, $"LAN:APPLY was not written after LAN:FWUpdate. Wire: {_transport.SentText}");
-        var query = _device.GetWifiChipInfoAsync();
-        Assert.True(_transport.IsConnected, "The query started after Core let the port go, so it tests nothing.");
+        Assert.True(applyWritten, $"LAN:APPLY was not written after LAN:FWUpdate. Wire: {rig.Transport.SentText}");
+        var query = rig.Device.GetWifiChipInfoAsync();
+        Assert.True(rig.Transport.IsConnected, "The query started after Core let the port go, so it tests nothing.");
         Assert.False(query.IsCompleted, "The query did not wait for Core's exclusive operation.");
 
         await flash.WaitAsync(TimeSpan.FromSeconds(60));
@@ -203,56 +172,109 @@ public sealed class WifiBridgeEntryTransportTests : IDisposable
         Assert.DoesNotContain(ScpiMessageProducer.GetLanChipInfo.Data, tool.WireAtStart!, StringComparison.Ordinal);
     }
 
+    #region Fakes
     /// <summary>
-    /// What reached the wire after the tool started, once <paramref name="lastCommand"/> is there
-    /// too, or after 10 s. Core's <c>Send</c> only queues a command, and Core's writer thread writes
-    /// it later. The update can return before the writer has written the last commands, so a read at
-    /// once found only the transparent-mode exit, which Core waits 100 ms after (#1179).
+    /// One flash that succeeds. A flash takes about 11 s of Core's fixed waits, so the tests that only
+    /// read what it left share it. They must not change it.
     /// </summary>
-    private async Task<string> WireAfterToolAsync(WireRecordingToolRunner tool, string lastCommand)
+    public sealed class SuccessfulFlash : IAsyncLifetime
     {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        while (true)
-        {
-            var afterTool = _transport.SentText[tool.WireAtStart!.Length..];
-            if (afterTool.Contains(lastCommand, StringComparison.Ordinal) || DateTime.UtcNow >= deadline)
-            {
-                return afterTool;
-            }
+        internal FlashRig Rig { get; } = new();
 
-            await Task.Delay(10);
+        internal WireRecordingToolRunner Tool { get; }
+
+        public SuccessfulFlash() => Tool = new WireRecordingToolRunner(Rig.Transport, FlashSucceeded);
+
+        public Task InitializeAsync() => Rig.CreateCoordinator(Tool).UpdateWifiModuleOnlyAsync(Rig.Device);
+
+        public Task DisposeAsync()
+        {
+            Rig.Dispose();
+            return Task.CompletedTask;
         }
     }
 
-    private FirmwareUpdateCoordinator CreateCoordinator(IExternalProcessRunner tool) =>
-        new(new FakeFirmwareUpdateHost(),
-            new FakeFirmwareUpdateService { RefuseFlashes = true },
-            new FakeFirmwareDownloadService
-            {
-                WifiPackage = new WifiFirmwareDownloadResult { ExtractedPath = CreateWifiPackage(), Version = "19.7.7" }
-            },
-            NullLogger<FirmwareUpdateService>.Instance,
-            new RecordingAppLogger(),
-            _dataDirectory,
-            wifiUpdateModeSettleDelay: TimeSpan.Zero,
-            canFlashWifiModule: true,
-            wifiFlashToolRunner: tool);
-
-    /// <summary>The layout of the WiFi package the app downloads: the tool under <c>winc/</c>.</summary>
-    private string CreateWifiPackage()
+    /// <summary>A board on a captured wire, and the coordinator that flashes its WiFi module.</summary>
+    internal sealed class FlashRig : IDisposable
     {
-        var extracted = Path.Combine(_dataDirectory, "wifi-firmware-19.7.7");
-        Directory.CreateDirectory(Path.Combine(extracted, "winc"));
-        File.WriteAllText(Path.Combine(extracted, "winc", "winc_flash_tool.cmd"), "@echo off\n");
-        return extracted;
+        private readonly DaqifiStreamingDevice _coreDevice;
+        private readonly string _dataDirectory =
+            Path.Combine(Path.GetTempPath(), "daqifi-wifi-bridge-entry-tests", Guid.NewGuid().ToString("N"));
+
+        public FlashRig()
+        {
+            _coreDevice = new TestCoreDevice("core", Transport, NullLogger.Instance);
+            _coreDevice.Connect();
+            Device = new SerialStreamingDevice("COM-TEST-582", _coreDevice);
+            Device.Metadata = Device.Metadata with { Capabilities = Device.Metadata.Capabilities with { HasWincWifiModule = true } };
+        }
+
+        // Core 2.1.0 empties the error queue before LAN:APPLY and confirms the bridge when the console
+        // goes quiet after it (daqifi-core#879).
+        public CapturingTransport Transport { get; } = new(answersErrorQueue: true, entersWifiBridge: true);
+
+        public SerialStreamingDevice Device { get; }
+
+        /// <summary>
+        /// What reached the wire after the tool started, once <paramref name="lastCommand"/> is there
+        /// too, or after 10 s. Core's <c>Send</c> only queues a command, and Core's writer thread writes
+        /// it later. The update can return before the writer has written the last commands, so a read at
+        /// once found only the transparent-mode exit, which Core waits 100 ms after (#1179).
+        /// </summary>
+        public async Task<string> WireAfterToolAsync(WireRecordingToolRunner tool, string lastCommand)
+        {
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+            while (true)
+            {
+                var afterTool = Transport.SentText[tool.WireAtStart!.Length..];
+                if (afterTool.Contains(lastCommand, StringComparison.Ordinal) || DateTime.UtcNow >= deadline)
+                {
+                    return afterTool;
+                }
+
+                await Task.Delay(10);
+            }
+        }
+
+        public FirmwareUpdateCoordinator CreateCoordinator(IExternalProcessRunner tool) =>
+            new(new FakeFirmwareUpdateHost(),
+                new FakeFirmwareUpdateService { RefuseFlashes = true },
+                new FakeFirmwareDownloadService
+                {
+                    WifiPackage = new WifiFirmwareDownloadResult { ExtractedPath = CreateWifiPackage(), Version = "19.7.7" }
+                },
+                NullLogger<FirmwareUpdateService>.Instance,
+                new RecordingAppLogger(),
+                _dataDirectory,
+                wifiUpdateModeSettleDelay: TimeSpan.Zero,
+                canFlashWifiModule: true,
+                wifiFlashToolRunner: tool);
+
+        /// <summary>The layout of the WiFi package the app downloads: the tool under <c>winc/</c>.</summary>
+        private string CreateWifiPackage()
+        {
+            var extracted = Path.Combine(_dataDirectory, "wifi-firmware-19.7.7");
+            Directory.CreateDirectory(Path.Combine(extracted, "winc"));
+            File.WriteAllText(Path.Combine(extracted, "winc", "winc_flash_tool.cmd"), "@echo off\n");
+            return extracted;
+        }
+
+        public void Dispose()
+        {
+            _coreDevice.Dispose();
+            Transport.Dispose();
+            if (Directory.Exists(_dataDirectory))
+            {
+                Directory.Delete(_dataDirectory, recursive: true);
+            }
+        }
     }
 
-    #region Fakes
     /// <summary>
     /// Stands in for <c>winc_flash_tool.cmd</c>. Records what had reached the device's transport,
     /// and whether the device still held it, at the moment Core started the tool.
     /// </summary>
-    private sealed class WireRecordingToolRunner(CapturingTransport transport, string lastLine) : IExternalProcessRunner
+    internal sealed class WireRecordingToolRunner(CapturingTransport transport, string lastLine) : IExternalProcessRunner
     {
         public int Runs { get; private set; }
 
