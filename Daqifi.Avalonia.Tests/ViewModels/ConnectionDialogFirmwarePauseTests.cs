@@ -247,16 +247,7 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
 
     #region Harness
     /// <summary>
-    /// Builds a view model wired to <paramref name="watcher"/>, with its UI marshal replaced by a
-    /// direct call.
-    ///
-    /// <para>
-    /// That replacement is required, not a convenience. Outside a running Avalonia app
-    /// <c>Dispatcher.UIThread</c> binds to whichever thread touches it first and is never pumped, so the
-    /// production marshal's blocking <c>Invoke</c> would never return when a handler is reached from any
-    /// other thread — and xUnit gives no thread affinity. Everything these tests exercise is
-    /// synchronous, single-threaded state, so running the callbacks inline is faithful.
-    /// </para>
+    /// Builds a view model wired to <paramref name="watcher"/>.
     ///
     /// <para>
     /// The dialog service is null: nothing here shows a dialog. The HID flash window is driven directly
@@ -266,7 +257,6 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
     private static ClosingViewModel CreateViewModel(IBootloaderWatcher watcher)
     {
         var viewModel = new ConnectionDialogViewModel(null!, watcher);
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
 
         // Both finder seams are replaced by stand-ins that touch no hardware. These tests assert that
         // the firmware pause gate refuses to start discovery, and a red run is precisely the run where

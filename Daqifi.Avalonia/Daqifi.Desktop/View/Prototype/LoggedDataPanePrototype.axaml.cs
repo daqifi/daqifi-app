@@ -24,8 +24,6 @@ public partial class LoggedDataPanePrototype : UserControl
 {
     private readonly AppLogger _logger = AppLogger.Instance;
     private CancellationTokenSource? _renameSessionCts;
-    private Control? _focusBeforeConfirm;
-    private NavigationMethod _confirmReturnMethod;
     private NavigationMethod _drawerReturnMethod;
 
     /// <summary>The view model whose selected session the NAME box shows. Null while the pane is
@@ -174,59 +172,6 @@ public partial class LoggedDataPanePrototype : UserControl
         var lastRow = Math.Floor(maxOffset / StatsRowHeight + 0.5);
         var row = Math.Clamp(Math.Round(offset / StatsRowHeight) + whole, 0, lastRow);
         return (row * StatsRowHeight, rows - whole);
-    }
-
-    /// <summary>
-    /// Moves keyboard focus to the Cancel button when the confirm overlay becomes visible,
-    /// so Enter/Space activates the safe option by default. The TabNavigation="Cycle" on
-    /// the overlay grid then traps subsequent Tab navigation inside the dialog.
-    /// </summary>
-    // @port: Daqifi.Desktop.View.Prototype.LoggedDataPanePrototype.OnConfirmOverlayIsVisibleChanged
-    private void OnConfirmOverlayIsVisibleChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
-    {
-        if (e.Property != IsVisibleProperty || !IsLoaded)
-        {
-            return;
-        }
-
-        var opening = e.NewValue is true;
-        var previous = _focusBeforeConfirm;
-        _focusBeforeConfirm = opening ? TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Control : null;
-        if (opening)
-        {
-            _confirmReturnMethod = FocusReturn.MethodFor(_focusBeforeConfirm);
-        }
-
-        // Wait for the overlay and its underlying controls to finish switching states.
-        Dispatcher.UIThread.Post(() =>
-        {
-            if (!IsEffectivelyVisible || opening != ConfirmOverlayHost.IsVisible)
-            {
-                return;
-            }
-
-            if (opening)
-            {
-                ConfirmCancelButton.Focus();
-                return;
-            }
-
-            if (previous is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true }
-                && (!SessionDrawer.IsVisible || SessionDrawer.IsVisualAncestorOf(previous))
-                && previous.Focus(_confirmReturnMethod))
-            {
-                return;
-            }
-
-            if (SessionDrawer.IsVisible)
-            {
-                SessionNameTextBox.Focus(_confirmReturnMethod);
-            }
-            else
-            {
-                FocusSessionOrSearch(_nameBoxHost?.SelectedLoggingSession, _confirmReturnMethod);
-            }
-        }, DispatcherPriority.Input);
     }
 
     private void FocusSessionOrSearch(LoggingSession? session, NavigationMethod method)

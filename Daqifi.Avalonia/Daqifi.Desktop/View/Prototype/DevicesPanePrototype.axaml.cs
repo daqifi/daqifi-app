@@ -9,6 +9,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input.Platform; // Avalonia 12: IClipboard.SetTextAsync is an extension method
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Daqifi.Desktop.View.Flyouts;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.ViewModels;
 
@@ -70,6 +71,9 @@ public partial class DevicesPanePrototype : UserControl
             },
             DispatcherPriority.Loaded);
     }
+
+    private void OnFirmwareReleaseNotesClick(object? sender, RoutedEventArgs e) =>
+        NotificationsFlyout.Hyperlink_RequestNavigate(sender, e);
 
     /// <summary>
     /// Puts the drawer device's info on the clipboard for a bug report or a support ticket, then
@@ -174,21 +178,6 @@ public partial class DevicesPanePrototype : UserControl
         }
         FollowDeviceSectionRequests();
         base.OnAttachedToVisualTree(e);
-    }
-
-    /// <summary>
-    /// Moves keyboard focus to CANCEL when the firmware-update prompt opens (issue #564), so the
-    /// safe choice is the default and Enter does not start a write. The same deferral as the Logged
-    /// Data pane's confirm overlay: focusing inside the change handler can race the visibility switch.
-    /// </summary>
-    private void OnFirmwareUpdateConfirmIsVisibleChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
-    {
-        if (e.Property == IsVisibleProperty && e.NewValue is true)
-        {
-            Dispatcher.UIThread.Post(
-                () => this.FindControl<Button>("FirmwareConfirmCancelButton")?.Focus(),
-                DispatcherPriority.Input);
-        }
     }
 
     // @port: Daqifi.Desktop.View.Prototype.DevicesPanePrototype.OnUnloaded

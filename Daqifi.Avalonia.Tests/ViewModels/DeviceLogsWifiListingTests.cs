@@ -1,3 +1,4 @@
+using Daqifi.Avalonia.Tests.Views;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop;
@@ -314,6 +315,8 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
         var vm = OpenPane();
         string? copied = null;
         vm.CopyText = text => { copied = text; return Task.FromResult(true); };
+        var clock = new ManualClock();
+        vm.BusyClock = clock;
 
         await vm.CopyDiagnosticInfoCommand.ExecuteAsync(null);
 
@@ -321,6 +324,11 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
         Assert.True(vm.HasImportOutcome);
         Assert.False(vm.ImportOutcomeIsFailure);
         Assert.Equal("Copied", vm.ImportOutcomeTitle);
+
+        // The desktop shows no notice: its button says "Copied" for a short time.
+        Assert.True(vm.DiagnosticsCopied);
+        clock.FireTimers();
+        await Eventually.True(() => !vm.DiagnosticsCopied);
     }
 
     [Theory]
@@ -334,6 +342,7 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
 
         await vm.CopyDiagnosticInfoCommand.ExecuteAsync(null);
 
+        Assert.False(vm.DiagnosticsCopied);
         Assert.True(vm.ImportOutcomeIsFailure);
         Assert.StartsWith("The diagnostics were not copied. Try again", vm.ImportOutcomeMessage, StringComparison.Ordinal);
     }
@@ -357,7 +366,7 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
     private DeviceLogsViewModel OpenPane()
     {
         // Run marshalled work inline on the calling thread.
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, update => update());
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null);
         _panes.Add(vm);
         vm.SetViewVisible(true);
         return vm;

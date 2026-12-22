@@ -345,6 +345,26 @@ internal static partial class HeadlessBench
         evidence.Add($"Delete on '{tank.Name}': asked={asked} '{question}', still stored while asking={storedWhileAsking}; " +
                      $"cancel: row focused={rowFocused}, in the list and the database={kept}");
 
+        // Accept by keyboard, but the database fails (#1425): after the message, the row has the focus again.
+        ExecuteSql("CREATE TRIGGER bench_no_delete BEFORE DELETE ON Sessions BEGIN SELECT RAISE(ABORT, 'bench'); END");
+        FocusRow(list, tank);
+        PressKey(main, Key.Delete, PhysicalKey.Delete);
+        PumpUntil(() => shell.ConfirmOverlay.IsOpen, KeysStepTimeout);
+        PumpFor(TimeSpan.FromMilliseconds(100));
+        PressKey(main, Key.Tab, PhysicalKey.Tab);
+        PressKey(main, Key.Enter, PhysicalKey.Enter);
+        var told = PumpUntil(() => main.OwnedWindows.Count == 1, KeysStepTimeout);
+        if (main.OwnedWindows.SingleOrDefault() is { } message)
+        {
+            message.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null); // closes it, so no release
+        }
+        PumpUntil(() => main.OwnedWindows.Count == 0 && !shell.IsLoggedDataBusy, KeysStepTimeout);
+        PumpFor(TimeSpan.FromMilliseconds(200));
+        ExecuteSql("DROP TRIGGER bench_no_delete");
+        var keptFocus = ReferenceEquals(FocusedRow(list), tank);
+        var failedOk = told && keptFocus && StoredSessionIds().Contains(tank.ID);
+        evidence.Add($"accept, the delete fails: told={told}, row focused={keptFocus}");
+
         // Backspace (the Mac "delete" key), then accept: only that session goes.
         var othersBefore = StoredSessionIds().Where(id => id != tank.ID).ToList();
         FocusRow(list, tank);
@@ -359,7 +379,7 @@ internal static partial class HeadlessBench
         evidence.Add($"Backspace on '{tank.Name}': asked={askedAgain} '{questionAgain}'; accept: deleted={gone}, " +
                      $"database IDs now [{string.Join(", ", StoredSessionIds())}] (the others kept={othersKept}), list {ListedSessions(shell)}");
 
-        Step(1, "LOGGED-KEYS", "delete", cancelOk && acceptOk, string.Join("; ", evidence), null);
+        Step(1, "LOGGED-KEYS", "delete", cancelOk && failedOk && acceptOk, string.Join("; ", evidence), null);
     }
 
     private static void RunSessionDrawerCheck(Window main, DaqifiViewModel shell, ListBox list, TextBox search, LoggingSession pump)
@@ -633,7 +653,8 @@ internal static partial class HeadlessBench
 
         public override bool IsCurrent => _original.IsCurrent;
 
-        public override void Post(Action action) => _original.Post(action);
+        public override void Post(Action action, DispatcherPriority priority = default) =>
+            _original.Post(action, priority);
 
         public override Task InvokeAsync(Action action, DispatcherPriority priority = default) =>
             _original.InvokeAsync(action, priority);

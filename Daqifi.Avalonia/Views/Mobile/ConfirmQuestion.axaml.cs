@@ -21,7 +21,7 @@ public partial class ConfirmQuestion : UserControl
         InitializeComponent();
         SizeChanged += (_, e) => Card.Classes.Set("short", e.NewSize.Height < ShortPaneHeight);
         // Each question starts at its first line, not where the user scrolled the one before.
-        Question.PropertyChanged += (_, e) =>
+        PropertyChanged += (_, e) =>
         {
             if (e.Property == IsVisibleProperty) { TextScroll.Offset = default; }
         };
@@ -35,7 +35,7 @@ public partial class ConfirmQuestion : UserControl
     /// </summary>
     private void ShowOnlyIfReadable()
     {
-        if (!Question.IsVisible) { return; }
+        if (!IsVisible) { return; }
 
         var shown = Buttons.Children.Where(button => button.IsVisible).ToList();
         var buttonsWidth = shown.Sum(button => button.DesiredSize.Width) + Buttons.Spacing * (shown.Count - 1);

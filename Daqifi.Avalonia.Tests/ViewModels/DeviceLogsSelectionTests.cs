@@ -255,7 +255,7 @@ public sealed class DeviceLogsSelectionTests : IDisposable
     private DeviceLogsViewModel OpenPane(bool withCombo = true)
     {
         // Run the update inline on the calling thread.
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, update => update());
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null);
         _panes.Add(vm);
         vm.SetViewVisible(withCombo);
 

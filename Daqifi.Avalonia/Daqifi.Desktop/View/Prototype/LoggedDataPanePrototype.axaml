@@ -1437,26 +1437,12 @@
             </StackPanel>
         </Grid>
 
-        <!--
-            divergence: WPF's IsVisibleChanged event has no Avalonia XAML analog. This
-            zero-size, non-hit-testable sentinel mirrors the confirm overlay's IsOpen
-            state and forwards AvaloniaObject.PropertyChanged to the code-behind handler,
-            which moves focus to Cancel on open and restores it on close. The
-            PropertyChanged attribute is last so construction-time property sets
-            don't invoke the handler.
-        -->
-        <Control Width="0" Height="0"
-                 IsHitTestVisible="False"
-                 Focusable="False"
-                 IsVisible="{Binding ConfirmOverlay.IsOpen}"
-                 PropertyChanged="OnConfirmOverlayIsVisibleChanged"/>
-
         <!-- ========== CONFIRM DIALOG (over everything) ========== -->
-        <!-- Focusable + Cycle traps Tab inside the overlay so keyboard focus can't reach
-             the now-scrim-covered controls behind. Initial focus is moved to the Cancel
-             button by code-behind via the sentinel above so the safe option is the default. -->
+        <!-- BusyCover turns off all that is behind the question, puts the focus on CANCEL, so the safe
+             option is the default, and gives the focus back afterwards. Cycle keeps Tab in the card. -->
         <Grid x:Name="ConfirmOverlayHost"
               IsVisible="{Binding ConfirmOverlay.IsOpen}"
+              local:BusyCover.IsQuestion="True"
               ZIndex="30"
               Focusable="True"
               KeyboardNavigation.TabNavigation="Cycle">

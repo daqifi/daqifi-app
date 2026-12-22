@@ -656,6 +656,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         // half. With the limit of the app, a busy test machine got 128 of the 149 rows (#1315).
         using var logger = new DatabaseLogger(contexts) { TopUpBudget = TimeSpan.FromMinutes(1) };
         logger.DisplayLoggingSession(new LoggingSession(1, "Session 1").AsStored(path));
+        await Eventually.True(() => !logger.IsRefiningData, "The read of every sample did not finish.");
         int TracePoints() => ((IEnumerable<DataPoint>)Assert.Single(logger.PlotModel.Series.OfType<LineSeries>(),
             s => s.Tag is (string serial, string _) && serial == "S2").ItemsSource!).Count();
         Assert.True(TracePoints() >= 0.9 * slowRows, $"desktop: S2 trace has {TracePoints()} of {slowRows} rows");

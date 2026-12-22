@@ -290,9 +290,6 @@ public sealed class StartOffUiThreadTests : IDisposable
         AssertDeviceIsStartingOnAnotherThread();
         Assert.True(_viewModel.IsPreviewing);
         using var pane = new ChannelsPaneViewModel(_viewModel);
-        typeof(ChannelsPaneViewModel)
-            .GetField("_marshalToUiThread", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-            .SetValue(pane, (Action<Action>)(action => action()));
 
         var input = new PaneTestChannel("DIO0", Core.Channel.ChannelType.Digital,
             Core.Channel.ChannelDirection.Input, isActive: true);
@@ -334,9 +331,6 @@ public sealed class StartOffUiThreadTests : IDisposable
         _viewModel.IsRecording = true;
         AssertDeviceIsStartingOnAnotherThread();
         using var pane = new ChannelsPaneViewModel(_viewModel);
-        typeof(ChannelsPaneViewModel)
-            .GetField("_marshalToUiThread", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-            .SetValue(pane, (Action<Action>)(action => action()));
 
         Assert.True(pane.ShowSelectionLockNotice);
         Assert.Equal("STARTING · SELECTION LOCKED", pane.SelectionLockedText);

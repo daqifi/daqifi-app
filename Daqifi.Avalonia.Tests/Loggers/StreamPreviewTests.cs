@@ -49,7 +49,6 @@ public sealed class StreamPreviewTests : IDisposable
         _manager = new LoggingManager(_contexts, Path.Combine(_directory, "profiles.xml"))
         {
             CurrentMode = LoggingMode.Stream,
-            MarshalToUiThread = action => action(),
             SessionSaveWait = HangGuard
         };
         _writer = new DatabaseLogger(_contexts);
@@ -263,7 +262,6 @@ public sealed class StreamPreviewTests : IDisposable
         var manager = new LoggingManager(_contexts, Path.Combine(_directory, "profiles2.xml"))
         {
             CurrentMode = LoggingMode.Stream,
-            MarshalToUiThread = action => action(),
             SessionSaveWait = HangGuard
         };
         manager.AddLogger(pausing);

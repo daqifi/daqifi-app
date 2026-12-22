@@ -3,6 +3,7 @@ using Daqifi.Core.Device.Network;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Models;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
@@ -359,6 +360,13 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
             ? Task.FromException(failure)
             : Task.CompletedTask;
     }
+
+    /// <summary>What the device reports after an apply. Unset, it has the settings it was sent.</summary>
+    internal Func<ReportedNetworkSettings?>? ReportsNetworkSettings { get; set; }
+
+    public Task<ReportedNetworkSettings?> ReadNetworkSettingsAsync() => Task.FromResult(ReportsNetworkSettings is { } report
+        ? report()
+        : new ReportedNetworkSettings(NetworkConfiguration.Mode, NetworkConfiguration.Ssid, NetworkConfiguration.SecurityType));
 
     /// <summary>
     /// What <see cref="DownloadSdCardFileAsync"/> does. Unset, the download is not supported. Issue

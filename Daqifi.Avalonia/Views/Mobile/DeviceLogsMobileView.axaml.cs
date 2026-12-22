@@ -9,6 +9,7 @@ using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.View;
+using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Avalonia.Views.Mobile;
 
@@ -51,7 +52,7 @@ public partial class DeviceLogsMobileView : UserControl
     {
         InitializeComponent();
         // Refreshes a list that went stale while hidden when it comes back into view (#780).
-        DeviceLogsVisibility.Track(this);
+        ViewVisibility<DeviceLogsViewModel>.Track(this, static (vm, visible) => vm.SetViewVisible(visible));
         SizeChanged += (_, e) =>
         {
             var height = e.NewSize.Height;

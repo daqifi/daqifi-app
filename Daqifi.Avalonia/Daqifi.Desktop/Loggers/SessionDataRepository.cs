@@ -294,7 +294,7 @@ public sealed class SessionDataRepository
             AddParameter(batch, "@limit", INITIAL_LOAD_POINTS);
 
             using var reader = (SqliteDataReader)batch.ExecuteReader();
-            var rows = new SampleRows((deviceSerial, channelName) =>
+            var rows = new SampleRows<List<DataPoint>>((deviceSerial, channelName) =>
             {
                 if (notFound?.Remove((deviceSerial, channelName)) == false) { notFound = null; }
 
@@ -438,12 +438,12 @@ public sealed class SessionDataRepository
     /// Gives the point list of a channel (serial, name) at its first row, or null when the caller does
     /// not want the channel.
     /// </param>
-    private sealed class SampleRows(Func<string, string, List<DataPoint>?> pointsOf)
+    private sealed class SampleRows<TPoints>(Func<string, string, TPoints?> pointsOf) where TPoints : class
     {
-        private readonly List<(byte[] Name, byte[] Serial, List<DataPoint>? Points)> _seen = [];
+        private readonly List<(byte[] Name, byte[] Serial, TPoints? Points)> _seen = [];
         private int _next;
 
-        public List<DataPoint>? Read(SqliteDataReader reader, out long ticks, out double value)
+        public TPoints? Read(SqliteDataReader reader, out long ticks, out double value)
         {
             var row = reader.Handle!;
             ticks = raw.sqlite3_column_int64(row, 2);
@@ -708,7 +708,7 @@ public sealed class SessionDataRepository
 
         seekCmd.Prepare();
 
-        var rows = new SampleRows((deviceSerial, channelName) => localPoints.GetValueOrDefault((deviceSerial, channelName)));
+        var rows = new SampleRows<List<DataPoint>>((deviceSerial, channelName) => localPoints.GetValueOrDefault((deviceSerial, channelName)));
 
         // Use <= so the final iteration (i == SAMPLED_POINTS_PER_CHANNEL)
         // seeks at maxTicks, ensuring the session tail is always included
@@ -776,6 +776,149 @@ public sealed class SessionDataRepository
         }
 
         return localFirstTime;
+    }
+
+    /// <summary>
+    /// Reads every sample of a session and gives, for each channel, the lowest and the highest of each of
+    /// <paramref name="parts"/> parts of the time range, and the gaps. <see cref="LoadSampledData"/> is
+    /// fast because it leaves rows out (97% of a 10-minute 16-channel session), so a pulse of one sample
+    /// is mostly not in it. A viewer shows that picture first and this one after it.
+    /// </summary>
+    /// <param name="session">The session to read.</param>
+    /// <param name="firstTime">The time of X = 0, which <see cref="LoadSampledData"/> returned.</param>
+    /// <param name="holdsValue">The channels to read, and whether the line of each holds its value (digital).</param>
+    /// <param name="parts">The number of parts of the time range.</param>
+    /// <param name="cancellationToken">Stops the read, which takes some seconds for a long session.</param>
+    /// <returns>Null when the database does not hold this recording any more (<see cref="IsStillStored"/>).</returns>
+    internal SampleEnvelope? LoadEnvelope(
+        LoggingSession session, DateTime firstTime,
+        IReadOnlyDictionary<(string deviceSerial, string channelName), bool> holdsValue, int parts,
+        CancellationToken cancellationToken)
+    {
+        var rates = LoadSessionDeviceFrequency(session.ID);
+        using var context = _loggingContext.CreateDbContext();
+        var connection = context.Database.GetDbConnection();
+        connection.Open();
+        using var snapshot = TryBeginSessionSnapshot(connection, session.ID);
+        if (snapshot is null) { return null; }
+
+        var lastTicks = FirstTicks(context.Samples.AsNoTracking().Where(s => s.LoggingSessionID == session.ID
+            && s.TimestampTicks >= MIN_READABLE_TICKS && s.TimestampTicks <= MAX_READABLE_TICKS), descending: true);
+        if (lastTicks is null) { return null; }
+
+        var envelope = ReadEnvelope(connection, session.ID, firstTime.Ticks, lastTicks.Value,
+            firstTime.Ticks, holdsValue, rates, parts, cancellationToken);
+        return IsStillStored(session) ? envelope : null;
+    }
+
+    /// <summary>
+    /// The read of <see cref="LoadEnvelope"/> for a part of a session, from <paramref name="fromTicks"/>
+    /// to <paramref name="toTicks"/> (included). About 0.3 s for a million rows on a desktop. It holds
+    /// only the reduced points in memory. A zoom also reads a little next to the visible range, for the ends
+    /// of the line. The samples outside <paramref name="visibleFrom"/> to <paramref name="visibleTo"/> on the
+    /// X axis have parts of their own, so a pulse there does not hide a lower one in the visible range, and
+    /// they are not in the means.
+    /// </summary>
+    internal static SampleEnvelope ReadEnvelope(
+        DbConnection connection, int sessionId, long fromTicks, long toTicks, long originTicks,
+        IReadOnlyDictionary<(string deviceSerial, string channelName), bool> holdsValue,
+        IReadOnlyDictionary<string, int> rates, int parts, CancellationToken cancellationToken,
+        double visibleFrom = double.NegativeInfinity, double visibleTo = double.PositiveInfinity)
+    {
+        var envelopes = holdsValue.ToDictionary(channel => channel.Key, channel => new ChannelEnvelope(
+            channel.Value, rates.TryGetValue(channel.Key.deviceSerial, out var hz) && hz > 0 ? new(hz) : null));
+        fromTicks = Math.Max(fromTicks, MIN_READABLE_TICKS);
+        toTicks = Math.Min(toTicks, MAX_READABLE_TICKS);
+        var partTicks = Math.Max(1, (toTicks - fromTicks) / parts + 1);
+
+        using var command = connection.CreateCommand();
+        command.CommandText = @"
+            SELECT ChannelName, DeviceSerialNo, TimestampTicks, Value
+            FROM Samples
+            WHERE LoggingSessionID = @id
+              AND TimestampTicks BETWEEN @from AND @to
+            ORDER BY TimestampTicks";
+        AddParameter(command, "@id", sessionId);
+        AddParameter(command, "@from", fromTicks);
+        AddParameter(command, "@to", toTicks);
+
+        using (var reader = (SqliteDataReader)command.ExecuteReader())
+        {
+            var rows = new SampleRows<ChannelEnvelope>((deviceSerial, channelName) => envelopes.GetValueOrDefault((deviceSerial, channelName)));
+            for (var n = 0; reader.Read(); n++)
+            {
+                if (n % 1024 == 0) { cancellationToken.ThrowIfCancellationRequested(); }
+
+                var channel = rows.Read(reader, out var ticks, out var value);
+                var x = (ticks - originTicks) / 10000.0;
+                var side = x < visibleFrom ? 0 : x > visibleTo ? 2 : 1;
+                channel?.Add((ticks - fromTicks) / partTicks * 3 + side, new DataPoint(x, value), isInMean: side == 1);
+            }
+        }
+
+        var gaps = new LoggedPlotGaps();
+        return new SampleEnvelope(
+            envelopes.ToDictionary(channel => channel.Key, channel => channel.Value.Finish(gaps, channel.Key)), gaps,
+            envelopes.ToDictionary(channel => channel.Key, channel => channel.Value.Means));
+    }
+
+    /// <summary>What a read of every sample gives: the reduced line of each channel, the gaps, and the mean
+    /// of each part. The mean of the reduced line itself is wrong: one pulse in 200 samples is half of the
+    /// two points that stand for them.</summary>
+    internal sealed record SampleEnvelope(
+        Dictionary<(string deviceSerial, string channelName), List<DataPoint>> Points, LoggedPlotGaps Gaps,
+        Dictionary<(string deviceSerial, string channelName), List<PartMean>> Means);
+
+    /// <summary>The reduced line of one channel while <see cref="ReadEnvelope"/> reads its samples.</summary>
+    private sealed class ChannelEnvelope(bool holdsValue, LoggedPlotGaps.Finder? gapFinder)
+    {
+        private readonly List<DataPoint> _points = [];
+        private MinMaxBucket _bucket;
+        private PartMean _mean;
+        private long _part = -1;
+        private DataPoint _last;
+
+        public List<PartMean> Means { get; } = [];
+
+        public void Add(long part, DataPoint point, bool isInMean)
+        {
+            if (_part < 0)
+            {
+                // The line starts and ends at the first and the last sample, not at an extreme near them.
+                _points.Add(point);
+            }
+            else
+            {
+                gapFinder?.Add(_last.X, point.X);
+            }
+
+            if (part != _part)
+            {
+                MoveBucket();
+                _part = part;
+            }
+
+            _bucket.Add(point);
+            if (isInMean) { _mean.Add(point); }
+            _last = point;
+        }
+
+        public List<DataPoint> Finish(LoggedPlotGaps gaps, (string deviceSerial, string channelName) key)
+        {
+            gapFinder?.Finish(gaps, key);
+            MoveBucket();
+            if (_points.Count > 0 && _last.X > _points[^1].X) { _points.Add(_last); }
+            return _points;
+        }
+
+        private void MoveBucket()
+        {
+            _bucket.MoveTo(_points, holdsValue);
+            if (_mean.Count > 0) { Means.Add(_mean); }
+            _mean = default;
+            // The first sample can be an extreme of the first part too.
+            if (_points.Count > 1 && _points[1].Equals(_points[0])) { _points.RemoveAt(1); }
+        }
     }
 
     /// <summary>
@@ -1070,8 +1213,8 @@ public sealed class SessionDataRepository
     /// <summary>
     /// Loads the device labels a session stored when it started
     /// (<see cref="SessionDeviceMetadata.DeviceLabel"/>, issue #836). Empty for a session recorded
-    /// before that column existed and for an import; the legend then makes each label from the
-    /// stored name and serial.
+    /// before that column existed and for an import from a device the app does not know; the legend
+    /// then makes each label from the stored name and serial.
     /// </summary>
     /// <param name="sessionId">The session whose device labels to load.</param>
     /// <returns>Map of device serial number to its stored label.</returns>

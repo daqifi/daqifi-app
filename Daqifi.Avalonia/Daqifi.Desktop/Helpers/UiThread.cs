@@ -23,7 +23,7 @@ public abstract class UiThread
     public abstract bool IsCurrent { get; }
 
     /// <summary>Queues <paramref name="action"/>, also from the UI thread. Does not wait.</summary>
-    public abstract void Post(Action action);
+    public abstract void Post(Action action, DispatcherPriority priority = default);
 
     /// <summary>
     /// Runs <paramref name="action"/> on the UI thread and waits until it ends. Do not call it while
@@ -67,7 +67,8 @@ public abstract class UiThread
 
         public override bool IsCurrent => !HasApplication || Dispatcher.UIThread.CheckAccess();
 
-        public override void Post(Action action) => Dispatcher.UIThread.Post(action);
+        public override void Post(Action action, DispatcherPriority priority = default) =>
+            Dispatcher.UIThread.Post(action, priority);
 
         public override void Invoke(Action action)
         {

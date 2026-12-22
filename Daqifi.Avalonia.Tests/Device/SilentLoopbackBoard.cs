@@ -11,6 +11,12 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// </summary>
 internal sealed class SilentLoopbackBoard : IDisposable
 {
+    /// <summary>
+    /// How long a connect waits for the status that this board never sends. Short, because the wait
+    /// always goes to its end. <see cref="UsbStreamingDeviceConnectTests"/> spends the app's real one.
+    /// </summary>
+    public static readonly TimeSpan StatusWait = TimeSpan.FromMilliseconds(200);
+
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
     private readonly byte[]? _identityReply;

@@ -51,7 +51,7 @@ public class WifiChipInfoProbeTests
     /// <see cref="The_probe_budget_is_three_attempts_two_seconds_apart_with_room_for_all_three_and_no_lan_kick"/>;
     /// spending it for real here would only make these tests slow.
     /// </summary>
-    private static WifiChipInfoRetryOptions FastPolicy() => AppPolicy() with { RetryDelay = TimeSpan.Zero };
+    internal static WifiChipInfoRetryOptions FastPolicy() => AppPolicy() with { RetryDelay = TimeSpan.Zero };
 
     /// <summary>
     /// The budget itself, spelled out. A probe that gives up after one attempt is what reflashes
