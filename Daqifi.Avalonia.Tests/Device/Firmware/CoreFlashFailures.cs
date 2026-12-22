@@ -108,7 +108,8 @@ internal static class CoreFlashFailures
         return new Case(
             CoreException(condition, state, operation, guidance),
             FirmwareInstalled: false,
-            $"{summary}{Environment.NewLine}{Environment.NewLine}Suggested recovery: {guidance}",
+            $"The firmware update did not complete.{Environment.NewLine}{Environment.NewLine}{guidance}" +
+            $"{Environment.NewLine}{Environment.NewLine}Details: {operation.TrimEnd('.')} ({state}).",
             summary);
     }
 

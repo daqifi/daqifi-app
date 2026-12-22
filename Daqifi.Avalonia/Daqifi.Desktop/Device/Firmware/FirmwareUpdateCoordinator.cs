@@ -1158,10 +1158,9 @@ public class FirmwareUpdateCoordinator
         var wifiUpdateProgress = new Progress<FirmwareUpdateProgress>(report =>
         {
             _host.UploadWiFiProgress = Math.Clamp((int)Math.Round(report.PercentComplete), 0, 100);
-            if (!string.IsNullOrWhiteSpace(report.CurrentOperation))
-            {
-                _host.FirmwareUpdateStatusText = report.CurrentOperation;
-            }
+            // CurrentOperation is a line of the WINC flash tool. The user reads the state, as in the
+            // PIC32 update (#570, #1439).
+            _host.FirmwareUpdateStatusText = FirmwareUpdateMessages.DescribeState(report.State);
         });
 
         await FlashWifiPackageAsync(
