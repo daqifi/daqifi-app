@@ -632,7 +632,8 @@
                                       IsVisible="{Binding DbLogger.HasVisibleChannels}">
                             <!-- On a Windows touch screen a one-finger drag pans and a pinch zooms
                                  (#1174); the stock controller only shows the tracker for a finger.
-                                 The mouse, wheel and key gestures stay the stock ones. -->
+                                 A click shows the nearest recorded sample (#1212). The other mouse,
+                                 wheel and key gestures stay the stock ones. -->
                             <oxy:PlotView.Controller>
                                 <views:TouchPlotController KeepsDataInView="False"/>
                             </oxy:PlotView.Controller>
