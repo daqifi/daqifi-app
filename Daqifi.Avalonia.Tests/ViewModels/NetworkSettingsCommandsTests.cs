@@ -2,12 +2,15 @@ using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Tests.Views;
 using Daqifi.Avalonia.Views;
 using Daqifi.Avalonia.Views.Mobile;
+using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device.Network;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Device.UsbDevice;
 using Daqifi.Desktop.DialogService;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
 
@@ -52,9 +55,12 @@ public sealed class NetworkSettingsCommandsTests
         new("open network, a password is left in the box", "old-password", new(Security: WifiSecurityType.None, Ssid: "Guest"),
             Open(1, "Guest")),
         new("name only, password known", "old-password", new(Ssid: "Lab B"), Wpa(1, "Lab B", "old-password")),
-        new("name only, password not known", "", new(Ssid: "Lab B"), [], "Enter a password of 8 to 63 characters."),
+        new("name only, password not known", "", new(Ssid: "Lab B"), [], NoPassword),
         new("nothing changed", "old-password", new(), Wpa(1, "Old net", "old-password")),
     ];
+
+    private const string NoPassword =
+        "Enter a password of 8 to 63 characters. For a network with no password, set SECURITY to None (Open Network).";
 
     private static string[] Wpa(int mode, string ssid, string password) =>
     [
@@ -95,7 +101,10 @@ public sealed class NetworkSettingsCommandsTests
                 var (@case, bench) = pair;
                 Assert.Equal(@case.Commands, bench.SentCommands);
                 Assert.Equal(@case.Error, bench.Error);
-                Assert.Equal(@case.Error is null, bench.Applied);
+                // The device reports all of an open network, and not the password of a WPA network.
+                var open = bench.Device.NetworkConfiguration.SecurityType == WifiSecurityType.None;
+                Assert.Equal(@case.Error is null && open, bench.Applied);
+                Assert.Equal(@case.Error is null && !open, bench.Editor.Note is not null);
             });
         }
         finally
@@ -105,60 +114,304 @@ public sealed class NetworkSettingsCommandsTests
     }
 
     /// <summary>
-    /// The two sides differ while an apply runs. The phone refuses an edit (review of PR #950). The
-    /// desktop takes it: the box then holds a name that was not sent, beside "Settings applied".
+    /// An edit while an apply runs is refused (review of PR #950): the device gets the values read at
+    /// the click, so the box would hold a name that was not sent, beside "Settings applied".
     /// </summary>
     [Theory]
-    [InlineData(Side.Desktop, "Later")]
-    [InlineData(Side.Phone, "Lab B")]
-    public async Task An_edit_during_an_apply_is_never_sent(Side side, string ssidInTheBox)
+    [InlineData(Side.Desktop)]
+    [InlineData(Side.Phone)]
+    public async Task An_edit_during_an_apply_is_refused(Side side)
     {
         using var bench = new Bench(side, "old-password");
         bench.Enter(new(Ssid: "Lab B"));
 
         var apply = bench.ApplyAsync();
         Assert.False(apply.IsCompleted);
-        bench.Enter(new(Ssid: "Later"));
+        bench.Enter(new(Mode: WifiMode.SelfHosted, Ssid: "Later"));
         await apply.WaitAsync(Timeout);
 
         Assert.Equal(Wpa(1, "Lab B", "old-password"), bench.SentCommands);
-        Assert.Equal(ssidInTheBox, bench.Device.NetworkConfiguration.Ssid);
-        Assert.True(bench.Applied);
-        Assert.Null(bench.Error);
+        Assert.Equal("Lab B", bench.Device.NetworkConfiguration.Ssid);
+        Assert.Equal(WifiMode.ExistingNetwork, bench.Device.NetworkConfiguration.Mode);
+        Assert.Equal(NetworkSettingsEditor.PasswordNotConfirmedText, bench.Editor.Note);
+
+        // The result stays until the next edit, and then it goes.
+        bench.Enter(new(Mode: WifiMode.SelfHosted));
+        Assert.Null(bench.Editor.Note);
     }
 
-    /// <summary>
-    /// The phone clears the result of the last apply at the next edit. The desktop keeps it: an error
-    /// until the next apply, "Settings applied" for 3 s.
-    /// </summary>
+    /// <summary>The result of the last apply is not about the new values, so it goes at the next edit.</summary>
     [Theory]
-    [InlineData(Side.Desktop, "Enter a password of 8 to 63 characters.")]
-    [InlineData(Side.Phone, null)]
-    public async Task An_edit_after_a_failed_apply(Side side, string? errorAfterTheEdit)
+    [InlineData(Side.Desktop)]
+    [InlineData(Side.Phone)]
+    public async Task An_edit_after_a_failed_apply_clears_the_error(Side side)
     {
         using var bench = new Bench(side, knownPassword: "");
         await bench.ApplyAsync().WaitAsync(Timeout);
-        Assert.Equal("Enter a password of 8 to 63 characters.", bench.Error);
+        Assert.Equal(NoPassword, bench.Error);
 
         bench.Enter(new(Password: "site-pass"));
 
-        Assert.Equal(errorAfterTheEdit, bench.Error);
+        Assert.Null(bench.Error);
     }
 
-    /// <summary>
-    /// The rule lines wait for the first edit (issue #985). On the phone a change of MODE is an edit.
-    /// The desktop's MODE box writes to the device directly, so there it is not.
-    /// </summary>
+    /// <summary>The rule lines wait for the first edit (issue #985). A change of MODE is an edit.</summary>
     [Theory]
-    [InlineData(Side.Desktop, null)]
-    [InlineData(Side.Phone, "Enter a password of 8 to 63 characters.")]
-    public void A_change_of_mode_only(Side side, string? passwordError)
+    [InlineData(Side.Desktop)]
+    [InlineData(Side.Phone)]
+    public void A_change_of_mode_only_shows_the_rule_lines(Side side)
     {
         using var bench = new Bench(side, knownPassword: "");
+        Assert.Null(bench.PasswordError);
 
         bench.Enter(new(Mode: WifiMode.SelfHosted));
 
-        Assert.Equal(passwordError, bench.PasswordError);
+        Assert.Equal(NoPassword, bench.PasswordError);
+    }
+
+    /// <summary>
+    /// The editor opens with APPLY disabled when the device did not send a password. A hint says why
+    /// until the first edit, and then the rule line says it, so there is only one reason at a time.
+    /// </summary>
+    [Theory]
+    [InlineData(Side.Desktop)]
+    [InlineData(Side.Phone)]
+    public void A_hint_says_why_apply_is_disabled_until_the_first_edit(Side side)
+    {
+        using var bench = new Bench(side, knownPassword: "");
+        Assert.False(bench.Editor.ApplyCommand.CanExecute(null));
+        Assert.Equal(NetworkSettingsEditor.PasswordNeededText, bench.Editor.ApplyHint);
+        Assert.Null(bench.PasswordError);
+
+        bench.Enter(new(Password: "short"));
+        Assert.Null(bench.Editor.ApplyHint);
+        Assert.NotNull(bench.PasswordError);
+
+        bench.Enter(new(Password: "site-pass"));
+        bench.Editor.StartOver();
+        Assert.True(bench.Editor.ApplyCommand.CanExecute(null));
+        Assert.Null(bench.Editor.ApplyHint);
+    }
+
+    /// <summary>An open network gets no password, so its box cannot take one. No box takes an edit during an apply.</summary>
+    [Fact]
+    public void The_password_box_follows_the_security()
+    {
+        using var bench = new Bench(Side.Desktop, knownPassword: "site-pass");
+        var changed = new List<string?>();
+        bench.Editor.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        Assert.True(bench.Editor.CanEditPassword);
+
+        bench.Enter(new(Security: WifiSecurityType.None));
+
+        Assert.False(bench.Editor.CanEditPassword);
+        Assert.Contains(nameof(NetworkSettingsEditor.CanEditPassword), changed);
+
+        bench.Enter(new(Security: WifiSecurityType.WpaPskPhrase));
+        Assert.Empty(bench.Editor.Password); // The password of the network before does not come back.
+        changed.Clear();
+        bench.Editor.IsApplying = true;
+
+        Assert.False(bench.Editor.CanEditPassword);
+        Assert.Contains(nameof(NetworkSettingsEditor.CanEditPassword), changed);
+    }
+
+    /// <summary>
+    /// "Settings applied" needs the answer of the device: the commands of an apply get none. The real
+    /// USB device and the real Core device read the status reply of a scripted board. All cases at the
+    /// same time, because each one connects and waits.
+    /// </summary>
+    [Fact]
+    public async Task Applied_shows_only_when_the_device_reports_the_settings()
+    {
+        var taken = Task.Run(() => ApplyOverUsbAsync("Lab B", reported: "Lab B"));
+        var takenWithSpace = Task.Run(() => ApplyOverUsbAsync("Lab B ", reported: "Lab B "));
+        var defaultName = Task.Run(() => ApplyOverUsbAsync("DAQiFi", reported: "DAQiFi-95AC"));
+        // The status is the same before and after, also when the device refuses the password.
+        var passwordOnly = Task.Run(() => ApplyOverUsbAsync("Old net", reported: "Old net"));
+        var open = Task.Run(() => ApplyOverUsbAsync("Lab B", reported: "Lab B", security: WifiSecurityType.None));
+        // Each of these is a different network. A space is a part of the name, and the device adds only
+        // the end of its own MAC address to the default name.
+        var refused = new[] { ("Lab B", "Old net"), ("Lab B ", "Lab B"), ("Lab B", "Lab B "), ("DAQiFi", "DAQiFi-Lab"), ("DAQiFi", "DAQiFi-95AD") }
+            .Select(names => (Reported: names.Item2, Apply: Task.Run(() => ApplyOverUsbAsync(names.Item1, names.Item2)))).ToArray();
+        var silent = Task.Run(() => ApplyOverUsbAsync("Lab B", reported: null));
+        await Task.WhenAll([taken, takenWithSpace, defaultName, passwordOnly, open, silent, .. refused.Select(r => r.Apply)]);
+
+        Assert.Equal((true, null, null), Result(await open));
+        foreach (var apply in new[] { taken, takenWithSpace, defaultName, passwordOnly })
+        {
+            Assert.Equal((false, NetworkSettingsEditor.PasswordNotConfirmedText, null), Result(await apply));
+        }
+        foreach (var (reported, apply) in refused)
+        {
+            var editor = await apply;
+            Assert.Equal((false, null, NetworkSettingsEditor.NotTakenText), Result(editor));
+            Assert.Equal(reported, editor.Ssid);
+        }
+        Assert.Equal((false, NetworkSettingsEditor.NotConfirmedText, null), Result(await silent));
+        Assert.Equal(("Lab B", "site-pass"), ((await silent).Ssid, (await silent).Password)); // "Press APPLY to send them again"
+
+        static (bool, string?, string?) Result(NetworkSettingsEditor editor) => (editor.Applied, editor.Note, editor.Error);
+    }
+
+    /// <summary>
+    /// After a refusal the boxes show the network that the device kept. The password in the box was for
+    /// the refused one, so a second APPLY would send it for a network that works now.
+    /// </summary>
+    [Theory]
+    [InlineData(Side.Desktop)]
+    [InlineData(Side.Phone)]
+    public async Task A_refused_apply_needs_a_new_password(Side side)
+    {
+        using var bench = new Bench(side, knownPassword: "");
+        bench.Editor.Send = _ => Task.FromResult<string?>(null);
+        bench.Device.ReportsNetworkSettings = () => new(WifiMode.ExistingNetwork, "Old net", WifiSecurityType.WpaPskPhrase);
+        bench.Enter(new(Ssid: "Lab B", Password: "site-pass"));
+
+        await bench.ApplyAsync();
+
+        Assert.Equal(NetworkSettingsEditor.NotTakenText, bench.Error);
+        Assert.Equal("Old net", bench.Editor.Ssid);
+        Assert.Empty(bench.Editor.Password);
+        Assert.Empty(bench.Device.NetworkConfiguration.Password);
+        Assert.Equal(NetworkSettingsEditor.PasswordNeededText, bench.Editor.ApplyHint);
+        Assert.False(bench.Editor.ApplyCommand.CanExecute(null));
+
+        bench.Enter(new(Password: "old-net-pass"));
+        Assert.True(bench.Editor.ApplyCommand.CanExecute(null));
+    }
+
+    /// <summary>
+    /// The device refuses the settings, but its answer comes after the wait. It puts the old name in
+    /// the box, so the password that was sent for the new name goes. After an edit it changes no box.
+    /// </summary>
+    [Fact]
+    public async Task A_late_answer_never_mixes_two_networks()
+    {
+        var refused = Task.Run(() => ApplyOverUsbAsync("Lab B", reported: null, answersLate: "Old net"));
+        var defaultName = Task.Run(() => ApplyOverUsbAsync("DAQiFi", reported: null, answersLate: "DAQiFi-95AC"));
+        // The user edits a box before the answer comes. Then the boxes stay as the user made them.
+        var editedPassword = Task.Run(() => ApplyOverUsbAsync("Lab B", null, "Old net", e => e.Password = "site-pass-2"));
+        var editedName = Task.Run(() => ApplyOverUsbAsync("Lab B", null, "Old net", e => e.Ssid = "Lab C"));
+        var editedSecurity = Task.Run(() => ApplyOverUsbAsync("Lab B", null, "Old net", e => e.SecurityType = WifiSecurityType.None));
+        await Task.WhenAll(refused, defaultName, editedPassword, editedName, editedSecurity);
+
+        var editor = await refused;
+        Assert.Equal(("Old net", ""), (editor.Ssid, editor.Password));
+        Assert.Null(editor.Note);
+        Assert.Equal(NetworkSettingsEditor.PasswordNeededText, editor.ApplyHint);
+        // The same network, with the name that the device gives it.
+        Assert.Equal(("DAQiFi-95AC", "site-pass"), ((await defaultName).Ssid, (await defaultName).Password));
+        Assert.Equal(("Lab B", WifiSecurityType.WpaPskPhrase, "site-pass-2"), Boxes(await editedPassword));
+        Assert.Equal(("Lab C", WifiSecurityType.WpaPskPhrase, "site-pass"), Boxes(await editedName));
+        Assert.Equal(("Lab B", WifiSecurityType.None, ""), Boxes(await editedSecurity));
+
+        static (string, WifiSecurityType, string) Boxes(NetworkSettingsEditor editor) => (editor.Ssid, editor.SecurityType, editor.Password);
+    }
+
+    /// <summary>APPLY sends what the device object holds, so the boxes must show it on the two sides,
+    /// also when the device reports a new network while they are open.</summary>
+    [Theory]
+    [InlineData(Side.Desktop)]
+    [InlineData(Side.Phone)]
+    public void The_boxes_follow_the_device_while_they_are_open(Side side)
+    {
+        var bench = new Bench(side, knownPassword: "site-pass");
+        var editor = bench.Editor;
+        var changed = new List<string?>();
+        editor.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        bench.Device.NetworkConfiguration = new NetworkConfiguration { Ssid = "Other", Password = "site-pass" };
+
+        Assert.Contains(nameof(NetworkSettingsEditor.Ssid), changed);
+        Assert.Equal("Other", editor.Ssid);
+
+        bench.Dispose();
+        changed.Clear();
+        bench.Device.NetworkConfiguration = new NetworkConfiguration { Ssid = "Third" };
+        Assert.Empty(changed);
+    }
+
+    /// <summary>Connects, applies <paramref name="ssid"/>, and answers the status request after the
+    /// apply with <paramref name="reported"/>, or not at all when it is null.</summary>
+    /// <param name="answersLate">After the apply is over, one more status request gets this name.</param>
+    /// <param name="edit">What the user edits before that late answer.</param>
+    private static async Task<NetworkSettingsEditor> ApplyOverUsbAsync(
+        string ssid, string? reported, string? answersLate = null, Action<NetworkSettingsEditor>? edit = null,
+        WifiSecurityType security = WifiSecurityType.WpaPskPhrase)
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        var sent = false;
+        using var transport = new ScriptedReplyTransport(command =>
+        {
+            sent |= command == "SYSTem:COMMunicate:LAN:APPLY";
+            using var board = ScriptedReplyTransport.Board(sent ? Status(reported, security) : Status("Old net"));
+            return board.ReplyFor(command);
+        }) { IsUsbConnection = true };
+        var device = new UsbStreamingDevice(transport, "Bench");
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var editor = new NetworkSettingsEditor(() => false) { Device = device };
+            editor.Ssid = ssid;
+            editor.Password = "site-pass";
+            editor.SecurityType = security;
+
+            await editor.ApplyCommand.ExecuteAsync(null).WaitAsync(Timeout);
+
+            Assert.True(sent);
+            if (answersLate is not null)
+            {
+                edit?.Invoke(editor);
+                reported = answersLate;
+                // The second answer comes after the device object has handled the first one.
+                Assert.Equal(answersLate, (await device.ReadNetworkSettingsAsync())?.Ssid);
+                Assert.Equal(answersLate, (await device.ReadNetworkSettingsAsync())?.Ssid);
+                // Before the device disconnects, which also disables APPLY.
+                Assert.Equal(editor.PasswordError is null && editor.ApplyHint is null, editor.ApplyCommand.CanExecute(null));
+            }
+            return editor;
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    private static DaqifiOutMessage? Status(string? ssid, WifiSecurityType security = WifiSecurityType.WpaPskPhrase) => ssid is null ? null : new DaqifiOutMessage
+    {
+        DevicePn = "Nq1",
+        DeviceFwRev = "3.9.1",
+        DeviceSn = 1001,
+        TimestampFreq = 50_000_000,
+        AnalogInPortNum = 16,
+        DigitalPortNum = 16,
+        WifiInfMode = (uint)WifiMode.ExistingNetwork,
+        WifiSecurityMode = (uint)security,
+        Ssid = ssid,
+        MacAddr = Google.Protobuf.ByteString.CopyFrom(0xF8, 0xF0, 0x05, 0x00, 0x95, 0xAC),
+    };
+
+    /// <summary>Over WiFi the apply ends the connection, so the text says how to connect again.</summary>
+    [Theory]
+    [InlineData(WifiMode.ExistingNetwork, "Settings sent. The device now joins \"Lab B\"")]
+    [InlineData(WifiMode.SelfHosted, "Settings sent. The device now starts its own network \"Lab B\"")]
+    public async Task Over_wifi_the_result_says_what_happens_next(WifiMode mode, string start)
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        var device = new RecordingStreamingDevice(connectionType: ConnectionType.Wifi) { ReportsNetworkSettings = () => null };
+        device.NetworkConfiguration.Mode = mode;
+        device.NetworkConfiguration.SecurityType = WifiSecurityType.None;
+        device.NetworkConfiguration.Ssid = "Lab B";
+        var editor = new NetworkSettingsEditor(() => false) { Device = device };
+
+        await editor.ApplyCommand.ExecuteAsync(null);
+
+        Assert.StartsWith(start, editor.Note, StringComparison.Ordinal);
+        Assert.False(editor.Applied);
+
+        editor.Ssid = "Lab C";
+        Assert.Null(editor.Note);
     }
 
     /// <summary>One side's editor over a device with a recording transport.</summary>
@@ -202,7 +455,7 @@ public sealed class NetworkSettingsCommandsTests
         public string[] SentCommands =>
             _transport.SentText.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
 
-        private NetworkSettingsEditor Editor => _desktop?.NetworkSettings ?? _phone!.NetworkSettings;
+        public NetworkSettingsEditor Editor => _desktop?.NetworkSettings ?? _phone!.NetworkSettings;
 
         public bool Applied => Editor.Applied;
 
@@ -210,14 +463,10 @@ public sealed class NetworkSettingsCommandsTests
 
         public string? PasswordError => Editor.PasswordError;
 
-        /// <summary>Writes each box as the view's binding does. The desktop's MODE box is bound to the device.</summary>
+        /// <summary>Writes each box as the view's binding does.</summary>
         public void Enter(Edit edit)
         {
-            if (edit.Mode is { } mode)
-            {
-                if (_desktop is null) { Editor.Mode = mode; }
-                else { Device.NetworkConfiguration.Mode = mode; }
-            }
+            if (edit.Mode is { } mode) { Editor.Mode = mode; }
             if (edit.Security is { } security) { Editor.SecurityType = security; }
             if (edit.Ssid is { } ssid) { Editor.Ssid = ssid; }
             if (edit.Password is { } password) { Editor.Password = password; }

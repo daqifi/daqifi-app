@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.Xml.Linq;
 using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.Input;
@@ -39,13 +40,8 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// </para>
 ///
 /// <para>
-/// The <c>DescribeImport</c> facts drive the pure describer rather than the command, and
-/// deliberately so: the persisted-session branch is unreachable from this project, because
-/// <c>AddImportedSession</c> reaches <c>LoggingManager.Instance</c> through
-/// <c>Dispatcher.UIThread.Invoke</c> and nothing here builds an Avalonia lifetime — see
-/// <see cref="DeviceLogsImportBatchTests"/>' remarks. A successful import's confirmation is the
-/// half of #521 that had no on-screen trace at all, so leaving it untested was not an option;
-/// splitting the wording out of the command is what makes it reachable.
+/// The <c>DescribeImport</c> facts drive the pure describer rather than the command: they check
+/// the wording of a successful import, the half of #521 that had no on-screen trace at all.
 /// </para>
 /// </summary>
 [Collection(ConnectionManagerSingletonCollection.Name)]
@@ -143,6 +139,39 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
 
         Assert.False(busy);
         Assert.True(vm.HasSdCardBusy);
+    }
+
+    /// <summary>
+    /// The report offers to open the new session, so the session is in the list before the report
+    /// shows. The list is bound, so only the UI thread adds to it.
+    /// </summary>
+    [Fact]
+    public async Task The_imported_session_is_listed_on_the_ui_thread_before_the_report_shows()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        var (vm, importer) = await PaneWithOneFile();
+        var ui = new TestUiThread();
+        vm.UiThread = ui;
+        var session = new LoggingSession { ID = 1_421_001, RecordingId = Guid.NewGuid() };
+        importer.Stored = session;
+        var sessions = LoggingManager.Instance.LoggingSessions;
+        var addedOnUiThread = new List<bool>();
+        void OnAdded(object? sender, NotifyCollectionChangedEventArgs e) => addedOnUiThread.Add(ui.IsCurrent);
+        sessions.CollectionChanged += OnAdded;
+        bool? listed = null;
+        _dialogs.OnShow = () => listed = sessions.Contains(session);
+        try
+        {
+            await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+
+            Assert.True(listed);
+            Assert.Equal([true], addedOnUiThread);
+        }
+        finally
+        {
+            sessions.CollectionChanged -= OnAdded;
+            sessions.Remove(session);
+        }
     }
 
     /// <summary>
@@ -601,7 +630,7 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
         _registered.Add(device);
 
         var importer = new RecordingSessionImporter();
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update => update(), _dialogs);
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, _dialogs);
         _panes.Add(vm);
         vm.SetViewVisible(true);
 
@@ -643,6 +672,9 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
 
         internal Action<string>? OnImport { get; set; }
 
+        /// <summary>The session that an import stores; none, and the log gives no session.</summary>
+        internal LoggingSession? Stored { get; set; }
+
         public Task<SdCardImportResult> ImportFromDeviceAsync(
             IStreamingDevice device,
             string fileName,
@@ -658,10 +690,10 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
 
             return Task.FromResult(new SdCardImportResult
             {
-                Session = new LoggingSession(),
-                SamplesImported = 0,
-                SessionPersisted = false,
-                OutcomeGuidance = NoSamplesGuidance,
+                Session = Stored ?? new LoggingSession(),
+                SamplesImported = Stored is null ? 0 : 1,
+                SessionPersisted = Stored is not null,
+                OutcomeGuidance = Stored is null ? NoSamplesGuidance : string.Empty,
                 TimestampQuality = new ImportTimestampQuality(),
             });
         }
@@ -690,6 +722,7 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
         public Task<MessageBoxResult> ShowWithActionAsync(
             string messageBoxText, string caption, string actionLabel, MessageBoxImage icon)
         {
+            OnShow?.Invoke();
             Shown.Add((caption, messageBoxText, actionLabel));
             return Task.FromResult(ActionAnswer);
         }

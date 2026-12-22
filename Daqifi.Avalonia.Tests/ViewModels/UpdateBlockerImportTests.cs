@@ -41,7 +41,7 @@ public class UpdateBlockerImportTests
     {
         var viewModel = NewViewModel();
         // Disposed at the end, so it ignores later tests' devices (#833).
-        using var deviceLogs = new DeviceLogsViewModel(new RecordingAppLogger(), importer: null, marshalToUiThread: a => a());
+        using var deviceLogs = new DeviceLogsViewModel(new RecordingAppLogger(), importer: null);
         // The app creates the pane only in a started host; a test puts one in place.
         typeof(DaqifiViewModel).GetProperty(nameof(DaqifiViewModel.DeviceLogsViewModel))!
             .SetValue(viewModel, deviceLogs);

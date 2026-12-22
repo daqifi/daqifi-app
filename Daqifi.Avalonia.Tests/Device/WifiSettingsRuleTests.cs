@@ -105,7 +105,7 @@ public class WifiSettingsRuleTests
     public void An_empty_wpa_password_is_refused(string? password)
     {
         Assert.Equal(
-            "Enter a password of 8 to 63 characters.",
+            "Enter a password of 8 to 63 characters. For a network with no password, set SECURITY to None (Open Network).",
             WifiSettingsRule.DescribePassword(password, WifiSecurityType.WpaPskPhrase));
     }
 
@@ -125,6 +125,17 @@ public class WifiSettingsRuleTests
     public void An_open_network_sends_no_password_so_any_password_is_accepted(string password)
     {
         Assert.Null(WifiSettingsRule.DescribePassword(password, WifiSecurityType.None));
+    }
+
+    [Theory]
+    [InlineData("Lab B ", true)]
+    [InlineData(" Lab B", true)]
+    [InlineData("Lab B", false)]
+    [InlineData("  ", false)]
+    [InlineData(null, false)]
+    public void A_space_at_the_start_or_the_end_of_an_ssid_gets_a_note(string? ssid, bool note)
+    {
+        Assert.Equal(note, WifiSettingsRule.DescribeOuterSpace(ssid) is not null);
     }
 
     [Fact]

@@ -209,7 +209,7 @@ public sealed class SdRecordingOutcomeNoticeTests : IDisposable
         Register(first);
         Register(_device);
 
-        using var logs = new DeviceLogsViewModel(null, null, update => update());
+        using var logs = new DeviceLogsViewModel();
         SetDeviceLogs(logs);
         logs.SelectedDevice = first;
         StartSdRun();
@@ -239,7 +239,7 @@ public sealed class SdRecordingOutcomeNoticeTests : IDisposable
     {
         var other = new RecordingStreamingDevice("Nq1-SD-OTHER");
         Register(_device);
-        using var logs = new DeviceLogsViewModel(null, null, update => update());
+        using var logs = new DeviceLogsViewModel();
         SetDeviceLogs(logs);
         StartSdRun();
         _viewModel.IsRecording = false;
