@@ -386,6 +386,7 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     /// Review of PR #1259: on a phone the copy into the picked file does not stop on a cancel, so
     /// Cancel goes away before it. Here the provider pauses before it opens the picked file. While
     /// it waits, Cancel is not offered, a queued tap does nothing, and the copy then completes.
+    /// Cancel goes away on the UI thread, where a tap runs, so the two cannot cross.
     /// </summary>
     [Fact]
     public async Task On_a_phone_Cancel_goes_away_before_the_copy_into_the_picked_file()
@@ -398,10 +399,19 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         vm.PickCsvFile = _ => Task.FromResult<IStorageFile?>(PausingStorageFile.Create(destination, paused, release));
         vm.LocalPathOf = _ => null;
+        var savingOnUiThread = new List<bool>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(vm.BusyMessage) && vm.BusyMessage.StartsWith("Saving", StringComparison.Ordinal))
+            {
+                savingOnUiThread.Add(vm.UiThread.IsCurrent);
+            }
+        };
 
         var export = vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
         await paused.Task.WaitAsync(TimeSpan.FromSeconds(15));
 
+        Assert.Equal([true], savingOnUiThread);
         Assert.True(vm.IsBusy);
         Assert.False(vm.CanCancelBusyOperation);
         Assert.False(vm.CancelBusyOperationCommand.CanExecute(null));

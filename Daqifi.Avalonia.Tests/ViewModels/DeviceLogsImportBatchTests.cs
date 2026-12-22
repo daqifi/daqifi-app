@@ -499,6 +499,29 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.Equal(0, clock.LiveTimers);
     }
 
+    /// <summary>The bytes arrive on Core's thread many times a second. The text changes on the UI thread only.</summary>
+    [Fact]
+    public async Task The_progress_waits_for_the_ui_thread()
+    {
+        var (vm, _, importer) = await PaneWithThreeFiles();
+        var ui = new TestUiThread();
+        vm.UiThread = ui;
+        var clock = new Views.ManualClock();
+        vm.BusyClock = clock;
+        importer.StallsOn = FileA;
+        var import = vm.ImportFileCommand.ExecuteAsync(new SdCardFile { FileName = FileA, SizeInBytes = 1000 });
+        await importer.Stalled.Task.WaitAsync(HangGuard);
+
+        importer.Progress!.Report(ImportProgress.Downloading(250));
+        clock.FireTimers();
+        Assert.NotEqual(25, vm.BusyPercent);
+        ui.RunPosted();
+        Assert.Equal(25, vm.BusyPercent);
+
+        vm.CancelBusyOperationCommand.Execute(null);
+        await import.WaitAsync(HangGuard);
+    }
+
     /// <summary>IMPORT ALL says which file of how many arrives, and each file starts at its own zero.</summary>
     [Fact]
     public async Task Import_all_shows_which_file_arrives_and_how_much_of_it()
