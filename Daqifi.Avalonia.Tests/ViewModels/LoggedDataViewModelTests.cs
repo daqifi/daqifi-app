@@ -31,16 +31,17 @@ public sealed class LoggedDataViewModelTests : IDisposable
     public LoggedDataViewModelTests()
     {
         Daqifi.Desktop.App.InitializeMobile();
-        _shell = new DaqifiViewModel(_dialogs) { UiThread = _ui, MessageBox = _messages };
+        _shell = new DaqifiViewModel(_dialogs) { MessageBox = _messages };
+        _shell.LoggedData.UiThread = _ui;
     }
 
-    private ILoggingSessionListHost Host => _shell;
+    private ILoggingSessionListHost Host => _shell.LoggedData;
 
     public void Dispose()
     {
-        foreach (var session in _shell.LoggingSessions.Where(s => s.ID is >= FirstId and < FirstId + 100).ToList())
+        foreach (var session in _shell.LoggedData.LoggingSessions.Where(s => s.ID is >= FirstId and < FirstId + 100).ToList())
         {
-            _shell.LoggingSessions.Remove(session);
+            _shell.LoggedData.LoggingSessions.Remove(session);
         }
 
         _shell.Dispose();
@@ -54,25 +55,25 @@ public sealed class LoggedDataViewModelTests : IDisposable
     public void AChangeOfTheList_IsAnnounced_AndTheOpenSearchFollowsIt()
     {
         List(1, "Kiln ramp");
-        _shell.SessionSearchText = "follow";
-        Assert.Empty(_shell.VisibleLoggingSessions);
+        _shell.LoggedData.SessionSearchText = "follow";
+        Assert.Empty(_shell.LoggedData.VisibleLoggingSessions);
         var announced = Announcements();
         var exportAsks = 0;
-        _shell.ExportAllLoggingSessionCommand.CanExecuteChanged += (_, _) => exportAsks++;
+        _shell.LoggedData.ExportAllLoggingSessionCommand.CanExecuteChanged += (_, _) => exportAsks++;
 
         var added = List(2, "Follows the list");
         Host.NotifyLoggingSessionsChanged();
 
-        Assert.Equal([added], _shell.VisibleLoggingSessions);
+        Assert.Equal([added], _shell.LoggedData.VisibleLoggingSessions);
         Assert.Equal(
             [
-                nameof(_shell.LoggingSessions), nameof(_shell.HasLoggingSessions),
-                nameof(_shell.VisibleLoggingSessions), nameof(_shell.HasNoSessionSearchMatches),
-                nameof(_shell.SessionSearchNoMatchText),
+                nameof(_shell.LoggedData.LoggingSessions), nameof(_shell.LoggedData.HasLoggingSessions),
+                nameof(_shell.LoggedData.VisibleLoggingSessions), nameof(_shell.LoggedData.HasNoSessionSearchMatches),
+                nameof(_shell.LoggedData.SessionSearchNoMatchText),
             ],
             announced);
         Assert.Equal(1, exportAsks);
-        Assert.True(_shell.ExportAllLoggingSessionCommand.CanExecute(null));
+        Assert.True(_shell.LoggedData.ExportAllLoggingSessionCommand.CanExecute(null));
     }
 
     /// <summary>The save of a session changes the list on another thread. The pane hears it on the UI thread.</summary>
@@ -80,9 +81,10 @@ public sealed class LoggedDataViewModelTests : IDisposable
     public async Task AChangeOnAnotherThread_IsAnnouncedOnTheUiThread()
     {
         var onUiThread = new List<bool>();
-        _shell.PropertyChanged += (_, _) => onUiThread.Add(_ui.IsCurrent);
+        _shell.LoggedData.PropertyChanged += (_, _) => onUiThread.Add(_ui.IsCurrent);
 
         await Task.Run(Host.NotifyLoggingSessionsChanged);
+        _ui.RunPosted();
 
         Assert.NotEmpty(onUiThread);
         Assert.DoesNotContain(false, onUiThread);
@@ -96,16 +98,16 @@ public sealed class LoggedDataViewModelTests : IDisposable
     public void ARenameInTheDrawer_LeavesTheSearchWhenTheDrawerCloses()
     {
         var session = List(1, "Rename me 94");
-        _shell.SessionSearchText = "rename me 94";
-        _shell.OpenLoggingSessionSettingsCommand.Execute(session);
-        Assert.True(_shell.IsLoggingSessionSettingsOpen);
-        Assert.Same(session, _shell.SelectedLoggingSession);
+        _shell.LoggedData.SessionSearchText = "rename me 94";
+        _shell.LoggedData.OpenLoggingSessionSettingsCommand.Execute(session);
+        Assert.True(_shell.LoggedData.IsLoggingSessionSettingsOpen);
+        Assert.Same(session, _shell.LoggedData.SelectedLoggingSession);
 
         session.Name = "Oven soak";
-        Assert.Equal([session], _shell.VisibleLoggingSessions);
+        Assert.Equal([session], _shell.LoggedData.VisibleLoggingSessions);
 
-        _shell.CloseLoggedSessionSettingsCommand.Execute(null);
-        Assert.Empty(_shell.VisibleLoggingSessions);
+        _shell.LoggedData.CloseLoggedSessionSettingsCommand.Execute(null);
+        Assert.Empty(_shell.LoggedData.VisibleLoggingSessions);
     }
 
     /// <summary>
@@ -117,18 +119,18 @@ public sealed class LoggedDataViewModelTests : IDisposable
     {
         var session = List(1, "Pump test");
         var busy = new List<string>();
-        _shell.PropertyChanged += (_, e) =>
+        _shell.LoggedData.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(_shell.SelectedLoggingSession) or nameof(_shell.IsLoggedDataBusy) or nameof(_shell.LoggedDataBusyReason))
+            if (e.PropertyName is nameof(_shell.LoggedData.SelectedLoggingSession) or nameof(_shell.LoggedData.IsLoggedDataBusy) or nameof(_shell.LoggedData.LoggedDataBusyReason))
             {
-                busy.Add($"{e.PropertyName}: {_shell.IsLoggedDataBusy}, '{_shell.LoggedDataBusyReason}'");
+                busy.Add($"{e.PropertyName}: {_shell.LoggedData.IsLoggedDataBusy}, '{_shell.LoggedData.LoggedDataBusyReason}'");
             }
         };
 
         // No plot in this shell, so the load fails.
-        await _shell.DisplayLoggingSessionCommand.ExecuteAsync(session);
+        await _shell.LoggedData.DisplayLoggingSessionCommand.ExecuteAsync(session);
 
-        Assert.Same(session, _shell.SelectedLoggingSession);
+        Assert.Same(session, _shell.LoggedData.SelectedLoggingSession);
         Assert.Equal(
             [
                 "SelectedLoggingSession: False, ''",
@@ -145,16 +147,16 @@ public sealed class LoggedDataViewModelTests : IDisposable
         var first = List(1, "Pump test");
         List(2, "Kiln ramp");
 
-        await _shell.ExportLoggingSessionCommand.ExecuteAsync(first);
-        Assert.Same(first, _shell.SelectedLoggingSession);
+        await _shell.LoggedData.ExportLoggingSessionCommand.ExecuteAsync(first);
+        Assert.Same(first, _shell.LoggedData.SelectedLoggingSession);
         Assert.Equal([first.ID], Assert.Single(_dialogs.Shown).SessionIds);
 
         _dialogs.Shown.Clear();
-        await _shell.ExportAllLoggingSessionCommand.ExecuteAsync(null);
-        Assert.Equal(_shell.LoggingSessions.Select(s => s.ID), Assert.Single(_dialogs.Shown).SessionIds);
+        await _shell.LoggedData.ExportAllLoggingSessionCommand.ExecuteAsync(null);
+        Assert.Equal(_shell.LoggedData.LoggingSessions.Select(s => s.ID), Assert.Single(_dialogs.Shown).SessionIds);
 
         _dialogs.Shown.Clear();
-        await _shell.ExportLoggingSessionCommand.ExecuteAsync(null);
+        await _shell.LoggedData.ExportLoggingSessionCommand.ExecuteAsync(null);
         Assert.Empty(_dialogs.Shown);
     }
 
@@ -174,9 +176,9 @@ public sealed class LoggedDataViewModelTests : IDisposable
         Assert.Throws<SessionReplacedException>(() => Host.DeleteSessionFromDatabase(listed));
 
         // The delete is not on the UI thread, so the list changes later.
-        Assert.Contains(listed, _shell.LoggingSessions);
+        Assert.Contains(listed, _shell.LoggedData.LoggingSessions);
         _ui.RunPosted();
-        Assert.Equal("Stored by the other window", Assert.Single(_shell.LoggingSessions, s => s.ID == listed.ID).Name);
+        Assert.Equal("Stored by the other window", Assert.Single(_shell.LoggedData.LoggingSessions, s => s.ID == listed.ID).Name);
         _shell.DbLogger = null!;
     }
 
@@ -187,25 +189,25 @@ public sealed class LoggedDataViewModelTests : IDisposable
         using var database = new OtherDatabase();
         var listed = List(1, "Deleted in the other window");
 
-        _shell.OnPlottedRecordingGone(listed.ID);
-        Assert.Contains(listed, _shell.LoggingSessions);
+        _shell.LoggedData.OnPlottedRecordingGone(listed.ID);
+        Assert.Contains(listed, _shell.LoggedData.LoggingSessions);
 
         _ui.RunPosted();
-        Assert.DoesNotContain(_shell.LoggingSessions, s => s.ID == listed.ID);
+        Assert.DoesNotContain(_shell.LoggedData.LoggingSessions, s => s.ID == listed.ID);
         Assert.Equal("Session Changed", Assert.Single(_messages.Titles));
     }
 
     private LoggingSession List(int number, string name)
     {
         var session = new LoggingSession(FirstId + number, name) { SessionStart = new DateTime(2026, 12, 20, 9, number, 0, DateTimeKind.Local) };
-        _shell.LoggingSessions.Add(session);
+        _shell.LoggedData.LoggingSessions.Add(session);
         return session;
     }
 
     private List<string?> Announcements()
     {
         var announced = new List<string?>();
-        _shell.PropertyChanged += (_, e) => announced.Add(e.PropertyName);
+        _shell.LoggedData.PropertyChanged += (_, e) => announced.Add(e.PropertyName);
         return announced;
     }
 

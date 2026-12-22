@@ -153,7 +153,7 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
         try
         {
             Assert.Equal("RECORDING IN PROGRESS", appLogs.NoSessionsTitle);
-            Assert.Equal(DaqifiViewModel.RecordingOnSdCardText, appLogs.NoSessionsText);
+            Assert.Equal(LoggedDataViewModel.RecordingOnSdCardText, appLogs.NoSessionsText);
 
             _shell.IsLoggingToDevice = false;
 
@@ -208,7 +208,7 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
         try
         {
             Assert.Equal("RECORDING IN PROGRESS", appLogs.NoSessionsTitle);
-            Assert.Equal(DaqifiViewModel.RecordingShowsHereText, appLogs.NoSessionsText);
+            Assert.Equal(LoggedDataViewModel.RecordingShowsHereText, appLogs.NoSessionsText);
 
             start.SetResult(new IOException("the device did not start"));
             await Eventually.True(() => !_shell.IsRecording && appLogs.RecordingMode is null);
