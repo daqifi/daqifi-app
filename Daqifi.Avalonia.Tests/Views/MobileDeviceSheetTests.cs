@@ -527,13 +527,13 @@ public sealed class MobileDeviceSheetTests : IDisposable
         await apply;
 
         Assert.Equal("FirstNetwork", sent);
-        Assert.Equal(NetworkSettingsEditor.PasswordNotConfirmedText, sheet.NetworkSettings.Note);
+        Assert.True(sheet.NetworkSettings.Applied);
         Assert.Null(sheet.NetworkSettings.Error);
         Assert.False(sheet.NetworkSettings.IsApplying);
 
         sheet.NetworkSettings.Ssid = "SecondNetwork";
         Assert.Equal("SecondNetwork", _device.NetworkConfiguration.Ssid);
-        Assert.Null(sheet.NetworkSettings.Note);
+        Assert.False(sheet.NetworkSettings.Applied);
     }
 
     /// <summary>

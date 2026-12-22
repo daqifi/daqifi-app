@@ -352,7 +352,7 @@ public sealed class NetworkSettingsCommandsTests
             if (answersLate is not null)
             {
                 reported = answersLate;
-                await device.RefreshWifiLinkStateAsync();
+                await device.ReadNetworkSettingsAsync();
                 await Eventually.True(() => device.NetworkConfiguration.Ssid == answersLate);
             }
             return editor;
