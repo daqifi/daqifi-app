@@ -85,6 +85,33 @@ public sealed class QuitTimeLimitTests : IDisposable
     }
 
     [Fact]
+    public async Task Samples_of_a_run_whose_last_device_left_hold_the_quit_with_no_question()
+    {
+        Assert.Empty(ConnectionManager.Instance.ConnectedDevices);
+        Assert.False(_viewModel.HasWorkBeforeQuit);
+        var unsaved = true;
+        _viewModel.QuitHasUnsavedSamples = () => Volatile.Read(ref unsaved);
+
+        // The main window closes at once when this is false.
+        Assert.True(_viewModel.HasWorkBeforeQuit);
+
+        var asked = false;
+        var quit = _viewModel.PrepareToQuitAsync(_ =>
+        {
+            asked = true;
+            return Task.FromResult(true);
+        });
+        await Task.Delay(_viewModel.QuitStepWait * 2);
+        Assert.False(quit.IsCompleted);
+
+        Volatile.Write(ref unsaved, false);
+
+        Assert.True(await quit.WaitAsync(HangGuard));
+        Assert.False(asked);
+        Assert.False(_viewModel.HasWorkBeforeQuit);
+    }
+
+    [Fact]
     public async Task Samples_that_can_never_be_written_do_not_hold_the_quit_for_ever()
     {
         AConnectedDevice("Nq1-FULL");

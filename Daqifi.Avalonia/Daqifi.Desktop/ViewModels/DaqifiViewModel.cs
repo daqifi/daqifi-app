@@ -2346,11 +2346,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     internal Func<bool> QuitHasUnsavedSamples { get; set; } = static () => LoggingManager.Instance.HasUnsavedSamples;
 
     /// <summary>
-    /// True when the main window must do something before it closes (#1218): a run to end, or a
-    /// device to disconnect.
+    /// True when the main window must do something before it closes (#1218): a run to end, a device
+    /// to disconnect, or samples to save. A run also ends when its last device leaves, and its
+    /// samples can still be in memory then.
     /// </summary>
     internal bool HasWorkBeforeQuit =>
-        IsLogging || IsStartingRun || ConnectedDevices.Count > 0 || ConnectionManager.Instance.ConnectedDevices.Count > 0;
+        IsLogging || IsStartingRun || ConnectedDevices.Count > 0 || ConnectionManager.Instance.ConnectedDevices.Count > 0
+        || QuitHasUnsavedSamples();
 
     /// <summary>
     /// True when a quit must ask first (#1218): a recording runs or starts, to the app or to a
