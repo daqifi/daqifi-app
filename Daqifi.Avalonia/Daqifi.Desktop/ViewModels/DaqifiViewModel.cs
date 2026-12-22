@@ -1404,7 +1404,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _loggingContextFactory = loggingContextFactory;
         _loggingDevices = new LoggingDevices(ConnectedDevices, _notificationCenter, _appLogger, this);
         _loggingDevices.PropertyChanged += (_, e) => OnPropertyChanged(e);
-        NetworkSettings = new NetworkSettingsEditor(() => IsDeviceSetupLockedByRun, resultFollowsBoxes: false);
+        NetworkSettings = new NetworkSettingsEditor(() => IsDeviceSetupLockedByRun);
 
         // Firmware update orchestration and version-checking live in the coordinator (issue #592).
         // The view model is the composition root: it builds the production service defaults here when
@@ -2462,41 +2462,16 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         if (oldValue is INotifyPropertyChanged oldNotifier)
         {
             oldNotifier.PropertyChanged -= OnSelectedDeviceFriendlyNameChanged;
-            oldNotifier.PropertyChanged -= OnSelectedDeviceNetworkConfigurationChanged;
         }
         if (newValue is INotifyPropertyChanged newNotifier)
         {
             newNotifier.PropertyChanged += OnSelectedDeviceFriendlyNameChanged;
-            newNotifier.PropertyChanged += OnSelectedDeviceNetworkConfigurationChanged;
         }
 
         NetworkSettings.Device = newValue;
 
         // A failed update belongs to the device it ran on (#1180).
         OnPropertyChanged(nameof(SelectedDeviceFirmwareUpdateFailed));
-    }
-
-    /// <summary>
-    /// The device replaces its <see cref="IStreamingDevice.NetworkConfiguration"/> when it reports
-    /// new WiFi settings (#565), on Core's callback thread. The NETWORK boxes and APPLY must then
-    /// read the new instance.
-    /// </summary>
-    // Downstream-only: no upstream counterpart.
-    private void OnSelectedDeviceNetworkConfigurationChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName != nameof(IStreamingDevice.NetworkConfiguration) || sender != SelectedDevice)
-        {
-            return;
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            NetworkSettings.Refresh();
-        }
-        else
-        {
-            Dispatcher.UIThread.Post(NetworkSettings.Refresh);
-        }
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OnSelectedDeviceFriendlyNameChanged
@@ -4727,7 +4702,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _diskSpaceCoordinator?.Dispose();
         _diskSpaceCoordinator = null;
 
-        NetworkSettings.Dispose();
 
         // Transient device-name "applied" status timer.
         CancelAndDisposeFriendlyNameAppliedCts();
@@ -4738,8 +4712,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         if (SelectedDevice is INotifyPropertyChanged selectedNotifier)
         {
             selectedNotifier.PropertyChanged -= OnSelectedDeviceFriendlyNameChanged;
-            selectedNotifier.PropertyChanged -= OnSelectedDeviceNetworkConfigurationChanged;
         }
+        NetworkSettings.Device = null;
 
         // Logging elapsed-time DispatcherTimer.
         StopLoggingElapsedTimer();

@@ -76,6 +76,16 @@ public class PostRestartNetworkSettingsTests : IDisposable
         Assert.Equal(new ReportedNetworkSettings(WifiMode.ExistingNetwork, "SiteNetwork", WifiSecurityType.WpaPskPhrase), settings);
     }
 
+    /// <summary>A space at the start or the end is a part of the name: without it, it is a different network.</summary>
+    [Fact]
+    public void An_ssid_keeps_its_outer_spaces()
+    {
+        var status = OpenAccessPointStatus();
+        status.Ssid = " Site ";
+
+        Assert.Equal(" Site ", PostRestartNetworkSettings.FromStatus(status)?.Ssid);
+    }
+
     /// <summary>
     /// A status that does not identify the device is not the full reply to <c>SYSInfoPB?</c>: its
     /// absent fields say nothing, so it gives no settings at all and no "open".

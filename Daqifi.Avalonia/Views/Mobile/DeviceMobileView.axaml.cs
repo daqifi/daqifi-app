@@ -9,7 +9,7 @@ public partial class DeviceMobileView : UserControl
     {
         InitializeComponent();
         // Each answer is below its button. With the button at the bottom of the screen, it was below it.
-        foreach (var answer in (Control[])[LoggingModeAnswer, NetworkApplying, NetworkApplied, NetworkAnswer, RebootQuestion, RebootAnswer])
+        foreach (var answer in (Control[])[LoggingModeAnswer, NetworkApplying, NetworkNote, NetworkApplied, NetworkAnswer, RebootQuestion, RebootAnswer])
         {
             ErrorReveal.Attach(answer);
         }
