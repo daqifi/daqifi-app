@@ -44,7 +44,7 @@ using ChannelType = Daqifi.Core.Channel.ChannelType;
 namespace Daqifi.Desktop.ViewModels;
 
 // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel
-public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, ILoggingSessionListHost, IDiskSpaceMonitorHost, IChannelSelectionHost, IDisposable
+public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, ILoggingSessionListHost, IDiskSpaceMonitorHost, IChannelSelectionHost, ILoggingDevicesHost, IDisposable
 {
     private readonly AppLogger _appLogger = AppLogger.Instance;
 
@@ -213,9 +213,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     internal WifiFirmwareProbe WifiFirmwareProbe { get; }
 
     private readonly LoggingSessionListViewModel _loggingSessionList;
-    private string _selectedLoggingMode = "Stream to App";
-    private bool _isLogToDeviceMode;
-    private SdCardLogFormat _selectedSdCardLogFormat = SdCardLogFormat.Protobuf;
 
     // Disk-space gating + monitoring (pre-logging check, in-session monitor, low/critical handling)
     // lives in the coordinator (issue #592). Created during window init; null in non-window-init
@@ -409,7 +406,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IsLogging
     public bool IsLogging
     {
-        get => _isLogging || AnyDeviceActivelyLogging();
+        get => _isLogging || IsSdCardLoggingActive;
         set
         {
             // A start from START or REC is still commanding the devices on another thread (#871).
@@ -445,7 +442,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     ShowRunOn();
                     if (OpenRun(warningShown))
                     {
-                        FinishStart(StartDevices(ConnectedDevices.ToList()));
+                        FinishStart(_loggingDevices.StartDevices(ConnectedDevices.ToList()));
                     }
                 }
 
@@ -483,11 +480,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 // ...and the toggle only actually moves if the getter stops counting these
                 // devices as logging. A refused StopSdCardLogging leaves IsLoggingToSdCard
                 // reading true — the command never got through, so the flag is stale, not
-                // evidence — and AnyDeviceActivelyLogging would otherwise put IsLogging
+                // evidence — and IsSdCardLoggingActive would otherwise put IsLogging
                 // straight back to true and spring the switch back ON. See IsKnownToBeSdLogging.
                 foreach (var refusal in stop.Refusals)
                 {
-                    ForgetSdState(refusal.Device);
+                    _loggingDevices.ForgetSdState(refusal.Device);
                 }
 
                 ReportLoggingProblem(
@@ -505,7 +502,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             RefreshCanToggleLogging();
 
             // For a device that connected during the run and cannot do the mode of the app (#1352).
-            ApplyLoggingModeToDevices();
+            _loggingDevices.ApplyLoggingModeToDevices();
         }
     }
 
@@ -586,80 +583,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     }
 
     /// <summary>
-    /// The device half of a start. After the devices started, the session stores the rate each one
-    /// streams at, which the start can lower below the rate the user asked for (#980).
-    /// </summary>
-    /// <param name="devices">A snapshot of the fleet.</param>
-    private FleetCommandResult StartDevices(IReadOnlyList<IStreamingDevice> devices)
-    {
-        var start = LoggingFleet.Start(devices, SelectedDeviceMode, _appLogger);
-        LoggingManager.Instance.RecordStreamingRates(devices);
-        return start;
-    }
-
-    /// <summary>
-    /// The lowered-rate notice in the bell for each device, by serial number, so that the next start
-    /// of the device replaces it (#1254).
-    /// </summary>
-    private readonly Dictionary<string, NotificationCenter.Slot> _loweredRateNotices = [];
-
-    /// <summary>
-    /// Tells the user, in the bell, about each device that started at a lower rate than the one
-    /// they set (#980). A device lowers its rate during its start to what its enabled channels can
-    /// sustain, and before this only the log file said so. The RATE chip shows the lower rate; the
-    /// notice says why.
-    /// </summary>
-    /// <remarks>
-    /// One notice per device, for its latest start (#1254): each start that ran removes the
-    /// device's earlier notice, and adds a new one only if that start lowered the rate. A device
-    /// that disconnects takes its notice with it (<see cref="RemoveNotification"/>).
-    /// </remarks>
-    private void ReportLoweredRates(FleetCommandResult start)
-    {
-        foreach (var device in start.Succeeded)
-        {
-            var key = device.DeviceSerialNo ?? string.Empty;
-            if (!_loweredRateNotices.TryGetValue(key, out var slot))
-            {
-                _loweredRateNotices[key] = slot = _notificationCenter.NewSlot();
-            }
-
-            // Removed first, so the notice of a new start goes to the end of the list.
-            slot.Show(null);
-            if (device.RunningStreamingFrequency < device.StreamingFrequency)
-            {
-                slot.Show(Notifications.ForDevice(
-                    device.DeviceSerialNo,
-                    $"{device.ShortLabel}: {AbstractStreamingDevice.DescribeLoweredRate(device.StreamingFrequency, device.RunningStreamingFrequency)}"));
-            }
-        }
-    }
-
-    /// <summary>
     /// The part of a start that runs on the UI thread after the devices answered: what their
     /// answers mean for the run.
     /// </summary>
     /// <param name="start">What each device did with the start command.</param>
     private void FinishStart(FleetCommandResult start)
     {
-        // Bookkeeping AFTER the fan-out, never before it. A device that ACCEPTED the start
-        // has just told the app what it is doing, so the doubt an earlier failed stop left
-        // is gone; a device that refused AGAIN is still one this app cannot speak for.
-        //
-        // Clearing up front — which is what this did first — reinstated the stale flag of
-        // an SD device before finding out whether it would accept: on a retry that it
-        // refuses, StartSdCardLogging leaves IsLoggingToSdCard reading true, so the getter
-        // reported logging active and the toggle sprang back ON even as the all-refused
-        // unwind below set _isLogging false.
-        foreach (var accepted in start.Succeeded)
-        {
-            _sdStateUnknownAfterFailedStop.Remove(accepted);
-        }
-
-        foreach (var refusal in start.Refusals)
-        {
-            ForgetSdState(refusal.Device);
-        }
+        _loggingDevices.TakeSdStates(start);
 
         // Nothing anywhere is recording, so this is not a session — unwind it exactly the
         // way a failed session row does in BeginStart, rather than leaving the toggle ON over a
@@ -680,7 +610,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 "Cannot Start Logging",
                 "Logging could not be started on any connected device." + Environment.NewLine + start.RefusalSummary);
             // For a device that connected while the start ran, as after a normal stop (#1352).
-            ApplyLoggingModeToDevices();
+            _loggingDevices.ApplyLoggingModeToDevices();
             return;
         }
 
@@ -711,7 +641,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 + Environment.NewLine + start.RefusalSummary);
         }
 
-        ReportLoweredRates(start);
+        _loggingDevices.ReportLoweredRates(start);
 
         OnPropertyChanged(nameof(IsLogging));
         OnPropertyChanged(nameof(IsSdCardLoggingActive));
@@ -829,7 +759,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             {
                 // A snapshot taken here: ConnectedDevices belongs to the UI thread.
                 var devices = ConnectedDevices.ToList();
-                start = await RunDeviceStart(() => StartDevices(devices));
+                start = await RunDeviceStart(() => _loggingDevices.StartDevices(devices));
             }
         }
         finally
@@ -1082,74 +1012,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
 
         StartPreview();
-    }
-
-    /// <summary>
-    /// True when at least one connected device reports it is actively logging to its SD card.
-    /// Used by the Live Graph to show a "Logging to Device" status panel in place of the
-    /// (necessarily empty) plot, since SD-mode samples never reach the desktop.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IsSdCardLoggingActive
-    public bool IsSdCardLoggingActive => ConnectedDevices.Any(IsKnownToBeSdLogging);
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.AnyDeviceActivelyLogging
-    private bool AnyDeviceActivelyLogging()
-        => ConnectedDevices.Any(IsKnownToBeSdLogging);
-
-    /// <summary>
-    /// Devices whose last stop command was refused, so what this app last recorded about their
-    /// SD-card state is stale rather than informative. Reference identity, because a device's
-    /// value hash moves as its fields do. Cleared on the next start and whenever the connected set
-    /// changes.
-    /// </summary>
-    private readonly HashSet<IStreamingDevice> _sdStateUnknownAfterFailedStop =
-        new(ReferenceComparer<IStreamingDevice>.Instance);
-
-    /// <summary>
-    /// Whether this device is believed to be logging to its SD card.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// <see cref="IStreamingDevice.IsLoggingToSdCard"/> is the ordinary answer, and reading it is
-    /// deliberate: it is what makes the toggle tell the truth after reconnecting to a device that
-    /// kept logging across a desktop restart.
-    /// </para>
-    /// <para>
-    /// The exception is a device whose stop command was REFUSED.
-    /// <c>AbstractStreamingDevice.StopSdCardLogging</c> clears its flag only after the device
-    /// answers, so a refusal leaves the flag reading <c>true</c> — not because the device is known
-    /// to be logging, but because the command never got through. Counting that as "actively
-    /// logging" makes <see cref="IsLogging"/> return true straight after an explicit stop, and the
-    /// toggle springs back ON: the user turns logging off, is told a device did not confirm, and
-    /// watches the switch refuse to move. That is the trap this whole change exists to avoid, so
-    /// the stale value is dropped until the app learns something new about that device.
-    /// </para>
-    /// </remarks>
-    private bool IsKnownToBeSdLogging(IStreamingDevice device)
-        => device.IsLoggingToSdCard && !_sdStateUnknownAfterFailedStop.Contains(device);
-
-    /// <summary>
-    /// Records that this app no longer knows whether <paramref name="device"/> is logging to its SD
-    /// card, because the command that would have told it was refused.
-    /// </summary>
-    /// <remarks>
-    /// Only for a device that is STILL CONNECTED. A logging command can fail by disconnecting — the
-    /// wrapper is torn out of <see cref="ConnectedDevices"/> mid-fan-out, which is the same
-    /// mutation <c>LoggingFleet</c>'s snapshot exists to survive — and by the time the refusal is
-    /// processed here, <see cref="OnConnectedDevicesCollectionChanged"/> has already run its
-    /// cleanup. An entry added afterwards would therefore never be cleaned up: it does nothing
-    /// while the device is gone (the getters only walk connected devices), and if that same wrapper
-    /// instance reconnected it would silently suppress the state the device had just reported.
-    /// </remarks>
-    /// <param name="device">The device whose SD-card state is now unknown.</param>
-    private void ForgetSdState(IStreamingDevice device)
-    {
-        // Reference identity, matching the set's comparer: a device's value equality moves as its
-        // fields do, so Contains() on the collection is not a safe identity test here.
-        if (ConnectedDevices.Any(connected => ReferenceEquals(connected, device)))
-        {
-            _sdStateUnknownAfterFailedStop.Add(device);
-        }
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CanToggleLogging
@@ -1461,160 +1323,41 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             ? main
             : null;
 
+    /// <summary>
+    /// The mode, the SD card format and the SD state of the connected devices. The shell passes on
+    /// the values that the views and the tools bind, and announces their changes.
+    /// </summary>
+    private readonly LoggingDevices _loggingDevices;
+
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SelectedLoggingMode
     public string SelectedLoggingMode
     {
-        get => _selectedLoggingMode;
-        set
-        {
-            if (_selectedLoggingMode != value)
-            {
-                var isLogToDeviceMode = value == "Log to Device";
-                var deviceMode = isLogToDeviceMode ? DeviceMode.LogToDevice : DeviceMode.StreamToApp;
-
-                // No mode change during a session (#536). SwitchMode stops each device's stream or
-                // SD log before it changes the mode, and the CurrentMode write below closes the
-                // database session (toward SD) or leaves the run with none (toward streaming) — but
-                // nothing turned the toggle OFF, so it read LOGGING ON over a run recording nothing.
-                // IsLogging, not _isLogging: a device still logging to its SD card after a reconnect
-                // is a session the toggle shows as ON too. The mode buttons are disabled while a
-                // session runs, so this is the backstop for any other route here.
-                if (IsLogging)
-                {
-                    // The radio buttons have already moved themselves; they bind IsLogToDeviceMode
-                    // one way, so announce both properties to put them back.
-                    OnPropertyChanged();
-                    OnPropertyChanged(nameof(IsLogToDeviceMode));
-                    ReportLoggingProblem(
-                        "Cannot Change Logging Mode",
-                        "Stop streaming before you change the logging mode.");
-                    return;
-                }
-
-                // All-or-nothing, and reported rather than thrown (#214). SelectedLoggingMode is a
-                // single value for the whole app, so a fleet that cannot all move is put back where
-                // it was — that rollback already existed. What did not was surviving it: the setter
-                // rethrew afterwards, out of the RelayCommand behind the LOG TO DEVICE radio and
-                // into the dispatcher, which ended the process. The rollback had already restored
-                // every device by then, so the throw's only remaining effect was to close the app.
-                var switched = LoggingFleet.SwitchMode(ConnectedDevices, deviceMode, _appLogger);
-                if (switched.AnyRefused)
-                {
-                    // The fleet is back in its previous mode, so leave _selectedLoggingMode alone
-                    // and re-notify. The radio buttons have already moved themselves, and they bind
-                    // IsLogToDeviceMode one way, so announce both properties (#578 review); without
-                    // IsLogToDeviceMode the drawer kept showing LOG TO DEVICE over a fleet that
-                    // stayed in Stream to App.
-                    OnPropertyChanged();
-                    OnPropertyChanged(nameof(IsLogToDeviceMode));
-
-                    var report =
-                        $"The logging mode was left as \"{_selectedLoggingMode}\" because these devices could not change it:"
-                        + Environment.NewLine + switched.RefusalSummary;
-
-                    // A rollback that itself failed makes the sentence above untrue of part of the
-                    // fleet, so it is never reported alone. The named device is still in the mode
-                    // that was just abandoned.
-                    if (switched.Stranded.Count > 0)
-                    {
-                        report += Environment.NewLine + Environment.NewLine
-                            + "These devices could NOT be put back and are still in the mode that was cancelled. "
-                            + "Reconnect them before logging again:"
-                            + Environment.NewLine + switched.StrandedSummary;
-                    }
-
-                    ReportLoggingProblem("Cannot Change Logging Mode", report);
-                    return;
-                }
-
-                _selectedLoggingMode = value;
-                IsLogToDeviceMode = isLogToDeviceMode;
-                LoggingManager.Instance.CurrentMode = isLogToDeviceMode ? LoggingMode.SdCard : LoggingMode.Stream;
-
-                OnPropertyChanged();
-            }
-        }
-    }
-
-    /// <summary>The mode of the app, <see cref="SelectedLoggingMode"/>, as a device takes it.</summary>
-    private DeviceMode SelectedDeviceMode => IsLogToDeviceMode ? DeviceMode.LogToDevice : DeviceMode.StreamToApp;
-
-    /// <summary>
-    /// Gives the mode of the app to each connected device that is not in it (#1352). A device that
-    /// connects, also the same board after a replug, is a new object that starts in Stream to App.
-    /// Before this, a recording in Log to Device mode then streamed samples that the app dropped,
-    /// and nothing went to the SD card.
-    /// </summary>
-    /// <remarks>
-    /// A WiFi device cannot log to its SD card. The app has one mode for all devices, so it goes back
-    /// to Stream to App and says so, the same result as a refused click on LOG TO DEVICE. During a run
-    /// the mode does not change: the device is not part of the run, and the end of the run calls this again.
-    /// </remarks>
-    private void ApplyLoggingModeToDevices()
-    {
-        // A switch to Stream to App would stop an SD log that a device still runs on its own.
-        if (_isQuitting || (IsLogging && !IsLogToDeviceMode))
-        {
-            return;
-        }
-
-        var matched = LoggingFleet.MatchMode(ConnectedDevices, SelectedDeviceMode, _appLogger);
-        if (!matched.AnyRefused || IsLogging)
-        {
-            return;
-        }
-
-        if (!IsLogToDeviceMode)
-        {
-            ReportLoggingProblem(
-                "Cannot Change Logging Mode",
-                $"The logging mode is \"{StreamToAppMode}\", but these devices could not change to it:"
-                + Environment.NewLine + matched.RefusalSummary);
-            return;
-        }
-
-        // The setter reports it when a device refuses the way back.
-        if (SwitchToStreamToApp())
-        {
-            ReportLoggingProblem(
-                "Logging Mode Changed",
-                $"The logging mode is now \"{StreamToAppMode}\", because these devices cannot log to their SD card:"
-                + Environment.NewLine + matched.RefusalSummary);
-        }
+        get => _loggingDevices.SelectedLoggingMode;
+        set => _loggingDevices.SelectedLoggingMode = value;
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IsLogToDeviceMode
-    public bool IsLogToDeviceMode
-    {
-        get => _isLogToDeviceMode;
-        private set
-        {
-            if (_isLogToDeviceMode != value)
-            {
-                _isLogToDeviceMode = value;
-                OnPropertyChanged();
-                RefreshCanToggleLogging();
-            }
-        }
-    }
+    public bool IsLogToDeviceMode => _loggingDevices.IsLogToDeviceMode;
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SelectedSdCardLogFormat
     public SdCardLogFormat SelectedSdCardLogFormat
     {
-        get => _selectedSdCardLogFormat;
-        set
-        {
-            if (_selectedSdCardLogFormat != value)
-            {
-                _selectedSdCardLogFormat = value;
-                foreach (var device in ConnectedDevices.ToList())
-                {
-                    device.SdCardLogFormat = value;
-                }
-                OnPropertyChanged();
-            }
-        }
+        get => _loggingDevices.SelectedSdCardLogFormat;
+        set => _loggingDevices.SelectedSdCardLogFormat = value;
     }
+
+    /// <summary>
+    /// True when a connected device logs to its SD card. The Live Graph then shows its "Logging to
+    /// Device" panel in place of the plot, which gets no samples in that mode.
+    /// </summary>
+    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IsSdCardLoggingActive
+    public bool IsSdCardLoggingActive => _loggingDevices.IsSdCardLoggingActive;
+
+    bool ILoggingDevicesHost.IsQuitting => _isQuitting;
+
+    void ILoggingDevicesHost.ReportLoggingProblem(string title, string message) => ReportLoggingProblem(title, message);
+
+    void ILoggingDevicesHost.OnLoggingModeChanged() => RefreshCanToggleLogging();
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DeviceLogsViewModel
     public DeviceLogsViewModel DeviceLogsViewModel { get; private set; }
@@ -1659,6 +1402,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         _dialogService = dialogService ?? throw new ArgumentNullException(nameof(dialogService));
         _loggingContextFactory = loggingContextFactory;
+        _loggingDevices = new LoggingDevices(ConnectedDevices, _notificationCenter, _appLogger, this);
+        _loggingDevices.PropertyChanged += (_, e) => OnPropertyChanged(e);
         NetworkSettings = new NetworkSettingsEditor(() => IsDeviceSetupLockedByRun);
 
         // Firmware update orchestration and version-checking live in the coordinator (issue #592).
@@ -2126,9 +1871,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     [RelayCommand]
     private void ChooseChannels() => SelectedIndex = ChannelsTabIndex;
 
-    /// <summary>The <see cref="SelectedLoggingMode"/> in which samples reach the live plot.</summary>
-    internal const string StreamToAppMode = "Stream to App";
-
     /// <summary>
     /// START LIVE PREVIEW: what the header's START button does, in Stream to App mode (#845).
     /// </summary>
@@ -2139,7 +1881,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     [RelayCommand]
     private void StartLiveView()
     {
-        if (!IsLogging && SwitchToStreamToApp())
+        if (!IsLogging && _loggingDevices.SwitchToStreamToApp())
         {
             StartPreview();
         }
@@ -2216,21 +1958,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     void IChannelSelectionHost.StopRecording() => IsRecording = false;
 
     /// <summary>
-    /// Puts the app in Stream to App mode through <see cref="SelectedLoggingMode"/>, the setter the
-    /// LOGGING MODE buttons write, so the header MODE chip and the drawer show the change and a
-    /// device that refuses it is reported. Returns <c>false</c> when the app is still in Log to Device.
-    /// </summary>
-    private bool SwitchToStreamToApp()
-    {
-        if (IsLogToDeviceMode)
-        {
-            SelectedLoggingMode = StreamToAppMode;
-        }
-
-        return !IsLogToDeviceMode;
-    }
-
-    /// <summary>
     /// START WITH AI0: turns on analog input 0 of the first connected device that has one, the way
     /// a click on its Channels tile does, and then starts a live preview. With no such input it opens
     /// the Channels tab instead, and changes nothing.
@@ -2258,7 +1985,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
-        if (!SwitchToStreamToApp())
+        if (!_loggingDevices.SwitchToStreamToApp())
         {
             return;
         }
@@ -3272,7 +2999,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             ConnectedDevices.Add(connectedDevice);
 
             // Sync SD card log format so newly connected devices match the UI selection
-            connectedDevice.SdCardLogFormat = _selectedSdCardLogFormat;
+            connectedDevice.SdCardLogFormat = SelectedSdCardLogFormat;
 
             // Apply the current debug-mode toggle to streaming devices. The DebugDataReceived
             // subscription itself is managed centrally in OnConnectedDevicesCollectionChanged (wired
@@ -3291,7 +3018,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // (issue #282).
         }
 
-        ApplyLoggingModeToDevices();
+        _loggingDevices.ApplyLoggingModeToDevices();
 
         return Task.CompletedTask;
     }
@@ -3325,7 +3052,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // stop a stale flag on a CONNECTED device from holding the logging toggle ON, and keeping
         // it would leak an entry per disconnect for the process's lifetime. A device that
         // reconnects re-reports its state, so the doubt does not survive the reconnect either.
-        _sdStateUnknownAfterFailedStop.RemoveWhere(device => !current.Contains(device));
+        _loggingDevices.ForgetDevicesNotIn(current);
 
         foreach (var stale in _subscribedDevices.Except(current, ReferenceComparer<IStreamingDevice>.Instance).ToList())
         {
@@ -4039,7 +3766,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
-        // Was there a session to close? With nothing connected, AnyDeviceActivelyLogging() is false
+        // Was there a session to close? With nothing connected, IsSdCardLoggingActive is false
         // by construction, so this is reading _isLogging.
         if (!IsLogging)
         {
