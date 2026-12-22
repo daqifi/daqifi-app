@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile;
@@ -26,6 +27,7 @@ internal static partial class AvaloniaCapture
     // The pane's host says that a live stream waits for an input (#1340), so the notice for that shows
     // with all channels off, and goes away with the first input. It must be whole, and move no tile, at
     // the top and at the end of the list. At the end it must not cover CLEAR ALL, the last control.
+    // A tap on the notice must not reach the tile that it hides, and the last tile above it takes a tap.
     private static void CheckChannelTilesStayPut()
     {
         const string name = "channel-tiles-stay-put";
@@ -139,8 +141,27 @@ internal static partial class AvaloniaCapture
         if (notice.IsEffectivelyVisible != shows) { return $"the notice that the stream waits for an input {(shows ? "does not show" : "stays")}"; }
         if (!shows) { return null; }
         var top = notice.TranslatePoint(default, view)!.Value.Y;
-        return top < 0 || top + notice.Bounds.Height > view.Bounds.Height
-            ? $"the notice is at y = {top:0} to {top + notice.Bounds.Height:0}, and the view is {view.Bounds.Height:0} high"
+        if (top < 0 || top + notice.Bounds.Height > view.Bounds.Height)
+        {
+            return $"the notice is at y = {top:0} to {top + notice.Bounds.Height:0}, and the view is {view.Bounds.Height:0} high";
+        }
+
+        Button? ButtonAt(Point at) => (view.InputHitTest(at) as Visual)?.FindAncestorOfType<Button>(includeSelf: true);
+        foreach (var x in new[] { 20, 100, view.Bounds.Width - 50 })
+        {
+            foreach (var y in new[] { top + 2, top + notice.Bounds.Height / 2, top + notice.Bounds.Height - 2 })
+            {
+                if (ButtonAt(new Point(x, y)) is { } hidden)
+                {
+                    return $"a tap on the notice at {x:0}, {y:0} reaches {AutomationProperties.GetName(hidden)}";
+                }
+            }
+        }
+
+        var above = TileListBounds(view).Where(b => b.Key.StartsWith("AI", StringComparison.Ordinal) || b.Key.StartsWith("DIO", StringComparison.Ordinal))
+            .Where(b => b.Value.Top >= 0 && b.Value.Bottom <= top).OrderBy(b => b.Value.Bottom).LastOrDefault();
+        return above.Key is not null && (ButtonAt(new Point(above.Value.X + 40, above.Value.Center.Y))?.DataContext as ChannelTileViewModel)?.Name != above.Key
+            ? $"a tap on {above.Key}, above the notice, does not reach it"
             : null;
     }
 

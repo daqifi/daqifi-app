@@ -91,7 +91,6 @@
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="6" />
       <Setter Property="Padding" Value="10,5" />
-      <Setter Property="IsHitTestVisible" Value="False" />
     </Style>
     <Style Selector="Border.waitingForInput > TextBlock">
       <Setter Property="TextWrapping" Value="Wrap" />
@@ -422,7 +421,7 @@
 
           <!-- An empty space, always as high as the notice below, so that the notice covers nothing
                at the end of the list (#1340). -->
-          <Border Classes="waitingForInput" Opacity="0">
+          <Border Classes="waitingForInput" Opacity="0" IsHitTestVisible="False">
             <TextBlock Text="{Binding WaitingForInputText}" AutomationProperties.AccessibilityView="Raw" />
           </Border>
         </StackPanel>
@@ -446,10 +445,10 @@
     </ScrollViewer>
 
     <!-- Why the stream stopped, and how to continue (#1340). It is over the list, and it takes no
-         space and no tap. If the list changed its size when the notice comes or goes, the tiles
-         would move, also at the end of the list, and a fast second tap would hit a different tile
-         (#1287, review of PR #1343). -->
-    <Panel Grid.Row="1" VerticalAlignment="Bottom" IsHitTestVisible="False" IsVisible="{Binding !IsSettingsOpen}">
+         space. If the list changed its size when the notice comes or goes, the tiles would move,
+         also at the end of the list, and a fast second tap would hit a different tile (#1287, review
+         of PR #1343). A tap on the notice does nothing: it must not reach the tile that it hides. -->
+    <Panel Grid.Row="1" VerticalAlignment="Bottom" IsVisible="{Binding !IsSettingsOpen}">
       <Border x:Name="WaitingForInputNotice" Classes="waitingForInput" Margin="16,8"
               IsVisible="{Binding IsWaitingForInput}">
         <TextBlock AutomationProperties.AutomationId="WaitingForInputNotice"
