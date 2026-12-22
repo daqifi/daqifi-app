@@ -1622,24 +1622,14 @@ public class FirmwareUpdateCoordinator
     /// <remarks>
     /// The name is the device's short label (<see cref="DeviceLabels.For"/>, issue #816): the friendly
     /// name when the user set one, otherwise the type and the serial's last four characters — the name
-    /// the device tile shows. The serial is added only when another connected device has the same
-    /// name, because only then does the name not identify the device.
+    /// the device tile shows. A part of the serial is added only when another connected device has the
+    /// same name, because only then does the name not identify the device.
     /// </remarks>
     internal static string OutdatedFirmwareMessage(
         IStreamingDevice device, string installedVersion, string latestFirmware,
         IReadOnlyList<IStreamingDevice> connectedDevices)
     {
-        var name = DeviceLabels.For(device);
-        var nameIsShared = connectedDevices.Any(other =>
-            !ReferenceEquals(other, device)
-            && !DeviceSerials.SameDevice(other.DeviceSerialNo, device.DeviceSerialNo)
-            && string.Equals(DeviceLabels.For(other), name, StringComparison.OrdinalIgnoreCase));
-        if (nameIsShared && !string.IsNullOrWhiteSpace(device.DeviceSerialNo))
-        {
-            // The serial in the form the app shows everywhere else (issue #493).
-            name = $"{name} (serial {DeviceSerials.ToDisplay(device.DeviceSerialNo)})";
-        }
-
+        var name = DeviceLabels.For(device, connectedDevices);
         return string.IsNullOrWhiteSpace(installedVersion)
             ? $"{name} has old firmware. Version {latestFirmware} is available."
             : $"{name} has firmware {installedVersion}. Version {latestFirmware} is available.";

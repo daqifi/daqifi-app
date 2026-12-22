@@ -11,9 +11,14 @@ using ConnectionLostEventArgs = Daqifi.Desktop.Device.ConnectionLostEventArgs;
 namespace Daqifi.Desktop.Loggers;
 
 /// <summary>
-/// Downloads one log from the SD card of a device to a temporary file. Core lets no caller set a time
-/// limit for this, and tells no caller that the device went away. This class adds both.
+/// Downloads one log from the SD card of a device to a temporary file. It ends a download that stalls
+/// or whose device went away.
 /// </summary>
+/// <remarks>
+/// Core 2.1.0 has an idle limit and sees a lost connection (daqifi-core#1102), but that is not
+/// enough. The idle limit does not end a USB read that hangs: then only Core's limit of 30 minutes
+/// does. And a DISCONNECT by the user waits for the download.
+/// </remarks>
 internal sealed class SdCardFileDownloader(IAppLogger logger, TimeSpan stallTimeout)
 {
     /// <summary>

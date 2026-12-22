@@ -209,7 +209,7 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public bool IsFirmwareOutdated { get; set; }
 
-    public DeviceType DeviceType => DeviceType.Unknown;
+    public DeviceType DeviceType { get; init; } = DeviceType.Unknown;
 
     public bool HasWincWifiModule => false;
 
