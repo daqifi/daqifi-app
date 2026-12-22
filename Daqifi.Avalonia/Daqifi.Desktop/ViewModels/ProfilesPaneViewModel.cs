@@ -184,6 +184,14 @@ public partial class ProfilesPaneViewModel : ObservableObject
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.HasDrawerError
     public bool HasDrawerError => !string.IsNullOrEmpty(DrawerError);
 
+    /// <summary>
+    /// The answer to a tap is at the top of the drawer: its error, or the profile it shows now. The
+    /// phone scrolls there, because the buttons are at the end of the same page. An event, because the
+    /// same refusal again, or EDIT on the open profile again, changes no property.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public event Action? DrawerTopRequested;
+
     /// <summary>True when <see cref="Notice"/> has something to say.</summary>
     // Downstream-only: no upstream counterpart.
     public bool HasNotice => !string.IsNullOrEmpty(Notice);
@@ -611,13 +619,14 @@ public partial class ProfilesPaneViewModel : ObservableObject
         // one being edited. Save that one first, and keep it open when the write fails (#541).
         if (!ReferenceEquals(profile, SelectedProfile) && SaveOpenEdit() is { } unsaved)
         {
-            DrawerError = unsaved;
+            ShowDrawerError(unsaved);
             return;
         }
         DrawerError = ProfileRecoveryNotice();
         SelectedProfile = profile;
         IsNewProfile = false;
         IsDrawerOpen = true;
+        DrawerTopRequested?.Invoke();
     }
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.OpenNewDrawer
@@ -630,7 +639,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         }
         if (SaveOpenEdit() is { } unsaved)
         {
-            DrawerError = unsaved;
+            ShowDrawerError(unsaved);
             return;
         }
         DrawerError = ProfileRecoveryNotice();
@@ -650,6 +659,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         RefreshCanSaveNewProfile();
 
         IsDrawerOpen = true;
+        DrawerTopRequested?.Invoke();
     }
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.CloseDrawer
@@ -660,7 +670,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         // drawer stays open with the reason, and the close button retries.
         if (SaveOpenEdit() is { } unsaved)
         {
-            DrawerError = unsaved;
+            ShowDrawerError(unsaved);
             return;
         }
 
@@ -787,7 +797,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         {
             _logger.AddBreadcrumb("profile", "Blocked activate while a stream starts");
             Notice = StreamStartingNotice;
-            if (IsDrawerOpen) DrawerError = StreamStartingNotice;
+            if (IsDrawerOpen) ShowDrawerError(StreamStartingNotice);
             return true;
         }
 
@@ -795,7 +805,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
         _logger.AddBreadcrumb("profile", "Blocked activate while logging active");
         Notice = LoggingActiveNotice;
-        if (IsDrawerOpen) DrawerError = LoggingActiveNotice;
+        if (IsDrawerOpen) ShowDrawerError(LoggingActiveNotice);
         return true;
     }
 
@@ -1192,7 +1202,15 @@ public partial class ProfilesPaneViewModel : ObservableObject
         SelectedProfile = profile;
         IsNewProfile = false;
         IsDrawerOpen = true;
+        ShowDrawerError(message);
+    }
+
+    /// <summary>Shows a refusal in the open drawer.</summary>
+    // Downstream-only: no upstream counterpart.
+    private void ShowDrawerError(string message)
+    {
         DrawerError = message;
+        DrawerTopRequested?.Invoke();
     }
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.DeleteProfile
@@ -1238,14 +1256,14 @@ public partial class ProfilesPaneViewModel : ObservableObject
     {
         if (LoggingManager.Instance.Active)
         {
-            DrawerError = "Cannot delete a profile while logging is active.";
+            ShowDrawerError("Cannot delete a profile while logging is active.");
             return true;
         }
 
         var active = profile.IsProfileActive ? profile : Profiles.FirstOrDefault(p => p.IsProfileActive);
         if (active == null) return false;
 
-        DrawerError = DeleteWhileActiveMessage(profile, active);
+        ShowDrawerError(DeleteWhileActiveMessage(profile, active));
         return true;
     }
 
@@ -1269,7 +1287,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         // The drawer shows the copy next, so save an edit open on the original first (#541).
         if (SaveOpenEdit() is { } unsaved)
         {
-            DrawerError = unsaved;
+            ShowDrawerError(unsaved);
             return;
         }
 
@@ -1300,7 +1318,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
         if (!LoggingManager.Instance.SubscribeProfile(copy))
         {
-            DrawerError = ProfileWriteFailureMessage("save the copy of this profile");
+            ShowDrawerError(ProfileWriteFailureMessage("save the copy of this profile"));
             return;
         }
 
@@ -1308,6 +1326,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         SelectedProfile = copy;
         IsNewProfile = false;
         IsDrawerOpen = true;
+        DrawerTopRequested?.Invoke();
     }
 
     /// <summary>
@@ -1330,7 +1349,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         if (!CanSaveNewProfile()) return;
         if (ProfileNameProblem(NewProfileName) is { } nameProblem)
         {
-            DrawerError = nameProblem;
+            ShowDrawerError(nameProblem);
             return;
         }
 
@@ -1362,7 +1381,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
         if (!LoggingManager.Instance.SubscribeProfile(profile))
         {
-            DrawerError = ProfileWriteFailureMessage("save this profile");
+            ShowDrawerError(ProfileWriteFailureMessage("save this profile"));
             return;
         }
 
@@ -1387,7 +1406,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         var connected = ConnectionManager.Instance.ConnectedDevices.ToList();
         if (connected.Count == 0)
         {
-            DrawerError = "No devices connected.";
+            ShowDrawerError("No devices connected.");
             return;
         }
 
@@ -1397,14 +1416,14 @@ public partial class ProfilesPaneViewModel : ObservableObject
             : NewProfileName.Trim();
         if (ProfileNameProblem(name) is { } nameProblem)
         {
-            DrawerError = nameProblem;
+            ShowDrawerError(nameProblem);
             return;
         }
         // A capture with no channel on saved a profile that only switched channels off (#1002). A
         // device with every channel off is still captured when another device has one on (#530).
         if (!connected.Any(d => d.DataChannels.Any(c => c.IsActive)))
         {
-            DrawerError = NothingToCaptureMessage;
+            ShowDrawerError(NothingToCaptureMessage);
             return;
         }
 
@@ -1436,7 +1455,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
         if (!LoggingManager.Instance.SubscribeProfile(profile))
         {
-            DrawerError = ProfileWriteFailureMessage("save this profile");
+            ShowDrawerError(ProfileWriteFailureMessage("save this profile"));
             return;
         }
 
