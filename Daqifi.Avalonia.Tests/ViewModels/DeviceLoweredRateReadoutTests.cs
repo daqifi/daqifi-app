@@ -15,10 +15,10 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 ///
 /// <para>
 /// The device lowers its own rate, and since PR #283 it routinely does:
-/// <c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c> holds the rate under what the
+/// <c>StreamRate.PrepareStart</c> holds the rate under what the
 /// enabled channel set can sustain at the start of every session — 7746 Hz for one analog input on
 /// the bench Nq1 (fw 3.7.2), against the 22000 Hz that board advertises as its ceiling — and
-/// <c>ClampRateToAdvertisedCeiling</c> lowers it again whenever a re-described device moves that
+/// <c>StreamRate.HoldToCeiling</c> lowers it again whenever a re-described device moves that
 /// ceiling. Both assign <c>StreamingFrequency</c> on the wrapper, which raises
 /// <c>PropertyChanged</c>. Nothing was listening.
 /// </para>
@@ -63,7 +63,7 @@ public class DeviceLoweredRateReadoutTests
         shell.SelectedStreamingFrequency = 15492;
         Assert.Equal(15492, shell.SelectedStreamingFrequency);
 
-        // What HoldRateToCurrentConfigurationCap does at the start of a session on one analog input.
+        // What StreamRate.PrepareStart does at the start of a session on one analog input.
         device.StreamingFrequency = 7746;
 
         Assert.Equal(7746, shell.SelectedStreamingFrequency);
@@ -106,7 +106,7 @@ public class DeviceLoweredRateReadoutTests
         shell.SelectedStreamingFrequency = 15492;
 
         // The device re-describes itself with a lower ceiling, and the wrapper brings the stored
-        // rate under it (AbstractStreamingDevice.ClampRateToAdvertisedCeiling).
+        // rate under it (StreamRate.HoldToCeiling).
         device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
         device.StreamingFrequency = device.MaxStreamingFrequency;
 

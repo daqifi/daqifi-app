@@ -536,10 +536,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </summary>
     /// <remarks>
     /// A read-through, not a cached copy. The rate is the device's to change and it does change it:
-    /// <c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c> lowers the rate of each
+    /// <c>StreamRate.PrepareStart</c> lowers the rate of each
     /// start to what the enabled channel set can sustain (7746 Hz for one analog input on the
     /// bench Nq1, against a 22000 Hz advertised ceiling), and
-    /// <c>ClampRateToAdvertisedCeiling</c> lowers it when a re-described device moves that ceiling.
+    /// <c>StreamRate.HoldToCeiling</c> lowers it when a re-described device moves that ceiling.
     /// A copy written only by this setter therefore stated the rate the user last asked for while
     /// the session recorded at another one (issue #282). The lowered rate is
     /// <c>RunningStreamingFrequency</c>, and after the stop the chip shows the rate set again
@@ -2944,7 +2944,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         var closed = _runClosedByDeviceLoss;
         _runClosedByDeviceLoss = null;
 
-        ShowDeviceLostNotice(reason, dropped, RunOutcomeOfDeviceLoss(closed), closed?.Session?.Name, closed?.Save);
+        ShowDeviceLostNotice(reason, dropped, RunOutcomeOfDeviceLoss(closed, dropped), closed?.Session?.Name, closed?.Save);
     }
 
     /// <summary>
@@ -3015,8 +3015,17 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     }
 
     /// <summary>What the drop did to the run, for the connection-lost notice.</summary>
-    private DeviceLostNotice.RunOutcome RunOutcomeOfDeviceLoss(ClosedRun? closed)
+    private DeviceLostNotice.RunOutcome RunOutcomeOfDeviceLoss(ClosedRun? closed, IStreamingDevice? dropped)
     {
+        // The board writes this log itself, so the loss of the cable does not have to end it (#1439).
+        if (dropped is { IsLoggingToSdCard: true })
+        {
+            // The list can still hold the dropped device here: see _runClosedByDeviceLoss.
+            return ConnectedDevices.Any(d => !ReferenceEquals(d, dropped) && _loggingDevices.IsKnownToBeSdLogging(d))
+                ? DeviceLostNotice.RunOutcome.SdCardLogOthersContinue
+                : DeviceLostNotice.RunOutcome.SdCardLog;
+        }
+
         if (closed is not null)
         {
             if (!closed.WasRecording)

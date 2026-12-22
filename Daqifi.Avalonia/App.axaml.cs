@@ -16,6 +16,7 @@ public partial class App : Application
         Services.StartupTimeline.Mark("App.Initialize");
         // Before any view loads: every window uses these icons, whichever host started it.
         Services.AppIcons.EnsureRegistered();
+        Services.ToolTipRules.Apply();
         AvaloniaXamlLoader.Load(this);
         Services.StartupTimeline.Mark("App.axaml loaded");
     }

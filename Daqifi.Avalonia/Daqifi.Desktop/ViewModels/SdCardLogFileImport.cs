@@ -85,7 +85,7 @@ internal sealed class SdCardLogFileImport(
             // Note the import can still reach here having logged its own Warning from
             // SdCardSessionImporter — the parse is lazy, so the refusal surfaces mid-write — and
             // this line is the one that says what the user was told about it.
-            logger.Warning(ex, $"SD card log file import refused: {parseFailure.Explanation}");
+            logger.Warning(ex, $"SD card log file import refused: {parseFailure.Details}");
             return Failed(parseFailure.BuildUserMessage());
         }
         catch (Exception ex) when (SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { } storageFault)

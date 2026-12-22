@@ -31,7 +31,7 @@ internal sealed class DiscoverySweep(
     private readonly HashSet<(string Address, int Port, ulong Serial)> _staleTargets = [];
 
     /// <summary>
-    /// The broadcast finder of a sweep. This and the next four are fields only so that the tests and
+    /// The broadcast finder of a sweep. This and the next five are fields only so that the tests and
     /// the capture tool (by name) can script a sweep: a real finder binds UDP 30303 on every NIC, and
     /// a test must not sweep a developer's attached board. Nothing in the app sets them.
     /// </summary>
@@ -52,6 +52,9 @@ internal sealed class DiscoverySweep(
     /// because one pass is not reliable (#516).
     /// </summary>
     internal TimeSpan WifiSweepLimit = TimeSpan.FromSeconds(30);
+
+    /// <summary>The clock of <see cref="WifiSweepLimit"/>. The passes do not use it.</summary>
+    internal TimeProvider LimitClock = TimeProvider.System;
 
     /// <summary>The boards that answered, one row each. They stay after the sweep, until the next one.</summary>
     public ObservableCollection<MobileDeviceItem> Devices { get; } = [];
@@ -75,8 +78,8 @@ internal sealed class DiscoverySweep(
         var cts = _cts = new CancellationTokenSource();
         var token = cts.Token;
         // Read here, on the UI thread, not on the thread of the sweep.
-        var (createFinder, createMdnsFinder, limit) = (CreateWifiFinder, CreateMdnsFinder, WifiSweepLimit);
-        var (window, pause) = (WifiPassWindow, WifiPassPause);
+        var (createFinder, createMdnsFinder) = (CreateWifiFinder, CreateMdnsFinder);
+        var (window, pause, limit, clock) = (WifiPassWindow, WifiPassPause, WifiSweepLimit, LimitClock);
         _ = Task.Run(async () =>
         {
             // Held for the whole sweep: on Android this is the WifiManager MulticastLock that lets
@@ -86,8 +89,8 @@ internal sealed class DiscoverySweep(
             {
                 using var finder = new RecentWifiDeviceFinder(createFinder(), recentDevices, createMdnsFinder());
                 finder.ReplyReceived += (_, e) => PostIfCurrent(cts, () => RefreshDiscoveryRow(e.DeviceInfo));
-                using var sweep = CancellationTokenSource.CreateLinkedTokenSource(token);
-                sweep.CancelAfter(limit);
+                using var timeLimit = new CancellationTokenSource(limit, clock);
+                using var sweep = CancellationTokenSource.CreateLinkedTokenSource(token, timeLimit.Token);
                 await RunDiscoveryPassesAsync(finder, window, pause, sweep.Token);
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)

@@ -6,6 +6,7 @@ using Daqifi.Avalonia.Views;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
+using Daqifi.Core.Device.Capabilities;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
@@ -161,20 +162,19 @@ public sealed class MobileShellRecordTests : IDisposable
     /// #980: a start that lowers the rate the user set says so beside the rate picker, where the
     /// picker shows the rate asked for. Not in the status: a landscape stream hides the status
     /// (review of PR #1010). The notice takes the place of the "Stop recording" hint, so the rate
-    /// row does not grow on a short landscape screen. The lowering is played inside the device
-    /// start, where <c>HoldRateToCurrentConfigurationCap</c> does it.
+    /// row does not grow on a short landscape screen. The device states the cap, and the real start
+    /// lowers the rate to it.
     /// </summary>
     [Fact]
     public void A_start_at_a_lowered_rate_says_so_beside_the_rate_picker()
     {
         _shell.RecordStream = true;
         _shell.SampleRate = 1000;
-        _shell.RunDeviceStart = work =>
+        _core.UpdateMetadataForTest(metadata => metadata.WithCapabilityDocumentForTest(new CapabilityDocument
         {
-            var failure = work();
-            _device.RunAtLoweredRate(500);
-            return Task.FromResult(failure);
-        };
+            SchemaVersion = 2,
+            Streaming = new CapabilityStreaming { MaximumSampleRateHz = 1000, CurrentMaximumSampleRateHz = 500 }
+        }));
 
         StartStream();
 

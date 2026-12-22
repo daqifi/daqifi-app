@@ -223,6 +223,7 @@ internal static partial class AvaloniaCapture
             CheckRecordingNoticeFits(desktop.MainWindow);
             CheckRecordingShowsOnEveryPane(desktop.MainWindow);
             CheckDesktopQuestions(desktop.MainWindow); // QuestionsHoldInput.cs (#1425)
+            CheckDesktopToolTips(desktop.MainWindow); // ToolTipsClearOfPointer.cs (#1460)
             VerifyExpectedScreens();
         }
         finally
@@ -1822,6 +1823,7 @@ internal static partial class AvaloniaCapture
         // screen is captured after it.
         // In its own windows, with its own view-models: see PhoneControlsAligned.cs (#1289).
         CheckPhoneControlsAligned();
+        CheckPhoneHeadersFit();
         CheckProfileAnswerInView(); // ProfileAnswerInView.cs
         CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
@@ -1836,6 +1838,7 @@ internal static partial class AvaloniaCapture
         CheckSessionViewerClosesOnLeave(mobile, host); // SessionViewerClosesOnLeave.cs (#1392)
         // After the last mobile capture: see NotificationBadgeClear.cs (#1305).
         CheckNotificationBadgeClear(mobile, host);
+        CheckToolTips("mobile", host); // ToolTipsClearOfPointer.cs (#1460)
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own windows, with its own view-models: see ChannelNameBox.cs (#1297).
         CheckChannelNameBox();
@@ -1849,6 +1852,8 @@ internal static partial class AvaloniaCapture
         CheckDeviceAnswerInView(mobile); // DeviceAnswerInView.cs
         // In its own window, with its own view-model: see ChannelTilesStayPut.cs (#1287).
         CheckChannelTilesStayPut();
+        // In its own windows, with its own view-models: see LongDeviceNames.cs (#1429).
+        CheckLongDeviceNames();
         // In its own window, with its own shell: see FirstUseGuide.cs.
         CheckFirstUseGuide();
     }
@@ -2662,8 +2667,8 @@ internal static partial class AvaloniaCapture
                                "DEVICE BUSY", paneAtRest);
 
         // The classifier's default arm — an unattributed failure — is the one that produces the red
-        // panel. Its StatusMessage is the exception's own text, so this literal is what the second
-        // line of that panel renders; fixed and invented, like every other seeded string here,
+        // panel. Its StatusMessage ends with the exception's own text, so the panel shows this literal
+        // after "Details:"; fixed and invented, like every other seeded string here,
         // because anything a real device produced would vary per host.
         PoseSdCardFailure(logs, new IOException(SdCardErrorText));
         CaptureDeviceLogsState(main, "devicelogs-5-sd-card-error", "DeviceLogsErrorTitle",

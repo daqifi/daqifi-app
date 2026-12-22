@@ -3,6 +3,7 @@ using Daqifi.Core.Device; // FeatureNotSupportedException (firmware feature gati
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Device; // SdOperationBlockedException (the app's own quiescence guard)
 using Daqifi.Desktop.Exporter; // DestinationFailureClassifier.IsDiskFull (a full local disk)
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Loggers; // SdCardLogParseFailureClassifier (the file half of this classification)
 using Microsoft.Data.Sqlite; // SqliteException (a fault of the local database, not the device)
 using Microsoft.EntityFrameworkCore; // DbUpdateException (how SaveChanges wraps a SqliteException)
@@ -363,7 +364,7 @@ public static class SdCardFailureClassifier
             // device message does not say which — so skip this file rather than write off the rest.
             SdCardFilesystemException filesystem => new SdCardFailure(
                 State: SdCardState.Error,
-                StatusMessage: filesystem.DeviceMessage ?? filesystem.Message,
+                StatusMessage: FailureText.WithDetails("The device reported an error of the SD card.", filesystem.DeviceMessage ?? filesystem.Message),
                 Guidance: CARD_FAULT_GUIDANCE,
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: false),
@@ -444,7 +445,7 @@ public static class SdCardFailureClassifier
 
             SdCardOperationException operation => new SdCardFailure(
                 State: SdCardState.Error,
-                StatusMessage: operation.LastScpiError ?? operation.Message,
+                StatusMessage: FailureText.WithDetails("The device did not complete the operation.", operation.LastScpiError ?? operation.Message),
                 Guidance: OPERATION_FAILED_GUIDANCE,
                 IsExpectedDeviceCondition: true,
                 // A rejected SCPI command can be specific to one file, so the rest of the card
@@ -582,7 +583,7 @@ public static class SdCardFailureClassifier
 
             _ when SdCardLogParseFailureClassifier.Classify(ex) is { } parseFailure => new SdCardFailure(
                 State: SdCardState.Error,
-                StatusMessage: parseFailure.Explanation,
+                StatusMessage: FailureText.WithDetails(SdCardLogParseFailureClassifier.EXPLANATION, parseFailure.Details),
                 Guidance: parseFailure.Guidance,
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: false),
@@ -599,7 +600,7 @@ public static class SdCardFailureClassifier
             // scope makes it safe.
             _ => new SdCardFailure(
                 State: SdCardState.Error,
-                StatusMessage: ex.Message,
+                StatusMessage: FailureText.WithDetails("An unexpected error occurred.", ex.Message),
                 Guidance: UNEXPECTED_FAILURE_GUIDANCE,
                 IsExpectedDeviceCondition: false,
                 IsCardUnavailable: false)

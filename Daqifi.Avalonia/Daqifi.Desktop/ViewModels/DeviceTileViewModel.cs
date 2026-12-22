@@ -41,6 +41,10 @@ public sealed class DeviceTileViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceTileViewModel.Name
     public string Name => Device.ShortLabel;
 
+    /// <summary><see cref="Name"/> in its two pieces, which the tile shows (#1429).</summary>
+    // Downstream-only: no upstream counterpart.
+    public DeviceLabel Label => DeviceLabels.InPieces(Device);
+
     /// <summary>Serial number as shown on the tile.</summary>
     // @port: Daqifi.Desktop.ViewModels.DeviceTileViewModel.SerialNumber
     public string SerialNumber => Device.DeviceSerialNo;
@@ -167,6 +171,7 @@ public sealed class DeviceTileViewModel : ObservableObject, IDisposable
         {
             case nameof(IStreamingDevice.ShortLabel):
                 OnPropertyChanged(nameof(Name));
+                OnPropertyChanged(nameof(Label));
                 break;
             case nameof(IStreamingDevice.IsConnected):
                 OnPropertyChanged(nameof(IsConnected));
