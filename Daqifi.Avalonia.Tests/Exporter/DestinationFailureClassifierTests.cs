@@ -136,8 +136,8 @@ public sealed class DestinationFailureClassifierTests
     }
 
     /// <summary>
-    /// An unclassified failure still reaches the user, carrying whatever the system said, rather
-    /// than being swallowed into a shrug.
+    /// An unclassified failure says what to do, and then what the system said, which is the only
+    /// information about the cause (#1439).
     /// </summary>
     [Fact]
     public void Unclassified_failures_pass_the_systems_own_words_through()
@@ -145,8 +145,10 @@ public sealed class DestinationFailureClassifierTests
         var message = DestinationFailureClassifier.Describe(
             new IOException("There is not enough space on the disk."), "/some/folder/graph.png", "the graph image");
 
-        Assert.Contains("Could not write 'graph.png'", message, StringComparison.Ordinal);
-        Assert.Contains("There is not enough space on the disk.", message, StringComparison.Ordinal);
+        Assert.Equal(
+            "Could not write 'graph.png'. Choose a different location and try again. " +
+            "Details: There is not enough space on the disk.",
+            message);
     }
 
     /// <summary>

@@ -2,6 +2,7 @@
 // the correspondence map.
 
 using System.IO;
+using Daqifi.Desktop.Helpers;
 
 namespace Daqifi.Desktop.Exporter;
 
@@ -104,7 +105,8 @@ internal static class DestinationFailureClassifier
             _ when IsDiskFull(ex) =>
                 $"Could not write {name} — the disk is full. Make space on the disk, or choose a different location.",
             _ =>
-                $"Could not write {name}. {ex.Message}",
+                FailureText.WithDetails(
+                    $"Could not write {name}. Choose a different location and try again.", ex.Message),
         };
     }
 
