@@ -1829,6 +1829,7 @@ internal static partial class AvaloniaCapture
         CheckDeviceLogsFolderShows(mobile, host);
         CheckSdCardOutcomeShows(mobile, host);
         CheckImportNoticeTitleShows(mobile, host); // ImportNoticeTitleShows.cs (#1346)
+        CheckWebLinkAnswerInView(mobile, host); // WebLinkAnswerInView.cs (#1417)
         CheckPhoneBusyCovers(mobile, host); // BusyCoverBlocksInput.cs (#1404)
         // After the last mobile capture: see NotificationBadgeClear.cs (#1305).
         CheckNotificationBadgeClear(mobile, host);

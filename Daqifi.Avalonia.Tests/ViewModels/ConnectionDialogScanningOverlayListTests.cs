@@ -254,14 +254,12 @@ public class ConnectionDialogScanningOverlayListTests
     };
 
     /// <summary>
-    /// A view model with its UI marshal run inline (the test host never pumps
-    /// <c>Dispatcher.UIThread</c>) and both finders replaced by ones that report nothing and touch no
+    /// A view model with both finders replaced by ones that report nothing and touch no
     /// hardware. A pass lasts an hour, so no pass report runs on the scan thread during a test.
     /// </summary>
     private static ClosingViewModel CreateViewModel(IBootloaderWatcher? watcher = null)
     {
         var viewModel = new ConnectionDialogViewModel(null!, watcher);
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
         SetPrivateField(viewModel, "_createSerialFinder", (Func<SerialDeviceFinder>)(() => new SilentSerialFinder()));
         SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new SilentWiFiFinder()));
         SetPrivateField(viewModel, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));

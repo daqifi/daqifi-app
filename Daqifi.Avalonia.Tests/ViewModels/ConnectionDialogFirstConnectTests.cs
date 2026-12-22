@@ -280,14 +280,12 @@ public class ConnectionDialogFirstConnectTests
     };
 
     /// <summary>
-    /// A view model with its UI marshal run inline (the test host never pumps
-    /// <c>Dispatcher.UIThread</c>), both finders replaced by ones that touch no hardware, and both
+    /// A view model with both finders replaced by ones that touch no hardware, and both
     /// scans started, as the dialog's opening does.
     /// </summary>
     private static ClosingViewModel CreateStartedViewModel()
     {
         var viewModel = new ConnectionDialogViewModel(null!, null);
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
         SetPrivateField(viewModel, "_createSerialFinder", (Func<SerialDeviceFinder>)(() => new SilentSerialFinder()));
         SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new SilentWiFiFinder()));
         SetPrivateField(viewModel, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));

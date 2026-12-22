@@ -215,7 +215,6 @@ public sealed class ConnectionDialogOwnProbeTests
             "_busyPortsOf",
             (Func<DiscoveryPassReport, IReadOnlyList<BusySerialPort>>)(_ =>
                 reportedBusy ? [new BusySerialPort { PortName = PortName.ToLowerInvariant(), Holders = [] }] : []));
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
         SetPrivateField(viewModel, "_createSerialFinder", (Func<SerialDeviceFinder>)(() => new AbandoningFinder(port)));
         SetPrivateField(
             viewModel,
