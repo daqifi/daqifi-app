@@ -188,7 +188,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         _shell.StreamToggleCommand.Execute(null);
 
         Assert.False(_shell.IsStreaming);
-        Assert.Equal("Select at least one channel to stream.", _shell.Status);
+        Assert.Equal("Select at least one input below or on the Channels tab.", _shell.Status);
         Assert.Empty(ActiveAnalogIndexes());
         Assert.True(_shell.ShowChannelSelectionHint);
 
@@ -230,7 +230,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         _shell.StreamToggleCommand.Execute(null);
         Assert.False(_shell.IsStreaming);
         Assert.False(_shell.IsRecording);
-        Assert.Equal("Select at least one channel to stream.", _shell.Status);
+        Assert.Equal("Select at least one input below or on the Channels tab.", _shell.Status);
         Assert.True(pin.IsActive);
         Assert.True(pin.IsOutput);
     }
@@ -397,7 +397,8 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
             await operation.WaitAsync(Patience);
         }
 
-        await WaitUntil(() => _shell.IsStreaming);
+        // The start sets the status last.
+        await WaitUntil(() => _shell.IsStreaming && _shell.Status.StartsWith("Streaming", StringComparison.Ordinal));
         Assert.All(_shell.Channels, toggle => Assert.True(toggle.IsSelected));
         Assert.StartsWith($"Streaming {AnalogPorts} channels @", _shell.Status, StringComparison.Ordinal);
     }
@@ -421,7 +422,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
             _clock.FireTimers();
 
             Assert.False(_shell.IsStreaming);
-            Assert.Equal("Select at least one channel to stream.", _shell.Status);
+            Assert.Equal("Select at least one input below or on the Channels tab.", _shell.Status);
         }
         finally
         {
@@ -468,6 +469,9 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
             _shell.StreamToggleCommand.Execute(null);
 
             _shell.Channels[0].IsSelected = true;   // still off: Core holds the default
+
+            // No start comes any more, so the status must not promise one.
+            Assert.Equal("The channels changed. Tap Start to stream.", _shell.Status);
         }
         finally
         {
@@ -514,7 +518,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
             _shell.StreamToggleCommand.Execute(null);
 
-            Assert.Equal("Select at least one channel to stream.", _shell.Status);
+            Assert.Equal("Select at least one input below or on the Channels tab.", _shell.Status);
         }
         finally
         {

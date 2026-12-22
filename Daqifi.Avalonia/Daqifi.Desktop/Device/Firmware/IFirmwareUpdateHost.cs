@@ -85,10 +85,6 @@ public interface IFirmwareUpdateHost
     // @port: Daqifi.Desktop.Device.Firmware.IFirmwareUpdateHost.DeviceBeingUpdated
     IStreamingDevice? DeviceBeingUpdated { set; }
 
-    /// <summary>Re-syncs the notification badge count after the coordinator mutates the list.</summary>
-    // @port: Daqifi.Desktop.Device.Firmware.IFirmwareUpdateHost.RefreshNotificationCount
-    void RefreshNotificationCount();
-
     /// <summary>
     /// Presents a firmware error dialog. Dialog presentation (and its UI-thread marshalling) is a
     /// view concern, so the coordinator delegates it here rather than touching WPF directly.

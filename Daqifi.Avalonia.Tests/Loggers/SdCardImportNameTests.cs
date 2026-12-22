@@ -9,7 +9,8 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 
 /// <summary>
 /// Issue #1355: an import from the SD card named its channels AI0 and DI0, where a recording to the app has the
-/// names that the user typed. The record of the log now has the names of the start of the recording.
+/// names that the user typed. The record of the log now has the names of the start of the recording, and
+/// also the colours (#1378): the import gave each channel the default colour of its number.
 /// </summary>
 public sealed class SdCardImportNameTests : IDisposable
 {
@@ -98,6 +99,55 @@ public sealed class SdCardImportNameTests : IDisposable
 
         _store.Bind(Serial, "P001/" + FileName, old);
         Assert.Null(_store.Find(Serial, "P001/" + FileName)!.Names);
+    }
+
+    /// <summary>
+    /// A channel has the colour of the recording. One with no colour in the record, or with a text that
+    /// is not a colour, has the default colour of its number, and the import tells the user nothing.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_channels_have_the_colours_of_the_recording(bool recorded)
+    {
+        var defaults = ColoursOf(await Import(new SdCardSessionImporter.ImportChannelHints(Digital: [1, 3])));
+        var colours = new Dictionary<string, string> { ["AI0"] = "#ff123456", ["DIO1"] = "Red", ["DIO3"] = "not a colour" };
+
+        var result = await Import(new SdCardSessionImporter.ImportChannelHints(Digital: [1, 3], Colors: recorded ? colours : null));
+
+        var expected = new Dictionary<string, string>(defaults);
+        if (recorded) { (expected["AI0"], expected["DI1"]) = ("#ff123456", "Red"); }
+        Assert.Equal(expected, ColoursOf(result));
+        Assert.Equal(string.Empty, result.OutcomeGuidance);
+    }
+
+    /// <summary>
+    /// The colours go through the file, also with a record that is bound to a folder (#1085). Without the
+    /// colours the line is as an older app writes it, and it stays readable.
+    /// </summary>
+    [Fact]
+    public void The_colours_survive_the_file()
+    {
+        var names = new Dictionary<string, string> { ["AI0"] = "Motor temp", ["DIO1"] = "Door" };
+        var colours = new Dictionary<string, string> { ["AI0"] = "#ff123456", ["DIO1"] = "Red" };
+        _store.Record(Serial, "old.bin", new SdCardLogChannels([0], [1], new Dictionary<int, string>(), names));
+        _store.Record(Serial, FileName, new SdCardLogChannels([0], [1], new Dictionary<int, string>(), names, colours));
+        _store.Bind(Serial, "P001/" + FileName, _store.Find(Serial, FileName)!);
+
+        var reopened = new SdCardLogChannelStore(StorePath);
+
+        Assert.Equal(6, File.ReadAllLines(StorePath)[0].Split('\t').Length);
+        Assert.Equal(names, reopened.Find(Serial, "old.bin")!.Names);
+        Assert.Null(reopened.Find(Serial, "old.bin")!.Colors);
+        Assert.Equal(colours, reopened.Find(Serial, FileName)!.Colors);
+        Assert.Equal(colours, reopened.Find(Serial, "P001/" + FileName)!.Colors);
+    }
+
+    private Dictionary<string, string> ColoursOf(SdCardImportResult result)
+    {
+        using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
+        return context.Samples.AsNoTracking().Where(s => s.LoggingSessionID == result.Session.ID)
+            .Select(s => new { s.ChannelName, s.Color }).Distinct().ToDictionary(s => s.ChannelName, s => s.Color);
     }
 
     private Task<SdCardImportResult> Import(SdCardSessionImporter.ImportChannelHints hints)

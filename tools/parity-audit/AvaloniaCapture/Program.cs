@@ -1749,6 +1749,7 @@ internal static partial class AvaloniaCapture
         CheckIpRowHoldsStill(mobile, host);
         CheckConnectionLayout(mobile, host);
         CheckDeviceBarNamesFit(mobile, host);
+        CheckPhoneStatusInView(mobile, host);
         CheckLegendKeepsTraces(mobile, host);
         // Split screen and pop-up windows: see SmallWindowControls.cs (#1302).
         CheckSmallWindowControls(mobile, host);
@@ -1977,14 +1978,15 @@ internal static partial class AvaloniaCapture
             return;
         }
 
-        // Internal seams of the view model (fields, as the unit tests set them).
+        // Internal seams of the shell's DiscoverySweep (fields, as the unit tests set them).
         const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
-        var wifiSeam = typeof(MobileShellViewModel).GetField("CreateWifiFinder", flags)!;
-        var mdnsSeam = typeof(MobileShellViewModel).GetField("CreateMdnsFinder", flags)!;
-        var (wifi, mdns) = (wifiSeam.GetValue(vm), mdnsSeam.GetValue(vm));
+        var sweep = typeof(MobileShellViewModel).GetProperty("Discovery", flags)!.GetValue(vm)!;
+        var wifiSeam = sweep.GetType().GetField("CreateWifiFinder", flags)!;
+        var mdnsSeam = sweep.GetType().GetField("CreateMdnsFinder", flags)!;
+        var (wifi, mdns) = (wifiSeam.GetValue(sweep), mdnsSeam.GetValue(sweep));
         var finder = new OfflineWifiFinder();
-        wifiSeam.SetValue(vm, (Func<WifiDeviceFinder>)(() => finder));
-        mdnsSeam.SetValue(vm, (Func<IDeviceFinder?>)(() => null));
+        wifiSeam.SetValue(sweep, (Func<WifiDeviceFinder>)(() => finder));
+        mdnsSeam.SetValue(sweep, (Func<IDeviceFinder?>)(() => null));
         try
         {
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -2002,8 +2004,8 @@ internal static partial class AvaloniaCapture
         }
         finally
         {
-            wifiSeam.SetValue(vm, wifi);
-            mdnsSeam.SetValue(vm, mdns);
+            wifiSeam.SetValue(sweep, wifi);
+            mdnsSeam.SetValue(sweep, mdns);
         }
     }
 
@@ -2123,9 +2125,9 @@ internal static partial class AvaloniaCapture
                     // import, Import all and CSV export, with a six-digit count.
                     string[] messages =
                     [
-                        $"Importing {file} (P001)... 145,360 samples",
-                        $"Importing {file} (P002) (12/78)... 145,360 samples",
-                        $"Exporting {file} (P001)... 145,360 samples",
+                        $"Importing {file} (P001)...\n145,360 samples",
+                        $"Importing file 12 of 78: {file} (P002)...\n145,360 samples",
+                        $"Exporting {file} (P001)...\n145,360 samples",
                     ];
                     var busyParts = new List<string>();
                     foreach (var message in messages)
@@ -2821,7 +2823,9 @@ internal static partial class AvaloniaCapture
 
     // ---- Desktop: a recording shows on every pane (#1265) ----
     //
-    // Turns REC on with no device, as a user does, and looks at each tab at 1440x900 and at the
+    // Turns REC on with no device, as a user does. Until the first sample, the header and the tab must
+    // say that the recording waits, and no red dot, REC ON or clock may show (#1108). Then puts a
+    // sample on the plot, and looks at each tab at 1440x900 and at the
     // window's minimum size: the red dot and the clock under the Live Graph label must be whole,
     // must not cover the label, and must move no tab. A screen reader must find "Recording" in the
     // tab. Logged Data has no session, so it must say that a recording runs. After REC off the dot
@@ -2851,11 +2855,37 @@ internal static partial class AvaloniaCapture
             var topsWithout = TabTops();
             if (Rail() is not { IsEffectivelyVisible: false }) { wrong.Add("the dot shows with no recording"); }
 
+            // An earlier check can leave the logger in Log to Device mode, in which nothing waits.
+            Daqifi.Desktop.Logger.LoggingManager.Instance.CurrentMode = Daqifi.Desktop.Models.LoggingMode.Stream;
             vm.IsRecording = true;
             // The app saves the session row and starts the devices on another thread, and a REC off
             // in that time waits for the start to end. On a busy machine that takes seconds (#1329).
             if (!PumpUntil(() => !vm.IsStartingRun)) { wrong.Add("the start of the recording did not end"); }
             if (!vm.IsRecording) { wrong.Add("the recording did not start"); }
+
+            bool Recorded() => Shows("REC ON") || Shows("REC") || Shows("ELAPSED") || Shows(vm.LoggingElapsed);
+            if (!Shows("WAITING FOR THE FIRST SAMPLE") || !Shows("REC WAITING") || !Shows("WAITING") || Recorded())
+            {
+                wrong.Add("before the first sample, the window does not say that the recording waits");
+            }
+
+            vm.Plotter.Log(new Daqifi.Desktop.Channel.DataSample
+            {
+                ChannelName = "AI0", DeviceName = "Nyquist", DeviceSerialNo = SeedSerialNumber,
+                Type = Daqifi.Core.Channel.ChannelType.Analog, Color = "#FFD32F2F", Value = 1,
+                TimestampTicks = 638000000000000000
+            });
+            // The plot takes its samples on a dispatcher timer, and Pump() does not run timers.
+            for (var i = 0; i < 100 && vm.IsWaitingForFirstSample; i++)
+            {
+                using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+                Dispatcher.UIThread.MainLoop(stop.Token);
+            }
+            Pump();
+            if (!Shows("REC ON") || !Shows("ELAPSED") || Shows("REC WAITING") || Shows("WAITING"))
+            {
+                wrong.Add("after the first sample, the window does not say REC ON");
+            }
 
             foreach (var (width, height) in new[] { DesktopSize, minimum })
             {

@@ -298,13 +298,6 @@ internal class FakeFirmwareUpdateHost : IFirmwareUpdateHost
 
     public DesktopStreamingDevice? DeviceBeingUpdated { get; set; }
 
-    /// <summary>The badge, re-synced as the shell does it: only when the coordinator asks.</summary>
-    public int NotificationCount { get; private set; }
-
-    public int RefreshCount { get; private set; }
-
-    public bool NotificationCountRefreshed => RefreshCount > 0;
-
     /// <summary>The answer to the confirmation in front of a write (issue #564).</summary>
     public bool Answer { get; set; } = true;
 
@@ -334,12 +327,6 @@ internal class FakeFirmwareUpdateHost : IFirmwareUpdateHost
 
     /// <summary>Replaces the list, so a check that is still running keeps the one it read.</summary>
     public void SetConnectedDevices(params DesktopStreamingDevice[] devices) => ConnectedDevices = [.. devices];
-
-    public void RefreshNotificationCount()
-    {
-        RefreshCount++;
-        NotificationCount = Notifications.Count;
-    }
 
     public void ShowFirmwareError(string message) => ErrorMessages.Add(message);
 

@@ -499,14 +499,8 @@ public sealed class DeleteReplacedSessionTests : IDisposable
         return result.Session;
     }
 
-    /// <summary>The Logged Data plot. It has no UI thread here, so its actions run at once.</summary>
-    private DatabaseLogger PlotLogger(IDbContextFactory<LoggingContext>? contexts = null)
-    {
-        var logger = new DatabaseLogger(contexts ?? TestDatabase.Contexts(DatabasePath));
-        typeof(DatabaseLogger).GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
-        return logger;
-    }
+    private DatabaseLogger PlotLogger(IDbContextFactory<LoggingContext>? contexts = null) =>
+        new(contexts ?? TestDatabase.Contexts(DatabasePath));
 
     private List<string> StoredSerials(int id)
     {

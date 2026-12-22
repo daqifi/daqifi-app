@@ -30,6 +30,13 @@ public partial class ErrorDialogViewModel : ObservableObject
     // Downstream-only: upstream's icon is fixed in the view.
     [ObservableProperty]
     private bool _isGoodNews;
+
+    /// <summary>
+    /// True for an event that is not a failure of the app, such as a pulled cable (issue #888): the
+    /// alert icon is amber, not red.
+    /// </summary>
+    // Downstream-only: upstream's icon is fixed in the view.
+    public bool IsWarning { get; init; }
     #endregion
 
     #region Constructor

@@ -44,17 +44,15 @@ public class BootloaderWatcherFlashStateTests
     /// <summary>
     /// Starts the watcher and lets it grab one bootloader, returning once the hold is established.
     ///
-    /// The wait is on the fake hold's own call count rather than on <c>watcher.Bootloaders</c>: the
-    /// bound collection is mutated through <c>Dispatcher.UIThread</c>, which outside a running Avalonia
-    /// app binds to whichever thread touched it first and is never pumped, so the row may legitimately
-    /// never appear in a test host. Nothing here depends on the UI projection.
+    /// The wait is on the fake hold rather than on <c>watcher.Bootloaders</c>: nothing in this class
+    /// depends on the list that the user sees. <see cref="BootloaderWatcherListTests"/> covers the list.
     /// </summary>
     private async Task<BootloaderWatcher> CreateStartedWatcherHoldingAsync(string devicePath)
     {
         var watcher = CreateWatcher();
         watcher.Start();
         _discovery.Raise(devicePath, "DAQiFi Bootloader");
-        await WaitUntilAsync(() => _holds.TryGetValue(devicePath, out var hold) && hold.IsHolding);
+        await Eventually.True(() => _holds.TryGetValue(devicePath, out var hold) && hold.IsHolding);
         return watcher;
     }
 
@@ -284,22 +282,6 @@ public class BootloaderWatcherFlashStateTests
         await flashLease.DisposeAsync();
         Assert.True(_discovery.IsRunning);
         Assert.False(watcher.IsFlashInProgress);
-    }
-
-    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 5000)
-    {
-        var deadline = DateTime.UtcNow + TimeSpan.FromMilliseconds(timeoutMs);
-        while (DateTime.UtcNow < deadline)
-        {
-            if (condition())
-            {
-                return;
-            }
-
-            await Task.Delay(10);
-        }
-
-        Assert.Fail($"Condition was not met within {timeoutMs} ms.");
     }
 
     #region Fakes

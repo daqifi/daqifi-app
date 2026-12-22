@@ -274,7 +274,7 @@ public sealed class SdCardImportScalingTests : IDisposable
         Assert.StartsWith("The scale expression of the recording gave no valid result for any reading", result.OutcomeGuidance);
         Assert.Equal(
             $"The scale expression of the recording gave no valid result for any reading in {FileName}, so no CSV was written.",
-            DeviceLogsViewModel.DescribeCsvExport(FileName, "out.csv", written: false, result).Message);
+            SdCardImportReport.DescribeCsvExport(FileName, "out.csv", written: false, result).Message);
     }
 
     /// <summary>
@@ -287,7 +287,10 @@ public sealed class SdCardImportScalingTests : IDisposable
         Record(new() { [0] = Scale });
         var timePoints = SdCardSessionImporter.BatchSize * 2;
         List<IReadOnlyList<RecordedChannel>> lists = [];
-        var progress = new InlineProgress(_ => lists.Add(ListOf(sessionId: null)));
+        var progress = new InlineProgress(report =>
+        {
+            if (report.SamplesProcessed > 0) { lists.Add(ListOf(sessionId: null)); }
+        });
 
         var result = await Importer().ImportFromDeviceAsync(Device(timePoints: timePoints), FileName, progress);
 
@@ -349,6 +352,36 @@ public sealed class SdCardImportScalingTests : IDisposable
         File.WriteAllText(StorePath, $"{Serial}\t{FileName}\t0,1\t\t{scales}\n");
 
         Assert.Null(_store.Find(Serial, FileName));
+    }
+
+    #endregion
+
+    #region What the download reports (#1252)
+
+    /// <summary>
+    /// Each chunk that Core reports reaches the caller, and the end of the download is its own report:
+    /// the parse can take seconds before its first batch, and the caller must not say "Downloading" then.
+    /// </summary>
+    [Fact]
+    public async Task The_bytes_of_the_download_are_reported_and_then_its_end()
+    {
+        var device = Device();
+        var download = device.OnDownload!;
+        device.OnDownload = (name, ct) =>
+        {
+            foreach (var bytes in new[] { 16_384L, 32_768L })
+            {
+                device.DownloadProgress!.Report(new SdCardTransferProgress { FileName = name, BytesReceived = bytes });
+            }
+
+            return download(name, ct);
+        };
+        var reports = new List<(long?, long)>();
+
+        await Importer().ImportFromDeviceAsync(
+            device, FileName, new InlineProgress(report => reports.Add((report.BytesDownloaded, report.SamplesProcessed))));
+
+        Assert.Equal([(16_384, 0), (32_768, 0), (null, 0), (null, 2 * TimePoints)], reports);
     }
 
     #endregion

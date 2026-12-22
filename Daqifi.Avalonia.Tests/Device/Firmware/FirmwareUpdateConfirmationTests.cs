@@ -294,7 +294,6 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         // No WiFi settings were known before or after the write, so the text cannot say what changed.
         Assert.Equal(FirmwareUpdateMessages.WifiSettingsMayBeErased("Bench Nq1"), notification.Message);
         Assert.False(notification.IsFirmwareUpdate);
-        Assert.Equal(1, _host.RefreshCount);
     }
 
     /// <summary>A failed write changed nothing the user must redo, so it adds no such notification.</summary>

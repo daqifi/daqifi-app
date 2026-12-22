@@ -76,7 +76,6 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.Equal(13, lines.Count);
         Assert.Contains(",AI0 (V)", lines[0]);
         Assert.False(vm.ImportOutcomeIsFailure);
-        Assert.True(vm.ImportOutcomeIsExport);
         Assert.StartsWith($"Exported {TheFile} to picked.csv — 12 samples from 1 channel.", vm.ImportOutcomeMessage);
         Assert.Equal([("Export Complete", vm.ImportOutcomeMessage)], _dialogs.Shown);
         Assert.False(vm.IsBusy);
@@ -276,7 +275,6 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.Equal(1, _downloads);
         Assert.False(File.Exists(destination));
         Assert.True(vm.ImportOutcomeIsFailure);
-        Assert.True(vm.ImportOutcomeIsExport);
         Assert.StartsWith($"Could not export {TheFile}.\n\n", vm.ImportOutcomeMessage);
         Assert.Equal("Export Failed", Assert.Single(_dialogs.Shown).Caption);
         Assert.False(vm.IsBusy);
@@ -319,7 +317,6 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
 
         Assert.False(vm.IsBusy);
         Assert.False(vm.ImportOutcomeIsFailure);
-        Assert.True(vm.ImportOutcomeIsExport);
         Assert.StartsWith($"You cancelled the export of {TheFile}. No CSV was written.", vm.ImportOutcomeMessage);
         Assert.Contains(SdCardDownloadCancelledException.ReconnectAdvice, vm.ImportOutcomeMessage);
         Assert.Equal([("Export Cancelled", vm.ImportOutcomeMessage)], _dialogs.Shown);
@@ -361,17 +358,42 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.Equal(13, File.ReadLines(destination).Count(line => line.Length > 0));
     }
 
-    /// <summary>The next import's notice is an import's again: the export flag does not stick.</summary>
+    /// <summary>
+    /// #1252, with the real importer and exporter: the bytes of the download reach the bar, and after
+    /// the download the bar moves again.
+    /// </summary>
     [Fact]
-    public void Dismissing_the_notice_clears_the_export_flag()
+    public async Task A_CSV_export_shows_how_much_of_the_log_arrived()
     {
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, update => update(), _dialogs);
-        _panes.Add(vm);
-        vm.ImportOutcomeIsExport = true;
+        var device = Usb(size: 7_864_320);
+        var download = device.OnDownload!;
+        var clock = new Views.ManualClock();
+        DeviceLogsViewModel vm = null!;
+        var seen = new List<(string, int?, bool)>();
+        device.OnDownload = async (name, ct) =>
+        {
+            device.DownloadProgress!.Report(new SdCardTransferProgress { FileName = name, BytesReceived = 2_202_010 });
+            clock.FireTimers();
+            seen.Add((vm.BusyMessage, vm.BusyPercent, vm.IsBusyBarMoving));
+            return await download(name, ct);
+        };
+        vm = await OpenPane();
+        vm.BusyClock = clock;
+        var destination = Path.Combine(_directory, "bar.csv");
+        vm.PickCsvFile = name => Pick(name, destination);
+        vm.LocalPathOf = _ =>
+        {
+            clock.FireTimers(); // after the export
+            if (vm.IsBusy) { seen.Add((vm.BusyMessage, vm.BusyPercent, vm.IsBusyBarMoving)); }
+            return destination;
+        };
 
-        vm.ClearImportOutcomeCommand.Execute(null);
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
 
-        Assert.False(vm.ImportOutcomeIsExport);
+        Assert.Contains(($"Downloading {TheFile}...\n{2.1:0.0} of {7.5:0.0} MB", 28, false), seen);
+        Assert.Equal(($"Exporting {TheFile}...\n12 samples", (int?)null, true), seen[^1]);
+        Assert.Null(vm.BusyPercent);
+        Assert.Equal(0, clock.LiveTimers);
     }
 
     /// <summary>
@@ -423,40 +445,38 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     [Fact]
     public void The_outcomes_say_what_was_written()
     {
-        var empty = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false, Result(persisted: false, samples: 0));
+        var empty = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: false, Result(persisted: false, samples: 0));
         Assert.False(empty.IsFailure);
         Assert.Equal($"{TheFile} holds no samples, so no CSV was written.", empty.Message);
 
-        var nan = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false,
+        var nan = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: false,
             Result(persisted: false, samples: 0, dropped: 5));
         Assert.False(nan.IsFailure);
         Assert.Equal($"Every reading in {TheFile} was NaN (it had no numeric value), so no CSV was written.", nan.Message);
 
         // The samples were read but the private session could not be finished: this computer's fault.
-        var unfinished = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false,
+        var unfinished = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: false,
             Result(persisted: false, samples: 24, guidance: "The samples were imported, but the session could not be recorded as finished."));
         Assert.True(unfinished.IsFailure);
         Assert.Equal("Export Failed", unfinished.Title);
         Assert.StartsWith($"Could not export {TheFile}. Its samples were read, but this computer could not finish", unfinished.Message);
         Assert.DoesNotContain("session", unfinished.Message);
 
-        var unwritten = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false, Result(persisted: true, samples: 24));
+        var unwritten = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: false, Result(persisted: true, samples: 24));
         Assert.True(unwritten.IsFailure);
         Assert.StartsWith("Could not write a.csv. Nothing was saved.", unwritten.Message);
 
-        var raw = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: true,
+        var raw = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: true,
             Result(persisted: true, samples: 24, channels: 2, guidance: SdCardSessionImporter.CalibrationUnknownRawCounts));
         Assert.False(raw.IsFailure);
         Assert.Equal(
             $"Exported {TheFile} to a.csv — 24 samples from 2 channels.\n\n{SdCardSessionImporter.CalibrationUnknownRawCounts}",
             raw.Message);
 
-        var lost = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false,
+        var lost = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: false,
             Result(persisted: true, samples: 24), earlierContentLost: true);
         Assert.True(lost.IsFailure);
         Assert.StartsWith("Could not write a.csv, and its earlier content could not be put back.", lost.Message);
-
-        Assert.All([empty, nan, unfinished, unwritten, lost, raw], outcome => Assert.True(outcome.IsExport));
     }
 
     #region Helpers
@@ -540,11 +560,11 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         }
     }
 
-    private RecordingStreamingDevice Usb(ConnectionType connectionType = ConnectionType.Usb, string? relativePath = null)
+    private RecordingStreamingDevice Usb(ConnectionType connectionType = ConnectionType.Usb, string? relativePath = null, long? size = null)
     {
         var device = new RecordingStreamingDevice(Serial, connectionType)
         {
-            SdCardFiles = [new SdCardFile { FileName = TheFile, RelativePath = relativePath ?? TheFile }],
+            SdCardFiles = [new SdCardFile { FileName = TheFile, RelativePath = relativePath ?? TheFile, SizeInBytes = size }],
             SdCardConfiguration = new SdCardDeviceConfiguration
             {
                 AnalogPortCount = 16,

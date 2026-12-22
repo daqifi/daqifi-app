@@ -173,6 +173,13 @@
             <Setter Property="Foreground" Value="{DynamicResource StatusRed}"/>
         </Style>
 
+        <!-- REC is on and the stream has sent no sample, so nothing is recorded yet (#1108). -->
+        <Style Selector="TextBlock.loggingStatus.on.waiting">
+            <Setter Property="Text" Value="REC WAITING"/>
+            <Setter Property="(AutomationProperties.Name)" Value="Recording waits for the first sample"/>
+            <Setter Property="Foreground" Value="{DynamicResource StatusAmber}"/>
+        </Style>
+
         <!-- START/STOP (#845): the button's UIA Name says what a press does, as its label does. -->
         <Style Selector="Button.streamToggle">
             <Setter Property="(AutomationProperties.Name)" Value="Start live preview"/>
@@ -243,10 +250,31 @@
                             IsVisible="{Binding IsLogging}">
 
                     <!-- Run state (#845): LIVE in green while a preview streams and records
-                         nothing; REC in red while a session (or the device's SD card) records. -->
+                         nothing; REC in red while a session (or the device's SD card) records. Until the
+                         first sample of a stream, neither: the header says that it waits (#1108). -->
                     <StackPanel Orientation="Horizontal"
                                 VerticalAlignment="Center"
-                                IsVisible="{Binding IsPreviewing}">
+                                IsVisible="{Binding IsWaitingForFirstSample}">
+                        <Rectangle Width="7" Height="7"
+                                   Fill="{DynamicResource StatusAmber}"
+                                   Margin="0,0,6,0"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock Text="WAITING FOR THE FIRST SAMPLE"
+                                   AutomationProperties.AutomationId="RunStateWaitingText"
+                                   FontSize="10"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource StatusAmber}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,20,0"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal"
+                                VerticalAlignment="Center">
+                        <StackPanel.IsVisible>
+                            <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                <Binding Path="IsPreviewing"/>
+                                <Binding Path="!IsWaitingForFirstSample"/>
+                            </MultiBinding>
+                        </StackPanel.IsVisible>
                         <Ellipse Width="7" Height="7"
                                  Fill="{DynamicResource StatusGreen}"
                                  Margin="0,0,6,0"
@@ -260,8 +288,13 @@
                                    Margin="0,0,20,0"/>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal"
-                                VerticalAlignment="Center"
-                                IsVisible="{Binding IsRecording}">
+                                VerticalAlignment="Center">
+                        <StackPanel.IsVisible>
+                            <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                <Binding Path="IsRecording"/>
+                                <Binding Path="!IsWaitingForFirstSample"/>
+                            </MultiBinding>
+                        </StackPanel.IsVisible>
                         <Ellipse Width="7" Height="7"
                                  Fill="{DynamicResource StatusRed}"
                                  Margin="0,0,6,0"
@@ -331,14 +364,16 @@
                         <TextBlock Text="  ·  "
                                    FontSize="11"
                                    Foreground="{DynamicResource TextTertiary}"
-                                   VerticalAlignment="Center"/>
+                                   VerticalAlignment="Center"
+                                   IsVisible="{Binding !IsWaitingForFirstSample}"/>
                     </StackPanel>
 
-                    <!-- Elapsed time (both modes). The digits change every second, so they use the
+                    <!-- Elapsed time (both modes), from the first sample of a stream (#1108). The digits change every second, so they use the
                          monospace font stack: plain Consolas falls back to a proportional font on
                          macOS, and the chip would then shift sideways on every tick. -->
                     <StackPanel Orientation="Horizontal"
-                                VerticalAlignment="Center">
+                                VerticalAlignment="Center"
+                                IsVisible="{Binding !IsWaitingForFirstSample}">
                         <TextBlock Text="ELAPSED"
                                    FontSize="9"
                                    FontWeight="SemiBold"
@@ -566,7 +601,8 @@
                                FontWeight="SemiBold"
                                Margin="0,0,8,0"
                                Classes="loggingStatus"
-                               Classes.on="{Binding IsRecording}"/>
+                               Classes.on="{Binding IsRecording}"
+                               Classes.waiting="{Binding IsWaitingForFirstSample}"/>
                     <ToggleButton IsChecked="{Binding IsRecording, Mode=TwoWay}"
                                   AutomationProperties.AutomationId="StartLoggingToggle"
                                   IsEnabled="{Binding CanToggleRecording, Mode=OneWay}"
@@ -601,8 +637,8 @@
                     </oxy:PlotView.IsVisible>
                     <!-- On a Windows touch screen a one-finger drag pans and a pinch zooms (#1174),
                          and like a mouse pan it holds the live view (#499). The stock controller only
-                         shows the tracker for a finger. The mouse, wheel and key gestures stay the
-                         stock ones. -->
+                         shows the tracker for a finger. A click shows the nearest recorded sample
+                         (#1212). The other mouse, wheel and key gestures stay the stock ones. -->
                     <oxy:PlotView.Controller>
                         <views:TouchPlotController KeepsDataInView="False"/>
                     </oxy:PlotView.Controller>

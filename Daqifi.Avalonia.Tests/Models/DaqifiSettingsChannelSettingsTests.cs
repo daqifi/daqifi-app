@@ -28,6 +28,31 @@ public sealed class DaqifiSettingsChannelSettingsTests : IDisposable
         try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
     }
 
+    /// <summary>
+    /// A profile changes the settings of many inputs at once (#999). The file is written one time, at
+    /// the end, also when a change throws. A later change is saved at once again.
+    /// </summary>
+    [Fact]
+    public void Many_changes_at_once_are_saved_one_time_at_the_end()
+    {
+        var settings = NewSettings();
+        var before = File.ReadAllText(SettingsPath);
+
+        Assert.Throws<InvalidOperationException>(() => settings.SaveChannelSettingsOnce(() =>
+        {
+            settings.RememberChannelSettings("SN-999", ChannelType.Analog, 1, TempProbe);
+            settings.RememberChannelSettings("SN-999", ChannelType.Analog, 2, TempProbe);
+            Assert.Equal(before, File.ReadAllText(SettingsPath));
+            throw new InvalidOperationException();
+        }));
+
+        Assert.Equal(TempProbe, NewSettings().RememberedChannelSettings("SN-999", ChannelType.Analog, 1));
+        Assert.Equal(TempProbe, NewSettings().RememberedChannelSettings("SN-999", ChannelType.Analog, 2));
+
+        settings.RememberChannelSettings("SN-999", ChannelType.Analog, 2, null);
+        Assert.Null(NewSettings().RememberedChannelSettings("SN-999", ChannelType.Analog, 2));
+    }
+
     [Fact]
     public void The_settings_of_an_input_survive_a_restart()
     {

@@ -309,6 +309,9 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
         Assert.Equal(DeviceLostNotice.Title, notice.Title);
         Assert.EndsWith("Plug the cable in again. The app then connects the device again.", notice.ErrorMessage);
         Assert.False(notice.IsGoodNews);
+        // A pulled cable is not a failure of the app, so the icon is amber, not red.
+        Assert.True(notice.IsWarning);
+        Assert.False(new ErrorDialogViewModel("A real error").IsWarning);
         Assert.True(reconnector.IsWatching);
 
         await reconnector.PollOnceAsync();
