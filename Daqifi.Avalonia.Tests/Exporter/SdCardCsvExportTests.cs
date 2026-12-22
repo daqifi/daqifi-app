@@ -195,7 +195,7 @@ public sealed class SdCardCsvExportTests : IDisposable
         Assert.False(File.Exists(path));
         Assert.Equal(
             $"Every reading in {FileName} was NaN (it had no numeric value), so no CSV was written.",
-            DeviceLogsViewModel.DescribeCsvExport(FileName, "nan.csv", written: false, result).Message);
+            SdCardImportReport.DescribeCsvExport(FileName, "nan.csv", written: false, result).Message);
     }
 
     #region Helpers

@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Globalization;
-using System.Reflection;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Microsoft.EntityFrameworkCore;
@@ -106,9 +105,6 @@ public sealed class SessionDurationListTests : IDisposable
         var session = StoreSession(1, channels: 4, readings: 956);
 
         using var logger = new DatabaseLogger(_contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
 
         logger.DisplayLoggingSession(session);
         Assert.Equal(4, logger.CurrentSessionChannelCount);
@@ -149,9 +145,6 @@ public sealed class SessionDurationListTests : IDisposable
         Assert.Equal(expected, session.SampleCountTooltip);
 
         using var logger = new DatabaseLogger(_contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
         logger.DisplayLoggingSession(session);
         Assert.Equal(expected, logger.CurrentSessionSampleCountTooltip);
         Assert.DoesNotContain("each", logger.CurrentSessionSampleCountTooltip, StringComparison.Ordinal);

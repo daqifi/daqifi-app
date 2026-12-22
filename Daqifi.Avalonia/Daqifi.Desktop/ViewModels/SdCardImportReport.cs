@@ -1,0 +1,228 @@
+using Daqifi.Desktop.Loggers;
+
+namespace Daqifi.Desktop.ViewModels;
+
+/// <summary>What the user is told when an import, an export or a delete of an SD card log ends.</summary>
+/// <param name="Title">The heading of the desktop dialog and of the phone's notice.</param>
+/// <param name="Message">The text that the user reads, the same on both.</param>
+/// <param name="IsFailure">Whether it failed.</param>
+/// <param name="IsWarning">Whether it is shown as a warning (#1346).</param>
+/// <param name="IsCancelled">Whether the user cancelled. The phone's notice is then not green, but the
+/// desktop dialog has no warning icon: the user knows what they did.</param>
+internal sealed record SdCardOutcome(
+    string Title, string Message, bool IsFailure, bool IsWarning = false, bool IsCancelled = false);
+
+/// <summary>
+/// The texts that the user reads after an import or an export of an SD card log. A log with nothing
+/// in it is not a failure: an interrupted recording leaves empty logs, and a card of them must not
+/// read as a card of errors.
+/// </summary>
+internal static class SdCardImportReport
+{
+    /// <summary>A card can hold dozens of empty logs, and their names must not make the dialog taller than the screen.</summary>
+    // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.MAX_LISTED_SKIPPED_FILES
+    private const int MAX_LISTED_SKIPPED_FILES = 5;
+
+    /// <summary>Words an import that did not throw, also when it made no finished session.</summary>
+    internal static SdCardOutcome DescribeImport(string fileName, SdCardImportResult result)
+    {
+        var message = result.SessionPersisted
+            ? $"{(result.HasIncompleteData ? "Partially imported" : "Imported")} {fileName}{CountAndGuidance(result)}"
+            : $"{fileName}: {result.OutcomeGuidance}";
+        var title = !result.HasIncompleteData ? "Import Complete"
+            : result.SessionPersisted ? "Partial Import" : "Incomplete Recording";
+
+        return new SdCardOutcome(title, message + IncompleteData(result) + TimestampWarning(result), IsFailure: false);
+    }
+
+    /// <summary>Words an import that threw.</summary>
+    internal static SdCardOutcome DescribeImportFailure(string fileName, SdCardFailure failure) =>
+        new("Import Failed", $"Could not import {fileName}.\n\n{failure.Guidance}", IsFailure: true);
+
+    /// <summary>Words a CSV export that did not throw (#334).</summary>
+    /// <param name="fileName">The log on the card.</param>
+    /// <param name="destinationName">The full path of the picked file, or its name where it has no path.</param>
+    /// <param name="written">Whether the picked file holds the complete CSV.</param>
+    /// <param name="result">What the import of the log said, or <c>null</c> when it did not run.</param>
+    /// <param name="earlierContentLost">The copy into a file that had content failed, and the
+    /// content could not be put back (#943).</param>
+    internal static SdCardOutcome DescribeCsvExport(
+        string fileName, string destinationName, bool written, SdCardImportResult? result, bool earlierContentLost = false)
+    {
+        if (result is not { SessionPersisted: true })
+        {
+            return DescribeExportOfNothing(fileName, result);
+        }
+
+        if (earlierContentLost)
+        {
+            return new SdCardOutcome(
+                "Export Failed",
+                $"Could not write {destinationName}, and its earlier content could not be put back. " +
+                "A copy of the earlier content is kept in the app's temporary files; its location is in the app log.",
+                IsFailure: true);
+        }
+
+        if (!written)
+        {
+            return new SdCardOutcome(
+                "Export Failed",
+                $"Could not write {destinationName}. Nothing was saved. Make sure that the location can be written to and has free space.",
+                IsFailure: true);
+        }
+
+        return new SdCardOutcome(
+            result.HasIncompleteData ? "Partial Export" : "Export Complete",
+            $"Exported {fileName} to {destinationName}{CountAndGuidance(result)}{IncompleteData(result)}{TimestampWarning(result)}",
+            IsFailure: false);
+    }
+
+    /// <summary>
+    /// The import's own guidance names the session list, which an export does not touch, so these
+    /// cases have their own words.
+    /// </summary>
+    private static SdCardOutcome DescribeExportOfNothing(string fileName, SdCardImportResult? result) => result switch
+    {
+        // The samples were read, but the private session could not be finished: a fault on this
+        // computer, not on the board or the log.
+        { SamplesImported: > 0 } => new SdCardOutcome(
+            "Export Failed",
+            $"Could not export {fileName}. Its samples were read, but this computer could not finish processing them, so no CSV was written. " +
+            "Make sure that the computer has free disk space, then try again.",
+            IsFailure: true),
+        { HasIncompleteData: true } => new SdCardOutcome(
+            "Incomplete Recording",
+            $"{fileName} has no usable readings. No CSV was written.{IncompleteData(result)}",
+            IsFailure: false),
+        { ReadingsNotScaled: > 0 } =>
+            NoCsv($"The scale expression of the recording gave no valid result for any reading in {fileName}"),
+        { ReadingsDropped: > 0 } => NoCsv($"Every reading in {fileName} was NaN (it had no numeric value)"),
+        _ => NoCsv($"{fileName} holds no samples"),
+    };
+
+    private static SdCardOutcome NoCsv(string why) =>
+        new("Export Complete", $"{why}, so no CSV was written.", IsFailure: false);
+
+    /// <summary>
+    /// How much data there is, so that the user can tell a full log from one with a few samples (#521),
+    /// and then the notes of the import. The count is one sample per channel per time point, thus
+    /// the number of channels (#777).
+    /// </summary>
+    private static string CountAndGuidance(SdCardImportResult result)
+    {
+        var samples = $"{result.SamplesImported:N0} {(result.SamplesImported == 1 ? "sample" : "samples")}";
+        var channels = result.ChannelCount > 0
+            ? $" from {result.ChannelCount} {(result.ChannelCount == 1 ? "channel" : "channels")}"
+            : string.Empty;
+        var guidance = result.OutcomeGuidance.Length > 0 ? $"\n\n{result.OutcomeGuidance}" : string.Empty;
+        return $" — {samples}{channels}.{guidance}";
+    }
+
+    private static string IncompleteData(SdCardImportResult result)
+    {
+        if (!result.HasIncompleteData) { return string.Empty; }
+
+        var cut = result.TruncatedFinalRow
+            ? "The recording ends partway through its final set of readings. That incomplete set was left out. "
+            : string.Empty;
+        var skipped = result.RowsSkipped switch
+        {
+            <= 0 => string.Empty,
+            1 => "1 row could not be read and was left out. ",
+            _ => $"{result.RowsSkipped:N0} rows could not be read and were left out. ",
+        };
+        return $"\n\n{cut}{skipped}Keep the original file.";
+    }
+
+    private static string TimestampWarning(SdCardImportResult result) =>
+        result.TimestampQuality.BuildUserWarning() is { } warning ? $"\n\nWarning: {warning}" : string.Empty;
+
+    /// <summary>
+    /// Words the end of an Import All. A batch that the device or the card stopped is a warning with
+    /// its own title: a user who reads "Import Complete" can format a card that still holds the only
+    /// copy of most logs (#1346).
+    /// </summary>
+    internal static SdCardOutcome DescribeImportAll(ImportAllOutcome outcome)
+    {
+        var stopped = !outcome.Cancelled && (outcome.DisconnectedMidBatch || outcome.AbortingFailure != null);
+        var title = outcome.Cancelled ? "Import Cancelled"
+            : stopped ? "Import Stopped"
+            : outcome.PartialFiles.Count == 0 ? "Import Complete"
+            : outcome.ImportedCount > 0 ? "Partial Import" : "Incomplete Recordings";
+        return new SdCardOutcome(title, BuildImportAllSummary(outcome), IsFailure: false,
+            IsWarning: stopped, IsCancelled: outcome.Cancelled);
+    }
+
+    /// <summary>
+    /// The text that ends an Import All. A skipped file is named with the advice for it: it is not a
+    /// fault of the card, and the other files imported.
+    /// </summary>
+    // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.BuildImportAllSummary
+    internal static string BuildImportAllSummary(ImportAllOutcome outcome)
+    {
+        ArgumentNullException.ThrowIfNull(outcome);
+
+        // Why the batch stopped comes directly after the count, before the notes about files (#1346).
+        List<string> paragraphs = [$"Imported {outcome.ImportedCount} of {outcome.TotalCount} files.", .. WhyItStopped(outcome)];
+
+        if (outcome.PartialFiles.Count > 0)
+        {
+            paragraphs.Add("Some readings were left out. Keep these original files." + Listed(
+                outcome.PartialFiles.Select(file => $"{file.Name} — {LeftOut(file.Truncated, file.Skipped)}"),
+                outcome.PartialFiles.Count,
+                ". See the app log for all affected files."));
+        }
+
+        if (outcome.SkippedFiles.Count > 0)
+        {
+            paragraphs.Add($"Skipped {outcome.SkippedFiles.Count} file(s). You can retry any of them on their own from the file list." +
+                           Listed(outcome.SkippedFiles, outcome.SkippedFiles.Count));
+            paragraphs.AddRange(outcome.SkipGuidance);
+        }
+
+        paragraphs.AddRange(outcome.Notices.Select(note => note.Notice + Listed(note.Files, note.Files.Count)));
+
+        if (outcome.TimestampWarningCount > 0)
+        {
+            paragraphs.Add($"Warning: {outcome.TimestampWarningCount} file(s) contain samples with no device timestamp; " +
+                           "those samples were placed at the session start time, so their time spacing is not meaningful.");
+        }
+
+        return string.Join("\n\n", paragraphs);
+    }
+
+    private static IEnumerable<string> WhyItStopped(ImportAllOutcome outcome)
+    {
+        // Import All again would import the kept files a second time, so with a kept file it is not
+        // the advice.
+        const string importTheRest =
+            " The imported files are kept. You can import the remaining files one at a time from the file list.";
+        var keptFiles = outcome.ImportedCount > 0 || outcome.PartialFiles.Count > 0;
+
+        if (outcome.Cancelled)
+        {
+            yield return "Import stopped: you cancelled it." + importTheRest;
+            if (outcome.CancelledDuringDownload) { yield return SdCardDownloadCancelledException.ReconnectAdvice; }
+        }
+        else if (outcome.DisconnectedMidBatch)
+        {
+            yield return "Import stopped early: the device disconnected. Reconnect it" +
+                         (keptFiles ? "." + importTheRest : " and run Import All again.");
+        }
+        else if (outcome.AbortingFailure is { } failure)
+        {
+            yield return $"Import stopped at {outcome.AbortedOnFile}: {failure.Guidance}{(keptFiles ? importTheRest : string.Empty)}";
+        }
+    }
+
+    private static string LeftOut(bool truncated, int skipped) => string.Join(", ", new[]
+    {
+        truncated ? "incomplete final record" : null,
+        skipped > 0 ? $"{skipped:N0} unreadable {(skipped == 1 ? "row" : "rows")}" : null,
+    }.OfType<string>());
+
+    /// <summary>The first few of <paramref name="lines"/>, one on each line, and how many more there are.</summary>
+    private static string Listed(IEnumerable<string> lines, int count, string afterMore = "") =>
+        string.Concat(lines.Take(MAX_LISTED_SKIPPED_FILES).Select(line => $"\n  • {line}")) +
+        (count > MAX_LISTED_SKIPPED_FILES ? $"\n  • ...and {count - MAX_LISTED_SKIPPED_FILES} more{afterMore}" : string.Empty);
+}

@@ -1,4 +1,3 @@
-using System.Reflection;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
@@ -48,9 +47,6 @@ public sealed class SessionSaveConfirmationTests : IDisposable
             MarshalToUiThread = action => action(),
         };
         _writer = new DatabaseLogger(_writerContexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(_writer, (Action<Action>)(action => action()));
         _manager.AddLogger(_writer);
         _manager.Subscribe(_channel);
     }

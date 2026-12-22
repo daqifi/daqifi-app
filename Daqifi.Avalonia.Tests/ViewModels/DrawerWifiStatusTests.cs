@@ -237,7 +237,7 @@ public class DrawerWifiStatusTests
         device.Script.Enqueue(WifiLinkState.Initializing);
         device.Script.Enqueue(WifiLinkState.NoLink);
         device.Script.Enqueue(WifiLinkState.Connected);
-        shell.NetworkSettingsApplied = true;
+        shell.NetworkSettings.Applied = true;
 
         await WaitFor(() => device.WifiLinkState == WifiLinkState.Connected, "The poll must reach the link.");
         Assert.Equal(Joined, pane.WifiStatusText);
@@ -246,6 +246,62 @@ public class DrawerWifiStatusTests
         // Connected, so a poll that went on would read again.
         await Task.Delay(TimeSpan.FromMilliseconds(100));
         Assert.Equal(5, device.Reads);
+    }
+
+    /// <summary>
+    /// Review of PR #1383: the result of an apply belongs to the device that got the settings. When
+    /// the drawer shows a different device at the end of the apply, that device must not say
+    /// "Settings applied" or show the failure, and its WiFi did not restart.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("The device refused the settings.")]
+    public async Task An_apply_that_ends_after_a_change_of_device_shows_nothing_for_the_new_device(string? failure)
+    {
+        var shell = new DaqifiViewModel(new NullDialogService());
+        var first = new ScriptedWifiDevice(WifiLinkState.NoLink) { Connected = true };
+        var second = new ScriptedWifiDevice(WifiLinkState.NoLink) { Connected = true };
+        using var pane = new DevicesPaneViewModel(shell)
+        {
+            ProbeReachableAsync = NoAnswer,
+            WifiStatusPollInterval = TimeSpan.FromMilliseconds(1),
+        };
+        Daqifi.Desktop.Device.IStreamingDevice? sentTo = null;
+        var send = new TaskCompletionSource<string?>();
+        shell.NetworkSettings.Send = device =>
+        {
+            sentTo = device;
+            return send.Task;
+        };
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(first));
+        var apply = shell.NetworkSettings.ApplyCommand.ExecuteAsync(null);
+        Assert.Same(first, sentTo);
+
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(second));
+        send.SetResult(failure);
+        await apply;
+
+        Assert.False(shell.NetworkSettings.Applied);
+        Assert.Null(shell.NetworkSettings.Error);
+        Assert.False(shell.NetworkSettings.IsApplying);
+        await Task.Delay(TimeSpan.FromMilliseconds(50));
+        Assert.Equal(1, second.Reads);
+    }
+
+    [Fact]
+    public async Task The_result_of_an_apply_goes_when_the_drawer_shows_a_different_device()
+    {
+        var shell = new DaqifiViewModel(new NullDialogService())
+        {
+            SelectedDevice = new ScriptedWifiDevice(WifiLinkState.NoLink) { Connected = true },
+        };
+        shell.NetworkSettings.Send = _ => Task.FromResult<string?>("The device refused the settings.");
+        await shell.NetworkSettings.ApplyCommand.ExecuteAsync(null);
+        Assert.Equal("The device refused the settings.", shell.NetworkSettings.Error);
+
+        shell.SelectedDevice = new ScriptedWifiDevice(WifiLinkState.NoLink);
+
+        Assert.Null(shell.NetworkSettings.Error);
     }
 
     /// <summary>
@@ -267,7 +323,7 @@ public class DrawerWifiStatusTests
         device.Enqueue(WifiLinkState.Connected, "0.0.0.0");
         device.Enqueue(WifiLinkState.Connected, "0.0.0.0");
         device.Enqueue(WifiLinkState.Connected, Address);
-        shell.NetworkSettingsApplied = true;
+        shell.NetworkSettings.Applied = true;
 
         await WaitFor(() => device.IpAddress == Address, "The poll must go on until the address arrives.");
         Assert.Equal(Joined, pane.WifiStatusText);
@@ -295,7 +351,7 @@ public class DrawerWifiStatusTests
 
         device.Enqueue(WifiLinkState.Connected, Address);
         device.Enqueue(WifiLinkState.NoLink, "0.0.0.0");
-        shell.NetworkSettingsApplied = true;
+        shell.NetworkSettings.Applied = true;
 
         await WaitFor(() => device.WifiLinkState == WifiLinkState.NoLink, "The poll must not stop on the first Connected.");
         Assert.Equal("Not connected to WiFi", pane.WifiStatusText);
@@ -312,7 +368,7 @@ public class DrawerWifiStatusTests
             WifiStatusPollInterval = TimeSpan.FromMilliseconds(1),
         };
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
-        shell.NetworkSettingsApplied = true;
+        shell.NetworkSettings.Applied = true;
         await WaitFor(() => device.Reads > 3, "The poll must start.");
 
         pane.CloseSettingsCommand.Execute(null);
@@ -572,6 +628,11 @@ public class DrawerWifiStatusTests
         }
 
         public Exception? Refusal { get; set; }
+
+        /// <summary>APPLY NETWORK SETTINGS needs a connected device; the query does not.</summary>
+        public bool Connected { get; init; }
+
+        public override bool IsConnected => Connected || base.IsConnected;
 
         public int Reads => Volatile.Read(ref _reads);
 
