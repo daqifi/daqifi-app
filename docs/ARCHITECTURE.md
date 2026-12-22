@@ -114,7 +114,7 @@ call returns. `ParkedCommandFollower` tells the app when the command has gone ou
 ## The SD card
 
 1. `AbstractStreamingDevice.StartSdCardLogging` starts a log. It needs USB. The log file does not
-   contain the scale expressions or the names, so `SdCardLogChannelStore` keeps them on the computer.
+   contain the scale expressions, names or colours: `SdCardLogChannelStore` keeps them in the app.
 2. `DeviceLogsViewModel` shows the files of the card, on the desktop and on the phone. It starts the
    import, the CSV export and the delete on a pool thread.
 3. `SdCardFileDownloader` gets the file. It adds a stall limit and sees a lost device.
@@ -177,9 +177,9 @@ Avalonia moves a `PropertyChanged` from a different thread to the UI thread. It 
 
 The test project starts no Avalonia application. Thus:
 
-- `Dispatcher.UIThread.Invoke` can wait forever. A class that must go to the UI thread has a
-  replaceable member for this, for example `LoggingManager.MarshalToUiThread`. Set it in the test.
-  Do the same in a new class.
+- `Dispatcher.UIThread.Invoke` can wait forever. In a new class, go to the UI thread through an
+  instance property of the type `UiThread`, and give it a `TestUiThread` in the test. Some older
+  classes have their own replaceable member, for example `LoggingManager.MarshalToUiThread`.
 - `LoggingManager.Instance` throws until `App.ServiceProvider` exists. Make a `LoggingManager` with
   its internal constructor and a `TestDatabase`. If the code under test reads the instance, call
   `Daqifi.Desktop.App.InitializeMobile()` first.
