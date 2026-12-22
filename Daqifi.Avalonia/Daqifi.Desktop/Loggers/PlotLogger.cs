@@ -1255,14 +1255,15 @@ public partial class PlotLogger : ObservableObject, ILogger
             PlotModel.Series.Clear();
             PlotModelFactory.LayOutValueAxes(PlotModel);
 
-            // A new acquisition starts at the live edge, not in a view held over the last one.
+            // A new acquisition starts at the live edge and shows all of its values, not in a view held
+            // or zoomed over the last one.
             wasPaused = _isPaused;
             _isPaused = false;
             _heldByMove = false;
             _latestX = double.NaN;
             FirstTime = null;
             SetTrackerInterval(double.NaN);
-            PlotModel.Axes[2].Reset();
+            PlotModel.ResetAllAxes();
             ApplyFollowWindowLocked();
             PlotModel.InvalidatePlot(true);
         }

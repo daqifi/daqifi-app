@@ -418,7 +418,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
 
         Assert.True(await WaitUntilAsync(() => { lock (_uiGate) { return !_shell.IsScanning; } }), "The sweep did not end.");
         // In plain words, never the exception's own text (#1177).
-        lock (_uiGate) { Assert.Equal($"Scan failed. {MobileShellViewModel.UnexpectedFailure}", _shell.Status); }
+        lock (_uiGate) { Assert.Equal($"Scan failed. {MobileFailureText.UnexpectedFailure}", _shell.Status); }
         Assert.True(await WaitUntilAsync(() => _scope.Disposed == _scope.Entered), "The faulted sweep left its scope held.");
     }
 

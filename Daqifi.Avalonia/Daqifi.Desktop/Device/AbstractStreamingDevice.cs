@@ -1088,7 +1088,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
             // Clear channels to prevent ghost channels on reconnect (Issue #29)
             AppLogger.Information($"Cleared {DataChannels.Count} channels for device {DeviceSerialNo}");
-            DataChannels.Clear();
+            DataChannels = [];
 
             CleanupConnection();
             return true;
@@ -3254,8 +3254,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             }
         }
 
-        DataChannels.Clear();
-        DataChannels.AddRange(updatedChannels);
+        // A new list, not Clear and AddRange: this is Core's thread, and the UI thread reads the
+        // list with no lock. A read during a rebuild in place gave an empty list or a null entry.
+        DataChannels = updatedChannels;
         SubscribeToCoreSamples(updatedChannels);
     }
 
