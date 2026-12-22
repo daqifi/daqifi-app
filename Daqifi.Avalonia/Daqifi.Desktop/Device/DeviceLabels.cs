@@ -58,11 +58,14 @@ public static class DeviceLabels
         asRead ??= static label => label;
         var labels = devices.Select(d => d.Label).ToArray();
         AddSerialWhereEqual(SerialTail);
-        AddSerialWhereEqual(static serial => DeviceSerials.ToDisplay(serial).Trim());
+        // Again while it changes a label: a friendly name can look like a label made here. Each time at
+        // least one more device gets its full serial, so it ends.
+        while (AddSerialWhereEqual(static serial => DeviceSerials.ToDisplay(serial).Trim())) { }
         return labels;
 
-        void AddSerialWhereEqual(Func<string?, string> serialPart)
+        bool AddSerialWhereEqual(Func<string?, string> serialPart)
         {
+            var before = labels.ToArray();
             // Two serials, not two entries: one device can be there twice while it changes from USB to WiFi.
             var equal = labels.Zip(devices, (label, device) => (Label: asRead(label), device.Serial))
                 .GroupBy(d => d.Label, d => d.Serial, StringComparer.OrdinalIgnoreCase)
@@ -75,6 +78,8 @@ public static class DeviceLabels
                     labels[i] = $"{devices[i].Label} ({serial})";
                 }
             }
+
+            return !labels.SequenceEqual(before);
         }
     }
 

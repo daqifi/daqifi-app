@@ -78,6 +78,17 @@ public class DeviceLabelsTests
         Assert.Equal(["Kiln rig (E898) (0000000000001234)", "Kiln rig (7E2815916200E898)", "Kiln rig (E899)"], labels);
     }
 
+    /// <summary>PR #1395 review: the same with the full serial, which two boards with one name and one tail get.</summary>
+    [Fact]
+    public void A_name_that_holds_a_full_serial_does_not_take_the_label_of_another_device()
+    {
+        var labels = DeviceLabels.Together(
+            [("Rig", "59544"), ("Rig", "125080"), ("Rig (000000000000E898)", "4660")]);
+
+        Assert.Equal(
+            ["Rig (000000000000E898)", "Rig (000000000001E898)", "Rig (000000000000E898) (0000000000001234)"], labels);
+    }
+
     /// <summary>
     /// The live screens and the notices read the label from the device, so the device has it, with a
     /// change event, for as long as the other one is connected.
