@@ -402,7 +402,7 @@ public sealed class StartOffUiThreadTests : IDisposable
         return () => (Volatile.Read(ref saves), Volatile.Read(ref saved), thread);
     }
 
-    private static FieldInfo AppDatabaseField =>
+    internal static FieldInfo AppDatabaseField =>
         typeof(LoggingManager).GetField("_loggingContext", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
     /// <summary>The session rows in the database of <see cref="LoggingManager.Instance"/>.</summary>

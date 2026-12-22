@@ -217,7 +217,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // Disk-space gating + monitoring (pre-logging check, in-session monitor, low/critical handling)
     // lives in the coordinator (issue #592). Created during window init; null in non-window-init
     // construction paths, so callers null-check it exactly as the previous monitor field was.
-    private DiskSpaceMonitorCoordinator? _diskSpaceCoordinator;
+    internal DiskSpaceMonitorCoordinator? DiskSpace { get; set; }
     private CancellationTokenSource? _friendlyNameAppliedCts;
     private DispatcherTimer? _loggingElapsedTimer;
     private RunClock? _runClock;
@@ -463,7 +463,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             LoggingManager.Instance.Active = false;
             ReportClosedRecording(closingRecording);
 
-            _diskSpaceCoordinator?.StopMonitoring();
+            DiskSpace?.StopMonitoring();
             EndRunState();
 
             var stop = LoggingFleet.Stop(ConnectedDevices, _appLogger);
@@ -515,9 +515,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // appropriate dialog) when the disk is critically low, or warns when low-but-not-critical.
         // A preview writes nothing to the disk, so only a recording start is gated (#845).
         warningShown = false;
-        if (!_isPreview && _diskSpaceCoordinator != null)
+        if (!_isPreview && DiskSpace != null)
         {
-            var decision = _diskSpaceCoordinator.EvaluateStartLogging();
+            var decision = DiskSpace.EvaluateStartLogging();
             if (!decision.CanStart)
             {
                 // Notify bindings so TwoWay toggle reverts to false
@@ -575,7 +575,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         if (!_isPreview)
         {
-            _diskSpaceCoordinator?.StartMonitoring(suppressInitialWarning: preSessionWarningShown);
+            DiskSpace?.StartMonitoring(suppressInitialWarning: preSessionWarningShown);
             ReportRefusedScaling();
         }
 
@@ -597,7 +597,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // the ordinary "arm the session, connect a device next" case and stays ON.
         if (start.EveryDeviceRefused)
         {
-            _diskSpaceCoordinator?.StopMonitoring();
+            DiskSpace?.StopMonitoring();
             LoggingManager.Instance.Active = false;
             _isLogging = false;
             EndRunState();
@@ -919,9 +919,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
 
         var suppressInitialWarning = false;
-        if (_diskSpaceCoordinator != null)
+        if (DiskSpace != null)
         {
-            var decision = _diskSpaceCoordinator.EvaluateStartLogging();
+            var decision = DiskSpace.EvaluateStartLogging();
             if (!decision.CanStart)
             {
                 OnPropertyChanged(nameof(IsRecording));
@@ -966,7 +966,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
 
         _recordingReturnsToPreview = true;
-        _diskSpaceCoordinator?.StartMonitoring(suppressInitialWarning);
+        DiskSpace?.StartMonitoring(suppressInitialWarning);
         ReportRefusedScaling();
         RaiseRunStateChanged();
     }
@@ -974,7 +974,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <summary>Closes the session and keeps the stream running as a preview (#845).</summary>
     private void StopRecordingKeepStreaming()
     {
-        _diskSpaceCoordinator?.StopMonitoring();
+        DiskSpace?.StopMonitoring();
         _isPreview = true;
         _recordingReturnsToPreview = false;
         var closingRecording = RecordingAboutToClose();
@@ -1539,7 +1539,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     // pre-logging gate, the in-session monitor, and the low/critical handling and reaches
                     // back through the IDiskSpaceMonitorHost seam (implemented below) to stop logging and
                     // present dialogs.
-                    _diskSpaceCoordinator = new DiskSpaceMonitorCoordinator(
+                    DiskSpace = new DiskSpaceMonitorCoordinator(
                         this,
                         new DiskSpaceMonitor(Common.AppDataPaths.DataDirectory),
                         _appLogger);
@@ -4699,8 +4699,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _appUpdate?.Dispose();
 
         // Disk-space gating/monitoring coordinator (owns the IDiskSpaceMonitor and its subscriptions).
-        _diskSpaceCoordinator?.Dispose();
-        _diskSpaceCoordinator = null;
+        DiskSpace?.Dispose();
+        DiskSpace = null;
 
 
         // Transient device-name "applied" status timer.
