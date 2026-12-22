@@ -6,6 +6,7 @@ using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
+using DiscoveryScan = Daqifi.Desktop.Device.DiscoveryScan;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
 
@@ -1116,16 +1117,7 @@ public class ConnectionDialogDiscoveryFailureTests
 
     #region Harness
 
-    private static int MaxConsecutiveDiscoveryFaults =>
-        GetPrivateConstant(nameof(MaxConsecutiveDiscoveryFaults));
-
-    private static int GetPrivateConstant(string name)
-    {
-        var field = typeof(ConnectionDialogViewModel).GetField(
-            name, BindingFlags.NonPublic | BindingFlags.Static);
-        Assert.NotNull(field);
-        return (int)field.GetRawConstantValue()!;
-    }
+    private const int MaxConsecutiveDiscoveryFaults = DiscoveryScan.MaxConsecutiveFaults;
 
     private static Task<IEnumerable<IDeviceInfo>> NoDevices() =>
         Task.FromResult(Enumerable.Empty<IDeviceInfo>());
