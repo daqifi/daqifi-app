@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -48,6 +49,10 @@ public partial class MobileShellView : UserControl
     /// shapes it anew four times a second. A pan, a pinch or the cursor redraws the plot at once.
     /// </summary>
     internal const long FrozenRedrawIntervalMs = 250;
+
+    /// <summary>The stream button's label where the full one does not fit: "Stop recording" gives "STOP".</summary>
+    public static readonly FuncValueConverter<string?, string> FirstWordInCapitals =
+        new(text => (text ?? "").Split(' ')[0].ToUpperInvariant());
 
     private readonly DispatcherTimer _renderTimer;
     private readonly ViewAttachmentLifetime<MobileShellViewModel> _lifetime;
@@ -254,6 +259,9 @@ public partial class MobileShellView : UserControl
     /// </summary>
     internal const double MinTracesHeight = 16;
 
+    /// <summary>The trace height that a small landscape window keeps, with a scroll if it must (#1302).</summary>
+    private const double SmallWindowTracesHeight = 80;
+
     /// <summary>
     /// Lowers the plot's floor in a portrait stream so that the bottom of the plot, where REC is,
     /// stays inside the visible part of the page (review of PR #1202).
@@ -268,24 +276,30 @@ public partial class MobileShellView : UserControl
     /// plot's own legend and axes (<see cref="LivePlot.ChromeHeight"/>) plus that trace height: a
     /// fixed 300 px went back to 360 px when 6 px were missing, with the system bars (review of
     /// PR #1202). The top of the plot does not depend on its height, so the next layout pass
-    /// settles. The landscape style sets its own floor.
+    /// settles. The style with the stream button in the device row
+    /// sets its own floor.
     /// </remarks>
     private void FitStreamPlotFloor()
     {
         var viewport = ShellScroll.Viewport.Height;
         if (viewport <= 0 || PlotArea.TranslatePoint(default, ShellColumn) is not { } top) { return; }
         // The legend and the axes, from the last render. Before any render, no floor below the most.
-        var least = Plot.ChromeHeight > 0 ? Plot.ChromeHeight + MinTracesHeight : PlotFloorMax;
+        // In a small window ("wide" with no button in the row) a strip of 16 px says nothing, and the
+        // stop button is above the plot, so the page scrolls to a useful plot instead (#1302).
+        var traces = Classes.Contains("wide") ? SmallWindowTracesHeight : MinTracesHeight;
+        var least = Plot.ChromeHeight > 0 ? Plot.ChromeHeight + traces : PlotFloorMax;
         // A lower plot that still leaves REC below the page gives the traces away for nothing.
         var room = Math.Floor(viewport - top.Y);
-        var floor = room >= least ? Math.Min(room, PlotFloorMax) : PlotFloorMax;
+        // With no room the page scrolls. In a small window (#1302) the plot is then as high as the
+        // window, not 360 px, so that one scroll shows all of it when the legend permits.
+        var floor = Math.Min(room >= least ? room : Math.Max(least, viewport), PlotFloorMax);
         if (Resources.TryGetValue(StreamPlotFloorKey, out var current) && current is double now && now == floor) { return; }
         Resources[StreamPlotFloorKey] = floor;
     }
 
     /// <summary>
     /// Sets the "wide" class in landscape, the same test <see cref="MobileMainView"/> uses for its
-    /// side rail. The styles in the view put the stream button beside the device bar then (#796).
+    /// side rail. The styles in the view give a stream the whole screen then (#796).
     /// </summary>
     protected override void OnSizeChanged(SizeChangedEventArgs e)
     {
@@ -317,6 +331,13 @@ public partial class MobileShellView : UserControl
     {
         var scale = Math.Max(1, TextScale(BodyFontSize));
         Classes.Set("rateInRow", PutsRateInDeviceRow(size, scale));
+        var buttonInRow = PutsButtonInDeviceRow(size);
+        Classes.Set("buttonInRow", buttonInRow);
+        Classes.Set("tight", size.Width < (buttonInRow ? ButtonInDeviceRowWidth * scale : TightWidth));
+        var stackDevice = size.Width < StackDeviceWidth * scale;
+        Classes.Set("stackDevice", stackDevice);
+        // Above the device card, the button needs 60 px of height. Under the card it needs 160.
+        Classes.Set("buttonFirst", stackDevice || (!buttonInRow && size.Height < 200 * scale));
         // Reserve the space for a full IPv4 address, the port, Connect and margins
         // before the user types. Changing the text must never move a button (#1050).
         Classes.Set("stackAddress", size.Width < 400 * scale);
@@ -348,6 +369,38 @@ public partial class MobileShellView : UserControl
     /// </summary>
     internal static bool PutsRateInDeviceRow(Size size, double textScale) =>
         size.Width > size.Height && size.Width >= RateInDeviceRowWidth * Math.Max(1, textScale);
+
+    /// <summary>
+    /// The least width of this view, at the designed text size, that holds the device bar and the
+    /// stream button in one row while streaming (#1302): 40 px of padding, about 310 px of device
+    /// bar with the whole name, a gap of 10 px and 180 px of button.
+    /// </summary>
+    internal const double ButtonInDeviceRowWidth = 540;
+
+    /// <summary>
+    /// Whether the stream button goes beside the device bar: in landscape, and only when the row is
+    /// wide enough. In Android split screen and in a pop-up window the view is often wider than it
+    /// is high and only 250 to 480 dp wide; the button is then under the bar, as in portrait, so
+    /// that it cannot cover Disconnect (#1302).
+    /// </summary>
+    /// <remarks>
+    /// Not by the text size: a small phone in landscape has no height for a second row at 1.3x text,
+    /// and the plot lost its traces. The "tight" styles make the row fit there.
+    /// </remarks>
+    internal static bool PutsButtonInDeviceRow(Size size) =>
+        size.Width > size.Height && size.Width >= ButtonInDeviceRowWidth;
+
+    /// <summary>
+    /// Under this width the "tight" styles give the device name the width of the chevron and of the
+    /// page margins (#1302). At any text size, so that a phone with the full screen keeps its look.
+    /// </summary>
+    private const double TightWidth = 340;
+
+    /// <summary>
+    /// Under this width, at the designed text size, Disconnect goes under the device name: a pop-up
+    /// window that is wider than it is high also has the side rail (review of PR #1310).
+    /// </summary>
+    private const double StackDeviceWidth = 240;
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
