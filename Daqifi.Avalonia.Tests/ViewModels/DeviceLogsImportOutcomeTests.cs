@@ -601,7 +601,7 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
         _registered.Add(device);
 
         var importer = new RecordingSessionImporter();
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update => update(), _dialogs);
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, _dialogs);
         _panes.Add(vm);
         vm.SetViewVisible(true);
 

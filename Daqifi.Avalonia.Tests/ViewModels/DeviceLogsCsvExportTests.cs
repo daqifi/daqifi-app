@@ -650,11 +650,15 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     private async Task<DeviceLogsViewModel> OpenPane(bool expectListing = true)
     {
         var vm = new DeviceLogsViewModel(
-            new RecordingAppLogger(), null, update => update(), _dialogs,
+            new RecordingAppLogger(), null, _dialogs,
             csvExporter: new SdCardCsvExporter(
                 new RecordingAppLogger(),
                 new SdCardLogChannelStore(Path.Combine(_directory, SdCardLogChannelStore.FILE_NAME)),
-                workRoot: _directory));
+                workRoot: _directory))
+        {
+            // The progress shows at once.
+            UiThread = new TestUiThread { PostTo = static action => action() },
+        };
         _panes.Add(vm);
         vm.SetViewVisible(true);
 

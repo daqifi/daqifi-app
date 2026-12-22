@@ -678,7 +678,11 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
     private DeviceLogsViewModel OpenPane(RecordingSessionImporter importer, SessionStoreGate? store = null)
     {
         // Marshal inline. Disposed on teardown, so it ignores later tests' devices.
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update => update(), _dialogs, store);
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, _dialogs, store)
+        {
+            // The progress shows at once.
+            UiThread = new TestUiThread { PostTo = static action => action() },
+        };
         _panes.Add(vm);
         vm.SetViewVisible(true);
         return vm;

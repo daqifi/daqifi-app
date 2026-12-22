@@ -602,7 +602,7 @@ public sealed class DeviceLogsDeleteTests : IDisposable
 
     private DeviceLogsViewModel Open()
     {
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, update => update(), _dialogs);
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, _dialogs);
         _panes.Add(vm);
         vm.SetViewVisible(true);
         return vm;

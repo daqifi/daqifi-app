@@ -12,7 +12,6 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input.Platform; // Avalonia 12: IClipboard.SetTextAsync is an extension method
 using Avalonia.Platform.Storage;
-using Avalonia.Threading;
 using Daqifi.Desktop.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -120,7 +119,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 BusyPercent = percent;
                 BusyMessage = message;
             },
-            _marshalToUiThread ?? (update => Dispatcher.UIThread.Post(update)), BusyClock);
+            update => UiThread.Post(update), BusyClock);
 
     // A refresh, an import and an import-all can overlap (on different devices, say), so busy is a
     // count, not a flag: one finishing must not report the pane idle while another still runs. An
@@ -192,19 +191,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             BusyMessage = message;
         }
 
-        if (_marshalToUiThread != null)
-        {
-            _marshalToUiThread(Close);
-        }
-        else if (Dispatcher.UIThread.CheckAccess())
-        {
-            Close();
-        }
-        else
-        {
-            Dispatcher.UIThread.Invoke(Close);
-        }
-
+        UiThread.Invoke(Close);
         return open;
     }
 
@@ -520,13 +507,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.InitialRefreshTask
     internal Task? InitialRefreshTask { get; private set; }
 
-    /// <summary>
-    /// How <see cref="UpdateConnectedDevices"/> reaches the UI thread; null (production) means
-    /// <c>Dispatcher.UIThread</c>. A test seam only: outside a running Avalonia app
-    /// <c>Dispatcher.UIThread</c> binds to whichever thread touches it first and is never pumped, so
-    /// the constructor's own update would hang a test running on any other thread.
-    /// </summary>
-    private readonly Action<Action>? _marshalToUiThread;
+    /// <summary>How the pane reaches the UI thread, which owns its lists.</summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
 
     public DeviceLogsViewModel() : this(null, null) { }
 
@@ -537,16 +519,15 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     public DeviceLogsViewModel(SessionStoreGate sessionStore) : this(null, null, sessionStore: sessionStore) { }
 
     /// <summary>
-    /// Test seam: injects the logger, SD card importer, UI-thread marshal, message box and CSV exporter. Production
+    /// Test seam: injects the logger, SD card importer, message box and CSV exporter. Production
     /// uses the parameterless ctor, which passes null so the defaults (<see cref="AppLogger.Instance"/>,
-    /// a real <see cref="SdCardSessionImporter"/>, <c>Dispatcher.UIThread</c> and an
+    /// a real <see cref="SdCardSessionImporter"/> and an
     /// <see cref="AvaloniaMessageBoxService"/>) are used. The message box is how a test reads the
     /// Import All summary — the only place the batch's skip/abort accounting becomes observable.
     /// </summary>
     internal DeviceLogsViewModel(
         IAppLogger? logger,
         ISdCardSessionImporter? importer,
-        Action<Action>? marshalToUiThread = null,
         IMessageBoxService? messageBoxService = null,
         SessionStoreGate? sessionStore = null,
         SdCardCsvExporter? csvExporter = null)
@@ -557,7 +538,6 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // A pane with no shell (the mobile head, a test) gets a gate of its own: nothing there purges.
         _sessionStore = sessionStore ?? new SessionStoreGate();
         _importerOverride = importer;
-        _marshalToUiThread = marshalToUiThread;
         _messageBoxService = messageBoxService ?? new AvaloniaMessageBoxService();
 
         ConnectedDevices = new ObservableCollection<IStreamingDevice>();
@@ -668,18 +648,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             RaiseSdGateChanged();
         }
 
-        if (_marshalToUiThread != null)
-        {
-            _marshalToUiThread(Update);
-        }
-        else if (!Dispatcher.UIThread.CheckAccess())
-        {
-            Dispatcher.UIThread.Invoke(Update);
-        }
-        else
-        {
-            Update();
-        }
+        UiThread.Invoke(Update);
     }
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.OnSelectedDeviceChanged
@@ -782,30 +751,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             DeleteFileCommand.NotifyCanExecuteChanged();
         }
 
-        if (_marshalToUiThread != null)
-        {
-            _marshalToUiThread(Apply);
-            return;
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            Apply();
-            return;
-        }
-
-        // Non-throwing, for the same reason AbstractStreamingDevice.RaiseIsConnectedChanged and
-        // BootloaderWatcher guard theirs: this runs on Core's transport thread, and the disconnect
-        // that triggers it is exactly what app shutdown produces — so Post can be called as the
-        // dispatcher goes away. An escape here would propagate into Core's callback.
-        try
-        {
-            Dispatcher.UIThread.Post(Apply);
-        }
-        catch (Exception)
-        {
-            // Dispatcher unavailable / shutting down — drop the gate refresh; nothing is bound.
-        }
+        UiThread.RunOrPost(Apply);
     }
 
     /// <summary>Whether a view showing this list is on screen. Set by <c>DeviceLogsVisibility</c>.</summary>
@@ -1804,17 +1750,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     }
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.AddImportedSession
-    private static void AddImportedSession(LoggingSession session)
-    {
-        if (!Dispatcher.UIThread.CheckAccess())
-        {
-            Dispatcher.UIThread.Invoke(() => LoggingManager.Instance.AddImportedSession(session));
-        }
-        else
-        {
-            LoggingManager.Instance.AddImportedSession(session);
-        }
-    }
+    private void AddImportedSession(LoggingSession session) =>
+        // Waits: the report that follows offers the user this session, so the list must have it.
+        UiThread.Invoke(() => LoggingManager.Instance.AddImportedSession(session));
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.HandleImportFailure
     private SdCardFailure HandleImportFailure(Exception ex, string fileName, IStreamingDevice device)

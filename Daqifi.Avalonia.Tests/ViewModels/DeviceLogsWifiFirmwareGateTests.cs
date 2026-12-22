@@ -329,7 +329,7 @@ public sealed class DeviceLogsWifiFirmwareGateTests : IDisposable
     private DeviceLogsViewModel OpenPane(ISdCardSessionImporter? importer = null, bool canUseUsb = true)
     {
         // Run marshalled work inline on the calling thread.
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update => update()) { CanUseUsb = canUseUsb };
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer) { CanUseUsb = canUseUsb };
         _panes.Add(vm);
         vm.SetViewVisible(true);
         return vm;

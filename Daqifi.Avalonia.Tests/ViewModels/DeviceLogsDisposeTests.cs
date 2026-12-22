@@ -1,5 +1,6 @@
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 using IStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
@@ -84,15 +85,14 @@ public sealed class DeviceLogsDisposeTests : IDisposable
     [Fact]
     public void A_queued_device_update_does_nothing_after_dispose()
     {
-        var queued = new Queue<Action>();
-        var pane = OpenPane(queued.Enqueue);
-        RunAll(queued);
+        var ui = new TestUiThread();
+        var pane = OpenPane(ui);
 
         var device = new RecordingStreamingDevice("AAAA0001");
         Register(device);
-        Assert.NotEmpty(queued);
+        Assert.Equal(1, ui.PostedCount);
         pane.Dispose();
-        RunAll(queued);
+        ui.RunPosted();
 
         Assert.Null(pane.SelectedDevice);
         Assert.Null(pane.InitialRefreshTask);
@@ -105,16 +105,15 @@ public sealed class DeviceLogsDisposeTests : IDisposable
     {
         var device = new RecordingStreamingDevice("AAAA0001");
         Register(device);
-        var queued = new Queue<Action>();
-        var pane = OpenPane(queued.Enqueue);
-        RunAll(queued);
+        var ui = new TestUiThread();
+        var pane = OpenPane(ui);
         await pane.InitialRefreshTask!;
         var before = device.SdCardListings;
 
         device.Announce(nameof(IStreamingDevice.IsLoggingToSdCard));
-        Assert.NotEmpty(queued);
+        Assert.Equal(1, ui.PostedCount);
         pane.Dispose();
-        RunAll(queued);
+        ui.RunPosted();
 
         Assert.Null(pane.StaleRefreshTask);
         Assert.Equal(before, device.SdCardListings);
@@ -131,34 +130,26 @@ public sealed class DeviceLogsDisposeTests : IDisposable
         var b = new RecordingStreamingDevice("BBBB0002");
         Register(a);
         Register(b);
-        var queued = new Queue<Action>();
-        var pane = OpenPane(queued.Enqueue);
-        RunAll(queued);
+        var ui = new TestUiThread();
+        var pane = OpenPane(ui);
         Assert.Same(a, pane.SelectedDevice);
         await pane.InitialRefreshTask!;
 
         a.Announce(nameof(IStreamingDevice.IsLoggingToSdCard));
-        Assert.NotEmpty(queued);
+        Assert.Equal(1, ui.PostedCount);
         pane.SelectedDevice = b;
         await pane.InitialRefreshTask!;
         var before = b.SdCardListings;
-        RunAll(queued);
+        ui.RunPosted();
 
         Assert.Null(pane.StaleRefreshTask);
         Assert.Equal(before, b.SdCardListings);
     }
 
-    private static void RunAll(Queue<Action> queued)
+    private DeviceLogsViewModel OpenPane(UiThread? uiThread = null)
     {
-        while (queued.TryDequeue(out var action))
-        {
-            action();
-        }
-    }
-
-    private DeviceLogsViewModel OpenPane(Action<Action>? marshal = null)
-    {
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, marshal ?? (update => update()));
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null);
+        if (uiThread is not null) { vm.UiThread = uiThread; }
         _panes.Add(vm);
         vm.SetViewVisible(true);
         return vm;
