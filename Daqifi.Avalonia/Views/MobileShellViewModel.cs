@@ -1855,7 +1855,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     private static string WithLoweredRate(string status, AbstractStreamingDevice device, int requestedRate) =>
         device.RunningStreamingFrequency < requestedRate
-            ? $"{status.TrimEnd('.')}. {AbstractStreamingDevice.DescribeLoweredRate(requestedRate, device.RunningStreamingFrequency)}"
+            ? $"{status.TrimEnd('.')}. {StreamRate.DescribeLowered(requestedRate, device.RunningStreamingFrequency)}"
             : status;
 
     /// <summary>

@@ -44,7 +44,7 @@ public class StreamingFrequencyRangeTests
         /// The re-clamp both acquisition paths run immediately before handing the rate to Core.
         /// Reached the same way the base class's own subclasses reach it.
         /// </summary>
-        public void ClampForHandoff() => ClampRateToAdvertisedCeiling();
+        public void ClampForHandoff() => Rate.HoldToCeiling();
     }
 
     private static TestDevice DeviceAdvertising(int maxSamplingRate)

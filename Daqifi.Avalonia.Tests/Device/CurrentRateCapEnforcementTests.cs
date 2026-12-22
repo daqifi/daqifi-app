@@ -644,8 +644,8 @@ public class CurrentRateCapEnforcementTests
         {
             Assert.InRange(
                 stopwatch.Elapsed,
-                AbstractStreamingDevice.CapabilityRefreshTimeout - TimeSpan.FromMilliseconds(100),
-                AbstractStreamingDevice.CapabilityRefreshTimeout + LimitSlack);
+                StreamRate.CapabilityRefreshTimeout - TimeSpan.FromMilliseconds(100),
+                StreamRate.CapabilityRefreshTimeout + LimitSlack);
             var busy = Assert.IsType<DeviceBusyException>(refusal);
             Assert.IsAssignableFrom<OperationCanceledException>(busy.InnerException);
             Assert.Contains("did not answer within 5 s", busy.Message, StringComparison.Ordinal);
@@ -687,7 +687,7 @@ public class CurrentRateCapEnforcementTests
         stopwatch.Stop();
 
         Assert.True(
-            stopwatch.Elapsed < AbstractStreamingDevice.CapabilityRefreshTimeout + LimitSlack,
+            stopwatch.Elapsed < StreamRate.CapabilityRefreshTimeout + LimitSlack,
             $"The start waited {stopwatch.Elapsed.TotalMilliseconds:0} ms for a read that never answers.");
         Assert.True(start.EveryDeviceRefused);
         Assert.IsType<DeviceBusyException>(Assert.Single(start.Refusals).Exception);
@@ -733,7 +733,7 @@ public class CurrentRateCapEnforcementTests
     {
         const int coresFirstReplyWaitMs = 3000; // DaqifiDevice.CapabilityDocumentResponseTimeoutMs, Core 1.9.1
         Assert.True(
-            AbstractStreamingDevice.CapabilityRefreshTimeout >= TimeSpan.FromMilliseconds(coresFirstReplyWaitMs + 1500));
+            StreamRate.CapabilityRefreshTimeout >= TimeSpan.FromMilliseconds(coresFirstReplyWaitMs + 1500));
     }
 
     /// <summary>
@@ -970,7 +970,7 @@ public class CurrentRateCapEnforcementTests
         /// Reached the same way the base class's own subclasses reach it.
         /// </summary>
         public void HoldRateForHandoff(DaqifiStreamingDevice coreDevice) =>
-            HoldRateToCurrentConfigurationCap(coreDevice);
+            Rate.HoldToCurrentConfigurationCap(coreDevice);
     }
     #endregion
 }
