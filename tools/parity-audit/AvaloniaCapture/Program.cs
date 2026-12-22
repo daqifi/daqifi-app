@@ -222,6 +222,7 @@ internal static partial class AvaloniaCapture
             // After the dialogs, so that no screen above is downstream of the posed notice.
             CheckRecordingNoticeFits(desktop.MainWindow);
             CheckRecordingShowsOnEveryPane(desktop.MainWindow);
+            CheckDesktopQuestions(desktop.MainWindow); // QuestionsHoldInput.cs (#1425)
             VerifyExpectedScreens();
         }
         finally
@@ -1827,10 +1828,12 @@ internal static partial class AvaloniaCapture
         CheckSdCardBusyCardInView(mobile, host); // SdCardBusyCardInView.cs (#1347)
         CheckChannelsScanGoesToLiveGraph(mobile);
         CheckDeviceLogsFolderShows(mobile, host);
+        CheckPhoneQuestions(mobile, host); // QuestionsHoldInput.cs (#1425)
         CheckSdCardOutcomeShows(mobile, host);
         CheckImportNoticeTitleShows(mobile, host); // ImportNoticeTitleShows.cs (#1346)
         CheckWebLinkAnswerInView(mobile, host); // WebLinkAnswerInView.cs (#1417)
         CheckPhoneBusyCovers(mobile, host); // BusyCoverBlocksInput.cs (#1404)
+        CheckSessionViewerClosesOnLeave(mobile, host); // SessionViewerClosesOnLeave.cs (#1392)
         // After the last mobile capture: see NotificationBadgeClear.cs (#1305).
         CheckNotificationBadgeClear(mobile, host);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
@@ -1842,6 +1845,7 @@ internal static partial class AvaloniaCapture
         CheckScaleErrorInView();
         // In its own window, with its own sheet view-model: see DeviceSheetFits.cs.
         CheckDeviceSheetFits(mobile);
+        CheckDeviceSpokenNames(mobile, host); // DeviceSpokenNames.cs
         CheckDeviceAnswerInView(mobile); // DeviceAnswerInView.cs
         // In its own window, with its own view-model: see ChannelTilesStayPut.cs (#1287).
         CheckChannelTilesStayPut();
@@ -2401,7 +2405,7 @@ internal static partial class AvaloniaCapture
             CreatedDate = new DateTime(2026, 12, 21, 10, i, 25),
         })];
         var sessions = Enumerable.Range(1, 60).Select(i => new LoggingSession { ID = -i, Name = $"Session {i}" }).ToList();
-        foreach (var session in sessions) { vm.LoggingSessions.Add(session); }
+        foreach (var session in sessions) { vm.LoggedData.LoggingSessions.Add(session); }
 
         var problems = new List<string>();
         foreach (var (width, height) in new[] { DesktopSize, minimum })
@@ -2431,7 +2435,7 @@ internal static partial class AvaloniaCapture
         }
 
         main.MouseMove(new Point(1, 1), RawInputModifiers.None);
-        foreach (var session in sessions) { vm.LoggingSessions.Remove(session); }
+        foreach (var session in sessions) { vm.LoggedData.LoggingSessions.Remove(session); }
         logs.DeviceFiles = [];
         vm.IsDeviceLogsTabSelected = true;
         Resize(main, DesktopSize.Width, DesktopSize.Height);

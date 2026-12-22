@@ -19,7 +19,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// </para>
 ///
 /// <para>
-/// The views report visibility through <c>DeviceLogsVisibility</c>, which calls
+/// The views report visibility through <c>ViewVisibility</c>, which calls
 /// <see cref="DeviceLogsViewModel.SetViewVisible"/>; this project builds no Avalonia controls, so
 /// the tests call it directly.
 /// </para>
@@ -424,9 +424,11 @@ public sealed class DeviceLogsStaleListTests : IDisposable
     [Fact]
     public void Both_heads_tell_the_pane_when_their_stream_stops()
     {
-        var desktop = BindingFacts.CodeOnly(BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/ViewModels/DaqifiViewModel.cs"));
+        var run = BindingFacts.CodeOnly(BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/ViewModels/LoggingRun.cs"));
+        var desktop = BindingFacts.CodeOnly(BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/ViewModels/DaqifiViewModel.LoggingRun.cs"));
         var storage = BindingFacts.CodeOnly(BindingFacts.Source("Daqifi.Avalonia/Views/Mobile/StorageMobileView.axaml.cs"));
 
+        Assert.Contains("host.NotifyStreamingStopped();", run, StringComparison.Ordinal);
         Assert.Contains("DeviceLogsViewModel?.NotifyStreamingStopped();", desktop, StringComparison.Ordinal);
         Assert.Contains("MobileShellViewModel.StreamingStopped += OnStreamingStopped;", storage, StringComparison.Ordinal);
         Assert.Contains("MobileShellViewModel.StreamingStopped -= OnStreamingStopped;", storage, StringComparison.Ordinal);
@@ -472,7 +474,7 @@ public sealed class DeviceLogsStaleListTests : IDisposable
     private DeviceLogsViewModel OpenPane(bool visible = true)
     {
         // Run marshalled work inline on the calling thread.
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, update => update());
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null);
         _panes.Add(vm);
         vm.SetViewVisible(visible);
         return vm;

@@ -351,7 +351,8 @@
     <!-- The question before a delete (#1286), as on the IN THIS APP half. The scrim and CANCEL both
          answer no. With a keyboard, Return and Escape do too, but only while the question is open:
          a button with IsDefault or IsCancel takes its key from the whole window. -->
-    <Grid x:Name="DeleteQuestion" Grid.RowSpan="2" IsVisible="{Binding ConfirmOverlay.IsOpen}" Background="{DynamicResource Scrim}">
+    <Grid x:Name="DeleteQuestion" Grid.RowSpan="2" IsVisible="{Binding ConfirmOverlay.IsOpen}" view:BusyCover.IsQuestion="True"
+          KeyboardNavigation.TabNavigation="Cycle" Background="{DynamicResource Scrim}">
       <Button Command="{Binding ConfirmOverlay.NegativeCommand}"
               AutomationProperties.AccessibilityView="Raw" Focusable="False"
               Background="Transparent" BorderThickness="0"

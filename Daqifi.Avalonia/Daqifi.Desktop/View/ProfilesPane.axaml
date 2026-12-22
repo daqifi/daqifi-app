@@ -4,6 +4,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
+             xmlns:view="using:Daqifi.Desktop.View"
              xmlns:conv="using:Daqifi.Desktop.Converters"
              x:DataType="vm:ProfilesPaneViewModel"
              x:CompileBindings="True">
@@ -860,6 +861,7 @@
         <!-- ========== CONFIRM DIALOG (over everything) ========== -->
         <Grid x:Name="ProfileConfirmation" KeyboardNavigation.TabNavigation="Cycle"
               IsVisible="{Binding ConfirmOverlay.IsOpen, FallbackValue=False}"
+              view:BusyCover.IsQuestion="True"
               ZIndex="20">
             <!-- Scrim. Click = cancel (same pattern as the drawer). -->
             <Button Focusable="False" AutomationProperties.AccessibilityView="Raw" Theme="{StaticResource TransparentButtonStyle}"
@@ -888,7 +890,7 @@
                                Margin="0,10,0,20"/>
                     <StackPanel Orientation="Horizontal"
                                 HorizontalAlignment="Right">
-                        <Button x:Name="ProfileCancel" Content="CANCEL"
+                        <Button x:Name="ProfileCancel" Content="CANCEL" IsCancel="True"
                                 Theme="{StaticResource PillButton}"
                                 Command="{Binding ConfirmOverlay.NegativeCommand}"/>
                         <!-- Affirmative is one of two styles depending on whether the

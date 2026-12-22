@@ -27,6 +27,7 @@ public class DeviceLabelsTests
     [InlineData(null, "Nyquist 1", null, "Nyquist 1")]
     [InlineData(null, "Nyquist 1", "AB", "Nyquist 1 AB")]
     [InlineData(null, null, null, "")]
+    [InlineData(null, "Nyquist 1", "Unknown", "Nyquist 1")]
     public void The_label_is_the_friendly_name_else_the_type_and_the_serial_tail(
         string? friendlyName, string? typeName, string? serial, string expected) =>
         Assert.Equal(expected, DeviceLabels.Compose(friendlyName, typeName, serial));
@@ -47,6 +48,9 @@ public class DeviceLabelsTests
     [InlineData("Nq1", null, "Nyquist 1")]
     [InlineData(null, null, "Device")]
     [InlineData("", "", "Device")]
+    // What an SD import stores for a log with no serial. It showed "Device nown" (#1431).
+    [InlineData(null, "Unknown", "Device")]
+    [InlineData("Nq1", "Unknown", "Nyquist 1")]
     public void A_stored_device_is_labelled_by_its_type_and_hex_serial_tail(
         string? deviceName, string? serial, string expected) =>
         Assert.Equal(expected, DeviceLabels.ForStored(deviceName, serial));
@@ -98,6 +102,23 @@ public class DeviceLabelsTests
 
         Assert.Equal([$"({first})", $"({second})", "(E899)"], labels.Select(l => l.Serial));
         Assert.Equal([firstShort, secondShort, ""], labels.Select(l => l.ShortSerial));
+    }
+
+    /// <summary>A device with no stated serial has the name only, also beside full serials (#1431).</summary>
+    [Theory]
+    [InlineData("Unknown")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void A_device_with_no_stated_serial_has_no_serial_piece(string? notStated)
+    {
+        var labels = DeviceLabels.TogetherInPieces(
+            [("Kiln", notStated), ("Kiln", "281474976770200"), ("Kiln", "562949953480856"), ("Oven", notStated)]);
+
+        Assert.Equal(new DeviceLabel("Kiln"), labels[0]);
+        Assert.Equal("Kiln", labels[0].Text);
+        Assert.Equal(["(0001…)", "(0002…)"], labels.Skip(1).Take(2).Select(l => l.ShortSerial));
+        Assert.Equal(new DeviceLabel("Oven"), labels[3]);
+        Assert.Equal(new DeviceLabel("Kiln"), DeviceLabels.TogetherInPieces([("Kiln", notStated), ("Kiln", "59544")])[0]);
     }
 
     /// <summary>A name can look like the label that another device would get.</summary>

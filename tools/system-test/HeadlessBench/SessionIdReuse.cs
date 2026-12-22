@@ -79,9 +79,9 @@ internal static partial class HeadlessBench
         PumpFor(TimeSpan.FromMilliseconds(500));
 
         var seeded = Enumerable.Range(0, ReuseSeedNames.Length)
-            .Select(id => shell.LoggingSessions.FirstOrDefault(s => s.ID == id && s.Name == ReuseSeedNames[id]))
+            .Select(id => shell.LoggedData.LoggingSessions.FirstOrDefault(s => s.ID == id && s.Name == ReuseSeedNames[id]))
             .ToArray();
-        if (shell.LoggingSessions.Count != ReuseSeedNames.Length || seeded.Any(s => s is null))
+        if (shell.LoggedData.LoggingSessions.Count != ReuseSeedNames.Length || seeded.Any(s => s is null))
         {
             var lost = $"the three seeded sessions did not all reach the list ({ListedSessions(shell)})";
             Step(1, "LOGGED-DEL", "reused", false, lost, null);
@@ -154,12 +154,12 @@ internal static partial class HeadlessBench
 
         // ---- after-all: DELETE ALL starts the IDs again at 0.
         var allEvidence = new List<string>();
-        shell.DeleteAllLoggingSessionCommand.Execute(null);
+        shell.LoggedData.DeleteAllLoggingSessionCommand.Execute(null);
         var askedAll = PumpUntil(() => shell.ConfirmOverlay.IsOpen, ReuseStepTimeout);
         var allConfirmation = shell.ConfirmOverlay.Message;
         shell.ConfirmOverlay.AffirmativeCommand.Execute(null);
-        var emptied = PumpUntil(() => !shell.IsLoggedDataBusy && shell.LoggingSessions.Count == 0
-                                      && !shell.DeleteAllLoggingSessionCommand.IsRunning, ReuseStepTimeout);
+        var emptied = PumpUntil(() => !shell.LoggedData.IsLoggedDataBusy && shell.LoggedData.LoggingSessions.Count == 0
+                                      && !shell.LoggedData.DeleteAllLoggingSessionCommand.IsRunning, ReuseStepTimeout);
         var allOk = askedAll && emptied && StoredSessionIds().Count == 0;
         allEvidence.Add($"DELETE ALL asked '{allConfirmation}', list after: {ListedSessions(shell)}, " +
                         $"database IDs: [{string.Join(", ", StoredSessionIds())}]");
@@ -197,7 +197,7 @@ internal static partial class HeadlessBench
         PumpFor(TimeSpan.FromMilliseconds(300));
         // The list reloads what is stored, so the replacement is listed as a new object: found by ID.
         var replacementRow = replacement is null ? -1
-            : shell.VisibleLoggingSessions.ToList().FindIndex(s => s.ID == replacement.ID);
+            : shell.LoggedData.VisibleLoggingSessions.ToList().FindIndex(s => s.ID == replacement.ID);
         var after = ReadRow(main, replacementRow);
         var sameId = replacement is not null && gamma is not null && replacement.ID == gamma.ID;
         var survived = replacement is not null && StoredSessionIds().Contains(replacement.ID)
@@ -264,7 +264,7 @@ internal static partial class HeadlessBench
         whileConfirmOpen?.Invoke();
         shell.ConfirmOverlay.AffirmativeCommand.Execute(null);
         string? dialogText = null;
-        var running = (IAsyncRelayCommand)shell.DeleteLoggingSessionCommand;
+        var running = (IAsyncRelayCommand)shell.LoggedData.DeleteLoggingSessionCommand;
         var finished = PumpUntil(() =>
         {
             if (main.OwnedWindows.FirstOrDefault() is { } dialog)
@@ -273,7 +273,7 @@ internal static partial class HeadlessBench
                     .Where(t => !string.IsNullOrEmpty(t.Text)).Select(t => t.Text));
                 dialog.Close();
             }
-            return !running.IsRunning && !shell.IsLoggedDataBusy;
+            return !running.IsRunning && !shell.LoggedData.IsLoggedDataBusy;
         }, ReuseStepTimeout);
         return new RowDelete(asked, finished, dialogText);
     }
@@ -282,7 +282,7 @@ internal static partial class HeadlessBench
     /// list it. The ReadRow and ClickRowDelete checks then prove that the container at that index
     /// holds, shows and deletes that session.</summary>
     private static int RowOf(DaqifiViewModel shell, LoggingSession? session) =>
-        session is null ? -1 : shell.VisibleLoggingSessions.ToList().FindIndex(s => ReferenceEquals(s, session));
+        session is null ? -1 : shell.LoggedData.VisibleLoggingSessions.ToList().FindIndex(s => ReferenceEquals(s, session));
 
     private static ListBox? SessionList(Window main) =>
         main.GetVisualDescendants().OfType<ListBox>().FirstOrDefault(l => l.Name == "SessionList");
@@ -325,18 +325,18 @@ internal static partial class HeadlessBench
 
         if (addToList)
         {
-            shell.LoggingSessions.Add(import.Result.Session);
+            shell.LoggedData.LoggingSessions.Add(import.Result.Session);
             PumpFor(TimeSpan.FromMilliseconds(200));
         }
         return import.Result.Session;
     }
 
     private static bool ListIs(DaqifiViewModel shell, params LoggingSession[] expected) =>
-        shell.LoggingSessions.Count == expected.Length
-        && shell.LoggingSessions.Zip(expected).All(pair => ReferenceEquals(pair.First, pair.Second));
+        shell.LoggedData.LoggingSessions.Count == expected.Length
+        && shell.LoggedData.LoggingSessions.Zip(expected).All(pair => ReferenceEquals(pair.First, pair.Second));
 
     private static string ListedSessions(DaqifiViewModel shell) =>
-        "[" + string.Join(", ", shell.LoggingSessions.Select(s => $"{s.ID} '{s.Name}'")) + "]";
+        "[" + string.Join(", ", shell.LoggedData.LoggingSessions.Select(s => $"{s.ID} '{s.Name}'")) + "]";
 
     private static void ExecuteSql(string sql)
     {

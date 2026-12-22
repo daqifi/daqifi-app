@@ -137,7 +137,7 @@ public class DeviceSetupDuringRunTests : IDisposable
 
         Assert.Equal(1, _device.UpdateNetworkConfigurationCalls);
         Assert.Null(_viewModel.NetworkSettings.Error);
-        Assert.True(_viewModel.NetworkSettings.Applied);
+        Assert.Equal(NetworkSettingsEditor.OwnPasswordNotConfirmedText, _viewModel.NetworkSettings.Note);
     }
 
     /// <summary>
@@ -213,14 +213,14 @@ public class DeviceSetupDuringRunTests : IDisposable
         var announced = new List<string?>();
         _viewModel.PropertyChanged += (_, e) => announced.Add(e.PropertyName);
 
-        _viewModel.IsStartingRun = true;
+        _viewModel.Run.IsStartingRun = true;
 
         Assert.True(_viewModel.IsDeviceSetupLockedByRun);
         Assert.False(_viewModel.NetworkSettings.ApplyCommand.CanExecute(null));
         Assert.False(_viewModel.UploadFirmwareCommand.CanExecute(null));
         Assert.Contains(nameof(DaqifiViewModel.IsDeviceSetupLockedByRun), announced);
 
-        _viewModel.IsStartingRun = false;
+        _viewModel.Run.IsStartingRun = false;
 
         Assert.True(_viewModel.NetworkSettings.ApplyCommand.CanExecute(null));
     }

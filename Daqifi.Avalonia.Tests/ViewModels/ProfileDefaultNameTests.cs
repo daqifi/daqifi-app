@@ -19,7 +19,7 @@ public sealed class ProfileDefaultNameTests : IDisposable
     public ProfileDefaultNameTests()
     {
         Daqifi.Desktop.App.InitializeMobile();
-        _pane = new ProfilesPaneViewModel { MarshalToUiThread = action => action() };
+        _pane = new ProfilesPaneViewModel();
     }
 
     public void Dispose()

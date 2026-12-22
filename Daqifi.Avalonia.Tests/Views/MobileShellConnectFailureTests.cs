@@ -4,6 +4,7 @@ using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device.Discovery;
+using Daqifi.Desktop.Device.SerialDevice;
 using Xunit;
 using DaqifiStreamingDevice = Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice;
 
@@ -168,6 +169,7 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     public async Task A_board_that_accepts_and_does_not_answer_says_switch_it_off_and_on()
     {
         using var board = new SilentLoopbackBoard();
+        _shell.ChannelPopulationTimeout = SilentLoopbackBoard.StatusWait;
         _shell.ManualIp = "127.0.0.1";
         _shell.ManualPort = board.Port.ToString();
 
@@ -181,6 +183,18 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     }
 
     /// <summary>
+    /// The tests of a silent board set a short wait. The app sets none, so it waits for Core's 8 s
+    /// (<see cref="UsbStreamingDeviceConnectTests"/> spends them).
+    /// </summary>
+    [Fact]
+    public void The_app_leaves_the_wait_for_the_first_status_to_Core()
+    {
+        Assert.Null(_shell.ChannelPopulationTimeout);
+        Assert.Null(new DaqifiStreamingDevice(IPAddress.Loopback, 9760, "WiFi").ChannelPopulationTimeout);
+        Assert.Null(new SerialStreamingDevice("COM-TEST-WAIT").ChannelPopulationTimeout);
+    }
+
+    /// <summary>
     /// #1190: a found board has a serial number, and the board that accepts the connection does not
     /// confirm it. It can be a different board, so the status says to scan before the off-and-on step.
     /// </summary>
@@ -188,6 +202,7 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     public async Task A_found_board_that_accepts_and_does_not_answer_says_scan_again_first()
     {
         using var board = new SilentLoopbackBoard();
+        _shell.ChannelPopulationTimeout = SilentLoopbackBoard.StatusWait;
         var info = new DeviceInfo
         {
             Name = "Nq1", SerialNumber = "123", IpAddress = IPAddress.Loopback, Port = board.Port,

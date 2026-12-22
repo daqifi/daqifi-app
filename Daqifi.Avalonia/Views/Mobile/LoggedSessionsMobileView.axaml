@@ -467,6 +467,11 @@
               </ControlTemplate>
             </oxy:PlotView.DefaultTrackerTemplate>
           </oxy:PlotView>
+          <!-- The plot shows a part of a long session while the viewer reads every sample, as the desktop says it. -->
+          <ProgressBar IsIndeterminate="{Binding IsViewerRefining}" IsVisible="{Binding IsViewerRefining}"
+                       AutomationProperties.Name="Reading all samples"
+                       Height="2" MinHeight="2" VerticalAlignment="Top" IsHitTestVisible="False"
+                       Background="Transparent" Foreground="{DynamicResource Accent}" BorderThickness="0" />
           <StackPanel IsVisible="{Binding ViewerHasStatus}" Spacing="12"
                       VerticalAlignment="Center" HorizontalAlignment="Center">
             <ProgressBar IsIndeterminate="{Binding IsViewerLoading}"

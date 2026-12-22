@@ -672,6 +672,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public string PickerLabel => DeviceLabels.WithConnection(this);
 
     /// <summary>
+    /// <see cref="PickerLabel"/>, because a screen reader gets this text for the device that a closed
+    /// picker shows: the value of a ComboBox is the item's ToString(), not the text of its template.
+    /// </summary>
+    // Upstream has it for WiFi only, and it gives Name (the host name).
+    // @port: Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice.ToString
+    public override string ToString() => PickerLabel;
+
+    /// <summary>
     /// The name the connect dialog lists this device by while it is a discovery result
     /// (<see cref="DeviceLabels.ForDiscovery"/>, issue #816).
     /// </summary>
@@ -1042,7 +1050,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
             // Blocking on Core's async initialization is safe because Connect() is invoked
             // from Task.Run by ConnectionManager (see remarks).
-            coreDevice.InitializeAsync().GetAwaiter().GetResult();
+            coreDevice.InitializeAsync(ChannelPopulationTimeout).GetAwaiter().GetResult();
 
             // Re-read Core's metadata now that initialization is complete. The only other hydrate
             // runs from ChannelsPopulated, which Core raises while waiting for the device's first
@@ -1082,6 +1090,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return false;
         }
     }
+
+    /// <summary>
+    /// How long a connect waits for the first status of the device. <c>null</c>, the value in the
+    /// app, is Core's default (8 s). A test of a device that never sends one sets a short time.
+    /// </summary>
+    internal TimeSpan? ChannelPopulationTimeout { get; set; }
 
     /// <summary>
     /// The error that <see cref="LastConnectError"/> keeps and <see cref="LogConnectFailure"/> logs
@@ -2055,7 +2069,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         if (newMode == DeviceMode.LogToDevice && ConnectionType != ConnectionType.Usb)
         {
-            throw new InvalidOperationException("SD Card logging is only available when connected via USB");
+            throw new SdCardRequiresUsbException("SD Card logging is only available when connected via USB");
         }
 
         if (Mode == newMode)
@@ -2097,7 +2111,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         if (ConnectionType != ConnectionType.Usb)
         {
-            throw new InvalidOperationException("SD Card logging is only available when connected via USB");
+            throw new SdCardRequiresUsbException("SD Card logging is only available when connected via USB");
         }
 
         if (Mode != DeviceMode.LogToDevice)
@@ -2216,7 +2230,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         if (ConnectionType != ConnectionType.Usb)
         {
-            throw new InvalidOperationException("SD Card logging is only available when connected via USB");
+            throw new SdCardRequiresUsbException("SD Card logging is only available when connected via USB");
         }
 
         try
@@ -3380,6 +3394,25 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             changed = true;
         }
 
+        // The answer to an apply. The name, the security and the password in the boxes must stay values
+        // of one network, because the next APPLY sends them together. So when the user edited a box
+        // since the apply, the answer changes none. With no edit, the boxes take what the device uses,
+        // and the password goes when that is not what the apply sent.
+        if (_unansweredApply is { } sent)
+        {
+            _unansweredApply = null;
+            if (!HasSameSettings(NetworkConfiguration, sent))
+            {
+                changed = false;
+            }
+            else if (networkConfiguration.Mode != sent.Mode
+                     || networkConfiguration.SecurityType != sent.SecurityType
+                     || !WifiSettingsRule.IsSameNetwork(sent.Ssid, networkConfiguration.Ssid, MacAddress))
+            {
+                networkConfiguration.Password = string.Empty;
+            }
+        }
+
         if (changed)
         {
             NetworkConfiguration = networkConfiguration;
@@ -3442,6 +3475,15 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     #endregion
 
+    /// <summary>
+    /// The settings that the last apply sent, until the next status reply. In that time
+    /// <see cref="Metadata"/> has them too, but the device did not say yet that it uses them.
+    /// </summary>
+    private NetworkConfiguration? _unansweredApply;
+
+    private static bool HasSameSettings(NetworkConfiguration one, NetworkConfiguration other) =>
+        (one.Mode, one.SecurityType, one.Ssid, one.Password) == (other.Mode, other.SecurityType, other.Ssid, other.Password);
+
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.UpdateNetworkConfiguration
     public async Task UpdateNetworkConfiguration()
     {
@@ -3456,6 +3498,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         try
         {
+            var sent = NetworkConfiguration.Clone();
             await coreDevice.UpdateNetworkConfigurationAsync(NetworkConfiguration);
 
             // The device now holds these settings, and no status reply follows an apply (issue
@@ -3466,6 +3509,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // applied SSID, mode and security as the apply goes out (daqifi-core#1108), with the
             // SSID as sent, untrimmed (issue #700).
             Metadata = coreDevice.Metadata;
+            _unansweredApply = sent;
         }
         finally
         {

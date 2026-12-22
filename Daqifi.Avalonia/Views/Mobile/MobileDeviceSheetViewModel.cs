@@ -37,7 +37,7 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
         Tile = new DeviceTileViewModel(device);
         Tile.PropertyChanged += OnTilePropertyChanged;
         _shell.PropertyChanged += OnShellPropertyChanged;
-        NetworkSettings = new NetworkSettingsEditor(() => IsLockedByRun, resultFollowsBoxes: true) { Device = device };
+        NetworkSettings = new NetworkSettingsEditor(() => IsLockedByRun) { Device = device };
         var send = NetworkSettings.Send;
         NetworkSettings.Send = target =>
         {
@@ -228,6 +228,6 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
         _shell.PropertyChanged -= OnShellPropertyChanged;
         Tile.PropertyChanged -= OnTilePropertyChanged;
         Tile.Dispose();
-        NetworkSettings.Dispose();
+        NetworkSettings.Device = null; // It follows the device, which lives longer than the sheet.
     }
 }

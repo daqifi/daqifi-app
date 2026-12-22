@@ -116,10 +116,10 @@ public sealed class UpdateBlockerConditionTests : IDisposable
     [Fact]
     public void LoggedDataBusy_HoldsTheUpdate_UntilItEnds()
     {
-        _viewModel.IsLoggedDataBusy = true;
+        _viewModel.LoggedData.IsLoggedDataBusy = true;
         Assert.Equal(UpdateBlocker.LoggedDataBusy, _viewModel.CurrentUpdateBlocker());
 
-        _viewModel.IsLoggedDataBusy = false;
+        _viewModel.LoggedData.IsLoggedDataBusy = false;
         Assert.Equal(UpdateBlocker.None, _viewModel.CurrentUpdateBlocker());
     }
 
@@ -216,7 +216,7 @@ public sealed class UpdateBlockerConditionTests : IDisposable
             case "sd card":
                 // The app creates the pane only in a started host; the test puts one in place, as
                 // UpdateBlockerImportTests does.
-                var deviceLogs = new DeviceLogsViewModel(new RecordingAppLogger(), importer: null, marshalToUiThread: a => a());
+                var deviceLogs = new DeviceLogsViewModel(new RecordingAppLogger(), importer: null);
                 typeof(DaqifiViewModel).GetProperty(nameof(DaqifiViewModel.DeviceLogsViewModel))!
                     .SetValue(_viewModel, deviceLogs);
                 return (deviceLogs.BeginBusy, deviceLogs.EndBusy);

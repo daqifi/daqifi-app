@@ -33,6 +33,9 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     private const string EXPORT_FILE = "the export file";
 
     private readonly List<int> _sessionsIds;
+
+    /// <summary>The sessions to export. For the tests.</summary>
+    internal IReadOnlyList<int> SessionIds => _sessionsIds;
     private string _exportFilePath = string.Empty;
 
     /// <summary>

@@ -499,6 +499,29 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.Equal(0, clock.LiveTimers);
     }
 
+    /// <summary>The bytes arrive on Core's thread many times a second. The text changes on the UI thread only.</summary>
+    [Fact]
+    public async Task The_progress_waits_for_the_ui_thread()
+    {
+        var (vm, _, importer) = await PaneWithThreeFiles();
+        var ui = new TestUiThread();
+        vm.UiThread = ui;
+        var clock = new Views.ManualClock();
+        vm.BusyClock = clock;
+        importer.StallsOn = FileA;
+        var import = vm.ImportFileCommand.ExecuteAsync(new SdCardFile { FileName = FileA, SizeInBytes = 1000 });
+        await importer.Stalled.Task.WaitAsync(HangGuard);
+
+        importer.Progress!.Report(ImportProgress.Downloading(250));
+        clock.FireTimers();
+        Assert.NotEqual(25, vm.BusyPercent);
+        ui.RunPosted();
+        Assert.Equal(25, vm.BusyPercent);
+
+        vm.CancelBusyOperationCommand.Execute(null);
+        await import.WaitAsync(HangGuard);
+    }
+
     /// <summary>IMPORT ALL says which file of how many arrives, and each file starts at its own zero.</summary>
     [Fact]
     public async Task Import_all_shows_which_file_arrives_and_how_much_of_it()
@@ -611,7 +634,7 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         var failed = Assert.Single(_dialogs.Shown, d => d.Caption == "Import Failed");
         Assert.StartsWith($"Could not import {Bucketed} (P001).", failed.Text);
         Assert.Contains(SdCardFailureClassifier.SHORT_TRANSFER_GUIDANCE, failed.Text);
-        Assert.DoesNotContain("reformat", failed.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("format", failed.Text, StringComparison.OrdinalIgnoreCase);
 
         _dialogs.Shown.Clear();
         await vm.ImportAllFilesCommand.ExecuteAsync(null);
@@ -619,7 +642,7 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         var summary = ImportAllSummary();
         Assert.Contains($"• {Bucketed} (P001)", summary);
         Assert.Contains(SdCardFailureClassifier.SHORT_TRANSFER_GUIDANCE, summary);
-        Assert.DoesNotContain("reformat", summary, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("format", summary, StringComparison.OrdinalIgnoreCase);
         // Per file: the batch went on to the log after it.
         Assert.Equal("P002/" + Bucketed, importer.Requested[^1]);
 
@@ -678,7 +701,11 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
     private DeviceLogsViewModel OpenPane(RecordingSessionImporter importer, SessionStoreGate? store = null)
     {
         // Marshal inline. Disposed on teardown, so it ignores later tests' devices.
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update => update(), _dialogs, store);
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, _dialogs, store)
+        {
+            // The progress shows at once.
+            UiThread = new TestUiThread { PostTo = static action => action() },
+        };
         _panes.Add(vm);
         vm.SetViewVisible(true);
         return vm;

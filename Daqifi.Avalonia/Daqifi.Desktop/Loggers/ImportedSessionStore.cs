@@ -1,8 +1,7 @@
-using Avalonia.Threading;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
-using EFCore.BulkExtensions;
 using Microsoft.EntityFrameworkCore;
 
 namespace Daqifi.Desktop.Loggers;
@@ -18,6 +17,9 @@ namespace Daqifi.Desktop.Loggers;
 /// </remarks>
 internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> loggingContext, IAppLogger logger)
 {
+    /// <summary>How the end of an import reaches the session object, which a view shows.</summary>
+    internal UiThread UiThread { get; init; } = UiThread.App;
+
     /// <summary>
     /// Marks an import as running until the result is disposed. While it is held, no copy of the app's
     /// startup cleanup flags the <see cref="SessionStatus.Importing"/> row of the import as abandoned
@@ -69,6 +71,21 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
         return session;
     }
 
+    /// <summary>
+    /// The label that the newest session of the device <paramref name="serial"/> stored, or <c>null</c>.
+    /// Newest by its ID: that is the order the labels were stored in. The start of an imported session
+    /// is the time of its log.
+    /// </summary>
+    internal string? LastLabelOf(string serial)
+    {
+        using var context = loggingContext.CreateDbContext();
+        return context.SessionDeviceMetadata
+            .Where(m => m.DeviceSerialNo == serial && m.DeviceLabel != null && m.DeviceLabel != "")
+            .OrderByDescending(m => m.LoggingSessionID)
+            .Select(m => m.DeviceLabel)
+            .FirstOrDefault();
+    }
+
     /// <summary>Commits <paramref name="batch"/> and what it changes in the session, in one transaction.</summary>
     /// <param name="session">The session the import created.</param>
     /// <param name="batch">The samples.</param>
@@ -98,7 +115,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
             ReplaceChannelList(context, channelList);
         }
 
-        context.BulkInsert(batch);
+        context.InsertSamples(batch);
         transaction.Commit();
     }
 
@@ -180,7 +197,8 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
 
             if (!recorded)
             {
-                logger.Error(null,
+                // A warning: the user, or another copy of the app, can delete a session at any time.
+                logger.Warning(
                     $"Session {session.ID} was gone by the time its import finished; " +
                     $"{samples} sample(s) may be left without a session.");
                 return false;
@@ -197,9 +215,8 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
         // successful, committed import unrecorded.
         //
         // On the UI thread: an import runs on a background task, and these properties raise
-        // PropertyChanged for bindings. Post, not Invoke: nothing waits on this, and the caller adds
-        // the session to the session list after this method returns, itself on the UI thread, so the
-        // queued change is applied first. Invoke hangs where no dispatcher loop runs, as in a test host.
+        // PropertyChanged for bindings. It does not wait: the caller adds the session to the session
+        // list after this method returns, itself on the UI thread, so the queued change is applied first.
         void Apply()
         {
             session.SampleCount = samples;
@@ -210,14 +227,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
 
         try
         {
-            if (Dispatcher.UIThread.CheckAccess())
-            {
-                Apply();
-            }
-            else
-            {
-                Dispatcher.UIThread.Post(Apply);
-            }
+            UiThread.RunOrPost(Apply);
         }
         catch (Exception ex)
         {

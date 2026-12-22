@@ -171,8 +171,11 @@ Keep the `// @port:` markers: see [CONTRIBUTING.md](../CONTRIBUTING.md).
 Set `x:DataType` and `x:CompileBindings="True"` on each new view. They are off by default, and a
 wrong name in a binding then shows an empty control and no build error.
 
-Set `BusyCover.IsCover` on a cover that shows while a pane is busy. A cover that only draws over the pane
-does not stop Tab and Enter.
+Set `BusyCover.IsCover` on a cover that shows while a pane is busy, and `BusyCover.IsQuestion` on a yes/no
+question. A cover that only draws over the pane does not stop Tab and Enter. Give the safe answer of a
+question `IsCancel="True"`: it gets the focus. If the question covers its pane, set
+`KeyboardNavigation.TabNavigation="Cycle"` on it: the bars of the window stay on, and Tab must not go there.
+A question that goes off the screen with its page is answered no.
 
 Avalonia moves a `PropertyChanged` from a different thread to the UI thread. It does not do this for
 `CollectionChanged`. Change a bound collection only on the UI thread.
@@ -183,7 +186,7 @@ The test project starts no Avalonia application. Thus:
 
 - `Dispatcher.UIThread.Invoke` can wait forever. In a new class, go to the UI thread through an
   instance property of the type `UiThread`, and give it a `TestUiThread` in the test. Some older
-  classes have their own replaceable member, for example `ProfilesPaneViewModel.MarshalToUiThread`.
+  classes have their own replaceable member, for example `MobileShellViewModel.PostToUiThread`.
 - `LoggingManager.Instance` throws until `App.ServiceProvider` exists. Make a `LoggingManager` with
   its internal constructor and a `TestDatabase`. If the code under test reads the instance, call
   `Daqifi.Desktop.App.InitializeMobile()` first.
@@ -226,7 +229,8 @@ missing part is there:
 | --- | --- |
 | The live graph | `PlotLogger`, `LiveGraphPane.axaml` (desktop), `LivePlot`, `ChannelSeries` (phone) |
 | The graph of a recorded session | `DatabaseLogger` (desktop), `LoggedSessionsMobileViewModel` (phone) |
-| Start, stop and record; the logging mode | `DaqifiViewModel`, `LoggingDevices`, `LoggingManager`, `MobileShellViewModel` |
+| The list of recorded sessions: search, show, export, delete | `LoggedDataViewModel`, `LoggingSessionListViewModel` (desktop), `LoggedSessionsMobileViewModel` (phone) |
+| Start, stop and record; the logging mode | `LoggingRun`, `LoggingDevices`, `LoggingManager`, `MobileShellViewModel` |
 | Channel settings and scaling | `ChannelsPaneViewModel`, `AbstractChannel`, `ScaleExpressionReader` |
 | Profiles | `ProfilesPaneViewModel`, `ProfileLibrary`, `ProfileXmlStore` |
 | The search for a board | `ConnectionDialogViewModel`, `DiscoveryScan` (desktop), `DiscoverySweep` (phone) |

@@ -1,6 +1,7 @@
 // Avalonia-only: no upstream counterpart, so no @port marker.
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using Daqifi.Core.Device;
 
 namespace Daqifi.Desktop.Device;
@@ -69,6 +70,19 @@ public static class DeviceSerials
     /// (<c>"%016llX"</c>), which is also the width <see cref="DeviceIdentity.FormatSerialHex"/> writes.
     /// </summary>
     private const int HexWidth = 16;
+
+    /// <summary>
+    /// What an SD import stores for a log that states no serial. It is a key: the rate of the session, and
+    /// so the breaks at a gap, are found by it, and an empty serial has no rate. A person must not see it.
+    /// </summary>
+    internal const string NotStated = "Unknown";
+
+    /// <summary>
+    /// Whether a stored serial names one device. Two sessions with <see cref="NotStated"/> can be of two
+    /// devices, and a label must not show it as a serial (#1431).
+    /// </summary>
+    public static bool NamesADevice([NotNullWhen(true)] string? serial) =>
+        !string.IsNullOrWhiteSpace(serial) && !string.Equals(serial, NotStated, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether two STORED serial numbers name the same device.

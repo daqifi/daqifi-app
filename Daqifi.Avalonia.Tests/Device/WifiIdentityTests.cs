@@ -52,7 +52,10 @@ public class WifiIdentityTests
     public async Task A_board_that_sends_no_status_did_not_confirm_the_selected_serial(string? identityReply)
     {
         using var board = new SilentLoopbackBoard(identityReply);
-        var device = new DiscoveredDevice(board.Port, SelectedSerial.ToString());
+        var device = new DiscoveredDevice(board.Port, SelectedSerial.ToString())
+        {
+            ChannelPopulationTimeout = SilentLoopbackBoard.StatusWait,
+        };
 
         Assert.False(await Task.Run(device.Connect));
 
@@ -66,7 +69,11 @@ public class WifiIdentityTests
     {
         // Without a part number, Core discards the status in the wait for the channels.
         using var board = new LoopbackBoard(new DaqifiOutMessage { DeviceSn = SelectedSerial, DigitalPortNum = 16 });
-        var device = new DiscoveredDevice(board.Port, SelectedSerial.ToString());
+        // The identity check has the same limit, and this board must pass it, also on a busy machine.
+        var device = new DiscoveredDevice(board.Port, SelectedSerial.ToString())
+        {
+            ChannelPopulationTimeout = TimeSpan.FromSeconds(2),
+        };
 
         Assert.False(await Task.Run(device.Connect));
 

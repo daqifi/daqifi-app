@@ -24,8 +24,6 @@ public partial class LoggedDataPanePrototype : UserControl
 {
     private readonly AppLogger _logger = AppLogger.Instance;
     private CancellationTokenSource? _renameSessionCts;
-    private Control? _focusBeforeConfirm;
-    private NavigationMethod _confirmReturnMethod;
     private NavigationMethod _drawerReturnMethod;
 
     /// <summary>The view model whose selected session the NAME box shows. Null while the pane is
@@ -77,7 +75,7 @@ public partial class LoggedDataPanePrototype : UserControl
             {
                 // The row may have been filtered out by a rename by the time layout settles.
                 var opening = SessionDrawer.IsVisible;
-                var session = _nameBoxHost?.SelectedLoggingSession;
+                var session = _nameBoxHost?.LoggedData.SelectedLoggingSession;
                 if (opening)
                 {
                     _drawerReturnMethod = FocusReturn.MethodFor(TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Control);
@@ -176,59 +174,6 @@ public partial class LoggedDataPanePrototype : UserControl
         return (row * StatsRowHeight, rows - whole);
     }
 
-    /// <summary>
-    /// Moves keyboard focus to the Cancel button when the confirm overlay becomes visible,
-    /// so Enter/Space activates the safe option by default. The TabNavigation="Cycle" on
-    /// the overlay grid then traps subsequent Tab navigation inside the dialog.
-    /// </summary>
-    // @port: Daqifi.Desktop.View.Prototype.LoggedDataPanePrototype.OnConfirmOverlayIsVisibleChanged
-    private void OnConfirmOverlayIsVisibleChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
-    {
-        if (e.Property != IsVisibleProperty || !IsLoaded)
-        {
-            return;
-        }
-
-        var opening = e.NewValue is true;
-        var previous = _focusBeforeConfirm;
-        _focusBeforeConfirm = opening ? TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Control : null;
-        if (opening)
-        {
-            _confirmReturnMethod = FocusReturn.MethodFor(_focusBeforeConfirm);
-        }
-
-        // Wait for the overlay and its underlying controls to finish switching states.
-        Dispatcher.UIThread.Post(() =>
-        {
-            if (!IsEffectivelyVisible || opening != ConfirmOverlayHost.IsVisible)
-            {
-                return;
-            }
-
-            if (opening)
-            {
-                ConfirmCancelButton.Focus();
-                return;
-            }
-
-            if (previous is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true }
-                && (!SessionDrawer.IsVisible || SessionDrawer.IsVisualAncestorOf(previous))
-                && previous.Focus(_confirmReturnMethod))
-            {
-                return;
-            }
-
-            if (SessionDrawer.IsVisible)
-            {
-                SessionNameTextBox.Focus(_confirmReturnMethod);
-            }
-            else
-            {
-                FocusSessionOrSearch(_nameBoxHost?.SelectedLoggingSession, _confirmReturnMethod);
-            }
-        }, DispatcherPriority.Input);
-    }
-
     private void FocusSessionOrSearch(LoggingSession? session, NavigationMethod method)
     {
         if (session is null || SessionList.ContainerFromItem(session)?.Focus(method) != true)
@@ -267,9 +212,9 @@ public partial class LoggedDataPanePrototype : UserControl
 
         System.Windows.Input.ICommand? command = e.Key switch
         {
-            Key.Enter => vm.DisplayLoggingSessionCommand,
-            Key.Delete or Key.Back => vm.DeleteLoggingSessionCommand,
-            Key.F2 => vm.OpenLoggingSessionSettingsCommand,
+            Key.Enter => vm.LoggedData.DisplayLoggingSessionCommand,
+            Key.Delete or Key.Back => vm.LoggedData.DeleteLoggingSessionCommand,
+            Key.F2 => vm.LoggedData.OpenLoggingSessionSettingsCommand,
             _ => null,
         };
         if (command is null)
@@ -282,7 +227,7 @@ public partial class LoggedDataPanePrototype : UserControl
         // The busy overlay stops a click while a session loads or deletes, but not a key. A second
         // Enter during a load started a second load, and either one's end cleared the overlay while
         // the other still ran (#732 review). So a key does what a click could do then: nothing.
-        if (vm.IsLoggedDataBusy || !command.CanExecute(session))
+        if (vm.LoggedData.IsLoggedDataBusy || !command.CanExecute(session))
         {
             return;
         }
@@ -292,11 +237,11 @@ public partial class LoggedDataPanePrototype : UserControl
 
     private void OnDrawerKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && _nameBoxHost is { IsLoggingSessionSettingsOpen: true } host
+        if (e.Key == Key.Escape && _nameBoxHost is { LoggedData.IsLoggingSessionSettingsOpen: true } host
             && SessionNameTextBox.ContextFlyout?.IsOpen != true && SessionNameTextBox.ContextMenu?.IsOpen != true)
         {
             e.Handled = true;
-            host.CloseLoggedSessionSettingsCommand.Execute(null);
+            host.LoggedData.CloseLoggedSessionSettingsCommand.Execute(null);
         }
     }
 
@@ -306,8 +251,8 @@ public partial class LoggedDataPanePrototype : UserControl
     {
         switch (e.Key)
         {
-            case Key.Escape when DataContext is DaqifiViewModel { SessionSearchText.Length: > 0 } vm:
-                vm.ClearSessionSearchCommand.Execute(null);
+            case Key.Escape when DataContext is DaqifiViewModel { LoggedData.SessionSearchText.Length: > 0 } vm:
+                vm.LoggedData.ClearSessionSearchCommand.Execute(null);
                 e.Handled = true;
                 break;
             case Key.Down when SessionList.ItemCount > 0:
@@ -332,7 +277,7 @@ public partial class LoggedDataPanePrototype : UserControl
         // Only the user's own edits rename the session. The pane showing a name is not an edit, and
         // a pane that is not loaded has no host, so it renames nothing.
         if (_showingSessionName ||
-            _nameBoxHost?.SelectedLoggingSession is not LoggingSession session ||
+            _nameBoxHost?.LoggedData.SelectedLoggingSession is not LoggingSession session ||
             sender is not TextBox textBox)
         {
             return;
@@ -412,6 +357,7 @@ public partial class LoggedDataPanePrototype : UserControl
         if (_nameBoxHost is not null)
         {
             _nameBoxHost.PropertyChanged -= OnNameBoxHostPropertyChanged;
+            _nameBoxHost.LoggedData.PropertyChanged -= OnNameBoxHostPropertyChanged;
         }
 
         _nameBoxHost = host;
@@ -421,6 +367,7 @@ public partial class LoggedDataPanePrototype : UserControl
         if (host is not null)
         {
             host.PropertyChanged += OnNameBoxHostPropertyChanged;
+            host.LoggedData.PropertyChanged += OnNameBoxHostPropertyChanged;
             ShowSessionName();
             ShowSessionsOnThisComputerIfAsked();
         }
@@ -451,11 +398,11 @@ public partial class LoggedDataPanePrototype : UserControl
             return;
         }
 
-        if (e.PropertyName == nameof(DaqifiViewModel.SelectedLoggingSession))
+        if (e.PropertyName == nameof(LoggedDataViewModel.SelectedLoggingSession))
         {
-            if (_nameBoxHost is { IsLoggingSessionSettingsOpen: true, SelectedLoggingSession: null } host)
+            if (_nameBoxHost is { LoggedData: { IsLoggingSessionSettingsOpen: true, SelectedLoggingSession: null } } host)
             {
-                host.CloseLoggedSessionSettingsCommand.Execute(null);
+                host.LoggedData.CloseLoggedSessionSettingsCommand.Execute(null);
             }
 
             ShowSessionName();
@@ -478,7 +425,7 @@ public partial class LoggedDataPanePrototype : UserControl
         _showingSessionName = true;
         try
         {
-            SessionNameTextBox.Text = _nameBoxHost?.SelectedLoggingSession?.Name ?? string.Empty;
+            SessionNameTextBox.Text = _nameBoxHost?.LoggedData.SelectedLoggingSession?.Name ?? string.Empty;
         }
         finally
         {

@@ -28,27 +28,27 @@ public sealed class OpenImportedSessionTests
         Daqifi.Desktop.App.InitializeMobile();
         var vm = new DaqifiViewModel(new NullDialogService());
         var imported = new LoggingSession(91_214, "SD Import - log_20261217_185744");
-        vm.LoggingSessions.Add(imported);
+        vm.LoggedData.LoggingSessions.Add(imported);
         try
         {
             vm.SelectedIndex = DaqifiViewModel.LiveGraphTabIndex;
-            vm.IsLoggedDataBusy = true;
+            vm.LoggedData.IsLoggedDataBusy = true;
 
             var open = vm.OpenImportedSessionAsync(imported);
 
             Assert.Equal(DaqifiViewModel.LoggedDataTabIndex, vm.SelectedIndex);
             Assert.True(vm.ShowSessionsOnThisComputer);
             Assert.False(open.IsCompleted);
-            Assert.NotSame(imported, vm.SelectedLoggingSession);
+            Assert.NotSame(imported, vm.LoggedData.SelectedLoggingSession);
 
-            vm.IsLoggedDataBusy = false;
+            vm.LoggedData.IsLoggedDataBusy = false;
             await open.WaitAsync(Timeout);
 
-            Assert.Same(imported, vm.SelectedLoggingSession);
+            Assert.Same(imported, vm.LoggedData.SelectedLoggingSession);
         }
         finally
         {
-            vm.LoggingSessions.Remove(imported);
+            vm.LoggedData.LoggingSessions.Remove(imported);
         }
     }
 
@@ -63,18 +63,18 @@ public sealed class OpenImportedSessionTests
         var vm = new DaqifiViewModel(new NullDialogService());
         var imported = new LoggingSession(91_215, "SD Import - log_20261217_185744");
         var reused = new LoggingSession(91_215, "Session_91215");
-        vm.LoggingSessions.Add(reused);
+        vm.LoggedData.LoggingSessions.Add(reused);
         try
         {
             await vm.OpenImportedSessionAsync(imported).WaitAsync(Timeout);
 
-            Assert.NotSame(reused, vm.SelectedLoggingSession);
-            Assert.NotSame(imported, vm.SelectedLoggingSession);
+            Assert.NotSame(reused, vm.LoggedData.SelectedLoggingSession);
+            Assert.NotSame(imported, vm.LoggedData.SelectedLoggingSession);
             Assert.Equal(DaqifiViewModel.LoggedDataTabIndex, vm.SelectedIndex);
         }
         finally
         {
-            vm.LoggingSessions.Remove(reused);
+            vm.LoggedData.LoggingSessions.Remove(reused);
         }
     }
     #endregion
@@ -106,6 +106,19 @@ public sealed class OpenImportedSessionTests
 
         Assert.False(appLogs.IsViewerOpen);
         Assert.Equal(LoggedSessionsMobileViewModel.ImportedSessionGone, appLogs.StatusMessage);
+    }
+
+    /// <summary>The user left the page while the list was read again: nothing opens behind the page that shows.</summary>
+    [Fact]
+    public async Task The_phone_opens_nothing_on_a_page_that_the_user_left()
+    {
+        var imported = new LoggingSession(7, "SD Import - log_20261217_185744");
+        var appLogs = await LoadedAppLogs(() => [imported]);
+
+        await appLogs.OpenImportedSessionAsync(imported, static () => false).WaitAsync(Timeout);
+
+        Assert.False(appLogs.IsViewerOpen);
+        Assert.NotEqual(LoggedSessionsMobileViewModel.ImportedSessionGone, appLogs.StatusMessage);
     }
 
     /// <summary>A deleted import with no replacement opens no empty plot either.</summary>

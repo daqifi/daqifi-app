@@ -69,9 +69,11 @@ public sealed class ImportDatabaseFaultTests : IDisposable
         Assert.False(result.SessionPersisted);
         Assert.Contains(SdCardImportGuidance.SessionNotFinished, result.OutcomeGuidance, StringComparison.Ordinal);
         Assert.Empty(Sessions());
-        Assert.Equal(
-            [$"Session {result.Session.ID} was gone by the time its import finished; 1 sample(s) may be left without a session."],
-            _log.Errors);
+        // The user can delete a session, so this is a warning, with no exception to report.
+        Assert.Contains(
+            $"Session {result.Session.ID} was gone by the time its import finished; 1 sample(s) may be left without a session.",
+            _log.Warnings);
+        Assert.Empty(_log.Errors);
     }
 
     /// <summary>An import with no samples cannot remove its row: the user is told that an entry can show.</summary>
@@ -172,6 +174,33 @@ public sealed class ImportDatabaseFaultTests : IDisposable
 
         Assert.Equal(0, SampleCount());
         Assert.False(Assert.Single(Sessions()).AnalogValuesAreRawCounts);
+    }
+
+    /// <summary>
+    /// A view shows the session object, so its changes are on the UI thread. The import does not wait
+    /// for them, and the database has the result first.
+    /// </summary>
+    [Fact]
+    public void The_end_of_an_import_changes_the_session_object_on_the_ui_thread()
+    {
+        var ui = new TestUiThread();
+        var store = new ImportedSessionStore(TestDatabase.Contexts(DatabasePath), _log) { UiThread = ui };
+        var session = store.Create("SD Import - log", new DateTime(2026, 12, 22));
+        var changesOnUiThread = new List<bool>();
+        session.PropertyChanged += (_, _) => changesOnUiThread.Add(ui.IsCurrent);
+
+        Assert.True(store.Finish(session, samples: 3, SessionStatus.Complete, "Kiln", rawCounts: true));
+
+        Assert.Equal((SessionStatus.Complete, "Kiln"), Sessions().Select(row => (row.Status, row.Name)).Single());
+        Assert.Equal(SessionStatus.Importing, session.Status);
+
+        ui.RunPosted();
+
+        Assert.Equal((SessionStatus.Complete, "Kiln", 3L, true),
+            (session.Status, session.Name, session.SampleCount, session.AnalogValuesAreRawCounts));
+        Assert.NotEmpty(changesOnUiThread);
+        Assert.DoesNotContain(false, changesOnUiThread);
+        Assert.Empty(_log.Warnings);
     }
 
     private Task<SdCardImportResult> Import(bool csv, int readings)

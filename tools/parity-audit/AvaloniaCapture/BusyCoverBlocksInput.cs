@@ -228,7 +228,7 @@ internal static partial class AvaloniaCapture
         }
 
         var sessions = Enumerable.Range(1, 6).Select(i => new LoggingSession { ID = -i, Name = $"Session {i}" }).ToList();
-        foreach (var session in sessions) { vm.LoggingSessions.Add(session); }
+        foreach (var session in sessions) { vm.LoggedData.LoggingSessions.Add(session); }
         // Escape stops the import only while its cover shows.
         ShowSdCardBusy(logs, on: true, canCancel: true);
         SelectTab(deviceLogs: false);
@@ -244,9 +244,9 @@ internal static partial class AvaloniaCapture
         var pane = main.GetVisualDescendants().OfType<Daqifi.Desktop.View.Prototype.LoggedDataPanePrototype>().Single();
         CheckBusyCover("desktop Logged Data, load", main, pane,
             () => pane.GetVisualDescendants().OfType<ListBoxItem>().First(i => i.DataContext is LoggingSession),
-            on => { vm.LoggedDataBusyReason = on ? "Loading Session 1" : ""; vm.IsLoggedDataBusy = on; }, null);
+            on => { vm.LoggedData.LoggedDataBusyReason = on ? "Loading Session 1" : ""; vm.LoggedData.IsLoggedDataBusy = on; }, null);
         SelectTab(deviceLogs: true);
-        foreach (var session in sessions) { vm.LoggingSessions.Remove(session); }
+        foreach (var session in sessions) { vm.LoggedData.LoggingSessions.Remove(session); }
         logs.DeviceFiles = [];
         Pump();
     }

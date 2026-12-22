@@ -1,5 +1,6 @@
 using System.Text;
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Desktop;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
 using Daqifi.Desktop.Services;
@@ -43,9 +44,9 @@ public sealed class SdCardLogFileImportTests : IDisposable
     {
         var path = WriteLog("log_20261222_101500.csv", samples: 3);
 
-        await _shell.ImportLogFileAsync(path);
+        await _shell.LoggedData.ImportLogFileAsync(path);
 
-        var session = Assert.Single(_shell.LoggingSessions, s => s.Name.Contains("log_20261222_101500", StringComparison.Ordinal));
+        var session = Assert.Single(_shell.LoggedData.LoggingSessions, s => s.Name.Contains("log_20261222_101500", StringComparison.Ordinal));
         try
         {
             // The row, not the listed object: that one gets its count on the UI thread.
@@ -62,10 +63,32 @@ public sealed class SdCardLogFileImportTests : IDisposable
         }
         finally
         {
-            _shell.LoggingSessions.Remove(session);
-            var repository = new SessionDataRepository(Contexts, new RecordingAppLogger());
-            repository.DeleteSession(session);
-            await repository.WhenDeletedSamplesRemoved();
+            await RemoveImportsAsync("log_20261222_101500");
+        }
+    }
+
+    /// <summary>
+    /// The connected board gives the session its name, also when an earlier session of the board has
+    /// another one: the owner gave it a new name (#1424).
+    /// </summary>
+    [Fact]
+    public async Task AFileOfAConnectedBoard_GetsTheNameTheBoardHasNow()
+    {
+        var board = new RecordingStreamingDevice("7E2815914104") { FriendlyName = "Old name" }; // As in WriteLog.
+        ConnectionManager.Instance.RegisterConnectedDevice(board);
+        try
+        {
+            await _shell.LoggedData.ImportLogFileAsync(WriteLog("log_20261222_121500.csv", samples: 1));
+            board.FriendlyName = "Kiln rig";
+            await _shell.LoggedData.ImportLogFileAsync(WriteLog("log_20261222_131500.csv", samples: 1));
+
+            Assert.Equal("Old name", StoredLabelOf("log_20261222_121500"));
+            Assert.Equal("Kiln rig", StoredLabelOf("log_20261222_131500"));
+        }
+        finally
+        {
+            ConnectionManager.Instance.UnregisterConnectedDevice(board);
+            await RemoveImportsAsync("log_20261222_121500", "log_20261222_131500");
         }
     }
 
@@ -73,12 +96,12 @@ public sealed class SdCardLogFileImportTests : IDisposable
     [Fact]
     public async Task AnEmptyLog_AddsNoSession_AndSaysWhy()
     {
-        var before = _shell.LoggingSessions.Count;
-        _shell.FileImport.ImportFile = (_, _) => Task.FromResult(EmptyLog());
+        var before = _shell.LoggedData.LoggingSessions.Count;
+        _shell.LoggedData.FileImport.ImportFile = (_, _, _) => Task.FromResult(EmptyLog());
 
-        await _shell.ImportLogFileAsync(Path.Combine(_directory, "empty.bin"));
+        await _shell.LoggedData.ImportLogFileAsync(Path.Combine(_directory, "empty.bin"));
 
-        Assert.Equal(before, _shell.LoggingSessions.Count);
+        Assert.Equal(before, _shell.LoggedData.LoggingSessions.Count);
         Assert.Equal(
             ("Import Complete", "empty.bin: The log contained no samples, so no session was created."),
             Assert.Single(_messages.Shown));
@@ -89,14 +112,14 @@ public sealed class SdCardLogFileImportTests : IDisposable
     [Fact]
     public async Task WhileItRuns_ThePaneIsBusy_AndDeleteAllCannotStart()
     {
-        var store = ((ILoggingSessionListHost)_shell).SessionStore;
+        var store = ((ILoggingSessionListHost)_shell.LoggedData).SessionStore;
         var finish = new TaskCompletionSource<SdCardImportResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _shell.FileImport.ImportFile = (_, _) => finish.Task;
+        _shell.LoggedData.FileImport.ImportFile = (_, _, _) => finish.Task;
 
-        var import = _shell.ImportLogFileAsync(Path.Combine(_directory, "long.bin"));
+        var import = _shell.LoggedData.ImportLogFileAsync(Path.Combine(_directory, "long.bin"));
 
-        Assert.True(_shell.IsLoggedDataBusy);
-        Assert.Equal("Importing long.bin...", _shell.LoggedDataBusyReason);
+        Assert.True(_shell.LoggedData.IsLoggedDataBusy);
+        Assert.Equal("Importing long.bin...", _shell.LoggedData.LoggedDataBusyReason);
         Assert.True(store.IsImportRunning);
         Assert.Null(store.TryBeginPurge());
 
@@ -117,15 +140,15 @@ public sealed class SdCardLogFileImportTests : IDisposable
         {
             IProgress<ImportProgress>? progress = null;
             string? reason = null;
-            _shell.FileImport.ImportFile = (_, report) =>
+            _shell.LoggedData.FileImport.ImportFile = (_, report, _) =>
             {
                 progress = report;
                 report.Report(new ImportProgress(2000, null));
-                reason = _shell.LoggedDataBusyReason;
+                reason = _shell.LoggedData.LoggedDataBusyReason;
                 return Task.FromException<SdCardImportResult>(new InvalidOperationException("the end of the test"));
             };
 
-            await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
+            await _shell.LoggedData.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
             progress!.Report(new ImportProgress(3000, null));
 
             Assert.Equal($"Importing... {2000:N0} samples", reason);
@@ -142,11 +165,11 @@ public sealed class SdCardLogFileImportTests : IDisposable
     public async Task DuringDeleteAll_TheImportIsRefused()
     {
         var imports = 0;
-        _shell.FileImport.ImportFile = (_, _) => { imports++; throw new InvalidOperationException(); };
-        using var purge = ((ILoggingSessionListHost)_shell).SessionStore.TryBeginPurge();
+        _shell.LoggedData.FileImport.ImportFile = (_, _, _) => { imports++; throw new InvalidOperationException(); };
+        using var purge = ((ILoggingSessionListHost)_shell.LoggedData).SessionStore.TryBeginPurge();
         Assert.NotNull(purge);
 
-        await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
+        await _shell.LoggedData.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
 
         Assert.Equal(0, imports);
         Assert.Equal(("Cannot Import", SessionStoreGate.WaitForDeleteAll), Assert.Single(_messages.Shown));
@@ -162,17 +185,17 @@ public sealed class SdCardLogFileImportTests : IDisposable
     [InlineData(false)]
     public async Task AnImportThatDoesNotRun_LeavesTheBusyStateOfTheDelete(bool filePicked)
     {
-        using var purge = ((ILoggingSessionListHost)_shell).SessionStore.TryBeginPurge();
-        _shell.IsLoggedDataBusy = true;
-        _shell.LoggedDataBusyReason = "Deleting All Logged Data";
+        using var purge = ((ILoggingSessionListHost)_shell.LoggedData).SessionStore.TryBeginPurge();
+        _shell.LoggedData.IsLoggedDataBusy = true;
+        _shell.LoggedData.LoggedDataBusyReason = "Deleting All Logged Data";
 
         // With no window there is no picker, which ends as a picker that the user cancels does.
         await (filePicked
-            ? _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"))
-            : _shell.ImportSdCardLogFileCommand.ExecuteAsync(null));
+            ? _shell.LoggedData.ImportLogFileAsync(Path.Combine(_directory, "log.bin"))
+            : _shell.LoggedData.ImportSdCardLogFileCommand.ExecuteAsync(null));
 
-        Assert.True(_shell.IsLoggedDataBusy);
-        Assert.Equal("Deleting All Logged Data", _shell.LoggedDataBusyReason);
+        Assert.True(_shell.LoggedData.IsLoggedDataBusy);
+        Assert.Equal("Deleting All Logged Data", _shell.LoggedData.LoggedDataBusyReason);
     }
 
     /// <summary>
@@ -183,13 +206,13 @@ public sealed class SdCardLogFileImportTests : IDisposable
     public void WhileThePaneIsBusy_NoImportCanStart()
     {
         var changes = 0;
-        _shell.ImportSdCardLogFileCommand.CanExecuteChanged += (_, _) => changes++;
+        _shell.LoggedData.ImportSdCardLogFileCommand.CanExecuteChanged += (_, _) => changes++;
 
-        _shell.IsLoggedDataBusy = true;
-        Assert.False(_shell.ImportSdCardLogFileCommand.CanExecute(null));
+        _shell.LoggedData.IsLoggedDataBusy = true;
+        Assert.False(_shell.LoggedData.ImportSdCardLogFileCommand.CanExecute(null));
 
-        _shell.IsLoggedDataBusy = false;
-        Assert.True(_shell.ImportSdCardLogFileCommand.CanExecute(null));
+        _shell.LoggedData.IsLoggedDataBusy = false;
+        Assert.True(_shell.LoggedData.ImportSdCardLogFileCommand.CanExecute(null));
         Assert.Equal(2, changes);
     }
 
@@ -218,11 +241,11 @@ public sealed class SdCardLogFileImportTests : IDisposable
         if (afterTheFirstOpen)
         {
             var real = import.ImportFile;
-            import.ImportFile = (file, progress) =>
+            import.ImportFile = (file, progress, connected) =>
             {
                 File.OpenRead(file).Dispose();
                 TakeAway();
-                return real(file, progress);
+                return real(file, progress, connected);
             };
         }
         else
@@ -244,13 +267,13 @@ public sealed class SdCardLogFileImportTests : IDisposable
     [InlineData(false)]
     public async Task ThePaneIsFree_WhenTheResultShows(bool fails)
     {
-        _shell.FileImport.ImportFile = (_, _) => fails
+        _shell.LoggedData.FileImport.ImportFile = (_, _, _) => fails
             ? Task.FromException<SdCardImportResult>(new InvalidOperationException())
             : Task.FromResult(EmptyLog());
         bool? busy = null;
-        _messages.OnShow = () => busy = _shell.IsLoggedDataBusy;
+        _messages.OnShow = () => busy = _shell.LoggedData.IsLoggedDataBusy;
 
-        await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
+        await _shell.LoggedData.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
 
         Assert.False(busy);
     }
@@ -278,16 +301,16 @@ public sealed class SdCardLogFileImportTests : IDisposable
             "database" => SdCardFailureClassifier.LOCAL_DATABASE_GUIDANCE,
             _ => "Failed to import the selected file.",
         };
-        var before = _shell.LoggingSessions.Count;
-        _shell.FileImport.ImportFile = (_, _) => Task.FromException<SdCardImportResult>(failure);
+        var before = _shell.LoggedData.LoggingSessions.Count;
+        _shell.LoggedData.FileImport.ImportFile = (_, _, _) => Task.FromException<SdCardImportResult>(failure);
 
-        await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
+        await _shell.LoggedData.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
 
         var (title, text) = Assert.Single(_messages.Shown);
         Assert.Equal("Import Failed", title);
         Assert.Contains(expected, text, StringComparison.Ordinal);
         Assert.DoesNotContain("a defect", text, StringComparison.Ordinal);
-        Assert.Equal(before, _shell.LoggingSessions.Count);
+        Assert.Equal(before, _shell.LoggedData.LoggingSessions.Count);
         AssertIdle();
     }
 
@@ -303,10 +326,29 @@ public sealed class SdCardLogFileImportTests : IDisposable
     private static IDbContextFactory<LoggingContext> Contexts =>
         Daqifi.Desktop.App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
 
+    private static string? StoredLabelOf(string log)
+    {
+        using var context = Contexts.CreateDbContext();
+        return context.Sessions.Where(s => s.Name.Contains(log)).SelectMany(s => s.DeviceMetadata).Single().DeviceLabel;
+    }
+
+    /// <summary>The app's own database is the store here, so a test takes its sessions out again.</summary>
+    private async Task RemoveImportsAsync(params string[] logs)
+    {
+        var repository = new SessionDataRepository(Contexts, new RecordingAppLogger());
+        foreach (var session in _shell.LoggedData.LoggingSessions.Where(s => logs.Any(s.Name.Contains)).ToList())
+        {
+            _shell.LoggedData.LoggingSessions.Remove(session);
+            repository.DeleteSession(session);
+        }
+
+        await repository.WhenDeletedSamplesRemoved();
+    }
+
     private void AssertIdle()
     {
-        Assert.False(_shell.IsLoggedDataBusy);
-        Assert.Equal(string.Empty, _shell.LoggedDataBusyReason);
+        Assert.False(_shell.LoggedData.IsLoggedDataBusy);
+        Assert.Equal(string.Empty, _shell.LoggedData.LoggedDataBusyReason);
     }
 
     private string WriteLog(string name, int samples)

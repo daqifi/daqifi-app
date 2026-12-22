@@ -69,7 +69,7 @@ public static class DeviceLabels
         AddSerialWhereEqual(SerialTail);
         // Again while it changes a label: a friendly name can look like a label made here. Each time at
         // least one more device gets its full serial, so it ends.
-        while (AddSerialWhereEqual(FullSerial)) { }
+        while (AddSerialWhereEqual(SerialText)) { }
         AddShortSerials();
         return labels;
 
@@ -80,7 +80,7 @@ public static class DeviceLabels
                 .GroupBy(i => labels[i].Name, StringComparer.OrdinalIgnoreCase);
             foreach (var group in full)
             {
-                var serials = group.Select(i => FullSerial(devices[i].Serial)).ToList();
+                var serials = group.Select(i => SerialText(devices[i].Serial)).ToList();
                 var different = serials.Distinct(StringComparer.OrdinalIgnoreCase).Count();
                 if (different < 2) { continue; }
                 var start = Enumerable.Range(0, serials.Min(s => s.Length) - SerialTailLength + 1).FirstOrDefault(at => serials
@@ -218,8 +218,7 @@ public static class DeviceLabels
         }
 
         var hasType = !string.IsNullOrWhiteSpace(typeName);
-        var display = DeviceSerials.ToDisplay(serial).Trim();
-        if (display.Length == 0)
+        if (SerialText(serial).Length == 0)
         {
             return hasType ? typeName! : string.Empty;
         }
@@ -227,11 +226,13 @@ public static class DeviceLabels
         return $"{(hasType ? typeName : "Device")} {SerialTail(serial)}";
     }
 
-    private static string FullSerial(string? serial) => DeviceSerials.ToDisplay(serial).Trim();
-
     private static string SerialTail(string? serial)
     {
-        var display = FullSerial(serial);
+        var display = SerialText(serial);
         return display.Length > SerialTailLength ? display[^SerialTailLength..] : display;
     }
+
+    /// <summary>The serial in its display form, or empty when it names no device.</summary>
+    private static string SerialText(string? serial) =>
+        DeviceSerials.NamesADevice(serial) ? DeviceSerials.ToDisplay(serial).Trim() : string.Empty;
 }

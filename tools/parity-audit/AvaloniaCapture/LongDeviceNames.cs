@@ -42,6 +42,8 @@ internal static partial class AvaloniaCapture
             }
         }
         CheckLongNames(DeviceLabels.TogetherInPieces([("Nyquist 1 E898", "125080"), ("Nyquist 1 F898", "129176")]));
+        // A log that states no serial: that device has the name only.
+        CheckLongNames(DeviceLabels.TogetherInPieces([("Kiln 4 third floor, left oven B", "Unknown"), ("Kiln 4 third floor, left oven B", "125080")]));
     }
 
     private static void CheckLongNames(IReadOnlyList<DeviceLabel> labels)

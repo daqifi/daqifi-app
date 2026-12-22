@@ -338,6 +338,42 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     }
 
     /// <summary>
+    /// #1443: the texts for an SD card failure spoke of an import, also after "Could not export". An
+    /// export makes no session, and a file that arrived in part is no reason to format the card.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ExportFailures))]
+    public async Task A_failed_export_speaks_of_neither_an_import_nor_a_format(Exception error, string reason)
+    {
+        Usb().OnDownload = (_, _) => throw error;
+        var vm = await OpenPane();
+        var destination = Path.Combine(_directory, "failed.csv");
+        vm.PickCsvFile = name => Pick(name, destination);
+        vm.LocalPathOf = _ => destination;
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+        Assert.False(File.Exists(destination));
+        Assert.StartsWith($"Could not export {TheFile}.\n\n{reason}", vm.ImportOutcomeMessage);
+        Assert.DoesNotContain("import", vm.ImportOutcomeMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("format", vm.ImportOutcomeMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static TheoryData<Exception, string> ExportFailures => new()
+    {
+        { new SdCardAmbiguousTransferException(TheFile, 1024), "The device sent only part of this file." },
+        { new SdCardTruncatedTransferException(TheFile, 2048, 1024), "The device sent only part of this file." },
+        { new SdCardTransferErrorException(TheFile, 1024), "The device could not finish reading this file" },
+        { new SdCardTransferStalledException(TheFile, 1024, SdCardTransferStallReason.NoDataReceived, null, null), "The device stopped sending this file" },
+        { new SdCardImportDisconnectedException(TheFile), "The device was disconnected before the file was complete." },
+        { new SdCardLogFromAnotherDeviceException(TheFile, "1", "2"), "Put the SD card back in the device that recorded this log" },
+        {
+            new IOException("full", OperatingSystem.IsWindows() ? unchecked((int)0x80070070) : 28),
+            "The disk on this computer is full. Make sure that the disk has free space"
+        },
+    };
+
+    /// <summary>
     /// #1252: Cancel on a CSV export whose download stalls. The export ends at once, writes no CSV
     /// and leaves no work folder; on a phone the file the picker made is removed. It says that it
     /// was cancelled and that the board can need a reconnect (daqifi-core#1215).
@@ -386,6 +422,7 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     /// Review of PR #1259: on a phone the copy into the picked file does not stop on a cancel, so
     /// Cancel goes away before it. Here the provider pauses before it opens the picked file. While
     /// it waits, Cancel is not offered, a queued tap does nothing, and the copy then completes.
+    /// Cancel goes away on the UI thread, where a tap runs, so the two cannot cross.
     /// </summary>
     [Fact]
     public async Task On_a_phone_Cancel_goes_away_before_the_copy_into_the_picked_file()
@@ -398,10 +435,19 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         vm.PickCsvFile = _ => Task.FromResult<IStorageFile?>(PausingStorageFile.Create(destination, paused, release));
         vm.LocalPathOf = _ => null;
+        var savingOnUiThread = new List<bool>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(vm.BusyMessage) && vm.BusyMessage.StartsWith("Saving", StringComparison.Ordinal))
+            {
+                savingOnUiThread.Add(vm.UiThread.IsCurrent);
+            }
+        };
 
         var export = vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
         await paused.Task.WaitAsync(TimeSpan.FromSeconds(15));
 
+        Assert.Equal([true], savingOnUiThread);
         Assert.True(vm.IsBusy);
         Assert.False(vm.CanCancelBusyOperation);
         Assert.False(vm.CancelBusyOperationCommand.CanExecute(null));
@@ -650,11 +696,15 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     private async Task<DeviceLogsViewModel> OpenPane(bool expectListing = true)
     {
         var vm = new DeviceLogsViewModel(
-            new RecordingAppLogger(), null, update => update(), _dialogs,
+            new RecordingAppLogger(), null, _dialogs,
             csvExporter: new SdCardCsvExporter(
                 new RecordingAppLogger(),
                 new SdCardLogChannelStore(Path.Combine(_directory, SdCardLogChannelStore.FILE_NAME)),
-                workRoot: _directory));
+                workRoot: _directory))
+        {
+            // The progress shows at once.
+            UiThread = new TestUiThread { PostTo = static action => action() },
+        };
         _panes.Add(vm);
         vm.SetViewVisible(true);
 
