@@ -1,0 +1,232 @@
+using System.ComponentModel;
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Desktop;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.ViewModels;
+using Xunit;
+using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
+using DeviceMode = Daqifi.Desktop.Device.DeviceMode;
+using IStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
+using LoggingMode = Daqifi.Desktop.Models.LoggingMode;
+
+namespace Daqifi.Avalonia.Tests.ViewModels;
+
+/// <summary>
+/// Issue #1352: in LOG TO DEVICE mode, a device that connected again started in Stream to App. The
+/// app still showed LOG TO DEVICE, and the next recording went neither to the SD card nor to the
+/// computer, with REC on and no message.
+/// </summary>
+/// <remarks>
+/// Each connect, by hand, by the replug reconnect or of a second board, reaches the shell as a new
+/// device object in <c>ConnectionManager.ConnectedDevices</c> and one "ConnectedDevices"
+/// notification, which is what <see cref="Connect"/> does.
+/// </remarks>
+[Collection(ConnectionManagerSingletonCollection.Name)]
+public sealed class LoggingModeOnConnectTests : IDisposable
+{
+    private const string LogToDevice = "Log to Device";
+    private const string StreamToApp = "Stream to App";
+
+    private readonly DaqifiViewModel _viewModel;
+    private readonly List<IStreamingDevice> _registered = [];
+
+    public LoggingModeOnConnectTests()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        LoggingManager.Instance.Active = false;
+        LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
+        _viewModel = new DaqifiViewModel(
+            new NullDialogService(),
+            firmwareDownloadService: new DroppedDeviceSessionStopTests.OfflineDownloadService());
+    }
+
+    public void Dispose()
+    {
+        try { _viewModel.IsLogging = false; } catch { /* best-effort cleanup */ }
+        try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
+        LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
+        foreach (var device in _registered)
+        {
+            try { ConnectionManager.Instance.UnregisterConnectedDevice(device); } catch { /* best-effort cleanup */ }
+        }
+        _viewModel.Dispose();
+    }
+
+    private T Connect<T>(T device) where T : IStreamingDevice
+    {
+        ConnectionManager.Instance.RegisterConnectedDevice(device);
+        _registered.Add(device);
+        RaiseConnectedDevicesChanged();
+        return device;
+    }
+
+    private void Disconnect(IStreamingDevice device)
+    {
+        ConnectionManager.Instance.UnregisterConnectedDevice(device);
+        _registered.Remove(device);
+        RaiseConnectedDevicesChanged();
+    }
+
+    /// <summary>Direct, because the view model subscribes to the manager only in the desktop app.</summary>
+    private void RaiseConnectedDevicesChanged() =>
+        _viewModel.UpdateUi(
+            ConnectionManager.Instance,
+            new PropertyChangedEventArgs(nameof(ConnectionManager.ConnectedDevices)));
+
+    private static RecordingStreamingDevice Usb(string serial) => new(serial);
+
+    /// <summary>A real device wrapper, so its refusal of SD logging over WiFi is the real one.</summary>
+    private static DroppableTestDevice Wifi(string serial) => new(serial, ConnectionType.Wifi) { FriendlyName = serial };
+
+    private void AssertAppMode(string mode)
+    {
+        Assert.Equal(mode, _viewModel.SelectedLoggingMode);
+        Assert.Equal(mode == LogToDevice, _viewModel.IsLogToDeviceMode);
+        Assert.Equal(mode == LogToDevice ? LoggingMode.SdCard : LoggingMode.Stream, LoggingManager.Instance.CurrentMode);
+    }
+
+    [Fact]
+    public void A_board_that_connects_again_records_to_its_SD_card_in_log_to_device_mode()
+    {
+        var first = Connect(Usb("Nq1-A"));
+        _viewModel.SelectedLoggingMode = LogToDevice;
+        Disconnect(first);
+
+        var again = Connect(Usb("Nq1-A"));
+
+        Assert.Equal(DeviceMode.LogToDevice, again.Mode);
+        AssertAppMode(LogToDevice);
+        Assert.Empty(_viewModel.NotificationList);
+
+        _viewModel.IsRecording = true;
+
+        Assert.True(_viewModel.IsRecording);
+        Assert.True(again.IsLoggingToSdCard);
+        Assert.DoesNotContain("InitializeStreaming", again.Commands);
+    }
+
+    [Fact]
+    public void A_second_board_that_connects_records_to_its_SD_card_too()
+    {
+        var first = Connect(Usb("Nq1-A"));
+        _viewModel.SelectedLoggingMode = LogToDevice;
+
+        var second = Connect(Usb("Nq1-B"));
+        Assert.Equal(DeviceMode.LogToDevice, second.Mode);
+
+        _viewModel.IsRecording = true;
+
+        Assert.True(first.IsLoggingToSdCard);
+        Assert.True(second.IsLoggingToSdCard);
+        // One switch each: a later pass over the list leaves a device in the correct mode alone.
+        Assert.Single(first.Commands, "SwitchMode(LogToDevice)");
+        Assert.Single(second.Commands, "SwitchMode(LogToDevice)");
+    }
+
+    [Fact]
+    public void A_connect_in_stream_to_app_mode_sends_no_mode_command()
+    {
+        var device = Connect(Usb("Nq1-A"));
+
+        Assert.Empty(device.Commands);
+        AssertAppMode(StreamToApp);
+    }
+
+    /// <summary>A WiFi device cannot log to its SD card, so the app shows the mode that is true and says why.</summary>
+    [Fact]
+    public void A_WiFi_device_that_connects_moves_the_app_to_stream_to_app_and_says_so()
+    {
+        var usb = Connect(Usb("Nq1-USB"));
+        _viewModel.SelectedLoggingMode = LogToDevice;
+
+        Connect(Wifi("Nq1-WIFI"));
+
+        AssertAppMode(StreamToApp);
+        Assert.Equal(DeviceMode.StreamToApp, usb.Mode);
+        var message = Assert.Single(_viewModel.NotificationList).Message;
+        Assert.Contains("The logging mode is now \"Stream to App\"", message, StringComparison.Ordinal);
+        Assert.Contains("Nq1-WIFI", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Nq1-USB", message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A run to the SD card is not disturbed; the mode changes when it ends.</summary>
+    [Fact]
+    public void A_WiFi_device_that_connects_during_an_SD_run_changes_the_mode_only_after_the_run()
+    {
+        var usb = Connect(Usb("Nq1-USB"));
+        _viewModel.SelectedLoggingMode = LogToDevice;
+        _viewModel.IsRecording = true;
+
+        Connect(Wifi("Nq1-WIFI"));
+
+        AssertAppMode(LogToDevice);
+        Assert.True(_viewModel.IsRecording);
+        Assert.True(usb.IsLoggingToSdCard);
+        Assert.Empty(_viewModel.NotificationList);
+
+        _viewModel.IsRecording = false;
+
+        AssertAppMode(StreamToApp);
+        Assert.False(usb.IsLoggingToSdCard);
+        Assert.Contains(_viewModel.NotificationList, n => n.Message.Contains("Nq1-WIFI", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A device the shell could not put in the mode of the app is moved at the start. A mode change
+    /// whose rollback failed leaves such a device.
+    /// </summary>
+    [Fact]
+    public void A_start_moves_a_device_that_is_in_the_other_mode()
+    {
+        var device = Connect(Usb("Nq1-A"));
+        device.SwitchMode(DeviceMode.LogToDevice);
+
+        _viewModel.IsRecording = true;
+
+        Assert.Equal(DeviceMode.StreamToApp, device.Mode);
+        Assert.Contains("InitializeStreaming", device.Commands);
+        Assert.False(device.IsLoggingToSdCard);
+        Assert.True(LoggingManager.Instance.IsRecording);
+    }
+
+    /// <summary>The guard: a device that cannot record where the app says does not start, and REC is off.</summary>
+    [Fact]
+    public void A_start_with_no_device_in_the_mode_of_the_app_does_not_show_REC_on()
+    {
+        var device = Connect(Usb("Nq1-A"));
+        device.SwitchMode(DeviceMode.LogToDevice);
+        device.Refusals["SwitchMode(StreamToApp)"] = new InvalidOperationException("The mode did not change.");
+
+        _viewModel.IsRecording = true;
+
+        Assert.False(_viewModel.IsRecording);
+        Assert.False(LoggingManager.Instance.Active);
+        Assert.DoesNotContain("StartSdCardLogging", device.Commands);
+        Assert.Contains(
+            _viewModel.NotificationList,
+            n => n.Message.Contains("Logging could not be started on any connected device.", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The board that records goes, and a board that connected after the start stays. It was never
+    /// told to start, so REC must not stay on.
+    /// </summary>
+    [Theory]
+    [InlineData(StreamToApp)]
+    [InlineData(LogToDevice)]
+    public void A_run_ends_when_only_a_board_that_connected_after_the_start_is_left(string mode)
+    {
+        var recording = Connect(Usb("Nq1-A"));
+        _viewModel.SelectedLoggingMode = mode;
+        _viewModel.IsRecording = true;
+        var late = Connect(Usb("Nq1-B"));
+        Assert.True(_viewModel.IsRecording);
+
+        Disconnect(recording);
+
+        Assert.False(_viewModel.IsRecording);
+        Assert.False(LoggingManager.Instance.Active);
+        Assert.False(late.IsLoggingToSdCard);
+        AssertAppMode(mode);
+    }
+}
