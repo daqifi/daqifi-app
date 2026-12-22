@@ -149,6 +149,56 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
     }
 
     [Fact]
+    public async Task The_same_recording_opened_again_during_the_read_shows_each_pulse_once_it_is_read()
+    {
+        using var logger = OpenOnDesktop(out var ui);
+        var first = EnvelopeRead(logger);
+        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
+        Assert.True(logger.IsRefiningData);
+        await ui.RunUntil(() => !logger.IsRefiningData);
+        await ui.RunUntilIdle(first);
+
+        Assert.Equal(2, logger.PlotModel.Series.Count);
+        Assert.Equal(2, logger.MinimapPlotModel.Series.Count);
+        AssertPulses(LongSession.Pulses, Points(logger.PlotModel, Analog), shown: true);
+        AssertPulses(LongSession.Pulses, Points(logger.PlotModel, Digital), shown: true);
+        Assert.Equal(string.Empty, logger.PlotModel.Subtitle);
+    }
+
+    /// <summary>A recording that runs writes to the same database while the app reads a finished one.</summary>
+    [Fact]
+    public async Task The_read_and_a_recording_that_runs_do_not_stop_each_other()
+    {
+        var directory = Directory.CreateTempSubdirectory("daqifi-every-sample-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "test.db");
+            File.Copy(session.Database, path);
+            var repository = new SessionDataRepository(TestDatabase.Contexts(path), new RecordingAppLogger());
+            var read = Task.Run(() => repository.LoadEnvelope(1, new DateTime(Start),
+                new Dictionary<(string, string), bool> { [Analog] = false, [Digital] = true }, 3000, CancellationToken.None));
+
+            var recorded = 1;
+            do
+            {
+                recorded++;
+                Insert(path, recorded, 1000, [(Analog, Start + recorded, 1.0)]);
+            }
+            while (!read.IsCompleted);
+
+            var envelope = (await read)!;
+            AssertPulses(LongSession.Pulses, envelope.Points[Analog], shown: true);
+            AssertPulses(LongSession.Pulses, envelope.Points[Digital], shown: true);
+            using var context = TestDatabase.Contexts(path).CreateDbContext();
+            Assert.Equal(recorded - 1, context.Samples.Count(s => s.LoggingSessionID > 1));
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { /* best-effort cleanup */ }
+        }
+    }
+
+    [Fact]
     public void A_cancelled_read_stops()
     {
         var repository = new SessionDataRepository(TestDatabase.Contexts(session.Database), new RecordingAppLogger());

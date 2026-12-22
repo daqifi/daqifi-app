@@ -708,6 +708,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// </summary>
     private void ReadEverySample(int sessionId, DateTime firstTime, List<LineSeries> seriesList)
     {
+        // Two opens at the same time: the read of the first one is of no use.
+        _envelopeCts?.Cancel();
         var cts = _envelopeCts = new CancellationTokenSource();
         var holdsValue = HoldsValue(seriesList);
         IsRefiningData = true;
