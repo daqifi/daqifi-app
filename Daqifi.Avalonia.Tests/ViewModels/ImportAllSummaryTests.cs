@@ -162,6 +162,45 @@ public class ImportAllSummaryTests
         Assert.Contains("the device disconnected", summary, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Import All starts at the first file and makes a session of each, so it is the advice only when
+    /// nothing was kept (review of PR #1348). A partial file is kept too.
+    /// </summary>
+    [Theory]
+    [InlineData(true, 2, false, true)]
+    [InlineData(true, 0, true, true)]
+    [InlineData(true, 0, false, false)]
+    [InlineData(false, 2, false, true)]
+    [InlineData(false, 0, false, false)]
+    public void After_a_stop_the_advice_does_not_import_the_kept_files_again(
+        bool disconnected, int imported, bool partialFile, bool oneAtATime)
+    {
+        var outcome = new ImportAllOutcome { TotalCount = 9, ImportedCount = imported, DisconnectedMidBatch = disconnected };
+        if (!disconnected)
+        {
+            outcome.AbortingFailure = Failure("Reconnect the device and try again.");
+            outcome.AbortedOnFile = "LOG_0003.bin";
+        }
+
+        if (partialFile)
+        {
+            outcome.RecordIncompleteData("LOG_0001.bin", new SdCardImportResult
+            {
+                Session = new LoggingSession(),
+                SessionPersisted = true,
+                SamplesImported = 12,
+                TimestampQuality = new ImportTimestampQuality(),
+                RowsSkipped = 1,
+                OutcomeGuidance = string.Empty,
+            });
+        }
+
+        var summary = DeviceLogsViewModel.BuildImportAllSummary(outcome);
+
+        Assert.Equal(disconnected && !oneAtATime, summary.Contains("Import All again", StringComparison.Ordinal));
+        Assert.Equal(oneAtATime, summary.Contains("remaining files one at a time", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void A_disconnect_wins_over_a_card_wide_failure_it_caused()
     {

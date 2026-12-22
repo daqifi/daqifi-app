@@ -1565,12 +1565,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         message.Append(CultureInfo.CurrentCulture, $"Imported {outcome.ImportedCount} of {outcome.TotalCount} files.");
 
         // Why the batch stopped comes directly after the count, before the notes about files (#1346).
+        // Import All again would import the kept files a second time, so with a kept file it is not
+        // the advice.
+        const string importTheRest =
+            " The imported files are kept. You can import the remaining files one at a time from the file list.";
+        var keptFiles = outcome.ImportedCount > 0 || outcome.PartialFiles.Count > 0;
         if (outcome.Cancelled)
         {
-            // The files that imported are named by the count above; the rest are still on the card.
-            // Import All again would import the kept files a second time, so it is not the advice.
-            message.Append("\n\nImport stopped: you cancelled it. The imported files are kept. You can ");
-            message.Append("import the remaining files one at a time from the file list.");
+            message.Append("\n\nImport stopped: you cancelled it.").Append(importTheRest);
             if (outcome.CancelledDuringDownload)
             {
                 message.Append(CultureInfo.CurrentCulture, $"\n\n{SdCardDownloadCancelledException.ReconnectAdvice}");
@@ -1579,13 +1581,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         else if (outcome.DisconnectedMidBatch)
         {
             // Say so explicitly, or the user cannot tell that the untouched files were not imported.
-            message.Append("\n\nImport stopped early: the device disconnected. Reconnect and run ");
-            message.Append("Import All again to pick up the remaining files.");
+            message.Append("\n\nImport stopped early: the device disconnected. Reconnect ");
+            message.Append(keptFiles ? "it." + importTheRest : "it and run Import All again.");
         }
         else if (outcome.AbortingFailure != null)
         {
             message.Append(CultureInfo.CurrentCulture,
                 $"\n\nImport stopped at {outcome.AbortedOnFile}: {outcome.AbortingFailure.Guidance}");
+            message.Append(keptFiles ? importTheRest : string.Empty);
         }
 
         if (outcome.PartialFiles.Count > 0)

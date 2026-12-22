@@ -28,9 +28,28 @@
        each item with ToString(), and only DaqifiStreamingDevice (WiFi) overrides that. On
        UsbStreamingDevice the dropdown read
        "Daqifi.Desktop.Device.UsbDevice.UsbStreamingDevice". -->
-  <Grid Background="{DynamicResource Surface}">
+  <UserControl.Styles>
+    <Style Selector="StackPanel#PaneContent">
+      <Setter Property="Margin" Value="16,20"/>
+    </Style>
+    <Style Selector="Border#OutcomeNotice">
+      <Setter Property="Padding" Value="16,14"/>
+    </Style>
+    <!-- Android makes a window as small as 220x220, which leaves this pane about 130 px of width. With
+         the usual space at the sides, a word of the notice's title is wider than its line at 1.3x
+         text (review of PR #1348). -->
+    <ContainerQuery Name="logsPane" Query="max-width:210">
+      <Style Selector="StackPanel#PaneContent">
+        <Setter Property="Margin" Value="4,8"/>
+      </Style>
+      <Style Selector="Border#OutcomeNotice">
+        <Setter Property="Padding" Value="4,8"/>
+      </Style>
+    </ContainerQuery>
+  </UserControl.Styles>
+  <Grid Background="{DynamicResource Surface}" Container.Name="logsPane" Container.Sizing="Width">
     <ScrollViewer>
-      <StackPanel Classes="paneContent" Spacing="14" Margin="16,20">
+      <StackPanel x:Name="PaneContent" Classes="paneContent" Spacing="14">
 
         <TextBlock Text="DAQiFi SD card" FontSize="{DynamicResource FontSizeTitle}" FontWeight="Bold"
                    Foreground="{DynamicResource TextPrimary}" />
@@ -99,12 +118,12 @@
              shell's connect-failure status line, and it stays put until dismissed or until the next
              import starts — a transient would be gone before a user who looked away came back,
              which is how the failure in #521 was missed in the first place. -->
-        <Border IsVisible="{Binding HasImportOutcome}"
+        <Border x:Name="OutcomeNotice" IsVisible="{Binding HasImportOutcome}"
                 Background="{DynamicResource SurfaceRaised}"
                 BorderThickness="1"
                 Classes.outcomeFailed="{Binding ImportOutcomeIsFailure}"
                 Classes.outcomeWarning="{Binding ImportOutcomeIsWarning}"
-                CornerRadius="8" Padding="16,14">
+                CornerRadius="8">
           <Border.Styles>
             <!-- Default (an import that finished) is green; a failure repaints it red, an Import all
                  that stopped amber (#1346). -->
@@ -130,7 +149,7 @@
           <StackPanel Spacing="10">
             <!-- The caption of the desktop dialog (#1346): a fixed "Import complete" also stood over an
                  import that stopped or that the user cancelled. -->
-            <TextBlock Classes="outcomeHeading" FontWeight="SemiBold"
+            <TextBlock Classes="outcomeHeading" FontWeight="SemiBold" TextWrapping="Wrap"
                        Text="{Binding ImportOutcomeTitle}"
                        AutomationProperties.Name="{Binding ImportOutcomeTitle}"
                        FontSize="{DynamicResource FontSizeBody}" />
