@@ -113,7 +113,7 @@ public sealed class SdCardImportNaNTests : IDisposable
 
         // Nothing about left-out readings. The one sentence it does carry is #777's: this
         // fixture has no record of its channels and no device, so they are named by position.
-        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
+        Assert.Equal(SdCardImportGuidance.AnalogNamesByPosition, result.OutcomeGuidance);
         Assert.DoesNotContain(_log.Warnings, w => w.Contains("NaN"));
     }
 
@@ -214,7 +214,7 @@ public sealed class SdCardImportNaNTests : IDisposable
 
         // No NaN sentence; only the note for a file with no device: its values are raw counts
         // (#801). The CSV header names its channels (ain0, ain1), and Core reports them (#777).
-        Assert.Equal(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance);
+        Assert.Equal(SdCardImportGuidance.CalibrationUnknownRawCounts, result.OutcomeGuidance);
 
         var stored = StoredValues(result.Session.ID);
         Assert.Contains(double.PositiveInfinity, stored);
@@ -238,15 +238,15 @@ public sealed class SdCardImportNaNTests : IDisposable
         Assert.Equal(cut ? new double[] { 8, 10, 12, 13 } : new double[] { 8, 9, 10, 12, 13, 14 },
             StoredValues(saved.ID).Order().ToArray());
 
-        var import = DeviceLogsViewModel.DescribeImport(name, result);
-        var export = DeviceLogsViewModel.DescribeCsvExport(name, "out.csv", true, result);
+        var import = SdCardImportReport.DescribeImport(name, result);
+        var export = SdCardImportReport.DescribeCsvExport(name, "out.csv", true, result);
         Assert.Equal(cut ? "Partial Import" : "Import Complete", import.Title);
         Assert.Equal(cut ? "Partial Export" : "Export Complete", export.Title);
         foreach (var outcome in new[] { import, export })
         {
             Assert.False(outcome.IsFailure);
             Assert.Equal(cut, outcome.Message.Contains("Keep the original file.", StringComparison.Ordinal));
-            Assert.Contains(SdCardSessionImporter.CalibrationUnknownRawCounts, outcome.Message);
+            Assert.Contains(SdCardImportGuidance.CalibrationUnknownRawCounts, outcome.Message);
         }
     }
 
@@ -258,11 +258,11 @@ public sealed class SdCardImportNaNTests : IDisposable
         Assert.True(result.TruncatedFinalRow);
         Assert.False(result.SessionPersisted);
         Assert.Empty(AllSessions());
-        var import = DeviceLogsViewModel.DescribeImport(name, result);
+        var import = SdCardImportReport.DescribeImport(name, result);
         Assert.Equal("Incomplete Recording", import.Title);
         Assert.Contains("no session was created", import.Message);
         Assert.Contains("Keep the original file.", import.Message);
-        var export = DeviceLogsViewModel.DescribeCsvExport(name, "out.csv", false, result);
+        var export = SdCardImportReport.DescribeCsvExport(name, "out.csv", false, result);
         Assert.Contains("No CSV was written", export.Message);
     }
 
@@ -280,8 +280,8 @@ public sealed class SdCardImportNaNTests : IDisposable
         Assert.Equal(2, result.RowsSkipped);
         Assert.Equal(cut ? 4 : 6, SampleCountFor(result.Session.ID));
 
-        var import = DeviceLogsViewModel.DescribeImport(name, result);
-        var export = DeviceLogsViewModel.DescribeCsvExport(name, "out.csv", true, result);
+        var import = SdCardImportReport.DescribeImport(name, result);
+        var export = SdCardImportReport.DescribeCsvExport(name, "out.csv", true, result);
         Assert.Equal("Partial Import", import.Title);
         Assert.Equal("Partial Export", export.Title);
         foreach (var outcome in new[] { import, export })
@@ -318,7 +318,7 @@ public sealed class SdCardImportNaNTests : IDisposable
         Assert.Equal(0, result.RowsSkipped);
         Assert.True(result.SessionPersisted);
         Assert.Equal(2, SampleCountFor(result.Session.ID));
-        Assert.Equal("Partial Import", DeviceLogsViewModel.DescribeImport(name, result).Title);
+        Assert.Equal("Partial Import", SdCardImportReport.DescribeImport(name, result).Title);
     }
 
     #region Fixtures

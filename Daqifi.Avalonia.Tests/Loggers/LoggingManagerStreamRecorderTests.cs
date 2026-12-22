@@ -1,4 +1,3 @@
-using System.Reflection;
 using Daqifi.Avalonia.Views;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
@@ -18,10 +17,6 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 /// the REAL <see cref="LoggingManagerStreamRecorder"/> over a real <see cref="LoggingManager"/>, a
 /// real <see cref="DatabaseLogger"/> and a migrated SQLite file, with the writer paused.
 /// </summary>
-/// <remarks>
-/// The logger's UI marshal is replaced with a direct call, as in
-/// <c>DatabaseLoggerSessionOpenTests</c>: no dispatcher runs in this project.
-/// </remarks>
 public sealed class LoggingManagerStreamRecorderTests : IDisposable
 {
     private const string Serial = "SERIAL-REC";
@@ -45,9 +40,6 @@ public sealed class LoggingManagerStreamRecorderTests : IDisposable
             CurrentMode = LoggingMode.Stream
         };
         _writer = new DatabaseLogger(_contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(_writer, (Action<Action>)(action => action()));
     }
 
     public void Dispose()

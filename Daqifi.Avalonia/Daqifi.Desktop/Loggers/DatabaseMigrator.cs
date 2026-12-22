@@ -840,6 +840,36 @@ public static class DatabaseMigrator
     }
 
     /// <summary>
+    /// Whether another desktop window can write to the database now. No means that every row that the
+    /// caller read before this call has no writer left, apart from this process: a window registers
+    /// before it opens the database (<see cref="RegisterWindow"/>), and a window that starts after the
+    /// call writes only its own new rows. Also yes when that cannot be found out, and while another
+    /// window starts. Does not wait and does not throw.
+    /// </summary>
+    /// <remarks>
+    /// A phone or a database in memory has no registration, so the answer is no. A window of a build
+    /// from before #740 is not seen.
+    /// </remarks>
+    internal static bool AnotherWindowCanWrite(string databasePath)
+    {
+        if (!Directory.Exists(WindowLocksDirectory(databasePath)))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var noWindowRegistersNow = AcquireMigrationFileLock(databasePath, waitingForOtherProcess: null, TimeSpan.Zero);
+            return AnotherWindowIsOpen(databasePath);
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException)
+        {
+            AppLogger.Instance.Information($"Could not check for other DAQiFi windows, so one is assumed: {ex.Message}");
+            return true;
+        }
+    }
+
+    /// <summary>
     /// Whether a desktop window other than this process is registered on the database (see
     /// <see cref="RegisterWindow"/>). Call it only while this process holds the migration file lock,
     /// so that no window can register during the check.

@@ -5,7 +5,7 @@
 
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
-using Avalonia.Threading;
+using Daqifi.Desktop.Helpers;
 
 namespace Daqifi.Desktop.Models;
 
@@ -93,6 +93,9 @@ public partial class DebugDataCollection : ObservableObject
 {
     private const int MaxEntries = 100;
 
+    /// <summary>How this collection, which a view shows, reaches the UI thread.</summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
+
     [ObservableProperty]
     private ObservableCollection<DebugDataModel> _entries = new();
 
@@ -102,35 +105,27 @@ public partial class DebugDataCollection : ObservableObject
     // @port: Daqifi.Desktop.Models.DebugDataCollection.AddEntry
     public void AddEntry(DebugDataModel entry)
     {
-        // Ensure we're on the UI thread
-        if (!Dispatcher.UIThread.CheckAccess())
+        UiThread.Invoke(() =>
         {
-            Dispatcher.UIThread.Invoke(() => AddEntry(entry));
-            return;
-        }
+            Entries.Insert(0, entry);
 
-        Entries.Insert(0, entry);
+            // Keep only the most recent entries
+            while (Entries.Count > MaxEntries)
+            {
+                Entries.RemoveAt(Entries.Count - 1);
+            }
 
-        // Keep only the most recent entries
-        while (Entries.Count > MaxEntries)
-        {
-            Entries.RemoveAt(Entries.Count - 1);
-        }
-
-        LatestEntry = entry;
+            LatestEntry = entry;
+        });
     }
 
     // @port: Daqifi.Desktop.Models.DebugDataCollection.Clear
     public void Clear()
     {
-        // Ensure we're on the UI thread
-        if (!Dispatcher.UIThread.CheckAccess())
+        UiThread.Invoke(() =>
         {
-            Dispatcher.UIThread.Invoke(() => Clear());
-            return;
-        }
-
-        Entries.Clear();
-        LatestEntry = null;
+            Entries.Clear();
+            LatestEntry = null;
+        });
     }
 }

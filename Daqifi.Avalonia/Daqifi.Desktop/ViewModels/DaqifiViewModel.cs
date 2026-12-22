@@ -1744,6 +1744,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
                     // Database logging
                     DbLogger = new DatabaseLogger(GetLoggingContextFactory());
+                    DbLogger.RecordingGone += OnPlottedRecordingGone;
                     LoggingManager.Instance.AddLogger(DbLogger);
 
                     // Device Logs View Model
@@ -2996,7 +2997,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             }
 
             // The sample count and any recovery warnings must agree with device imports.
-            var outcome = DeviceLogsViewModel.DescribeImport(System.IO.Path.GetFileName(selectedPath), result);
+            var outcome = SdCardImportReport.DescribeImport(System.IO.Path.GetFileName(selectedPath), result);
             await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK);
         }
         catch (OperationCanceledException)
@@ -4753,7 +4754,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     }
 
     /// <summary>The session the plot shows (#998). Null until a load finishes, and after a clear.</summary>
-    int? ILoggingSessionListHost.DisplayedSessionId => DbLogger.CurrentSession?.ID;
+    LoggingSession? ILoggingSessionListHost.DisplayedSession => DbLogger?.CurrentSession;
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.DisplaySessionOnPlot
     void ILoggingSessionListHost.DisplaySessionOnPlot(LoggingSession session) => DbLogger.DisplayLoggingSession(session);
@@ -4775,6 +4776,25 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             throw;
         }
     }
+
+    /// <summary>
+    /// The plot found that another window deleted the recording to show. The list shows what is stored
+    /// at that ID now, and one sentence says why the plot is empty.
+    /// </summary>
+    private void OnPlottedRecordingGone(int sessionId) => Dispatcher.UIThread.Post(async () =>
+    {
+        try
+        {
+            LoggingManager.Instance.ApplyPersistedSessionChanges([sessionId], [sessionId]);
+            await ShowMessage("Session Changed",
+                "This session was changed or deleted in another DAQiFi window. The list now shows what is stored.",
+                MessageBoxButton.OK);
+        }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Failed to show that a session is not stored any more");
+        }
+    });
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.ClearPlot
     void ILoggingSessionListHost.ClearPlot() => DbLogger.ClearPlot();
