@@ -6,6 +6,8 @@ using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.WiFiDevice;
 using Google.Protobuf;
 using Xunit;
+using ChannelPopulationTimeoutException = Daqifi.Core.Device.ChannelPopulationTimeoutException;
+using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 using WifiStreamingDevice = Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice;
 
 namespace Daqifi.Avalonia.Tests.Device;
@@ -38,6 +40,47 @@ public class WifiIdentityTests
         await board.ClientClosed.WaitAsync(TimeSpan.FromSeconds(60));
         Assert.NotEmpty(board.Commands);
         Assert.All(board.Commands, command => Assert.Equal(StatusQuery, command));
+    }
+
+    /// <summary>
+    /// A board that sends no status can be a different one, also when it answers text. So this is
+    /// not "switch the device off and then on" (#1262) before a new scan found the selected board.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("DAQiFi,Nyquist1,0,3.9.1")]
+    public async Task A_board_that_sends_no_status_did_not_confirm_the_selected_serial(string? identityReply)
+    {
+        using var board = new SilentLoopbackBoard(identityReply);
+        var device = new DiscoveredDevice(board.Port, SelectedSerial.ToString());
+
+        Assert.False(await Task.Run(device.Connect));
+
+        var error = Assert.IsType<WifiIdentityException>(device.LastConnectError);
+        Assert.Equal(SelectedSerial, error.Expected);
+        Assert.False(WifiNoAnswer.IsConnectFailure(device));
+    }
+
+    [Fact]
+    public async Task A_board_that_confirms_the_serial_and_then_fails_the_setup_did_not_fail_the_identity_check()
+    {
+        // Without a part number, Core discards the status in the wait for the channels.
+        using var board = new LoopbackBoard(new DaqifiOutMessage { DeviceSn = SelectedSerial, DigitalPortNum = 16 });
+        var device = new DiscoveredDevice(board.Port, SelectedSerial.ToString());
+
+        Assert.False(await Task.Run(device.Connect));
+
+        Assert.IsType<ChannelPopulationTimeoutException>(device.LastConnectError);
+    }
+
+    [Fact]
+    public void An_address_that_does_not_accept_the_connection_did_not_fail_the_identity_check()
+    {
+        var device = new UnreachableDevice();
+
+        Assert.False(device.Connect());
+
+        Assert.IsType<TimeoutException>(device.LastConnectError);
     }
 
     [Theory]
@@ -73,13 +116,21 @@ public class WifiIdentityTests
         AnalogInPortEnabled = ByteString.CopyFrom(1, 0)
     };
 
-    private sealed class DiscoveredDevice(int port, string serial) : WifiStreamingDevice(new DeviceInfo
+    private static DeviceInfo Info(int port, string serial) => new()
     {
         Name = "DAQiFi",
         SerialNumber = serial,
         IpAddress = IPAddress.Loopback,
         Port = port
-    })
+    };
+
+    /// <summary>A discovered board whose TCP connect times out, as at an address nobody uses.</summary>
+    private sealed class UnreachableDevice() : WifiStreamingDevice(Info(9760, SelectedSerial.ToString()))
+    {
+        protected override CoreStreamingDevice CreateCoreDevice() => throw new TimeoutException("No connection.");
+    }
+
+    private sealed class DiscoveredDevice(int port, string serial) : WifiStreamingDevice(Info(port, serial))
     {
         /// <summary>
         /// Drops the frame's device message. The base sends it to the global

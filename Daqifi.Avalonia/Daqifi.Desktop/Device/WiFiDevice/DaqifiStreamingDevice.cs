@@ -257,12 +257,23 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
     }
 
     /// <summary>
-    /// Turns Core's identity mismatch into the exception that the phone uses to drop the stale row.
+    /// Turns a connect that ended before Core confirmed the serial number into the exception that
+    /// both apps show, and that the phone uses to drop the stale row.
     /// </summary>
-    protected override Exception ToConnectError(Exception ex) =>
-        ex is DeviceIdentityMismatchException mismatch && _discoveredSerial is { } expected
-            ? new WifiIdentityException(expected, WifiIdentity.Serial(mismatch.ActualIdentity.SerialNumber))
-            : ex;
+    /// <remarks>
+    /// Core has no type of its own for a board that sends no status during this check: it throws a
+    /// plain <see cref="TimeoutException"/>. A TCP connect that timed out does too, but did not open
+    /// the link. A <see cref="ChannelPopulationTimeoutException"/> comes after the check, so the
+    /// board is the selected one.
+    /// </remarks>
+    protected override Exception ToConnectError(Exception ex) => (ex, _discoveredSerial) switch
+    {
+        (DeviceIdentityMismatchException mismatch, { } expected) =>
+            new WifiIdentityException(expected, WifiIdentity.Serial(mismatch.ActualIdentity.SerialNumber)),
+        (TimeoutException and not ChannelPopulationTimeoutException, { } expected) when LastConnectOpenedLink =>
+            WifiIdentityException.NoStatus(expected),
+        _ => ex,
+    };
 
     // @port: Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice.LogConnectFailure
     protected override void LogConnectFailure(Exception ex)
@@ -270,7 +281,7 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
         switch (ex)
         {
             case WifiIdentityException:
-                AppLogger.Warning(ex, $"WiFi discovery identity no longer matches {IpAddress}:{Port}");
+                AppLogger.Warning(ex, $"The device at {IpAddress}:{Port} did not confirm the serial number from discovery");
                 break;
             case TimeoutException:
                 // Core's TcpStreamTransport surfaces an exhausted connection timeout as a
