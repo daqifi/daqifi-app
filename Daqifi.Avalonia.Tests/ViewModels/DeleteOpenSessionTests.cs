@@ -21,13 +21,13 @@ public class DeleteOpenSessionTests
     {
         var open = new LoggingSession(1, "Session 1");
         var other = new LoggingSession(2, "Session 2");
-        var host = new Host(open, other) { DisplayedSessionId = 1 };
+        var host = new Host(open, other) { DisplayedSession = open };
 
         await NewListViewModel(host).DeleteSessionAsync(open);
 
         Assert.Same(other, Assert.Single(host.LoggingSessions));
         Assert.Equal(1, host.ClearPlotCount);
-        Assert.Null(host.DisplayedSessionId);
+        Assert.Null(host.DisplayedSession);
     }
 
     [Fact]
@@ -35,13 +35,68 @@ public class DeleteOpenSessionTests
     {
         var deleted = new LoggingSession(1, "Session 1");
         var open = new LoggingSession(2, "Session 2");
-        var host = new Host(deleted, open) { DisplayedSessionId = 2 };
+        var host = new Host(deleted, open) { DisplayedSession = open };
 
         await NewListViewModel(host).DeleteSessionAsync(deleted);
 
         Assert.Same(open, Assert.Single(host.LoggingSessions));
         Assert.Equal(0, host.ClearPlotCount);
-        Assert.Equal(2, host.DisplayedSessionId);
+        Assert.Same(open, host.DisplayedSession);
+    }
+
+    /// <summary>The list drops the entry of a recording that is gone and lists the new one with its ID.</summary>
+    [Fact]
+    public void ARecordingThatReplacesTheOneOnThePlot_ClearsThePlot()
+    {
+        var open = new LoggingSession(1, "Session 1");
+        var host = new Host(open) { DisplayedSession = open };
+        NewListViewModel(host).AttachCollection(host.LoggingSessions);
+
+        host.LoggingSessions.Remove(open);
+        host.LoggingSessions.Add(new LoggingSession(1, "New"));
+
+        Assert.Equal(1, host.ClearPlotCount);
+    }
+
+    /// <summary>The import of earlier sessions replaces the object of a recording it adds samples to.</summary>
+    [Fact]
+    public void ANewObjectForTheRecordingOnThePlot_LeavesThePlot()
+    {
+        var open = new LoggingSession(1, "Session 1");
+        var host = new Host(open) { DisplayedSession = open };
+        NewListViewModel(host).AttachCollection(host.LoggingSessions);
+
+        host.LoggingSessions.Remove(open);
+        host.LoggingSessions.Add(new LoggingSession(1, "Session 1") { RecordingId = open.RecordingId });
+
+        Assert.Equal(0, host.ClearPlotCount);
+    }
+
+    /// <summary>The load of a session takes time, and the recording can be replaced meanwhile.</summary>
+    [Fact]
+    public async Task ARecordingReplacedDuringItsLoad_IsNotLeftOnThePlot()
+    {
+        var open = new LoggingSession(1, "Session 1");
+        var host = new Host(open);
+        host.WhileLoading = () => host.LoggingSessions[0] = new LoggingSession(1, "New");
+        var list = NewListViewModel(host);
+        list.AttachCollection(host.LoggingSessions);
+
+        await list.DisplaySessionAsync(open);
+
+        Assert.Null(host.DisplayedSession);
+    }
+
+    /// <summary>Another window deleted the recording on the plot, so nothing stored belongs to it.</summary>
+    [Fact]
+    public async Task DeleteSession_OfARecordingThatIsGoneAlready_ClearsThePlot()
+    {
+        var session = new LoggingSession(1, "Session 1");
+        var host = new Host(session) { DisplayedSession = session, DeleteFailure = new SessionReplacedException(1) };
+
+        await NewListViewModel(host).DeleteSessionAsync(session);
+
+        Assert.Null(host.DisplayedSession);
     }
 
     [Fact]
@@ -61,7 +116,7 @@ public class DeleteOpenSessionTests
         var session = new LoggingSession(1, "Session 1");
         var host = new Host(session)
         {
-            DisplayedSessionId = 1,
+            DisplayedSession = session,
             IsDrawerOpen = true,
             DeleteFailure = new IOException("database is locked"),
         };
@@ -70,7 +125,7 @@ public class DeleteOpenSessionTests
 
         Assert.Same(session, Assert.Single(host.LoggingSessions));
         Assert.Equal(0, host.ClearPlotCount);
-        Assert.Equal(1, host.DisplayedSessionId);
+        Assert.Same(session, host.DisplayedSession);
         Assert.True(host.IsDrawerOpen);
     }
 
@@ -78,7 +133,7 @@ public class DeleteOpenSessionTests
     public async Task DeleteSession_WhenTheUserCancels_LeavesThePlotAndTheDrawer()
     {
         var session = new LoggingSession(1, "Session 1");
-        var host = new Host(session) { DisplayedSessionId = 1, IsDrawerOpen = true, ConfirmAnswer = false };
+        var host = new Host(session) { DisplayedSession = session, IsDrawerOpen = true, ConfirmAnswer = false };
 
         await NewListViewModel(host).DeleteSessionAsync(session);
 
@@ -112,7 +167,7 @@ public class DeleteOpenSessionTests
 
         internal int ClearPlotCount { get; private set; }
 
-        public int? DisplayedSessionId { get; set; }
+        public LoggingSession? DisplayedSession { get; set; }
 
         public bool IsLoggingSessionSettingsOpen { set => IsDrawerOpen = value; }
 
@@ -132,7 +187,13 @@ public class DeleteOpenSessionTests
 
         public void NotifyLoggingSessionsChanged() { }
 
-        public void DisplaySessionOnPlot(LoggingSession session) { }
+        internal Action? WhileLoading { get; set; }
+
+        public void DisplaySessionOnPlot(LoggingSession session)
+        {
+            WhileLoading?.Invoke();
+            DisplayedSession = session;
+        }
 
         public void DeleteSessionFromDatabase(LoggingSession session)
         {
@@ -145,7 +206,7 @@ public class DeleteOpenSessionTests
         public void ClearPlot()
         {
             ClearPlotCount++;
-            DisplayedSessionId = null;
+            DisplayedSession = null;
         }
 
         public void SuspendConsumer() { }

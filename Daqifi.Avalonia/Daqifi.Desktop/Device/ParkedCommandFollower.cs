@@ -8,6 +8,13 @@ namespace Daqifi.Desktop.Device;
 /// Follows the commands that Core parked behind another operation, and announces each change once
 /// its command has gone out.
 /// </summary>
+/// <remarks>
+/// Core's <see cref="CoreStreamingDevice.ChannelStateChanged"/> (daqifi-core#1107) cannot replace this
+/// class. Core raises it only for a real change. A parked command that Core drops, that the device
+/// refuses, or that changes nothing raises nothing, so <see cref="WhenSentAsync"/> could end too early
+/// or not at all. PR #971 tried it: <c>ParkedChannelChangeTests</c> has the three cases that failed.
+/// This class can go when Core tells when its parked commands are done (daqifi-core#1226).
+/// </remarks>
 /// <param name="currentDevice">The Core device in use now, or null. A follow-up ends when it changes.</param>
 /// <param name="marshal">Runs an announcement on the UI thread.</param>
 /// <param name="window">How long a command is followed; ten minutes when null.</param>
@@ -71,9 +78,9 @@ internal sealed class ParkedCommandFollower(
     /// command that lands while that announcement's handlers run is still followed.
     /// </para>
     /// <para>
-    /// Core records a change only when its command goes out, and raises nothing then. It sends parked
-    /// commands when the operation holding the device ends. So the follow-up runs empty exclusive
-    /// operations, each of which ends with another release, until it knows the command has gone out.
+    /// Core records a change only when its command goes out. It sends parked commands when the
+    /// operation holding the device ends. So the follow-up runs empty exclusive operations, each of
+    /// which ends with another release, until it knows the command has gone out.
     /// </para>
     /// <para>
     /// It knows in one of two ways. The target reads the requested state (<paramref name="landed"/>)

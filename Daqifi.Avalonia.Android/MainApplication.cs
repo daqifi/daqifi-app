@@ -44,11 +44,30 @@ public class MainApplication : AvaloniaAndroidApplication<App>
     public MainApplication(IntPtr javaReference, JniHandleOwnership transfer)
         : base(javaReference, transfer)
     {
+#if RECORD_STARTUP_PROFILE
+        LogMethodsWithoutAotCode();
+#endif
         // The first managed code of a cold start. The process clock places this mark against
         // the system's "Start proc" and "Displayed" lines in logcat (#844).
         var sinceProcessStart = global::Android.OS.SystemClock.UptimeMillis() - global::Android.OS.Process.StartUptimeMillis;
         StartupTimeline.Mark($"MainApplication, {sinceProcessStart} ms after the process started");
     }
+
+#if RECORD_STARTUP_PROFILE
+    // Makes the runtime write each method that it must compile on the phone to logcat. Only in the
+    // build that records startup.aotprofile: tools/android-startup-profile/README.md.
+    private static void LogMethodsWithoutAotCode()
+    {
+        mono_trace_set_mask_string("aot");
+        mono_trace_set_level_string("debug");
+    }
+
+    [System.Runtime.InteropServices.DllImport("monosgen-2.0")]
+    private static extern void mono_trace_set_level_string(string value);
+
+    [System.Runtime.InteropServices.DllImport("monosgen-2.0")]
+    private static extern void mono_trace_set_mask_string(string value);
+#endif
 
     public override void OnCreate()
     {

@@ -35,7 +35,7 @@ internal static partial class AvaloniaCapture
         var before = vm.Sessions.ToList();
         try
         {
-            Show(Enumerable.Range(1, 6).Select(id => new LoggingSession { ID = id, Name = $"Session {id}", SessionStart = DateTime.UtcNow }));
+            ShowSessions(vm, Enumerable.Range(1, 6).Select(id => new LoggingSession { ID = id, Name = $"Session {id}", SessionStart = DateTime.UtcNow }));
             foreach (var scale in new[] { FontScale.Min, FontScale.Max })
             {
                 FontScale.ApplyToApplication(scale);
@@ -69,18 +69,9 @@ internal static partial class AvaloniaCapture
         finally
         {
             vm.IsBusy = false;
-            Show(before);
+            ShowSessions(vm, before);
             FontScale.ApplyToApplication(1.0);
             Resize(host, 820, 360);
-        }
-
-        void Show(IEnumerable<LoggingSession> sessions)
-        {
-            vm.Sessions.Clear();
-            foreach (var session in sessions) { vm.Sessions.Add(session); }
-            vm.Loaded = false; // The list looks at its rows again when this changes.
-            vm.Loaded = true;
-            Pump();
         }
     }
 

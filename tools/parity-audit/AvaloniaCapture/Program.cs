@@ -1798,6 +1798,7 @@ internal static partial class AvaloniaCapture
             Capture("mobile-landscape-3-storage", host, StorageLoaded(mobile));
             CheckSessionPlotHeightInLandscape(mobile, host);
             CheckStatusBannerFits(mobile, host);
+            CheckLoggedDataResultInView(mobile, host); // LoggedDataResultInView.cs (#1123)
             CheckBusyOverlayInView(mobile, host); // BusyOverlayInView.cs (#1327)
             CheckSessionQuestionsFit(mobile, host); // ConfirmQuestionFits.cs
         }
@@ -1836,6 +1837,7 @@ internal static partial class AvaloniaCapture
         CheckScaleErrorInView();
         // In its own window, with its own sheet view-model: see DeviceSheetFits.cs.
         CheckDeviceSheetFits(mobile);
+        CheckDeviceAnswerInView(mobile); // DeviceAnswerInView.cs
         // In its own window, with its own view-model: see ChannelTilesStayPut.cs (#1287).
         CheckChannelTilesStayPut();
         // In its own window, with its own shell: see FirstUseGuide.cs.

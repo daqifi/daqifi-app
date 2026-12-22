@@ -268,6 +268,9 @@ public partial class SummaryLogger : ObservableObject, ILogger
         /// <summary>The device's name for the section header: the latest one it reported.</summary>
         internal string DisplayName = string.Empty;
 
+        /// <summary>The device's label from its latest message (#816). The header shows it in place of <see cref="DisplayName"/>.</summary>
+        internal string? Label;
+
         /// <summary>
         /// The clock timestamps of the first and the latest device message in the window. The
         /// device is measuring until they are <see cref="MeasuringTime"/> apart (#1182).
@@ -434,6 +437,7 @@ public partial class SummaryLogger : ObservableObject, ILogger
             var now = Clock.GetTimestamp();
             state.FirstMessageAt ??= now;
             state.LastMessageAt = now;
+            state.Label = dataSample.DeviceLabel;
 
             // SampleSize is live-editable from the flyout and can drop below the count already
             // accumulated, so this compares with >= rather than == — an equality test would sail
@@ -574,7 +578,8 @@ public partial class SummaryLogger : ObservableObject, ILogger
             foreach (var state in _devices.Values)
             {
                 summaries.Add(new DeviceSummary(
-                    string.IsNullOrWhiteSpace(state.DisplayName) ? "Device" : state.DisplayName,
+                    !string.IsNullOrWhiteSpace(state.Label) ? state.Label
+                        : string.IsNullOrWhiteSpace(state.DisplayName) ? "Device" : state.DisplayName,
                     state.SerialNumber,
                     state.Statistics.Snapshot(),
                     FormatStatuses(state.Statuses),
@@ -599,7 +604,7 @@ public partial class SummaryLogger : ObservableObject, ILogger
     /// <summary>
     /// Renders the status codes seen for one device, or "-" when none have been.
     /// Internal rather than private so the rendering can be pinned by a test, the same seam
-    /// <c>DeviceLogsViewModel.BuildImportAllSummary</c> and <c>DiskSpaceMonitor.ClassifyLevel</c>
+    /// <c>SdCardImportReport.BuildImportAllSummary</c> and <c>DiskSpaceMonitor.ClassifyLevel</c>
     /// already use.
     /// </summary>
     internal static string FormatStatuses(HashSet<int> statuses)

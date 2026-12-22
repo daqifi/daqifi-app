@@ -3,8 +3,8 @@
 namespace Daqifi.Desktop.Logger;
 
 /// <summary>
-/// Tells every copy of the app sharing a database whether an import into it, or a recording, is still
-/// running, so none mistakes another's live session row for an abandoned one.
+/// Tells every copy of the app sharing a database whether an import into it is still running, so
+/// none mistakes another's live import for an abandoned one.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -35,9 +35,6 @@ internal static class ImportLease
     /// <summary>Held alone by an import of earlier sessions, so two never copy the same sessions.</summary>
     internal const string PreviousSessionsSuffix = "-previous-import.lock";
 
-    /// <summary>Held, shared, by every copy of the app that saved a session row for a recording.</summary>
-    internal const string RecordingsSuffix = "-recordings.lock";
-
     /// <summary>How long an import waits for a cleanup that holds the lock. A cleanup is one UPDATE.</summary>
     internal static readonly TimeSpan CleanupWait = TimeSpan.FromSeconds(30);
 
@@ -47,33 +44,21 @@ internal static class ImportLease
     /// </summary>
     /// <param name="databasePath">The database being imported into; no lock when it is not a file.</param>
     /// <param name="wait">How long to wait; <see cref="CleanupWait"/> when omitted.</param>
-    public static IDisposable HoldLive(string? databasePath, TimeSpan? wait = null) =>
-        Hold(databasePath, LiveSuffix, wait ?? CleanupWait);
-
-    /// <summary>
-    /// Marks this copy of the app as one that records. Take it before the session row is saved: until
-    /// its first sample is stored, the row looks like one that a crash left behind. Waits and throws as
-    /// <see cref="HoldLive"/> does, but for a short time only, because a recording can start on the UI
-    /// thread.
-    /// </summary>
-    public static IDisposable HoldRecording(string? databasePath) =>
-        Hold(databasePath, RecordingsSuffix, TimeSpan.FromSeconds(5));
-
-    private static IDisposable Hold(string? databasePath, string suffix, TimeSpan wait)
+    public static IDisposable HoldLive(string? databasePath, TimeSpan? wait = null)
     {
-        if (LockPath(databasePath, suffix) is not { } path)
+        if (LockPath(databasePath, LiveSuffix) is not { } path)
         {
             return NoLock.Instance;
         }
 
-        var deadline = DateTime.UtcNow + wait;
+        var deadline = DateTime.UtcNow + (wait ?? CleanupWait);
         while (true)
         {
             try
             {
                 return Open(path, FileShare.ReadWrite);
             }
-            catch (IOException ex) when (ex is not DirectoryNotFoundException && DateTime.UtcNow < deadline)
+            catch (IOException) when (DateTime.UtcNow < deadline)
             {
                 Thread.Sleep(100);
             }
@@ -85,12 +70,6 @@ internal static class ImportLease
     /// in any copy of the app (this one included) is running.
     /// </summary>
     public static IDisposable? TryReclaim(string? databasePath) => TryAlone(databasePath, LiveSuffix);
-
-    /// <summary>
-    /// Takes the recordings lock alone, for removing the empty rows that a crash left behind.
-    /// <c>null</c> when any copy of the app that recorded still runs (this one included).
-    /// </summary>
-    public static IDisposable? TryReclaimRecordings(string? databasePath) => TryAlone(databasePath, RecordingsSuffix);
 
     /// <summary>
     /// Takes the earlier-sessions import lock alone. <c>null</c> when another such import is running.

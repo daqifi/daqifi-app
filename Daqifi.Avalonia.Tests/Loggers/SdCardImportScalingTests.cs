@@ -99,7 +99,7 @@ public sealed class SdCardImportScalingTests : IDisposable
 
         Assert.Equal(Volts(0), ValuesOf(result, "AI0"));
         Assert.All(ListOf(result.Session.ID), channel => Assert.False(channel.Scaled));
-        Assert.Equal(told, result.OutcomeGuidance.Contains(SdCardSessionImporter.NoRecordOfScaling, StringComparison.Ordinal));
+        Assert.Equal(told, result.OutcomeGuidance.Contains(SdCardImportGuidance.NoRecordOfScaling, StringComparison.Ordinal));
         Assert.Equal(told, result.GuidanceNamesFile);
     }
 
@@ -125,7 +125,7 @@ public sealed class SdCardImportScalingTests : IDisposable
         var result = await Importer().ImportFromDeviceAsync(Device(Scale), FileName);
 
         Assert.Equal(Volts(0), ValuesOf(result, "AI0"));
-        Assert.Contains(SdCardSessionImporter.NoRecordOfScaling, result.OutcomeGuidance, StringComparison.Ordinal);
+        Assert.Contains(SdCardImportGuidance.NoRecordOfScaling, result.OutcomeGuidance, StringComparison.Ordinal);
     }
 
     /// <summary>A recorded expression that the app refuses is not used, and the user is told.</summary>
@@ -137,7 +137,7 @@ public sealed class SdCardImportScalingTests : IDisposable
         var result = await Importer().ImportFromDeviceAsync(Device(), FileName);
 
         Assert.Equal(Volts(0), ValuesOf(result, "AI0"));
-        Assert.Equal(SdCardSessionImporter.RecordedScalingNotUsed, result.OutcomeGuidance);
+        Assert.Equal(SdCardImportGuidance.RecordedScalingNotUsed, result.OutcomeGuidance);
         Assert.Single(_log.Warnings, w => w.Contains("scale expression of AI0 was refused", StringComparison.Ordinal));
     }
 
@@ -151,8 +151,8 @@ public sealed class SdCardImportScalingTests : IDisposable
 
         Assert.Equal(1000, ValuesOf(result, "AI0")[0]);
         Assert.All(ListOf(result.Session.ID), channel => Assert.False(channel.Scaled));
-        Assert.Contains(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
-        Assert.Contains(SdCardSessionImporter.RecordedScalingNotUsed, result.OutcomeGuidance, StringComparison.Ordinal);
+        Assert.Contains(SdCardImportGuidance.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
+        Assert.Contains(SdCardImportGuidance.RecordedScalingNotUsed, result.OutcomeGuidance, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -175,7 +175,7 @@ public sealed class SdCardImportScalingTests : IDisposable
         Assert.Equal(!rawFirst, Assert.Single(ListOf(result.Session.ID)).Scaled);
         using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
         Assert.Equal(rawFirst, context.Sessions.Single(s => s.ID == result.Session.ID).AnalogValuesAreRawCounts);
-        Assert.Contains(SdCardSessionImporter.OtherUnitLeftOut, result.OutcomeGuidance, StringComparison.Ordinal);
+        Assert.Contains(SdCardImportGuidance.OtherUnitLeftOut, result.OutcomeGuidance, StringComparison.Ordinal);
         Assert.True(result.GuidanceNamesFile);
 
         async IAsyncEnumerable<SdCardLogEntry> Mixed()
@@ -259,7 +259,7 @@ public sealed class SdCardImportScalingTests : IDisposable
         Assert.Equal(valid, ValuesOf(result, "AI0"));
         Assert.Equal(TimePoints, ValuesOf(result, "AI1").Count);
         Assert.Equal(TimePoints - valid.Count, result.ReadingsNotScaled);
-        Assert.Equal(SdCardSessionImporter.ReadingsNotScaledLeftOut, result.OutcomeGuidance);
+        Assert.Equal(SdCardImportGuidance.ReadingsNotScaledLeftOut, result.OutcomeGuidance);
     }
 
     /// <summary>With no result for any reading there is nothing to store, and neither text says "no samples".</summary>
@@ -274,7 +274,7 @@ public sealed class SdCardImportScalingTests : IDisposable
         Assert.StartsWith("The scale expression of the recording gave no valid result for any reading", result.OutcomeGuidance);
         Assert.Equal(
             $"The scale expression of the recording gave no valid result for any reading in {FileName}, so no CSV was written.",
-            DeviceLogsViewModel.DescribeCsvExport(FileName, "out.csv", written: false, result).Message);
+            SdCardImportReport.DescribeCsvExport(FileName, "out.csv", written: false, result).Message);
     }
 
     /// <summary>

@@ -132,10 +132,16 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
     private string? _loggingModeError;
 
     [RelayCommand(CanExecute = nameof(CanChangeLoggingMode))]
-    private void SelectStreamToApp() => LoggingModeError = _shell.SetLoggingMode(logToDevice: false);
+    private void SelectStreamToApp() => ChangeLoggingMode(logToDevice: false);
 
     [RelayCommand(CanExecute = nameof(CanSelectLogToDevice))]
-    private void SelectLogToDevice() => LoggingModeError = _shell.SetLoggingMode(logToDevice: true);
+    private void SelectLogToDevice() => ChangeLoggingMode(logToDevice: true);
+
+    private void ChangeLoggingMode(bool logToDevice)
+    {
+        LoggingModeError = null; // The view scrolls to a new text, so the same refusal again must be new.
+        LoggingModeError = _shell.SetLoggingMode(logToDevice);
+    }
 
     private bool CanChangeLoggingMode() => DeviceCommandAvailability.IsAvailable(Device) && !IsLockedByRun;
 

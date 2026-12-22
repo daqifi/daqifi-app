@@ -58,7 +58,6 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     private bool _viewportDirty;
     private DispatcherTimer _viewportThrottleTimer;
     private DispatcherTimer _settleTimer;
-    private int? _currentSessionId;
     private CancellationTokenSource? _fetchCts;
     private DispatcherTimer _statsTimer;
 
@@ -70,38 +69,11 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     private bool _sessionPointsComplete;
 
     /// <summary>
-    /// How this logger marshals onto the UI thread. Nothing in the app ever reassigns it — it is an
-    /// instance field rather than a direct call to <see cref="InvokeOnUiThread"/> only so a test can
-    /// replace it by reflection (not <c>readonly</c>, because reflection may refuse an init-only
-    /// field). The same seam, in the same shape, as <c>ConnectionDialogViewModel._marshalToUiThread</c>
-    /// and <c>ConnectionManager._postToUiThread</c>; deliberately private and per-class rather than a
-    /// shared type, so it cannot collide with another one (#268). HeadlessBench's LOGGED-KEYS/enter
-    /// check also wraps it, to hold a session load open while it presses Enter again (#956).
-    ///
-    /// <para>The seam is not cosmetic. Outside a running Avalonia application <c>Dispatcher.UIThread</c>
-    /// binds itself to whichever thread touches it FIRST and nothing ever pumps it, so a blocking
-    /// <c>Invoke</c> reached from any other thread never returns. That is not a hypothetical: #266 had
-    /// to DELETE its three <see cref="DisplayLoggingSession"/>/<see cref="ClearPlot"/> tests because
-    /// they passed alone and hung the whole run in parallel — the testhost went from 11 s to blocked
-    /// indefinitely at 0.6% CPU whenever another class reached the dispatcher first. The tests are back
-    /// in <c>DatabaseLoggerSessionOpenTests</c>, which substitutes a synchronous invoker here.</para>
-    ///
-    /// <para><b>Do not "simplify" the marshal itself away.</b> It is load-bearing in production, and
-    /// not only for the plain property sets: this class mutates <see cref="LegendItems"/> and
-    /// <see cref="DeviceLegendGroups"/> from the background load, and Avalonia's
-    /// <c>WeakEvents.CollectionChanged</c> — unlike its INPC counterpart — does NOT marshal for you.
-    /// Only the indirection is new; every call below still reaches the same
-    /// <c>Dispatcher.UIThread.Invoke</c> at run time.</para>
+    /// How this logger reaches the UI thread. Do not remove the marshal: a session loads in the
+    /// background, and it changes <see cref="LegendItems"/> and <see cref="DeviceLegendGroups"/>.
+    /// Avalonia marshals a property change of a binding, but not a collection change.
     /// </summary>
-    private Action<Action> _marshalToUiThread = InvokeOnUiThread;
-
-    /// <summary>
-    /// The default behind <see cref="_marshalToUiThread"/>: the exact call all seven sites made
-    /// before the seam, so the shipping path is unchanged. Deliberately WITHOUT the
-    /// <c>CheckAccess()</c> fast path <c>ConnectionDialogViewModel</c>'s namesake carries — adding one
-    /// would be the only behavioural difference in this change, and this change is meant to have none.
-    /// </summary>
-    private static void InvokeOnUiThread(Action action) => Dispatcher.UIThread.Invoke(action);
+    internal UiThread UiThread { get; set; } = UiThread.App;
 
     [ObservableProperty]
     private PlotModel _plotModel;
@@ -432,10 +404,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.ClearPlot
     public void ClearPlot()
     {
-        _marshalToUiThread(() =>
+        UiThread.Invoke(() =>
         {
             _firstTime = null;
-            _currentSessionId = null;
             _lastViewportMin = double.NaN;
             _lastViewportMax = double.NaN;
             _fetchCts?.Cancel();
@@ -499,7 +470,6 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             // report a database error as a session that opened and turned out to be empty (#262
             // review). Both success paths set it inside a Dispatcher.Invoke they already make.
             ClearPlot();
-            _currentSessionId = session.ID;
 
             var tempSeriesList = new List<LineSeries>();
             var tempLegendItemsList = new List<LoggedSeriesLegendItem>();
@@ -507,7 +477,6 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             // Load per-device sampling frequency from session metadata.
             // Built on this background thread; swapped to shared state on the UI thread.
             var localDeviceFrequency = _sessionDataRepository.LoadSessionDeviceFrequency(session.ID);
-            var storedLabels = _sessionDataRepository.LoadSessionDeviceLabels(session.ID);
             var recordedChannels = _sessionDataRepository.LoadRecordedChannels(session.ID);
             var analogUnit = session.AnalogValuesAreRawCounts ? RAW_COUNTS_STATS_UNIT : null;
 
@@ -522,10 +491,22 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             var localFirstTime = initial.FirstTime;
             var readWholeSession = initial.ReadWholeSession;
 
+            // The header shows the stored count of a finished session. Only a session that has none
+            // (one that is still recording, or one that did not stop cleanly) pays for a COUNT of
+            // its rows, which takes 1.5 s or more on a 10-minute 16-channel session (#1136).
+            var sampleCount = initial.IsEmpty ? 0 : session.SampleCount ?? _sessionDataRepository.CountReadableSamples(session.ID);
+
+            // After the last read of this phase; see IsStillStored.
+            if (!_sessionDataRepository.IsStillStored(session))
+            {
+                LeaveRecordingThatIsGone(session);
+                return;
+            }
+
             if (initial.IsEmpty)
             {
                 // Empty session
-                _marshalToUiThread(() =>
+                UiThread.Invoke(() =>
                 {
                     _sessionDeviceFrequencyHz = localDeviceFrequency;
                     // Title is rendered in the WPF header strip, not by OxyPlot
@@ -541,15 +522,16 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 return;
             }
 
+            var deviceLabels = DeviceLabels.ForSession(
+                initial.Channels.Select(c => ((string?)c.DeviceName, c.DeviceSerialNo)),
+                _sessionDataRepository.LoadSessionDeviceLabels(session.ID));
             var unknownAnalogUnit = false;
             // By device, as the legend shows them: the digital lanes have the order of the series.
             foreach (var chInfo in initial.Channels.GroupBy(c => c.DeviceSerialNo).SelectMany(device => device))
             {
                 var (series, legendItem) = _plotModelFactory.CreateChannelSeries(
                     chInfo.ChannelName, chInfo.DeviceSerialNo, chInfo.Type, chInfo.Color, PlotModel, this,
-                    storedLabels.TryGetValue(chInfo.DeviceSerialNo, out var stored)
-                        ? stored
-                        : DeviceLabels.ForStored(chInfo.DeviceName, chInfo.DeviceSerialNo));
+                    deviceLabels[chInfo.DeviceSerialNo]);
                 legendItem.Unit = chInfo.RecordedUnit(recordedChannels, analogUnit);
                 // Use the same unit decision as the per-channel statistics and CSV header.
                 unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY && legendItem.Unit is null;
@@ -564,15 +546,10 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             // becomes UI-owned and must not be accessed from this background thread.
             var channelKeys = localPoints.Keys.ToList();
 
-            // The header shows the stored count of a finished session. Only a session that has none
-            // (one that is still recording, or one that did not stop cleanly) pays for a COUNT of
-            // its rows, which takes 1.5 s or more on a 10-minute 16-channel session (#1136).
-            var sampleCount = session.SampleCount ?? _sessionDataRepository.CountReadableSamples(session.ID);
-
             // Show the initial data immediately — swap local data to shared state on UI thread
             var initialGaps = LoggedPlotGaps.Find(localPoints, localDeviceFrequency);
             var initialMinimapData = PrepareMinimapData(tempSeriesList, localPoints, initialGaps);
-            _marshalToUiThread(() =>
+            UiThread.Invoke(() =>
             {
                 _allSessionPoints = localPoints;
                 _plotGaps = initialGaps;
@@ -620,11 +597,20 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 // load at INITIAL_LOAD_POINTS, so its value spread may be missing
                 // extrema from later rows — rebuild each channel as an exact
                 // min/max vertical segment aggregated in SQL over all rows.
-                if (phase2FirstTime == null)
+                var spreadPoints = phase2FirstTime == null
+                    ? SessionDataRepository.LoadSingleTickValueSpread(_loggingContext, session.ID, channelKeys)
+                    : null;
+
+                if (!_sessionDataRepository.IsStillStored(session))
                 {
-                    var spreadPoints = SessionDataRepository.LoadSingleTickValueSpread(_loggingContext, session.ID, channelKeys);
+                    LeaveRecordingThatIsGone(session);
+                    return;
+                }
+
+                if (spreadPoints != null)
+                {
                     var spreadMinimapData = PrepareMinimapData(tempSeriesList, spreadPoints, new LoggedPlotGaps());
-                    _marshalToUiThread(() =>
+                    UiThread.Invoke(() =>
                     {
                         _allSessionPoints = spreadPoints;
                         PlotModel.Subtitle = string.Empty;
@@ -647,7 +633,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 // Refresh UI with sampled full-range data — swap on UI thread
                 var fullGaps = LoggedPlotGaps.Find(phase2Points, localDeviceFrequency, coverage);
                 var fullMinimapData = PrepareMinimapData(tempSeriesList, phase2Points, fullGaps);
-                _marshalToUiThread(() =>
+                UiThread.Invoke(() =>
                 {
                     _allSessionPoints = phase2Points;
                     _plotGaps = fullGaps;
@@ -677,6 +663,20 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         {
             _appLogger.Error(ex, "Failed in DisplayLoggingSession");
         }
+    }
+
+    /// <summary>
+    /// Raised with the session ID, on any thread, when the plot found that the recording it must show is
+    /// not in the database any more: another window deleted it, and its ID can hold a new recording. The
+    /// plot is empty then. Downstream addition.
+    /// </summary>
+    internal event Action<int>? RecordingGone;
+
+    private void LeaveRecordingThatIsGone(LoggingSession session)
+    {
+        _appLogger.Warning($"Session {session.ID} is not the recording that the list shows any more, so its data is not shown.");
+        ClearPlot();
+        RecordingGone?.Invoke(session.ID);
     }
 
     /// <summary>
@@ -955,7 +955,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         // Check if ANY channel's sampled in-memory data is too sparse for
         // this zoom level. If so, fetch full-resolution data from the DB.
         var needsDbFetch = false;
-        if (_currentSessionId.HasValue && _firstTime.HasValue)
+        if (CurrentSession is not null && _firstTime.HasValue)
         {
             foreach (var kvp in _allSessionPoints)
             {
@@ -1054,7 +1054,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.FetchViewportDataFromDb
     private void FetchViewportDataFromDb(double visibleMin, double visibleMax)
     {
-        if (!_currentSessionId.HasValue || !_firstTime.HasValue)
+        if (CurrentSession is not { } session || !_firstTime.HasValue)
         {
             return;
         }
@@ -1065,7 +1065,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         _fetchCts = new CancellationTokenSource();
         var ct = _fetchCts.Token;
 
-        var sessionId = _currentSessionId.Value;
+        var sessionId = session.ID;
         var firstTimeTicks = _firstTime.Value.Ticks;
         var channelKeys = _allSessionPoints.Keys.ToList();
         var rates = _sessionDeviceFrequencyHz;
@@ -1187,6 +1187,13 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     ct.ThrowIfCancellationRequested();
                 }
                 viewportGaps = LoggedPlotGaps.Find(dbPoints, rates, coverage);
+
+                if (!_sessionDataRepository.IsStillStored(session))
+                {
+                    ct.ThrowIfCancellationRequested(); // the plot shows something else already
+                    LeaveRecordingThatIsGone(session);
+                    return;
+                }
             }
             catch (OperationCanceledException)
             {
@@ -1195,7 +1202,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             catch (Exception ex)
             {
                 _appLogger.Error(ex, "Failed to fetch viewport data from DB");
-                _marshalToUiThread(() =>
+                UiThread.Invoke(() =>
                 {
                     IsRefiningData = false;
                     UpdateSeriesFromMemory(visibleMin, visibleMax);
@@ -1205,7 +1212,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             }
 
             // Marshal results back to UI thread
-            _marshalToUiThread(() =>
+            UiThread.Invoke(() =>
             {
                 if (ct.IsCancellationRequested)
                 {

@@ -37,7 +37,7 @@ public sealed class RememberedStreamingFrequencyTests : IDisposable
     }
 
     private static ConnectionManager NewManager(DaqifiSettings? settings) =>
-        new(() => new List<IChannel>(), _ => { }, action => action(), settings);
+        new(() => new List<IChannel>(), _ => { }, settings);
 
     private static DroppableTestDevice Device(string serial, int maxHz = 22000)
     {

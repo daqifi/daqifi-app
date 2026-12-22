@@ -4,8 +4,8 @@
 // the correspondence map.
 
 using System.Collections.ObjectModel;
-using Avalonia.Threading;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Helpers;
 
 namespace Daqifi.Desktop.Device.Firmware;
 
@@ -54,6 +54,9 @@ public sealed class BootloaderWatcher : IBootloaderWatcher, IDisposable
     // existing holds stay alive so other sitting bootloaders remain wedge-proof.
     private bool _grabSuppressed;
     #endregion
+
+    /// <summary>How the watcher reaches the UI thread, which owns <see cref="Bootloaders"/>.</summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
 
     #region Constructor
     /// <summary>Creates the watcher.</summary>
@@ -499,32 +502,10 @@ public sealed class BootloaderWatcher : IBootloaderWatcher, IDisposable
     }
 
     // @port: Daqifi.Desktop.Device.Firmware.BootloaderWatcher.InvokeOnUiThread
-    private static void InvokeOnUiThread(Action action)
-    {
-        // WPF Application.Current.Dispatcher → Avalonia Dispatcher.UIThread. In unit tests (no pumped
-        // UI loop) CheckAccess() is true on the test thread, so the mutation runs inline as upstream did.
-        // Use the NON-blocking Post (WPF BeginInvoke): these calls happen while _gate is held, and a
-        // blocking Invoke could lock-invert with Dispose()'s synchronous _gate.Wait() (UI thread waits on
-        // the gate while a gate-holder waits on the UI thread). Post queues the mutation in order without
-        // blocking, so no inversion is possible.
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        // Non-throwing: during app/dispatcher shutdown Post can throw, and these calls run inside the
-        // gate-protected handlers — a marshal failure must never propagate (it would strand watcher
-        // state). If the dispatcher is gone the bound list simply won't update, which is fine at shutdown.
-        try
-        {
-            Dispatcher.UIThread.Post(action);
-        }
-        catch (Exception)
-        {
-            // Dispatcher unavailable / shutting down — drop the UI update.
-        }
-    }
+    // Never the blocking UiThread.Invoke: these calls run while _gate is held, and Dispose() waits for
+    // the gate on the UI thread. RunOrPost also does not throw at shutdown, so a marshal failure cannot
+    // strand the watcher's state.
+    private void InvokeOnUiThread(Action action) => UiThread.RunOrPost(action);
     #endregion
 
     #region IDisposable
