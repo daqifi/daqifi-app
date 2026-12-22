@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.Reflection;
 using Daqifi.Avalonia.Tests.ViewModels;
 using Daqifi.Avalonia.Tests.Views;
@@ -6,7 +5,6 @@ using Daqifi.Core.Firmware;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Device.SerialDevice;
-using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -61,7 +59,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         "Waiting for device to finish starting up before checking WiFi firmware version";
 
     private readonly SerialTestUi _ui = new();
-    private readonly RecordingHost _host = new();
+    private readonly FakeFirmwareUpdateHost _host = new();
     private readonly List<DesktopStreamingDevice> _registered = [];
     private readonly string _dataDirectory =
         Path.Combine(Path.GetTempPath(), "daqifi-wifi-retry-status-tests", Guid.NewGuid().ToString("N"));
@@ -72,8 +70,8 @@ public class WifiChipInfoRetryStatusTests : IDisposable
     /// </summary>
     private FirmwareUpdateCoordinator CreateCoordinator() =>
         new(_host,
-            new UnreachableUpdateService(),
-            new UnreachableDownloadService(),
+            new FakeFirmwareUpdateService { RefuseFlashes = true },
+            new FakeFirmwareDownloadService { RefuseLookups = true, RefuseDownloads = true },
             NullLogger<FirmwareUpdateService>.Instance,
             new RecordingAppLogger(),
             _dataDirectory,
@@ -117,7 +115,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
                 $"{Waiting} (attempt 3 of 3)...",
                 FirmwareUpdateCoordinator.WifiFlashUnavailableMessage,
             ],
-            await _ui.Get(() => _host.Writes.ToList()));
+            await _ui.Get(() => _host.StatusWrites.ToList()));
         Assert.Equal(3, device.Queries);
     }
 
@@ -138,7 +136,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
                 $"{Waiting} (attempt 2 of 3)...",
                 $"WiFi firmware already up to date ({MinimumWifiVersion}).",
             ],
-            await _ui.Get(() => _host.Writes.ToList()));
+            await _ui.Get(() => _host.StatusWrites.ToList()));
         Assert.Equal(2, device.Queries);
     }
 
@@ -157,7 +155,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => _ui.RunAsync(() => CreateCoordinator().UpdateWifiModuleAsync(device, cts.Token)));
 
-        Assert.Equal([Checking], await _ui.Get(() => _host.Writes.ToList()));
+        Assert.Equal([Checking], await _ui.Get(() => _host.StatusWrites.ToList()));
         Assert.Equal(1, device.Queries);
     }
 
@@ -212,7 +210,9 @@ public class WifiChipInfoRetryStatusTests : IDisposable
     private static DaqifiViewModel ShellReadyToProbe()
     {
         var shell = new DaqifiViewModel(
-            new NullDialogService(), new UnreachableUpdateService(), new UnreachableDownloadService());
+            new NullDialogService(),
+            new FakeFirmwareUpdateService { RefuseFlashes = true },
+            new FakeFirmwareDownloadService { RefuseLookups = true, RefuseDownloads = true });
         SetPrivateField(shell, "_isDebugModeEnabled", true);
         SetPrivateField(shell.WifiFirmwareProbe, "_checkUiThreadAccess", (Func<bool>)(() => true));
         return shell;
@@ -276,114 +276,6 @@ public class WifiChipInfoRetryStatusTests : IDisposable
             OnQuery?.Invoke();
             return Task.FromResult(answer);
         }
-    }
-
-    /// <summary>Records every status write, in order.</summary>
-    private sealed class RecordingHost : IFirmwareUpdateHost
-    {
-        public List<string> Writes { get; } = [];
-
-        public DesktopStreamingDevice? SelectedDevice { get; set; }
-
-        public IReadOnlyList<DesktopStreamingDevice> ConnectedDevices { get; } = [];
-
-        public string FirmwareFilePath { get; set; } = string.Empty;
-
-        public bool SelectedDeviceSupportsFirmwareUpdate { get; set; }
-
-        public bool IsFirmwareUploading { get; set; }
-
-        public bool IsUploadComplete { get; set; }
-
-        public bool HasErrorOccured { get; set; }
-
-        public int UploadFirmwareProgress { get; set; }
-
-        public int UploadWiFiProgress { get; set; }
-
-        public string FirmwareUpdateStatusText
-        {
-            set => Writes.Add(value);
-        }
-
-        public ObservableCollection<Notifications> Notifications { get; } = [];
-
-        public DesktopStreamingDevice? DeviceBeingUpdated { get; set; }
-
-        public void RefreshNotificationCount() { }
-
-        public void ShowFirmwareError(string message) { }
-
-        public void ShowFirmwareUpdateSucceeded(string message) { }
-
-        public Task<bool> ConfirmFirmwareUpdateAsync(string title, string message, CancellationToken cancellationToken) =>
-            Task.FromResult(true);
-
-        public Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-    }
-
-    /// <summary>The version check never downloads; a call here fails the test.</summary>
-    private sealed class UnreachableDownloadService : IFirmwareDownloadService
-    {
-        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<string?> DownloadLatestFirmwareAsync(
-            string destinationDirectory,
-            bool includePreRelease = false,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<string?> DownloadFirmwareByTagAsync(
-            string tagName,
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<FirmwareReleaseInfo?> GetLatestWifiReleaseAsync(
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<FirmwareUpdateCheckResult> CheckForUpdateAsync(
-            string deviceVersionString,
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public void InvalidateCache() { }
-    }
-
-    /// <summary>The version check flashes nothing; a call here fails the test.</summary>
-    private sealed class UnreachableUpdateService : IFirmwareUpdateService
-    {
-        public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
-
-#pragma warning disable CS0067 // Part of the interface; nothing in these tests raises it.
-        public event EventHandler<FirmwareUpdateStateChangedEventArgs>? StateChanged;
-#pragma warning restore CS0067
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            FirmwareUpdateTarget? target = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task UpdateWifiModuleAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string firmwarePath,
-            WifiUpdateOptions? options = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
     #endregion
 }

@@ -170,7 +170,7 @@ public class ConnectionDialogSerialConnectErrorTests : IDisposable
 
         await ConnectSerialAsync(viewModel.Value, new SerialStreamingDevice("COM-TEST-A"));
 
-        Assert.Null(GetPrivateField(viewModel.Value, "_serialFinder"));
+        Assert.Null(viewModel.Value.SerialFinder);
     }
 
     /// <summary>
@@ -337,14 +337,6 @@ public class ConnectionDialogSerialConnectErrorTests : IDisposable
         public ConnectionDialogViewModel Value { get; } = value;
 
         public void Dispose() => Value.Close();
-    }
-
-    private static object? GetPrivateField(ConnectionDialogViewModel viewModel, string fieldName)
-    {
-        var field = typeof(ConnectionDialogViewModel).GetField(
-            fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(field);
-        return field.GetValue(viewModel);
     }
 
     private static void SetPrivateField(ConnectionDialogViewModel viewModel, string fieldName, object? value)

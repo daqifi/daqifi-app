@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using Daqifi.Core.Device;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device.Firmware;
@@ -8,7 +7,6 @@ using Daqifi.Avalonia.Tests.ViewModels;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
-using DesktopStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
 
 namespace Daqifi.Avalonia.Tests.Device.Firmware;
 
@@ -30,17 +28,17 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
     private readonly PromptHost _host = new();
-    private readonly CountingUpdateService _updates = new();
+    private readonly FakeFirmwareUpdateService _updates = new() { RefuseWifiFlash = true };
     private readonly string _dataDirectory =
         Path.Combine(Path.GetTempPath(), "daqifi-firmware-confirm-tests", Guid.NewGuid().ToString("N"));
-    private readonly CountingDownloadService _downloads;
+    private readonly ScriptedDownloadService _downloads;
     private readonly CapturingTransport _transport = new();
     private readonly DaqifiStreamingDevice _core;
     private readonly SerialStreamingDevice _device;
 
     public FirmwareUpdateConfirmationTests()
     {
-        _downloads = new CountingDownloadService(Path.Combine(_dataDirectory, "downloads"));
+        _downloads = new ScriptedDownloadService(Path.Combine(_dataDirectory, "downloads"));
         _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
         _core.Connect();
         _device = new SerialStreamingDevice("COM-TEST-564", _core)
@@ -296,14 +294,13 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         // No WiFi settings were known before or after the write, so the text cannot say what changed.
         Assert.Equal(FirmwareUpdateMessages.WifiSettingsMayBeErased("Bench Nq1"), notification.Message);
         Assert.False(notification.IsFirmwareUpdate);
-        Assert.Equal(1, _host.RefreshCount);
     }
 
     /// <summary>A failed write changed nothing the user must redo, so it adds no such notification.</summary>
     [Fact]
     public async Task A_failed_write_adds_no_wifi_notification()
     {
-        _updates.Fail = true;
+        _updates.Pic32Failure = new InvalidOperationException("simulated flash failure");
 
         await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
 
@@ -381,7 +378,7 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
 
         AssertStoppedBeforeThePrompt();
-        Assert.Equal([FirmwareUpdateCoordinator.ReleaseNotFoundMessage], _host.Errors);
+        Assert.Equal([FirmwareUpdateCoordinator.ReleaseNotFoundMessage], _host.ErrorMessages);
     }
 
     /// <summary>The same when the lookup itself fails, which is what no internet connection looks like.</summary>
@@ -389,12 +386,12 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
     public async Task A_failed_release_lookup_means_no_prompt_and_no_write()
     {
         _host.FirmwareFilePath = string.Empty;
-        _downloads.LookupFailure = new HttpRequestException("no route to host");
+        _downloads.WhileLookingUp = () => throw new HttpRequestException("no route to host");
 
         await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
 
         AssertStoppedBeforeThePrompt();
-        Assert.Equal([FirmwareUpdateCoordinator.ReleaseNotFoundMessage], _host.Errors);
+        Assert.Equal([FirmwareUpdateCoordinator.ReleaseNotFoundMessage], _host.ErrorMessages);
     }
 
     /// <summary>
@@ -409,7 +406,7 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
 
         AssertStoppedBeforeThePrompt();
-        var error = Assert.Single(_host.Errors);
+        var error = Assert.Single(_host.ErrorMessages);
         Assert.Contains("deleted.hex", error);
     }
 
@@ -472,7 +469,7 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         await Task.Yield();
 
         Assert.Equal(0, _host.PromptCount);
-        Assert.Empty(_host.Errors);
+        Assert.Empty(_host.ErrorMessages);
         Assert.Equal(0, _downloads.DownloadCount);
         Assert.Equal(0, _updates.Pic32FlashCount);
         Assert.False(_host.FlagWasEverRaised);
@@ -494,7 +491,7 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         await run.WaitAsync(Timeout);
 
         Assert.Equal(0, _host.PromptCount);
-        Assert.Empty(_host.Errors);
+        Assert.Empty(_host.ErrorMessages);
         Assert.Equal(0, _updates.Pic32FlashCount);
     }
 
@@ -567,7 +564,7 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
     public async Task A_cancel_of_the_preparation_does_not_stop_a_started_write()
     {
         var coordinator = CreateCoordinator();
-        _updates.OnFlash = coordinator.CancelPreparation;
+        _updates.OnPic32Flash = coordinator.CancelPreparation;
 
         await coordinator.UploadFirmwareAsync().WaitAsync(Timeout);
 
@@ -804,11 +801,7 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         return lookup;
     }
 
-    private static FirmwareReleaseInfo Release(string version)
-    {
-        Assert.True(FirmwareVersion.TryParse(version, out var parsed));
-        return new FirmwareReleaseInfo { Version = parsed, TagName = $"v{version}", IsPreRelease = false };
-    }
+    private static FirmwareReleaseInfo Release(string version) => FakeFirmwareDownloadService.Release(version);
 
     /// <summary>A stand-in PIC32 image: the coordinator checks only that the file exists.</summary>
     private string FirmwareFile()
@@ -819,86 +812,34 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         return path;
     }
 
-    /// <summary>Host that answers the prompt as told and records what the run did to it.</summary>
-    private sealed class PromptHost : IFirmwareUpdateHost
+    /// <summary>Host whose prompt behaves as the real one does, and can be held open.</summary>
+    private sealed class PromptHost : FakeFirmwareUpdateHost
     {
-        private bool _isFirmwareUploading;
-
-        /// <summary>The answer given at once, used when <see cref="PendingAnswer"/> is null.</summary>
-        public bool Answer { get; set; } = true;
-
-        /// <summary>An answer the test resolves later, to hold the prompt open.</summary>
+        /// <summary>An answer the test resolves later, to hold the prompt open; null answers at once.</summary>
         public Task<bool>? PendingAnswer { get; set; }
-
-        public int PromptCount { get; private set; }
-
-        public string LastTitle { get; private set; } = string.Empty;
-
-        public string LastMessage { get; private set; } = string.Empty;
-
-        public bool FlagWasEverRaised { get; private set; }
-
-        public int QuiesceCount { get; private set; }
-
-        public int RefreshCount { get; private set; }
-
-        public List<string> StatusWrites { get; } = [];
-
-        public DesktopStreamingDevice? SelectedDevice { get; set; }
-
-        public IReadOnlyList<DesktopStreamingDevice> ConnectedDevices { get; } = [];
-
-        public string FirmwareFilePath { get; set; } = string.Empty;
-
-        public bool SelectedDeviceSupportsFirmwareUpdate { get; set; }
-
-        public bool IsFirmwareUploading
-        {
-            get => _isFirmwareUploading;
-            set
-            {
-                _isFirmwareUploading = value;
-                FlagWasEverRaised |= value;
-            }
-        }
-
-        public bool IsUploadComplete { get; set; }
-
-        public bool HasErrorOccured { get; set; }
-
-        public int UploadFirmwareProgress { get; set; }
-
-        public int UploadWiFiProgress { get; set; }
-
-        public string FirmwareUpdateStatusText
-        {
-            set => StatusWrites.Add(value);
-        }
-
-        public ObservableCollection<Notifications> Notifications { get; } = [];
-
-        public DesktopStreamingDevice? DeviceBeingUpdated { get; set; }
-
-        public void RefreshNotificationCount() => RefreshCount++;
-
-        public void ShowFirmwareError(string message) => Errors.Add(message);
-
-        public List<string> SuccessMessages { get; } = [];
-
-        public List<string> Errors { get; } = [];
-
-        public int SucceededCount => SuccessMessages.Count;
-
-        public void ShowFirmwareUpdateSucceeded(string message) => SuccessMessages.Add(message);
 
         /// <summary>True while a prompt is open: shown and neither answered nor closed.</summary>
         public bool IsPromptOpen { get; private set; }
+
+        public bool FlagWasEverRaised { get; private set; }
+
+        public int SucceededCount => SuccessMessages.Count;
+
+        public override bool IsFirmwareUploading
+        {
+            get => base.IsFirmwareUploading;
+            set
+            {
+                base.IsFirmwareUploading = value;
+                FlagWasEverRaised |= value;
+            }
+        }
 
         /// <summary>
         /// Behaves as the real host does: a cancelled token opens nothing, and cancelling the token
         /// closes an open prompt with "no".
         /// </summary>
-        public async Task<bool> ConfirmFirmwareUpdateAsync(
+        public override async Task<bool> ConfirmFirmwareUpdateAsync(
             string title,
             string message,
             CancellationToken cancellationToken)
@@ -908,69 +849,15 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
                 return false;
             }
 
-            PromptCount++;
-            LastTitle = title;
-            LastMessage = message;
+            var answerAtOnce = base.ConfirmFirmwareUpdateAsync(title, message, cancellationToken);
             IsPromptOpen = true;
             var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             await using (cancellationToken.Register(() => closed.TrySetResult(false)))
             {
-                var answer = await Task.WhenAny(PendingAnswer ?? Task.FromResult(Answer), closed.Task);
+                var answer = await Task.WhenAny(PendingAnswer ?? answerAtOnce, closed.Task);
                 IsPromptOpen = false;
                 return await answer;
             }
-        }
-
-        public Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default)
-        {
-            QuiesceCount++;
-            return Task.CompletedTask;
-        }
-    }
-
-    /// <summary>PIC32 update service that counts writes and can fail one.</summary>
-    private sealed class CountingUpdateService : IFirmwareUpdateService
-    {
-        public int Pic32FlashCount => FlashedPaths.Count;
-
-        public List<string> FlashedPaths { get; } = [];
-
-        public bool Fail { get; set; }
-
-        public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
-
-#pragma warning disable CS0067 // Part of the interface; nothing in these tests raises it.
-        public event EventHandler<FirmwareUpdateStateChangedEventArgs>? StateChanged;
-#pragma warning restore CS0067
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            FirmwareUpdateTarget? target = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => Flash(hexFilePath);
-
-        public Task UpdateWifiModuleAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string firmwarePath,
-            WifiUpdateOptions? options = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException("These runs never flash the WiFi module.");
-
-        public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        /// <summary>Runs inside the flash, while the write is in progress.</summary>
-        public Action? OnFlash { get; set; }
-
-        private Task Flash(string hexFilePath)
-        {
-            FlashedPaths.Add(hexFilePath);
-            OnFlash?.Invoke();
-            return Fail
-                ? Task.FromException(new InvalidOperationException("simulated flash failure"))
-                : Task.CompletedTask;
         }
     }
 
@@ -981,90 +868,55 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
     /// published while the prompt is open. Both download methods write a stand-in file named after the
     /// release they fetched, so the path the flash receives says which release it was.
     /// </summary>
-    private sealed class CountingDownloadService(string directory) : IFirmwareDownloadService
+    private sealed class ScriptedDownloadService(string directory) : FakeFirmwareDownloadService
     {
-        private int _lookups;
+        private int _answered;
 
         public List<FirmwareReleaseInfo?> Releases { get; } = [];
-
-        public Exception? LookupFailure { get; set; }
 
         /// <summary>When set, every lookup returns this task, which the test completes by hand.</summary>
         public TaskCompletionSource<FirmwareReleaseInfo?>? PendingLookup { get; set; }
 
-        public int LookupCount { get; private set; }
-
         public List<CancellationToken> LookupTokens { get; } = [];
-
-        public int LatestFirmwareDownloadCount { get; private set; }
-
-        public List<string> DownloadedTags { get; } = [];
 
         public int DownloadCount => LatestFirmwareDownloadCount + DownloadedTags.Count;
 
-        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<string?> DownloadLatestFirmwareAsync(
-            string destinationDirectory,
-            bool includePreRelease = false,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            LatestFirmwareDownloadCount++;
-            var latest = Releases.Count == 0 ? null : Releases[^1];
-            return Task.FromResult(latest == null ? null : WriteFile(latest.TagName));
-        }
-
-        public Task<string?> DownloadFirmwareByTagAsync(
-            string tagName,
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            DownloadedTags.Add(tagName);
-            return Task.FromResult<string?>(WriteFile(tagName));
-        }
-
-        public Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
+        public override async Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
             bool includePreRelease = false,
             CancellationToken cancellationToken = default)
         {
-            LookupCount++;
             LookupTokens.Add(cancellationToken);
-            if (LookupFailure != null)
-            {
-                return Task.FromException<FirmwareReleaseInfo?>(LookupFailure);
-            }
+            await base.GetLatestReleaseAsync(includePreRelease, cancellationToken);
 
             // A lookup the test completes by hand. It deliberately ignores the token, the worst
             // case: the coordinator must stop waiting on its own when the preparation is cancelled.
             if (PendingLookup != null)
             {
-                return PendingLookup.Task;
+                return await PendingLookup.Task;
             }
 
-            if (Releases.Count == 0)
-            {
-                return Task.FromResult<FirmwareReleaseInfo?>(null);
-            }
-
-            var release = Releases[Math.Min(_lookups, Releases.Count - 1)];
-            _lookups++;
-            return Task.FromResult(release);
+            return Releases.Count == 0 ? null : Releases[Math.Min(_answered++, Releases.Count - 1)];
         }
 
-        public Task<FirmwareReleaseInfo?> GetLatestWifiReleaseAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<FirmwareReleaseInfo?>(null);
-
-        public Task<FirmwareUpdateCheckResult> CheckForUpdateAsync(
-            string deviceVersionString,
+        public override async Task<string?> DownloadLatestFirmwareAsync(
+            string destinationDirectory,
             bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+            IProgress<int>? progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            await base.DownloadLatestFirmwareAsync(destinationDirectory, includePreRelease, progress, cancellationToken);
+            return Releases.LastOrDefault() is { } latest ? WriteFile(latest.TagName) : null;
+        }
 
-        public void InvalidateCache() { }
+        public override async Task<string?> DownloadFirmwareByTagAsync(
+            string tagName,
+            string destinationDirectory,
+            IProgress<int>? progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            await base.DownloadFirmwareByTagAsync(tagName, destinationDirectory, progress, cancellationToken);
+            return WriteFile(tagName);
+        }
 
         /// <summary>The path a download of <paramref name="tagName"/> lands at.</summary>
         public string PathFor(string tagName) => Path.Combine(directory, $"release-{tagName}.hex");

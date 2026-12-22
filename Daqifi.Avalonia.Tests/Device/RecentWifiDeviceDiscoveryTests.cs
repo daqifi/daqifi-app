@@ -188,7 +188,7 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
         var viewModel = DialogWithRecentBoard(Board);
         try
         {
-            InvokePrivate(viewModel, "StartWiFiDiscovery");
+            viewModel.StartWiFiDiscovery();
 
             Assert.True(await WaitUntilAsync(() => { lock (viewModel) { return viewModel.AvailableWiFiDevices.Count > 0; } }),
                 "The recent board was never listed.");
@@ -211,7 +211,7 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
         var viewModel = DialogWithRecentBoard(reply: null, out var passes);
         try
         {
-            InvokePrivate(viewModel, "StartWiFiDiscovery");
+            viewModel.StartWiFiDiscovery();
 
             Assert.True(await WaitUntilAsync(() => Volatile.Read(ref passes.Count) >= 3), "The recent board was not asked.");
             lock (viewModel) { Assert.Empty(viewModel.AvailableWiFiDevices); }
@@ -235,12 +235,11 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
         using var shell = new MobileShellViewModel
         {
             StreamingFrequencyMemory = settings,
-            WifiPassWindow = TimeSpan.FromMilliseconds(40),
-            WifiPassPause = TimeSpan.FromMilliseconds(10),
+            Discovery = { WifiPassWindow = TimeSpan.FromMilliseconds(40), WifiPassPause = TimeSpan.FromMilliseconds(10) },
         };
         shell.PostToUiThread = action => { lock (gate) { action(); } };
-        shell.CreateWifiFinder = static () => new UnicastOnlyFinder(Board);
-        shell.CreateMdnsFinder = static () => null;
+        shell.Discovery.CreateWifiFinder = static () => new UnicastOnlyFinder(Board);
+        shell.Discovery.CreateMdnsFinder = static () => null;
         try
         {
             shell.ScanCommand.Execute(null);
@@ -315,13 +314,6 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
         }
 
         return condition();
-    }
-
-    private static void InvokePrivate(ConnectionDialogViewModel viewModel, string methodName)
-    {
-        var method = typeof(ConnectionDialogViewModel).GetMethod(methodName, BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(method);
-        method.Invoke(viewModel, null);
     }
 
     private static void SetPrivateField(ConnectionDialogViewModel viewModel, string fieldName, object? value)

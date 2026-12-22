@@ -1,3 +1,4 @@
+using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
@@ -52,7 +53,7 @@ public sealed class DrawerReleasesParkedChannelTests
         Daqifi.Desktop.App.InitializeMobile();
         var viewModel = new DaqifiViewModel(
             new NullDialogService(),
-            firmwareDownloadService: new DroppedDeviceSessionStopTests.OfflineDownloadService());
+            firmwareDownloadService: new FakeFirmwareDownloadService());
 
         // Built in the test, not in a constructor: see ParkedChannelChangeTests.
         using var device = new DrawerBenchDevice { Name = "Nq1-899", DeviceSerialNo = serial, MacAddress = "" };
