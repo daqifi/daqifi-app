@@ -74,7 +74,7 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
 
     /// <inheritdoc/>
     public async Task<ReportedNetworkSettings?> ReadNetworkSettingsAsync() => CoreDevice is { } coreDevice
-        ? await PostRestartNetworkSettings.ReadAsync(coreDevice, settleDelay: TimeSpan.Zero)
+        ? await PostRestartNetworkSettings.ReadAsync(coreDevice, TimeSpan.Zero, NetworkSettingsReplyTimeout)
         : null;
 
     /// <summary>
