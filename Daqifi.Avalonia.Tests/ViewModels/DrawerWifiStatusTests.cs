@@ -42,9 +42,6 @@ public class DrawerWifiStatusTests
     /// </summary>
     private const string Joined = "Joined WiFi · " + Address + " (reported by the device)";
 
-    /// <summary>A deadlock guard for the poll tests, not a timing assertion.</summary>
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
-
     #region The text for each state
     [Theory]
     [InlineData(WifiLinkState.Connected, Joined)]
@@ -239,7 +236,7 @@ public class DrawerWifiStatusTests
         device.Script.Enqueue(WifiLinkState.Connected);
         shell.NetworkSettings.Applied = true;
 
-        await WaitFor(() => device.WifiLinkState == WifiLinkState.Connected, "The poll must reach the link.");
+        await Eventually.True(() => device.WifiLinkState == WifiLinkState.Connected, "The poll must reach the link.");
         Assert.Equal(Joined, pane.WifiStatusText);
 
         // It stops on the second Connected read with the same address. The script holds
@@ -325,7 +322,7 @@ public class DrawerWifiStatusTests
         device.Enqueue(WifiLinkState.Connected, Address);
         shell.NetworkSettings.Applied = true;
 
-        await WaitFor(() => device.IpAddress == Address, "The poll must go on until the address arrives.");
+        await Eventually.True(() => device.IpAddress == Address, "The poll must go on until the address arrives.");
         Assert.Equal(Joined, pane.WifiStatusText);
         await Task.Delay(TimeSpan.FromMilliseconds(100));
         Assert.Equal(5, device.Reads);
@@ -353,7 +350,7 @@ public class DrawerWifiStatusTests
         device.Enqueue(WifiLinkState.NoLink, "0.0.0.0");
         shell.NetworkSettings.Applied = true;
 
-        await WaitFor(() => device.WifiLinkState == WifiLinkState.NoLink, "The poll must not stop on the first Connected.");
+        await Eventually.True(() => device.WifiLinkState == WifiLinkState.NoLink, "The poll must not stop on the first Connected.");
         Assert.Equal("Not connected to WiFi", pane.WifiStatusText);
     }
 
@@ -369,7 +366,7 @@ public class DrawerWifiStatusTests
         };
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
         shell.NetworkSettings.Applied = true;
-        await WaitFor(() => device.Reads > 3, "The poll must start.");
+        await Eventually.True(() => device.Reads > 3, "The poll must start.");
 
         pane.CloseSettingsCommand.Execute(null);
         var readsAtClose = device.Reads;
@@ -392,7 +389,7 @@ public class DrawerWifiStatusTests
         };
 
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
-        await WaitFor(() => probed.Count == 1, "A joined device must be probed.");
+        await Eventually.True(() => probed.Count == 1, "A joined device must be probed.");
 
         Assert.Equal(IPAddress.Parse(Address), probed[0]);
         Assert.Equal("Joined WiFi · " + Address + " · Found by WiFi discovery from this computer", pane.WifiStatusText);
@@ -415,7 +412,7 @@ public class DrawerWifiStatusTests
         pane.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
 
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
-        await WaitFor(
+        await Eventually.True(
             () => pane.WifiStatusText?.EndsWith("Not confirmed by WiFi discovery from this computer") == true,
             "A failed probe must show on the line.");
 
@@ -435,7 +432,7 @@ public class DrawerWifiStatusTests
         };
 
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
-        await WaitFor(() => calls == 1, "The probe must run.");
+        await Eventually.True(() => calls == 1, "The probe must run.");
 
         Assert.Equal(Joined, pane.WifiStatusText);
     }
@@ -500,7 +497,7 @@ public class DrawerWifiStatusTests
         };
 
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
-        await WaitFor(() => settings.RecentWifiDevices.Count == 1, "A confirmed address must be remembered.");
+        await Eventually.True(() => settings.RecentWifiDevices.Count == 1, "A confirmed address must be remembered.");
 
         var entry = Assert.Single(new DaqifiSettings(directory.SettingsPath).RecentWifiDevices);
         Assert.Equal((Serial, Address, 9761), (entry.SerialNumber, entry.IpAddress, entry.Port));
@@ -533,8 +530,8 @@ public class DrawerWifiStatusTests
         };
 
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
-        await WaitFor(() => Volatile.Read(ref calls) == 1, "The probe must run.");
-        await WaitFor(
+        await Eventually.True(() => Volatile.Read(ref calls) == 1, "The probe must run.");
+        await Eventually.True(
             () => faults || pane.WifiStatusText?.EndsWith("Not confirmed by WiFi discovery from this computer") == true,
             "The probe answer must show on the line.");
 
@@ -557,7 +554,7 @@ public class DrawerWifiStatusTests
             RecentWifiDeviceMemory = () => settings,
         };
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
-        await WaitFor(() => settings.RecentWifiDevices.Count == 1, "A confirmed address must be remembered.");
+        await Eventually.True(() => settings.RecentWifiDevices.Count == 1, "A confirmed address must be remembered.");
 
         var wifi = new DaqifiStreamingDevice(IPAddress.Parse("192.168.1.77"), 9760, "Nyquist") { DeviceSerialNo = Serial };
         ConnectionManager.RememberWifiDevice(wifi, settings);
@@ -586,18 +583,6 @@ public class DrawerWifiStatusTests
     /// <summary>A probe that never answers, so the tests above send no packet.</summary>
     private static Task<int?> NoAnswer(IPAddress address, CancellationToken token) =>
         Task.FromException<int?>(new InvalidOperationException("No network in unit tests."));
-
-    private static async Task WaitFor(Func<bool> reached, string because)
-    {
-        var deadline = DateTime.UtcNow + Patience;
-        while (DateTime.UtcNow < deadline)
-        {
-            if (reached()) return;
-            await Task.Delay(TimeSpan.FromMilliseconds(5));
-        }
-
-        Assert.Fail(because);
-    }
 
     /// <summary>
     /// A USB device whose WiFi query answers from a script instead of a transport. The last

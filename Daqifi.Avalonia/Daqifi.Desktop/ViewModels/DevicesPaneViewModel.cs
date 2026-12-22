@@ -237,6 +237,9 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     // later one, and a drawer switched to another device drops the old one.
     private int _deviceInfoCopiedCount;
 
+    /// <summary>Times the "Copied" text. A test gives a clock that it moves.</summary>
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
     /// <summary>
     /// Shows "Copied" beside the button for three seconds, like "Name saved" — but only while the
     /// drawer still shows <paramref name="copied"/>, the device whose info was copied. The
@@ -247,7 +250,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         if (copied is null || !ReferenceEquals(copied, SelectedDevice)) return;
         var count = ++_deviceInfoCopiedCount;
         DeviceInfoCopied = true;
-        await Task.Delay(TimeSpan.FromSeconds(3));
+        await Task.Delay(TimeSpan.FromSeconds(3), Clock);
         if (count == _deviceInfoCopiedCount) DeviceInfoCopied = false;
     }
 

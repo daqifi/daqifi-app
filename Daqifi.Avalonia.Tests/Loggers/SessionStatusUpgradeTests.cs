@@ -208,7 +208,7 @@ public sealed class SessionStatusUpgradeTests : IDisposable
     /// <summary>
     /// A16 check on PR #1189: after a retry the incomplete session stayed beside the complete one,
     /// though the chip said "Import the file again to replace it". A new import adds a session and
-    /// replaces nothing (see SdCardSessionImporter.CreateSession), so the text must not promise it.
+    /// replaces nothing (see ImportedSessionStore.Create), so the text must not promise it.
     /// </summary>
     [Fact]
     public void The_incomplete_chip_does_not_promise_that_a_new_import_replaces_the_session()

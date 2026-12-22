@@ -128,7 +128,7 @@ public class ConnectionDialogDiscoveryFailureTests
 
         // The stop is started from the scan-loop thread and cannot be awaited from there, so it
         // completes just after the message lands.
-        await WaitFor(
+        await Eventually.True(
             () => viewModel.Value.SerialFinder == null,
             "The scan the dialog gave up on must be stopped, not left probing ports.");
 
@@ -187,7 +187,7 @@ public class ConnectionDialogDiscoveryFailureTests
         using var viewModel = CreateViewModel(script);
         viewModel.Value.StartSerialDiscovery();
 
-        await WaitFor(
+        await Eventually.True(
             () => script.Sweeps > 4 * MaxConsecutiveDiscoveryFaults,
             "The scan must keep running long enough for the total fault count to exceed the give-up bound.");
 
@@ -423,7 +423,7 @@ public class ConnectionDialogDiscoveryFailureTests
             : Fault());
         using var viewModel = CreateViewModel(script, wifiScript: script);
         Start(viewModel.Value, wifi);
-        await WaitFor(
+        await Eventually.True(
             () => GiveUpMessage(viewModel.Value, wifi) is not null && Finder(viewModel.Value, wifi) is null,
             "Arrangement: the first scan must give up.");
         var sweepsAtResume = script.Sweeps;
@@ -440,7 +440,7 @@ public class ConnectionDialogDiscoveryFailureTests
         if (wifi) { viewModel.Value.ResumeWiFiDiscoveryKeepingDiscoveredDevices(); }
         else { viewModel.Value.ResumeSerialDiscoveryKeepingDiscoveredDevices(); }
 
-        await WaitFor(() => { lock (messages) { return messages.Count == 2; } }, "The resumed scan must give up in its turn.");
+        await Eventually.True(() => { lock (messages) { return messages.Count == 2; } }, "The resumed scan must give up in its turn.");
         Assert.Null(messages[0]);
         Assert.NotNull(messages[1]);
         Assert.Equal(MaxConsecutiveDiscoveryFaults, script.Sweeps - sweepsAtResume);
@@ -541,7 +541,7 @@ public class ConnectionDialogDiscoveryFailureTests
             });
         viewModel.Value.StartSerialDiscovery();
 
-        await WaitFor(() => Volatile.Read(ref checks) >= 1 && script.Sweeps >= 2, "The busy-port report was never read.");
+        await Eventually.True(() => Volatile.Read(ref checks) >= 1 && script.Sweeps >= 2, "The busy-port report was never read.");
 
         Assert.Null(viewModel.Value.SerialPortBusyHint);
     }
@@ -654,7 +654,7 @@ public class ConnectionDialogDiscoveryFailureTests
         };
 
         viewModel.Value.StartSerialDiscovery();
-        await WaitFor(() => script.Sweeps >= 3, "The scan stopped before the third pass.");
+        await Eventually.True(() => script.Sweeps >= 3, "The scan stopped before the third pass.");
 
         Assert.Null(viewModel.Value.SerialPortBusyHint);
         Assert.False(sawHint, "The port of a device this app has connected must give no hint.");
@@ -688,7 +688,7 @@ public class ConnectionDialogDiscoveryFailureTests
         var shown = BoundWiFiTabHint(viewModel.Value);
         viewModel.Value.StartSerialDiscovery();
 
-        await WaitFor(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
+        await Eventually.True(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
 
         Assert.Equal(ConnectionDialogViewModel.WiFiTabIndex, viewModel.Value.SelectedTabIndex);
     }
@@ -703,7 +703,7 @@ public class ConnectionDialogDiscoveryFailureTests
         var shown = BoundWiFiTabHint(viewModel.Value);
         viewModel.Value.StartSerialDiscovery();
 
-        await WaitFor(
+        await Eventually.True(
             () => shown() == SerialPortPermission.Describe("/dev/ttyACM0"),
             "The WiFi tab must say how to get access to the port.");
     }
@@ -718,11 +718,11 @@ public class ConnectionDialogDiscoveryFailureTests
             busyPorts: CatHoldsTheBoardPort);
         var shown = BoundWiFiTabHint(viewModel.Value);
         viewModel.Value.StartSerialDiscovery();
-        await WaitFor(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
+        await Eventually.True(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
 
         viewModel.Value.StartWiFiDiscovery();
 
-        await WaitFor(() => shown() is null, "The WiFi tab must hide the busy-port hint.");
+        await Eventually.True(() => shown() is null, "The WiFi tab must hide the busy-port hint.");
         Assert.Single(viewModel.Value.AvailableWiFiDevices);
         Assert.Equal(BusyHint, viewModel.Value.SerialPortBusyHint);
     }
@@ -737,7 +737,7 @@ public class ConnectionDialogDiscoveryFailureTests
         var shown = BoundWiFiTabHint(viewModel.Value);
 
         viewModel.Value.StartSerialDiscovery();
-        await WaitFor(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
+        await Eventually.True(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
 
         Assert.Equal(ConnectionDialogViewModel.ManualWiFiTabIndex, viewModel.Value.SelectedTabIndex);
         Assert.Equal("192.0.2.", viewModel.Value.ManualIpAddress);
@@ -752,11 +752,11 @@ public class ConnectionDialogDiscoveryFailureTests
             busyPorts: () => Volatile.Read(ref held) == 1 ? CatHoldsTheBoardPort() : []);
         var shown = BoundWiFiTabHint(viewModel.Value);
         viewModel.Value.StartSerialDiscovery();
-        await WaitFor(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
+        await Eventually.True(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
 
         Volatile.Write(ref held, 0);
 
-        await WaitFor(() => shown() is null, "The WiFi tab must hide the busy-port hint.");
+        await Eventually.True(() => shown() is null, "The WiFi tab must hide the busy-port hint.");
     }
 
     /// <summary>
@@ -773,11 +773,11 @@ public class ConnectionDialogDiscoveryFailureTests
         var shown = BoundWiFiTabHint(viewModel.Value);
         viewModel.Value.StartSerialDiscovery();
 
-        await WaitFor(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
+        await Eventually.True(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
 
         Volatile.Write(ref broken, 1);
 
-        await WaitFor(() => shown() is null, "The WiFi tab must hide the busy-port hint.");
+        await Eventually.True(() => shown() is null, "The WiFi tab must hide the busy-port hint.");
         Assert.NotNull(viewModel.Value.SerialDiscoveryError);
     }
 
@@ -867,7 +867,7 @@ public class ConnectionDialogDiscoveryFailureTests
             viewModel.Value,
             vm => vm.SerialPortBusyHint == BusyHint,
             "Arrangement: a pass with no device must name the program that has the USB port open.");
-        await WaitFor(() => script.Sweeps >= 3, "The scan stopped before the third pass.");
+        await Eventually.True(() => script.Sweeps >= 3, "The scan stopped before the third pass.");
 
         Assert.False(viewModel.Value.SerialScanFoundNothing);
         Assert.False(sawHelp, "The general help must not show while the busy-port hint shows.");
@@ -889,7 +889,7 @@ public class ConnectionDialogDiscoveryFailureTests
             viewModel.Value,
             vm => vm.SerialPortBusyHint is not null,
             "Arrangement: a pass with no device must name the busy port.");
-        await WaitFor(() => script.Sweeps >= 3, "The scan stopped before the third pass.");
+        await Eventually.True(() => script.Sweeps >= 3, "The scan stopped before the third pass.");
 
         Assert.False(viewModel.Value.SerialScanFoundNothing);
     }
@@ -989,7 +989,7 @@ public class ConnectionDialogDiscoveryFailureTests
             busyPorts: CatHoldsTheBoardPort);
         viewModel.Value.StartSerialDiscovery();
 
-        await WaitFor(
+        await Eventually.True(
             () => viewModel.Value.AvailableSerialDevices.FirstOrDefault()?.PortBusyHint == RowHint,
             "A listed row whose port another program has open must name that program.");
 
@@ -1010,7 +1010,7 @@ public class ConnectionDialogDiscoveryFailureTests
             });
         viewModel.Value.StartSerialDiscovery();
 
-        await WaitFor(
+        await Eventually.True(
             () => Volatile.Read(ref checks) >= 1 && viewModel.Value.AvailableSerialDevices.Count == 1,
             "The busy-port report of the listed row was never read.");
 
@@ -1029,13 +1029,13 @@ public class ConnectionDialogDiscoveryFailureTests
             busyPorts: () => Volatile.Read(ref held) == 1 ? CatHoldsTheBoardPort() : []);
         viewModel.Value.StartSerialDiscovery();
 
-        await WaitFor(
+        await Eventually.True(
             () => viewModel.Value.AvailableSerialDevices.FirstOrDefault()?.PortBusyHint == RowHint,
             "Arrangement: the row never showed the hint.");
 
         Volatile.Write(ref held, 0);
 
-        await WaitFor(
+        await Eventually.True(
             () => viewModel.Value.AvailableSerialDevices.FirstOrDefault() is { PortBusyHint: null },
             "The row hint must clear when the other program closes the port.");
         Assert.Single(viewModel.Value.AvailableSerialDevices);
@@ -1054,7 +1054,7 @@ public class ConnectionDialogDiscoveryFailureTests
         using var viewModel = CreateViewModel(SilentScript(), wifiScript: script);
         viewModel.Value.StartWiFiDiscovery();
 
-        await WaitFor(
+        await Eventually.True(
             () => script.Sweeps >= 3,
             "One faulted pass must end that pass, not WiFi discovery — the scan stopped instead of sweeping again.");
 
@@ -1111,7 +1111,7 @@ public class ConnectionDialogDiscoveryFailureTests
         using var viewModel = CreateViewModel(SilentScript(), wifiScript: script);
         viewModel.Value.StartWiFiDiscovery();
 
-        await WaitFor(
+        await Eventually.True(
             () => script.Sweeps >= 3 && viewModel.Value.AvailableWiFiDevices.Count == 1,
             "The scripted device must be found.");
 
@@ -1229,23 +1229,8 @@ public class ConnectionDialogDiscoveryFailureTests
     }
 
     /// <summary>
-    /// The counterpart for state that raises no change notification (a scan's pass count, a private
-    /// field). Polls, because there is nothing to subscribe to.
-    /// </summary>
-    private static async Task WaitFor(Func<bool> reached, string because)
-    {
-        var deadline = DateTime.UtcNow + Patience;
-        while (DateTime.UtcNow < deadline)
-        {
-            if (reached()) { return; }
-            await Task.Delay(TimeSpan.FromMilliseconds(10));
-        }
-
-        Assert.Fail(because);
-    }
-
-    /// <summary>
-    /// A view model with no bootloader watcher, both finder seams replaced by scripted stand-ins that open nothing, the busy ports of each pass report scripted (a scripted
+    /// A view model with no bootloader watcher, both finder seams replaced by scripted stand-ins that
+    /// open nothing, the busy ports of each pass report scripted (a scripted
     /// finder cannot put them in Core's report), and the scan cadence shortened.
     /// </summary>
     private static ClosingViewModel CreateViewModel(

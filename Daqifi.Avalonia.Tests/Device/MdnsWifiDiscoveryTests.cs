@@ -28,7 +28,6 @@ namespace Daqifi.Avalonia.Tests.Device;
 [Collection(ConnectionManagerSingletonCollection.Name)]
 public sealed class MdnsWifiDiscoveryTests
 {
-    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan Pass = TimeSpan.FromMilliseconds(50);
 
     /// <summary>The bench board as a broadcast reply describes it: with its MAC address.</summary>
@@ -177,7 +176,8 @@ public sealed class MdnsWifiDiscoveryTests
         {
             viewModel.StartWiFiDiscovery();
 
-            Assert.True(await WaitUntilAsync(() => viewModel.UiThread.Read(() => viewModel.AvailableWiFiDevices.Count == 2)),
+            await Eventually.True(
+                () => viewModel.UiThread.Read(() => viewModel.AvailableWiFiDevices.Count == 2),
                 "The two mDNS boards were never both listed.");
             viewModel.UiThread.Invoke(() =>
             {
@@ -202,7 +202,7 @@ public sealed class MdnsWifiDiscoveryTests
         {
             viewModel.StartWiFiDiscovery();
 
-            Assert.True(await WaitUntilAsync(() => !changes.IsEmpty), "The board was never listed.");
+            await Eventually.True(() => !changes.IsEmpty, "The board was never listed.");
             Assert.DoesNotContain(false, changes);
         }
         finally
@@ -223,7 +223,8 @@ public sealed class MdnsWifiDiscoveryTests
         {
             viewModel.StartWiFiDiscovery();
 
-            Assert.True(await WaitUntilAsync(() => viewModel.UiThread.Read(() => viewModel.AvailableWiFiDevices.Count == 2)),
+            await Eventually.True(
+                () => viewModel.UiThread.Read(() => viewModel.AvailableWiFiDevices.Count == 2),
                 "The two mDNS boards without a serial number were never both listed.");
             viewModel.UiThread.Invoke(() =>
             {
@@ -249,7 +250,7 @@ public sealed class MdnsWifiDiscoveryTests
             viewModel.StartWiFiDiscovery();
 
             // Well past the miss threshold (2) of passes without the broadcast reply.
-            Assert.True(await WaitUntilAsync(() => Volatile.Read(ref broadcast.PassCount) >= 8), "The scan did not run.");
+            await Eventually.True(() => Volatile.Read(ref broadcast.PassCount) >= 8, "The scan did not run.");
             viewModel.UiThread.Invoke(() =>
             {
                 var listed = Assert.Single(viewModel.AvailableWiFiDevices);
@@ -324,7 +325,7 @@ public sealed class MdnsWifiDiscoveryTests
             shell.ScanCommand.Execute(null);
 
             // A pass that failed would have ended the sweep after its first pass.
-            Assert.True(await WaitUntilAsync(() => broadcast.Passes >= 3), "The sweep stopped.");
+            await Eventually.True(() => broadcast.Passes >= 3, "The sweep stopped.");
             lock (gate)
             {
                 Assert.True(shell.IsScanning, shell.Status);
@@ -336,22 +337,6 @@ public sealed class MdnsWifiDiscoveryTests
             lock (gate) { if (shell.IsScanning) { shell.ScanCommand.Execute(null); } }
             NetworkDiscoveryScope.Current = previousScope;
         }
-    }
-
-    /// <summary>
-    /// Awaits between checks and does not sleep (#1179). The scan is a <c>Task.Run</c> from this pool
-    /// thread, so it waits in this thread's queue; on a busy pool, a sleep kept it there to the limit.
-    /// </summary>
-    private static async Task<bool> WaitUntilAsync(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow + Wait;
-        while (DateTime.UtcNow < deadline)
-        {
-            if (condition()) { return true; }
-            await Task.Delay(10);
-        }
-
-        return condition();
     }
 
     private static void SetPrivateField(ConnectionDialogViewModel viewModel, string fieldName, object? value)

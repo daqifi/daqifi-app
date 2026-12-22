@@ -274,6 +274,22 @@ internal static partial class AvaloniaCapture
         {
             yield return "a failed refresh: 'SD card error' does not show";
         }
+
+        // Copy diagnostics, on the panel of the card error. The clipboard is not used here.
+        foreach (var (title, message, colour) in new[]
+        {
+            ("Copied", "Paste the diagnostics into your message to support.", "StatusGreen"),
+            ("Copy Failed", "The diagnostics were not copied. Try again, or send a screenshot of this page to support.", "StatusRed"),
+        })
+        {
+            cardError.GetVisualDescendants().OfType<Button>().Single().BringIntoView();
+            Pump();
+            logs.ImportOutcomeIsFailure = colour == "StatusRed";
+            Pose("", null, title, message);
+            if (HeadingProblem(title, colour) is { } problem) { yield return $"Copy diagnostics: {problem}"; }
+            logs.ClearImportOutcomeCommand.Execute(null);
+            Pump();
+        }
     }
 
     // ---- Desktop: the SD card list keeps its place after a delete (review of PR #1304) ----
