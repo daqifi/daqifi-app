@@ -397,7 +397,8 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
             await operation.WaitAsync(Patience);
         }
 
-        await WaitUntil(() => _shell.IsStreaming);
+        // The start sets the status last.
+        await WaitUntil(() => _shell.IsStreaming && _shell.Status.StartsWith("Streaming", StringComparison.Ordinal));
         Assert.All(_shell.Channels, toggle => Assert.True(toggle.IsSelected));
         Assert.StartsWith($"Streaming {AnalogPorts} channels @", _shell.Status, StringComparison.Ordinal);
     }

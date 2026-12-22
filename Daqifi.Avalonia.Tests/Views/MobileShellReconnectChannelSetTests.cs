@@ -252,7 +252,8 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
             await release();
         }
 
-        await WaitUntil(() => _shell.IsStreaming);
+        // The start sets the status last.
+        await WaitUntil(() => _shell.IsStreaming && _shell.Status.StartsWith("Streaming", StringComparison.Ordinal));
         Assert.StartsWith("Streaming 1 channel @", _shell.Status, StringComparison.Ordinal);
         Assert.Equal([(ChannelType.Digital, 0)], ActiveChannels(held));
     }
