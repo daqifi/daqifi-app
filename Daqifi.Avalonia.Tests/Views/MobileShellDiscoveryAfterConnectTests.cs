@@ -32,13 +32,6 @@ namespace Daqifi.Avalonia.Tests.Views;
 [Collection(ConnectionManagerSingletonCollection.Name)]
 public sealed class MobileShellDiscoveryAfterConnectTests : IDisposable
 {
-    /// <summary>
-    /// How long to wait on the sweep task, which runs on the thread pool. Generous because
-    /// nothing here is timing-sensitive: the sweep enters its scope as its first statement, and a
-    /// cancelled sweep leaves it within one 3 s discovery window.
-    /// </summary>
-    private static readonly TimeSpan SweepWait = TimeSpan.FromSeconds(20);
-
     private const int AnalogPorts = 16;
 
     private readonly CapturingTransport _transport = new();
@@ -102,15 +95,14 @@ public sealed class MobileShellDiscoveryAfterConnectTests : IDisposable
     public async Task A_successful_connect_releases_the_discovery_scope()
     {
         _shell.ScanCommand.Execute(null);
-        Assert.True(
-            await WaitUntilAsync(() => _scope.Entered > 0),
-            "Arrangement: the sweep never entered the discovery scope.");
+        await Eventually.True(() => _scope.Entered > 0, "Arrangement: the sweep never entered the discovery scope.");
 
         _device.AdoptInto(_shell);
 
-        Assert.True(
-            await WaitUntilAsync(() => _scope.Disposed == _scope.Entered),
-            $"The connect left {_scope.Entered - _scope.Disposed} discovery scope(s) held.");
+        await Eventually.True(
+            () => _scope.Disposed == _scope.Entered,
+            "The connect left a discovery scope held.",
+            saw: () => $"{_scope.Disposed} of {_scope.Entered} released");
     }
 
     /// <summary>
@@ -132,9 +124,7 @@ public sealed class MobileShellDiscoveryAfterConnectTests : IDisposable
         _shell.ScanCommand.Execute(null);
 
         Assert.True(_shell.IsScanning, "A connected device blocked a new scan.");
-        Assert.True(
-            await WaitUntilAsync(() => _scope.Entered > enteredBeforeRescan),
-            "The new sweep never entered the discovery scope.");
+        await Eventually.True(() => _scope.Entered > enteredBeforeRescan, "The new sweep never entered the discovery scope.");
     }
 
     /// <summary>
@@ -152,22 +142,6 @@ public sealed class MobileShellDiscoveryAfterConnectTests : IDisposable
 
         Assert.False(_shell.IsConnected);
         Assert.True(_shell.IsScanning, "A refused connect stopped discovery and stranded the user.");
-    }
-
-    /// <summary>
-    /// Awaits between checks and does not sleep (#1179). The scan is a <c>Task.Run</c> from this pool
-    /// thread, so it waits in this thread's queue; on a busy pool, a sleep kept it there to the limit.
-    /// </summary>
-    private static async Task<bool> WaitUntilAsync(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow + SweepWait;
-        while (DateTime.UtcNow < deadline)
-        {
-            if (condition()) { return true; }
-            await Task.Delay(25);
-        }
-
-        return condition();
     }
 
     /// <summary>
