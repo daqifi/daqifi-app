@@ -1,0 +1,119 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
+             x:Class="Daqifi.Avalonia.Views.Mobile.MobileBusyCard"
+             x:DataType="mobile:MobileBusyCard"
+             x:CompileBindings="True">
+  <!-- The one busy card of the phone panes (#1347). It fills the pane, on the pane's own scrim.
+       It is a card, as the confirm: the rows show through the scrim, and the pill has no fill of its
+       own, so EXPORT showed through CANCEL (review of PR #1336). It takes the width of a narrow pane,
+       and its width does not follow the text. The bindings read this control's own properties. -->
+  <UserControl.Styles>
+    <!-- The bar, the text, and Cancel below them (#1327). The other layouts are for a small split-screen
+         or pop-up window, where Cancel was below the edge (review of PR #1336). Android makes a window
+         as small as 220x220, which leaves this pane about 130x125, or 40 px of height. The control sets
+         the classes from its size (LayoutFor). The positions are set here and not on the elements,
+         because a local value beats every style. -->
+    <Style Selector="Border#BusyCard">
+      <Setter Property="Margin" Value="12"/>
+      <Setter Property="Padding" Value="20"/>
+    </Style>
+    <Style Selector="ProgressBar#BusyBar">
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+    </Style>
+    <Style Selector=":is(Control).busyLine">
+      <Setter Property="Grid.Row" Value="1"/>
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+      <Setter Property="Margin" Value="0,14,0,0"/>
+    </Style>
+    <Style Selector="TextBlock.busyText">
+      <Setter Property="TextAlignment" Value="Center"/>
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+    </Style>
+    <Style Selector="Viewbox#BusyShort">
+      <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector="Button#BusyCancel">
+      <Setter Property="Grid.Row" Value="2"/>
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+      <Setter Property="Margin" Value="0,14,0,0"/>
+      <Setter Property="MinHeight" Value="44"/>
+    </Style>
+    <!-- Short: Cancel is at the right of the bar and the text. -->
+    <Style Selector="Panel.short Border#BusyCard">
+      <Setter Property="Margin" Value="4"/>
+      <Setter Property="Padding" Value="10"/>
+    </Style>
+    <Style Selector="Panel.short ProgressBar#BusyBar">
+      <Setter Property="Grid.ColumnSpan" Value="1"/>
+    </Style>
+    <Style Selector="Panel.short :is(Control).busyLine">
+      <Setter Property="Grid.ColumnSpan" Value="1"/>
+      <Setter Property="Margin" Value="0,6,0,0"/>
+    </Style>
+    <Style Selector="Panel.short Button#BusyCancel">
+      <Setter Property="Grid.Row" Value="0"/>
+      <Setter Property="Grid.RowSpan" Value="2"/>
+      <Setter Property="Grid.Column" Value="1"/>
+      <Setter Property="Grid.ColumnSpan" Value="1"/>
+      <Setter Property="Margin" Value="10,0,0,0"/>
+    </Style>
+    <!-- No room for the message: the percentage, or the first word of the message. -->
+    <Style Selector="Panel.brief TextBlock#BusyText">
+      <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector="Panel.brief Viewbox#BusyShort">
+      <Setter Property="IsVisible" Value="True"/>
+    </Style>
+    <!-- Short and narrow: Cancel is below again. -->
+    <Style Selector="Panel.narrow Border#BusyCard">
+      <Setter Property="Padding" Value="6"/>
+    </Style>
+    <Style Selector="Panel.narrow ProgressBar#BusyBar, Panel.narrow :is(Control).busyLine">
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+    </Style>
+    <Style Selector="Panel.narrow Button#BusyCancel">
+      <Setter Property="Grid.Row" Value="2"/>
+      <Setter Property="Grid.RowSpan" Value="1"/>
+      <Setter Property="Grid.Column" Value="0"/>
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+      <Setter Property="Margin" Value="0,6,0,0"/>
+    </Style>
+    <!-- One line: the short text and Cancel. -->
+    <Style Selector="Panel.line Border#BusyCard">
+      <Setter Property="Margin" Value="0"/>
+      <Setter Property="Padding" Value="10,1"/>
+    </Style>
+    <Style Selector="Panel.line :is(Control).busyLine">
+      <Setter Property="Margin" Value="0,2,0,0"/>
+    </Style>
+    <!-- The pane itself is less than 44 px high at 220x220 with large text. -->
+    <Style Selector="Panel.tiny Button#BusyCancel">
+      <Setter Property="MinHeight" Value="36"/>
+    </Style>
+  </UserControl.Styles>
+  <Panel x:Name="Pane">
+    <Border x:Name="BusyCard" Background="{DynamicResource SurfaceRaised}"
+            BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
+            CornerRadius="14" MaxWidth="300" VerticalAlignment="Center">
+      <!-- The star row: when Cancel is at the right, the text gets the height that Cancel adds. -->
+      <Grid RowDefinitions="Auto,*,Auto" ColumnDefinitions="*,Auto">
+        <ProgressBar x:Name="BusyBar" Value="{Binding $parent[mobile:MobileBusyCard].Percent}"
+                     IsIndeterminate="{Binding $parent[mobile:MobileBusyCard].IsBarMoving}" MinWidth="0" />
+        <TextBlock x:Name="BusyText" Classes="busyLine busyText" TextWrapping="Wrap"
+                   Text="{Binding $parent[mobile:MobileBusyCard].Message}"
+                   AutomationProperties.AutomationId="{Binding $parent[mobile:MobileBusyCard].MessageAutomationId}" />
+        <!-- Large text shrinks to the width of a very small card. -->
+        <Viewbox x:Name="BusyShort" Classes="busyLine" StretchDirection="DownOnly">
+          <TextBlock x:Name="BusyShortText" Classes="busyText" Text="{Binding $parent[mobile:MobileBusyCard].ShortText}" />
+        </Viewbox>
+        <Button x:Name="BusyCancel" Content="Cancel" Theme="{StaticResource PillButton}"
+                Command="{Binding $parent[mobile:MobileBusyCard].CancelCommand}"
+                IsVisible="{Binding $parent[mobile:MobileBusyCard].CanCancel}"
+                AutomationProperties.AutomationId="{Binding $parent[mobile:MobileBusyCard].CancelAutomationId}"
+                HorizontalAlignment="Center" VerticalAlignment="Center" />
+      </Grid>
+    </Border>
+  </Panel>
+</UserControl>

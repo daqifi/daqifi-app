@@ -1817,6 +1817,7 @@ internal static partial class AvaloniaCapture
         CheckPhoneControlsAligned();
         CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
+        CheckSdCardBusyCardInView(mobile, host); // SdCardBusyCardInView.cs (#1347)
         CheckChannelsScanGoesToLiveGraph(mobile);
         CheckDeviceLogsFolderShows(mobile, host);
         CheckImportNoticeTitleShows(mobile, host); // ImportNoticeTitleShows.cs (#1346)
