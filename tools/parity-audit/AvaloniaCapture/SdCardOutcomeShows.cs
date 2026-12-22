@@ -276,6 +276,72 @@ internal static partial class AvaloniaCapture
         }
     }
 
+    // ---- Desktop: the SD card list keeps its place after a delete (review of PR #1304) ----
+    //
+    // A list that is cleared and filled again scrolls to its start. This check shows 88 logs, scrolls to
+    // a log in the middle and to the last one, and deletes it with the real view model. The log above it
+    // must not move, or must be the last one. At 1440x900 and at the minimum size. It saves no screen.
+    private static void CheckSdListKeepsItsPlace(Window main, DeviceLogsViewModel logs)
+    {
+        const string name = "sd-list-keeps-its-place";
+        if (MinimumWindowSize(main) is not { } minimum) { return; }
+
+        var posed = logs.SelectedDevice;
+        var device = new ScriptedCardDevice();
+        logs.ConnectedDevices.Add(device);
+        logs.SelectedDevice = device;
+        device.SetConnected(true);
+        var list = main.GetVisualDescendants().OfType<DataGrid>().First(g => AutomationProperties.GetAutomationId(g) == "SdCardFileList");
+
+        void Wait()
+        {
+            for (var i = 0; i < 400 && (logs.IsBusy || i < 2); i++) { Thread.Sleep(5); Pump(); }
+            Pump();
+        }
+
+        // The top of the row in the list, or null when the row is not whole on the screen.
+        double? Top(string file) => list.GetVisualDescendants().OfType<DataGridRow>()
+            .Where(r => r.IsVisible && (r.DataContext as SdCardFile)?.FileName == file)
+            .Select(r => (double?)r.TranslatePoint(default, list)!.Value.Y)
+            .FirstOrDefault(y => y >= 0 && y < list.Bounds.Height - 20);
+
+        var problems = new List<string>();
+        foreach (var (width, height) in new[] { DesktopSize, minimum })
+        {
+            Resize(main, width, height);
+            foreach (var (file, above) in new[] { ("log44.bin", "log43.bin"), ("log88.bin", "log87.bin") })
+            {
+                device.Reset(88);
+                logs.RefreshFilesCommand.Execute(null);
+                Wait();
+                var row = logs.DeviceFiles.First(f => f.FileName == file);
+                list.ScrollIntoView(row, null);
+                Pump();
+                var before = Top(above);
+                logs.DeleteFileCommand.Execute(row);
+                Pump();
+                logs.ConfirmOverlay.AffirmativeCommand.Execute(null);
+                Pump();
+                Wait();
+                var after = Top(above);
+                if (before is null || logs.DeviceFiles.Count != 87) { problems.Add($"the delete of {file} did not run at {width}x{height}"); }
+                // With the last row gone, the list has less to scroll: the rows go down by one row at most.
+                else if (after is null || after < before - 1 || after > before + (file == "log88.bin" ? 50 : 1))
+                {
+                    problems.Add($"after the delete of {file}, {above} went from {before:0} to {(after is { } y ? $"{y:0}" : "out of the list")} at {width}x{height}");
+                }
+            }
+        }
+
+        device.SetConnected(false);
+        logs.SelectedDevice = posed;
+        logs.ConnectedDevices.Remove(device);
+        Resize(main, DesktopSize.Width, DesktopSize.Height);
+        if (problems.Count > 0) { _failed = true; }
+        Console.WriteLine($"[{(problems.Count == 0 ? "OK" : "FAIL")}]{(problems.Count == 0 ? "  " : "")} {name}: " +
+                          (problems.Count == 0 ? "the rows stay after a delete in the middle and at the end" : string.Join("; ", problems)));
+    }
+
     /// <summary>A card with numbered logs. Each operation needs some time, as on a device, so the view
     /// has a layout during it.</summary>
     private sealed class ScriptedCardDevice : PosedSerialDevice, IStreamingDevice

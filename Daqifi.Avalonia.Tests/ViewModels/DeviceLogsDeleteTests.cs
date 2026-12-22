@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop;
@@ -377,6 +378,52 @@ public sealed class DeviceLogsDeleteTests : IDisposable
         Assert.Equal(end == "no answer" ? 2 : 1, device.SdCardListings);
     }
 
+    #endregion
+
+    #region The rows that stay
+    /// <summary>
+    /// A list that is cleared scrolls to its start. So a delete takes away its row only, also when the
+    /// listing has new objects for the other logs, as the device gives.
+    /// </summary>
+    [Fact]
+    public async Task A_delete_takes_away_its_row_and_does_not_clear_the_list()
+    {
+        var (vm, device) = await Pane();
+        var changes = new List<NotifyCollectionChangedAction>();
+        vm.DeviceFiles.CollectionChanged += (_, e) => changes.Add(e.Action);
+        device.OnDelete = path =>
+        {
+            device.SdCardFiles = [.. device.SdCardFiles.Where(f => f.RelativePath != path).Select(f => Copy(f, f.SizeInBytes))];
+            return Task.CompletedTask;
+        };
+
+        await DeleteAndConfirm(vm, _first);
+
+        Assert.Equal([NotifyCollectionChangedAction.Remove], changes);
+        Assert.Same(_second, Assert.Single(vm.DeviceFiles));
+    }
+
+    /// <summary>The new listing has the last word: a log with another size, or a new log, shows.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_listing_with_other_logs_replaces_the_rows(bool newLog)
+    {
+        var (vm, device) = await Pane();
+        device.SdCardFiles = newLog
+            ? [.. device.SdCardFiles, new SdCardFile { FileName = "log_new.bin", SizeInBytes = 7 }]
+            : [Copy(_first, 7), _second];
+
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal(device.SdCardFiles.Select(f => (f.RelativePath, f.SizeInBytes)).Order(),
+            vm.DeviceFiles.Select(f => (f.RelativePath, f.SizeInBytes)).Order());
+    }
+
+    private static SdCardFile Copy(SdCardFile file, long? size) => new()
+    {
+        FileName = file.FileName, RelativePath = file.RelativePath, CreatedDate = file.CreatedDate, SizeInBytes = size,
+    };
     #endregion
 
     #region What closes the question

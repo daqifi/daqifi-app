@@ -2658,6 +2658,7 @@ internal static partial class AvaloniaCapture
 
         CheckSdRowButtonsFit(main, logs);
         CheckRowButtonsClearOfScrollBar(main, vm, logs);
+        CheckSdListKeepsItsPlace(main, logs);
 
         // Put the window back the way the desktop sweep left it, for the reason CaptureDesktop
         // gives: nothing after this reads the posed view-model, and "put it back" is cheaper than

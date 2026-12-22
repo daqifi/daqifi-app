@@ -567,8 +567,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SdCardStatusLine));
         OnPropertyChanged(nameof(SdCardStatusCaption));
 
-        // The question asks about a row. When the row goes (a disconnect, another device, a new
-        // listing), the question goes too, so a late DELETE cannot reach another card (#1286).
+        // The question asks about a row. When the row goes (a disconnect, another device),
+        // the question goes too, so a late DELETE cannot reach another card (#1286).
         if (_deleteAsked is { } asked && !DeviceFiles.Contains(asked))
         {
             ConfirmOverlay.Cancel();
@@ -1023,17 +1023,49 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Shows the files that the last listing of <paramref name="device"/> gave.</summary>
+    /// <summary>
+    /// Shows the files that the last listing of <paramref name="device"/> gave. When the listing only
+    /// lacks some of the rows, as after a delete, just those rows go: a list that is cleared scrolls to
+    /// its start, and the user loses the place (#1286).
+    /// </summary>
     private void ShowListing(IStreamingDevice device)
     {
-        DeviceFiles.Clear();
-        foreach (var file in SortNewestFirst(device.SdCardFiles))
+        // The question asks about the listing before this one, also when its row stays (#1286).
+        if (_deleteAsked is not null)
         {
-            DeviceFiles.Add(file);
+            ConfirmOverlay.Cancel();
+        }
+
+        var listed = SortNewestFirst(device.SdCardFiles).ToList();
+        var gone = new List<SdCardFile>();
+        var kept = 0;
+        foreach (var row in DeviceFiles)
+        {
+            if (kept < listed.Count && IsSameLog(row, listed[kept]))
+            {
+                kept++;
+            }
+            else
+            {
+                gone.Add(row);
+            }
+        }
+
+        if (kept == listed.Count)
+        {
+            gone.ForEach(row => DeviceFiles.Remove(row));
+        }
+        else
+        {
+            DeviceFiles.Clear();
+            listed.ForEach(DeviceFiles.Add);
         }
 
         SdCardState = SdCardState.Ok;
     }
+
+    private static bool IsSameLog(SdCardFile a, SdCardFile b) =>
+        a.RelativePath == b.RelativePath && a.CreatedDate == b.CreatedDate && a.SizeInBytes == b.SizeInBytes;
 
     /// <summary>
     /// Orders a listing newest first, so the file the last session wrote is the first row rather
