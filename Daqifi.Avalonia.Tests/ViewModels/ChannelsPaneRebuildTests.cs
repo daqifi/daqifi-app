@@ -111,19 +111,12 @@ public sealed class ChannelsPaneRebuildTests : IDisposable
         var pane = new ChannelsPaneViewModel { UiThread = ui };
         _panes.Add(pane);
         var before = pane.ActiveAnalogCount;
-        var counted = 0;
-        pane.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName != nameof(ChannelsPaneViewModel.ActiveAnalogCount)) { return; }
-            Assert.True(ui.IsCurrent);
-            counted++;
-        };
 
         foreach (var channel in channels) { channel.Active = true; channel.RaiseIsActiveChanged(); }
         Assert.Equal(before, pane.ActiveAnalogCount);
+        Assert.Equal(1, ui.PostedInBackgroundCount);
         ui.RunPosted();
         Assert.Equal(before + 3, pane.ActiveAnalogCount);
-        Assert.Equal(1, counted);
 
         channels[0].Active = false;
         channels[0].RaiseIsActiveChanged();

@@ -31,6 +31,9 @@ internal sealed class TestUiThread : UiThread
     /// <summary>The posted actions that wait, without those of <see cref="DispatcherPriority.Background"/>.</summary>
     public int PostedCount => _posted.Count;
 
+    /// <summary>The posted actions of <see cref="DispatcherPriority.Background"/> that wait.</summary>
+    public int PostedInBackgroundCount => _postedInBackground.Count;
+
     public override void Post(Action action, DispatcherPriority priority = default)
     {
         if (PostTo is not null) { PostTo(action); }

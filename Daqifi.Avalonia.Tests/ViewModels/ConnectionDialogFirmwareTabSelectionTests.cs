@@ -68,7 +68,7 @@ public class ConnectionDialogFirmwareTabSelectionTests
     public void The_selection_waits_until_the_list_has_the_new_bootloader()
     {
         var watcher = new ListOnlyBootloaderWatcher();
-        var ui = new TestUiThread();
+        var ui = new TestUiThread { IsThisThread = true };
         using var viewModel = CreateViewModel(watcher, ui);
 
         watcher.Hold("arrives");
