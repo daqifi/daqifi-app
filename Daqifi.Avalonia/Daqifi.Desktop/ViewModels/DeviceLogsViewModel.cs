@@ -1501,8 +1501,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 var classified = HandleImportFailure(ex, file.RelativePath, device);
                 // As ImportFile: a device that went away was announced already (#890).
                 showDialog = device.IsConnected || !IsConnectionLoss(ex);
+                // The guidance of a storage fault speaks of an import and of the session it leaves.
+                var reason = SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { } storageFault
+                    ? $"{storageFault.StatusMessage} Make sure that the disk has free space, and export the file again."
+                    : classified.Guidance;
                 report = new SdCardOutcome(
-                    "Export Failed", $"Could not export {file.DisplayName}.\n\n{classified.Guidance}", IsFailure: true);
+                    "Export Failed", $"Could not export {file.DisplayName}.\n\n{reason}", IsFailure: true);
             }
             finally
             {

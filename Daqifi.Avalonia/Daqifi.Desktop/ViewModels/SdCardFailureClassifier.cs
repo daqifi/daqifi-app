@@ -63,6 +63,9 @@ public sealed record SdCardFailure(
 public static class SdCardFailureClassifier
 {
     #region Constants
+    // An import, a CSV export of a file on the card and a delete show the same texts after a line that
+    // names the operation. So a text about the device or its card must not name one (#1443).
+
     /// <summary>
     /// Guidance for an error of the card's file system, the only evidence of a card fault the device
     /// gives. The only text that speaks of a format, and never without what a format erases (#1439).
@@ -106,8 +109,8 @@ public static class SdCardFailureClassifier
     /// diagnose an empty file the way that one does.
     /// </summary>
     internal const string INCOMPLETE_TRANSFER_GUIDANCE =
-        "The device stopped sending this file before it was complete. Try importing it on its " +
-        "own; if every file fails the same way, power-cycle the device and try again.";
+        "The device stopped sending this file before it was complete. Try this file on its own; " +
+        "if every file fails the same way, power-cycle the device and try again.";
 
     /// <summary>
     /// Guidance for a file the device could not finish reading off its own card. Distinct from
@@ -120,8 +123,8 @@ public static class SdCardFailureClassifier
     /// wholesale.
     /// </summary>
     internal const string TRANSFER_READ_ERROR_GUIDANCE =
-        "The device could not finish reading this file off its SD card. Try importing it again on " +
-        "its own; if it keeps failing, that file or that part of the card may be damaged.";
+        "The device could not finish reading this file off its SD card. Try this file again on its " +
+        "own; if it keeps failing, that file or that part of the card may be damaged.";
 
     /// <summary>
     /// Guidance for a download that ended before the size the listing gave (review of PR #1189).
@@ -133,8 +136,7 @@ public static class SdCardFailureClassifier
     /// so nothing was imported, and a new download can succeed.
     /// </summary>
     internal const string SHORT_TRANSFER_GUIDANCE =
-        "The device sent only part of this file, so the app did not import it. Refresh the file " +
-        "list and try again.";
+        "The device sent only part of this file. Refresh the file list and try again.";
 
     /// <summary>
     /// Guidance for a file the device could not find on its card. The listing the user picked it
@@ -158,7 +160,7 @@ public static class SdCardFailureClassifier
     /// the file; only the recording device can give its values correctly.
     /// </summary>
     internal const string OTHER_DEVICE_LOG_GUIDANCE =
-        "Put the SD card back in the device that recorded this log, connect that device, and import the log from there.";
+        "Put the SD card back in the device that recorded this log, connect that device, and try again.";
 
     /// <summary>Guidance for a device with no card in the slot.</summary>
     internal const string NO_CARD_GUIDANCE =
@@ -235,7 +237,7 @@ public static class SdCardFailureClassifier
 
     /// <summary>Guidance when the user disconnected the device while a file downloaded (#890).</summary>
     internal const string DISCONNECTED_DURING_IMPORT_GUIDANCE =
-        "The import stopped because the device was disconnected. Connect the device and import the file again.";
+        "The device was disconnected before the file was complete. Connect the device and try again.";
 
     /// <summary>Guidance when the link died out from under an in-flight SD operation.</summary>
     internal const string TRANSPORT_GONE_GUIDANCE =
