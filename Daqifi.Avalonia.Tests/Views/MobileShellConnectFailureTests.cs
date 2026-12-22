@@ -188,10 +188,11 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     public async Task A_found_board_that_accepts_and_does_not_answer_says_scan_again_first()
     {
         using var board = new SilentLoopbackBoard();
-        _shell.RefreshDiscoveryRow(new DeviceInfo
+        var info = new DeviceInfo
         {
             Name = "Nq1", SerialNumber = "123", IpAddress = IPAddress.Loopback, Port = board.Port,
-        });
+        };
+        _shell.Devices.Add(new MobileDeviceItem(_shell, info, IPAddress.Loopback.ToString()));
 
         await _shell.ConnectAsync(Assert.Single(_shell.Devices));
 
