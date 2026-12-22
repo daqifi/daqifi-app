@@ -56,8 +56,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     #region Private Variables
     [ObservableProperty]
-    private bool _isBusy;
-    [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ImportSdCardLogFileCommand))]
     private bool _isLoggedDataBusy;
     [ObservableProperty]
@@ -213,7 +211,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     internal WifiFirmwareProbe WifiFirmwareProbe { get; }
 
     private readonly LoggingSessionListViewModel _loggingSessionList;
-    private ConnectionDialogViewModel? _connectionDialogViewModel;
     private string _selectedLoggingMode = "Stream to App";
     private bool _isLogToDeviceMode;
     private SdCardLogFormat _selectedSdCardLogFormat = SdCardLogFormat.Protobuf;
@@ -1939,23 +1936,19 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private async Task ShowConnectionDialogAsync()
     {
         var dialogVm = new ConnectionDialogViewModel();
-        _connectionDialogViewModel = dialogVm;
         try
         {
             dialogVm.StartConnectionFinders();
             // Awaited (WPF ShowDialog blocked here): the finally below must run only after
-            // the dialog closes — it releases the VM field and unsubscribes the watcher.
+            // the dialog closes — it unsubscribes the watcher.
             await _dialogService.ShowDialogAsync<ConnectionDialog>(this, dialogVm);
         }
         finally
         {
-            // Release the field reference before closing so the closed VM can be collected and a Close()
-            // side effect can't re-enter through the field. Guarantee the dialog unsubscribes from the
-            // app-global watcher's collection even if the dialog threw before its window opened (otherwise
-            // the lifetime singleton would permanently root the VM). Close() is idempotent, so the normal
-            // window-Closing path that already called it is unaffected; best-effort so it can't mask an
-            // exception from the show attempt.
-            _connectionDialogViewModel = null;
+            // Guarantee the dialog unsubscribes from the app-global watcher's collection even if the
+            // dialog threw before its window opened (otherwise the lifetime singleton would permanently
+            // root the VM). Close() is idempotent, so the normal window-Closing path that already called
+            // it is unaffected; best-effort so it can't mask an exception from the show attempt.
             try
             {
                 dialogVm.Close();
