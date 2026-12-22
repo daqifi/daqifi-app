@@ -995,9 +995,9 @@ public partial class ProfilesPaneViewModel : ObservableObject
         string[] problems =
         [
             Line("Not on the device", c => c.Channel == null),
-            Line("Raw values. Correct the scale expression in the channel settings",
+            Line("Raw values, bad scale expression",
                 c => c.Entry.Settings != null && c.Channel is { ShowsScaleExpressionError: true }),
-            Line("Default colour. The app cannot read the colour in the profile",
+            Line("Default colour, bad colour in the profile",
                 c => c.Channel != null && c.Entry.Settings?.Color is { } color && !global::Avalonia.Media.Color.TryParse(color, out _)),
         ];
         problems = [.. problems.Where(line => line.Length > 0)];
@@ -1008,7 +1008,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         string Line(string problem, Func<(ProfileChannel Entry, string Label, IChannel? Channel), bool> hasProblem)
         {
             var labels = all.Where(hasProblem).Select(c => c.Label).ToList();
-            return labels.Count == 0 ? string.Empty : $"{problem}: {string.Join(", ", labels)}";
+            return labels.Count == 0 ? string.Empty : $"• {problem}: {string.Join(", ", labels)}";
         }
     }
 

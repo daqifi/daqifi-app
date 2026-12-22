@@ -239,9 +239,9 @@ public sealed class ProfileChannelSettingsTests : IDisposable
         Assert.True(_pane.IsDrawerOpen);
         Assert.Equal(
             "'Damaged' is active, but the app could not apply all of it.\n"
-            + "Not on the device: Probe 2\n"
-            + "Raw values. Correct the scale expression in the channel settings: Probe 0\n"
-            + "Default colour. The app cannot read the colour in the profile: Probe 1",
+            + "• Not on the device: Probe 2\n"
+            + "• Raw values, bad scale expression: Probe 0\n"
+            + "• Default colour, bad colour in the profile: Probe 1",
             _pane.DrawerError);
     }
 
