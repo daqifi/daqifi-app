@@ -3,16 +3,13 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
-using System.Globalization;
 using System.IO;
 using Daqifi.Core.Device.SdCard;
-using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels; // SdCardFailureClassifier.ClassifyLocalStorageFault (a full disk is not an Error)
 using Microsoft.EntityFrameworkCore;
-using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.Loggers;
 
@@ -413,36 +410,33 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         }
 
         var writer = new SdCardSampleWriter(_sessions, _logger, session, logSession, hints, progress, ct);
-        await WriteSamplesAsync(writer, logSession, session, timestampQuality, hints, ct);
-        var (samplesProcessed, readingsDropped, channelCount, analogSource, rawCounts) =
-            (writer.samplesProcessed, writer.readingsDropped, writer.channelColors.Count, writer.analogSource, writer.RawCounts());
-        var scaling = new ScalingOutcome(writer.scalingNotUsed, writer.scaleRejected, writer.firstRejection, writer.otherUnit);
+        await WriteSamplesAsync(writer, logSession, session, timestampQuality, hints.Digital, ct);
 
-        _logger.Information($"Imported {samplesProcessed} samples for session '{session.Name}' (ID={session.ID})");
+        _logger.Information($"Imported {writer.Written} samples for session '{session.Name}' (ID={session.ID})");
 
-        if (readingsDropped > 0)
+        if (writer.NaNDropped > 0)
         {
             // Once per import, at Warning: a NaN is a property of the user's file, not a fault in
             // the app, so it is not a Sentry event — and a channel whose every reading is NaN must
             // not write a line per sample.
             _logger.Warning(
-                $"SD card import of '{logSession.FileName}' left out {readingsDropped:N0} reading(s) of NaN, " +
+                $"SD card import of '{logSession.FileName}' left out {writer.NaNDropped:N0} reading(s) of NaN, " +
                 "which the database cannot store.");
         }
 
-        if (scaling.Rejected > 0)
+        if (writer.NotScaled > 0)
         {
             // Once per import, as for NaN: a bad expression can reject every sample of a long log.
             _logger.Warning(
-                $"SD card import of '{logSession.FileName}' left out {scaling.Rejected:N0} reading(s) that the " +
-                $"recorded scale expression could not scale. The first: {scaling.FirstRejection}.");
+                $"SD card import of '{logSession.FileName}' left out {writer.NotScaled:N0} reading(s) that the " +
+                $"recorded scale expression could not scale. The first: {writer.FirstNotScaled}.");
         }
 
-        if (scaling.OtherUnit > 0)
+        if (writer.OtherUnit > 0)
         {
             _logger.Warning(
                 $"SD card file '{logSession.FileName}' has raw ADC counts and volts, and no calibration to convert " +
-                $"the counts. {scaling.OtherUnit:N0} reading(s) in the other unit than the first one were left out.");
+                $"the counts. {writer.OtherUnit:N0} reading(s) in the other unit than the first one were left out.");
         }
 
         if (timestampQuality.HasDegenerateTimeAxis)
@@ -465,7 +459,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         string outcomeGuidance;
         var guidanceNamesFile = false;
 
-        if (samplesProcessed == 0)
+        if (writer.Written == 0)
         {
             // A log that parsed to nothing. The file itself may be perfectly legitimate — a 0-byte
             // log is what an interrupted logging session leaves on a FAT card — so this is not an
@@ -479,9 +473,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 $"DeviceConfig present: {config != null}. Removing the empty session row.");
 
             // A log whose every reading was NaN held samples, so "no samples" would be untrue.
-            var whyEmpty = scaling.Rejected > 0
+            var whyEmpty = writer.NotScaled > 0
                 ? "The scale expression of the recording gave no valid result for any reading, so nothing could be stored"
-                : readingsDropped > 0
+                : writer.NaNDropped > 0
                 ? "Every reading in the log was NaN (it had no numeric value), so nothing could be stored"
                 : truncated || skipped > 0 ? "No complete readings could be recovered" : "The log contained no samples";
 
@@ -494,27 +488,27 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             // back to the lazy backfill on the next reload — we already have the exact count
             // locally — and, in the same write, retire the Importing marker.
             sessionPersisted = _sessions.Finish(
-                session, samplesProcessed, SessionStatus.Complete, SessionNameFor(session, analogSource), rawCounts);
+                session, writer.Written, SessionStatus.Complete, SessionNameFor(session, writer.AnalogSource), writer.RawCounts);
 
-            if (rawCounts)
+            if (writer.RawCounts)
             {
                 _logger.Warning(
                     $"SD card file '{logSession.FileName}' states no calibration and no connected device " +
                     "supplied one, so its analog values were stored as raw ADC counts, not volts.");
             }
 
-            var noRecordOfScaling = hints is { Scales: null, DeviceHasScaling: true } && analogSource != AnalogChannelSource.None;
-            guidanceNamesFile = scaling.NotUsed || noRecordOfScaling || scaling.Rejected > 0 || scaling.OtherUnit > 0;
+            var noRecordOfScaling = hints is { Scales: null, DeviceHasScaling: true } && writer.AnalogSource != AnalogChannelSource.None;
+            guidanceNamesFile = writer.ScalingNotUsed || noRecordOfScaling || writer.NotScaled > 0 || writer.OtherUnit > 0;
             outcomeGuidance = SdCardImportGuidance.Join(
-                !rawCounts ? null
+                !writer.RawCounts ? null
                     : hints.SameNameInAnotherFolder ? SdCardImportGuidance.SameNameRawCounts
                     : SdCardImportGuidance.CalibrationUnknownRawCounts,
-                scaling.NotUsed ? SdCardImportGuidance.RecordedScalingNotUsed
+                writer.ScalingNotUsed ? SdCardImportGuidance.RecordedScalingNotUsed
                     : noRecordOfScaling ? SdCardImportGuidance.NoRecordOfScaling : null,
-                scaling.Rejected > 0 ? SdCardImportGuidance.ReadingsNotScaledLeftOut : null,
-                scaling.OtherUnit > 0 ? SdCardImportGuidance.OtherUnitLeftOut : null,
-                analogSource == AnalogChannelSource.Position ? SdCardImportGuidance.AnalogNamesByPosition : null,
-                readingsDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
+                writer.NotScaled > 0 ? SdCardImportGuidance.ReadingsNotScaledLeftOut : null,
+                writer.OtherUnit > 0 ? SdCardImportGuidance.OtherUnitLeftOut : null,
+                writer.AnalogSource == AnalogChannelSource.Position ? SdCardImportGuidance.AnalogNamesByPosition : null,
+                writer.NaNDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
                 sessionPersisted ? null : SdCardImportGuidance.SessionNotFinished);
         }
 
@@ -524,10 +518,10 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             TruncatedFinalRow = truncated,
             RowsSkipped = skipped,
             TimestampQuality = timestampQuality,
-            SamplesImported = samplesProcessed,
-            ChannelCount = channelCount,
-            ReadingsDropped = readingsDropped,
-            ReadingsNotScaled = scaling.Rejected,
+            SamplesImported = writer.Written,
+            ChannelCount = writer.ChannelCount,
+            ReadingsDropped = writer.NaNDropped,
+            ReadingsNotScaled = writer.NotScaled,
             SessionPersisted = sessionPersisted,
             OutcomeGuidance = outcomeGuidance,
             GuidanceNamesFile = guidanceNamesFile
@@ -564,13 +558,6 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         bool DeviceHasScaling = false,
         IReadOnlyDictionary<string, string>? Names = null,
         IReadOnlyDictionary<string, string>? Colors = null);
-
-    /// <summary>What the scale expressions of the recording and the unit of the log did in an import (#1345).</summary>
-    /// <param name="NotUsed">A channel of the log has a recorded expression that was not used.</param>
-    /// <param name="Rejected">How many readings an expression had no valid result for.</param>
-    /// <param name="FirstRejection">Why, for the first of them.</param>
-    /// <param name="OtherUnit">How many readings were left out because the log starts in the other unit.</param>
-    private sealed record ScalingOutcome(bool NotUsed, long Rejected, string FirstRejection, long OtherUnit);
 
     /// <summary>
     /// The analog channels of <paramref name="recorded"/> to give the parse, or <c>null</c> when
@@ -637,28 +624,22 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     }
 
     /// <summary>
-    /// Parses <paramref name="logSession"/> and bulk-inserts its samples against
-    /// <paramref name="session"/>, returning how many were committed, how many NaN readings were
-    /// left out because the database cannot store them, how many channels got samples, where
-    /// the analog channel numbers came from, whether the analog values are raw counts, and what the
-    /// scale expressions of the recording did.
+    /// Reads all entries of <paramref name="logSession"/> and gives them to <paramref name="writer"/>.
+    /// When the read or the write fails, it ends the session (<see cref="EndUnfinished"/>) and throws.
     /// </summary>
+    /// <param name="writer">Writes the samples, and counts them.</param>
+    /// <param name="logSession">The log.</param>
+    /// <param name="session">The session the import created.</param>
+    /// <param name="timestampQuality">Sees each entry.</param>
+    /// <param name="recordedDigital">The digital channel numbers recorded when the log started, or <c>null</c>.</param>
+    /// <param name="ct">Cancels the import.</param>
     /// <remarks>
-    /// <para>Extracted from <see cref="ImportSessionAsync"/> so the whole parse can sit inside one
-    /// try/catch. It had none: the <c>Sessions</c> row is committed before parsing starts and each
-    /// batch commits on its own, so a parser that threw part way through a truncated or garbage
-    /// file left both behind with nothing recording that the import never finished — and the next
-    /// launch reloaded that as an ordinary, complete-looking session with silently truncated data.</para>
-    /// <para>Channels (#777). An analog value is named by the channel number Core gives it (see
-    /// <see cref="ResolveAnalogChannels"/>); it was named by its position, so a log of AI5 alone
-    /// imported as AI0. A digital channel gets rows only if it was enabled. With a record of
-    /// the log, that is the recorded set. Without one, a channel that was not logged cannot be told
+    /// <para>Digital channels (#777). A digital channel gets rows only if it was enabled. With a record
+    /// of the log, that is the recorded set. Without one, a channel that was not logged cannot be told
     /// from a channel that stayed low — the log then holds no digital port and the parser reads
     /// that as 0 — so only the bits that are set somewhere in the log get rows. Those bits are
     /// known only at the end of the log, so their rows are written in a second pass over it, which
-    /// runs only when there is such a bit. Before, every port of the device got a row per entry,
-    /// which added 16 channels of 0 to a log with no digital channel and made the count 17 times
-    /// too high.</para>
+    /// runs only when there is such a bit.</para>
     /// <para>Time points (#800). In a log with analog values, an entry with no analog values gets no
     /// digital row either, so every channel has one row per analog time point.</para>
     /// </remarks>
@@ -667,31 +648,26 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         SdCardLogSession logSession,
         LoggingSession session,
         ImportTimestampQuality timestampQuality,
-        ImportChannelHints hints,
+        IReadOnlyList<int>? recordedDigital,
         CancellationToken ct)
     {
-        var config = logSession.DeviceConfig;
         // The recorded digital channels, or null until the first pass has found the set bits. The
         // entry holds the port in 32 bits, so a channel number past that has no bit to read.
-        IReadOnlyList<int>? digitalChannels = hints.Digital?.Where(bit => bit is >= 0 and < 32).ToList();
-        var digitalPortMask = DigitalPortMask(config?.DigitalPortCount ?? 0);
+        var digitalChannels = recordedDigital?.Where(bit => bit is >= 0 and < 32).ToList();
+        var digitalPortMask = DigitalPortMask(logSession.DeviceConfig?.DigitalPortCount ?? 0);
         uint digitalBitsSeen = 0;
 
-        // An entry with digital data and no analog values gets no digital rows when the log has
-        // analog values elsewhere (#800): it is not a time point of the analog channels, and its
-        // digital row gave each digital channel one row more than each analog channel. A log with
-        // no analog values at all is a digital-only log, and every entry is a time point. The width
-        // reads only up to the first analog entry, so it costs a full read of a digital-only log.
+        // A log with no analog values at all is a digital-only log, and every entry is a time point. The
+        // width reads only up to the first analog entry, so it costs a full read of a digital-only log.
         // Set inside the try below, so a cancel during that read is handled like any other.
         var logHasAnalog = false;
-        bool WritesDigital(SdCardLogEntry entry) => !logHasAnalog || entry.AnalogValues.Count > 0;
+        bool IsTimePoint(SdCardLogEntry entry) => !logHasAnalog || entry.AnalogValues.Count > 0;
         long digitalOnlyEntries = 0;
         DateTime? firstDigitalOnlyEntry = null;
 
         // The rate the log was recorded at, from the steps between its time points (#1214).
         var rate = new ImportedSampleRate();
-
-        var sampleIndex = 0;
+        var entriesRead = 0;
 
         try
         {
@@ -700,39 +676,36 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             await foreach (var entry in logSession.Samples.WithCancellation(ct))
             {
                 // Log first and second sample for diagnostics (to verify timestamps are spaced correctly)
-                if (sampleIndex < 2)
+                if (entriesRead < 2)
                 {
                     _logger.Information(
-                        $"Sample[{sampleIndex}]: AnalogValues.Count={entry.AnalogValues.Count}, " +
+                        $"Sample[{entriesRead}]: AnalogValues.Count={entry.AnalogValues.Count}, " +
                         $"DigitalData=0x{entry.DigitalData:X8}, Timestamp={entry.Timestamp:O}");
+                    entriesRead++;
                 }
 
-                sampleIndex++;
                 timestampQuality.Observe(entry);
+                writer.AddAnalog(entry);
 
-                writer.AddAnalogSamples(entry);
-
-                // An entry that gets digital rows is a time point of every channel (#800).
-                if (WritesDigital(entry))
-                {
-                    rate.Observe(entry.Timestamp);
-                }
-
-                if (!WritesDigital(entry))
+                if (!IsTimePoint(entry))
                 {
                     digitalOnlyEntries++;
                     firstDigitalOnlyEntry ??= entry.Timestamp;
                 }
-                else if (digitalChannels != null)
-                {
-                    writer.AddDigitalSamples(entry, digitalChannels);
-                }
                 else
                 {
-                    digitalBitsSeen |= entry.DigitalData & digitalPortMask;
+                    rate.Observe(entry.Timestamp);
+                    if (digitalChannels != null)
+                    {
+                        writer.AddDigital(entry, digitalChannels);
+                    }
+                    else
+                    {
+                        digitalBitsSeen |= entry.DigitalData & digitalPortMask;
+                    }
                 }
 
-                writer.Flush(onlyIfFull: true);
+                writer.CommitFullBatch();
             }
 
             if (digitalOnlyEntries > 0)
@@ -746,8 +719,6 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 
             if (digitalChannels == null && digitalBitsSeen != 0)
             {
-                // No record says which digital channels were logged: the bits that were set are
-                // the only evidence, and they are known only now (see remarks).
                 var bitsSet = Enumerable.Range(0, 32).Where(bit => (digitalBitsSeen & (1u << bit)) != 0).ToList();
                 _logger.Information(
                     $"SD card file '{logSession.FileName}' has no channel record; writing the digital " +
@@ -756,62 +727,69 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 
                 await foreach (var entry in logSession.Samples.WithCancellation(ct))
                 {
-                    if (WritesDigital(entry))
+                    if (IsTimePoint(entry))
                     {
-                        writer.AddDigitalSamples(entry, bitsSet);
-                        writer.Flush(onlyIfFull: true);
+                        writer.AddDigital(entry, bitsSet);
+                        writer.CommitFullBatch();
                     }
                 }
             }
 
-            // Flush remaining samples
-            writer.Flush(onlyIfFull: false);
+            writer.Commit();
             writer.ListChannels(RateOf(logSession, rate));
         }
         catch (Exception ex)
         {
-            // The import is over and it did not finish — a truncated or garbage file, or a device
-            // that died mid-transfer (a cancel by the user is the one exception, below). Whatever
-            // landed before this point stays: batches commit as they go, the source log is usually
-            // damaged in a way a re-import cannot get past, and destroying the prefix would be the
-            // one outcome the user cannot undo. What must not survive is the session pretending to be finished.
-            //
-            // The parse is lazy — logSession.Samples is parsed as it is enumerated above — so a
-            // row Core refuses arrives HERE, not at the ParseAsync call that built the session.
-            // That is why the level is decided here too: a refused file is the user's input, not
-            // a fault in this app, and an Error line is a Sentry event (#515).
-            var parseFailure = SdCardLogParseFailureClassifier.Classify(ex);
-
-            if (ex is OperationCanceledException && ct.IsCancellationRequested)
-            {
-                // The user stopped the import (#1252). The log itself is not changed, so a new
-                // import gets all of it, and a fragment kept here is only a row to delete.
-                _logger.Information(
-                    $"SD card import of '{logSession.FileName}' was cancelled after {writer.samplesProcessed} samples; " +
-                    $"removing session {session.ID}");
-                _sessions.Remove(session);
-            }
-            else if (writer.samplesProcessed == 0)
-            {
-                // Nothing was written, so there is nothing to preserve and nothing for a marker to
-                // point at. The failure dialog is the report; the database goes back to how it was.
-                LogImportFailure(ex, parseFailure,
-                    $"SD card import of '{logSession.FileName}' failed before any sample was written; " +
-                    $"removing session {session.ID}");
-                _sessions.Remove(session);
-            }
-            else
-            {
-                LogImportFailure(ex, parseFailure,
-                    $"SD card import of '{logSession.FileName}' failed after {writer.samplesProcessed} samples; " +
-                    $"session {session.ID} keeps them and is flagged as an incomplete import");
-                writer.ListChannels(RateOf(logSession, rate));
-                _sessions.Finish(
-                    session, writer.samplesProcessed, SessionStatus.ImportFailed, SessionNameFor(session, writer.analogSource), writer.RawCounts());
-            }
-
+            EndUnfinished(ex, writer, logSession, session, rate, ct);
             throw;
         }
+    }
+
+    /// <summary>
+    /// Ends the session of an import that did not finish: a truncated or garbage file, a refused write,
+    /// or a cancel by the user.
+    /// </summary>
+    /// <remarks>
+    /// Batches commit as they go, and what they committed stays: the source log is usually damaged in a
+    /// way a re-import cannot get past, and destroying the prefix would be the one outcome the user
+    /// cannot undo. What must not survive is the session pretending to be finished.
+    /// </remarks>
+    private void EndUnfinished(
+        Exception ex, SdCardSampleWriter writer, SdCardLogSession logSession, LoggingSession session,
+        ImportedSampleRate rate, CancellationToken ct)
+    {
+        if (ex is OperationCanceledException && ct.IsCancellationRequested)
+        {
+            // The user stopped the import (#1252). The log itself is not changed, so a new
+            // import gets all of it, and a fragment kept here is only a row to delete.
+            _logger.Information(
+                $"SD card import of '{logSession.FileName}' was cancelled after {writer.Written} samples; " +
+                $"removing session {session.ID}");
+            _sessions.Remove(session);
+            return;
+        }
+
+        // The parse is lazy, so a row Core refuses arrives here, and not at the ParseAsync call that
+        // built the session. That is why the level is decided here too: a refused file is the user's
+        // input, not a fault in this app, and an Error line is a Sentry event (#515).
+        var parseFailure = SdCardLogParseFailureClassifier.Classify(ex);
+        if (writer.Written == 0)
+        {
+            // Nothing was written, so there is nothing to preserve and nothing for a marker to
+            // point at. The failure dialog is the report; the database goes back to how it was.
+            LogImportFailure(ex, parseFailure,
+                $"SD card import of '{logSession.FileName}' failed before any sample was written; " +
+                $"removing session {session.ID}");
+            _sessions.Remove(session);
+            return;
+        }
+
+        LogImportFailure(ex, parseFailure,
+            $"SD card import of '{logSession.FileName}' failed after {writer.Written} samples; " +
+            $"session {session.ID} keeps them and is flagged as an incomplete import");
+        writer.ListChannels(RateOf(logSession, rate));
+        _sessions.Finish(
+            session, writer.Written, SessionStatus.ImportFailed, SessionNameFor(session, writer.AnalogSource), writer.RawCounts);
     }
 
     /// <summary>The bits of the digital port that a channel can sit on, for a port of <paramref name="portCount"/> lines.</summary>

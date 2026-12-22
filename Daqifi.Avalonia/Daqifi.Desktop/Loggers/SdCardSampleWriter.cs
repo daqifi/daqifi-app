@@ -28,281 +28,308 @@ internal enum AnalogChannelSource
     Position
 }
 
-/// <summary>Writes the readings of one SD card log into its session. One object is for one import.</summary>
+/// <summary>
+/// Writes the readings of one SD card log into its session: it gives each reading its channel, name,
+/// colour, scale and unit, commits the samples in batches, and counts what it wrote and what it left
+/// out. One object is for one import. The caller reads the log, and says which entries give digital rows.
+/// </summary>
 internal sealed class SdCardSampleWriter(
-    ImportedSessionStore sessions,
+    ImportedSessionStore store,
     IAppLogger logger,
     LoggingSession session,
-    SdCardLogSession logSession,
+    SdCardLogSession log,
     SdCardSessionImporter.ImportChannelHints hints,
     IProgress<ImportProgress>? progress,
     CancellationToken ct)
 {
-    private const int BatchSize = SdCardSessionImporter.BatchSize;
+    /// <summary>What the import knows of one channel. Two inputs with one name are one channel, as in the rows.</summary>
+    private sealed class Channel(string name)
+    {
+        public string Name { get; } = name;
 
-    private readonly string deviceSerialNo = logSession.DeviceConfig?.DeviceSerialNumber ?? "Unknown";
-    private readonly string deviceName = logSession.DeviceConfig?.DevicePartNumber
-                     ?? Path.GetFileNameWithoutExtension(logSession.FileName);
+        /// <summary>The input it reads, for the channel list.</summary>
+        public required string Input { get; set; }
+
+        /// <summary>The colour text of its samples, or <c>null</c> until it has one.</summary>
+        public string? Color { get; set; }
+
+        /// <summary>Its samples are values of the scale expression, not volts.</summary>
+        public bool Scaled { get; set; }
+    }
+
+    private readonly string _deviceSerialNo = log.DeviceConfig?.DeviceSerialNumber ?? "Unknown";
+    private readonly string _deviceName = log.DeviceConfig?.DevicePartNumber ?? Path.GetFileNameWithoutExtension(log.FileName);
+
+    private readonly Dictionary<string, Channel> _byName = new(StringComparer.Ordinal);
+
+    // The scale is of the input and not of the name: compiled one time, on the first reading, or null.
+    private readonly Dictionary<(ChannelType Type, int Number), (Channel Channel, Expression? Scale)> _byNumber = [];
+
+    // In the order of their first sample. The first _committed of them have a committed row: a commit
+    // takes all of the batch, so a later one can only be new in the batch that waits.
+    private readonly List<Channel> _sampled = [];
+    private int _committed;
 
     // Decided at the first entry that holds analog values.
-    private IReadOnlyList<int>? analogChannels;
-    internal AnalogChannelSource analogSource = AnalogChannelSource.None;
+    private IReadOnlyList<int>? _analogChannels;
 
-    // Whether the analog values are raw ADC counts (#801). Core scales a raw count only when it
-    // has a full-scale count, from the file or the connected device, and says whether it did
-    // (RawAdcCodesScaled). A value the device calibrated itself (a .bin float, a CSV value in
-    // volts or millivolts) is not in raw ADC codes, so it is volts either way (daqifi-core#1089).
-    // The session has one mark for all its rows, so the first analog reading sets the unit of the
-    // log, and an analog value in the other unit is left out (#1345). Null until that reading.
-    private bool? logIsRawCounts;
-    internal long otherUnit;
-    internal bool RawCounts() => logIsRawCounts == true;
+    // Whether the analog values are raw ADC counts (#801). Core scales a raw count only when it has a
+    // full-scale count, from the file or the connected device, and says whether it did
+    // (RawAdcCodesScaled). A value the device calibrated itself (a .bin float, a CSV value in volts or
+    // millivolts) is not in raw ADC codes, so it is volts either way (daqifi-core#1089). The session has
+    // one mark for all its rows, so the first analog reading sets the unit of the log, and an analog
+    // value in the other unit is left out (#1345). Null until that reading.
+    private bool? _logIsRawCounts;
 
-    // The scale expression of each channel of the log, compiled one time on first use, or null.
-    // The recording's own (#1345): a sample of a live recording is scaled by the same evaluator.
-    private readonly Dictionary<int, Expression?> scaleOf = [];
-    private readonly HashSet<string> scaledChannels = new(StringComparer.Ordinal);
-    internal bool scalingNotUsed;
-    internal long scaleRejected;
-    internal string firstRejection = string.Empty;
+    // What the Sessions row says now. The row is created in volts; each batch that changes the answer
+    // writes it in the transaction that commits the batch, so a session whose import stops (a crash, or
+    // a failed final update) never shows raw counts as volts. The final update writes it again.
+    private bool _storedRawCounts;
 
-    // What the Sessions row says now. The row is created in volts; each batch that changes the
-    // answer writes it in the transaction that commits the batch, so a session whose import
-    // stops (a crash, or a failed final update) never shows raw counts as volts (review of
-    // PR #1189). The final update writes it again.
-    private bool persistedRawCounts;
+    private readonly List<DataSample> _batch = [];
 
-    // The colour text of each channel that gets a sample, rendered once on first use.
-    internal readonly Dictionary<string, string> channelColors = [];
+    /// <summary>How many samples are committed.</summary>
+    internal long Written { get; private set; }
 
-    // The channels that have a committed row, for the session's channel list (#1158).
-    private readonly HashSet<string> committedChannels = new(StringComparer.Ordinal);
+    /// <summary>How many channels got a sample.</summary>
+    internal int ChannelCount => _sampled.Count;
 
-    // Bulk-insert samples
-    private readonly List<DataSample> batch = [];
-    internal long samplesProcessed;
-    internal long readingsDropped;
+    /// <summary>Where the analog channel numbers came from.</summary>
+    internal AnalogChannelSource AnalogSource { get; private set; }
 
-    // The name of each channel, and the input it reads for the channel list. The name is the one the
-    // channel had when the recording started, as in a recording to the app (#1355). The record never
-    // has two equal names. With no names in it, a channel is "AI5" or "DI0".
-    private readonly Dictionary<string, string> inputOf = new(StringComparer.Ordinal);
-    private readonly Dictionary<(ChannelType, int), string> nameOf = [];
+    /// <summary>Whether the analog values of the session are raw ADC counts, not volts.</summary>
+    internal bool RawCounts => _logIsRawCounts == true;
 
-    private string NameOf(ChannelType type, int channel)
+    /// <summary>How many NaN readings were left out.</summary>
+    internal long NaNDropped { get; private set; }
+
+    /// <summary>How many readings were left out because the log starts in the other unit.</summary>
+    internal long OtherUnit { get; private set; }
+
+    /// <summary>A channel of the log has a recorded scale expression that was not used.</summary>
+    internal bool ScalingNotUsed { get; private set; }
+
+    /// <summary>How many readings were left out because their scale expression had no valid result.</summary>
+    internal long NotScaled { get; private set; }
+
+    /// <summary>Why, for the first of them.</summary>
+    internal string FirstNotScaled { get; private set; } = string.Empty;
+
+    /// <summary>Adds the analog readings of <paramref name="entry"/>, without those that cannot be stored.</summary>
+    internal void AddAnalog(SdCardLogEntry entry)
     {
-        if (!nameOf.TryGetValue((type, channel), out var name))
-        {
-            var input = InputOf(type, channel);
-            if (hints.Names?.TryGetValue(input, out name) != true)
-            {
-                name = input = type == ChannelType.Digital ? $"DI{channel}" : input;
-            }
-
-            nameOf[(type, channel)] = name!;
-            inputOf[name!] = input;
-        }
-
-        return name!;
-    }
-
-    private void AddSample(string channelName, ChannelType type, int channel, double value, SdCardLogEntry entry) =>
-        batch.Add(new DataSample
-        {
-            LoggingSessionID = session.ID,
-            ChannelName = channelName,
-            DeviceName = deviceName,
-            DeviceSerialNo = deviceSerialNo,
-            Color = ColorFor(channelColors, channelName, type, channel, hints.Colors),
-            Type = type,
-            Value = value,
-            TimestampTicks = entry.Timestamp.Ticks
-        });
-
-    internal void AddDigitalSamples(SdCardLogEntry entry, IReadOnlyList<int> bits)
-    {
-        foreach (var bit in bits)
-        {
-            AddSample(NameOf(ChannelType.Digital, bit), ChannelType.Digital, bit, (entry.DigitalData & (1u << bit)) != 0 ? 1.0 : 0.0, entry);
-        }
-    }
-
-    internal void Flush(bool onlyIfFull)
-    {
-        if (batch.Count == 0 || (onlyIfFull && batch.Count < BatchSize))
+        var values = entry.AnalogValues;
+        if (values.Count == 0)
         {
             return;
         }
 
-        // A channel is scaled or not from its first row, so the first batch with a new scaled
-        // channel also writes the list that says so. A session whose import stops then never
-        // shows scaled values as volts (#1345), as for raw counts below.
-        SessionDeviceMetadata? scaledList = null;
-        if (scaledChannels.Count > 0)
+        _analogChannels ??= ResolveAnalogChannels(values.Count, entry.AnalogChannelNumbers);
+        var isRawCounts = !log.RawAdcCodesScaled && entry.SourceAnalogValueUnit == SdCardAnalogValueUnit.RawAdcCodes;
+        _logIsRawCounts ??= isRawCounts;
+        if (isRawCounts != _logIsRawCounts)
         {
-            var listed = committedChannels.Union(batch.Select(sample => sample.ChannelName), StringComparer.Ordinal).ToList();
-            if (listed.Count > committedChannels.Count)
-            {
-                scaledList = ChannelList(session.ID, deviceSerialNo, deviceName, listed, inputOf, scaledChannels, samplingFrequencyHz: 0);
-            }
+            OtherUnit += values.Count;
+            return;
         }
 
-        var rawCounts = RawCounts();
-        sessions.CommitBatch(session, batch, ct, rawCounts == persistedRawCounts ? null : rawCounts, scaledList);
-        persistedRawCounts = rawCounts;
-        // Only a committed row puts its channel in the list (#1158): a channel whose rows are
-        // still in the buffer when an import stops has no row, and a listed channel with no row
-        // makes Logged Data search the whole session for it. A colour is given when a sample is
-        // buffered, so a new channel in this batch shows as a colour that is not committed yet.
-        if (committedChannels.Count < channelColors.Count)
+        // A JSON log names the channels reading by reading, so each entry's own list wins.
+        var channels = entry.AnalogChannelNumbers ?? _analogChannels;
+        for (var i = 0; i < values.Count; i++)
         {
-            foreach (var sample in batch)
+            // The live path's rule (#294, SessionSampleWriter.Add): SQLite's REAL has no NaN and
+            // Microsoft.Data.Sqlite refuses to bind one, so a NaN in the batch failed the whole import
+            // (#412). Core's parsers pass one through: the CSV parser accepts "NaN"/"nan", and the .bin
+            // float leg takes the float as-is. NaN only, like #294: an infinity stores and reads back.
+            if (double.IsNaN(values[i]))
             {
-                committedChannels.Add(sample.ChannelName);
+                NaNDropped++;
+                continue;
             }
-        }
 
-        samplesProcessed += batch.Count;
-        batch.Clear();
-        progress?.Report(new ImportProgress(samplesProcessed, null));
+            // A value past the width of the first entry has no channel number; it keeps its position
+            // rather than being dropped. Firmware writes every enabled channel in each analog entry, so
+            // this does not occur in a device log.
+            AddAnalog(i < channels.Count ? channels[i] : i, values[i], entry);
+        }
     }
 
-    private Expression? ScaleFor(int channel)
+    private void AddAnalog(int number, double value, SdCardLogEntry entry)
     {
-        if (hints.Scales is not { Count: > 0 } recorded)
+        var (channel, scale) = ChannelOf(ChannelType.Analog, number);
+        if (scale != null)
+        {
+            if (RawCounts)
+            {
+                // The expression is for volts, and this value is a raw count (#801).
+                ScalingNotUsed = true;
+            }
+            else if (ScaleExpressionReader.TryScale(scale, value, out var scaled, out var reason))
+            {
+                value = scaled;
+                channel.Scaled = true;
+            }
+            else
+            {
+                // Left out, as in a live recording (#540): the volts must not go in a column of scaled values.
+                if (NotScaled++ == 0)
+                {
+                    FirstNotScaled = $"AI{number}, {reason}";
+                }
+
+                return;
+            }
+        }
+
+        AddSample(channel, ChannelType.Analog, number, value, entry);
+    }
+
+    /// <summary>Adds a sample for each of <paramref name="bits"/> of the digital port in <paramref name="entry"/>.</summary>
+    internal void AddDigital(SdCardLogEntry entry, IReadOnlyList<int> bits)
+    {
+        foreach (var bit in bits)
+        {
+            AddSample(
+                ChannelOf(ChannelType.Digital, bit).Channel, ChannelType.Digital, bit,
+                (entry.DigitalData & (1u << bit)) != 0 ? 1.0 : 0.0, entry);
+        }
+    }
+
+    /// <summary>Commits the samples that wait, when they are a full batch.</summary>
+    internal void CommitFullBatch()
+    {
+        if (_batch.Count >= SdCardSessionImporter.BatchSize)
+        {
+            Commit();
+        }
+    }
+
+    /// <summary>Commits the samples that wait, if any.</summary>
+    internal void Commit()
+    {
+        if (_batch.Count == 0)
+        {
+            return;
+        }
+
+        // A channel is scaled or not from its first row, so the first batch with a new channel also
+        // writes the list that says so, when a channel is scaled. A session whose import stops then
+        // never shows scaled values as volts (#1345), as for raw counts.
+        var list = _sampled.Count > _committed && _sampled.Any(channel => channel.Scaled) ? ChannelList(_sampled, 0) : null;
+        store.CommitBatch(session, _batch, ct, RawCounts == _storedRawCounts ? null : RawCounts, list);
+        _storedRawCounts = RawCounts;
+        _committed = _sampled.Count;
+        Written += _batch.Count;
+        _batch.Clear();
+        progress?.Report(new ImportProgress(Written, null));
+    }
+
+    /// <summary>
+    /// Lists the channels that have a committed row (#1158), and no other: a channel whose rows still
+    /// wait when an import stops has no row, and a listed channel with no row makes Logged Data search
+    /// the whole session for it.
+    /// </summary>
+    /// <param name="samplingFrequencyHz">
+    /// The rate, from the steps between the timestamps (<see cref="ImportedSampleRate"/>, #1214): the
+    /// log states its timestamp clock, not the rate it was recorded at. 0 when they are not regular,
+    /// which every reader takes as not known.
+    /// </param>
+    internal void ListChannels(int samplingFrequencyHz) =>
+        store.ListChannels(session, _committed == 0 ? null : ChannelList(_sampled.Take(_committed), samplingFrequencyHz));
+
+    /// <summary>
+    /// The device row of the import. A scaled channel has the mark that a recording to the app gives it,
+    /// so its CSV header and its unit are the same (#1345).
+    /// </summary>
+    private SessionDeviceMetadata ChannelList(IEnumerable<Channel> channels, int samplingFrequencyHz) => new()
+    {
+        LoggingSessionID = session.ID,
+        DeviceSerialNo = _deviceSerialNo,
+        DeviceName = _deviceName,
+        SamplingFrequencyHz = samplingFrequencyHz,
+        Channels = SessionDeviceMetadata.SerializeChannels(
+            channels.Select(channel => new RecordedChannel(channel.Name, channel.Input, channel.Scaled)))
+    };
+
+    private void AddSample(Channel channel, ChannelType type, int number, double value, SdCardLogEntry entry)
+    {
+        if (channel.Color == null)
+        {
+            channel.Color = ColorFor(type, number, hints.Colors);
+            _sampled.Add(channel);
+        }
+
+        _batch.Add(new DataSample
+        {
+            LoggingSessionID = session.ID,
+            ChannelName = channel.Name,
+            DeviceName = _deviceName,
+            DeviceSerialNo = _deviceSerialNo,
+            Color = channel.Color,
+            Type = type,
+            Value = value,
+            TimestampTicks = entry.Timestamp.Ticks
+        });
+    }
+
+    /// <summary>
+    /// The channel of an input, and the scale expression of the recording for it (#1345). The name is the
+    /// one the channel had when the recording started, as in a recording to the app (#1355). With no names
+    /// in the record, a channel is "AI5" or "DI0".
+    /// </summary>
+    private (Channel Channel, Expression? Scale) ChannelOf(ChannelType type, int number)
+    {
+        if (_byNumber.TryGetValue((type, number), out var known))
+        {
+            return known;
+        }
+
+        var input = InputOf(type, number);
+        if (hints.Names?.TryGetValue(input, out var name) != true)
+        {
+            name = input = type == ChannelType.Digital ? $"DI{number}" : input;
+        }
+
+        if (_byName.TryGetValue(name!, out var channel))
+        {
+            channel.Input = input;
+        }
+        else
+        {
+            _byName[name!] = channel = new Channel(name!) { Input = input };
+        }
+
+        return _byNumber[(type, number)] = (channel, type == ChannelType.Analog ? ScaleOf(number) : null);
+    }
+
+    /// <summary>
+    /// The recording's own scale expression (#1345), or <c>null</c>. A sample of a live recording is
+    /// scaled by the same evaluator.
+    /// </summary>
+    private Expression? ScaleOf(int number)
+    {
+        if (hints.Scales?.TryGetValue(number, out var text) != true)
         {
             return null;
         }
 
-        if (!scaleOf.TryGetValue(channel, out var scale))
+        if (!AbstractChannel.TryReadScaleExpression(text!, out var scale, out var error))
         {
-            if (recorded.TryGetValue(channel, out var text)
-                && !AbstractChannel.TryReadScaleExpression(text, out scale, out var error))
-            {
-                scalingNotUsed = true;
-                logger.Warning(
-                    $"SD card file '{logSession.FileName}': the recorded scale expression of AI{channel} " +
-                    $"was refused ({error}), so the values of that channel are not scaled.");
-            }
-
-            scaleOf[channel] = scale;
+            ScalingNotUsed = true;
+            logger.Warning(
+                $"SD card file '{log.FileName}': the recorded scale expression of AI{number} " +
+                $"was refused ({error}), so the values of that channel are not scaled.");
         }
 
         return scale;
     }
 
-    internal void AddAnalogSamples(SdCardLogEntry entry)
-    {
-        if (analogChannels == null && entry.AnalogValues.Count > 0)
-        {
-            (analogChannels, analogSource) = ResolveAnalogChannels(
-                entry.AnalogValues.Count, entry.AnalogChannelNumbers, hints.DeviceAnalogPortCount);
-            LogAnalogChannels(logSession.FileName, entry.AnalogValues.Count, analogChannels, analogSource);
-        }
-
-        // A JSON log names the channels reading by reading, so each entry's own list wins.
-        var entryChannels = entry.AnalogChannelNumbers ?? analogChannels;
-
-        var isRawCounts = !logSession.RawAdcCodesScaled
-                          && entry.SourceAnalogValueUnit == SdCardAnalogValueUnit.RawAdcCodes;
-        if (entry.AnalogValues.Count > 0)
-        {
-            logIsRawCounts ??= isRawCounts;
-        }
-
-        // Create analog samples
-        for (var i = 0; i < entry.AnalogValues.Count; i++)
-        {
-            if (isRawCounts != logIsRawCounts)
-            {
-                otherUnit++;
-                continue;
-            }
-
-            // The live path's rule (#294, SessionSampleWriter.Add): SQLite's REAL has no
-            // NaN and Microsoft.Data.Sqlite refuses to bind one, so a NaN in the batch
-            // failed the whole import — everything the parser had not reached yet was
-            // lost with it (#412). Core's parsers pass one through: the CSV parser accepts
-            // "NaN"/"nan", and the .bin float leg takes the float as-is. NaN only, like
-            // #294: an infinity stores and reads back, so dropping it would discard a
-            // reading the database would have kept.
-            if (double.IsNaN(entry.AnalogValues[i]))
-            {
-                readingsDropped++;
-                continue;
-            }
-
-            // A value past the width of the first entry has no channel number; it keeps its
-            // position rather than being dropped. Firmware writes every enabled channel in
-            // each analog entry, so this does not occur in a device log.
-            var channel = i < entryChannels!.Count ? entryChannels[i] : i;
-            var name = NameOf(ChannelType.Analog, channel);
-            var value = entry.AnalogValues[i];
-            if (ScaleFor(channel) is { } scale)
-            {
-                if (RawCounts())
-                {
-                    // The expression is for volts, and this value is a raw count (#801).
-                    scalingNotUsed = true;
-                }
-                else if (ScaleExpressionReader.TryScale(scale, value, out var scaled, out var reason))
-                {
-                    value = scaled;
-                    scaledChannels.Add(name);
-                }
-                else
-                {
-                    // Left out, as in a live recording (#540): the volts must not go in a
-                    // column of scaled values.
-                    if (scaleRejected++ == 0)
-                    {
-                        firstRejection = $"AI{channel}, {reason}";
-                    }
-
-                    continue;
-                }
-            }
-
-            AddSample(name, ChannelType.Analog, channel, value, entry);
-        }
-    }
-
-    internal void ListChannels(int samplingFrequencyHz) =>
-        sessions.ListChannels(session, ChannelList(
-            session.ID, deviceSerialNo, deviceName, committedChannels, inputOf, scaledChannels, samplingFrequencyHz));
-
     /// <summary>
-    /// The device row of an import, or <c>null</c> with no channel to list. <paramref name="inputOf"/>
-    /// gives the input of each name. A channel in <paramref name="scaledChannels"/> has the mark that a
-    /// recording to the app gives a scaled channel, so its CSV header and its unit are the same (#1345).
-    /// The log states its timestamp clock, not the rate it was recorded at, so the rate comes from the
-    /// steps between its timestamps (<see cref="ImportedSampleRate"/>, #1214); 0 when they are not
-    /// regular, which every reader takes as not known.
-    /// </summary>
-    private static SessionDeviceMetadata? ChannelList(
-        int sessionId, string deviceSerialNo, string deviceName,
-        ICollection<string> channelNames, Dictionary<string, string> inputOf, HashSet<string> scaledChannels,
-        int samplingFrequencyHz) =>
-        channelNames.Count == 0
-            ? null
-            : new SessionDeviceMetadata
-            {
-                LoggingSessionID = sessionId,
-                DeviceSerialNo = deviceSerialNo,
-                DeviceName = deviceName,
-                SamplingFrequencyHz = samplingFrequencyHz,
-                Channels = SessionDeviceMetadata.SerializeChannels(
-                    channelNames.Select(name => new RecordedChannel(name, inputOf[name], scaledChannels.Contains(name))))
-            };
-
-    /// <summary>
-    /// The channel number of each analog value in an entry of <paramref name="valueCount"/> values,
-    /// and where it came from (#777). The device writes only the enabled channels' values, in
-    /// ascending channel order.
+    /// The channel number of each analog value in an entry of <paramref name="valueCount"/> values
+    /// (#777). The device writes only the enabled channels' values, in ascending channel order.
     /// </summary>
     /// <param name="valueCount">How many analog values the entry holds.</param>
     /// <param name="named">The channel numbers Core gave the entry, or <c>null</c> when it named none.</param>
-    /// <param name="deviceAnalogPortCount">How many analog channels the connected device has, or <c>0</c>.</param>
     /// <remarks>
     /// <para>Core scales each raw count with the coefficients of the channel it names, so a name and
     /// a calibration always agree (daqifi-core#1088).</para>
@@ -310,67 +337,43 @@ internal sealed class SdCardSampleWriter(
     /// log states the number of columns it has, which is the width, not the device's channel count.
     /// The channels enabled on the device now are never used; they can have changed since the log.</para>
     /// </remarks>
-    internal static (IReadOnlyList<int> Numbers, AnalogChannelSource Source) ResolveAnalogChannels(
-        int valueCount,
-        IReadOnlyList<int>? named,
-        int deviceAnalogPortCount)
+    private IReadOnlyList<int> ResolveAnalogChannels(int valueCount, IReadOnlyList<int>? named)
     {
-        if (named != null)
-        {
-            return (named, AnalogChannelSource.Named);
-        }
-
-        var byPosition = Enumerable.Range(0, valueCount).ToArray();
-        return deviceAnalogPortCount > 0 && valueCount == deviceAnalogPortCount
+        var channels = named ?? [.. Enumerable.Range(0, valueCount)];
+        AnalogSource = named != null ? AnalogChannelSource.Named
             // Every channel the device has was in the log, so the position IS the channel number.
-            ? (byPosition, AnalogChannelSource.AllChannels)
-            : (byPosition, AnalogChannelSource.Position);
-    }
+            : valueCount == hints.DeviceAnalogPortCount ? AnalogChannelSource.AllChannels
+            : AnalogChannelSource.Position;
 
-    /// <summary>Writes where an import's analog names came from (#777).</summary>
-    private void LogAnalogChannels(
-        string fileName,
-        int valueCount,
-        IReadOnlyList<int> channels,
-        AnalogChannelSource source)
-    {
         var names = string.Join(", ", channels.Select(channel => $"AI{channel}"));
         logger.Information(
-            $"SD card file '{fileName}': {valueCount} analog value(s) per entry, named {names} (source: {source})");
+            $"SD card file '{log.FileName}': {valueCount} analog value(s) per entry, named {names} (source: {AnalogSource})");
+        return channels;
     }
 
     /// <summary>The input of a channel as a record of the log names it: "AI5", "DIO0".</summary>
-    private static string InputOf(ChannelType type, int channel) =>
-        type == ChannelType.Digital ? $"DIO{channel}" : $"AI{channel}";
+    private static string InputOf(ChannelType type, int number) =>
+        type == ChannelType.Digital ? $"DIO{number}" : $"AI{number}";
 
     /// <summary>
-    /// The colour of <paramref name="channelName"/> in this import: the one it had when the recording
-    /// started (#1378), or else the default colour of its channel number, the one the live channel has
-    /// (#863). Not the present colour of the device, which can be of another test.
+    /// The colour of a channel in an import: the one it had when the recording started (#1378), or else
+    /// the default colour of its channel number, the one the live channel has (#863). Not the present
+    /// colour of the device, which can be of another test.
     /// </summary>
+    /// <param name="type">Analog or digital.</param>
+    /// <param name="number">The channel number.</param>
     /// <param name="recorded">The colours in the record of the log, by input. One that is not a colour is not used.</param>
     // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.AssignChannelColors
-    internal static string ColorFor(
-        Dictionary<string, string> channelColors, string channelName, ChannelType type, int channel,
-        IReadOnlyDictionary<string, string>? recorded = null)
+    internal static string ColorFor(ChannelType type, int number, IReadOnlyDictionary<string, string>? recorded = null)
     {
-        if (!channelColors.TryGetValue(channelName, out var color))
+        if (recorded?.TryGetValue(InputOf(type, number), out var color) == true && Color.TryParse(color, out _))
         {
-            if (recorded?.TryGetValue(InputOf(type, channel), out color) == true && Color.TryParse(color, out _))
-            {
-                return channelColors[channelName] = color;
-            }
-
-            // WPF Brush.ToString(culture) → ISolidColorBrush.Color.ToString(), the
-            // recorded #AARRGGBB dialect shared with DataSample.
-            var brush = ChannelColorManager.Instance.ColorFor(type, channel);
-            // A blank colour is one the readers already replace with a fallback (#231).
-            color = brush is ISolidColorBrush solid
-                ? solid.Color.ToString()
-                : brush.ToString() ?? string.Empty;
-            channelColors[channelName] = color;
+            return color!;
         }
 
-        return color;
+        // The recorded #AARRGGBB dialect shared with DataSample. A blank colour is one the readers
+        // already replace with a fallback (#231).
+        var brush = ChannelColorManager.Instance.ColorFor(type, number);
+        return brush is ISolidColorBrush solid ? solid.Color.ToString() : brush.ToString() ?? string.Empty;
     }
 }
