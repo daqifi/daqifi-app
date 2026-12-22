@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Avalonia.Media;
+using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Helpers;
