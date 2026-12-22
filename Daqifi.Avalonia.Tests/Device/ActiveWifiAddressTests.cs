@@ -72,32 +72,6 @@ public class ActiveWifiAddressTests
     }
 
     /// <summary>
-    /// The firmware can report the old link for some seconds after the apply (daqifi-nyquist-firmware#1060).
-    /// The old address is not the result, also when it comes more than two times.
-    /// </summary>
-    [Theory]
-    [InlineData("CONNECTED", Now, "Joined WiFi · " + Now)]
-    [InlineData("NOLINK", "0.0.0.0", WifiStatusMonitor.JoinFailedText)]
-    public async Task The_address_of_the_old_link_is_not_the_result(string link, string address, string expected)
-    {
-        var old = ("CONNECTED", AtConnect);
-        var join = await JoinAsync(TimeSpan.FromSeconds(link == "NOLINK" ? 3 : 60), old, old, old, old, ("NOLINK", "0.0.0.0"), (link, address));
-
-        Assert.StartsWith(expected, join.Result, StringComparison.Ordinal);
-        Assert.DoesNotContain(join.Shown, text => text.Contains(AtConnect, StringComparison.Ordinal));
-        Assert.DoesNotContain(AtConnect, join.Probed);
-    }
-
-    /// <summary>An apply of the same network can give the same address. With no break seen, it counts at the limit.</summary>
-    [Fact]
-    public async Task The_same_address_counts_at_the_end_of_the_time()
-    {
-        var join = await JoinAsync(TimeSpan.FromMilliseconds(300), ("CONNECTED", AtConnect));
-
-        Assert.StartsWith("Joined WiFi · " + AtConnect, join.Result, StringComparison.Ordinal);
-    }
-
-    /// <summary>
     /// A device on the network with the address <see cref="AtConnect"/> gets an apply. Each read after it
     /// gets the next answer of <paramref name="answers"/>; the last one stays.
     /// </summary>

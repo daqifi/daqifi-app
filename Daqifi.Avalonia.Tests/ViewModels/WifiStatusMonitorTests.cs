@@ -281,7 +281,7 @@ public class WifiStatusMonitorTests
         Assert.Equal(mode == WifiMode.ExistingNetwork ? expected : null, status.JoinText);
         Assert.Equal(mode == WifiMode.ExistingNetwork, status.IsJoinFailed);
 
-        device.Script.Enqueue(WifiLinkState.Connected);
+        device.Enqueue(WifiLinkState.Connected, Address);
         await device.RefreshWifiLinkStateAsync();
         Assert.StartsWith("Joined WiFi", status.Text, StringComparison.Ordinal);
     }
@@ -319,6 +319,59 @@ public class WifiStatusMonitorTests
 
         Assert.Equal([WifiStatusMonitor.JoiningText, Joined], lines);
         Assert.False(status.IsJoinFailed);
+    }
+
+    /// <summary>
+    /// The firmware can report the old link for some time after the apply (daqifi-nyquist-firmware#1060,
+    /// review of PR #1472). The old address is not the result, also when it comes more than two times.
+    /// </summary>
+    [Theory]
+    [InlineData(WifiLinkState.Connected, "192.168.7.9", "Joined WiFi · 192.168.7.9 (reported by the device)")]
+    [InlineData(WifiLinkState.NoLink, "0.0.0.0", WifiStatusMonitor.JoinFailedText)]
+    public async Task The_address_of_the_old_link_is_not_the_result(WifiLinkState end, string endAddress, string expected)
+    {
+        var settings = new NetworkSettingsEditor(static () => false);
+        var device = new ScriptedWifiDevice(WifiLinkState.Connected) { IpAddress = Address };
+        device.NetworkConfiguration.Mode = WifiMode.ExistingNetwork;
+        using var status = new WifiStatusMonitor(settings)
+        {
+            ProbeReachableAsync = NoAnswer,
+            Interval = TimeSpan.FromMilliseconds(1),
+            Duration = end == WifiLinkState.NoLink ? TimeSpan.FromSeconds(2) : TimeSpan.FromSeconds(60),
+            Device = device,
+        };
+        var lines = new List<string?>();
+        status.PropertyChanged += (_, _) => lines.Add(status.JoinText);
+        for (var i = 0; i < 4; i++) { device.Enqueue(WifiLinkState.Connected, Address); }
+        device.Enqueue(end, endAddress);
+
+        settings.Applied = true;
+        await Eventually.True(() => status.JoinText == expected, "The line must end on the new network.");
+
+        Assert.Equal([WifiStatusMonitor.JoiningText, expected], lines.Distinct());
+    }
+
+    /// <summary>
+    /// An apply of the same network can give the same address, and the break can be between two reads.
+    /// The address then counts at the end of the time.
+    /// </summary>
+    [Fact]
+    public async Task The_same_address_counts_at_the_end_of_the_time()
+    {
+        var settings = new NetworkSettingsEditor(static () => false);
+        var device = new ScriptedWifiDevice(WifiLinkState.Connected) { IpAddress = Address };
+        device.NetworkConfiguration.Mode = WifiMode.ExistingNetwork;
+        using var status = new WifiStatusMonitor(settings)
+        {
+            ProbeReachableAsync = NoAnswer,
+            Interval = TimeSpan.FromMilliseconds(1),
+            Duration = TimeSpan.FromMilliseconds(100),
+            Device = device,
+        };
+
+        settings.Applied = true;
+        await Eventually.True(() => status.JoinText == Joined, "The same address must count at the limit.");
+        Assert.True(device.Reads > 3, "Two reads of the old address must not end the join.");
     }
 
     /// <summary>The next apply takes the old result away at once, and its own join has the full time.</summary>
