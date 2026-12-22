@@ -340,6 +340,8 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
 
         Assert.False(vm.HasImportOutcome);
         Assert.False(vm.ImportOutcomeIsFailure);
+        Assert.False(vm.ImportOutcomeIsWarning);
+        Assert.Equal(string.Empty, vm.ImportOutcomeTitle);
         Assert.Equal(string.Empty, vm.ImportOutcomeMessage);
     }
 
@@ -503,6 +505,8 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
     [InlineData("HasImportOutcome")]
     [InlineData("ImportOutcomeMessage")]
     [InlineData("ImportOutcomeIsFailure")]
+    [InlineData("ImportOutcomeIsWarning")]
+    [InlineData("ImportOutcomeTitle")]
     [InlineData("ClearImportOutcomeCommand")]
     [InlineData("CanOpenImportedSession")]
     [InlineData("OpenImportedSessionCommand")]

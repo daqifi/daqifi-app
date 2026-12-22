@@ -115,9 +115,9 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.Equal([FileA, FileB], importer.Requested);
         Assert.DoesNotContain(FileC, importer.Requested);
 
-        // Reported as where the run stopped, not as one more skipped file.
-        var summary = ImportAllSummary();
-        Assert.Contains($"Import stopped at {FileB}:", summary);
+        // Reported as where the run stopped, not as one more skipped file, and never as complete (#1346).
+        var summary = ImportStoppedSummary(vm);
+        Assert.StartsWith($"Imported 0 of 3 files.\n\nImport stopped at {FileB}:", summary);
         Assert.Contains("Skipped 1 file(s).", summary);
         Assert.DoesNotContain($"• {FileB}", summary);
     }
@@ -190,7 +190,8 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         await vm.ImportAllFilesCommand.ExecuteAsync(null);
 
         Assert.Equal([FileA], importer.Requested);
-        Assert.Contains("Import stopped early: the device disconnected.", ImportAllSummary());
+        Assert.StartsWith(
+            "Imported 0 of 3 files.\n\nImport stopped early: the device disconnected.", ImportStoppedSummary(vm));
     }
     #endregion
 
@@ -602,6 +603,22 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
     private string ImportAllSummary() =>
         Assert.Single(_dialogs.Shown, d => d.Caption == "Import Complete").Text;
 
+    /// <summary>
+    /// The body of the one dialog of a batch that stopped (#1346): "Import Stopped" as a warning, and
+    /// the phone's notice has the same title, text and look.
+    /// </summary>
+    private string ImportStoppedSummary(DeviceLogsViewModel vm)
+    {
+        var (caption, text) = Assert.Single(_dialogs.Shown);
+        Assert.Equal("Import Stopped", caption);
+        Assert.Equal(MessageBoxImage.Warning, _dialogs.LastIcon);
+        Assert.Equal(caption, vm.ImportOutcomeTitle);
+        Assert.Equal(text, vm.ImportOutcomeMessage);
+        Assert.True(vm.ImportOutcomeIsWarning);
+        Assert.False(vm.ImportOutcomeIsFailure);
+        return text;
+    }
+
     /// <summary>Waits out the SD listing the current selection started.</summary>
     private static async Task Settle(DeviceLogsViewModel vm)
     {
@@ -712,8 +729,12 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
             string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
         {
             Shown.Add((caption, messageBoxText));
+            LastIcon = icon;
             return Task.FromResult(MessageBoxResult.OK);
         }
+
+        /// <summary>The icon of the last dialog.</summary>
+        internal MessageBoxImage LastIcon { get; private set; }
     }
     #endregion
 }
