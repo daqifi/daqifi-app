@@ -1,13 +1,15 @@
 using System.Globalization;
 using System.Net;
+using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Templates;
 using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
+using Daqifi.Avalonia.Views;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Core.Channel;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.WiFiDevice;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.View.Prototype;
@@ -17,94 +19,98 @@ using OxyPlot.Series;
 
 internal static partial class AvaloniaCapture
 {
-    // ---- A device name of the longest length shows its start and its end (#1429) ----
+    // ---- Two boards with one long name look different on each screen (#1429) ----
     //
     // A name has up to 31 characters. When two connected boards have the same name, a part of the
-    // serial comes after it, and only that part tells the boards apart. The Devices tile drew the
-    // text below its USB badge, and an ellipsis at the end removed the part of the serial.
+    // serial comes after it, and only that part tells the boards apart. The Devices tile drew a long
+    // name below its USB badge, and other places cut the end of the text, so both boards looked the same.
     //
-    // Each place gets the longest name with such a part. The text must stay in its box and in each
-    // control around it, and what it shows must start and end as the name does: an ellipsis can be
-    // in the middle only. As with channel-settings-in-view, the check uses its own windows and
-    // view-models and saves no screen, so the captures are unchanged.
-    private const string LongDeviceName = "Kiln 4 third floor, left oven B (1A2B)";
-
+    // Each place shows two boards, with the labels that DeviceLabels makes for them: one pair whose
+    // serials end differently, and one pair that needs the full serial. Each text must stay in each
+    // control around it, must not touch another text, and must show the whole part of the serial. As
+    // with channel-settings-in-view, the check uses its own windows and view-models and saves no
+    // screen, so the captures are unchanged.
     private static void CheckLongDeviceNames()
     {
-        ChannelsPaneViewModel Channels(bool twoDevices)
+        foreach (var name in new[] { "Kiln 4 third floor, left oven B", "WEST WING MONITOR WAREHOUSE 001" })
         {
-            var vm = new ChannelsPaneViewModel(new StreamWaitsForInput());
-            for (var i = 0; i < 16; i++)
+            foreach (var (first, second) in new[] { ("125080", "129176"), ("281474976770200", "562949953480856") })
             {
-                vm.AnalogInputs.Add(new ChannelTileViewModel(
-                    new PosedChannel($"AI{i}", ChannelType.Analog), vm, LongDeviceName, twoDevices));
+                CheckLongNames(DeviceLabels.TogetherInPieces([(name, first), (name, second)]));
             }
-            vm.TotalAnalogCount = 16;
-            vm.DeviceName = LongDeviceName;
-            vm.HasConnectedDevice = true;
-            vm.HasMultipleDevices = twoDevices;
-            if (twoDevices) { vm.ConnectedDeviceNames.Add(LongDeviceName); }
+        }
+    }
+
+    private static void CheckLongNames(IReadOnlyList<DeviceLabel> labels)
+    {
+        ChannelsPaneViewModel Channels(IReadOnlyList<DeviceLabel> devices)
+        {
+            var vm = new ChannelsPaneViewModel(null)
+            {
+                TotalAnalogCount = 4, DeviceName = devices[0].Text, HasConnectedDevice = true, HasMultipleDevices = devices.Count > 1,
+            };
+            foreach (var device in devices)
+            {
+                vm.ConnectedDeviceNames.Add(device.Text);
+                foreach (var channel in new[] { "AI0", "AI1" })
+                {
+                    var posed = new PosedChannel(channel, ChannelType.Analog);
+                    posed.SetActive(channel == "AI1");
+                    vm.AnalogInputs.Add(new ChannelTileViewModel(posed, vm, device, devices.Count > 1));
+                }
+            }
             return vm;
         }
 
-        foreach (var drawer in new[] { false, true })
+        DevicesPanePrototype Devices(int? drawer)
         {
-            CheckLongName($"desktop Devices {(drawer ? "drawer" : "tile")}", 1000, 700, 1.0, () =>
+            var vm = new DevicesPaneViewModel(null) { HasConnectedDevice = true };
+            foreach (var label in labels)
             {
-                var vm = new DevicesPaneViewModel(null);
-                var device = new DaqifiStreamingDevice(IPAddress.Loopback, 9760, "") { FriendlyName = LongDeviceName };
-                var tile = new DeviceTileViewModel(device);
-                vm.Devices.Add(tile);
-                vm.HasConnectedDevice = true;
-                if (drawer) { vm.OpenSettingsCommand.Execute(tile); }
-                return new DevicesPanePrototype { DataContext = vm };
-            });
+                var device = new DaqifiStreamingDevice(IPAddress.Loopback, 9760, "") { FriendlyName = label.Name };
+                typeof(AbstractStreamingDevice).GetProperty("LabelSuffix", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .SetValue(device, label.Serial);
+                vm.Devices.Add(new DeviceTileViewModel(device));
+            }
+            if (drawer is { } index) { vm.OpenSettingsCommand.Execute(vm.Devices[index]); }
+            return new DevicesPanePrototype { DataContext = vm };
         }
 
-        foreach (var twoDevices in new[] { false, true })
+        CheckLongName("desktop Devices tiles", labels, 1000, 700, 1.0, () => Devices(null));
+        CheckLongName("desktop Devices drawer", labels, 1000, 700, 1.0, () => Devices(1));
+        CheckLongName("desktop Channels", labels, 1000, 700, 1.0, () => new ChannelsPanePrototype { DataContext = Channels(labels) });
+        foreach (var scale in new[] { 1.0, FontScale.Max })
         {
-            var devices = twoDevices ? "two devices" : "one device";
-            CheckLongName($"desktop Channels, {devices}", 1000, 700, 1.0,
-                () => new ChannelsPanePrototype { DataContext = Channels(twoDevices) });
-            foreach (var scale in new[] { 1.0, FontScale.Max })
+            foreach (var (width, height) in new[] { (320, 640), (360, 740), (820, 360) })
             {
-                foreach (var (width, height) in new[] { (360, 740), (820, 360) })
-                {
-                    CheckLongName($"phone Channels, {devices}", width, height, scale,
-                        () => new ChannelsMobileView { DataContext = Channels(twoDevices) });
-                }
+                CheckLongName("phone Channels, one device", [labels[0]], width, height, scale,
+                    () => new ChannelsMobileView { DataContext = Channels([labels[0]]) });
+                CheckLongName("phone Channels", labels, width, height, scale,
+                    () => new ChannelsMobileView { DataContext = Channels(labels) });
             }
         }
 
-        // The rows alone, at the width of the legend and at a width that has no room for the name.
-        CheckLongName("Live Graph legend row", 180, 60, 1.0, () => Row(new LiveGraphPane(),
-            new LegendChannelViewModel(new PosedChannel("AI0", ChannelType.Analog), LongDeviceName)));
-        CheckLongName("Logged Data statistics row", 180, 60, 1.0, () => Row(new LoggedDataPanePrototype(),
-            new LoggedSeriesLegendItem("AI0", "AI0", "1", OxyColors.Red, true, new LineSeries(), new PlotModel())
-            { DeviceLabel = LongDeviceName }, "StatsRows"));
-    }
-
-    /// <summary>One row of the list in <paramref name="pane"/> that shows items of the type of <paramref name="item"/>.</summary>
-    private static Control Row(Control pane, object item, string? listName = null)
-    {
-        var list = pane.GetLogicalDescendants().OfType<ItemsControl>()
-            .First(l => listName is null ? l.ItemTemplate is IDataTemplate && LegendRowTemplate(l) : l.Name == listName);
-        return new ContentControl
+        // The rows alone, in a narrow width: the panes need the shell of the main window.
+        var legend = new LiveGraphPane().GetLogicalDescendants().OfType<ItemsControl>()
+            .Single(l => l.Styles.OfType<Avalonia.Styling.Style>().Any(s => s.Selector?.ToString()?.Contains("legendValue", StringComparison.Ordinal) == true));
+        CheckLongName("Live Graph legend", labels, 180, 160, 1.0, () => new ItemsControl
         {
-            Content = item,
-            ContentTemplate = list.ItemTemplate,
-            HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
-        };
+            ItemTemplate = legend.ItemTemplate,
+            ItemsSource = labels.Select(l => new LegendChannelViewModel(new PosedChannel("AI0", ChannelType.Analog), l)).ToList(),
+        });
+        CheckLongName("Logged Data statistics", labels, 180, 60, 1.0, () => new ItemsControl
+        {
+            ItemTemplate = new LoggedDataPanePrototype().GetLogicalDescendants().OfType<ItemsControl>().Single(l => l.Name == "StatsRows").ItemTemplate,
+            ItemsSource = labels.Select(l => new LoggedSeriesLegendItem(
+                "AI0", "AI0", "1", OxyColors.Red, true, new LineSeries(), new PlotModel()) { DeviceParts = l }).ToList(),
+        });
     }
 
-    /// <summary>The Live Graph legend is the only list whose own styles name its value text.</summary>
-    private static bool LegendRowTemplate(ItemsControl list) =>
-        list.Styles.OfType<Avalonia.Styling.Style>().Any(s => s.Selector?.ToString()?.Contains("legendValue", StringComparison.Ordinal) == true);
-
-    private static void CheckLongName(string place, int width, int height, double scale, Func<Control> create)
+    private static void CheckLongName(
+        string place, IReadOnlyList<DeviceLabel> labels, int width, int height, double scale, Func<Control> create)
     {
         const string name = "long-device-names";
-        var label = $"{place}, {width}x{height} font {scale.ToString("0.0", CultureInfo.InvariantCulture)}";
+        var label = $"{place}, {width}x{height} font {scale.ToString("0.0", CultureInfo.InvariantCulture)}, {labels[0]}";
         try
         {
             var view = create();
@@ -120,15 +126,44 @@ internal static partial class AvaloniaCapture
                 FontScale.Apply(host.Resources, scale);
                 Resize(host, width, height);
                 Pump();
+                // Not the placeholder of the NAME box, which is empty here because there is no shell.
                 var texts = host.GetVisualDescendants().OfType<TextBlock>()
-                    .Where(t => t.IsEffectivelyVisible && t.Text is LongDeviceName or "CONNECTED")
-                    .ToList();
-                var problems = texts.Select(t => LongNameProblem(t, host)).OfType<string>().Distinct().ToList();
-                if (texts.All(t => t.Text != LongDeviceName)) { problems.Add("the name does not show"); }
+                    .Where(t => t.IsEffectivelyVisible && !string.IsNullOrEmpty(t.Text) && t.FindAncestorOfType<TextBox>() is null).ToList();
+                var problems = new List<string>();
+                var shown = labels.ToDictionary(l => l, _ => new HashSet<string>());
+                foreach (var device in labels)
+                {
+                    // The two-piece control, and the places that wrap the full text.
+                    foreach (var pieces in host.GetVisualDescendants().OfType<DeviceNameText>().Where(d => d.IsEffectivelyVisible && d.Label == device))
+                    {
+                        Add(device, [.. pieces.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible)]);
+                    }
+                    foreach (var text in texts.Where(t => t.Text == device.Text)) { Add(device, [text]); }
+                }
+
+                void Add(DeviceLabel device, IReadOnlyList<TextBlock> blocks)
+                {
+                    shown[device].Add(string.Join(" ", blocks.Select(ShownText)));
+                    if (!string.Concat(blocks.Select(ShownText)).Replace(" ", "").EndsWith(device.Serial.Replace(" ", ""), StringComparison.Ordinal))
+                    {
+                        problems.Add($"{device} shows as '{shown[device].Last()}'");
+                    }
+                    foreach (var block in blocks)
+                    {
+                        if (OutOfAControl(block, host) is { } outside) { problems.Add(outside); }
+                        problems.AddRange(texts.Where(t => t != block && Drawn(t, host).Intersects(Drawn(block, host).Deflate(0.5)))
+                            .Select(t => $"'{ShownText(block)}' is over '{ShownText(t)}'"));
+                    }
+                }
+
+                problems.AddRange(texts.Where(t => t.Text == "CONNECTED").Select(t => OutOfAControl(t, host)).OfType<string>());
+                // The drawer shows one of the two, and its tiles show both.
+                if (shown.Values.Any(s => s.Count == 0)) { problems.Add("a name does not show"); }
+                if (labels.Count == 2 && shown[labels[0]].Overlaps(shown[labels[1]])) { problems.Add("the two devices look the same"); }
                 if (problems.Count > 0) { _failed = true; }
                 Console.WriteLine(problems.Count == 0
-                    ? $"[OK]   {name} {label}: {string.Join(", ", texts.Select(ShownText).Distinct())}"
-                    : $"[FAIL] {name} {label}: {string.Join("; ", problems)}");
+                    ? $"[OK]   {name} {label}: {string.Join(" | ", shown.Values.SelectMany(s => s))}"
+                    : $"[FAIL] {name} {label}: {string.Join("; ", problems.Distinct())}");
             }
             finally
             {
@@ -145,28 +180,26 @@ internal static partial class AvaloniaCapture
         }
     }
 
-    /// <summary>Null when the text is in its box and in each control around it, and shows its start and its end.</summary>
-    private static string? LongNameProblem(TextBlock text, Window host)
-    {
-        var widest = text.TextLayout.TextLines.Max(l => l.Width);
-        var shown = ShownText(text);
-        if (widest > text.Bounds.Width + 0.5)
-        {
-            return string.Create(CultureInfo.InvariantCulture, $"'{shown}' needs {widest:0} px, has {text.Bounds.Width:0} px");
-        }
+    /// <summary>Where the lines of the text are drawn, which can be wider than its box.</summary>
+    private static Rect Drawn(TextBlock text, Window host) => new(
+        text.TranslatePoint(default, host) ?? default,
+        new Size(text.TextLayout.TextLines.Max(l => l.Width), text.TextLayout.Height));
 
-        var right = text.TranslatePoint(new Point(widest, 0), host)!.Value.X;
-        foreach (var around in text.GetVisualAncestors().OfType<Control>())
+    /// <summary>Null when the text is in its box and in each control around it.</summary>
+    private static string? OutOfAControl(TextBlock text, Window host)
+    {
+        var drawn = Drawn(text, host);
+        foreach (var around in text.GetVisualAncestors().OfType<Control>().Prepend(text))
         {
-            var edge = around.TranslatePoint(new Point(around.Bounds.Width, 0), host)!.Value.X;
-            if (right > edge + 0.5)
+            var edge = (around.TranslatePoint(default, host) ?? default) + new Point(around.Bounds.Width, around.Bounds.Height);
+            // A list can be higher than its scroller, so only the right edge counts from there on.
+            if (drawn.Right > edge.X + 0.5 || (drawn.Bottom > edge.Y + 0.5 && !text.GetVisualAncestors().OfType<ScrollViewer>().Any()))
             {
-                return string.Create(CultureInfo.InvariantCulture, $"'{shown}' ends at x = {right:0}, and the {around.GetType().Name} around it at {edge:0}");
+                return string.Create(CultureInfo.InvariantCulture,
+                    $"'{ShownText(text)}' ends at {drawn.Right:0}, {drawn.Bottom:0}, and the {around.GetType().Name} at {edge.X:0}, {edge.Y:0}");
             }
         }
 
-        return shown.StartsWith(text.Text![..6], StringComparison.Ordinal) && shown.EndsWith(text.Text![^6..], StringComparison.Ordinal)
-            ? null
-            : $"the name shows as '{shown}'";
+        return null;
     }
 }

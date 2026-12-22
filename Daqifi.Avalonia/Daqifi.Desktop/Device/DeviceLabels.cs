@@ -33,6 +33,10 @@ public static class DeviceLabels
     public static string For(IStreamingDevice device) =>
         device is AbstractStreamingDevice connected ? connected.ShortLabel : Alone(device);
 
+    /// <summary><see cref="For(IStreamingDevice)"/> in its two pieces.</summary>
+    public static DeviceLabel InPieces(IStreamingDevice device) =>
+        new(Alone(device), (device as AbstractStreamingDevice)?.LabelSuffix ?? "");
+
     /// <summary>
     /// <see cref="For(IStreamingDevice)"/> for a text that names <paramref name="device"/> while
     /// <paramref name="connected"/> are connected.
@@ -53,10 +57,15 @@ public static class DeviceLabels
     /// <param name="devices">The label each device has alone, and its serial.</param>
     /// <param name="asRead">What the reader sees of a label, when that is not the label itself.</param>
     public static IReadOnlyList<string> Together(
+        IReadOnlyList<(string Label, string? Serial)> devices, Func<string, string>? asRead = null) =>
+        [.. TogetherInPieces(devices, asRead).Select(label => label.Text)];
+
+    /// <summary><see cref="Together"/> in two pieces: the label each device has alone, and the serial after it.</summary>
+    public static IReadOnlyList<DeviceLabel> TogetherInPieces(
         IReadOnlyList<(string Label, string? Serial)> devices, Func<string, string>? asRead = null)
     {
         asRead ??= static label => label;
-        var labels = devices.Select(d => d.Label).ToArray();
+        var labels = devices.Select(d => new DeviceLabel(d.Label)).ToArray();
         AddSerialWhereEqual(SerialTail);
         // Again while it changes a label: a friendly name can look like a label made here. Each time at
         // least one more device gets its full serial, so it ends.
@@ -67,15 +76,15 @@ public static class DeviceLabels
         {
             var before = labels.ToArray();
             // Two serials, not two entries: one device can be there twice while it changes from USB to WiFi.
-            var equal = labels.Zip(devices, (label, device) => (Label: asRead(label), device.Serial))
+            var equal = labels.Zip(devices, (label, device) => (Label: asRead(label.Text), device.Serial))
                 .GroupBy(d => d.Label, d => d.Serial, StringComparer.OrdinalIgnoreCase)
                 .Where(g => g.Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1)
                 .Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
             for (var i = 0; i < labels.Length; i++)
             {
-                if (equal.Contains(asRead(labels[i])) && serialPart(devices[i].Serial) is { Length: > 0 } serial)
+                if (equal.Contains(asRead(labels[i].Text)) && serialPart(devices[i].Serial) is { Length: > 0 } serial)
                 {
-                    labels[i] = $"{devices[i].Label} ({serial})";
+                    labels[i] = new DeviceLabel(devices[i].Label, $"({serial})");
                 }
             }
 
@@ -87,12 +96,12 @@ public static class DeviceLabels
     /// The label of each device of a logged session, by its serial (<see cref="Together"/>):
     /// <paramref name="stored"/>, the label the session stored, else <see cref="ForStored"/>.
     /// </summary>
-    public static Dictionary<string, string> ForSession(
+    public static Dictionary<string, DeviceLabel> ForSession(
         IEnumerable<(string? Name, string Serial)> devices, IReadOnlyDictionary<string, string> stored)
     {
         var known = devices.GroupBy(d => d.Serial)
             .Select(g => (g.Key, Name: g.Select(d => d.Name).FirstOrDefault(name => !string.IsNullOrEmpty(name)))).ToList();
-        var labels = Together([.. known.Select(d =>
+        var labels = TogetherInPieces([.. known.Select(d =>
             (stored.GetValueOrDefault(d.Key) ?? ForStored(d.Name, d.Key), (string?)d.Key))]);
         return known.Zip(labels).ToDictionary(pair => pair.First.Key, pair => pair.Second);
     }

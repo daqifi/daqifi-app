@@ -68,6 +68,25 @@ public class DeviceLabelsTests
         string first, string? firstSerial, string second, string? secondSerial, string firstLabel, string secondLabel) =>
         Assert.Equal([firstLabel, secondLabel], DeviceLabels.Together([(first, firstSerial), (second, secondSerial)]));
 
+    /// <summary>
+    /// A view cuts a long name and never the serial, so it gets them apart (#1429). A name that looks
+    /// like a label with a serial is still a name.
+    /// </summary>
+    [Fact]
+    public void The_pieces_are_the_name_and_the_serial_after_it()
+    {
+        var labels = DeviceLabels.TogetherInPieces(
+            [("Kiln rig (E898)", "4660"), ("Kiln rig", BenchSerial), ("Kiln rig", "59545"), ("Oven", "1")]);
+
+        Assert.Equal(
+            [
+                new("Kiln rig (E898)", "(0000000000001234)"), new("Kiln rig", "(7E2815916200E898)"),
+                new("Kiln rig", "(E899)"), new("Oven"),
+            ], labels);
+        Assert.Equal("Kiln rig (E899)", labels[2].Text);
+        Assert.Equal("Oven", labels[3].Text);
+    }
+
     /// <summary>A name can look like the label that another device would get.</summary>
     [Fact]
     public void A_name_that_holds_a_serial_part_does_not_take_the_label_of_another_device()
@@ -108,6 +127,7 @@ public class DeviceLabelsTests
         manager.RegisterConnectedDevice(second);
         Assert.Equal(("Kiln rig (E898)", "Kiln rig (1234)"), (first.ShortLabel, DeviceLabels.For(second)));
         Assert.Equal("Kiln rig (E898) · USB", first.PickerLabel);
+        Assert.Equal(new DeviceLabel("Kiln rig", "(E898)"), DeviceLabels.InPieces(first));
 
         second.FriendlyName = "Oven";
         Assert.Equal(("Kiln rig", "Oven"), (first.ShortLabel, second.ShortLabel));

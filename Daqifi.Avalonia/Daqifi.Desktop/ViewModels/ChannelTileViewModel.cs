@@ -6,6 +6,7 @@
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
 using Brush = Avalonia.Media.IBrush;
@@ -142,7 +143,10 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
     /// when the pane is showing more than one connected device.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.ChannelTileViewModel.DeviceName
-    public string DeviceName { get; }
+    public string DeviceName => DeviceParts.Text;
+
+    /// <summary><see cref="DeviceName"/> in its two pieces, which the tile shows.</summary>
+    public DeviceLabel DeviceParts { get; }
 
     /// <summary>
     /// Whether the tile should render its device label. True only when the
@@ -159,12 +163,12 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
     public ChannelTileViewModel(
         IChannel channel,
         ChannelsPaneViewModel? parent,
-        string deviceName,
+        DeviceLabel deviceName,
         bool showDeviceLabel)
     {
         Channel = channel;
         _parent = parent;
-        DeviceName = deviceName;
+        DeviceParts = deviceName;
         ShowDeviceLabel = showDeviceLabel;
 
         _channelNotifier = channel as INotifyPropertyChanged;

@@ -632,7 +632,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                 || label.PartNumber != DevicePartNumber || label.Serial != DeviceSerialNo || label.Suffix != LabelSuffix)
             {
                 label = new LabelParts(FriendlyName, DeviceType, DevicePartNumber, DeviceSerialNo, LabelSuffix,
-                    DeviceLabels.Alone(this) + LabelSuffix);
+                    DeviceLabels.InPieces(this).Text);
 
                 // With none of the parts, the label is the port or the address, which can change.
                 if (!string.IsNullOrWhiteSpace(FriendlyName) || !string.IsNullOrWhiteSpace(DeviceSerialNo))
@@ -652,7 +652,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     /// <summary>
     /// The part of the serial that <see cref="ShortLabel"/> ends with while another connected device
-    /// has the same name (" (E898)"), else empty. <see cref="ConnectionManager"/> sets it.
+    /// has the same name ("(E898)"), else empty. <see cref="ConnectionManager"/> sets it.
     /// </summary>
     internal string LabelSuffix
     {

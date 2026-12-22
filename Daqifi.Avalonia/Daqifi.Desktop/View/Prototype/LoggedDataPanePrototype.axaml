@@ -834,8 +834,8 @@
                                                           Height="18"
                                                           ColumnDefinitions="*,Auto,Auto,Auto,Auto"
                                                           ToolTip.Tip="{Binding StatsToolTipText}">
-                                                        <!-- The name first, then the device label in what is left,
-                                                             with its ellipsis in the middle (#1429). -->
+                                                        <!-- The name first, then the device label in what is left.
+                                                             The row has the height of one line. -->
                                                         <DockPanel VerticalAlignment="Center">
                                                             <Line Width="26" Height="2" StartPoint="0,1" EndPoint="26,1"
                                                                   Margin="0,0,5,0" VerticalAlignment="Center"
@@ -847,11 +847,10 @@
                                                                        TextTrimming="CharacterEllipsis"
                                                                        Foreground="{DynamicResource TextSecondary}"
                                                                        VerticalAlignment="Center"/>
-                                                            <TextBlock Text="{Binding DeviceLabel}"
-                                                                       FontSize="9"
+                                                            <views:DeviceNameText Label="{Binding DeviceParts}" OneLine="True"
+                                                                       TextElement.FontSize="9"
                                                                        Margin="5,0,0,0"
-                                                                       TextTrimming="PrefixCharacterEllipsis"
-                                                                       Foreground="{DynamicResource TextTertiary}"
+                                                                       TextElement.Foreground="{DynamicResource TextTertiary}"
                                                                        VerticalAlignment="Center"/>
                                                         </DockPanel>
                                                         <TextBlock Grid.Column="1" Text="{Binding VisibleStats.MinText}" Classes="statValue"/>

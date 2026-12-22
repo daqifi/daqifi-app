@@ -5,6 +5,7 @@
              xmlns:networkDataModel="using:Daqifi.Core.Device.Network"
              xmlns:sdCard="using:Daqifi.Core.Device.SdCard"
              xmlns:conv="using:Daqifi.Desktop.Converters"
+             xmlns:views="using:Daqifi.Avalonia.Views"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:ia="using:Avalonia.Xaml.Interactivity"
              xmlns:iac="using:Avalonia.Xaml.Interactions.Core"
@@ -237,19 +238,18 @@
                     <Rectangle Grid.Column="0" Fill="{Binding StripeBrush}"/>
                     <Grid Grid.Column="1" Margin="14,12,12,12" RowDefinitions="Auto,*,Auto">
 
-                        <!-- Name + UPDATING pill + connection chip. A long name has its ellipsis in the
-                             middle, because the part of the serial that tells two boards with one name
-                             apart is at its end; the tooltip shows it in full (#1429). -->
+                        <!-- Name + UPDATING pill + connection chip. A long name has an ellipsis, but
+                             not the part of the serial that tells two boards with one name apart; the
+                             tooltip shows it in full (#1429). -->
                         <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto">
-                            <TextBlock Grid.Column="0"
-                                       Text="{Binding Name}"
-                                       FontFamily="{DynamicResource MonoFontFamily}"
-                                       FontSize="18"
-                                       FontWeight="Medium"
-                                       TextTrimming="PrefixCharacterEllipsis"
+                            <views:DeviceNameText Grid.Column="0"
+                                       Label="{Binding Label}"
+                                       TextElement.FontFamily="{DynamicResource MonoFontFamily}"
+                                       TextElement.FontSize="18"
+                                       TextElement.FontWeight="Medium"
+                                       TextElement.Foreground="{DynamicResource TextPrimary}"
                                        ToolTip.Tip="{Binding Name}"
-                                       Margin="0,0,8,0"
-                                       Foreground="{DynamicResource TextPrimary}"/>
+                                       Margin="0,0,8,0"/>
                             <!-- Visible only while a firmware update runs on this device (issue #570).
                                  An Auto column with a hidden child has no width, so the chip does
                                  not move when the pill is hidden. -->

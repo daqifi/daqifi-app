@@ -139,7 +139,7 @@ public sealed class LegendToolTipTests
     {
         var item = new LoggedSeriesLegendItem(LongName, LongName, "SN1", OxyColors.Red, true, new LineSeries(), new PlotModel())
         {
-            DeviceLabel = "Kiln"
+            DeviceParts = "Kiln"
         };
         var raised = new List<string?>();
         item.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
