@@ -84,6 +84,20 @@
       <Setter Property="MinHeight" Value="44" />
       <Setter Property="Background" Value="Transparent" />
     </Style>
+    <!-- The notice that the stream waits for an input, and the space for it (#1340). -->
+    <Style Selector="Border.waitingForInput">
+      <Setter Property="Background" Value="{DynamicResource SurfaceActive}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource StatusAmber}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="10,5" />
+    </Style>
+    <Style Selector="Border.waitingForInput > TextBlock">
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource StatusAmber}" />
+    </Style>
     <!-- DIRECTION is locked while an input records. SegmentedToggle has no disabled look, so dim
          it by the value every disabled button in the app uses. -->
     <Style Selector="RadioButton:disabled">
@@ -404,6 +418,12 @@
                       Command="{Binding ClearAllCommand}" />
             </StackPanel>
           </Border>
+
+          <!-- An empty space, always as high as the notice below, so that the notice covers nothing
+               at the end of the list (#1340). -->
+          <Border Classes="waitingForInput" Opacity="0" IsHitTestVisible="False">
+            <TextBlock Text="{Binding WaitingForInputText}" AutomationProperties.AccessibilityView="Raw" />
+          </Border>
         </StackPanel>
 
         <!-- ============================================================
@@ -423,6 +443,18 @@
 
       </StackPanel>
     </ScrollViewer>
+
+    <!-- Why the stream stopped, and how to continue (#1340). It is over the list, and it takes no
+         space. If the list changed its size when the notice comes or goes, the tiles would move,
+         also at the end of the list, and a fast second tap would hit a different tile (#1287, review
+         of PR #1343). A tap on the notice does nothing: it must not reach the tile that it hides. -->
+    <Panel Grid.Row="1" VerticalAlignment="Bottom" IsVisible="{Binding !IsSettingsOpen}">
+      <Border x:Name="WaitingForInputNotice" Classes="waitingForInput" Margin="16,8"
+              IsVisible="{Binding IsWaitingForInput}">
+        <TextBlock AutomationProperties.AutomationId="WaitingForInputNotice"
+                   Text="{Binding WaitingForInputText}" />
+      </Border>
+    </Panel>
 
     <!-- ============================================================
          CHANNEL SETTINGS  (desktop: 380 px drawer -> full-pane page)

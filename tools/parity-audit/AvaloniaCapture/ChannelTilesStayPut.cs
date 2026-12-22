@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile;
@@ -22,6 +23,11 @@ internal static partial class AvaloniaCapture
     // scale 1.0 and 1.3 (FontScale.Max). It also requires that a tile that is off gives a screen reader
     // only its name and its type, with no empty and no old value. Like channel-settings-in-view, it uses
     // its own window and view-model and saves no screen, so the captures are unchanged.
+    //
+    // The pane's host says that a live stream waits for an input (#1340), so the notice for that shows
+    // with all channels off, and goes away with the first input. It must be whole, and move no tile, at
+    // the top and at the end of the list. At the end it must not cover CLEAR ALL, the last control.
+    // A tap on the notice must not reach the tile that it hides, and the last tile above it takes a tap.
     private static void CheckChannelTilesStayPut()
     {
         const string name = "channel-tiles-stay-put";
@@ -31,7 +37,7 @@ internal static partial class AvaloniaCapture
             {
                 foreach (var (width, height) in new[] { (384, 800), (820, 360) })
                 {
-                    var vm = new ChannelsPaneViewModel();
+                    var vm = new ChannelsPaneViewModel(new StreamWaitsForInput());
                     Pose(vm);
                     var view = new ChannelsMobileView { DataContext = vm };
                     var host = new Window
@@ -70,7 +76,18 @@ internal static partial class AvaloniaCapture
 
     private static string? MovedTile(ChannelsMobileView view, ChannelsPaneViewModel vm)
     {
+        if (MovedTileHere(view, vm) is { } atTop) { return atTop; }
+        view.FindControl<ScrollViewer>("ChannelListScroller")!.ScrollToEnd();
+        Pump();
+        if (MovedTileHere(view, vm) is { } atEnd) { return $"at the end of the list, {atEnd}"; }
+        var noticeTop = view.FindControl<Border>("WaitingForInputNotice")!.TranslatePoint(default, view)!.Value.Y;
+        return TileListBounds(view)["ClearAllChannels"].Bottom > noticeTop ? "the notice covers CLEAR ALL at the end of the list" : null;
+    }
+
+    private static string? MovedTileHere(ChannelsMobileView view, ChannelsPaneViewModel vm)
+    {
         SetActiveChannels(vm, 0, 0);
+        if (NoticeProblem(view, shows: true) is { } missing) { return missing; }
         var allOff = TileListBounds(view);
         if (allOff.Count(b => b.Key.StartsWith("AI", StringComparison.Ordinal)) != 16
             || allOff.Count(b => b.Key.StartsWith("DIO", StringComparison.Ordinal)) != 16
@@ -82,6 +99,7 @@ internal static partial class AvaloniaCapture
         foreach (var (analog, digital) in new[] { (1, 0), (0, 1), (16, 16), (0, 0) })
         {
             SetActiveChannels(vm, analog, digital);
+            if (NoticeProblem(view, shows: analog + digital == 0) is { } notice) { return notice; }
             foreach (var (item, bounds) in TileListBounds(view))
             {
                 if (bounds != allOff[item])
@@ -107,6 +125,44 @@ internal static partial class AvaloniaCapture
             }
         }
         return null;
+    }
+
+    private sealed class StreamWaitsForInput : IChannelSelectionHost
+    {
+        public bool IsPreviewRunning => false;
+        public bool IsPreviewWaitingForInput => true;
+        public void RestartPreview(Action applyChange) => applyChange();
+        public void StopRecording() { }
+    }
+
+    private static string? NoticeProblem(ChannelsMobileView view, bool shows)
+    {
+        var notice = view.FindControl<Border>("WaitingForInputNotice")!;
+        if (notice.IsEffectivelyVisible != shows) { return $"the notice that the stream waits for an input {(shows ? "does not show" : "stays")}"; }
+        if (!shows) { return null; }
+        var top = notice.TranslatePoint(default, view)!.Value.Y;
+        if (top < 0 || top + notice.Bounds.Height > view.Bounds.Height)
+        {
+            return $"the notice is at y = {top:0} to {top + notice.Bounds.Height:0}, and the view is {view.Bounds.Height:0} high";
+        }
+
+        Button? ButtonAt(Point at) => (view.InputHitTest(at) as Visual)?.FindAncestorOfType<Button>(includeSelf: true);
+        foreach (var x in new[] { 20, 100, view.Bounds.Width - 50 })
+        {
+            foreach (var y in new[] { top + 2, top + notice.Bounds.Height / 2, top + notice.Bounds.Height - 2 })
+            {
+                if (ButtonAt(new Point(x, y)) is { } hidden)
+                {
+                    return $"a tap on the notice at {x:0}, {y:0} reaches {AutomationProperties.GetName(hidden)}";
+                }
+            }
+        }
+
+        var above = TileListBounds(view).Where(b => b.Key.StartsWith("AI", StringComparison.Ordinal) || b.Key.StartsWith("DIO", StringComparison.Ordinal))
+            .Where(b => b.Value.Top >= 0 && b.Value.Bottom <= top).OrderBy(b => b.Value.Bottom).LastOrDefault();
+        return above.Key is not null && (ButtonAt(new Point(above.Value.X + 40, above.Value.Center.Y))?.DataContext as ChannelTileViewModel)?.Name != above.Key
+            ? $"a tap on {above.Key}, above the notice, does not reach it"
+            : null;
     }
 
     /// <summary>Sets the first channels of each section on and the others off, as a tap does.</summary>

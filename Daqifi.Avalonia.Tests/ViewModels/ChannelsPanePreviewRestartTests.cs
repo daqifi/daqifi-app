@@ -451,6 +451,100 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         Assert.Equal(1, Starts);
     }
 
+    /// <summary>
+    /// #1340: the last input off stops the preview, and the next input on starts it again with that
+    /// input. In between the pane says so.
+    /// </summary>
+    [Fact]
+    public void The_next_input_after_the_last_one_went_off_starts_the_preview_again()
+    {
+        FollowTheDevice();
+        var shell = Shell();
+        shell.StartWithFirstChannelCommand.Execute(null);
+        var pane = Pane(shell);
+        Assert.False(pane.IsWaitingForInput);
+
+        pane.ToggleChannelCommand.Execute(Tile(pane, "AI0"));
+
+        Assert.False(shell.IsLogging);
+        Assert.True(pane.IsWaitingForInput);
+
+        pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
+
+        Assert.True(shell.IsPreviewing);
+        Assert.False(shell.IsRecording);
+        Assert.False(pane.IsWaitingForInput);
+        Assert.Same(_ai1, Assert.Single(LoggingManager.Instance.SubscribedChannels));
+        Assert.Equal(1, Stops);
+        Assert.Equal(2, Starts);
+    }
+
+    /// <summary>
+    /// #1340: a STOP or a change of the connected devices after the last input went off ends the
+    /// wait, so the next input starts nothing. In Log to Device mode the start would log to the SD card.
+    /// </summary>
+    [Theory]
+    [InlineData("stop")]
+    [InlineData("devices")]
+    [InlineData("log to device")]
+    public void Nothing_starts_after_the_wait_for_an_input_ended(string end)
+    {
+        FollowTheDevice();
+        var shell = Shell();
+        shell.StartWithFirstChannelCommand.Execute(null);
+        var pane = Pane(shell);
+        pane.ToggleChannelCommand.Execute(Tile(pane, "AI0"));
+        Assert.True(((IChannelSelectionHost)shell).IsPreviewWaitingForInput);
+
+        switch (end)
+        {
+            case "stop": shell.IsLogging = false; break;
+            case "devices": shell.UpdateUi(null, new("ConnectedDevices")); break;
+            default: shell.SelectedLoggingMode = "Log to Device"; break;
+        }
+        _disposables.Add(new Cleanup(() => LoggingManager.Instance.CurrentMode = Daqifi.Desktop.Models.LoggingMode.Stream));
+        pane.ToggleChannelCommand.Execute(Tile(pane, "AI1"));
+
+        Assert.True(_ai1.IsActive);
+        Assert.False(shell.IsLogging);
+        Assert.False(pane.IsWaitingForInput);
+        Assert.Equal(1, Starts);
+    }
+
+    /// <summary>#1340: fast clicks (off, on, off, on) end with a running preview of what the tiles show.</summary>
+    [Theory]
+    [InlineData("AI0", "AI0", "AI0", "AI0")]
+    [InlineData("AI0", "AI1", "AI1", "AI2")]
+    [InlineData("AI0", "AI1", "AI1", "AI1")]
+    public void Fast_clicks_after_the_last_input_went_off_end_in_the_state_the_tiles_show(params string[] clicks)
+    {
+        using var noContext = new NoSynchronizationContext();
+        FollowTheDevice();
+        var shell = Shell();
+        shell.StartWithFirstChannelCommand.Execute(null);
+        var starts = new HeldStarts(shell);
+        var posts = new List<Action>();
+        var pane = Pane(shell, posts);
+
+        foreach (var click in clicks)
+        {
+            Assert.True(pane.ToggleChannelCommand.CanExecute(Tile(pane, click)));
+            pane.ToggleChannelCommand.Execute(Tile(pane, click));
+        }
+        var shown = pane.AnalogInputs.Where(t => t.IsActive).Select(t => t.Name).ToList();
+        while (starts.Held > 0)
+        {
+            starts.EndNext();
+            foreach (var post in posts.ToList()) { posts.Remove(post); post(); }
+        }
+
+        Assert.Equal(clicks[^1], Assert.Single(shown));
+        Assert.Equal(shown, LoggingManager.Instance.SubscribedChannels.Select(c => c.Name));
+        Assert.True(shell.IsPreviewing);
+        Assert.False(pane.IsWaitingForInput);
+        Assert.Equal(Starts, Stops + 1);
+    }
+
     [Fact]
     public void Pwm_alone_cannot_start_but_selecting_an_input_alongside_it_can()
     {

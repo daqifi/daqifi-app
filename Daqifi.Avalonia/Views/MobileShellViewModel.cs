@@ -805,7 +805,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     /// <remarks>
     /// A refused stop does not apply the change and says why. A change that leaves no input active
-    /// leaves the stream stopped, and the start says to select a channel.
+    /// leaves the stream stopped, and the start says to select a channel. The next change that turns
+    /// an input on starts the stream again (#1340).
     /// <para>
     /// Core can park the change behind another operation (a DEVICE LOGS listing that the stop
     /// starts, #780) and record it only when it goes out. The start then waits for it, so it streams
@@ -814,11 +815,16 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </remarks>
     public void RestartPreview(Action applyChange)
     {
-        if (!((IChannelSelectionHost)this).IsPreviewRunning) { return; }
+        IChannelSelectionHost host = this;
+        if (!host.IsPreviewRunning && !host.IsPreviewWaitingForInput) { return; }
 
         var device = _connected!;
-        AppLogger.Instance.AddBreadcrumb("ui", "Changed the channels while streaming — restarting the stream");
-        if (!TryStopStreamForChange(device, "The channels did not change")) { return; }
+        // A stream that waits for an input is already stopped.
+        if (host.IsPreviewRunning)
+        {
+            AppLogger.Instance.AddBreadcrumb("ui", "Changed the channels while streaming — restarting the stream");
+            if (!TryStopStreamForChange(device, "The channels did not change")) { return; }
+        }
 
         applyChange();
         if (device.WhenChannelChangesSentAsync().IsCompleted)
@@ -834,15 +840,29 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     /// <summary>
+    /// A channel change stopped the stream because it left no input (#1340). Start, Stop, a pick on
+    /// Live Graph, a disconnect and another device clear it.
+    /// </summary>
+    private bool _previewWaitsForInput;
+
+    /// <summary>Not in Log to Device mode: a start would then log to the SD card.</summary>
+    bool IChannelSelectionHost.IsPreviewWaitingForInput =>
+        _previewWaitsForInput && _connected != null && !IsLogToDeviceMode;
+
+    /// <summary>
     /// Which restart owns <see cref="IsWaitingForChannelChange"/>. A disconnect or another device
     /// ends the wait, and a newer restart takes it over, so an older wait that ends late changes
     /// nothing (third review of PR #913).
     /// </summary>
     private int _channelChangeWaitGeneration;
 
-    /// <summary>Ends the wait for a parked channel change: the device it was for is gone or replaced.</summary>
+    /// <summary>
+    /// Ends the wait for a parked channel change, and for an input: the device it was for is gone or
+    /// replaced.
+    /// </summary>
     private void CancelChannelChangeWait()
     {
+        _previewWaitsForInput = false;
         _channelChangeWaitGeneration++;
         IsWaitingForChannelChange = false;
     }
@@ -1778,8 +1798,17 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     private static bool IsConnectDefaultKind(IChannel channel) => !(channel.Type == ChannelType.Analog && channel.IsOutput);
 
-    /// <summary>A box the user changed replaces the connect default, so Start no longer waits for it.</summary>
-    private void OnChannelPickedByHand() => CancelConnectDefault();
+    /// <summary>
+    /// A box the user changed replaces the connect default, so Start no longer waits for it. A
+    /// stopped stream no longer waits for an input either (#1340): the picker goes away while a
+    /// stream runs, so a start at the first box would stop the user from picking a second one.
+    /// Start is on the same screen.
+    /// </summary>
+    private void OnChannelPickedByHand()
+    {
+        CancelConnectDefault();
+        _previewWaitsForInput = false;
+    }
 
     /// <summary>Starts the stream a tap asked for once the connect default has landed.</summary>
     private void OnChannelToggleChanged(object? sender, PropertyChangedEventArgs e)
@@ -1809,15 +1838,24 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     [RelayCommand(CanExecute = nameof(CanToggleStream))]
-    private void StreamToggle() => ToggleStream(RecordStream);
+    private void StreamToggle()
+    {
+        _previewWaitsForInput = false;
+        ToggleStream(RecordStream);
+    }
 
     /// <summary>
     /// Starts the stream again after a rate, channel or profile change stopped it (#876, #898).
     /// Only a stream with no recording restarts, so the restart records nothing, also when the
     /// Record switch is on: the user ended the recording with REC or the Channels tab, and a change
-    /// must not start a new one (review of PR #1156).
+    /// must not start a new one (review of PR #1156). With no input active, nothing starts, and the
+    /// stream waits for one (#1340).
     /// </summary>
-    private void RestartStreamAsPreview() => ToggleStream(record: false);
+    private void RestartStreamAsPreview()
+    {
+        _previewWaitsForInput = _connected is { } device && ActiveStreamedInputs(device).Count == 0;
+        ToggleStream(record: false);
+    }
 
     /// <summary>
     /// The stream button: stops the run, or starts a stream that records when <paramref name="record"/>

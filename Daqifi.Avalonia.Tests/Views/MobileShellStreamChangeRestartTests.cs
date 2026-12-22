@@ -259,6 +259,199 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
         Assert.Equal("Select at least one channel to stream.", _shell.Status);
         Assert.True(_transport.WaitForSentText("SYSTem:StopStreamData", SendTimeout));
         Assert.DoesNotContain("SYSTem:StartStreamData", _transport.SentText, StringComparison.Ordinal);
+        Assert.True(ChannelsTab.IsWaitingForInput, "The Channels tab does not say why the stream stopped.");
+    }
+
+    /// <summary>
+    /// #1340: AI0 off, then AI1 on. AI1 showed ACTIVE with no value, because the stream did not start
+    /// again. It starts as a stream with no recording, also when the Record switch is on by then.
+    /// </summary>
+    [Fact]
+    public void The_next_input_after_the_last_one_went_off_starts_the_stream_again()
+    {
+        OnlyAi0Active();
+        StartStream();
+        _shell.RecordStream = true;
+
+        ChannelsTab.ToggleChannelCommand.Execute(AnalogTile(0));
+        ChannelsTab.ToggleChannelCommand.Execute(AnalogTile(1));
+
+        Assert.True(_shell.IsStreaming, $"The stream did not start again ({_shell.Status}).");
+        Assert.False(_shell.IsRecording);
+        Assert.False(ChannelsTab.IsWaitingForInput);
+        Assert.Equal([1], ActiveAnalogIndexes());
+        Assert.Equal("AI1", Assert.Single(_shell.Series).Name);
+        AssertOneStopThenOneStart();
+    }
+
+    /// <summary>#1340: a profile turned on after the last input went off starts the stream again too.</summary>
+    [Fact]
+    public async Task A_profile_after_the_last_input_went_off_starts_the_stream_again()
+    {
+        var profile = CaptureAi0AndAi1At10Hz();
+        OnlyAi0Active();
+        StartStream();
+        ChannelsTab.ToggleChannelCommand.Execute(AnalogTile(0));
+
+        await ProfilesTab.ActivateProfileCommand.ExecuteAsync(profile);
+
+        Assert.True(_shell.IsStreaming, $"The stream did not start again ({_shell.Status}).");
+        Assert.Equal([0, 1], ActiveAnalogIndexes());
+    }
+
+    /// <summary>
+    /// #1340: Start or a pick on Live Graph after the last input went off ends the wait, so the next
+    /// tap in Channels only turns the channel on. In Log to Device mode too: a start would log to the
+    /// SD card then.
+    /// </summary>
+    [Theory]
+    [InlineData("start")]
+    [InlineData("pick")]
+    [InlineData("log to device")]
+    public void Nothing_starts_after_the_wait_for_an_input_ended(string end)
+    {
+        _device.Connection = Daqifi.Desktop.Device.ConnectionType.Usb;
+        OnlyAi0Active();
+        StartStream();
+        ChannelsTab.ToggleChannelCommand.Execute(AnalogTile(0));
+
+        if (end == "start") { _shell.StreamToggleCommand.Execute(null); }
+        else if (end == "pick") { _shell.Channels[2].IsSelected = true; }
+        else { Assert.Null(_shell.SetLoggingMode(logToDevice: true)); }
+        ChannelsTab.ToggleChannelCommand.Execute(AnalogTile(1));
+
+        Assert.True(AnalogTile(1).IsActive);
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_shell.IsLoggingToDevice);
+        Assert.False(ChannelsTab.IsWaitingForInput);
+        Assert.DoesNotContain("SYSTem:StartStreamData", _transport.SentText, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// #1340: fast taps (off, on, off, on) end with a running stream of what the tiles show. The
+    /// device start is held, as a real board holds it, so the taps after the first start wait (#1168).
+    /// </summary>
+    [Theory]
+    [InlineData(0, 0, 0, 0)]
+    [InlineData(0, 1, 1, 2)]
+    [InlineData(0, 1, 1, 1)]
+    public void Fast_taps_after_the_last_input_went_off_end_in_the_state_the_tiles_show(params int[] taps)
+    {
+        OnlyAi0Active();
+        StartStream();
+        var held = new Queue<Action>();
+        _shell.RunDeviceStart = work =>
+        {
+            var done = new TaskCompletionSource<Exception?>();
+            held.Enqueue(() => done.SetResult(work()));
+            return done.Task;
+        };
+        var posts = new Queue<Action>();
+        SetPaneField("_marshalToUiThread", action => action());
+        SetPaneField("_postToUiThread", posts.Enqueue);
+
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null); // so that the end of a held start runs inline
+        try
+        {
+            foreach (var tap in taps)
+            {
+                Assert.True(ChannelsTab.ToggleChannelCommand.CanExecute(AnalogTile(tap)));
+                ChannelsTab.ToggleChannelCommand.Execute(AnalogTile(tap));
+            }
+            var shown = ChannelsTab.AnalogInputs.Where(t => t.IsActive).Select(t => t.Channel.Index).ToArray();
+            while (held.TryDequeue(out var endStart))
+            {
+                endStart();
+                while (posts.TryDequeue(out var post)) { post(); }
+            }
+
+            Assert.Equal([taps[^1]], shown);
+            Assert.Equal(shown, ActiveAnalogIndexes());
+            Assert.True(_shell.IsStreaming, $"The stream does not run ({_shell.Status}).");
+            Assert.Equal($"AI{taps[^1]}", Assert.Single(_shell.Series).Name);
+            Assert.False(ChannelsTab.IsWaitingForInput);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+    }
+
+    /// <summary>The test project pumps no dispatcher, so the pane's posted work runs through the test.</summary>
+    private void SetPaneField(string name, Action<Action> run)
+    {
+        var field = typeof(ChannelsPaneViewModel).GetField(
+            name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        field.SetValue(ChannelsTab, run);
+    }
+
+    /// <summary>#1340: Stop after the stream started again stays a stop.</summary>
+    [Fact]
+    public void Nothing_starts_after_Stop()
+    {
+        OnlyAi0Active();
+        StartStream();
+        ChannelsTab.ToggleChannelCommand.Execute(AnalogTile(0));
+        ChannelsTab.ToggleChannelCommand.Execute(AnalogTile(1));
+        Assert.True(_shell.IsStreaming);
+
+        _shell.StreamToggleCommand.Execute(null);
+        ChannelsTab.ToggleChannelCommand.Execute(AnalogTile(1));
+        ChannelsTab.ToggleChannelCommand.Execute(AnalogTile(2));
+
+        Assert.Equal([2], ActiveAnalogIndexes());
+        Assert.False(_shell.IsStreaming);
+    }
+
+    /// <summary>#1340: a disconnect ends the wait, so a channel tap on the next board starts nothing.</summary>
+    [Fact]
+    public void Nothing_starts_on_the_next_board_after_a_disconnect()
+    {
+        OnlyAi0Active();
+        StartStream();
+        ChannelsTab.ToggleChannelCommand.Execute(AnalogTile(0));
+
+        _shell.DisconnectCommand.Execute(null);
+        Assert.False(((IChannelSelectionHost)_shell).IsPreviewWaitingForInput);
+        var (transport, _, next) = NewBoard("SHELL-1340-B");
+        next.AdoptInto(_shell);
+        _shell.SelectNoChannelsCommand.Execute(null);
+        _channelsTab?.Dispose();
+        _channelsTab = null;
+        ChannelsTab.ToggleChannelCommand.Execute(ChannelsTab.AnalogInputs[1]);
+
+        Assert.True(ChannelsTab.AnalogInputs[1].IsActive);
+        Assert.False(_shell.IsStreaming);
+        Assert.DoesNotContain("SYSTem:StartStreamData", transport.SentText, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// #1340: Core parks AI1's enable behind the DEVICE LOGS listing that the stop starts. The stream
+    /// still starts, one time, when the enable goes out.
+    /// </summary>
+    [Fact]
+    public async Task An_input_that_Core_parks_after_the_last_one_went_off_starts_the_stream_once_it_goes_out()
+    {
+        OnlyAi0Active();
+        StartStream();
+        var hold = new HoldOnStop(_core, _shell);
+        try
+        {
+            ChannelsTab.ToggleChannelCommand.Execute(AnalogTile(0));
+            ChannelsTab.ToggleChannelCommand.Execute(AnalogTile(1));
+            Assert.False(_shell.IsStreaming, "The stream started before the change went out.");
+        }
+        finally
+        {
+            await hold.ReleaseAsync();
+        }
+
+        await WaitUntil(() => _shell.IsStreaming);
+        Assert.Equal([1], ActiveAnalogIndexes());
+        Assert.Equal("AI1", Assert.Single(_shell.Series).Name);
+        AssertOneStopThenOneStart();
     }
 
     /// <summary>

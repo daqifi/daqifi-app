@@ -170,6 +170,20 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         : "RECORDING \u00B7 SELECTION LOCKED";
 
     /// <summary>
+    /// The live preview stopped because the last input went off, and the next input starts it again
+    /// (#1340). The notice says so. Read again on each value refresh, because START, STOP and a
+    /// disconnect end the wait outside this pane.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    [ObservableProperty] private bool _isWaitingForInput;
+
+    // Downstream-only: no upstream counterpart.
+    public string WaitingForInputText => "No input channel is on, so the stream stopped. Turn one on to continue.";
+
+    private void RefreshWaitingForInput() =>
+        IsWaitingForInput = _host?.IsPreviewWaitingForInput == true && ActiveAnalogCount + ActiveDigitalInCount == 0;
+
+    /// <summary>
     /// The shell's run controls, or null when the pane has no shell (the phone, and tests that do
     /// not need one). Without it a preview locks the selection as a recording does.
     /// </summary>
@@ -387,8 +401,11 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     }
 
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.OnValueRefreshTick
-    private void OnValueRefreshTick(object? sender, EventArgs e) =>
+    private void OnValueRefreshTick(object? sender, EventArgs e)
+    {
         ValueRefresh?.Invoke(this, EventArgs.Empty);
+        RefreshWaitingForInput();
+    }
 
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.OnConnectionManagerPropertyChanged
     private void OnConnectionManagerPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -572,6 +589,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         ActiveDigitalOutCount = DigitalOutputs.Count(t => t.IsActive);
         TotalDigitalOutCount = DigitalOutputs.Count;
         TotalActive = ActiveAnalogCount + ActiveDigitalInCount + ActiveDigitalOutCount;
+        RefreshWaitingForInput();
         // Tiles request this recount after an activation or direction change, including
         // changes that Core reported after the command returned.
         if (SelectedChannel != null) RefreshPinMode();
@@ -683,9 +701,10 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
             foreach (var tile in tiles) ToggleChannel(tile);
         }
 
-        if (_host is { IsPreviewRunning: true })
+        if (_host is { IsPreviewRunning: true } or { IsPreviewWaitingForInput: true })
         {
             _host.RestartPreview(Apply);
+            RefreshWaitingForInput();
         }
         else
         {
