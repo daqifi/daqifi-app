@@ -984,29 +984,31 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// <summary>
     /// What the drawer says when a profile is on but the app could not apply all of it (#999): a
     /// channel that the device does not have, a scale expression that the app refuses, or a colour
-    /// that is not a colour. The rest of the profile is applied. <see langword="null"/> when all of
-    /// it is.
+    /// that is not a colour. One line for each problem, with its channels. The rest of the profile
+    /// is applied. <see langword="null"/> when all of it is.
     /// </summary>
     // Downstream-only: no upstream counterpart.
     private static string? NotAppliedMessage(
         string profileName, IEnumerable<(ProfileChannel Entry, string Label, IChannel? Channel)> channels)
     {
         var all = channels.ToList();
-        string[] sentences =
+        string[] problems =
         [
-            Sentence(c => c.Channel == null, "the device does not have this channel."),
-            Sentence(c => c.Entry.Settings != null && c.Channel is { ShowsScaleExpressionError: true },
-                "raw values, not scaled. The app cannot use the scale expression. Correct it in the channel settings."),
-            Sentence(c => c.Channel != null && c.Entry.Settings?.Color is { } color && !global::Avalonia.Media.Color.TryParse(color, out _),
-                "the default colour. The app cannot read the colour in the profile."),
+            Line("Not on the device", c => c.Channel == null),
+            Line("Raw values, bad scale expression",
+                c => c.Entry.Settings != null && c.Channel is { ShowsScaleExpressionError: true }),
+            Line("Default colour, bad colour in the profile",
+                c => c.Channel != null && c.Entry.Settings?.Color is { } color && !global::Avalonia.Media.Color.TryParse(color, out _)),
         ];
-        var problems = string.Join(" ", sentences.Where(s => s.Length > 0));
-        return problems.Length == 0 ? null : $"'{profileName}' is active, but the app could not apply all of it. {problems}";
+        problems = [.. problems.Where(line => line.Length > 0)];
+        return problems.Length == 0
+            ? null
+            : string.Join('\n', [$"'{profileName}' is active, but the app could not apply all of it.", .. problems]);
 
-        string Sentence(Func<(ProfileChannel Entry, string Label, IChannel? Channel), bool> isProblem, string what)
+        string Line(string problem, Func<(ProfileChannel Entry, string Label, IChannel? Channel), bool> hasProblem)
         {
-            var labels = all.Where(isProblem).Select(c => c.Label).ToList();
-            return labels.Count == 0 ? string.Empty : $"{string.Join(", ", labels)}: {what}";
+            var labels = all.Where(hasProblem).Select(c => c.Label).ToList();
+            return labels.Count == 0 ? string.Empty : $"• {problem}: {string.Join(", ", labels)}";
         }
     }
 
