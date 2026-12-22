@@ -1958,7 +1958,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Start logging to device — {inputs} channel(s) at {rate} Hz");
         // The power-on that a stream start sends too, for a device connected without it.
         try { device.TurnDeviceOn(); }
-        catch { /* best-effort; the start reports a device that cannot log */ }
+        catch (Exception ex)
+        {
+            // The start reports a device that cannot log.
+            AppLogger.Instance.Warning(ex, "Mobile: the power-on before the log start failed");
+        }
         _ = StartDeviceLogAsync(device, rate, inputs);
     }
 
