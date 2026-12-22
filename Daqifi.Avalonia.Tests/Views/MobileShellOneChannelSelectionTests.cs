@@ -468,6 +468,9 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
             _shell.StreamToggleCommand.Execute(null);
 
             _shell.Channels[0].IsSelected = true;   // still off: Core holds the default
+
+            // No start comes any more, so the status must not promise one.
+            Assert.Equal("The channels changed. Tap Start to stream.", _shell.Status);
         }
         finally
         {
