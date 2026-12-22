@@ -378,7 +378,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session"));
 
         static DataPoint[] Displayed(PlotModel model) =>
-            Assert.IsAssignableFrom<IEnumerable<DataPoint>>(Assert.IsType<LineSeries>(Assert.Single(model.Series)).ItemsSource).ToArray();
+            Assert.IsAssignableFrom<IEnumerable<DataPoint>>(Assert.IsAssignableFrom<LineSeries>(Assert.Single(model.Series)).ItemsSource).ToArray();
         var detail = Displayed(logger.PlotModel);
         Assert.Equal(505 + 3, detail.Length);
         Assert.Equal(detail, Displayed(logger.MinimapPlotModel));
@@ -420,7 +420,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
 
         foreach (var plot in new[] { logger.PlotModel, logger.MinimapPlotModel })
         {
-            var points = Assert.IsAssignableFrom<IEnumerable<DataPoint>>(Assert.IsType<LineSeries>(Assert.Single(plot.Series)).ItemsSource).ToList();
+            var points = Assert.IsAssignableFrom<IEnumerable<DataPoint>>(Assert.IsAssignableFrom<LineSeries>(Assert.Single(plot.Series)).ItemsSource).ToList();
             Assert.InRange(points.Count, 2, 4001);
             Assert.Equal(holeMs == 0 ? 0 : 1, points.Count(p => double.IsNaN(p.X)));
             if (holeMs > 0)
@@ -452,7 +452,7 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
 
         foreach (var plot in new[] { logger.PlotModel, logger.MinimapPlotModel })
         {
-            var line = Assert.IsType<LineSeries>(Assert.Single(plot.Series));
+            var line = Assert.IsAssignableFrom<LineSeries>(Assert.Single(plot.Series));
             var points = Assert.IsAssignableFrom<IEnumerable<DataPoint>>(line.ItemsSource).ToList();
             var split = points.FindIndex(p => double.IsNaN(p.X));
             Assert.Equal(1, points.Count(p => double.IsNaN(p.X)));

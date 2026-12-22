@@ -30,14 +30,12 @@ public sealed class SdDownloadDropTeardownTests
 {
     private const string FileName = "log_20261206_120000.bin";
 
-    /// <summary>The bar from the issue. The teardown itself must take far less.</summary>
-    private static readonly TimeSpan Promptly = TimeSpan.FromSeconds(1);
-
     /// <summary>
-    /// How long a setup step may take: the download ending on its cancel, or the device reporting
-    /// the link lost. These steps are not what the tests measure, and on a loaded CI runner they
-    /// took more than 1 s (a TimeoutException at the cancelled download's wait). The limit only
-    /// stops a hang. The teardown itself is still held to <see cref="Promptly"/>.
+    /// How long a step may take. The limit only stops a hang: no test here judges a time, because
+    /// on a loaded CI runner a step that is ready at once can wait more than 1 s for a thread
+    /// (#1294). Each test instead holds something (the read, or the closing link) until it ends,
+    /// so code that waits for that thing never finishes its step. It is shorter than the 20 s after
+    /// which Core gives up on a silent card, so that cannot pass for the cancel.
     /// </summary>
     private static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(15);
 
@@ -45,29 +43,31 @@ public sealed class SdDownloadDropTeardownTests
     public async Task The_drop_teardown_does_not_wait_for_a_cancelled_SD_download()
     {
         var (device, transport) = ConnectedBoard();
+        var letGo = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
             using var cancel = new CancellationTokenSource();
             device.ConnectionLost += (_, _) => cancel.Cancel();
+            transport.OnDisconnectAsync = () => letGo.Task;
             var download = Task.Run(() => device.DownloadSdCardFileAsync(FileName, null, cancel.Token));
-            await UntilTheBoardWasAskedForTheFile(transport, download);
+            await UntilTheDownloadWaitsInItsRead(transport, download);
 
             // The unplug: the link reports itself gone. Core reports the device lost, and the
             // ConnectionLost handler cancels the download, as the importer does.
             transport.Disconnect();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(StepTimeout));
 
-            // What ConnectionManager's drop teardown calls on the UI thread.
-            var clock = Stopwatch.StartNew();
-            device.Disconnect();
-            clock.Stop();
+            // What ConnectionManager's drop teardown calls on the UI thread. The read is still
+            // parked and the link cannot finish closing, so a teardown that waits never returns.
+            await TheTeardownEnds(device);
 
-            Assert.True(clock.Elapsed < Promptly, $"The teardown blocked for {clock.Elapsed}.");
+            Assert.False(transport.AsyncRead!.IsCompleted, "The parked read ended before the teardown did.");
             Assert.False(device.IsConnected);
         }
         finally
         {
             // Ends the parked read, so the release that runs on the pool can finish.
+            letGo.TrySetResult();
             transport.Dispose();
         }
     }
@@ -90,7 +90,7 @@ public sealed class SdDownloadDropTeardownTests
             using var cancel = new CancellationTokenSource();
             device.ConnectionLost += (_, _) => cancel.Cancel();
             var download = Task.Run(() => device.DownloadSdCardFileAsync(FileName, null, cancel.Token));
-            await UntilTheBoardWasAskedForTheFile(transport, download);
+            await UntilTheDownloadWaitsInItsRead(transport, download);
             transport.Disconnect();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(StepTimeout));
             device.Disconnect();
@@ -134,11 +134,8 @@ public sealed class SdDownloadDropTeardownTests
             transport.Disconnect();
             await lost.Task.WaitAsync(StepTimeout);
 
-            // On a worker, so a regression fails here instead of hanging on the held close.
-            var teardown = Task.Run(device.Disconnect);
-            var ended = await Task.WhenAny(teardown, Task.Delay(Promptly)) == teardown;
+            await TheTeardownEnds(device);
 
-            Assert.True(ended, "The teardown waited for the link to close.");
             Assert.False(device.IsConnected);
         }
         finally
@@ -161,7 +158,7 @@ public sealed class SdDownloadDropTeardownTests
             using var cancel = new CancellationTokenSource();
             device.ConnectionLost += (_, _) => cancel.Cancel();
             var download = Task.Run(() => device.DownloadSdCardFileAsync(FileName, null, cancel.Token));
-            await UntilTheBoardWasAskedForTheFile(transport, download);
+            await UntilTheDownloadWaitsInItsRead(transport, download);
             transport.Disconnect();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(StepTimeout));
             device.Disconnect();
@@ -181,7 +178,8 @@ public sealed class SdDownloadDropTeardownTests
 
     /// <summary>
     /// #1252: the SD pane's Cancel relies on this. A cancel while the board is still connected ends
-    /// Core's download at once, also while its read is parked on a card that sends nothing.
+    /// Core's download at once, also while its read is parked on a card that sends nothing: the
+    /// download ends and the read is still waiting.
     /// </summary>
     [Fact]
     public async Task A_cancel_ends_the_download_at_once_while_its_read_is_parked()
@@ -191,14 +189,12 @@ public sealed class SdDownloadDropTeardownTests
         {
             using var cancel = new CancellationTokenSource();
             var download = Task.Run(() => device.DownloadSdCardFileAsync(FileName, null, cancel.Token));
-            await UntilTheBoardWasAskedForTheFile(transport, download);
+            await UntilTheDownloadWaitsInItsRead(transport, download);
 
-            var clock = Stopwatch.StartNew();
             await cancel.CancelAsync();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(StepTimeout));
-            clock.Stop();
 
-            Assert.True(clock.Elapsed < Promptly, $"The cancelled download took {clock.Elapsed} to end.");
+            Assert.False(transport.AsyncRead!.IsCompleted, "The read ended, so the cancel is not proved to end the download.");
             Assert.True(device.IsConnected);
         }
         finally
@@ -271,14 +267,27 @@ public sealed class SdDownloadDropTeardownTests
         return (device, transport);
     }
 
-    private static async Task UntilTheBoardWasAskedForTheFile(ScriptedReplyTransport transport, Task download)
+    /// <summary>
+    /// Runs the teardown on a worker, so one that waits for the held link fails here instead of
+    /// hanging the test.
+    /// </summary>
+    private static async Task TheTeardownEnds(UsbStreamingDevice device)
+    {
+        var teardown = Task.Run(device.Disconnect);
+        Assert.True(
+            await Task.WhenAny(teardown, Task.Delay(StepTimeout)) == teardown,
+            "The teardown waited for the old link.");
+        await teardown;
+    }
+
+    private static async Task UntilTheDownloadWaitsInItsRead(ScriptedReplyTransport transport, Task download)
     {
         var get = ScpiMessageProducer.GetSdFile(FileName).Data.Trim();
         var clock = Stopwatch.StartNew();
-        while (!transport.Commands.Contains(get))
+        while (!transport.Commands.Contains(get) || transport.AsyncRead is null)
         {
-            Assert.False(download.IsCompleted, $"The download ended before it asked for the file: {download.Exception}");
-            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), "The download never asked for the file.");
+            Assert.False(download.IsCompleted, $"The download ended before it waited for the file: {download.Exception}");
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), "The download never waited for the file.");
             await Task.Delay(20);
         }
     }

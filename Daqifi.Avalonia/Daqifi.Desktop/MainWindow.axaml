@@ -637,10 +637,35 @@
                     <local:InvokableTabItem AutomationProperties.Name="Live Graph"
                                             ToolTip.Tip="{OnPlatform 'Live Graph (Ctrl+1)', macOS='Live Graph (⌘1)'}">
                         <local:InvokableTabItem.Header>
-                            <StackPanel Width="76" Margin="0,14,0,14">
-                                <i:Icon Value="mdi-chart-timeline-variant" FontSize="24" HorizontalAlignment="Center"/>
-                                <TextBlock Text="Live Graph" Classes="navTabHeaderLabel"/>
-                            </StackPanel>
+                            <Panel Width="76">
+                                <StackPanel Margin="0,14,0,14">
+                                    <i:Icon Value="mdi-chart-timeline-variant" FontSize="24" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="Live Graph" Classes="navTabHeaderLabel"/>
+                                </StackPanel>
+                                <!-- A recording runs (#1265): the header's red dot and clock, seen from
+                                     every pane. In the space under the label, so no tab moves. The
+                                     dot has the name: the peer of a TextBlock reads only its text. -->
+                                <StackPanel x:Name="RailRecording"
+                                            Orientation="Horizontal"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Bottom"
+                                            Margin="0,0,0,1"
+                                            IsVisible="{Binding IsRecording}">
+                                    <Ellipse Width="6" Height="6"
+                                             Fill="{DynamicResource StatusRed}"
+                                             Margin="0,0,4,0"
+                                             VerticalAlignment="Center"
+                                             AutomationProperties.Name="Recording"
+                                             AutomationProperties.ControlTypeOverride="Image"
+                                             AutomationProperties.AccessibilityView="Content"/>
+                                    <TextBlock Text="{Binding LoggingElapsed}"
+                                               FontFamily="{DynamicResource MonoFontFamily}"
+                                               FontSize="10"
+                                               Foreground="{DynamicResource TextSecondary}"
+                                               VerticalAlignment="Center"
+                                               AutomationProperties.AutomationId="RailRecordingText"/>
+                                </StackPanel>
+                            </Panel>
                         </local:InvokableTabItem.Header>
                         <ContentControl Content="{Binding}">
                             <ContentControl.ContentTemplate>

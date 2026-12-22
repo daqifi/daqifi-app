@@ -249,8 +249,10 @@ public sealed class LoggingManagerProfilesTests : IDisposable
     /// save works.
     /// </summary>
     /// <remarks>
-    /// The bound here is many times the wait in the code, so that a busy test machine cannot make
-    /// it fail, and still far below the ten seconds that froze the window.
+    /// The save runs on this thread and returns while the lock is still held, so it gave up by
+    /// itself. The check of the wait in the code keeps that short. The clock is only for a wait that
+    /// does not use that value: it is below the ten seconds that froze the window, and far above the
+    /// wait in the code, so that a busy test machine cannot make it fail (#1315).
     /// </remarks>
     [Fact]
     public void A_save_while_another_window_holds_the_lock_fails_soon_and_can_be_tried_again()
@@ -266,7 +268,8 @@ public sealed class LoggingManagerProfilesTests : IDisposable
         }
 
         Assert.False(savedWhileLocked);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3), $"The save blocked for {clock.Elapsed}.");
+        Assert.InRange(Daqifi.Desktop.Helpers.AppDataFile.WriteLockWait, TimeSpan.Zero, TimeSpan.FromSeconds(1));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(8), $"The save blocked for {clock.Elapsed}.");
         Assert.Empty(manager.SubscribedProfiles);
 
         Assert.True(manager.SubscribeProfile(profile));

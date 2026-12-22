@@ -182,6 +182,36 @@ public sealed class StreamStallWarningTests : IDisposable
         Assert.Equal("", _viewModel.StreamStallMessage);
     }
 
+    /// <summary>
+    /// #1262: on firmware 3.9.1 the board's WiFi console can stop answering at the stream start, and
+    /// no sample comes. STOP and START do not bring it back; switching the board off and on does.
+    /// A USB stream keeps the STOP and START line.
+    /// </summary>
+    [Theory]
+    [InlineData(ConnectionType.Wifi,
+        "No data yet. The device may have stopped answering. Push STOP. " +
+        "Switch the device off and then on, wait 30 s, and connect again.")]
+    [InlineData(ConnectionType.Usb,
+        "No data yet. Check the device connection, then press STOP and START again.")]
+    public void A_stream_with_no_first_sample_names_the_step_for_its_connection(
+        ConnectionType connectionType, string expected)
+    {
+        _viewModel.ConnectedDevices.Remove(_device);
+        _viewModel.ActiveInputChannels.Clear();
+        var device = new RecordingStreamingDevice("Nq1-FIRST-1262", connectionType);
+        _viewModel.ConnectedDevices.Add(device);
+        _viewModel.ActiveInputChannels.Add(new FakeChannel("AI0", device.DeviceSerialNo));
+        _viewModel.IsLogging = true;
+
+        var announced = AnnouncementsOf(nameof(DaqifiViewModel.FirstSampleOverdueHint));
+        _clock.Advance(DaqifiViewModel.FirstSampleHintDelay);
+        Tick();
+
+        Assert.True(_viewModel.IsFirstSampleOverdue);
+        Assert.Equal(expected, _viewModel.FirstSampleOverdueHint);
+        Assert.NotEmpty(announced);
+    }
+
     /// <summary>Starts a stream and has the device send frames for 2 s.</summary>
     private void StartStreamWithFrames()
     {

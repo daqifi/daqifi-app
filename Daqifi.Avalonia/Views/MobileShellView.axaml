@@ -138,6 +138,8 @@
 		     (#783). With no device it takes only its own height, plus whatever height the other
 		     rows leave, so the scan button, the IP row and the status always fit first. -->
 		<Style Selector="Panel.plotArea">
+			<Setter Property="Grid.Row" Value="1"/>
+			<Setter Property="Grid.ColumnSpan" Value="2"/>
 			<Setter Property="MinHeight" Value="360"/>
 			<Setter Property="Margin" Value="0,0,0,10"/>
 		</Style>
@@ -293,8 +295,36 @@
 		<Style Selector="views|MobileShellView.short Border.shellRoot.disconnected">
 			<Setter Property="Padding" Value="0,0,0,4"/>
 		</Style>
-		<Style Selector="Border.shellRoot.connected StackPanel.brand, views|MobileShellView.short StackPanel.brand, views|MobileShellView.short Panel.plotArea.noDevice">
+		<Style Selector="Border.shellRoot.connected StackPanel.brand, views|MobileShellView.noRoomForBadge StackPanel.brand, views|MobileShellView.short StackPanel.brand, views|MobileShellView.short Panel.plotArea.noDevice:not(.firstUse)">
 			<Setter Property="IsVisible" Value="False"/>
+		</Style>
+		<Style Selector="Panel.cardBody">
+			<Setter Property="Margin" Value="16,12"/>
+		</Style>
+		<Style Selector="StackPanel#FirstUseSteps">
+			<Setter Property="Spacing" Value="12"/>
+			<Setter Property="VerticalAlignment" Value="Center"/>
+		</Style>
+		<Style Selector="Border.stepNumber">
+			<Setter Property="Width" Value="26"/>
+			<Setter Property="Height" Value="26"/>
+			<Setter Property="CornerRadius" Value="13"/>
+			<Setter Property="Background" Value="{DynamicResource SurfaceActive}"/>
+			<Setter Property="VerticalAlignment" Value="Top"/>
+		</Style>
+		<Style Selector="Border.stepNumber > TextBlock">
+			<Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+			<Setter Property="FontWeight" Value="SemiBold"/>
+			<Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+			<Setter Property="HorizontalAlignment" Value="Center"/>
+			<Setter Property="VerticalAlignment" Value="Center"/>
+		</Style>
+		<Style Selector="TextBlock.step">
+			<Setter Property="Grid.Column" Value="1"/>
+			<Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
+			<Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+			<Setter Property="TextWrapping" Value="Wrap"/>
+			<Setter Property="VerticalAlignment" Value="Center"/>
 		</Style>
 		<!-- See UpdateLayoutClasses: with large text the scan results and the status come first. -->
 		<Style Selector="views|MobileShellView.noRoomForBadge mobile|MobileEmptyState Border.emptyBadge">
@@ -305,8 +335,12 @@
 		<Style Selector="views|MobileShellView.short Button.scanToggle">
 			<Setter Property="Margin" Value="0,12,0,8"/>
 		</Style>
+		<Style Selector="Panel.usbRow">
+			<Setter Property="Grid.ColumnSpan" Value="2"/>
+		</Style>
 		<Style Selector="Grid.belowPlot">
 			<Setter Property="Grid.Row" Value="2"/>
+			<Setter Property="Grid.ColumnSpan" Value="2"/>
 		</Style>
 		<Style Selector="views|MobileShellView.short Grid.belowPlot.noDevice">
 			<Setter Property="Grid.Row" Value="1"/>
@@ -348,15 +382,50 @@
 			<Setter Property="Grid.Column" Value="1"/>
 			<Setter Property="Margin" Value="8,0,0,0"/>
 		</Style>
-		<Style Selector="views|MobileShellView.stackAddress StackPanel.portAndConnect">
+		<Style Selector="views|MobileShellView.stackAddress StackPanel.portAndConnect, views|MobileShellView.guideBeside Grid.belowPlot.firstUse StackPanel.portAndConnect">
 			<Setter Property="Grid.Row" Value="1"/>
 			<Setter Property="Grid.Column" Value="0"/>
 			<Setter Property="HorizontalAlignment" Value="Right"/>
 			<Setter Property="Margin" Value="0,8,0,0"/>
 		</Style>
 
+		<!-- The first-use steps on a short screen (#1270). They are under the IP row, so that they do
+		     not push the status or the IP box down. In phone landscape there is width for a second
+		     column ("guideBeside", set by the code-behind): the steps are then beside the status, the
+		     IP row and the USB button, and all of them show without a scroll. -->
+		<Style Selector="views|MobileShellView.short Panel.plotArea.firstUse">
+			<Setter Property="Grid.Row" Value="2"/>
+			<Setter Property="Margin" Value="0,4,0,0"/>
+		</Style>
+		<Style Selector="views|MobileShellView.guideBeside Panel.plotArea.firstUse">
+			<Setter Property="Grid.Row" Value="1"/>
+			<Setter Property="Grid.RowSpan" Value="3"/>
+			<Setter Property="Grid.Column" Value="1"/>
+			<Setter Property="Grid.ColumnSpan" Value="1"/>
+			<Setter Property="Width" Value="320"/>
+			<Setter Property="Margin" Value="16,0,0,0"/>
+		</Style>
+		<Style Selector="views|MobileShellView.guideBeside Grid.belowPlot.firstUse, views|MobileShellView.guideBeside Panel.usbRow.firstUse">
+			<Setter Property="Grid.ColumnSpan" Value="1"/>
+		</Style>
+		<!-- About half the width, so the longest scan result has four lines there. -->
+		<Style Selector="views|MobileShellView.guideBeside Grid.belowPlot.firstUse TextBlock.status.noDevice">
+			<Setter Property="MinHeight" Value="{DynamicResource MinHeightStatus}"/>
+		</Style>
+		<Style Selector="views|MobileShellView.short TextBlock.step">
+			<Setter Property="FontSize" Value="{DynamicResource FontSizeLabel}"/>
+		</Style>
+		<Style Selector="views|MobileShellView.short StackPanel#FirstUseSteps">
+			<Setter Property="Spacing" Value="7"/>
+			<Setter Property="VerticalAlignment" Value="Top"/>
+		</Style>
+		<Style Selector="views|MobileShellView.short Panel.cardBody">
+			<Setter Property="Margin" Value="14,7"/>
+		</Style>
+
 		<!-- Recording outcome banner: neutral while the samples are being committed, green once
-		     they are confirmed in SQLite, amber when nothing is confirmed saved. -->
+		     they are confirmed in SQLite, amber when nothing is confirmed saved or when the
+		     recording ended early (#1283). -->
 		<Style Selector="Border.recordOutcome">
 			<Setter Property="BorderBrush" Value="{DynamicResource StatusAmber}"/>
 		</Style>
@@ -478,8 +547,8 @@
 		     screen instead of staying a 360 px strip. When the rows do not fit (a phone, or the
 		     channel picker on a short screen) the * row falls back to the plot's MinHeight and
 		     the page scrolls, which is what the phone did before. -->
-		<Grid x:Name="ShellColumn" MaxWidth="1100" RowDefinitions="Auto,*,Auto">
-			<StackPanel Grid.Row="0">
+		<Grid x:Name="ShellColumn" MaxWidth="1100" RowDefinitions="Auto,*,Auto,Auto" ColumnDefinitions="*,Auto">
+			<StackPanel Grid.Row="0" Grid.ColumnSpan="2">
 				<!-- The logo and version only while no device is connected (#796). Connected, the
 				     device bar names what the phone holds, and the plot takes this height. -->
 				<StackPanel Spacing="6" Classes="brand">
@@ -630,7 +699,7 @@
 				     close button lets the user remove it before then (#984). -->
 				<Panel Classes="recordOutcomeHost">
 				<Border IsVisible="{Binding HasRecordingOutcome}"
-				        Classes="recordOutcome" Classes.saved="{Binding RecordingSaved}"
+				        Classes="recordOutcome" Classes.saved="{Binding ShowRecordingSuccess}"
 				        Classes.saving="{Binding IsSavingRecording}"
 				        Background="{DynamicResource SurfaceRaised}" BorderThickness="1"
 				        CornerRadius="12" Padding="14,10" Margin="0,0,0,10">
@@ -638,7 +707,7 @@
 						<i:Icon Grid.Column="0" Value="mdi-progress-upload" FontSize="20" VerticalAlignment="Center"
 						        Foreground="{DynamicResource TextSecondary}" IsVisible="{Binding IsSavingRecording}" />
 						<i:Icon Grid.Column="0" Value="mdi-check-circle" FontSize="20" VerticalAlignment="Center"
-						        Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding RecordingSaved}" />
+						        Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding ShowRecordingSuccess}" />
 						<i:Icon Grid.Column="0" Value="mdi-alert-circle-outline" FontSize="20" VerticalAlignment="Center"
 						        Foreground="{DynamicResource StatusAmber}" IsVisible="{Binding ShowRecordingWarning}" />
 						<!-- A saved result is a tap that opens Logged Data, IN THIS APP, where the session is
@@ -748,7 +817,7 @@
 
 			<!-- Keep the Live Graph placeholder (#10) unless a short screen needs its
 			     space for discovery (#1049). The live plot always shows while streaming. -->
-			<Panel x:Name="PlotArea" Grid.Row="1" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}">
+			<Panel x:Name="PlotArea" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}" Classes.firstUse="{Binding IsFirstUse}">
 				<!-- The plot draws its own text, so it takes the sizes from the tokens that follow the
 				     Android font size (#865). -->
 				<views:LivePlot x:Name="Plot" IsVisible="{Binding IsStreaming}"
@@ -763,9 +832,22 @@
 				     in the strip ends before the result pill and REC (#1152, review of PR #1156). -->
 				<StackPanel x:Name="RecRow" Orientation="Horizontal" Spacing="6"
 				            HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,0">
+				<!-- LIVE (#1230): a drag, a pinch or a long press on the plot holds it for a closer look.
+				     A tap here, or a double tap on the plot, goes back to the moving trace. In the REC
+				     row, so the sample count in the strip ends before it too. -->
+				<Button Classes="plotPill livePill" IsVisible="{Binding #Plot.IsFrozen}"
+				        Click="OnResumeLiveTapped"
+				        AutomationProperties.Name="Back to the live trace">
+					<StackPanel Orientation="Horizontal" Spacing="4">
+						<i:Icon Value="mdi-play" FontSize="14" VerticalAlignment="Center"
+						        Foreground="{DynamicResource StatusGreen}" />
+						<TextBlock Text="LIVE" VerticalAlignment="Center"
+						           FontSize="{DynamicResource FontSizeSmall}" FontWeight="Bold" />
+					</StackPanel>
+				</Button>
 				<Panel Classes="compactOutcome">
 					<Button Classes="plotPill outcomePill"
-					        Classes.saved="{Binding RecordingSaved}" Classes.saving="{Binding IsSavingRecording}"
+					        Classes.saved="{Binding ShowRecordingSuccess}" Classes.saving="{Binding IsSavingRecording}"
 					        IsVisible="{Binding HasRecordingOutcome}" MaxWidth="240"
 					        Click="OnRecordingOutcomeTapped"
 					        AutomationProperties.Name="{Binding RecordingOutcome}"
@@ -776,7 +858,7 @@
 							<i:Icon Value="mdi-progress-upload" FontSize="14" VerticalAlignment="Center"
 							        Foreground="{DynamicResource TextSecondary}" IsVisible="{Binding IsSavingRecording}" />
 							<i:Icon Value="mdi-check-circle" FontSize="14" VerticalAlignment="Center"
-							        Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding RecordingSaved}" />
+							        Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding ShowRecordingSuccess}" />
 							<i:Icon Value="mdi-alert-circle-outline" FontSize="14" VerticalAlignment="Center"
 							        Foreground="{DynamicResource StatusAmber}" IsVisible="{Binding ShowRecordingWarning}" />
 							<TextBlock Grid.Column="1" Text="{Binding RecordingOutcome}"
@@ -828,15 +910,48 @@
 				        Background="{DynamicResource Surface}"
 				        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
 				        CornerRadius="12">
+					<!-- At least as high as the first-use steps were, so that the IP row does not move
+					     when a scan hides them and brings them back (#783, #1270). -->
+					<Panel Classes="cardBody" MinHeight="{Binding #FirstUseSteps.Bounds.Height}">
 					<mobile:MobileEmptyState HorizontalAlignment="Center" VerticalAlignment="Center"
-					                         Margin="16,0"
-					                         Icon="mdi-chart-line-variant"
+					                         IsVisible="{Binding !ShowFirstUseGuide}"
+					                         ShowProgress="{Binding IsScanning}"
+					                         Icon="{Binding PlotPlaceholderIcon}"
 					                         Title="{Binding PlotPlaceholderTitle}"
 					                         Body="{Binding PlotPlaceholderDetail}" />
+					<!-- First use (#1270): a new Nyquist is on no network that the phone knows. It makes
+					     its own, and the user must join it before a scan can find the device. The text
+					     must be correct on an iPhone too. -->
+					<StackPanel x:Name="FirstUseSteps" IsVisible="{Binding ShowFirstUseGuide}" MaxWidth="420"
+					            HorizontalAlignment="Center">
+						<TextBlock Text="{Binding PlotPlaceholderTitle}"
+						           HorizontalAlignment="Center"
+						           FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
+						           Foreground="{DynamicResource TextTertiary}" />
+						<Grid RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="Auto,*"
+						      RowSpacing="8" ColumnSpacing="12">
+							<Border Classes="stepNumber"><TextBlock Text="1" /></Border>
+							<TextBlock Classes="step" Text="Switch the Nyquist on." />
+							<Border Grid.Row="1" Classes="stepNumber"><TextBlock Text="2" /></Border>
+							<TextBlock Grid.Row="1" Classes="step"
+							           Text="In WiFi settings, join the network that starts with DAQiFi." />
+							<Border Grid.Row="2" Classes="stepNumber"><TextBlock Text="3" /></Border>
+							<TextBlock Grid.Row="2" Classes="step" Text="Come back and tap Scan." />
+						</Grid>
+						<!-- Android only: iOS lets an app open only its own page in Settings. -->
+						<Button x:Name="WifiSettingsButton" Content="Open WiFi settings"
+						        HorizontalAlignment="Center"
+						        Theme="{StaticResource PillButton}" MinHeight="44" Padding="20,0"
+						        FontSize="{DynamicResource FontSizeSmall}"
+						        Foreground="{DynamicResource Accent}" BorderBrush="{DynamicResource Accent}"
+						        IsVisible="{Binding CanOpenWifiSettings}"
+						        Command="{Binding OpenWifiSettingsCommand}" />
+					</StackPanel>
+					</Panel>
 				</Border>
 			</Panel>
 
-			<Grid Classes="belowPlot" Classes.noDevice="{Binding !IsConnected}" RowDefinitions="Auto,Auto,Auto,Auto">
+			<Grid Classes="belowPlot" Classes.noDevice="{Binding !IsConnected}" Classes.firstUse="{Binding IsFirstUse}" RowDefinitions="Auto,Auto,Auto">
 				<ScrollViewer Classes="results" IsVisible="{Binding ShowDeviceList}">
 					<ItemsControl ItemsSource="{Binding Devices}">
 						<ItemsControl.ItemTemplate>
@@ -920,26 +1035,26 @@
 				           TextWrapping="Wrap" LineHeight="{DynamicResource LineHeightLabel}"
 				           FontSize="{DynamicResource FontSizeLabel}"
 				           IsVisible="{Binding !IsWaitingForFirstSample}" />
-
-				<!-- Experimental USB (OTG) connect — shown only on Android (a
-				     USB-host connector is registered). Connects the attached DAQiFi
-				     over USB-CDC and registers it, lighting up SD offload in the
-				     Storage tab. StatusAmber signals the experimental path.
-				     See docs/mobile-usb-feasibility.md. Hidden while a device is connected,
-				     for the same reason as the IP row (#799). The outer panel hides the 8 px gap
-				     on platforms without USB. -->
-				<Panel Grid.Row="3" Margin="0,8,0,0" IsVisible="{Binding IsUsbAvailable}">
-					<Button x:Name="UsbConnectButton" Content="CONNECT VIA USB (OTG)"
-					        Command="{Binding ConnectUsbCommand}"
-					        IsVisible="{Binding !IsConnected}"
-					        HorizontalAlignment="Stretch"
-					        HorizontalContentAlignment="Center"
-					        Margin="0,2,0,0" Padding="0,12"
-					        FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
-					        Foreground="{DynamicResource Surface}"
-					        Background="{DynamicResource StatusAmber}" CornerRadius="8" />
-				</Panel>
 			</Grid>
+
+			<!-- Experimental USB (OTG) connect — shown only on Android (a
+			     USB-host connector is registered). Connects the attached DAQiFi
+			     over USB-CDC and registers it, lighting up SD offload in the
+			     Storage tab. StatusAmber signals the experimental path.
+			     See docs/mobile-usb-feasibility.md. Hidden while a device is connected,
+			     for the same reason as the IP row (#799). In a row of its own, so
+			     that the first-use steps can be above or beside it (#1270). -->
+			<Panel Grid.Row="3" Classes="usbRow" Classes.firstUse="{Binding IsFirstUse}" IsVisible="{Binding IsUsbAvailable}">
+				<Button x:Name="UsbConnectButton" Content="CONNECT VIA USB (OTG)"
+				        Command="{Binding ConnectUsbCommand}"
+				        IsVisible="{Binding !IsConnected}"
+				        HorizontalAlignment="Stretch"
+				        HorizontalContentAlignment="Center"
+				        Margin="0,10,0,0" Padding="0,12"
+				        FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
+				        Foreground="{DynamicResource Surface}"
+				        Background="{DynamicResource StatusAmber}" CornerRadius="8" />
+			</Panel>
 		</Grid>
 		</ScrollViewer>
 	</Border>

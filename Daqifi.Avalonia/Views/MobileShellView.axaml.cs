@@ -39,9 +39,15 @@ public partial class MobileShellView : UserControl
     /// <see cref="PlotLogger.REDRAW_INTERVAL_MS"/>, at least <see cref="RedrawCostFactor"/> times
     /// what the last redraw cost, and never more than <see cref="PlotLogger.MAX_REDRAW_INTERVAL_MS"/>.
     /// </summary>
-    internal static bool IsRedrawDue(long nowMs, long lastRedrawMs, double lastRenderMs) =>
-        nowMs - lastRedrawMs >= Math.Clamp((long)Math.Ceiling(lastRenderMs * RedrawCostFactor),
-            PlotLogger.REDRAW_INTERVAL_MS, PlotLogger.MAX_REDRAW_INTERVAL_MS);
+    internal static bool IsRedrawDue(long nowMs, long lastRedrawMs, double lastRenderMs, bool frozen = false) =>
+        nowMs - lastRedrawMs >= (frozen ? FrozenRedrawIntervalMs : Math.Clamp((long)Math.Ceiling(lastRenderMs * RedrawCostFactor),
+            PlotLogger.REDRAW_INTERVAL_MS, PlotLogger.MAX_REDRAW_INTERVAL_MS));
+
+    /// <summary>
+    /// The redraw interval of a frozen plot (#1230): only the sample count changes, and the plot
+    /// shapes it anew four times a second. A pan, a pinch or the cursor redraws the plot at once.
+    /// </summary>
+    internal const long FrozenRedrawIntervalMs = 250;
 
     private readonly DispatcherTimer _renderTimer;
     private readonly ViewAttachmentLifetime<MobileShellViewModel> _lifetime;
@@ -132,7 +138,7 @@ public partial class MobileShellView : UserControl
 
         _trace?.Tick(Stopwatch.GetTimestamp(), Plot.RenderCount, Plot.LastRenderMs);
         var now = Environment.TickCount64;
-        if (!force && !IsRedrawDue(now, _lastRedrawMs, Plot.LastRenderMs))
+        if (!force && !IsRedrawDue(now, _lastRedrawMs, Plot.LastRenderMs, Plot.IsFrozen))
         {
             _trace?.Skipped();
             return;
@@ -185,6 +191,9 @@ public partial class MobileShellView : UserControl
         ViewModel.DismissRecordingOutcomeCommand.Execute(null);
         if (saved) { RaiseEvent(new RoutedEventArgs(OpenLoggedDataRequestedEvent)); }
     }
+
+    /// <summary>The LIVE pill (#1230): the plot goes back to the moving trace.</summary>
+    private void OnResumeLiveTapped(object? sender, RoutedEventArgs e) => Plot.ResumeLive();
 
     private void OnViewModelReplaced(MobileShellViewModel previous, MobileShellViewModel next)
     {
@@ -325,7 +334,11 @@ public partial class MobileShellView : UserControl
         // before the user types. Changing the text must never move a button (#1050).
         Classes.Set("stackAddress", size.Width < 400 * scale);
         // Use the actual viewport: the keyboard can make even a portrait phone short.
-        Classes.Set("short", size.Height < 460 * scale);
+        var isShort = size.Height < 460 * scale;
+        Classes.Set("short", isShort);
+        // The first-use steps take 336 px. The IP row and a scan result of four lines need the rest,
+        // so a portrait phone with its keyboard open does not get the second column (#1270).
+        Classes.Set("guideBeside", isShort && size.Width >= 640);
         // With large text a portrait phone has no room for the empty plot card's badge: it pushed a
         // scan result and the status line under the fold (#1217). The card then shows only its text.
         Classes.Set("noRoomForBadge", size.Height < 600 * scale);
@@ -389,6 +402,12 @@ public partial class MobileShellView : UserControl
         _lifetime.Attached();
     }
 
+    /// <summary>
+    /// True while the Android head destroys an activity that Android makes again at once for a
+    /// configuration change (#1282). The view goes to the next activity with its view model.
+    /// </summary>
+    public static bool KeepOnDetach { get; set; }
+
     /// <remarks>
     /// The activity is gone, so the stream stops and the device is released, as it did before
     /// #763. The foreground service keeps a stream alive across HOME and the app switcher, where
@@ -397,7 +416,7 @@ public partial class MobileShellView : UserControl
     /// </remarks>
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        _lifetime.Detached();
+        _lifetime.Detached(keep: KeepOnDetach);
         base.OnDetachedFromVisualTree(e);
     }
 

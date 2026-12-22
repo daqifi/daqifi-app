@@ -105,10 +105,14 @@ public sealed class PlotModelFactory
             Maximum = 1.1,
             MinimumPadding = 0.1,
             MaximumPadding = 0.1,
+            // The range is fixed. With no analog axis this is the axis under the pointer, and the
+            // wheel must then change only the time.
+            IsZoomEnabled = false,
+            IsPanEnabled = false,
             AxisDistance = 5,
             Key = DIGITAL_AXIS_KEY,
             Title = "Digital",
-            // Hidden until a digital series is plotted (issue #776): see ShowDigitalAxisOnlyWhenUsed.
+            // Hidden until a digital series is plotted (issue #776): see ShowValueAxesOnlyWhenUsed.
             IsAxisVisible = false
         };
 
@@ -132,28 +136,39 @@ public sealed class PlotModelFactory
     }
 
     /// <summary>
-    /// Shows the <see cref="DIGITAL_AXIS_KEY"/> axis only while a series is plotted on it (issue #776).
+    /// Shows each value axis only while a visible series is plotted on it (issues #776 and #1278). A
+    /// plot with no visible series keeps its analog axis, so its frame still reads as a plot.
     /// </summary>
     /// <remarks>
-    /// An empty 0 to 1 "Digital" axis beside an all-analog plot is noise, and it takes plot width. A
-    /// hidden OxyPlot axis is left out of the plot margins but still transforms its series, so a
-    /// digital series added later draws correctly once this shows the axis again. The live plot
-    /// (<see cref="PlotLogger"/>) and both Logged Data plots call this after each change to their
-    /// series. It is the one method here that changes a live model; the caller must hold the model's
-    /// lock where the model is shared and invalidate the plot itself.
+    /// An empty 0 to 1 "Digital" axis beside an all-analog plot, or an empty 0 to 100 "Analog (V)"
+    /// axis beside an all-digital one, is noise and takes plot width. A hidden OxyPlot axis is left
+    /// out of the plot margins but still transforms its series, so a series added later draws
+    /// correctly once this shows the axis again. The live plot (<see cref="PlotLogger"/>) and both
+    /// Logged Data plots call this after each change to their series and to which of them show. It is
+    /// the one method here that changes a live model; the caller must hold the model's lock where the
+    /// model is shared and invalidate the plot itself.
     /// </remarks>
-    /// <param name="plotModel">A model whose digital axis has the key <see cref="DIGITAL_AXIS_KEY"/>.</param>
-    public static void ShowDigitalAxisOnlyWhenUsed(PlotModel plotModel)
+    /// <param name="plotModel">A model with the axes <see cref="ANALOG_AXIS_KEY"/> and <see cref="DIGITAL_AXIS_KEY"/>.</param>
+    public static void ShowValueAxesOnlyWhenUsed(PlotModel plotModel)
     {
-        var digitalAxis = plotModel.Axes.FirstOrDefault(axis => axis.Key == DIGITAL_AXIS_KEY);
-        if (digitalAxis == null)
-        {
-            return;
-        }
-
-        digitalAxis.IsAxisVisible = plotModel.Series
+        // Not the echo of the last sweep: it repeats a channel, and it hides later than its channel.
+        bool Used(string key) => plotModel.Series
             .OfType<XYAxisSeries>()
-            .Any(series => series.YAxisKey == DIGITAL_AXIS_KEY);
+            .Any(series => series.IsVisible && series.YAxisKey == key && series.XAxisKey != PlotLogger.SWEEP_ECHO_AXIS_KEY);
+
+        var digitalUsed = Used(DIGITAL_AXIS_KEY);
+        foreach (var axis in plotModel.Axes)
+        {
+            if (axis.Key == DIGITAL_AXIS_KEY)
+            {
+                axis.IsAxisVisible = digitalUsed;
+            }
+            else if (axis.Key == ANALOG_AXIS_KEY)
+            {
+                // The vertical zoom buttons must not move an axis that the user cannot see.
+                axis.IsAxisVisible = axis.IsZoomEnabled = !digitalUsed || Used(ANALOG_AXIS_KEY);
+            }
+        }
     }
 
     /// <summary>
@@ -218,8 +233,9 @@ public sealed class PlotModelFactory
     {
         deviceLabel ??= DeviceLabels.ForStored(null, deviceSerialNo);
 
-        var newLineSeries = new LineSeries
+        var newLineSeries = new ChannelLineSeries
         {
+            IsDigital = type == ChannelType.Digital,
             Title = channelName,
             Tag = (deviceSerialNo, channelName),
             Color = ChannelSeriesColor.ParseOrFallback(color),
@@ -375,12 +391,14 @@ public sealed class PlotModelFactory
     /// </summary>
     /// <param name="color">The series color, matched to its main-plot counterpart.</param>
     /// <param name="downsampled">The downsampled overview points to render.</param>
+    /// <param name="isDigital">True for a digital channel, which draws vertical edges.</param>
     /// <returns>A minimap line series bound to the <see cref="MINIMAP_TIME_AXIS_KEY"/>/<see cref="MINIMAP_Y_AXIS_KEY"/> axes.</returns>
     // @port: Daqifi.Desktop.Logger.PlotModelFactory.CreateMinimapSeries
-    public LineSeries CreateMinimapSeries(OxyColor color, List<DataPoint> downsampled)
+    public LineSeries CreateMinimapSeries(OxyColor color, List<DataPoint> downsampled, bool isDigital = false)
     {
-        return new LineSeries
+        return new ChannelLineSeries
         {
+            IsDigital = isDigital,
             Color = color,
             StrokeThickness = 1,
             ItemsSource = downsampled,

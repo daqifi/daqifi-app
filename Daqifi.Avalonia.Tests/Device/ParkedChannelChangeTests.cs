@@ -182,11 +182,12 @@ public sealed class ParkedChannelChangeTests
         device.AddChannels([ai0]);    // then the profile's channels
         Assert.True(ai1.IsActive, "The disable went out at once, so nothing was parked.");
 
-        var waited = System.Diagnostics.Stopwatch.StartNew();
         await releaseTheDevice();
+
+        // Only stops a hang. AI0 never reads off, so an announcement that waits for it comes after
+        // the ten minutes of the follow-up window (#1315).
         await Task.WhenAll(ai1Off, ai2Off).WaitAsync(Patience);
 
-        Assert.True(waited.Elapsed < TimeSpan.FromSeconds(2), $"Announced only after {waited.Elapsed.TotalSeconds:F1} s.");
         Assert.True(ai0.IsActive);
         Assert.Equal("1", device.LastAdcMask());
     }

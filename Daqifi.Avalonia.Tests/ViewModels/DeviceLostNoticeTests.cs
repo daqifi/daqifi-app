@@ -181,6 +181,37 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
         Assert.Null(ConnectionManager.Instance.LastDroppedDevice);
     }
 
+    /// <summary>
+    /// #1262: a WiFi board whose console stopped answering accepts the next connect and does not
+    /// answer it either. The notice must name the step that brings it back. A USB board does not
+    /// get that step.
+    /// </summary>
+    [Theory]
+    [InlineData(ConnectionType.Wifi, true)]
+    [InlineData(ConnectionType.Usb, false)]
+    public void A_dropped_wifi_device_is_told_to_switch_off_and_on_if_it_does_not_connect(
+        ConnectionType connectionType, bool expectsOffAndOn)
+    {
+        var device = new RecordingStreamingDevice("Nq1-LOST-1262", connectionType);
+        ConnectionManager.Instance.RegisterConnectedDevice(device);
+        _registered.Add(device);
+        _viewModel.ConnectedDevices.Add(device);
+
+        var notice = DropDevice(device);
+
+        const string offAndOn = "To use the device again, connect it from the Devices tab. If it does not " +
+                                "connect, switch the device off and then on, wait 30 s, and connect again.";
+        if (expectsOffAndOn)
+        {
+            Assert.EndsWith(offAndOn, notice.ErrorMessage);
+        }
+        else
+        {
+            Assert.EndsWith("To use the device again, connect it from the Devices tab.", notice.ErrorMessage);
+            Assert.DoesNotContain("off and then on", notice.ErrorMessage);
+        }
+    }
+
     [Fact]
     public void A_drop_during_a_preview_says_nothing_was_recorded()
     {

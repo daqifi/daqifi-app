@@ -287,7 +287,8 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         await downloading.Task.WaitAsync(TimeSpan.FromSeconds(15));
         Assert.True(vm.CanCancelBusyOperation);
         vm.CancelBusyOperationCommand.Execute(null);
-        await export.WaitAsync(TimeSpan.FromSeconds(2));
+        // Only stops a hang: the download waits on its token and on nothing else (#1315).
+        await export.WaitAsync(TimeSpan.FromSeconds(30));
 
         Assert.False(vm.IsBusy);
         Assert.False(vm.ImportOutcomeIsFailure);

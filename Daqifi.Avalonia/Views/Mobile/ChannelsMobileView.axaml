@@ -84,9 +84,19 @@
       <Setter Property="MinHeight" Value="44" />
       <Setter Property="Background" Value="Transparent" />
     </Style>
+    <!-- DIRECTION is locked while an input records. SegmentedToggle has no disabled look, so dim
+         it by the value every disabled button in the app uses. -->
+    <Style Selector="RadioButton:disabled">
+      <Setter Property="Opacity" Value="0.4" />
+    </Style>
   </UserControl.Styles>
 
   <UserControl.Resources>
+    <!-- The space above and below the 20 px switch track. Fluent has 6 px, for a 32 px switch at
+         the top of the control, so in the 44 px row the track was above its label (#1289). -->
+    <GridLength x:Key="ToggleSwitchPreContentMargin">12</GridLength>
+    <GridLength x:Key="ToggleSwitchPostContentMargin">12</GridLength>
+
     <!-- Shared channel-tile template, reused by the ANALOG / DIGITAL IN / DIGITAL OUT
          lists (desktop's ChannelTileTemplate). Item-scoped members (Name, StripeBrush,
          Value, TypeLabel, IsActive, ...) come from the desktop
@@ -151,6 +161,15 @@
                            TextTrimming="CharacterEllipsis"
                            VerticalAlignment="Center" />
               </DockPanel>
+              <!-- The line below for a channel that is off (#1287). Without it, the first channel to
+                   go on made all the tiles higher, and the next tap was on a different channel. Same
+                   font and size as the value, so the same height. Raw: not for a screen reader. -->
+              <TextBlock Text="{x:Static vm:ChannelValueFormatter.NoValue}"
+                         IsVisible="{Binding !ShowValue}"
+                         Classes="mono"
+                         FontSize="{DynamicResource FontSizeLabel}"
+                         Foreground="{DynamicResource TextTertiary}"
+                         AutomationProperties.AccessibilityView="Raw" />
               <!-- #1089: selection can be locked while the measurements still update.
                    Keep the live text readable even for dark custom channel colours. -->
               <Grid ColumnDefinitions="Auto,*" IsVisible="{Binding ShowValue}">
@@ -487,7 +506,8 @@
           <!-- COLOR -->
           <StackPanel Spacing="8">
             <TextBlock Text="COLOR" Classes="sectionLabel" />
-            <ItemsControl ItemsSource="{Binding Palette}">
+            <!-- Margin: the first swatch stays on the left edge of the label above it. -->
+            <ItemsControl ItemsSource="{Binding Palette}" Margin="-4,0">
               <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
                   <WrapPanel />
@@ -495,8 +515,8 @@
               </ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="IBrush">
-                  <!-- 52 = the 44 swatch + the 8 gap it had as a margin, so the pitch is
-                       unchanged; the ring marks the channel's current colour, as on desktop. -->
+                  <!-- 52 = the 44 swatch in the middle, with 4 on each side for the ring that marks
+                       the channel's current colour, as on desktop. -->
                   <Grid Width="52" Height="52">
                     <Border CornerRadius="11"
                             BorderBrush="{DynamicResource TextPrimary}"
@@ -510,6 +530,7 @@
                     </Border>
                     <Button Width="44"
                             Height="44"
+                            HorizontalAlignment="Center"
                             CornerRadius="8"
                             BorderBrush="{DynamicResource BorderDim}"
                             BorderThickness="1"
@@ -531,24 +552,22 @@
               <Border Background="{DynamicResource Surface}"
                       BorderBrush="{DynamicResource BorderDim}"
                       BorderThickness="1"
-                      CornerRadius="8"
-                      Padding="4">
+                      CornerRadius="3"
+                      Padding="3">
                 <Grid ColumnDefinitions="*,*">
                   <RadioButton Grid.Column="0"
                                GroupName="direction"
+                               Theme="{StaticResource SegmentedToggle}"
                                Content="INPUT"
                                MinHeight="44"
-                               HorizontalAlignment="Stretch"
-                               HorizontalContentAlignment="Center"
                                AutomationProperties.AutomationId="DirectionInputRadio"
                                IsEnabled="{Binding !IsInputModeLocked}"
                                IsChecked="{Binding !SelectedPinIsOutput}" />
                   <RadioButton Grid.Column="1"
                                GroupName="direction"
+                               Theme="{StaticResource SegmentedToggle}"
                                Content="OUTPUT"
                                MinHeight="44"
-                               HorizontalAlignment="Stretch"
-                               HorizontalContentAlignment="Center"
                                AutomationProperties.AutomationId="DirectionOutputRadio"
                                IsEnabled="{Binding !IsInputModeLocked}"
                                IsChecked="{Binding SelectedPinIsOutput}" />
@@ -571,23 +590,21 @@
               <Border Background="{DynamicResource Surface}"
                       BorderBrush="{DynamicResource BorderDim}"
                       BorderThickness="1"
-                      CornerRadius="8"
-                      Padding="4">
+                      CornerRadius="3"
+                      Padding="3">
                 <Grid ColumnDefinitions="*,*">
                   <RadioButton Grid.Column="0"
                                GroupName="outputstate"
+                               Theme="{StaticResource SegmentedToggle}"
                                Content="LOW"
                                MinHeight="44"
-                               HorizontalAlignment="Stretch"
-                               HorizontalContentAlignment="Center"
                                AutomationProperties.AutomationId="OutputStateLowRadio"
                                IsChecked="{Binding !SelectedChannel.IsDigitalOn}" />
                   <RadioButton Grid.Column="1"
                                GroupName="outputstate"
+                               Theme="{StaticResource SegmentedToggle}"
                                Content="HIGH"
                                MinHeight="44"
-                               HorizontalAlignment="Stretch"
-                               HorizontalContentAlignment="Center"
                                AutomationProperties.AutomationId="OutputStateHighRadio"
                                IsChecked="{Binding SelectedChannel.IsDigitalOn}" />
                 </Grid>
@@ -668,7 +685,9 @@
               <TextBlock Grid.Column="0" Text="SCALING" Classes="sectionLabel" />
               <ToggleSwitch Grid.Column="1"
                             Classes="mobileSwitch"
+                            x:Name="ScalingToggle"
                             AutomationProperties.AutomationId="ScalingToggle"
+                            IsEnabled="{Binding !SelectedChannel.IsScalingLocked}"
                             AutomationProperties.Name="Scaling"
                             IsChecked="{Binding SelectedChannel.IsScalingActive}"
                             VerticalAlignment="Center" />
@@ -680,9 +699,15 @@
                     BorderBrush="{DynamicResource BorderDim}"
                     BorderThickness="1"
                     CornerRadius="8"
-                    Padding="10,2"
-                    IsEnabled="{Binding SelectedChannel.IsScalingActive}">
-              <TextBox Text="{Binding SelectedChannel.ScaleExpression}"
+                    Padding="10,2">
+              <Border.IsEnabled>
+                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                  <Binding Path="SelectedChannel.IsScalingActive" />
+                  <Binding Path="!SelectedChannel.IsScalingLocked" />
+                </MultiBinding>
+              </Border.IsEnabled>
+              <TextBox x:Name="ScaleExpressionBox"
+                       Text="{Binding SelectedChannel.ScaleExpression}"
                        Background="Transparent"
                        BorderThickness="0"
                        Foreground="{DynamicResource TextPrimary}"
@@ -692,14 +717,20 @@
                        VerticalContentAlignment="Center"
                        CaretBrush="{DynamicResource TextPrimary}" />
             </Border>
+            <!-- One recording has one scale for each channel (#1276). -->
+            <TextBlock x:Name="ScalingLockedText" Classes="caption" TextWrapping="Wrap"
+                       Text="Locked while recording. Stop the recording to change the scaling."
+                       Foreground="{DynamicResource StatusAmber}"
+                       IsVisible="{Binding SelectedChannel.IsScalingLocked}" />
             <TextBlock Classes="caption"
-                       Text="e.g. x * 2 + 1   (x = raw value)" />
+                       Text="e.g. x * 2 + 1, x^2, sqrt(x)   (x = raw value)" />
             <!-- INVALID EXPRESSION: shown only for typed text that is refused, never for an
                  empty box (#1034). -->
             <StackPanel IsVisible="{Binding SelectedChannel.IsScalingActive}">
               <!-- Text is bound, not literal: a refusal for length or nesting depth says
                    which, instead of the generic wording (#311). -->
-              <TextBlock Text="{Binding SelectedChannel.ScaleExpressionError}"
+              <TextBlock x:Name="ScaleExpressionErrorText"
+                         Text="{Binding SelectedChannel.ScaleExpressionError}"
                          FontSize="{DynamicResource FontSizeSmall}"
                          FontWeight="SemiBold"
                          Foreground="{DynamicResource StatusRed}"

@@ -17,10 +17,18 @@ public sealed class MobileShellFailureTextTests
 {
     private const string Internal = "internal text";
 
+    /// <summary>
+    /// #1262: the board's WiFi console can stop answering with the connection open. Only switching
+    /// the board off and on brings it back, so "try again" alone sent the user to a dead end.
+    /// </summary>
+    private const string NoAnswer =
+        "The device did not answer. If it is on and in range, switch it off and then on, wait 30 s, " +
+        "and connect again.";
+
     public static TheoryData<Exception, string> KnownFailures => new()
     {
-        { new TimeoutException(Internal), "The device did not answer. Make sure that it is on and in range, and try again." },
-        { new TaskCanceledException(Internal), "The device did not answer. Make sure that it is on and in range, and try again." },
+        { new TimeoutException(Internal), NoAnswer },
+        { new TaskCanceledException(Internal), NoAnswer },
         { new SocketException((int)SocketError.NetworkUnreachable), "A network error occurred. Check the WiFi connection and try again." },
         { new TransportNotConnectedException(Internal), "The connection to the device closed. Connect to the device again." },
         { new Daqifi.Core.Device.DeviceNotConnectedException(Internal), "The connection to the device closed. Connect to the device again." },
@@ -29,7 +37,7 @@ public sealed class MobileShellFailureTextTests
         { new InvalidOperationException(Internal), MobileShellViewModel.UnexpectedFailure },
         { new NullReferenceException(Internal), MobileShellViewModel.UnexpectedFailure },
         // Found through the inner exceptions, as a wrapped socket error is for a connect (#593).
-        { new AggregateException(Internal, new TimeoutException(Internal)), "The device did not answer. Make sure that it is on and in range, and try again." },
+        { new AggregateException(Internal, new TimeoutException(Internal)), NoAnswer },
     };
 
     [Theory]
