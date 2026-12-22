@@ -778,7 +778,8 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// (daqifi-core#1100): the enabled analog and digital channels, ascending. Core also sets the
     /// digital port enable from its own set, so the app sends none of its own: the board gets one.
     /// The record also keeps the scale expression of each channel that applies one (#1345): not one
-    /// that is off, and not one that the app refuses.
+    /// that is off, and not one that the app refuses. The names are those of a recording to the app that
+    /// starts now, so two equal names stay apart, and a later rename does not change them.
     /// </summary>
     [Theory]
     [InlineData("x * 2", false)]
@@ -797,9 +798,11 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         ai5.IsScalingActive = true;
         ai7.ScaleExpression = scaleOfAi7;
         ai7.IsScalingActive = ai7ScalingOn;
+        ai5.Name = ai7.Name = "Motor temp";
         device.SwitchMode(DeviceMode.LogToDevice);
 
         await Task.Run(device.StartSdCardLogging).WaitAsync(TimeSpan.FromSeconds(30));
+        ai5.Name = "Pump";
 
         Assert.Single(device.Sent, command => command.StartsWith("DIO:PORt:ENAble", StringComparison.Ordinal));
         var fileName = Regex.Match(string.Join('\n', device.Sent), @"log_\d{8}_\d{6}\.bin").Value;
@@ -808,6 +811,8 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         Assert.Equal([5, 7], recorded.Analog);
         Assert.Empty(recorded.Digital);
         Assert.Equal(new Dictionary<int, string> { [5] = "x * 10 + 5" }, recorded.Scales);
+        Assert.Equal(
+            new Dictionary<string, string> { ["AI5"] = "Motor temp", ["AI7"] = "Motor temp (AI7)" }, recorded.Names);
     }
 
     /// <summary>The record is found by serial and file name, and survives a new store instance.</summary>    /// <summary>The record is found by serial and file name, and survives a new store instance.</summary>

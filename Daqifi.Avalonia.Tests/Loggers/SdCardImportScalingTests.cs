@@ -115,11 +115,12 @@ public sealed class SdCardImportScalingTests : IDisposable
         Assert.Equal(string.Empty, result.OutcomeGuidance);
     }
 
-    /// <summary>A record of another size cannot be of this log, so its scale is not used either.</summary>
+    /// <summary>A record of another size cannot be of this log, so its scale and names are not used.</summary>
     [Fact]
     public async Task The_scale_of_a_record_that_does_not_fit_is_not_used()
     {
-        _store.Record(Serial, FileName, new SdCardLogChannels([0], [], new Dictionary<int, string> { [0] = Scale }));
+        _store.Record(Serial, FileName, new SdCardLogChannels(
+            [0], [], new Dictionary<int, string> { [0] = Scale }, new Dictionary<string, string> { ["AI0"] = "Motor temp" }));
 
         var result = await Importer().ImportFromDeviceAsync(Device(Scale), FileName);
 
