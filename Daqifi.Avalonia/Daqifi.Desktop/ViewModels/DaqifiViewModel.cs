@@ -236,6 +236,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </summary>
     public bool HasNotifications => NotificationCount > 0;
 
+    /// <summary>The UI thread. A test can replace it.</summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
+
     /// <summary>The sessions on this computer: the list, its search, and what the user does with a session.</summary>
     public LoggedDataViewModel LoggedData { get; }
 
@@ -3490,20 +3493,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     /// <summary>
     /// Shows a dialog from any thread and does not wait for the user to close it. Firmware runs
-    /// report their result from a worker thread.
+    /// report their result from a worker thread. That thread does not wait for the UI thread: when the
+    /// app closed at the end of an update, the wait threw, and the log said that the user canceled it.
     /// </summary>
     private void ShowDialogOnUiThread<TDialog>(object dialogViewModel) where TDialog : Window
-    {
-        void ShowDialog() => _ = _dialogService.ShowDialogAsync<TDialog>(this, dialogViewModel);
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            ShowDialog();
-            return;
-        }
-
-        Dispatcher.UIThread.Invoke(ShowDialog);
-    }
+        => UiThread.RunOrPost(() => _ = _dialogService.ShowDialogAsync<TDialog>(this, dialogViewModel));
 
     #endregion
 
@@ -3690,8 +3684,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         // Per-device subscriptions (logging-state PropertyChanged + debug-data) wired up as devices
         // are added in OnConnectedDevicesCollectionChanged. Left subscribed, a device keeps this VM
-        // rooted and a late debug callback would marshal onto the UI thread during shutdown
-        // (OnDebugDataReceived -> DebugData.AddEntry uses Dispatcher.Invoke).
+        // rooted, and a late debug callback would queue work for the UI thread during shutdown.
         foreach (var device in _subscribedDevices)
         {
             UnsubscribeDeviceEvents(device);
