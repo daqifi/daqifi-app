@@ -417,6 +417,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// <summary>What the stream lost in the current session. Reset with the counters above.</summary>
     private readonly StreamLossReport _losses = new(AppLogger.Instance);
 
+    /// <summary>The log lines of the frames in debug mode. A test can replace it.</summary>
+    internal DebugFrameLog DebugFrameLog { get; set; } = new(AppLogger.Instance, TimeProvider.System);
+
     // Protocol handler for automatic message routing
     private ProtobufProtocolHandler? _protocolHandler;
 
@@ -1302,6 +1305,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         // A stream does not outlive the Core device it runs on (#696).
         ReleaseKeepAwake();
+        DebugFrameLog.Flush();
         ResetSilentReconnect();
 
         var coreDevice = CoreDevice;
@@ -1649,6 +1653,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         if (!IsStreaming) { return; }
 
         IsStreaming = false;
+        DebugFrameLog.Flush();
 
         AppLogger.Instance.Warning(
             $"Connection to {Name} was lost while streaming. The device stopped sending data " +
@@ -2700,6 +2705,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         // The totals, which the throttled per-gap lines can leave out (#595).
         _losses.LogTotals(Name);
+        DebugFrameLog.Flush();
 
         foreach (var channel in DataChannels)
         {
@@ -3595,6 +3601,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public void SetDebugMode(bool enabled)
     {
         IsDebugModeEnabled = enabled;
+        if (!enabled) { DebugFrameLog.Flush(); }
         AppLogger.Information($"[DEBUG_MODE] Device {DeviceSerialNo}: Debug mode {(enabled ? "enabled" : "disabled")}");
     }
 
@@ -3644,7 +3651,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             }
 
             // Log the debug information
-            AppLogger.Information(debugData.LogSummary);
+            DebugFrameLog.Add(debugData);
 
             // Notify subscribers
             DebugDataReceived?.Invoke(debugData);
