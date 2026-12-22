@@ -100,6 +100,19 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.DoesNotContain("Import stopped", summary);
     }
 
+    /// <summary>#1307: the busy overlay stayed behind the summary although the batch was over.</summary>
+    [Fact]
+    public async Task The_busy_overlay_is_gone_when_the_summary_opens()
+    {
+        var (vm, _, _) = await PaneWithThreeFiles();
+        bool? busy = null;
+        _dialogs.OnShow = () => busy = vm.IsBusy;
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.False(busy);
+    }
+
     /// <summary>
     /// And the other side of it: with no card in the slot every remaining file would fail the same
     /// way, so the batch stops instead of re-proving it once per file.
@@ -725,9 +738,13 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
     {
         internal List<(string Caption, string Text)> Shown { get; } = [];
 
+        /// <summary>Runs when a dialog opens, so a test can read what the pane shows behind it.</summary>
+        internal Action? OnShow { get; set; }
+
         public Task<MessageBoxResult> ShowAsync(
             string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
         {
+            OnShow?.Invoke();
             Shown.Add((caption, messageBoxText));
             LastIcon = icon;
             return Task.FromResult(MessageBoxResult.OK);

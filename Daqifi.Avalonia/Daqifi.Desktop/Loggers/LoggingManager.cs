@@ -748,6 +748,23 @@ public partial class LoggingManager : ObservableObject
     /// </summary>
     internal TimeSpan SessionSaveWait { get; set; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// How a session save puts its result on the UI thread. A seam for the tests, as in
+    /// <see cref="DatabaseLogger"/>: they run no UI thread, so the blocking call never returned there
+    /// and each save kept a pool thread until the process ended (#1315). The app never sets it.
+    /// </summary>
+    internal Action<Action> MarshalToUiThread { get; set; } = static action =>
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            Dispatcher.UIThread.Invoke(action);
+        }
+    };
+
     public bool IsSavingSession =>
         Volatile.Read(ref _sessionsBeingSaved) > 0
         || Loggers?.OfType<DatabaseLogger>().Any(l => l.HasUnsavedSamples) == true;
@@ -1897,11 +1914,20 @@ public partial class LoggingManager : ObservableObject
             using var context = _loggingContext.CreateDbContext();
             var count = context.Samples.LongCount(s => s.LoggingSessionID == session.ID);
 
-            var tracked = context.Sessions.FirstOrDefault(s => s.ID == session.ID);
-            if (tracked != null)
+            // A plain UPDATE, not SaveChanges. SaveChanges reads a row back ("RETURNING"), and then the
+            // library does not wait when the commit finds the database locked: the save failed at once
+            // and the count was lost. That occurs in a database that could not switch to WAL (#1315).
+            // Only into the row of this recording: another writer can delete it while the save waits,
+            // and its ID can go to a new recording (as in SessionDataRepository.DeleteSession).
+            var updated = session.RecordingId is { } recording
+                ? context.Sessions
+                    .Where(s => s.ID == session.ID && s.RecordingId == recording)
+                    .ExecuteUpdate(setters => setters.SetProperty(s => s.SampleCount, (long?)count))
+                : 0;
+            if (updated != 1)
             {
-                tracked.SampleCount = count;
-                context.SaveChanges();
+                AppLogger.Warning($"Sample count for session {session.ID} not saved: its row is not in the database any more.");
+                return null;
             }
 
             // The desktop list shows the row from the stop on, so it reads the duration here (#1220).
@@ -1934,19 +1960,11 @@ public partial class LoggingManager : ObservableObject
             // Marshal the in-memory mutation onto the UI thread so the
             // PropertyChanged notification fires on the dispatcher and
             // bindings update safely (WPF Application.Current.Dispatcher -> Dispatcher.UIThread).
-            if (!Dispatcher.UIThread.CheckAccess())
-            {
-                Dispatcher.UIThread.Invoke(() =>
-                {
-                    session.SampleCount = count;
-                    session.Duration = duration;
-                });
-            }
-            else
+            MarshalToUiThread(() =>
             {
                 session.SampleCount = count;
                 session.Duration = duration;
-            }
+            });
 
             return count;
         }
