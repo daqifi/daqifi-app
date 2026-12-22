@@ -1,3 +1,5 @@
+using System.Reflection;
+using Daqifi.Core.Device;
 using Daqifi.Desktop.Device;
 using Xunit;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
@@ -39,9 +41,15 @@ public sealed class ParkedCommandFollowerTests
         var releaseTheDevice = await ParkedChannelChangeTests.HoldTheDeviceAsync(device);
         var firstLanded = false;
         var announced = 0;
+        bool? endedBeforeTheSecond = null;
 
         follower.Follow(["pin"], Property, _ => Volatile.Read(ref firstLanded), _ => Interlocked.Increment(ref announced));
-        follower.Follow(["pin"], Property, _ => true, _ => Interlocked.Increment(ref announced));
+        follower.Follow(["pin"], Property, _ => true, _ =>
+        {
+            // The end of the first follow-up must not take the second one's entry with it.
+            endedBeforeTheSecond = follower.WhenSentAsync(Property).IsCompleted;
+            Interlocked.Increment(ref announced);
+        });
         var wait = follower.WhenSentAsync(Property);
         Assert.False(wait.IsCompleted, "The wait ended with both changes parked.");
 
@@ -50,6 +58,7 @@ public sealed class ParkedCommandFollowerTests
         await wait.WaitAsync(Patience);
 
         Assert.Equal(2, Volatile.Read(ref announced));
+        Assert.False(endedBeforeTheSecond);
         Assert.True(follower.WhenSentAsync(Property).IsCompleted, "A follow-up stayed behind.");
     }
 
@@ -99,6 +108,42 @@ public sealed class ParkedCommandFollowerTests
 
         Assert.True(announced, "The views were not told to read again.");
         Assert.InRange(checks, 2, 3);   // at the follow, before the held operation, and after it
+    }
+
+    /// <summary>
+    /// Nothing can show that a command went out when its effect never shows. The follow-up then ends
+    /// after the releases that send the largest backlog Core keeps, and one more.
+    /// </summary>
+    [Fact]
+    public async Task A_change_whose_effect_never_shows_is_followed_until_the_backlog_must_be_empty()
+    {
+        using var device = new CoreBackedBenchDevice();
+        var follower = Follower(() => device.Core);
+        var checks = 0;
+
+        follower.Follow(["pin"], Property,
+            _ =>
+            {
+                Interlocked.Increment(ref checks);
+                return false;
+            },
+            _ => { });
+        await follower.WhenSentAsync(Property).WaitAsync(Patience);
+
+        var releases = checks - 1;   // the first check is at the follow, the others before each release
+        Assert.Equal((DaqifiDevice.DefaultMaximumDeferredSends / ParkedCommandFollower.CoreParkedSendsPerRelease) + 1, releases);
+    }
+
+    /// <summary>A Core that sends fewer commands per release would end a follow-up too soon.</summary>
+    [Fact]
+    public void The_number_of_commands_per_release_is_the_one_in_Core()
+    {
+        var constant = typeof(DaqifiDevice).Assembly
+            .GetType("Daqifi.Core.Device.Internal.OperationSerializer", throwOnError: true)!
+            .GetField("MaxDeferredSendsPerFlush", BindingFlags.NonPublic | BindingFlags.Static);
+
+        Assert.True(constant is not null, "Core has no MaxDeferredSendsPerFlush now; read how it sends parked commands.");
+        Assert.Equal(constant.GetRawConstantValue(), ParkedCommandFollower.CoreParkedSendsPerRelease);
     }
 
     [Fact]

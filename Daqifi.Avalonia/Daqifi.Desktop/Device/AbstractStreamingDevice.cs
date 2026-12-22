@@ -35,10 +35,8 @@ namespace Daqifi.Desktop.Device;
 // @port: Daqifi.Desktop.Device.AbstractStreamingDevice
 public abstract partial class AbstractStreamingDevice : ObservableObject, IStreamingDevice
 {
-    /// <summary>Follows the changes Core parked behind another operation.</summary>
     private readonly ParkedCommandFollower _parkedCommands;
 
-    /// <summary>Creates the device, with nothing connected.</summary>
     protected AbstractStreamingDevice()
     {
         _parkedCommands = new ParkedCommandFollower(
@@ -2915,20 +2913,15 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             }
         });
 
-        // Core sends a command at once unless another operation holds the device (a status read
-        // or an SD listing, as right after a connect), and then it parks the command and sends it
-        // when that operation ends. It records the new state only when the command goes out, and
-        // announces nothing then. Measured on the bench Nq1 (fw 3.9.1) right after a connect: the
-        // enable went out about 1 s after the click. So follow a parked change until it lands, or
-        // the tile and the pane's counts would keep the old state until something else refreshed.
-        // Only a command that was handed to Core: one that failed will not land. Which channels
-        // are still pending is read BEFORE the first announcement: a command that lands while a
-        // handler of that announcement runs must still get the follow-up's (third review of
-        // PR #706).
+        // Core parks a command while another operation holds the device, and announces nothing when
+        // it goes out: right after a connect, about 1 s after the click (bench Nq1, fw 3.9.1). So
+        // follow the change, or the tile and the pane's counts would keep the old state. A command
+        // that failed will not land. Follow BEFORE the first announcement: a command that lands
+        // while a handler of that announcement runs must still get the follow-up's.
         if (sent)
         {
             _parkedCommands.Follow(channels, ActiveProperty, channel => channel.IsActive == enabled,
-                pending => RaiseIsActiveChangedNow(pending));
+                RaiseIsActiveChangedNow);
         }
 
         RaiseIsActiveChangedOnUiThread(channels);
@@ -2938,9 +2931,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     private const string ActiveProperty = nameof(IChannel.IsActive);
 
     /// <summary>
-    /// Completes when every channel enable or disable that Core parked behind another operation has
-    /// gone out, or its follow-up gave up (<see cref="ParkedCommandFollower.Follow{T}"/>). Already complete
-    /// when Core sent every change at once. Never faults.
+    /// Completes when every parked channel enable or disable has gone out, or its follow-up gave up
+    /// (<see cref="ParkedCommandFollower.WhenSentAsync"/>).
     /// </summary>
     /// <remarks>
     /// The phone restarts a stream around a channel change (#898). The restart must stream the new
@@ -3062,7 +3054,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         if (sent)
         {
             _parkedCommands.Follow(channels, ActiveProperty, channel => !channel.IsActive,
-                pending => RaiseIsActiveChangedNow(pending));
+                RaiseIsActiveChangedNow);
         }
 
         RaiseIsActiveChangedOnUiThread(channels);
