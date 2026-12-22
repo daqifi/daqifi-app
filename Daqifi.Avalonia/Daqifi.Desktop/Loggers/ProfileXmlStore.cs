@@ -42,7 +42,7 @@ namespace Daqifi.Desktop.Logger;
 /// <item><description>
 /// A failure is <b>returned</b>, never swallowed into a log line the user never sees.
 /// <see cref="TryLoad"/> says so with <c>false</c>; <see cref="Open"/> and <see cref="Save"/>
-/// throw, and their callers in <see cref="LoggingManager"/> turn that into a <c>false</c> the
+/// throw, and their callers in <see cref="ProfileLibrary"/> turn that into a <c>false</c> the
 /// Profiles pane shows.
 /// </description></item>
 /// </list>
@@ -387,21 +387,12 @@ internal sealed class ProfileXmlStore
             : null;
 
     /// <summary>
-    /// Builds the <c>&lt;Profile&gt;</c> element written to the file.
+    /// Builds the <c>&lt;Profile&gt;</c> element written to the file, for a new and for an edited
+    /// profile. Each text value goes through <see cref="XmlText"/>: one character that XML cannot
+    /// hold makes the save of the whole file throw.
     /// </summary>
-    /// <remarks>
-    /// ONE builder for both writers. They used to be separate and disagreed about the same file:
-    /// the add path always emitted <c>&lt;Channels&gt;</c> and put <c>&lt;SamplingFrequency&gt;</c>
-    /// after it, while the update path omitted <c>&lt;Channels&gt;</c> when no channel was active
-    /// and ordered the two the other way round. The reader carried a comment explaining the
-    /// difference; it now only has to explain the older files.
-    /// <para>
-    /// Every text value goes through <see cref="XmlText"/>, because one character that XML cannot
-    /// hold made <c>XDocument.Save</c> throw and the whole profile was not saved (see that method).
-    /// </para>
-    /// </remarks>
     internal static XElement BuildProfileElement(Profile profile) =>
-        new("Profile",
+        new(ProfileElementName,
             new XElement("Name", XmlText(profile.Name)),
             new XElement("ProfileID", profile.ProfileId),
             new XElement("CreatedOn", profile.CreatedOn),
@@ -440,23 +431,14 @@ internal sealed class ProfileXmlStore
     /// the Unicode replacement character.
     /// </summary>
     /// <remarks>
-    /// <para>
     /// <c>XDocument.Save</c> throws <see cref="ArgumentException"/> for a control character such as
-    /// U+0007, for a lone surrogate such as U+D800 and for U+FFFE and U+FFFF. Only the profile
-    /// name is checked before a save (the Profiles pane refuses it). A channel name comes from the
-    /// NAME box, which takes anything the user pastes, and the device fields come from the board.
-    /// So one such character in one channel name stopped the whole profile saving, and the only
-    /// trace was an error in the log.
-    /// </para>
-    /// <para>
-    /// Replace, not drop: the rest of the name stays as it was, the user can see where the
-    /// character was, and two names that differed only by that character do not both become the
-    /// shorter name. U+FFFD is valid XML, so the name reads back the same and saves again
-    /// unchanged. A valid surrogate pair, such as an emoji, is kept.
-    /// </para>
+    /// U+0007, for a lone surrogate such as U+D800 and for U+FFFE and U+FFFF. A channel name can hold
+    /// one, because the NAME box takes anything the user pastes, and so can the device fields, which
+    /// come from the board. Replaced, not dropped: the user sees where the character was, and two
+    /// names that differ only there stay different. The new name reads back and saves unchanged. A
+    /// valid surrogate pair, such as an emoji, is kept.
     /// </remarks>
-    // Downstream-only: upstream let the writer throw.
-    internal static string? XmlText(string? text)
+    private static string? XmlText(string? text)
     {
         if (text is null || text.All(XmlConvert.IsXmlChar))
         {
@@ -485,7 +467,7 @@ internal sealed class ProfileXmlStore
     /// damaged entry.
     /// </summary>
     internal static XElement? FindProfileElement(XDocument document, Guid profileId) =>
-        document.Descendants("Profile")
+        document.Descendants(ProfileElementName)
             .FirstOrDefault(p => (Guid?)p.Element("ProfileID") == profileId);
 
     /// <summary>

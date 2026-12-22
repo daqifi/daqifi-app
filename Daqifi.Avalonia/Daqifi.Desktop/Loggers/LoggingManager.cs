@@ -24,15 +24,6 @@ public partial class LoggingManager : ObservableObject
     #region Private Variables
     // @port: Daqifi.Desktop.Logger.LoggingManager.Instance
     private readonly AppLogger AppLogger = AppLogger.Instance;
-    // Use the shared per-user data directory (AppDataPaths) so the profiles XML sits with the
-    // database and logs, in a location the process can always write, instead of upstream's
-    // admin-owned %ProgramData% file.
-    private static string ProfileAppDirectory = Daqifi.Desktop.Common.AppDataPaths.DataDirectory;
-    // Path.Combine, not upstream's `ProfileAppDirectory + "\\..."` — see the same fix in
-    // DaqifiSettings. On macOS/Linux the backslash is a legal filename character, so the
-    // concatenation silently writes `DAQiFi\DAQifiProfilesConfiguration.xml` beside the data
-    // directory rather than inside it. Identical result on Windows.
-    private static readonly string ProfileSettingsXmlPath = Path.Combine(ProfileAppDirectory, "DAQifiProfilesConfiguration.xml");
     private readonly IDbContextFactory<LoggingContext> _loggingContext;
     private readonly ProfileLibrary _profiles;
 
@@ -732,11 +723,6 @@ public partial class LoggingManager : ObservableObject
     private int _sessionsBeingSaved;
 
     /// <summary>
-    /// True after logging stops until the session is fully saved: its buffered samples written and
-    /// its sample count recorded, both of which run in the background. An app update waits on this,
-    /// since restarting would lose that data (#503).
-    /// </summary>
-    /// <summary>
     /// The background save of the last session a stop closed with samples: it completes with the
     /// sample count committed to the database, or with null when the save could not be confirmed
     /// (the writer still held samples after its wait, or the count failed). The connection-lost
@@ -768,19 +754,18 @@ public partial class LoggingManager : ObservableObject
         }
     };
 
+    /// <summary>
+    /// True after logging stops until the session is fully saved: its buffered samples written and
+    /// its sample count recorded, both of which run in the background. An app update waits on this,
+    /// since restarting would lose that data (#503).
+    /// </summary>
     public bool IsSavingSession =>
         Volatile.Read(ref _sessionsBeingSaved) > 0
         || Loggers?.OfType<DatabaseLogger>().Any(l => l.HasUnsavedSamples) == true;
 
-    // Chains to the constructor below rather than repeating its body. That also keeps this file's
-    // warning count where it was: CS8618 is reported once per constructor that does NOT chain, so
-    // adding a second independent one would have duplicated the two _session/_selectedProfile
-    // warnings this type already carries.
-    //
-    // The app's instance reads the profiles file here, once per process, on every head (#544).
-    // The read used to sit in DaqifiViewModel's startup, which only the desktop MainWindow
-    // constructs, so Android and iOS never read the file and showed 0 SAVED after every restart.
-    // The test constructor below does not read it: its callers drive the load themselves.
+    // The app's instance reads the profiles file here, once per process, on every head (#544). A view
+    // model must not do it: Android and iOS do not make the desktop's. The constructor below does not
+    // read the file: its callers, the tests, load it themselves.
     private LoggingManager()
         : this(App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>())
     {
@@ -807,7 +792,7 @@ public partial class LoggingManager : ObservableObject
         Loggers = [];
         // _subscribedChannels starts empty via its field initializer; it has no setter (copy-on-write).
         _loggingContext = loggingContext;
-        _profiles = new ProfileLibrary(profileSettingsPath ?? ProfileSettingsXmlPath);
+        _profiles = new ProfileLibrary(profileSettingsPath ?? ProfileLibrary.DefaultFilePath);
     }
 
     public static LoggingManager Instance =>
@@ -816,63 +801,30 @@ public partial class LoggingManager : ObservableObject
     #endregion
 
     #region Profile Subscription
-    // The profiles themselves are in ProfileLibrary; the panes and the import reach them here.
+    // ProfileLibrary has the profiles and their file. The panes and the import use them through here.
 
-    /// <inheritdoc cref="ProfileLibrary.SubscribedProfiles"/>
-    public ObservableCollection<Profile> SubscribedProfiles => _profiles.SubscribedProfiles;
+    /// <inheritdoc cref="ProfileLibrary.Profiles"/>
+    public ObservableCollection<Profile> SubscribedProfiles => _profiles.Profiles;
 
-    [ObservableProperty]
-    private Profile _selectedProfile;
+    /// <inheritdoc cref="ProfileLibrary.Add"/>
+    public bool SubscribeProfile(Profile profile) => _profiles.Add(profile);
 
-    /// <inheritdoc cref="ProfileLibrary.SubscribeProfile"/>
-    public bool SubscribeProfile(Profile profile) => _profiles.SubscribeProfile(profile);
-
-    /// <inheritdoc cref="ProfileLibrary.TakeProfileRecoveryNotice"/>
-    public string? TakeProfileRecoveryNotice() => _profiles.TakeProfileRecoveryNotice();
-
-    /// <inheritdoc cref="ProfileLibrary.UpdateProfileInXml"/>
-    public bool UpdateProfileInXml(Profile profile) => _profiles.UpdateProfileInXml(profile);
-
-    /// <inheritdoc cref="ProfileLibrary.Load"/>
-    public List<Profile> LoadProfilesFromXml() => _profiles.Load();
-
-    /// <inheritdoc cref="ProfileLibrary.LoadSavedProfiles"/>
-    internal void LoadSavedProfiles() => _profiles.LoadSavedProfiles();
-
-    /// <inheritdoc cref="ProfileLibrary.AddProfilesNotYetSaved"/>
-    internal List<Profile> AddProfilesNotYetSaved(IEnumerable<Profile> candidates) => _profiles.AddProfilesNotYetSaved(candidates);
-
-    /// <inheritdoc cref="ProfileLibrary.ProfilesFilePath"/>
-    internal string ProfilesFilePath => _profiles.ProfilesFilePath;
-
-    /// <inheritdoc cref="ProfileLibrary.HasEarlierVersionImportRecord"/>
-    internal bool HasEarlierVersionImportRecord() => _profiles.HasEarlierVersionImportRecord();
-
-    /// <inheritdoc cref="ProfileLibrary.RecordEarlierVersionImport"/>
-    internal bool RecordEarlierVersionImport() => _profiles.RecordEarlierVersionImport();
+    /// <inheritdoc cref="ProfileLibrary.Update"/>
+    public bool UpdateProfileInXml(Profile profile) => _profiles.Update(profile);
 
     // @port: Daqifi.Desktop.Logger.LoggingManager.UnsubscribeProfile
     /// <summary>
-    /// Deletes a profile from the file and from <see cref="SubscribedProfiles"/>.
+    /// Deletes a profile from the file and from <see cref="SubscribedProfiles"/>, and empties the
+    /// channel selection.
     /// </summary>
-    /// <returns><c>true</c> when the profile is gone from both.</returns>
+    /// <returns><c>true</c> when the profile is gone from both, also when it was not there.</returns>
     public bool UnsubscribeProfile(Profile profile)
     {
         try
         {
-            var subscribedProfile = SubscribedProfiles.FirstOrDefault(x => x.ProfileId == profile.ProfileId);
-            if (subscribedProfile == null)
-            {
-                // Already not subscribed: nothing to do, and nothing failed.
-                return true;
-            }
+            if (SubscribedProfiles.FirstOrDefault(x => x.ProfileId == profile.ProfileId) is not { } saved) { return true; }
+            if (!_profiles.Remove(saved)) { return false; }
 
-            if (!_profiles.AddAndRemoveProfileXml(subscribedProfile, false))
-            {
-                return false;
-            }
-
-            SubscribedProfiles.Remove(subscribedProfile);
             ClearChannelList();
             return true;
         }
@@ -882,6 +834,27 @@ public partial class LoggingManager : ObservableObject
             return false;
         }
     }
+
+    /// <inheritdoc cref="ProfileLibrary.Load"/>
+    public List<Profile> LoadProfilesFromXml() => _profiles.Load();
+
+    /// <inheritdoc cref="ProfileLibrary.LoadAtStartup"/>
+    internal void LoadSavedProfiles() => _profiles.LoadAtStartup();
+
+    /// <inheritdoc cref="ProfileLibrary.TakeRecoveryNotice"/>
+    public string? TakeProfileRecoveryNotice() => _profiles.TakeRecoveryNotice();
+
+    /// <inheritdoc cref="ProfileLibrary.FilePath"/>
+    internal string ProfilesFilePath => _profiles.FilePath;
+
+    /// <inheritdoc cref="ProfileLibrary.AddNotYetSaved"/>
+    internal List<Profile> AddProfilesNotYetSaved(IEnumerable<Profile> candidates) => _profiles.AddNotYetSaved(candidates);
+
+    /// <inheritdoc cref="ProfileLibrary.HasImportRecord"/>
+    internal bool HasEarlierVersionImportRecord() => _profiles.HasImportRecord();
+
+    /// <inheritdoc cref="ProfileLibrary.RecordImport"/>
+    internal bool RecordEarlierVersionImport() => _profiles.RecordImport();
 
     #endregion
 
