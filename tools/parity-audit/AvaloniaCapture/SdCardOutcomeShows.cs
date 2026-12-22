@@ -102,6 +102,8 @@ internal static partial class AvaloniaCapture
                     ? $"the words of '{text}' are cut"
                 // The user reads the file name and the reason with no scroll. A lower pane has less room.
                 : view.Bounds.Height > 500 && !InBox(message) ? $"the text of '{text}' is not whole"
+                : view.Bounds.Height > 100 && Top(message) + message.TextLayout.TextLines[0].Height > Top(box) + box.Bounds.Height + 0.5
+                    ? $"no line of text shows below '{text}'"
                 : null;
         }
 
