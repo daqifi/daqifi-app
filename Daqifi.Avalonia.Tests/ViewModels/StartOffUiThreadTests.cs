@@ -562,10 +562,10 @@ public sealed class StartOffUiThreadTests : IDisposable
     {
         using var uiThread = _uiThread.MakeCurrent();
         StartAPreview();
-        ILoggingSessionListHost host = _viewModel;
+        ILoggingSessionListHost host = _viewModel.LoggedData;
         var purges = 0;
         var list = new LoggingSessionListViewModel(
-            _viewModel,
+            host,
             () =>
             {
                 purges++;
@@ -575,7 +575,7 @@ public sealed class StartOffUiThreadTests : IDisposable
             new RecordingAppLogger());
         // DELETE ALL asks only when the list has a session.
         var placeholder = new LoggingSession { ID = int.MaxValue, Name = "placeholder" };
-        _viewModel.LoggingSessions.Add(placeholder);
+        _viewModel.LoggedData.LoggingSessions.Add(placeholder);
         try
         {
             var rowsBefore = SessionRows();
@@ -604,7 +604,7 @@ public sealed class StartOffUiThreadTests : IDisposable
         }
         finally
         {
-            _viewModel.LoggingSessions.Remove(placeholder);
+            _viewModel.LoggedData.LoggingSessions.Remove(placeholder);
         }
     }
 
@@ -618,7 +618,7 @@ public sealed class StartOffUiThreadTests : IDisposable
     {
         using var uiThread = _uiThread.MakeCurrent();
         StartAPreview();
-        ILoggingSessionListHost host = _viewModel;
+        ILoggingSessionListHost host = _viewModel.LoggedData;
         using var saveEnds = new ManualResetEventSlim(true);
         using var saveEntered = new ManualResetEventSlim(false);
         var save = HoldTheSessionSave(saveEntered, saveEnds);
@@ -649,7 +649,7 @@ public sealed class StartOffUiThreadTests : IDisposable
     public void A_rec_from_idle_does_not_start_while_delete_all_runs()
     {
         using var uiThread = _uiThread.MakeCurrent();
-        ILoggingSessionListHost host = _viewModel;
+        ILoggingSessionListHost host = _viewModel.LoggedData;
         var saves = 0;
         _viewModel.Run.RunSessionSave = work =>
         {
