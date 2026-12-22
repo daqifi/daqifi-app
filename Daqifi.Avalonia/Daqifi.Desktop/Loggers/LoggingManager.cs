@@ -325,7 +325,7 @@ public partial class LoggingManager : ObservableObject
         {
             if (hadSamples)
             {
-                if (!LoggingSessions.Any(s => s.ID == Session.ID))
+                if (!LoggingSessions.Any(s => s.RecordingId == Session.RecordingId))
                 {
                     LoggingSessions.Add(Session);
                 }
@@ -607,7 +607,8 @@ public partial class LoggingManager : ObservableObject
 
                 var rate = device.RunningStreamingFrequency;
                 context.SessionDeviceMetadata
-                    .Where(m => m.LoggingSessionID == session.ID && m.DeviceSerialNo == metadata.DeviceSerialNo)
+                    .Where(m => m.LoggingSessionID == session.ID && m.DeviceSerialNo == metadata.DeviceSerialNo
+                                && context.Sessions.Any(s => s.ID == session.ID && s.RecordingId == session.RecordingId))
                     .ExecuteUpdate(setters => setters.SetProperty(m => m.SamplingFrequencyHz, rate));
                 metadata.SamplingFrequencyHz = rate;
             }
@@ -619,8 +620,18 @@ public partial class LoggingManager : ObservableObject
     }
 
     /// <summary>
-    /// Saves a new session row and its device metadata. It only reads this object (the subscribed
-    /// channels, a snapshot) and sets nothing on it, so it can run on any thread. It never throws.
+    /// Keeps other windows from removing a session row of this process that has no samples yet
+    /// (<see cref="RemoveAbandonedEmptySessions"/>). Taken with the first row and held until the process
+    /// ends, a crash included, when the system releases it. So there is no moment to get wrong between
+    /// the first row and the last sample that the writer stores.
+    /// </summary>
+    private IDisposable? _recordingLease;
+    private object? _recordingLeaseLock;
+
+    /// <summary>
+    /// Saves a new session row and its device metadata. Apart from <see cref="_recordingLease"/>, it only
+    /// reads this object (the subscribed channels, a snapshot), so it can run on any thread. It never
+    /// throws.
     /// </summary>
     private SessionRow CreateSessionRow()
     {
@@ -628,6 +639,9 @@ public partial class LoggingManager : ObservableObject
         {
             using (var context = _loggingContext.CreateDbContext())
             {
+                LazyInitializer.EnsureInitialized(ref _recordingLease, ref _recordingLeaseLock,
+                    () => ImportLease.HoldRecording(context.Database.GetDbConnection().DataSource));
+
                 // Shared with SdCardSessionImporter — see SessionIdAllocator for why the ID has to
                 // clear all three related tables and not just Sessions.
                 var newId = SessionIdAllocator.NextSessionId(context);
@@ -1239,23 +1253,7 @@ public partial class LoggingManager : ObservableObject
     {
         using var context = _loggingContext.CreateDbContext();
 
-        // A session row with no samples is litter from a logging session that was started and
-        // abandoned without recording anything — EXCEPT while an import owns the row. An import
-        // commits its Sessions row before the first sample is parsed, so without the status test
-        // this purge deletes a live import's row out from under it. That hazard is why
-        // GetLoggingSessionsSnapshot below exists at all; the test makes it impossible rather
-        // than merely avoided by which method a caller happens to pick.
-        var emptySessions = context.Sessions
-            .Where(session => session.Status != SessionStatus.Importing
-                              && !context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
-            .ToList();
-
-        if (emptySessions.Count > 0)
-        {
-            context.Sessions.RemoveRange(emptySessions);
-            context.SaveChanges();
-        }
-
+        RemoveAbandonedEmptySessions(context);
         MarkAbandonedImportsFailed(context);
 
         // Sweep orphan SessionDeviceMetadata rows whose Sessions row is gone.
@@ -1288,6 +1286,39 @@ public partial class LoggingManager : ObservableObject
             .ToList();
         SetDurations(context, sessions);
         return new ObservableCollection<LoggingSession>(sessions);
+    }
+
+    /// <summary>
+    /// Removes the session rows with no samples that a crash left behind. Downstream addition.
+    /// </summary>
+    /// <remarks>
+    /// A recording saves its row before its first sample, so the row of a live run in another window
+    /// looks the same. Removing that one lost the recording: its ID went to the next recording, and the
+    /// samples of the run went into that one. So this removes rows only when no window that recorded
+    /// still runs (<see cref="ImportLease.TryReclaimRecordings"/>); otherwise a later start does it. No
+    /// list shows an empty row meanwhile. An import also saves its row first, and
+    /// <see cref="SessionStatus.Importing"/> marks that row.
+    /// </remarks>
+    private void RemoveAbandonedEmptySessions(LoggingContext context)
+    {
+        try
+        {
+            using var lease = ImportLease.TryReclaimRecordings(context.Database.GetDbConnection().DataSource);
+            if (lease is null)
+            {
+                AppLogger.Information("Another window records or recorded; empty sessions are removed at a later start.");
+                return;
+            }
+
+            context.Sessions
+                .Where(session => session.Status != SessionStatus.Importing
+                                  && !context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
+                .ExecuteDelete();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error(ex, "Failed to remove empty sessions on startup.");
+        }
     }
 
     /// <summary>
@@ -1490,20 +1521,19 @@ public partial class LoggingManager : ObservableObject
     /// there. A caller that still sends <c>null</c> is normalized here rather than rejected: it
     /// means the same thing.</para>
     /// </remarks>
-    /// <param name="sessionId">The session to rename. A row that is no longer there is a no-op.</param>
+    /// <param name="session">The session to rename. Nothing is written when its row is not in the
+    /// database any more, also when another recording has its ID now.</param>
     /// <param name="name">The new name. <c>null</c> or blank stores <see cref="string.Empty"/>, which
     /// reloads as the default <c>"Session {ID}"</c> label.</param>
     /// <param name="cancellationToken">Cancelled by the caller when another keystroke supersedes this write.</param>
     public async Task PersistSessionNameAsync(
-        int sessionId, string? name, CancellationToken cancellationToken = default)
+        LoggingSession session, string? name, CancellationToken cancellationToken = default)
     {
         await using var context = await _loggingContext.CreateDbContextAsync(cancellationToken);
-        var tracked = await context.Sessions.FindAsync([sessionId], cancellationToken);
-        if (tracked != null)
-        {
-            tracked.Name = string.IsNullOrWhiteSpace(name) ? string.Empty : name;
-            await context.SaveChangesAsync(cancellationToken);
-        }
+        var stored = string.IsNullOrWhiteSpace(name) ? string.Empty : name;
+        await context.Sessions
+            .Where(s => s.ID == session.ID && s.RecordingId != null && s.RecordingId == session.RecordingId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.Name, stored), cancellationToken);
     }
 
     /// <summary>

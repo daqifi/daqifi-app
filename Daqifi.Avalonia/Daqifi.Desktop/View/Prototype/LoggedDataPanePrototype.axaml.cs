@@ -360,7 +360,7 @@ public partial class LoggedDataPanePrototype : UserControl
             // The write itself belongs to LoggingManager, which owns the sessions this pane lists
             // and the database they live in. A view knowing the Sessions table was the only place
             // in the app where markup code-behind opened a DbContext.
-            await LoggingManager.Instance.PersistSessionNameAsync(session.ID, newName, renameCts.Token);
+            await LoggingManager.Instance.PersistSessionNameAsync(session, newName, renameCts.Token);
         }
         catch (OperationCanceledException)
         {

@@ -124,6 +124,58 @@ public sealed class SessionSaveConfirmationTests : IDisposable
     }
 
     /// <summary>
+    /// A second window starts while this one records and has no sample yet. The start-up of the second
+    /// window removes empty rows, but not this one: this window still writes into it. Before, the
+    /// second window's own recording got the ID, and the samples of this window went into it.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_second_window_that_starts_leaves_the_row_of_a_run_with_no_samples_yet(bool rowOnlyPrepared)
+    {
+        if (rowOnlyPrepared) { _manager.PrepareApplicationSession(); }
+        else { _manager.Active = true; }
+
+        var second = new LoggingManager(_contexts, Path.Combine(_directory, "profiles.xml")) { CurrentMode = LoggingMode.Stream };
+        second.LoadPersistedLoggingSessions();
+        second.Active = true;
+
+        _manager.Active = true; // takes the prepared row; no change when the run is on already
+        var session = _manager.Session;
+        Sample(1);
+        Sample(2);
+        Assert.True(_writer.WaitForIdle(TimeSpan.FromSeconds(60)), "The writer did not finish.");
+        _manager.Active = false;
+
+        using (var context = _contexts.CreateDbContext())
+        {
+            Assert.Equal(0, context.Samples.Count(s => s.LoggingSessionID == second.Session.ID));
+            Assert.Equal(session.RecordingId, context.Sessions.Single(s => s.ID == session.ID).RecordingId);
+        }
+        Assert.Equal(2, await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(60)));
+        Assert.Equal(2, StoredCount(session.ID));
+        second.Active = false;
+    }
+
+    /// <summary>
+    /// The list can still have an entry with the ID of a recording that another window deleted. The
+    /// new recording that got the ID is listed also.
+    /// </summary>
+    [Fact]
+    public async Task A_recording_is_listed_beside_an_old_entry_with_its_ID()
+    {
+        _manager.Active = true;
+        var old = new LoggingSession(_manager.Session.ID, "Deleted in another window");
+        _manager.LoggingSessions.Add(old);
+        Sample(1);
+
+        _manager.Active = false;
+        await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal([old, _manager.Session], _manager.LoggingSessions);
+    }
+
+    /// <summary>
     /// #1315: a database that could not switch to WAL stays in the "delete" journal mode, where a
     /// commit must wait for each reader. The save's commit did not wait: it failed at once with
     /// "database is locked", and the session kept no count until the next start.
