@@ -3360,6 +3360,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         if (!string.IsNullOrWhiteSpace(Metadata.Ssid) && Metadata.Ssid != previous.Ssid)
         {
+            // The device does not use the network that an apply sent this password for. The next APPLY
+            // must not send it with the name of another network. A password that the user typed after
+            // the apply stays.
+            if (networkConfiguration.Password == _sentWifiPassword
+                && !WifiSettingsRule.IsSameNetwork(networkConfiguration.Ssid, Metadata.Ssid, MacAddress))
+            {
+                networkConfiguration.Password = string.Empty;
+            }
             networkConfiguration.Ssid = Metadata.Ssid;
             changed = true;
         }
@@ -3441,6 +3449,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     #endregion
 
+    /// <summary>The password that the last apply sent, or null before the first one.</summary>
+    private string? _sentWifiPassword;
+
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.UpdateNetworkConfiguration
     public async Task UpdateNetworkConfiguration()
     {
@@ -3455,6 +3466,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         try
         {
+            _sentWifiPassword = NetworkConfiguration.Password;
             await coreDevice.UpdateNetworkConfigurationAsync(NetworkConfiguration);
 
             // The device now holds these settings, and no status reply follows an apply (issue

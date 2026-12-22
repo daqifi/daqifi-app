@@ -356,7 +356,7 @@ public class NetworkSettingsValidationTests
     {
         public Task<Daqifi.Desktop.Device.Firmware.ReportedNetworkSettings?> ReadNetworkSettingsAsync() =>
             Task.FromResult<Daqifi.Desktop.Device.Firmware.ReportedNetworkSettings?>(
-                new(NetworkConfiguration.Mode, NetworkConfiguration.Ssid?.Trim(), NetworkConfiguration.SecurityType));
+                new(NetworkConfiguration.Mode, NetworkConfiguration.Ssid, NetworkConfiguration.SecurityType));
 
         public override ConnectionType ConnectionType => ConnectionType.Usb;
 

@@ -1,9 +1,11 @@
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Core.Device.Network;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.Firmware;
+using Daqifi.Desktop.Helpers;
 
 namespace Daqifi.Desktop.ViewModels;
 
@@ -55,9 +57,29 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
         get => _device;
         set
         {
+            if (_device is INotifyPropertyChanged before) { before.PropertyChanged -= OnDevicePropertyChanged; }
             _device = value;
+            if (_device is INotifyPropertyChanged after) { after.PropertyChanged += OnDevicePropertyChanged; }
             StartOver();
         }
+    }
+
+    internal UiThread UiThread { get; set; } = UiThread.App;
+
+    /// <summary>
+    /// The device replaces its <see cref="IStreamingDevice.NetworkConfiguration"/> when it reports new
+    /// WiFi settings (#565), on Core's callback thread. The boxes and APPLY must then read the new one.
+    /// </summary>
+    private void OnDevicePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(IStreamingDevice.NetworkConfiguration)) { return; }
+        UiThread.RunOrPost(() =>
+        {
+            if (!ReferenceEquals(sender, Device)) { return; }
+            // An answer that comes late: "did not confirm them, send them again" is no longer true.
+            if (Note is not null) { StartOver(); }
+            else { Refresh(); }
+        });
     }
 
     #region Boxes
@@ -68,11 +90,16 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
         set => Edit(configuration => configuration.Mode = value);
     }
 
-    /// <summary>The password rule depends on it.</summary>
+    /// <summary>The password rule depends on it. An open network has no password, so None empties that
+    /// box: a password of another network does not come back with a later WPA.</summary>
     public WifiSecurityType SecurityType
     {
         get => Device?.NetworkConfiguration.SecurityType ?? WifiSecurityType.WpaPskPhrase;
-        set => Edit(configuration => configuration.SecurityType = value);
+        set => Edit(configuration =>
+        {
+            configuration.SecurityType = value;
+            if (value == WifiSecurityType.None) { configuration.Password = string.Empty; }
+        });
     }
 
     public string Ssid
@@ -188,16 +215,10 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
         public static SentSettings From(NetworkConfiguration configuration) =>
             new(configuration.Mode, configuration.SecurityType, configuration.Ssid, configuration.Password);
 
-        /// <summary>
-        /// True when the device reports these settings. It never reports its password. It adds a part
-        /// of its MAC address to the default name "DAQiFi", and the reader removes outer spaces.
-        /// </summary>
-        public bool Match(ReportedNetworkSettings reported)
-        {
-            var ssid = Ssid?.Trim();
-            return reported.Mode == Mode && reported.SecurityType == SecurityType
-                && (reported.Ssid == ssid || (ssid == "DAQiFi" && reported.Ssid?.StartsWith("DAQiFi-", StringComparison.Ordinal) == true));
-        }
+        /// <summary>True when the device reports these settings. It never reports its password.</summary>
+        public bool Match(ReportedNetworkSettings reported, string macAddress) =>
+            reported.Mode == Mode && reported.SecurityType == SecurityType
+            && WifiSettingsRule.IsSameNetwork(Ssid, reported.Ssid, macAddress);
     }
 
     /// <summary>
@@ -242,13 +263,14 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
 
             if (reported is { Mode: { } mode, Ssid: { } ssid, SecurityType: { } securityType })
             {
-                Applied = sent.Match(reported);
+                Applied = sent.Match(reported, device.MacAddress);
                 if (!Applied)
                 {
                     failure = NotTakenText;
-                    (device.NetworkConfiguration.Mode, device.NetworkConfiguration.Ssid, device.NetworkConfiguration.SecurityType) =
-                        (mode, ssid, securityType);
-                    Refresh();
+                    // The password in the box is for the network that the device refused.
+                    (device.NetworkConfiguration.Mode, device.NetworkConfiguration.Ssid, device.NetworkConfiguration.SecurityType,
+                        device.NetworkConfiguration.Password) = (mode, ssid, securityType, string.Empty);
+                    StartOver();
                 }
             }
             else if (failure is null)

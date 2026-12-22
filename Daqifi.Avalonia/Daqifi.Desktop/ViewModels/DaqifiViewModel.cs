@@ -2727,41 +2727,16 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         if (oldValue is INotifyPropertyChanged oldNotifier)
         {
             oldNotifier.PropertyChanged -= OnSelectedDeviceFriendlyNameChanged;
-            oldNotifier.PropertyChanged -= OnSelectedDeviceNetworkConfigurationChanged;
         }
         if (newValue is INotifyPropertyChanged newNotifier)
         {
             newNotifier.PropertyChanged += OnSelectedDeviceFriendlyNameChanged;
-            newNotifier.PropertyChanged += OnSelectedDeviceNetworkConfigurationChanged;
         }
 
         NetworkSettings.Device = newValue;
 
         // A failed update belongs to the device it ran on (#1180).
         OnPropertyChanged(nameof(SelectedDeviceFirmwareUpdateFailed));
-    }
-
-    /// <summary>
-    /// The device replaces its <see cref="IStreamingDevice.NetworkConfiguration"/> when it reports
-    /// new WiFi settings (#565), on Core's callback thread. The NETWORK boxes and APPLY must then
-    /// read the new instance.
-    /// </summary>
-    // Downstream-only: no upstream counterpart.
-    private void OnSelectedDeviceNetworkConfigurationChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName != nameof(IStreamingDevice.NetworkConfiguration) || sender != SelectedDevice)
-        {
-            return;
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            NetworkSettings.Refresh();
-        }
-        else
-        {
-            Dispatcher.UIThread.Post(NetworkSettings.Refresh);
-        }
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OnSelectedDeviceFriendlyNameChanged
@@ -5075,8 +5050,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         if (SelectedDevice is INotifyPropertyChanged selectedNotifier)
         {
             selectedNotifier.PropertyChanged -= OnSelectedDeviceFriendlyNameChanged;
-            selectedNotifier.PropertyChanged -= OnSelectedDeviceNetworkConfigurationChanged;
         }
+        NetworkSettings.Device = null;
 
         // Logging elapsed-time DispatcherTimer.
         StopLoggingElapsedTimer();

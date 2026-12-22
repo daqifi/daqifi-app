@@ -366,7 +366,7 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public Task<ReportedNetworkSettings?> ReadNetworkSettingsAsync() => Task.FromResult(ReportsNetworkSettings is { } report
         ? report()
-        : new ReportedNetworkSettings(NetworkConfiguration.Mode, NetworkConfiguration.Ssid?.Trim(), NetworkConfiguration.SecurityType));
+        : new ReportedNetworkSettings(NetworkConfiguration.Mode, NetworkConfiguration.Ssid, NetworkConfiguration.SecurityType));
 
     /// <summary>
     /// What <see cref="DownloadSdCardFileAsync"/> does. Unset, the download is not supported. Issue

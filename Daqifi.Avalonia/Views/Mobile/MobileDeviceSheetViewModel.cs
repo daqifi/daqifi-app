@@ -228,5 +228,6 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
         _shell.PropertyChanged -= OnShellPropertyChanged;
         Tile.PropertyChanged -= OnTilePropertyChanged;
         Tile.Dispose();
+        NetworkSettings.Device = null; // It follows the device, which lives longer than the sheet.
     }
 }

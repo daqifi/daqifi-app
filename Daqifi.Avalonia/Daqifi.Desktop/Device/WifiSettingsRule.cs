@@ -97,6 +97,18 @@ public static class WifiSettingsRule
             ? "This name starts or ends with a space. The device uses the space as a part of the name."
             : null;
 
+    /// <summary>
+    /// True when a device that reports <paramref name="reported"/> has the name that it was sent. The
+    /// compare is exact. Only the default name differs: the device adds the last 4 digits of its MAC
+    /// address to it, so "DAQiFi" becomes "DAQiFi-95AC".
+    /// </summary>
+    public static bool IsSameNetwork(string? sent, string? reported, string? macAddress)
+    {
+        var macDigits = string.Concat((macAddress ?? "").Where(char.IsAsciiHexDigit)).ToUpperInvariant();
+        return reported == sent
+               || (sent == "DAQiFi" && macDigits.Length >= 4 && reported == "DAQiFi-" + macDigits[^4..]);
+    }
+
     /// <summary>The message when the device did not take the settings for a reason the app cannot name.</summary>
     public const string ApplyFailedText = "Failed to apply WiFi settings. See the application log for details.";
 

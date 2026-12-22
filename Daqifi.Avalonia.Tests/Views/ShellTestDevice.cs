@@ -32,7 +32,7 @@ internal sealed class ShellTestDevice : AbstractStreamingDevice, Daqifi.Desktop.
 
     public Task<ReportedNetworkSettings?> ReadNetworkSettingsAsync() => Task.FromResult(ReportsNetworkSettings is { } report
         ? report()
-        : new ReportedNetworkSettings(NetworkConfiguration.Mode, NetworkConfiguration.Ssid?.Trim(), NetworkConfiguration.SecurityType));
+        : new ReportedNetworkSettings(NetworkConfiguration.Mode, NetworkConfiguration.Ssid, NetworkConfiguration.SecurityType));
 
     /// <summary>
     /// When true, SD-card commands (an SD log stop) go to the same Core device, as they do for a
