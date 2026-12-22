@@ -1,0 +1,79 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Daqifi.Desktop.ViewModels"
+             x:Class="Daqifi.Avalonia.Views.Mobile.ConfirmQuestion"
+             x:DataType="vm:ConfirmOverlayViewModel"
+             x:CompileBindings="True">
+  <!-- The yes/no question of a phone pane, such as the one before a delete. Put it over the whole pane,
+       with a ConfirmOverlayViewModel as its DataContext. The scrim and CANCEL both answer no. With a
+       keyboard, Return and Escape do too, but only while the question is open: a button with
+       IsDefault or IsCancel takes its key from the whole window. -->
+  <Grid x:Name="Question" IsVisible="{Binding IsOpen}" Background="{DynamicResource Scrim}">
+    <Button Command="{Binding NegativeCommand}"
+            AutomationProperties.AccessibilityView="Raw" Focusable="False"
+            Background="Transparent" BorderThickness="0"
+            HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+    <Border x:Name="Card" Classes="question"
+            Background="{DynamicResource SurfaceRaised}"
+            BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
+            CornerRadius="14" MaxWidth="340"
+            VerticalAlignment="Center" HorizontalAlignment="Center">
+      <Border.Styles>
+        <Style Selector="Border.question">
+          <Setter Property="Padding" Value="20" />
+          <Setter Property="Margin" Value="24" />
+        </Style>
+        <Style Selector="Border.question TextBlock.questionTitle">
+          <Setter Property="FontSize" Value="{DynamicResource FontSizeTitle}" />
+          <Setter Property="Margin" Value="0,0,0,14" />
+        </Style>
+        <!-- In landscape and in split screen the text gets the height of the margins. -->
+        <Style Selector="Border.question.short">
+          <Setter Property="Padding" Value="16,8" />
+          <Setter Property="Margin" Value="8,4" />
+        </Style>
+        <Style Selector="Border.question.short TextBlock.questionTitle">
+          <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
+          <Setter Property="Margin" Value="0,0,0,2" />
+        </Style>
+      </Border.Styles>
+      <!-- The buttons keep their place and the text scrolls. -->
+      <DockPanel>
+        <StackPanel x:Name="Buttons" DockPanel.Dock="Bottom" Orientation="Horizontal"
+                    HorizontalAlignment="Right" Spacing="8" Margin="0,8,0,0">
+          <Button Content="CANCEL" Theme="{StaticResource PillButton}"
+                  AutomationProperties.AutomationId="ConfirmQuestionCancel"
+                  IsDefault="{Binding IsOpen}" IsCancel="{Binding IsOpen}"
+                  Command="{Binding NegativeCommand}" MinHeight="44" />
+          <!-- One of these two shows: the danger style is for an action that destroys data. -->
+          <Button x:Name="Destroy" Content="{Binding AffirmativeLabel}" Theme="{StaticResource DangerPillButton}"
+                  IsVisible="{Binding AffirmativeIsDestructive}"
+                  Command="{Binding AffirmativeCommand}" MinHeight="44" />
+          <Button x:Name="Accept" Content="{Binding AffirmativeLabel}" Theme="{StaticResource AccentPillButton}"
+                  IsVisible="{Binding !AffirmativeIsDestructive}"
+                  Command="{Binding AffirmativeCommand}" MinHeight="44" />
+        </StackPanel>
+        <ScrollViewer x:Name="TextScroll">
+          <!-- The margin on the right is for the scroll bar, which draws over the text. -->
+          <StackPanel Margin="0,0,8,0">
+            <TextBlock Text="{Binding Title}" TextWrapping="Wrap"
+                       Classes="questionTitle" FontWeight="Bold"
+                       Foreground="{DynamicResource TextPrimary}" />
+            <TextBlock Text="{Binding Message}" TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextSecondary}"
+                       FontSize="{DynamicResource FontSizeBody}" />
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+    <!-- In place of the card when its text has no room, as in the smallest pop-up window of Android
+         (220x220). See ShowOnlyIfReadable. A tap goes to the scrim, which answers no. -->
+    <Border x:Name="NoRoom" IsVisible="False" IsHitTestVisible="False"
+            Background="{DynamicResource SurfaceRaised}">
+      <TextBlock Text="Enlarge the window" TextWrapping="Wrap" TextAlignment="Center"
+                 Margin="8" VerticalAlignment="Center" HorizontalAlignment="Center"
+                 Foreground="{DynamicResource TextPrimary}"
+                 FontSize="{DynamicResource FontSizeBody}" />
+    </Border>
+  </Grid>
+</UserControl>
