@@ -1,7 +1,10 @@
 using System.Diagnostics;
+using System.Reflection;
+using Daqifi.Core.Communication.Messages;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Microsoft.EntityFrameworkCore;
@@ -111,6 +114,261 @@ public sealed class WholeFrameSessionTests : IDisposable
         var nextResult = await nextStopped.WaitAsync(TimeSpan.FromSeconds(60));
         Assert.True(nextResult.IsSaved, nextResult.Problem);
         AssertWholeFrames(next, frames: 3);
+    }
+
+    /// <summary>
+    /// Issue #1455: the phone's Start comes after AI6 of frame 3, while the device streams. Nothing
+    /// listened to AI0 to AI6, so AI7 looked like the first sample of a frame, and the recording
+    /// began with 9 of 16 channels. It begins with frame 4.
+    /// </summary>
+    [Fact]
+    public async Task A_start_between_two_channels_of_a_frame_begins_at_the_next_frame()
+    {
+        var recorder = new LoggingManagerStreamRecorder(
+            () => _manager, () => _contexts, _ => _writer, TimeSpan.FromSeconds(30));
+        var frame = 0;
+        _channels[6].OnChannelUpdated += (_, _) =>
+        {
+            if (frame == 3) { Assert.Null(recorder.Start(_channels)); }
+        };
+        for (; frame < 10; frame++)
+        {
+            Feed(frame);
+        }
+
+        var session = _manager.Session;
+        var result = await recorder.StopAsync().WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.True(result.IsSaved, result.Problem);
+        AssertWholeFrames(session, frames: 6);
+    }
+
+    /// <summary>A start after the last channel of frame 3 takes no part of it, and all of frame 4.</summary>
+    /// <remarks>A start before the first channel of a frame is in every other test: it keeps that frame.</remarks>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(6)]
+    [InlineData(Channels - 1)]
+    public void Active_between_two_channels_of_a_frame_begins_at_the_next_frame(int after)
+    {
+        SubscribeAll();
+        var frame = 0;
+        _channels[after].OnChannelUpdated += (_, _) =>
+        {
+            if (frame == 3) { _manager.Active = true; }
+        };
+        for (; frame < 10; frame++)
+        {
+            Feed(frame);
+        }
+
+        AssertWholeFrames(Stop(), frames: 6);
+    }
+
+    /// <summary>
+    /// A whole frame arrives while the start connects the channels, half of them connected. The
+    /// recording has no part of it.
+    /// </summary>
+    [Fact]
+    public void A_frame_that_arrives_while_the_start_connects_the_channels_is_not_saved_in_part()
+    {
+        _manager.AddLogger(_writer);
+        var connecting = false;
+        for (var i = 0; i < Channels; i++)
+        {
+            _manager.Subscribe(i == Channels / 2
+                ? ChannelThatReportsAConnect.Wrap(_channels[i], () =>
+                {
+                    if (connecting) { Feed(0); }
+                })
+                : _channels[i]);
+        }
+
+        connecting = true;
+        _manager.Active = true;
+        connecting = false;
+        for (var frame = 1; frame < 5; frame++)
+        {
+            Feed(frame);
+        }
+
+        AssertWholeFrames(Stop(), frames: 4);
+    }
+
+    /// <summary>The device starts to stream after the recording, as on the desktop: no frame is lost.</summary>
+    [Fact]
+    public void The_first_frame_of_a_stream_that_starts_after_the_recording_is_saved()
+    {
+        StartRecording();
+        for (var frame = 0; frame < 5; frame++)
+        {
+            Feed(frame);
+        }
+
+        AssertWholeFrames(Stop(), frames: 5);
+    }
+
+    /// <summary>
+    /// The device sends one time point in two messages: AI0 to AI7 in the first, and AI8 to AI15 in
+    /// the second. A start inside it takes nothing of it, whichever message it comes in.
+    /// </summary>
+    /// <remarks>
+    /// Through the manager's own entry points, because Core gives all enabled analog channels of a
+    /// message a value and so cannot decode half of them.
+    /// </remarks>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(7)]
+    [InlineData(11)]
+    public void A_start_inside_a_time_point_of_two_messages_begins_at_the_next_time_point(int after)
+    {
+        SubscribeAll();
+        var start = DateTime.Now;
+        for (var point = 0; point < 6; point++)
+        {
+            for (var i = 0; i < Channels; i++)
+            {
+                _channels[i].ActiveSample = new DataSample(_harness.Device, _channels[i], start.AddMilliseconds(point), i);
+                if (point == 2 && i == after) { _manager.Active = true; }
+                if (i is Channels / 2 - 1 or Channels - 1) { _manager.HandleDeviceMessage(_harness.Device, new DeviceMessage()); }
+            }
+        }
+
+        AssertWholeFrames(Stop(), frames: 3);
+    }
+
+    /// <summary>
+    /// Record on in the first of the two messages of a time point during a preview: the second
+    /// message is a part of the time point too.
+    /// </summary>
+    [Fact]
+    public void Record_on_inside_a_time_point_of_two_messages_begins_at_the_next_time_point()
+    {
+        StartPreview();
+        var start = DateTime.Now;
+        for (var point = 0; point < 6; point++)
+        {
+            for (var i = 0; i < Channels; i++)
+            {
+                _channels[i].ActiveSample = new DataSample(_harness.Device, _channels[i], start.AddMilliseconds(point), i);
+                if (point == 2 && i == 3) { _manager.IsPreview = false; }
+                if (i is Channels / 2 - 1 or Channels - 1) { _manager.HandleDeviceMessage(_harness.Device, new DeviceMessage()); }
+            }
+        }
+
+        AssertWholeFrames(Stop(), frames: 3);
+    }
+
+    /// <summary>
+    /// Two devices send a frame with the same timestamp on one thread. The first one had its frame
+    /// before the start, the second one after it: the frame of the second is whole, and saved.
+    /// </summary>
+    [Fact]
+    public void A_frame_of_another_device_with_the_same_timestamp_does_not_make_a_frame_a_part()
+    {
+        using var other = CoreDecodingHarness.Create(analogPorts: 2);
+        other.Device.DeviceSerialNo = "SN-OTHER";
+        var others = Enumerable.Range(0, 2).Select(other.EnableAnalog).ToList();
+        SubscribeAll();
+        foreach (var channel in others)
+        {
+            channel.DeviceSerialNo = other.Device.DeviceSerialNo;
+            _manager.Subscribe(channel);
+        }
+
+        var time = DateTime.Now;
+        SendTimePoint(_harness.Device, _channels, time);
+        _manager.Active = true;
+        SendTimePoint(other.Device, others, time);
+        SendTimePoint(_harness.Device, _channels, time.AddMilliseconds(1));
+        SendTimePoint(other.Device, others, time.AddMilliseconds(1));
+
+        var session = Stop();
+        using var context = _contexts.CreateDbContext();
+        var samples = context.Samples.Where(s => s.LoggingSessionID == session.ID).ToList();
+        Assert.Equal(2 * others.Count, samples.Count(s => s.DeviceSerialNo == "SN-OTHER"));
+        Assert.Equal(Channels, samples.Count(s => s.DeviceSerialNo != "SN-OTHER"));
+    }
+
+    /// <summary>
+    /// AI15 joins the recording after AI6 of frame 3. No other channel loses a sample, and AI15 has
+    /// one from that frame on.
+    /// </summary>
+    [Fact]
+    public void A_channel_that_joins_the_recording_inside_a_frame_costs_no_sample()
+    {
+        _manager.AddLogger(_writer);
+        foreach (var channel in _channels.SkipLast(1)) { _manager.Subscribe(channel); }
+        _manager.Active = true;
+        var frame = 0;
+        _channels[6].OnChannelUpdated += (_, _) =>
+        {
+            if (frame == 3) { _manager.Subscribe(_channels[^1]); }
+        };
+        for (; frame < 10; frame++)
+        {
+            Feed(frame);
+        }
+
+        var session = Stop();
+        using var context = _contexts.CreateDbContext();
+        var perChannel = context.Samples.Where(s => s.LoggingSessionID == session.ID)
+            .GroupBy(s => s.ChannelName).ToDictionary(g => g.Key, g => g.Count());
+        Assert.Equal(7, perChannel[_channels[^1].RecordedName]);
+        Assert.All(_channels.SkipLast(1), c => Assert.Equal(10, perChannel[c.RecordedName]));
+    }
+
+    /// <summary>
+    /// The device sends nothing for 20 sample periods in the recording. The first frame after the
+    /// gap is whole, and saved.
+    /// </summary>
+    [Fact]
+    public void The_first_frame_after_a_gap_is_saved()
+    {
+        StartRecording();
+        for (var frame = 0; frame < 5; frame++) { Feed(frame); }
+        for (var frame = 25; frame < 30; frame++) { Feed(frame); }
+
+        AssertWholeFrames(Stop(), frames: 10);
+    }
+
+    /// <summary>
+    /// The start comes between a time point with digital values only, which is not saved (#817), and
+    /// the frame after it. That frame is whole, and saved with its digital value.
+    /// </summary>
+    [Fact]
+    public void A_start_after_a_digital_only_time_point_saves_the_next_frame()
+    {
+        using var harness = CoreDecodingHarness.Create(analogPorts: 2, digitalPorts: 1);
+        harness.Device.DeviceMessageDispatched = message => _manager.HandleDeviceMessage(harness.Device, message);
+        IChannel[] channels = [harness.EnableAnalog(0), harness.EnableAnalog(1), harness.EnableDigital(0)];
+        harness.Device.InitializeStreaming();
+        _manager.AddLogger(_writer);
+        foreach (var channel in channels) { _manager.Subscribe(channel); }
+
+        void Send(int frame, bool analog)
+        {
+            var message = new DaqifiOutMessage
+            {
+                MsgTimeStamp = CoreDecodingHarness.FirstCounter + (uint)frame * harness.TicksPerSample,
+                DigitalData = Google.Protobuf.ByteString.CopyFrom(1)
+            };
+            if (analog) { message.AnalogInDataFloat.AddRange([1f, 2f]); }
+            harness.Core.Feed(message);
+        }
+
+        Send(0, analog: true);
+        Send(1, analog: false);
+        _manager.Active = true;
+        Send(2, analog: false);
+        Send(3, analog: true);
+        Send(4, analog: true);
+
+        var session = Stop();
+        using var context = _contexts.CreateDbContext();
+        var points = context.Samples.Where(s => s.LoggingSessionID == session.ID)
+            .GroupBy(s => s.TimestampTicks).Select(g => g.Count()).ToList();
+        Assert.Equal([channels.Length, channels.Length], points);
     }
 
     /// <summary>
@@ -235,18 +493,92 @@ public sealed class WholeFrameSessionTests : IDisposable
         Assert.Equal(0, partFrames);
     }
 
+    /// <summary>
+    /// The same race with the run itself: Start and Stop land anywhere in a frame, also while the
+    /// start connects the channels.
+    /// </summary>
+    [Fact]
+    public async Task Start_and_stop_while_frames_stream_saves_whole_frames_only()
+    {
+        SubscribeAll();
+        using var stop = new CancellationTokenSource();
+        var fed = 0;
+        var feeder = Task.Factory.StartNew(() =>
+        {
+            for (var frame = 0; frame < 9_000 && !stop.IsCancellationRequested; frame++)
+            {
+                Feed(frame);
+                Volatile.Write(ref fed, frame + 1);
+            }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+        var stalled = Stopwatch.StartNew();
+        for (var i = 0; i < 20 && !feeder.IsCompleted; i++)
+        {
+            _manager.Active = true;
+            var wholeFrameFed = Volatile.Read(ref fed) + 2;
+            while (Volatile.Read(ref fed) < wholeFrameFed && !feeder.IsCompleted)
+            {
+                Assert.True(stalled.Elapsed < TimeSpan.FromSeconds(60), "The feeder stalled.");
+                await Task.Yield();
+            }
+
+            _manager.Active = false;
+        }
+
+        stop.Cancel();
+        await feeder.WaitAsync(TimeSpan.FromSeconds(60));
+
+        WaitForWriter();
+        using var context = _contexts.CreateDbContext();
+        Assert.True(context.Samples.Any(), "No session recorded a sample; the test raced nothing.");
+        Assert.Equal(0, context.Samples
+            .GroupBy(s => new { s.LoggingSessionID, s.TimestampTicks })
+            .Count(g => g.Count() != Channels));
+    }
+
     // ---- helpers -------------------------------------------------------------------------------
 
-    private void StartPreview()
+    private void SubscribeAll()
     {
         _manager.AddLogger(_writer);
         foreach (var channel in _channels)
         {
             _manager.Subscribe(channel);
         }
+    }
 
+    private void StartPreview()
+    {
+        SubscribeAll();
         _manager.IsPreview = true;
         _manager.Active = true;
+    }
+
+    private void StartRecording()
+    {
+        SubscribeAll();
+        _manager.Active = true;
+    }
+
+    /// <summary>Stops the recording, waits until its samples are saved, and gives its session.</summary>
+    private LoggingSession Stop()
+    {
+        var session = _manager.Session;
+        _manager.Active = false;
+        WaitForWriter();
+        return session;
+    }
+
+    /// <summary>One value for each of <paramref name="channels"/>, and the device message that ends the frame.</summary>
+    private void SendTimePoint(IStreamingDevice device, IReadOnlyList<IChannel> channels, DateTime time)
+    {
+        foreach (var channel in channels)
+        {
+            channel.ActiveSample = new DataSample(device, channel, time, 1);
+        }
+
+        _manager.HandleDeviceMessage(device, new DeviceMessage());
     }
 
     /// <summary>Feeds the frame at <paramref name="frame"/> sample periods from the start, one value per channel.</summary>
@@ -280,5 +612,27 @@ public sealed class WholeFrameSessionTests : IDisposable
             Assert.Equal(Channels, t.Channels);
             Assert.Equal(Channels, t.Samples);
         });
+    }
+
+    /// <summary>A channel that says when something connects to its samples. All else is the real channel.</summary>
+    public class ChannelThatReportsAConnect : DispatchProxy
+    {
+        private IChannel _channel = null!;
+        private Action _connect = null!;
+
+        public static IChannel Wrap(IChannel channel, Action connect)
+        {
+            var proxy = Create<IChannel, ChannelThatReportsAConnect>();
+            var self = (ChannelThatReportsAConnect)(object)proxy;
+            self._channel = channel;
+            self._connect = connect;
+            return proxy;
+        }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod!.Name == "add_" + nameof(IChannel.OnChannelUpdated)) { _connect(); }
+            return targetMethod.Invoke(_channel, args);
+        }
     }
 }
