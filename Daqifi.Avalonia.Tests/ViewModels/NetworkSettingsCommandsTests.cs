@@ -101,7 +101,10 @@ public sealed class NetworkSettingsCommandsTests
                 var (@case, bench) = pair;
                 Assert.Equal(@case.Commands, bench.SentCommands);
                 Assert.Equal(@case.Error, bench.Error);
-                Assert.Equal(@case.Error is null, bench.Applied);
+                // The device reports all of an open network, and not the password of a WPA network.
+                var open = bench.Device.NetworkConfiguration.SecurityType == WifiSecurityType.None;
+                Assert.Equal(@case.Error is null && open, bench.Applied);
+                Assert.Equal(@case.Error is null && !open, bench.Editor.Note is not null);
             });
         }
         finally
@@ -130,11 +133,11 @@ public sealed class NetworkSettingsCommandsTests
         Assert.Equal(Wpa(1, "Lab B", "old-password"), bench.SentCommands);
         Assert.Equal("Lab B", bench.Device.NetworkConfiguration.Ssid);
         Assert.Equal(WifiMode.ExistingNetwork, bench.Device.NetworkConfiguration.Mode);
-        Assert.True(bench.Applied);
+        Assert.Equal(NetworkSettingsEditor.PasswordNotConfirmedText, bench.Editor.Note);
 
         // The result stays until the next edit, and then it goes.
         bench.Enter(new(Mode: WifiMode.SelfHosted));
-        Assert.False(bench.Applied);
+        Assert.Null(bench.Editor.Note);
     }
 
     /// <summary>The result of the last apply is not about the new values, so it goes at the next edit.</summary>
@@ -224,16 +227,21 @@ public sealed class NetworkSettingsCommandsTests
         var taken = Task.Run(() => ApplyOverUsbAsync("Lab B", reported: "Lab B"));
         var takenWithSpace = Task.Run(() => ApplyOverUsbAsync("Lab B ", reported: "Lab B "));
         var defaultName = Task.Run(() => ApplyOverUsbAsync("DAQiFi", reported: "DAQiFi-95AC"));
+        // The status is the same before and after, also when the device refuses the password.
+        var passwordOnly = Task.Run(() => ApplyOverUsbAsync("Old net", reported: "Old net"));
+        var open = Task.Run(() => ApplyOverUsbAsync("Lab B", reported: "Lab B", security: WifiSecurityType.None));
         // Each of these is a different network. A space is a part of the name, and the device adds only
         // the end of its own MAC address to the default name.
         var refused = new[] { ("Lab B", "Old net"), ("Lab B ", "Lab B"), ("Lab B", "Lab B "), ("DAQiFi", "DAQiFi-Lab"), ("DAQiFi", "DAQiFi-95AD") }
             .Select(names => (Reported: names.Item2, Apply: Task.Run(() => ApplyOverUsbAsync(names.Item1, names.Item2)))).ToArray();
         var silent = Task.Run(() => ApplyOverUsbAsync("Lab B", reported: null));
-        await Task.WhenAll([taken, takenWithSpace, defaultName, silent, .. refused.Select(r => r.Apply)]);
+        await Task.WhenAll([taken, takenWithSpace, defaultName, passwordOnly, open, silent, .. refused.Select(r => r.Apply)]);
 
-        Assert.Equal((true, null, null), Result(await taken));
-        Assert.Equal((true, null, null), Result(await takenWithSpace));
-        Assert.Equal((true, null, null), Result(await defaultName));
+        Assert.Equal((true, null, null), Result(await open));
+        foreach (var apply in new[] { taken, takenWithSpace, defaultName, passwordOnly })
+        {
+            Assert.Equal((false, NetworkSettingsEditor.PasswordNotConfirmedText, null), Result(await apply));
+        }
         foreach (var (reported, apply) in refused)
         {
             var editor = await apply;
@@ -318,14 +326,15 @@ public sealed class NetworkSettingsCommandsTests
     /// <summary>Connects, applies <paramref name="ssid"/>, and answers the status request after the
     /// apply with <paramref name="reported"/>, or not at all when it is null.</summary>
     /// <param name="answersLate">After the apply is over, one more status request gets this name.</param>
-    private static async Task<NetworkSettingsEditor> ApplyOverUsbAsync(string ssid, string? reported, string? answersLate = null)
+    private static async Task<NetworkSettingsEditor> ApplyOverUsbAsync(
+        string ssid, string? reported, string? answersLate = null, WifiSecurityType security = WifiSecurityType.WpaPskPhrase)
     {
         Daqifi.Desktop.App.InitializeMobile();
         var sent = false;
         using var transport = new ScriptedReplyTransport(command =>
         {
             sent |= command == "SYSTem:COMMunicate:LAN:APPLY";
-            using var board = ScriptedReplyTransport.Board(sent ? Status(reported) : Status("Old net"));
+            using var board = ScriptedReplyTransport.Board(sent ? Status(reported, security) : Status("Old net"));
             return board.ReplyFor(command);
         }) { IsUsbConnection = true };
         var device = new UsbStreamingDevice(transport, "Bench");
@@ -335,6 +344,7 @@ public sealed class NetworkSettingsCommandsTests
             var editor = new NetworkSettingsEditor(() => false) { Device = device };
             editor.Ssid = ssid;
             editor.Password = "site-pass";
+            editor.SecurityType = security;
 
             await editor.ApplyCommand.ExecuteAsync(null).WaitAsync(Timeout);
 
@@ -353,7 +363,7 @@ public sealed class NetworkSettingsCommandsTests
         }
     }
 
-    private static DaqifiOutMessage? Status(string? ssid) => ssid is null ? null : new DaqifiOutMessage
+    private static DaqifiOutMessage? Status(string? ssid, WifiSecurityType security = WifiSecurityType.WpaPskPhrase) => ssid is null ? null : new DaqifiOutMessage
     {
         DevicePn = "Nq1",
         DeviceFwRev = "3.9.1",
@@ -362,7 +372,7 @@ public sealed class NetworkSettingsCommandsTests
         AnalogInPortNum = 16,
         DigitalPortNum = 16,
         WifiInfMode = (uint)WifiMode.ExistingNetwork,
-        WifiSecurityMode = (uint)WifiSecurityType.WpaPskPhrase,
+        WifiSecurityMode = (uint)security,
         Ssid = ssid,
         MacAddr = Google.Protobuf.ByteString.CopyFrom(0xF8, 0xF0, 0x05, 0x00, 0x95, 0xAC),
     };

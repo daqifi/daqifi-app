@@ -37,6 +37,19 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
     internal const string NotConfirmedText =
         "Settings sent, but the device did not confirm them. Press APPLY NETWORK SETTINGS to send them again.";
 
+    /// <summary>
+    /// Shown for a WPA network in place of "Settings applied". The device never reports its password, so
+    /// a refused apply that changed only the password gives the same answer as one that it took.
+    /// </summary>
+    internal const string PasswordNotConfirmedText =
+        "The device has the network name and the security. It cannot confirm the password. " +
+        "If it does not join the network in one minute, check the password.";
+
+    /// <summary>The same for the device's own network, which other devices join.</summary>
+    internal const string OwnPasswordNotConfirmedText =
+        "The device has the network name and the security. It cannot confirm the password. " +
+        "If you cannot join its network, enter the password again and apply.";
+
     /// <summary>Shown by APPLY when the editor opens for a network that needs a password.</summary>
     internal const string PasswordNeededText =
         "Enter the WiFi password to apply. The app cannot read it from the device.";
@@ -77,7 +90,7 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
         {
             if (!ReferenceEquals(sender, Device)) { return; }
             // An answer that comes late: "did not confirm them, send them again" is no longer true.
-            if (Note is not null) { StartOver(); }
+            if (Note == NotConfirmedText) { StartOver(); }
             else { Refresh(); }
         });
     }
@@ -185,13 +198,13 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
     #region Apply
 
     /// <summary>
-    /// "Settings applied": the device reported the settings of the last apply. It is about the values
-    /// in the boxes, so it shows until the next edit or apply.
+    /// "Settings applied": the device reported all the settings of the last apply, which it can do only
+    /// for an open network. It is about the values in the boxes, so it shows until the next edit or apply.
     /// </summary>
     [ObservableProperty]
     private bool _applied;
 
-    /// <summary>What happens next after an apply that the device did not confirm, or null.</summary>
+    /// <summary>What happens next after an apply that the device did not confirm in full, or null.</summary>
     [ObservableProperty]
     private string? _note;
 
@@ -263,8 +276,13 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
 
             if (reported is { Mode: { } mode, Ssid: { } ssid, SecurityType: { } securityType })
             {
-                Applied = sent.Match(reported, device.MacAddress);
-                if (!Applied)
+                if (sent.Match(reported, device.MacAddress))
+                {
+                    Applied = sent.SecurityType == WifiSecurityType.None;
+                    Note = Applied ? null
+                        : sent.Mode == WifiMode.SelfHosted ? OwnPasswordNotConfirmedText : PasswordNotConfirmedText;
+                }
+                else
                 {
                     failure = NotTakenText;
                     // The password in the box is for the network that the device refused.

@@ -24,6 +24,8 @@ internal static partial class AvaloniaCapture
     {
         const string name = "device-answer-in-view";
         const string refused = "The device did not accept the change. Check the connection of the device, then try again.";
+        const string passwordNotConfirmed = "The device has the network name and the security. It cannot confirm the password. " +
+            "If it does not join the network in one minute, check the password.";
         const string sentOverWifi = "Settings sent. The device now joins \"Lab\", so this connection ends. Connect to it again from that network. " +
             "If you cannot find it, connect it over USB and check the network name and the password.";
         if (mobile.FindControl<MobileShellView>("StreamView")?.DataContext is not MobileShellViewModel shell)
@@ -72,6 +74,7 @@ internal static partial class AvaloniaCapture
                         Check("Stream to app", () => sheet.LoggingModeError = refused, () => sheet.LoggingModeError = null, refused);
                         Check("Apply network settings", () => network.IsApplying = true, () => network.IsApplying = false, "The device restarts its WiFi now. This takes a few seconds.");
                         Check("Apply network settings", () => network.Note = sentOverWifi, () => network.Note = null, sentOverWifi);
+                        Check("Apply network settings", () => network.Note = passwordNotConfirmed, () => network.Note = null, passwordNotConfirmed);
                         Check("Apply network settings", () => network.Applied = true, () => network.Applied = false, "Settings applied");
                         Check("Apply network settings", () => network.Error = refused, () => network.Error = null, refused);
                         Check("Reboot", () => sheet.IsRebootConfirmationShown = true, () => sheet.IsRebootConfirmationShown = false,

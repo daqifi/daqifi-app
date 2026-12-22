@@ -321,7 +321,7 @@ public class NetworkSettingsValidationTests
         Assert.Contains("SYSTem:COMMunicate:LAN:SSID \"Lab B 2.4 \"", harness.Transport.SentText);
         Assert.Contains("SYSTem:COMMunicate:LAN:APPLY", harness.Transport.SentText);
         Assert.Null(shell.NetworkSettings.Error);
-        Assert.True(shell.NetworkSettings.Applied);
+        Assert.Equal(NetworkSettingsEditor.PasswordNotConfirmedText, shell.NetworkSettings.Note);
         Assert.Equal("Lab B 2.4 ", harness.Device.Metadata.Ssid);
     }
 
