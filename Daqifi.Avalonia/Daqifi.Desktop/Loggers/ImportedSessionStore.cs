@@ -180,7 +180,8 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
 
             if (!recorded)
             {
-                logger.Error(null,
+                // A warning: the user, or another copy of the app, can delete a session at any time.
+                logger.Warning(
                     $"Session {session.ID} was gone by the time its import finished; " +
                     $"{samples} sample(s) may be left without a session.");
                 return false;
