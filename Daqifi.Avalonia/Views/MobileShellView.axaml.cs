@@ -163,6 +163,7 @@ public partial class MobileShellView : UserControl
         Plot.CaptionEndInset = RecRow.Bounds.Width > 0 ? RecRow.Bounds.Width + RecRow.Margin.Right + 8 : 0;
         // Many digital inputs at large text: the plot is higher then, and the page scrolls (#1313).
         Plot.MinHeight = Plot.LeastHeight;
+        if (ShellScroll.Viewport.Height > 0) { Plot.WindowHeight = ShellScroll.Viewport.Height; }
         Plot.InvalidateVisual();
         // The plot's legend and axes are known after a render, which no layout pass follows.
         FitStreamPlotFloor();
@@ -262,7 +263,7 @@ public partial class MobileShellView : UserControl
     internal const double MinTracesHeight = 16;
 
     /// <summary>The trace height that a small landscape window keeps, with a scroll if it must (#1302).</summary>
-    internal const double SmallWindowTracesHeight = 80;
+    private const double SmallWindowTracesHeight = 80;
 
     /// <summary>
     /// Lowers the plot's floor in a portrait stream so that the bottom of the plot, where REC is,
@@ -288,7 +289,9 @@ public partial class MobileShellView : UserControl
         // The legend and the axes, from the last render. Before any render, no floor below the most.
         // In a small window ("wide" with no button in the row) a strip of 16 px says nothing, and the
         // stop button is above the plot, so the page scrolls to a useful plot instead (#1302).
-        var traces = Classes.Contains("wide") ? SmallWindowTracesHeight : MinTracesHeight;
+        // Where the legend gave way, the plot is as high as the window, so that REC, the traces and the
+        // names are on the screen together (#1351).
+        var traces = Classes.Contains("wide") && !Plot.LegendGaveWay ? SmallWindowTracesHeight : MinTracesHeight;
         var least = Plot.ChromeHeight > 0 ? Plot.ChromeHeight + traces : PlotFloorMax;
         // A lower plot that still leaves REC below the page gives the traces away for nothing.
         var room = Math.Floor(viewport - top.Y);

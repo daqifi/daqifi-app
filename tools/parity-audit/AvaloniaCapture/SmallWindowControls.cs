@@ -241,5 +241,107 @@ internal static partial class AvaloniaCapture
         }
     }
 
+    // ---- Mobile: in the smallest windows the analog legend gives way to STOP, REC and the traces (#1351) ----
+    //
+    // A recording with 1 to 16 analog channels. In this order: STOP is whole on the screen with no
+    // scroll; with the page at the top of the plot, REC is whole on the screen; the traces keep some
+    // height; and the legend names the channels that fit and counts the others ("+12 more"). A pop-up
+    // window of 220 x 220 shows only about 100 px of the page, less than REC, the axes and two names,
+    // so the plot does not fit there: the traces then keep 80 px and the page scrolls (#1302).
+    private static void CheckSmallWindowLegend(MobileMainView mobile, Window host)
+    {
+        const string name = "small-window-legend";
+        const double pageTooLow = 120;
+        var shell = mobile.FindControl<MobileShellView>("StreamView");
+        var plot = shell?.FindControl<LivePlot>("Plot");
+        var scroll = shell?.FindControl<ScrollViewer>("ShellScroll");
+        var redraw = typeof(MobileShellView).GetMethod("RedrawPlot", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (shell?.DataContext is not MobileShellViewModel vm || plot is null || scroll is null || redraw is null)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: no StreamView view model, Plot, ShellScroll or MobileShellView.RedrawPlot");
+            return;
+        }
+
+        bool IsOnScreen(Control control) => new Rect(scroll.Bounds.Size).Inflate(0.5)
+            .Contains(new Rect(control.TranslatePoint(default, scroll) ?? default, control.Bounds.Size));
+        Button Shown(string style) => shell.GetVisualDescendants().OfType<Button>()
+            .Single(b => b.IsEffectivelyVisible && b.Classes.Contains(style));
+
+        var recordStream = vm.RecordStream;
+        vm.ConnectedDeviceName = "Nyquist 1 E898";
+        vm.ConnectedDeviceDetail = "FW 3.9.1  •  192.168.1.30";
+        vm.IsConnected = true;
+        vm.RecordStream = true;
+        try
+        {
+            foreach (var count in new[] { 1, 2, 4, 16 })
+            {
+                foreach (var (width, height) in new[] { (326, 235), (240, 220), (221, 220), (220, 220) })
+                {
+                    foreach (var scale in new[] { FontScale.Min, FontScale.Max })
+                    {
+                        vm.Series.Clear();
+                        for (var i = 0; i < count; i++)
+                        {
+                            var series = new ChannelSeries($"AI{i}", 0xFF1976D2, 100);
+                            for (var k = 0; k < 100; k++) { series.Append(i - 5 + Math.Sin(k * 0.1), k * 0.01); }
+                            vm.Series.Add(series);
+                        }
+                        vm.IsStreaming = true;
+                        vm.IsRecording = true;
+                        FontScale.ApplyToApplication(scale);
+                        Resize(host, width, height);
+                        for (var pass = 0; pass < 5; pass++)
+                        {
+                            redraw.Invoke(shell, [true]);
+                            Pump();
+                            Encode(host);
+                        }
+
+                        var problems = new List<string>();
+                        var low = scroll.Viewport.Height < pageTooLow;
+                        scroll.Offset = default;
+                        Pump();
+                        if (!IsOnScreen(Shown("streamToggle"))) { problems.Add("STOP is not whole on the screen"); }
+                        scroll.Offset = new Vector(0, plot.TranslatePoint(default, (Visual)scroll.Content!)?.Y ?? 0);
+                        Pump();
+                        if (!low && !IsOnScreen(Shown("recToggle"))) { problems.Add("REC is not on the screen with the plot"); }
+                        if (plot.TracesHeight < (low ? 79 : 28)) { problems.Add("the traces are too low"); }
+                        if (plot.NamedAnalogInputs < 1 || plot.NamedAnalogInputs + plot.UnnamedAnalogInputs != count)
+                        {
+                            problems.Add("an input has no name and is not counted");
+                        }
+                        scroll.Offset = default;
+
+                        if (problems.Count > 0) { _failed = true; }
+                        Console.WriteLine(Invariant(
+                            $"[{(problems.Count == 0 ? "OK" : "FAIL")}]{(problems.Count == 0 ? "  " : "")} {name} {width}x{height} {scale:0.0}x {count} AI: ") +
+                            Invariant($"page {scroll.Viewport.Height:0} px, plot {plot.Bounds.Height:0} px, traces {plot.TracesHeight:0} px, ") +
+                            Invariant($"{plot.NamedAnalogInputs} named, {plot.UnnamedAnalogInputs} more {string.Join("; ", problems)}"));
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: {ex}");
+        }
+        finally
+        {
+            FontScale.ApplyToApplication(FontScale.Min);
+            vm.IsRecording = false;
+            vm.IsStreaming = false;
+            vm.RecordStream = recordStream;
+            plot.MinHeight = 0;
+            vm.Series.Clear();
+            vm.IsConnected = false;
+            vm.ConnectedDeviceName = "";
+            vm.ConnectedDeviceDetail = "";
+            Resize(host, 384, 800);
+        }
+    }
+
     private static string Invariant(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
 }

@@ -73,6 +73,18 @@ public sealed partial class LivePlot : Control
     /// the names left 1 px, and each trace was a vertical line (review of PR #1338).
     /// </summary>
     internal const double MinimumTracesWidth = 40;
+    /// <summary>
+    /// The least height of the traces when the analog legend must take fewer columns or leave names
+    /// out: the names give way first (#1351). Three lines of axis text.
+    /// </summary>
+    private const double LeastTracesBesideNames = 36;
+    /// <summary>The fewest rows of a legend that leaves names out: one name, and how many more there are.</summary>
+    private const int FewestLegendRows = 2;
+    /// <summary>
+    /// The most rows of the analog legend in a window that is too low for the plot in any case, so the
+    /// page scrolls: a pop-up window of 220 x 220 shows only about 100 px of the page.
+    /// </summary>
+    private const int LegendRowsInLowWindow = 4;
     private const string TooNarrowText = "Too narrow for the traces. Make the window larger.";
     /// <summary>The largest part of the width that a legend at the side can take (#982).</summary>
     internal const double MaximumSideLegendShare = 0.4;
@@ -300,14 +312,28 @@ public sealed partial class LivePlot : Control
     /// <summary>
     /// The least height of the control that puts a name on each lane when the legend has no room for
     /// the digital inputs (#1313), and that leaves the traces some height below a legend of many rows
-    /// (#1351); 0 when it does not matter. The shell gives it to the control. It
+    /// (#1351, not higher than <see cref="WindowHeight"/>); 0 when it does not matter. The shell gives it to the control. It
     /// only grows while the channels, the width and the text sizes stay the same: a higher plot can
     /// have another legend, and the height must not go up and down with it.
     /// </summary>
     public double LeastHeight { get; private set; }
-    private (double, double, double, bool) _leastHeightFor;
-    /// <summary>Whether the last analog legend took fewer columns to keep its names (<see cref="LegendStrip"/>).</summary>
-    private bool _legendNarrowed;
+    private (double, double, double, bool, double) _leastHeightFor;
+
+    /// <summary>
+    /// The height of the page that the window shows. The shell sets it. The analog legend takes no more
+    /// rows than fit in it with the traces and the strip of REC, and then says how many more inputs
+    /// there are: the user must be able to see REC and the traces together (#1302, #1351).
+    /// </summary>
+    public double WindowHeight { get; set; } = double.PositiveInfinity;
+
+    /// <summary>How many analog inputs the last legend left out, as "+12 more".</summary>
+    public int UnnamedAnalogInputs { get; private set; }
+
+    /// <summary>
+    /// Whether the last analog legend gave up columns, names or readings so that the plot fits in
+    /// <see cref="WindowHeight"/>. The plot must then not be higher than that.
+    /// </summary>
+    public bool LegendGaveWay { get; private set; }
 
     /// <summary>
     /// How many digital inputs had a name that the user can read in the last render, in the legend or
@@ -462,7 +488,8 @@ public sealed partial class LivePlot : Control
         if (refreshReadouts) { _readoutsAt = now; }
         NamedLanes = 0;
         NamedAnalogInputs = 0;
-        _legendNarrowed = false;
+        UnnamedAnalogInputs = 0;
+        LegendGaveWay = false;
         TooNarrow = false;
         var (legendBottom, plotRight, lanesInLegend) = DrawLegend(ctx, series, lanes, w, h - captionHeight, timeLabelHeight + unitRowHeight,
             refreshReadouts);
@@ -472,16 +499,17 @@ public sealed partial class LivePlot : Control
         TracesHeight = plotHeight;
         ChromeHeight = h - plotHeight;
         var band = lanes > 0 ? DigitalLanes.Band(lanes, analogUsed) : 0;
-        if (_leastHeightFor != (w, LegendFontSize, axisSize, LegendAtSide))
+        if (_leastHeightFor != (w, LegendFontSize, axisSize, LegendAtSide, WindowHeight))
         {
-            _leastHeightFor = (w, LegendFontSize, axisSize, LegendAtSide);
+            _leastHeightFor = (w, LegendFontSize, axisSize, LegendAtSide, WindowHeight);
             LeastHeight = 0;
         }
-        // The rows that a narrow legend adds must not come out of the traces (#1351).
-        if (plotHeight < (_legendNarrowed ? MobileShellView.SmallWindowTracesHeight : MobileShellView.MinTracesHeight))
+        // The rows that a narrow legend adds must not come out of the traces, where the window is high
+        // enough for both (#1351).
+        if (LegendGaveWay && plotHeight < LeastTracesBesideNames)
         {
-            LeastHeight = Math.Max(LeastHeight,
-                Math.Ceiling(plotTop + timeLabelHeight + captionHeight + MobileShellView.SmallWindowTracesHeight));
+            LeastHeight = Math.Max(LeastHeight, Math.Min(WindowHeight,
+                Math.Ceiling(plotTop + timeLabelHeight + captionHeight + LeastTracesBesideNames)));
         }
         var laneNameColumns = lanes > 0 && !lanesInLegend ? LaneNameColumns(series, w) : 1;
         if (lanes > 0 && !lanesInLegend)
@@ -940,9 +968,21 @@ public sealed partial class LivePlot : Control
                 (columns, columnWidth) = LegendStrip(widestName + LegendColumnGap, 0, available, analog,
                     maximumNameWidth, shortNameWidth, leastNameWidth);
             }
-            _legendNarrowed = !analogReadings || columns < (int)(available / LegendColumnWidth(_legendColumnWidth,
-                _legendValueWidth, available, analog, maximumNameWidth, shortNameWidth));
-            DrawRows(0, analog, columns, columnWidth);
+            // From the height of the window and not of the plot, which can follow the legend.
+            var room = WindowHeight - LegendTop - axisRows - AxisMetrics(AxisFontSize).Caption;
+            var isLow = room < FewestLegendRows * lineHeight + MobileShellView.MinTracesHeight;
+            var shown = ShownInStrip(analog, columns, isLow ? LegendRowsInLowWindow : (room - LeastTracesBesideNames) / lineHeight);
+            LegendGaveWay = !isLow && (shown < analog || !analogReadings
+                || columns < (int)(available / LegendColumnWidth(_legendColumnWidth, _legendValueWidth, available, analog,
+                    maximumNameWidth, shortNameWidth)));
+            if (shown < analog)
+            {
+                UnnamedAnalogInputs = analog - shown;
+                var more = Text($"+{UnnamedAnalogInputs} more", size, AxisText);
+                if (more.Width > columnWidth) { more = Text($"+{UnnamedAnalogInputs}", size, AxisText); }
+                DrawText(ctx, more, new Point(Inset + shown % columns * columnWidth, bottom + shown / columns * lineHeight));
+            }
+            DrawRows(0, shown, columns, columnWidth, shown < analog ? 1 : 0);
         }
         if (lanes > 0)
         {
@@ -961,13 +1001,13 @@ public sealed partial class LivePlot : Control
         return (bottom, width - Inset, hasLanes);
 
         // A strip fills each row from left to right.
-        void DrawRows(int first, int count, int columns, double columnWidth)
+        void DrawRows(int first, int count, int columns, double columnWidth, int more = 0)
         {
             for (var i = 0; i < count; i++)
             {
                 DrawLabel(first + i, Inset + i % columns * columnWidth, bottom + i / columns * lineHeight, columnWidth);
             }
-            bottom += (count + columns - 1) / columns * lineHeight;
+            bottom += (count + more + columns - 1) / columns * lineHeight;
         }
 
         void DrawLabel(int i, double x, double y, double columnWidth)
@@ -1005,10 +1045,21 @@ public sealed partial class LivePlot : Control
         columnWidth >= Math.Min(widest, widestValue + minimumNameWidth + LegendColumnGap);
 
     /// <summary>
+    /// How many of <paramref name="count"/> channels a strip names: all, or, when
+    /// <paramref name="rowsThatFit"/> do not hold them, one place less than those rows have. "+12 more"
+    /// takes that place (#1351).
+    /// </summary>
+    internal static int ShownInStrip(int count, int columns, double rowsThatFit)
+    {
+        var places = columns * Math.Max(FewestLegendRows, Math.Floor(rowsThatFit));
+        return count <= places ? count : (int)places - 1;
+    }
+
+    /// <summary>
     /// The columns of the analog legend in the strip: as <see cref="LegendColumnWidth"/> gives them, but
     /// fewer when they do not hold a value and enough of its name, down to one (#1351). In a pop-up
     /// window of 326 x 235 at 1.3x text, two columns had room for the values only, and no reading said
-    /// which input it was. The plot asks for the height of the rows (<see cref="LeastHeight"/>).
+    /// which input it was. <see cref="ShownInStrip"/> limits the rows.
     /// </summary>
     internal static (int Columns, double Width) LegendStrip(double widest, double widestValue, double available, int count,
         double maximumNameWidth, double shortNameWidth, double leastNameWidth)
