@@ -4,6 +4,8 @@
 // the correspondence map.
 
 using System.Globalization;
+using Daqifi.Avalonia.Services;
+using Daqifi.Avalonia.Views.Mobile; // MobileAboutViewModel.SupportUri: one support page for both heads
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Configuration;
@@ -3162,17 +3164,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OpenHelp
-    private void OpenHelp()
-    {
-        try
-        {
-            Daqifi.Desktop.Helpers.ExternalLaunch.OpenUri("https://www.daqifi.com/support");
-        }
-        catch (Exception ex)
-        {
-            _appLogger.Error(ex, "Error opening help URL");
-        }
-    }
+    private void OpenHelp() => _ = WebLink.OpenAsync(MobileAboutViewModel.SupportUri.AbsoluteUri);
 
     #region Firmware version checking methods
 

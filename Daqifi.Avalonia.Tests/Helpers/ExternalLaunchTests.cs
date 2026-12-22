@@ -130,6 +130,23 @@ public class ExternalLaunchTests
     }
 
     /// <summary>
+    /// <c>open</c> and <c>xdg-open</c> start without an error when there is no browser, and end with an
+    /// error code (#1417). One that is still open after the wait shows the browser.
+    /// </summary>
+    [Theory]
+    [InlineData("exit 0", 30_000, true)]
+    [InlineData("exit 3", 30_000, false)]
+    [InlineData("sleep 5", 100, true)]
+    public async Task A_program_that_ends_with_an_error_code_did_not_open_the_link(string script, int waitMs, bool opened)
+    {
+        if (OperatingSystem.IsWindows()) { return; } // The app does not wait on Windows.
+
+        using var process = ExternalLaunch.Start(new ProcessStartInfo("/bin/sh", ["-c", script]) { UseShellExecute = false });
+
+        Assert.Equal(opened, await ExternalLaunch.EndedWellAsync(process!, TimeSpan.FromMilliseconds(waitMs)));
+    }
+
+    /// <summary>
     /// Every program that the app starts goes through <see cref="ExternalLaunch"/>, so a new link or
     /// file-manager call cannot bring #1165 back. The one exception is the serial-port check, which
     /// runs <c>lsof</c> on macOS and Linux only and waits for it to exit.
