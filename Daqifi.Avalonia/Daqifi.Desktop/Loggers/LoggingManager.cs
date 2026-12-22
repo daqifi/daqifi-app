@@ -758,8 +758,11 @@ public partial class LoggingManager : ObservableObject
     /// since restarting would lose that data (#503).
     /// </summary>
     public bool IsSavingSession =>
-        Volatile.Read(ref _sessionsBeingSaved) > 0
-        || Loggers?.OfType<DatabaseLogger>().Any(l => l.HasUnsavedSamples) == true;
+        Volatile.Read(ref _sessionsBeingSaved) > 0 || HasUnsavedSamples;
+
+    /// <summary>True while samples are not in the database yet. They are lost if the process ends now.</summary>
+    internal bool HasUnsavedSamples =>
+        Loggers?.OfType<DatabaseLogger>().Any(l => l.HasUnsavedSamples) == true;
 
     // The app's instance reads the profiles file here, once per process, on every head (#544). A view
     // model must not do it: Android and iOS do not make the desktop's. The constructor below does not
