@@ -1017,6 +1017,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// A board that accepted the connection and then did not answer gets the off-and-on step
     /// instead (#1262): no other app and no network check brings it back. A board that accepted and
     /// closed at once has another app on it, or stopped answering: both steps, in that order.
+    /// A board that did not confirm the serial number of the row can be a different one (#1190).
     /// The name is the row's title, as for <see cref="SerialConnectError"/>.
     /// </summary>
     internal static string WiFiConnectErrorFor(IStreamingDevice device) =>
@@ -1030,7 +1031,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// the board did not accept it.
     /// </summary>
     private static string? WiFiAcceptedErrorFor(IStreamingDevice device) =>
-        WifiNoAnswer.IsConnectFailure(device) ? $"{WifiNoAnswer.Problem} {WifiNoAnswer.Recovery}"
+        device is DaqifiStreamingDevice { LastConnectError: WifiIdentityException identity }
+            ? $"{identity.Message} Wait until the search finds your device again, and then click Connect."
+        : WifiNoAnswer.IsConnectFailure(device) ? $"{WifiNoAnswer.Problem} {WifiNoAnswer.Recovery}"
         : WifiNoAnswer.ClosedAtOnce(device) ? $"The device accepts one connection at a time. {WifiNoAnswer.ClosedRecovery}"
         : null;
 
