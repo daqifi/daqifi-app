@@ -784,7 +784,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     /// blank serials as equal made input 0 of a second such board the same channel as the first's,
     /// so its readings were never recorded (PR #678 review).
     /// </summary>
-    private static bool IsSameDevice(IChannel left, IChannel right)
+    internal static bool IsSameDevice(IChannel left, IChannel right)
     {
         var leftOwner = (left as AbstractChannel)?._owner;
         var rightOwner = (right as AbstractChannel)?._owner;

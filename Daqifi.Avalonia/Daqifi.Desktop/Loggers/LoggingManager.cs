@@ -202,6 +202,15 @@ public partial class LoggingManager : ObservableObject
             // a session opened later in the run records the names the plot already shows.
             FixRecordedNames(SubscribedChannels);
 
+            // Before the session opens: a frame that arrives while only some channels are connected
+            // starts with no session open, so no part of it is saved (#1455). A start whose session
+            // fails leaves the channels connected; HandleChannelUpdate's own
+            // _hasActiveApplicationSession guard is what keeps samples out of the database.
+            foreach (var channel in SubscribedChannels.ToList())
+            {
+                channel.OnChannelUpdated += HandleChannelUpdate;
+            }
+
             if (IsPreview)
             {
                 // A preview opens no session, so nothing can fail here.
@@ -210,14 +219,6 @@ public partial class LoggingManager : ObservableObject
             else
             {
                 OpenApplicationSession();
-            }
-
-            // Resubscribe channels. Reached whether or not the session was created, so a failed
-            // start leaves the channel wiring exactly as it found it; HandleChannelUpdate's own
-            // _hasActiveApplicationSession guard is what keeps samples out of the database.
-            foreach (var channel in SubscribedChannels.ToList())
-            {
-                channel.OnChannelUpdated += HandleChannelUpdate;
             }
         }
     }
@@ -1143,6 +1144,14 @@ public partial class LoggingManager : ObservableObject
                 frame.IsOpen = true;
                 frame.TimestampTicks = sample.TimestampTicks;
                 frame.SessionEpoch = _hasActiveApplicationSession ? _sessionEpoch : null;
+
+                // Only until the session has its first frame of this thread. After that, the
+                // handler sees each frame from its first sample.
+                if (frame.SessionEpoch is { } epoch && frame.LastStartedEpoch != epoch)
+                {
+                    if (StartedBeforeThisSample(sender, sample)) { frame.SessionEpoch = null; }
+                    else { frame.LastStartedEpoch = epoch; }
+                }
             }
 
             if (frame.SessionEpoch == _sessionEpoch)
@@ -1155,6 +1164,34 @@ public partial class LoggingManager : ObservableObject
         {
             if (logger is not DatabaseLogger) { logger.Log(sample); }
         }
+    }
+
+    /// <summary>
+    /// Whether the device already sent another channel's sample of the frame that
+    /// <paramref name="sample"/> is in (#1455).
+    /// </summary>
+    /// <remarks>
+    /// The phone's device streams before a recording, with nothing connected to its channels. A
+    /// start in the middle of a frame then sees one of its later samples first. A channel keeps its
+    /// last sample also when nothing listens, and the thread that delivers this sample wrote it, so
+    /// a channel with this timestamp had its sample of the frame before. Only channels of the same
+    /// device count: two devices can send the same timestamp.
+    /// </remarks>
+    private bool StartedBeforeThisSample(object sender, DataSample sample)
+    {
+        if (sender is not IChannel channel) { return false; }
+
+        foreach (var other in SubscribedChannels)
+        {
+            if (AbstractChannel.IsSameDevice(channel, other)
+                && !AbstractChannel.IsSameInput(channel, other)
+                && other.ActiveSample?.TimestampTicks == sample.TimestampTicks)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -1210,6 +1247,12 @@ public partial class LoggingManager : ObservableObject
         /// sample, or null when none was: a frame that started before Record holds nothing.
         /// </summary>
         public int? SessionEpoch;
+
+        /// <summary>
+        /// The <see cref="_sessionEpoch"/> of the last session that has a frame of this thread from
+        /// the frame's first sample on (<see cref="StartedBeforeThisSample"/>).
+        /// </summary>
+        public int? LastStartedEpoch;
 
         /// <summary>The samples to save when the frame ends.</summary>
         public readonly List<DataSample> Samples = [];
