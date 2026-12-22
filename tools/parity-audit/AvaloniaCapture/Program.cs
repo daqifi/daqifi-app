@@ -1779,6 +1779,8 @@ internal static partial class AvaloniaCapture
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
         CheckChannelsScanGoesToLiveGraph(mobile);
         CheckDeviceLogsFolderShows(mobile, host);
+        // After the last mobile capture: see NotificationBadgeClear.cs (#1305).
+        CheckNotificationBadgeClear(mobile, host);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
         CheckChannelSettingsInView();

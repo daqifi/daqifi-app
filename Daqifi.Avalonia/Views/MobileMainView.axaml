@@ -193,6 +193,25 @@
       <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}" />
       <Setter Property="Cursor" Value="Hand" />
     </Style>
+    <Style Selector="Button.topCommand StackPanel">
+      <Setter Property="Spacing" Value="4" />
+    </Style>
+    <!-- A narrow phone at a large system font has no room for the three words and a notification
+         count (#1305). The code-behind sets "compact" then, and "iconsOnly" in a small split-screen
+         or pop-up window, where the compact words do not fit too (MobileMainView.CompactsTopBar and
+         ShowsTopBarIconsOnly). An icon button is 48 px wide, and keeps its accessible name. -->
+    <Style Selector="StackPanel#TopCommandBar.compact Button.topCommand">
+      <Setter Property="Padding" Value="4,6,3,6" />
+    </Style>
+    <Style Selector="StackPanel#TopCommandBar.compact Button.topCommand StackPanel">
+      <Setter Property="Spacing" Value="2" />
+    </Style>
+    <Style Selector="StackPanel#TopCommandBar.iconsOnly Button.topCommand">
+      <Setter Property="Padding" Value="15,6" />
+    </Style>
+    <Style Selector="StackPanel#TopCommandBar.iconsOnly TextBlock.topCommandLabel">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
     <Style Selector="Button.topCommand:pointerover">
       <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
       <Setter Property="Background" Value="{DynamicResource SurfaceHover}" />
@@ -220,29 +239,32 @@
                   HorizontalAlignment="Right" Margin="0,4">
         <Button Classes="topCommand" Click="OnNotifications" ToolTip.Tip="Notifications"
                 AutomationProperties.Name="Notifications">
-          <Panel>
-            <StackPanel Orientation="Horizontal" Spacing="4">
-              <i:Icon Value="mdi-bell-outline" FontSize="18" VerticalAlignment="Center" />
-              <TextBlock Classes="topCommandLabel" Text="NOTIFICATIONS" />
-            </StackPanel>
-            <!-- Unread-count badge, mirrors the desktop bell badge (StatusRed); hidden at 0 -->
-            <Border IsVisible="{Binding HasNotifications}"
-                    Background="{DynamicResource StatusRed}" CornerRadius="7.5"
-                    MinWidth="15" Height="15" Padding="3,0"
-                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-2,0">
-              <TextBlock Text="{Binding NotificationCount}" FontSize="9" FontWeight="Bold"
-                         Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
-            </Border>
-          </Panel>
+          <StackPanel Orientation="Horizontal">
+            <Panel>
+              <i:Icon Value="mdi-bell-outline" FontSize="18"
+                      HorizontalAlignment="Left" VerticalAlignment="Center" />
+              <!-- Unread-count badge, mirrors the desktop bell badge (StatusRed); hidden at 0. Its
+                   left edge is fixed on the bell, so a longer count makes this panel wider and
+                   does not cover the word (#1305). -->
+              <Border IsVisible="{Binding HasNotifications}"
+                      Background="{DynamicResource StatusRed}" CornerRadius="7.5"
+                      MinWidth="15" Height="15" Padding="3,0"
+                      HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10,-4,0,0">
+                <TextBlock Text="{Binding BadgeText}" FontSize="9" FontWeight="Bold"
+                           Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+            </Panel>
+            <TextBlock Classes="topCommandLabel" Text="NOTIFICATIONS" />
+          </StackPanel>
         </Button>
         <Button Classes="topCommand" Click="OnSettings" AutomationProperties.Name="Settings">
-          <StackPanel Orientation="Horizontal" Spacing="4">
+          <StackPanel Orientation="Horizontal">
             <i:Icon Value="mdi-cog-outline" FontSize="18" VerticalAlignment="Center" />
             <TextBlock Classes="topCommandLabel" Text="SETTINGS" />
           </StackPanel>
         </Button>
         <Button Classes="topCommand" Click="OnHelp" AutomationProperties.Name="Help">
-          <StackPanel Orientation="Horizontal" Spacing="4">
+          <StackPanel Orientation="Horizontal">
             <i:Icon Value="mdi-help-circle-outline" FontSize="18" VerticalAlignment="Center" />
             <TextBlock Classes="topCommandLabel" Text="HELP" />
           </StackPanel>
