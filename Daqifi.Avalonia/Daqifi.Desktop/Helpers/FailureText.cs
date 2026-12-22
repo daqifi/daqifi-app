@@ -49,22 +49,38 @@ internal static class FailureText
                 // A read or a write of an earlier operation has not returned yet, for example after a
                 // cancelled SD card download. It can end by itself, and then the next try works.
                 case ConsumerThreadNotExitedException or ProducerThreadNotExitedException:
-                    return "The device is still busy with an earlier operation. Wait a few seconds and try " +
-                           "again. If that does not help, disconnect the device and connect it again.";
+                    return "The device is still busy with an earlier operation, so the app did not send the " +
+                           "command. Wait a few seconds and try again. If that does not help, disconnect the " +
+                           "device and connect it again.";
                 case SdCardNotPresentException:
                     return "No SD card is installed in the device. Insert a card and try again.";
+                // A log that starts or stops, a format, or a download. A download that was given up
+                // holds the card until a new connect.
                 case SdCardBusyException:
-                    return "The SD card in the device can still be busy. Wait a moment and try again.";
+                    return "The SD card in the device can still be busy. Wait a few seconds and try again. If " +
+                           "that does not help, disconnect the device and connect it again.";
                 case SdCardRequiresUsbException:
                     return "Logging to the SD card works only when the device is connected by USB.";
                 case SdCardLogStartRefusedException:
-                    return "The device refused to start the log. Make sure that the SD card is " +
-                           "installed and has free space, and try again.";
-                // Without a code, the device did not say that it refused.
+                    return "The device refused to start the log, so it does not record. Make sure that the SD " +
+                           "card is installed and has free space, and try again. If that does not help, try a " +
+                           "lower sample rate.";
+                // After the types of an SD card error that have their own text.
+                case SdCardOperationException:
+                    return "The device could not complete the operation on its SD card. Try again. If that does " +
+                           "not help, switch the device off and then on, and connect to it again.";
+                // Only DeviceCommandFailedException.NotSent has an inner exception: the reason that the
+                // command did not go out. For any other state without a code, the command went out, and
+                // the device gave no answer or an answer that is not a refusal.
+                case DeviceCommandFailedException { InnerException: not null }:
+                    return "The app could not send the command. Check the device connection and try again.";
                 case DeviceCommandFailedException { ErrorCode: null }:
-                    return "The device did not confirm the command. Try again.";
+                    return "The device did not confirm the command, so the app does not know if the command took " +
+                           "effect. Try again. If that does not help, switch the device off and then on, and " +
+                           "connect to it again.";
                 case ScpiInitializationErrorException or DeviceCommandFailedException:
-                    return "The device refused the command. Try again.";
+                    return "The device refused the command, so the command had no effect. Try again. If that does " +
+                           "not help, switch the device off and then on, and connect to it again.";
             }
         }
 
