@@ -1420,6 +1420,7 @@
 
         <!-- ========== LOADING OVERLAY ========== -->
         <Grid IsVisible="{Binding IsLoggedDataBusy, FallbackValue=False}"
+              local:BusyCover.IsCover="True"
               ZIndex="20">
             <Rectangle Fill="#CC000000" IsHitTestVisible="True"/>
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">

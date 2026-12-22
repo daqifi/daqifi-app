@@ -82,6 +82,63 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.Same(device, vm.SelectedDevice);
     }
 
+    /// <summary>
+    /// Review of PR #1416: the list goes stale while the save dialog is open. The listing waits for the
+    /// export, so the two do not share the busy cover. It also runs when the user picks no file.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_automatic_listing_waits_for_the_save_dialog_and_the_export(bool picksFile)
+    {
+        var device = Usb();
+        var vm = await OpenPane();
+        var destination = Path.Combine(_directory, "picked.csv");
+        vm.LocalPathOf = _ => destination;
+        var before = device.SdCardListings;
+        vm.PickCsvFile = name =>
+        {
+            vm.MarkFilesStale();
+            Assert.False(vm.IsBusy);
+            return picksFile ? Pick(name, destination) : Task.FromResult<IStorageFile?>(null);
+        };
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+        await vm.StaleRefreshTask!;
+
+        Assert.Equal(picksFile ? 1 : 0, _downloads);
+        Assert.Equal(before + 1, device.SdCardListings);
+        Assert.False(vm.IsBusy);
+    }
+
+    /// <summary>Review of PR #1416: the user starts a listing behind a save dialog that does not hold
+    /// the window. The export is refused, and the listing keeps its text and shows no Cancel.</summary>
+    [Fact]
+    public async Task An_export_does_not_start_on_top_of_a_listing()
+    {
+        var device = Usb();
+        var vm = await OpenPane();
+        var destination = Path.Combine(_directory, "picked.csv");
+        using var release = new ManualResetEventSlim();
+        device.OnSdListing = () => release.Wait(TimeSpan.FromSeconds(30));
+        var listing = Task.CompletedTask;
+        vm.PickCsvFile = name =>
+        {
+            listing = vm.RefreshFilesCommand.ExecuteAsync(null);
+            return Pick(name, destination);
+        };
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+        var during = (vm.IsBusy, vm.CanCancelBusyOperation, vm.BusyMessage);
+        release.Set();
+        await listing;
+        Assert.Equal((true, false, "Refreshing files..."), during);
+        Assert.Equal(0, _downloads);
+        Assert.Contains("The app is busy with the SD card.", vm.ImportOutcomeMessage);
+        Assert.False(vm.IsBusy);
+    }
+
     /// <summary>As an import (#890): the app announces a device that went away, so the export adds only
     /// its inline notice.</summary>
     [Fact]
