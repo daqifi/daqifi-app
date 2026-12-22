@@ -98,10 +98,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     [NotifyPropertyChangedFor(nameof(HasWincWifiModule))]
     private DeviceType _deviceType = DeviceType.Unknown;
 
-    // DeviceState property for tracking device state
-    [ObservableProperty]
-    private DeviceState _deviceState = DeviceState.Disconnected;
-
     /// <summary>
     /// Device-wide PWM frequency shown (and commanded on the first enable) before the user
     /// picks one. The device does not report its frequency usefully — readback echoes the
@@ -893,10 +889,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Required since Core 1.4.0 (daqifi-core#409), which resyncs analog <c>IsEnabled</c> from the
-    /// device's own <c>analog_in_port_enabled</c> mask on every status message; this app pins Core
-    /// 1.7.0. Firmware persists its enabled set, so from the first status message onward the app
-    /// inherited an active set it never asked for.
+    /// Core sets analog <c>IsEnabled</c> from the device's own <c>analog_in_port_enabled</c> mask on
+    /// every status message (daqifi-core#409). Firmware persists its enabled set, so from the first
+    /// status message onward the app inherits an active set it never asked for.
     /// </para>
     /// <para>
     /// That broke channel activation outright (upstream issue #811, ported as #165).
@@ -992,7 +987,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port-divergence: the SCPI-init connect failure is classified by the typed
     // Daqifi.Core.Device.ScpiInitializationErrorException — see the `case ScpiInitializationErrorException`
     // arms in SerialStreamingDevice / DaqifiStreamingDevice — rather than by upstream's
-    // `case InvalidOperationException when <message-match>`. As of the pinned Core (1.3.0), that typed
+    // `case InvalidOperationException when <message-match>`. Core's typed
     // exception derives from Exception, not InvalidOperationException, so the upstream type-pattern
     // would not match it; matching the type is both correct here and Core's intended classification
     // hook. Keep the typed match across Core bumps unless Core changes the exception's type. (Upstream
@@ -1441,10 +1436,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     }
 
     /// <summary>
-    /// Handles streaming messages received from the device.
-    /// Called automatically by ProtobufProtocolHandler when a streaming message is detected.
-    /// </summary>
-    /// <summary>
     /// Handles status/info messages received from the device (e.g. the <c>SYSTem:SYSInfoPB?</c>
     /// response Core sends during <c>InitializeAsync</c>). Called automatically by
     /// ProtobufProtocolHandler when a status-shaped message is detected.
@@ -1840,9 +1831,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
 
-            // One busy-device deadline for the whole wait, the #547 limit: this runs on the UI
-            // thread, and settling the channel commands and reading the cap are two waits for the
-            // same thing, the device coming free (second review of PR #706).
+            // One deadline for both waits below, because both are for the same thing: the device
+            // coming free.
             using var busyDeadline = new CancellationTokenSource(StreamRate.BusyLimit);
 
             // Channel switches Core parked behind another operation go out first, so the log starts
@@ -2890,7 +2880,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
             HydrateDeviceMetadata(coreDevice.Metadata);
             SyncChannelsFromCore(channels);
-            DeviceState = coreDevice.State;
 
             AppLogger.Information(
                 $"Synchronized {channels.Count} channels from Core " +
