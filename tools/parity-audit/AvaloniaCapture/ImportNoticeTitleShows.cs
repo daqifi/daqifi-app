@@ -1,9 +1,11 @@
 using System.Globalization;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
 using Daqifi.Avalonia.Views.Mobile;
+using Daqifi.Desktop.Loggers;
 using Daqifi.Desktop.ViewModels;
 
 internal static partial class AvaloniaCapture
@@ -12,8 +14,10 @@ internal static partial class AvaloniaCapture
     //
     // "Import Stopped" is the one text that says the batch did not finish. At 221x220 with 1.3x text
     // only "Import" showed (review of PR #1348). This check poses each title of an import in the full
-    // phone shell. The title must show all of its text, and a line may end only between two words. It
-    // runs after CheckDeviceLogsFolderShows, which leaves DEVICE LOGS open. It saves no screen.
+    // phone shell. The title must show all of its text, and a line may end only between two words. The
+    // longest message, for a cancelled download, must wrap, and the page must scroll to its end: it
+    // says how to protect the last recording. It runs after CheckDeviceLogsFolderShows, which leaves
+    // DEVICE LOGS open. It saves no screen.
     private static void CheckImportNoticeTitleShows(MobileMainView mobile, Window host)
     {
         const string name = "import-notice-title-shows";
@@ -28,7 +32,8 @@ internal static partial class AvaloniaCapture
 
         try
         {
-            logs.ImportOutcomeMessage = "Imported 5 of 87 files.";
+            logs.ImportOutcomeMessage =
+                $"You cancelled the import of log_20261212_102426.bin (P001). Nothing was imported.\n\n{SdCardDownloadCancelledException.ReconnectAdvice}";
             foreach (var scale in new[] { FontScale.Min, FontScale.Max })
             {
                 FontScale.ApplyToApplication(scale);
@@ -54,6 +59,22 @@ internal static partial class AvaloniaCapture
                         if (!whole) { problems.Add($"'{title}' is cut, or a word is split, in {heading.Bounds.Width:0} px"); }
                     }
 
+                    var message = Find<TextBlock>(view, "ImportOutcomeText");
+                    var page = view.GetVisualDescendants().OfType<ScrollViewer>().First();
+                    page.ScrollToEnd();
+                    Pump();
+                    message?.BringIntoView(new Rect(0, message.Bounds.Height - 1, 1, 1));
+                    Pump();
+                    if (message is null
+                        || message.TextLayout.TextLines.Any(l => l.HasCollapsed || l.Width > message.Bounds.Width + 1)
+                        || message.TextLayout.Height > message.Bounds.Height + 1
+                        || message.TranslatePoint(new Point(0, message.Bounds.Height), page) is not { } end
+                        || end.Y < 0 || end.Y > page.Bounds.Height + 1)
+                    {
+                        problems.Add("the message is cut, or the page does not scroll to its end");
+                    }
+
+                    page.ScrollToHome();
                     if (problems.Count > 0) { _failed = true; }
                     var label = $"{width}x{height} font {scale.ToString("0.0", CultureInfo.InvariantCulture)}";
                     Console.WriteLine(problems.Count == 0
