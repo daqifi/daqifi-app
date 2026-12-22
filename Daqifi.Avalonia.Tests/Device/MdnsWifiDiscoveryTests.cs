@@ -295,12 +295,11 @@ public sealed class MdnsWifiDiscoveryTests
         {
             StreamingFrequencyMemory = new DaqifiSettings(
                 Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "mdns-" + Guid.NewGuid().ToString("N"), "DAQifiConfiguration.xml")),
-            WifiPassWindow = TimeSpan.FromMilliseconds(40),
-            WifiPassPause = TimeSpan.FromMilliseconds(10),
+            Discovery = { WifiPassWindow = TimeSpan.FromMilliseconds(40), WifiPassPause = TimeSpan.FromMilliseconds(10) },
         };
         shell.PostToUiThread = action => { lock (gate) { action(); } };
-        shell.CreateWifiFinder = () => new BroadcastAdapter(broadcast);
-        shell.CreateMdnsFinder = () => mdns;
+        shell.Discovery.CreateWifiFinder = () => new BroadcastAdapter(broadcast);
+        shell.Discovery.CreateMdnsFinder = () => mdns;
         try
         {
             shell.ScanCommand.Execute(null);

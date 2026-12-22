@@ -235,12 +235,11 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
         using var shell = new MobileShellViewModel
         {
             StreamingFrequencyMemory = settings,
-            WifiPassWindow = TimeSpan.FromMilliseconds(40),
-            WifiPassPause = TimeSpan.FromMilliseconds(10),
+            Discovery = { WifiPassWindow = TimeSpan.FromMilliseconds(40), WifiPassPause = TimeSpan.FromMilliseconds(10) },
         };
         shell.PostToUiThread = action => { lock (gate) { action(); } };
-        shell.CreateWifiFinder = static () => new UnicastOnlyFinder(Board);
-        shell.CreateMdnsFinder = static () => null;
+        shell.Discovery.CreateWifiFinder = static () => new UnicastOnlyFinder(Board);
+        shell.Discovery.CreateMdnsFinder = static () => null;
         try
         {
             shell.ScanCommand.Execute(null);
