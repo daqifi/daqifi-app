@@ -665,12 +665,14 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <param name="firmwareUpdateService">Firmware update service for PIC32 updates.</param>
     /// <param name="firmwareDownloadService">Firmware download service for package acquisition.</param>
     /// <param name="firmwareLogger">Logger used when creating the default firmware update service.</param>
+    /// <param name="canFlashWifiModule">Whether this computer can flash the WiFi module; null asks the platform. For a test.</param>
     public DaqifiViewModel(
         IDialogService dialogService,
         IFirmwareUpdateService? firmwareUpdateService = null,
         IFirmwareDownloadService? firmwareDownloadService = null,
         ILogger<FirmwareUpdateService>? firmwareLogger = null,
-        IDbContextFactory<LoggingContext>? loggingContextFactory = null)
+        IDbContextFactory<LoggingContext>? loggingContextFactory = null,
+        bool? canFlashWifiModule = null)
     {
         _dialogService = dialogService ?? throw new ArgumentNullException(nameof(dialogService));
         _loggingContextFactory = loggingContextFactory;
@@ -699,7 +701,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             Common.AppDataPaths.DataDirectory,
             // Suspend the app-global bootloader watcher's discovery during the PIC32 flash so it doesn't
             // grab the connected device when it reboots into the bootloader mid-update.
-            watcher: App.ServiceProvider?.GetService<IBootloaderWatcher>());
+            watcher: App.ServiceProvider?.GetService<IBootloaderWatcher>(),
+            canFlashWifiModule: canFlashWifiModule);
 
         WifiFirmwareProbe = new WifiFirmwareProbe(
             ConnectionManager.Instance,
