@@ -581,7 +581,7 @@ public partial class ConnectionManager : ObservableObject
     /// <para>
     /// The rate is held to the device's own maximum here. The cap of the enabled channel set is
     /// not known yet: at connect nothing is enabled, and the device reports no cap. The start
-    /// applies that cap (<c>HoldRateToCurrentConfigurationCap</c>). That cap changes the device's
+    /// applies that cap (<c>StreamRate.PrepareStart</c>). That cap changes the device's
     /// rate only, not the remembered choice, so the next connect asks for the user's rate again.
     /// </para>
     /// <para>

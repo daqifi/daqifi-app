@@ -24,7 +24,7 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// <remarks>
 /// <para>
 /// The Core device here holds its capability read until the test opens a gate. That read is the
-/// one the real start makes (<c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c>), so
+/// one the real start makes (<c>StreamRate.PrepareStart</c>), so
 /// the tests go through the shell's real <c>InitializeStreaming</c> call. A start that blocked its
 /// caller could not return before the gate opens, so no test depends on a clock.
 /// </para>
