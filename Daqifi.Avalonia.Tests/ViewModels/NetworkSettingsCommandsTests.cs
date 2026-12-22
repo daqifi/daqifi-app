@@ -322,6 +322,22 @@ public sealed class NetworkSettingsCommandsTests
         static (string, WifiSecurityType, string) Boxes(NetworkSettingsEditor editor) => (editor.Ssid, editor.SecurityType, editor.Password);
     }
 
+    /// <summary>
+    /// A status that comes while the apply runs answers an older request: Core sends no other command
+    /// until the apply is over. It is not the answer to the apply, and it does not hide the later one.
+    /// </summary>
+    [Fact]
+    public async Task A_status_during_the_apply_is_not_its_answer()
+    {
+        var taken = Task.Run(() => ApplyOverUsbAsync("Lab B", reported: "Lab B", during: "Old net"));
+        var refusedLate = Task.Run(() => ApplyOverUsbAsync("Lab B", reported: null, answersLate: "Old net", during: "Old net"));
+        await Task.WhenAll(taken, refusedLate);
+
+        Assert.Equal((NetworkSettingsEditor.PasswordNotConfirmedText, null), ((await taken).Note, (await taken).Error));
+        Assert.Equal(("Lab B", "site-pass"), ((await taken).Ssid, (await taken).Password));
+        Assert.Equal(("Old net", ""), ((await refusedLate).Ssid, (await refusedLate).Password));
+    }
+
     /// <summary>APPLY sends what the device object holds, so the boxes must show it on the two sides,
     /// also when the device reports a new network while they are open.</summary>
     [Theory]
@@ -349,19 +365,23 @@ public sealed class NetworkSettingsCommandsTests
     /// apply with <paramref name="reported"/>, or not at all when it is null.</summary>
     /// <param name="answersLate">After the apply is over, one more status request gets this name.</param>
     /// <param name="edit">What the user edits before that late answer.</param>
+    /// <param name="during">A status with this name comes in the two seconds that Core waits after the apply.</param>
     private static async Task<NetworkSettingsEditor> ApplyOverUsbAsync(
         string ssid, string? reported, string? answersLate = null, Action<NetworkSettingsEditor>? edit = null,
-        WifiSecurityType security = WifiSecurityType.WpaPskPhrase)
+        WifiSecurityType security = WifiSecurityType.WpaPskPhrase, string? during = null)
     {
         Daqifi.Desktop.App.InitializeMobile();
         var sent = false;
+        var applySent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var restart = new CancellationTokenSource();
         using var transport = new ScriptedReplyTransport(command =>
         {
             if (command == "SYSTem:COMMunicate:LAN:APPLY")
             {
                 sent = true;
-                _ = restart.CancelAsync(); // Not on this thread: it is Core's writer.
+                applySent.TrySetResult();
+                // Not on this thread: it is Core's writer. A status during the apply needs the wait.
+                if (during is null) { _ = restart.CancelAsync(); }
             }
             if (command == ScpiMessageProducer.GetCapabilitiesJson.Data.Trim())
             {
@@ -383,7 +403,19 @@ public sealed class NetworkSettingsCommandsTests
             var replyTimeout = device.NetworkSettingsReplyTimeout;
             if (reported is null) { device.NetworkSettingsReplyTimeout = TimeSpan.FromMilliseconds(200); }
 
-            await editor.ApplyCommand.ExecuteAsync(null).WaitAsync(Timeout);
+            var apply = editor.ApplyCommand.ExecuteAsync(null);
+            if (during is not null)
+            {
+                await applySent.Task.WaitAsync(Timeout);
+                // After Core has put the sent settings in its metadata, which follows the command at once.
+                await Task.Delay(TimeSpan.FromMilliseconds(300));
+                using var board = ScriptedReplyTransport.Board(Status(during));
+                transport.Answer(board.ReplyFor(ScpiMessageProducer.GetDeviceInfo.Data.Trim())!);
+                await Task.Delay(TimeSpan.FromMilliseconds(300));
+                Assert.False(apply.IsCompleted, "The status must come during the apply.");
+                await restart.CancelAsync();
+            }
+            await apply.WaitAsync(Timeout);
 
             Assert.True(sent);
             if (answersLate is not null)

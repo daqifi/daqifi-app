@@ -512,7 +512,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// <remarks>
     /// Virtual only so that tests can supply the answer without a transport. The address query reads
     /// only the address: no full status, so the channels and the drawer's WiFi fields stay as they
-    /// are. A device that reports no address (<c>null</c>) keeps the one it had.
+    /// are. A device that joins a new network has no address for some seconds (<c>null</c>). The one it
+    /// had is then not its address, so it goes to <c>0.0.0.0</c>, as in a status of a device with no link.
     /// </remarks>
     // Downstream-only: no upstream counterpart.
     protected virtual async Task<WifiLinkState?> ReadWifiLinkStateAsync(CancellationToken cancellationToken)
@@ -524,10 +525,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
 
         var state = await coreDevice.GetWifiLinkStateAsync(cancellationToken);
-        if (state is (CoreWifiLinkState.Connected or CoreWifiLinkState.AccessPointIdle)
-            && await coreDevice.GetActiveIpAddressAsync(cancellationToken) is { } address)
+        if (state is CoreWifiLinkState.Connected or CoreWifiLinkState.AccessPointIdle)
         {
-            IpAddress = address.ToString();
+            IpAddress = (await coreDevice.GetActiveIpAddressAsync(cancellationToken) ?? System.Net.IPAddress.Any).ToString();
         }
 
         return state;
@@ -3085,7 +3085,16 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // one that kept them said the settings had changed. Core 2.1.0 sets its metadata to the
             // applied SSID, mode and security as the apply goes out (daqifi-core#1108), with the
             // SSID as sent, untrimmed (issue #700).
-            Metadata = coreDevice.Metadata;
+            //
+            // The three values come from the apply and not from Core: Core waits two seconds after it,
+            // and a late status in that time puts the old ones back in Core's metadata. The answer to
+            // the apply would then look the same as the status before it, and a refusal was not seen.
+            Metadata = coreDevice.Metadata with
+            {
+                Ssid = sent.Ssid,
+                WifiSecurityMode = sent.SecurityType,
+                WifiInfrastructureMode = sent.Mode,
+            };
             _unansweredApply = sent;
         }
         finally

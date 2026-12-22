@@ -2,6 +2,7 @@ using System.Reflection;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
+using Daqifi.Core.Device.Network;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.Firmware;
 using Xunit;
@@ -33,6 +34,17 @@ internal sealed class ShellTestDevice : AbstractStreamingDevice, Daqifi.Desktop.
     public Task<ReportedNetworkSettings?> ReadNetworkSettingsAsync() => Task.FromResult(ReportsNetworkSettings is { } report
         ? report()
         : new ReportedNetworkSettings(NetworkConfiguration.Mode, NetworkConfiguration.Ssid, NetworkConfiguration.SecurityType));
+
+    /// <summary>Whether the device reports a connection. Unset, its Core device says it.</summary>
+    internal bool? Connected { get; set; }
+
+    public override bool IsConnected => Connected ?? base.IsConnected;
+
+    /// <summary>What the device answers to the WiFi state query. Unset, it does not know the query.</summary>
+    internal Func<WifiLinkState?>? ReportsWifiLink { get; set; }
+
+    protected override Task<WifiLinkState?> ReadWifiLinkStateAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(ReportsWifiLink?.Invoke());
 
     /// <summary>
     /// When true, SD-card commands (an SD log stop) go to the same Core device, as they do for a

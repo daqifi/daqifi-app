@@ -44,6 +44,11 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
             AppLogger.Instance.AddBreadcrumb("ui", "Tapped Apply network settings");
             return send(target);
         };
+        WifiStatus = new WifiStatusMonitor(NetworkSettings, here: "this phone")
+        {
+            RecentWifiDeviceMemory = () => shell.StreamingFrequencyMemory,
+            Device = device,
+        };
     }
 
     /// <summary>The close button: back to Live Graph.</summary>
@@ -81,7 +86,7 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
             : Device.WifiFirmwareVersion;
 
     /// <summary>What the device's WiFi does now, as the desktop drawer says it (#775).</summary>
-    public string? WifiStatusText => DevicesPaneViewModel.DescribeWifiStatus(Device);
+    public WifiStatusMonitor WifiStatus { get; }
 
     private void OnTilePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -93,9 +98,6 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
                 break;
             case nameof(DeviceTileViewModel.ShowWifiVersion):
                 OnPropertyChanged(nameof(ShowsWifiModule));
-                break;
-            case nameof(DeviceTileViewModel.Identifier):
-                OnPropertyChanged(nameof(WifiStatusText));
                 break;
         }
     }
@@ -228,6 +230,7 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
         _shell.PropertyChanged -= OnShellPropertyChanged;
         Tile.PropertyChanged -= OnTilePropertyChanged;
         Tile.Dispose();
+        WifiStatus.Dispose();
         NetworkSettings.Device = null; // It follows the device, which lives longer than the sheet.
     }
 }

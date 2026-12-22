@@ -32,6 +32,12 @@ public abstract partial class AbstractStreamingDevice
     private int _sdOperationsInFlight;
     private int _silentReconnectPending;
 
+    /// <inheritdoc cref="IStreamingDevice.IsConnectionBusy"/>
+    public bool IsConnectionBusy
+    {
+        get { lock (_sdAndStreamGate) { return _sdOperationsInFlight != 0 || _startingCapture != null; } }
+    }
+
     /// <summary>No stream, no SD log and no SD file operation is running.</summary>
     private bool IsQuiet =>
         !IsStreaming && !IsLoggingToSdCard && Volatile.Read(ref _sdOperationsInFlight) == 0;

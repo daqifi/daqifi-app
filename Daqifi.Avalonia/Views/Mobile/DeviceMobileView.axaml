@@ -125,8 +125,8 @@
                 <TextBlock Text="{Binding WifiModuleVersionText}" Classes="infoValue mono" />
               </StackPanel>
             </Grid>
-            <TextBlock Text="{Binding WifiStatusText}" Classes="hint"
-                       IsVisible="{Binding WifiStatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock Text="{Binding WifiStatus.Text}" Classes="hint"
+                       IsVisible="{Binding WifiStatus.Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <!-- Item 4 of #628 (firmware update on the phone) waits for a product decision. -->
             <TextBlock Classes="hint"
                        Text="To update the firmware, connect the device to the DAQiFi desktop app over USB." />
@@ -193,7 +193,7 @@
               </ComboBox.ItemTemplate>
             </ComboBox>
             <TextBlock Text="SSID" Classes="infoLabel" Margin="0,6,0,0" />
-            <TextBox MinHeight="44" AutomationProperties.Name="WiFi network name (SSID)"
+            <TextBox MinHeight="44" x:Name="NetworkSsid" AutomationProperties.Name="WiFi network name (SSID)"
                      FontSize="{DynamicResource FontSizeBody}"
                      Text="{Binding NetworkSettings.Ssid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                      IsEnabled="{Binding !NetworkSettings.IsApplying}" />
@@ -204,7 +204,7 @@
             <TextBlock Text="PASSWORD" Classes="infoLabel" Margin="0,6,0,0" />
             <!-- Masked (review of PR #950): the sheet also opens just to read the device
                  information, and a screen recording must not show the WiFi passphrase. -->
-            <TextBox MinHeight="44" AutomationProperties.Name="WiFi password"
+            <TextBox MinHeight="44" x:Name="NetworkPassword" AutomationProperties.Name="WiFi password"
                      PasswordChar="•"
                      FontSize="{DynamicResource FontSizeBody}"
                      Text="{Binding NetworkSettings.Password, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -232,6 +232,10 @@
               <TextBlock Text="Settings applied" FontSize="{DynamicResource FontSizeCaption}"
                          Foreground="{DynamicResource StatusGreen}" VerticalAlignment="Center" />
             </StackPanel>
+            <!-- After an apply over USB: the device joins the network, and then the result (#1457). -->
+            <TextBlock x:Name="NetworkJoin" Classes="hint" Classes.error="{Binding WifiStatus.IsJoinFailed}"
+                       Text="{Binding WifiStatus.JoinText}"
+                       IsVisible="{Binding WifiStatus.JoinText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock x:Name="NetworkAnswer" Classes="error" Text="{Binding NetworkSettings.Error}"
                        IsVisible="{Binding NetworkSettings.Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>

@@ -333,6 +333,13 @@ public interface IStreamingDevice : IDevice
     WifiLinkState? WifiLinkState => null;
 
     /// <summary>
+    /// True while an SD card file operation (list, download, delete) or the start of a stream or log
+    /// uses the connection. A read that can wait must wait then.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    bool IsConnectionBusy => false;
+
+    /// <summary>
     /// Reads <see cref="WifiLinkState"/> from the device again. It never throws for a device that
     /// cannot answer; the state then becomes <c>null</c>.
     /// </summary>
