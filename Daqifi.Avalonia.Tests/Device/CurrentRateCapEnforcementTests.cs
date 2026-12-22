@@ -389,9 +389,8 @@ public class CurrentRateCapEnforcementTests
     /// property. Nothing here is stubbed but the device's answers: the wrapper, its start path,
     /// Core's session controller and Core's SCPI producer are all the production ones.
     /// <para>
-    /// Its sibling <c>StartSdCardLogging</c> takes the same step through the same method, one line
-    /// after the same <c>ClampRateToAdvertisedCeiling</c>, but cannot be driven this far here:
-    /// Core's <c>StartSdCardLoggingAsync</c> waits on replies a capturing transport never sends.
+    /// <see cref="StartSdCardLogging_asks_the_device_for_the_capped_rate_and_keeps_the_rate_that_was_set"/>
+    /// is the same for a log on the SD card.
     /// </para>
     /// </remarks>
     [Fact]
@@ -408,6 +407,29 @@ public class CurrentRateCapEnforcementTests
             $"Expected the start command to carry {MeasuredCurrentCapHz} Hz; saw: {harness.Transport.SentText}");
         Assert.DoesNotContain(
             $"SYSTem:StartStreamData {OverCapRateHz}", harness.Transport.SentText, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A log on the SD card starts at the capped rate too. The firmware here is older than the
+    /// capability document, so the start reads nothing and the cap that Core holds applies.
+    /// </summary>
+    [Fact]
+    public void StartSdCardLogging_asks_the_device_for_the_capped_rate_and_keeps_the_rate_that_was_set()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1, usb: true, answersErrorQueue: true);
+        device.Core.Metadata = device.Core.Metadata.WithCapabilityDocumentForTest(DocumentCapping(MeasuredCurrentCapHz));
+        device.Metadata = device.Core.Metadata;
+        device.StreamingFrequency = BoardCeilingHz;
+        device.AddChannel(device.AddAnalogInput(0, "AI0"));
+        device.SwitchMode(DeviceMode.LogToDevice);
+
+        device.StartSdCardLogging();
+
+        Assert.Equal(
+            $"SYSTem:StartStreamData {MeasuredCurrentCapHz}",
+            Assert.Single(device.Sent, command => command.StartsWith("SYSTem:StartStreamData", StringComparison.Ordinal)));
+        Assert.Equal(MeasuredCurrentCapHz, device.RunningStreamingFrequency);
+        Assert.Equal(BoardCeilingHz, device.StreamingFrequency);
     }
 
     /// <summary>

@@ -194,16 +194,40 @@ public class StreamingFrequencyRangeTests
         Assert.Equal(50, device.StreamingFrequency);
     }
 
-    [Fact]
-    public void Storing_a_new_rate_still_raises_PropertyChanged()
+    /// <summary>
+    /// The drawer shows the rate that was set, and the RATE chip the rate the device runs at. A new
+    /// rate changes both while the device is idle, and only the first while it streams.
+    /// </summary>
+    [Theory]
+    [InlineData(false, 250, new[] { "StreamingFrequency", "RunningStreamingFrequency" })]
+    [InlineData(true, 250, new[] { "StreamingFrequency" })]
+    [InlineData(false, 5000, new[] { "StreamingFrequency", "RunningStreamingFrequency" })]   // lowered to 1000
+    [InlineData(false, AbstractStreamingDevice.DefaultStreamingFrequency, new string[0])]    // no change
+    public void A_new_rate_announces_what_it_changes(bool streaming, int rate, string[] announced)
     {
         var device = DeviceAdvertising(1000);
+        device.IsStreaming = streaming;
         var raised = new List<string?>();
         device.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
 
-        device.StreamingFrequency = 250;
+        device.StreamingFrequency = rate;
 
-        Assert.Contains(nameof(AbstractStreamingDevice.StreamingFrequency), raised);
+        Assert.Equal(announced, raised);
+    }
+
+    /// <summary>A rate that a new, lower ceiling corrects is announced as one that the user sets.</summary>
+    [Fact]
+    public void A_ceiling_that_lowers_the_rate_announces_the_rate()
+    {
+        var device = DeviceAdvertising(22000);
+        device.StreamingFrequency = 5000;
+        device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
+        var raised = new List<string?>();
+        device.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        device.ClampForHandoff();
+
+        Assert.Equal(["StreamingFrequency", "RunningStreamingFrequency"], raised);
     }
 
     // ---- A ceiling that moves under a rate already chosen ---------------------------------
