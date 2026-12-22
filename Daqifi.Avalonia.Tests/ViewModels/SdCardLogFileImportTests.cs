@@ -193,6 +193,29 @@ public sealed class SdCardLogFileImportTests : IDisposable
         Assert.Equal(2, changes);
     }
 
+    /// <summary>
+    /// A file that is gone, or that the app may not open, says nothing about what is in it. It is no
+    /// defect either, so it is no Error in the log, which would report it to Sentry.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFileThatCannotBeOpened_IsNotCalledAnInvalidLog(bool exists)
+    {
+        var log = new RecordingAppLogger();
+        var import = new SdCardLogFileImport(new SessionStoreGate(), _ => { }, log);
+        if (exists)
+        {
+            import.ImportFile = (_, _) => Task.FromException<SdCardImportResult>(new UnauthorizedAccessException());
+        }
+
+        var outcome = await import.ImportAsync(Path.Combine(_directory, "gone.csv"));
+
+        Assert.Equal(new SdCardOutcome("Import Failed", SdCardLogFileImport.CannotReadFile, IsFailure: true), outcome);
+        Assert.Empty(log.Errors);
+        Assert.Single(log.Warnings);
+    }
+
     /// <summary>"Importing ..." must not stay behind the box that says how the import ended, as #1307 for a device.</summary>
     [Theory]
     [InlineData(true)]

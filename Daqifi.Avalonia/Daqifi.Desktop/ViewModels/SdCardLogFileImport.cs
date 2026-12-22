@@ -101,6 +101,11 @@ internal sealed class SdCardLogFileImport(
 
             return Failed(storageFault.Guidance);
         }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException)
+        {
+            logger.Warning(ex, "SD card log file import could not open the file");
+            return Failed(CannotReadFile);
+        }
         catch (Exception ex)
         {
             logger.Error(ex, "Error importing SD card log file");
@@ -113,6 +118,10 @@ internal sealed class SdCardLogFileImport(
             showBusy(null);
         }
     }
+
+    /// <summary>For a file that is gone, or that the app may not open.</summary>
+    internal const string CannotReadFile =
+        "The app could not read the file. Make sure that it is still there and that you have permission to open it, then try again.";
 
     private static SdCardOutcome Failed(string message) => new("Import Failed", message, IsFailure: true);
 }
