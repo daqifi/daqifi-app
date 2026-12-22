@@ -1,4 +1,5 @@
 using System.Text;
+using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
@@ -91,8 +92,9 @@ public sealed class DeleteReplacedSessionTests : IDisposable
 
     /// <summary>
     /// The app also deletes a session row that got no samples: at STOP, and when no start took the row
-    /// saved for it. A second window that starts meanwhile removes that empty row, and the next
-    /// recording, here an SD import, gets its ID. The first window must not delete that recording.
+    /// saved for it. When another window removed that empty row meanwhile (a window of an older
+    /// version does so as it starts), the next recording, here an SD import, gets its ID. The first
+    /// window must not delete that recording.
     /// </summary>
     [Theory]
     [InlineData(false)]
@@ -104,7 +106,7 @@ public sealed class DeleteReplacedSessionTests : IDisposable
         else { window.Active = true; }
         var emptyRunId = Assert.IsType<long>(Scalar("SELECT ID FROM Sessions"));
 
-        Window().LoadPersistedLoggingSessions(); // the start-up of a second window
+        RemoveStoredRows((int)emptyRunId);
         var recording = await ImportCsv("board-4104", "7E2815914104", samples: 3);
         Assert.Equal(emptyRunId, recording.ID);
         window.LoggingSessions.Add(recording);
@@ -116,6 +118,48 @@ public sealed class DeleteReplacedSessionTests : IDisposable
         Assert.Equal(3, StoredSampleCount(recording.ID));
         Assert.Equal(1, StoredMetadataCount(recording.ID));
         Assert.Same(recording, Assert.Single(window.LoggingSessions));
+    }
+
+    /// <summary>
+    /// An empty row stays while any window can still write into it. After a crash the lease is gone, so
+    /// the next start removes the row. A recording with samples always stays.
+    /// </summary>
+    [Fact]
+    public void AnEmptyRow_IsRemovedAtAStart_OnlyWhenNoWindowHoldsTheLease()
+    {
+        Store(new LoggingSession(1, "Kept") { SessionStart = OldStart }, samples: 2);
+        Store(new LoggingSession(2, "Empty") { SessionStart = OldStart }, samples: 0);
+
+        using (ImportLease.HoldRecording(DatabasePath))
+        {
+            Assert.Equal("Kept", Assert.Single(Window().LoadPersistedLoggingSessions()).Name);
+            Assert.Equal("Empty", StoredName(2));
+        }
+
+        Assert.Equal("Kept", Assert.Single(Window().LoadPersistedLoggingSessions()).Name);
+        Assert.Null(StoredName(2));
+        Assert.Equal(0, StoredMetadataCount(2));
+    }
+
+    /// <summary>
+    /// A window writes the name and the rate of a recording that was replaced at its ID: the new
+    /// recording keeps its own.
+    /// </summary>
+    [Fact]
+    public async Task ANameAndARateOfAReplacedRecording_DoNotReachTheRecordingAtItsId()
+    {
+        var window = Window();
+        window.Active = true;
+        var replaced = window.Session;
+        replaced.DeviceMetadata.Add(new SessionDeviceMetadata { LoggingSessionID = replaced.ID, DeviceSerialNo = "SERIAL-A", DeviceName = "Nq1", SamplingFrequencyHz = 100 });
+        RemoveStoredRows(replaced.ID);
+        Store(new LoggingSession(replaced.ID, "New") { SessionStart = OldStart }, samples: 1);
+
+        await window.PersistSessionNameAsync(replaced, "Renamed");
+        window.RecordStreamingRates([new RecordingStreamingDevice("SERIAL-A") { RunningStreamingFrequency = 777 }]);
+
+        Assert.Equal("New", StoredName(replaced.ID));
+        Assert.Equal(10L, Scalar($"SELECT SamplingFrequencyHz FROM SessionDeviceMetadata WHERE LoggingSessionID = {replaced.ID}"));
     }
 
     /// <summary>A recording that another writer deleted and nothing replaced: nothing to delete.</summary>

@@ -108,7 +108,7 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     [InlineData(SocketError.AddressNotAvailable, "a network error occurred")]
     public void A_socket_error_is_described_by_its_code(SocketError code, string expected)
     {
-        Assert.Equal(expected, MobileShellViewModel.DescribeConnectFailure(new SocketException((int)code)));
+        Assert.Equal(expected, MobileFailureText.DescribeConnectFailure(new SocketException((int)code)));
     }
 
     /// <summary>Core reports an exhausted connect timeout as a <see cref="TimeoutException"/>.</summary>
@@ -117,7 +117,7 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     {
         Assert.Equal(
             "no reply (timeout)",
-            MobileShellViewModel.DescribeConnectFailure(new TimeoutException("TCP connect timed out after 5s.")));
+            MobileFailureText.DescribeConnectFailure(new TimeoutException("TCP connect timed out after 5s.")));
     }
 
     [Fact]
@@ -125,7 +125,7 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     {
         var wrapped = new IOException("outer", new SocketException((int)SocketError.ConnectionRefused));
 
-        Assert.Equal("connection refused", MobileShellViewModel.DescribeConnectFailure(wrapped));
+        Assert.Equal("connection refused", MobileFailureText.DescribeConnectFailure(wrapped));
     }
 
     [Fact]
@@ -133,7 +133,7 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     {
         Assert.Equal(
             "the connection closed during setup",
-            MobileShellViewModel.DescribeConnectFailure(new TransportNotConnectedException("gone")));
+            MobileFailureText.DescribeConnectFailure(new TransportNotConnectedException("gone")));
     }
 
     /// <summary>
@@ -221,7 +221,7 @@ public sealed class MobileShellConnectFailureTests : IDisposable
             Assert.False(await Task.Run(device.Connect));
             Assert.Equal(
                 "the connection closed during setup",
-                MobileShellViewModel.DescribeConnectFailure(device.LastConnectError));
+                MobileFailureText.DescribeConnectFailure(device.LastConnectError));
         }
     }
 
@@ -229,8 +229,8 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     public void An_unknown_error_and_no_error_both_get_a_plain_reason()
     {
         // Never the exception's own text, which is written for a developer (#1177).
-        Assert.Equal("an unexpected error occurred", MobileShellViewModel.DescribeConnectFailure(new InvalidOperationException("Something odd")));
-        Assert.Equal("no connection was made", MobileShellViewModel.DescribeConnectFailure(null));
+        Assert.Equal("an unexpected error occurred", MobileFailureText.DescribeConnectFailure(new InvalidOperationException("Something odd")));
+        Assert.Equal("no connection was made", MobileFailureText.DescribeConnectFailure(null));
     }
 
     /// <summary>A loopback listener that accepts each connection and closes it at once.</summary>

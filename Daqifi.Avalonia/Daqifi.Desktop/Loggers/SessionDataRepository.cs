@@ -7,8 +7,10 @@ using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Helpers;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using OxyPlot;
+using SQLitePCL;
 using System.Data.Common;
 using System.Diagnostics;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -183,9 +185,14 @@ public sealed class SessionDataRepository
     /// </para>
     /// </summary>
     /// <param name="sessionId">The session to load.</param>
+    /// <param name="drawsPartialBatch">
+    /// False for a caller that draws the batch only when it is the whole session, as the phone viewer.
+    /// The read of a larger session then stops when it has found every channel that the session lists,
+    /// which is nearly always in the first frame (#1136). The channels are the same in both cases.
+    /// </param>
     /// <returns>The discovered channels, their seeded-and-filled point lists, the first timestamp, and whether the batch holds the whole session.</returns>
     // @port: Daqifi.Desktop.Logger.SessionDataRepository.LoadInitialSession
-    internal InitialSessionLoad LoadInitialSession(int sessionId)
+    internal InitialSessionLoad LoadInitialSession(int sessionId, bool drawsPartialBatch = true)
     {
         using var context = _loggingContext.CreateDbContext();
         context.ChangeTracker.AutoDetectChangesEnabled = false;
@@ -244,12 +251,25 @@ public sealed class SessionDataRepository
 
         var firstTicks = firstReadableTicks.Value;
 
-        // Load the initial batch for fast display (100K rows, ~16ms via index) and discover the channels
-        // in the same pass: a (serial, channel) key gets its point list, and its Type and Color, from the
-        // first row the batch reads for it. A channel need not have a row at the first timestamp — a
-        // second device starts on its own clock, and a scale expression can refuse a channel's first
-        // reading (#540) — so discovery must not look at that one timestamp only (#677). Keying the
-        // dictionary also collapses duplicate rows of a channel to one series (#572).
+        // The batch holds the whole session when no readable row comes after INITIAL_LOAD_POINTS of
+        // them: one step past that many rows on the composite index, not a COUNT.
+        var readWholeSession = !readableQuery.OrderBy(s => s.TimestampTicks).Skip(INITIAL_LOAD_POINTS).Any();
+
+        // The listed channels that the batch has not found yet, when it can stop at the last of them.
+        // Null when it cannot, also when a row has a channel that no list names.
+        HashSet<(string DeviceSerialNo, string Name)>? notFound = null;
+        if (!readWholeSession && !drawsPartialBatch
+            && LoadChannelLists(sessionId) is { ListsEveryDevice: true } lists)
+        {
+            notFound = lists.Channels.ToHashSet();
+        }
+
+        // Load the initial batch for fast display and discover the channels in the same pass: a
+        // (serial, channel) key gets its point list, and its Type and Color, from the first row the
+        // batch reads for it. A channel need not have a row at the first timestamp — a second device
+        // starts on its own clock, and a scale expression can refuse a channel's first reading (#540) —
+        // so discovery must not look at that one timestamp only (#677). Keying the dictionary also
+        // collapses duplicate rows of a channel to one series (#572).
         //
         // The origin is known before the loop starts — it is the readable minimum, and the batch is
         // ordered by the same column — so the delta is a subtraction of two values already inside the
@@ -257,46 +277,46 @@ public sealed class SessionDataRepository
         var discovered = new List<SessionChannelInfo>();
         var points = new Dictionary<(string deviceSerial, string channelName), List<DataPoint>>();
         var firstTime = new DateTime(firstTicks);
-        var rowsRead = 0;
         var lastTicks = firstTicks;
-        foreach (var sample in readableQuery
-            .OrderBy(s => s.TimestampTicks)
-            // A legacy store can hold NULL in Color (#231), and the model maps it as required, so a
-            // plain read of it throws. The CASE makes the read nullable: its condition is true for every
-            // row here (readableQuery already holds it), but EF cannot prove that and so checks for NULL.
-            .Select(s => new
-            {
-                s.ChannelName,
-                s.DeviceSerialNo,
-                s.Type,
-                Color = s.TimestampTicks >= MIN_READABLE_TICKS ? s.Color : null,
-                // The same nullable read, for the same reason: the model maps DeviceName as required.
-                DeviceName = s.TimestampTicks >= MIN_READABLE_TICKS ? s.DeviceName : null,
-                s.TimestampTicks,
-                s.Value
-            })
-            .Take(INITIAL_LOAD_POINTS)
-            .AsEnumerable())
+        using (var batch = context.Database.GetDbConnection().CreateCommand())
         {
-            var key = (sample.DeviceSerialNo, sample.ChannelName);
-            if (!points.TryGetValue(key, out var channelPoints))
-            {
-                channelPoints = [];
-                points[key] = channelPoints;
-                discovered.Add(new SessionChannelInfo(
-                    sample.ChannelName, sample.DeviceSerialNo, sample.Type, sample.Color!, sample.DeviceName));
-            }
+            batch.CommandText = @"
+                SELECT ChannelName, DeviceSerialNo, TimestampTicks, Value, Type, Color, DeviceName
+                FROM Samples
+                WHERE LoggingSessionID = @id
+                  AND TimestampTicks >= @from
+                  AND TimestampTicks <= @maxReadable
+                ORDER BY TimestampTicks
+                LIMIT @limit";
+            AddParameter(batch, "@id", sessionId);
+            AddParameter(batch, "@from", firstTicks);
+            AddParameter(batch, "@maxReadable", MAX_READABLE_TICKS);
+            AddParameter(batch, "@limit", INITIAL_LOAD_POINTS);
 
-            channelPoints.Add(new DataPoint((sample.TimestampTicks - firstTicks) / 10000.0, sample.Value));
-            rowsRead++;
-            lastTicks = sample.TimestampTicks;
+            using var reader = (SqliteDataReader)batch.ExecuteReader();
+            var rows = new SampleRows((deviceSerial, channelName) =>
+            {
+                if (notFound?.Remove((deviceSerial, channelName)) == false) { notFound = null; }
+
+                // A legacy store can hold NULL in Color (#231) and in DeviceName.
+                discovered.Add(new SessionChannelInfo(
+                    channelName, deviceSerial, (ChannelType)reader.GetInt32(4),
+                    (reader.IsDBNull(5) ? null : reader.GetString(5))!,
+                    reader.IsDBNull(6) ? null : reader.GetString(6)));
+                return points[(deviceSerial, channelName)] = [];
+            });
+            while (reader.Read())
+            {
+                rows.Read(reader, out lastTicks, out var value)!.Add(new DataPoint((lastTicks - firstTicks) / 10000.0, value));
+                if (notFound is { Count: 0 }) { break; }
+            }
         }
 
-        // A full batch did not read the whole session, so a channel whose first row comes after it (a
+        // The batch did not read the whole session, so a channel whose first row comes after it (a
         // second device that started late, a channel whose readings were refused for a long time, or a
         // channel after the cut on one timestamp of an SD import) is not in it yet (#677). Its points
         // come later: Phase 2 seeks, or the single-tick value spread.
-        if (rowsRead == INITIAL_LOAD_POINTS)
+        if (!readWholeSession)
         {
             foreach (var channel in FindChannelsAfterBatch(sessionId, readableQuery, lastTicks, points))
             {
@@ -306,11 +326,6 @@ public sealed class SessionDataRepository
         }
 
         var channels = WithSessionDeviceNames(sessionId, DeduplicateChannelInfo(discovered, LoadRecordedChannels(sessionId)));
-
-        // A batch that is not full holds every readable row. A full one holds them all only when no
-        // readable row comes after it: one step past the batch on the composite index, not a COUNT.
-        var readWholeSession = rowsRead < INITIAL_LOAD_POINTS
-            || !readableQuery.OrderBy(s => s.TimestampTicks).Skip(INITIAL_LOAD_POINTS).Any();
 
         return new InitialSessionLoad(channels, points, firstTime, readWholeSession);
     }
@@ -393,6 +408,48 @@ public sealed class SessionDataRepository
         {
             _appLogger.Error(ex, "Failed to load the recorded channels");
             return ([], false);
+        }
+    }
+
+    /// <summary>
+    /// Reads the sample rows of a query that starts with ChannelName, DeviceSerialNo, TimestampTicks,
+    /// Value, and gives the point list for the channel of each row.
+    /// <para>
+    /// A session load reads up to 300,000 rows of a few channels. Two new strings and a dictionary
+    /// lookup for each row were most of the time to open a recording on a phone, and SQLite itself was
+    /// a small part (#1136). So this compares the bytes of the two columns with the channels seen
+    /// before, and makes strings only for a new channel. The rows of a frame repeat in one order, so
+    /// the channel after the last one is nearly always the right one.
+    /// </para>
+    /// </summary>
+    /// <param name="pointsOf">
+    /// Gives the point list of a channel (serial, name) at its first row, or null when the caller does
+    /// not want the channel.
+    /// </param>
+    private sealed class SampleRows(Func<string, string, List<DataPoint>?> pointsOf)
+    {
+        private readonly List<(byte[] Name, byte[] Serial, List<DataPoint>? Points)> _seen = [];
+        private int _next;
+
+        public List<DataPoint>? Read(SqliteDataReader reader, out long ticks, out double value)
+        {
+            var row = reader.Handle!;
+            ticks = raw.sqlite3_column_int64(row, 2);
+            value = raw.sqlite3_column_double(row, 3);
+            var name = raw.sqlite3_column_blob(row, 0);
+            var serial = raw.sqlite3_column_blob(row, 1);
+            for (var i = 0; i < _seen.Count; i++)
+            {
+                if (_next == _seen.Count) { _next = 0; }
+                var seen = _seen[_next++];
+                if (name.SequenceEqual(seen.Name) && serial.SequenceEqual(seen.Serial)) { return seen.Points; }
+            }
+
+            byte[] nameBytes = name.ToArray(), serialBytes = serial.ToArray();
+            var points = pointsOf(reader.GetString(1), reader.GetString(0));
+            _seen.Add((nameBytes, serialBytes, points));
+            _next = _seen.Count;
+            return points;
         }
     }
 
@@ -639,9 +696,7 @@ public sealed class SessionDataRepository
 
         seekCmd.Prepare();
 
-        // Track which timestamps we've already added to avoid duplicates
-        // from overlapping batches
-        var lastAddedTimestamp = new Dictionary<(string, string), long>();
+        var rows = new SampleRows((deviceSerial, channelName) => localPoints.GetValueOrDefault((deviceSerial, channelName)));
 
         // Use <= so the final iteration (i == SAMPLED_POINTS_PER_CHANNEL)
         // seeks at maxTicks, ensuring the session tail is always included
@@ -654,30 +709,17 @@ public sealed class SessionDataRepository
             var seekTimestamp = SeekAt(i);
             seekTParam.Value = seekTimestamp;
 
-            using var reader = seekCmd.ExecuteReader();
+            using var reader = (SqliteDataReader)seekCmd.ExecuteReader();
             var rowsRead = 0;
             var lastTicks = seekTimestamp;
             while (reader.Read())
             {
-                var channelName = reader.GetString(0);
-                var deviceSerialNo = reader.GetString(1);
-                var timestampTicks = reader.GetInt64(2);
-                var value = reader.GetDouble(3);
+                var points = rows.Read(reader, out lastTicks, out var value);
                 rowsRead++;
-                lastTicks = timestampTicks;
 
-                var key = (deviceSerialNo, channelName);
-
-                // Skip duplicate timestamps from overlapping batches
-                if (lastAddedTimestamp.TryGetValue(key, out var lastT) && timestampTicks <= lastT)
-                {
-                    continue;
-                }
-
-                lastAddedTimestamp[key] = timestampTicks;
-
-                var deltaTime = (timestampTicks - localFirstTime.Ticks) / 10000.0;
-                if (localPoints.TryGetValue(key, out var points))
+                // Overlapping batches read some rows twice. Keep one point for each timestamp.
+                var deltaTime = (lastTicks - minTicks) / 10000.0;
+                if (points is not null && (points.Count == 0 || deltaTime > points[^1].X))
                 {
                     points.Add(new DataPoint(deltaTime, value));
                 }

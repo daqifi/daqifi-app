@@ -750,10 +750,70 @@ public partial class PlotLogger : ObservableObject, ILogger
         if (drained > 0)
         {
             _hasNewData = true;
+            SyncTrackerIntervalLocked();
             ApplyFollowWindowLocked();
         }
 
         return drained;
+    }
+
+    /// <summary>The time between two samples comes from this many blocks of a line's newest samples.</summary>
+    private const int TRACKER_INTERVAL_BLOCKS = 10;
+
+    /// <summary>The number of sample intervals in one of those blocks.</summary>
+    private const int TRACKER_INTERVAL_BLOCK_SIZE = 10;
+
+    /// <summary>
+    /// Sets the time between two samples of the fastest line, so that the tracker shows
+    /// <c>0:55.008</c> at 1 kHz and not the board clock's <c>0:55.0079999</c> (issue #1211). Runs once
+    /// a drain, not once a sample. A held view keeps the value it was held with. The caller holds
+    /// <c>PlotModel.SyncRoot</c>.
+    /// </summary>
+    private void SyncTrackerIntervalLocked()
+    {
+        if (_isPaused)
+        {
+            return;
+        }
+
+        var fastest = double.PositiveInfinity;
+        Span<double> blocks = stackalloc double[TRACKER_INTERVAL_BLOCKS];
+        foreach (var points in LoggedPoints.Values)
+        {
+            // The median block: a gap, or a reading that the channel's scale rejected, makes one block
+            // longer and must not change the result.
+            var size = Math.Min(TRACKER_INTERVAL_BLOCK_SIZE, points.Count - 1);
+            var used = 0;
+            for (var end = points.Count - 1; size > 0 && end >= size && used < blocks.Length; end -= size)
+            {
+                // False for NaN: a gap marker at an end of the block.
+                if ((points[end].X - points[end - size].X) / size is > 0 and var interval)
+                {
+                    blocks[used++] = interval;
+                }
+            }
+
+            if (used > 0)
+            {
+                blocks[..used].Sort();
+                fastest = Math.Min(fastest, blocks[(used - 1) / 2]);
+            }
+        }
+
+        if (double.IsFinite(fastest))
+        {
+            // The rate setting is in whole hertz, and the ticks are not exact: 0.9999 ms is 1 kHz, not a
+            // rate that needs a fourth decimal. 1005 Hz does need it.
+            var hertz = Math.Max(1, Math.Round(ElapsedTimeFormat.MS_PER_SECOND / fastest));
+            SetTrackerInterval(ElapsedTimeFormat.MS_PER_SECOND / hertz);
+        }
+    }
+
+    /// <summary>The Sweep echoes read their time from their own axis.</summary>
+    private void SetTrackerInterval(double intervalMs)
+    {
+        ((ElapsedTimeAxis)PlotModel.Axes[2]).TrackerSampleIntervalMs = intervalMs;
+        _sweepEchoAxis.TrackerSampleIntervalMs = intervalMs;
     }
 
     /// <summary>
@@ -1195,13 +1255,15 @@ public partial class PlotLogger : ObservableObject, ILogger
             PlotModel.Series.Clear();
             PlotModelFactory.LayOutValueAxes(PlotModel);
 
-            // A new acquisition starts at the live edge, not in a view held over the last one.
+            // A new acquisition starts at the live edge and shows all of its values, not in a view held
+            // or zoomed over the last one.
             wasPaused = _isPaused;
             _isPaused = false;
             _heldByMove = false;
             _latestX = double.NaN;
             FirstTime = null;
-            PlotModel.Axes[2].Reset();
+            SetTrackerInterval(double.NaN);
+            PlotModel.ResetAllAxes();
             ApplyFollowWindowLocked();
             PlotModel.InvalidatePlot(true);
         }
