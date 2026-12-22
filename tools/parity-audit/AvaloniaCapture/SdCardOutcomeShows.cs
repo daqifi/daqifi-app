@@ -86,10 +86,15 @@ internal static partial class AvaloniaCapture
             && bottom > Top(page) && bottom <= Top(page) + page.Bounds.Height + 0.5;
         string? HeadingProblem(string text)
         {
+            var box = view.FindControl<ScrollViewer>("OutcomeScroll")!;
+            bool InBox(Control part) => Top(part) >= Top(box) - 0.5 && Top(part) + part.Bounds.Height <= Top(box) + box.Bounds.Height + 0.5;
+            var message = box.GetVisualDescendants().OfType<TextBlock>().First(t => AutomationProperties.GetAutomationId(t) == "ImportOutcomeText");
             var heading = outcome.GetVisualDescendants().OfType<TextBlock>().First(t => t.Classes.Contains("outcomeHeading"));
             return !outcome.IsEffectivelyVisible ? "no result shows"
                 : heading.Text != text ? $"the result says '{heading.Text}', not '{text}'"
-                : !Whole(outcome) || !Whole(heading) ? $"'{text}' is not whole in the pane"
+                : !Whole(outcome) || !InBox(heading) ? $"'{text}' is not whole in the pane"
+                // The user reads the file name and the reason with no scroll. A lower pane has less room.
+                : view.Bounds.Height > 500 && !InBox(message) ? $"the text of '{text}' is not whole"
                 : null;
         }
 
