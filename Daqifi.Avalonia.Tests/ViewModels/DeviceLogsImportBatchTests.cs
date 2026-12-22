@@ -634,7 +634,7 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         var failed = Assert.Single(_dialogs.Shown, d => d.Caption == "Import Failed");
         Assert.StartsWith($"Could not import {Bucketed} (P001).", failed.Text);
         Assert.Contains(SdCardFailureClassifier.SHORT_TRANSFER_GUIDANCE, failed.Text);
-        Assert.DoesNotContain("reformat", failed.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("format", failed.Text, StringComparison.OrdinalIgnoreCase);
 
         _dialogs.Shown.Clear();
         await vm.ImportAllFilesCommand.ExecuteAsync(null);
@@ -642,7 +642,7 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         var summary = ImportAllSummary();
         Assert.Contains($"• {Bucketed} (P001)", summary);
         Assert.Contains(SdCardFailureClassifier.SHORT_TRANSFER_GUIDANCE, summary);
-        Assert.DoesNotContain("reformat", summary, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("format", summary, StringComparison.OrdinalIgnoreCase);
         // Per file: the batch went on to the log after it.
         Assert.Equal("P002/" + Bucketed, importer.Requested[^1]);
 

@@ -107,6 +107,9 @@ public sealed class LoggedDataSerialTextTests : IDisposable
 
         AssertLoggedDataShows(1, "Nyquist 1 0400");
         Assert.Equal("0000000000000400", new DeviceLegendGroup("0000000000000400").SerialDisplay);
+        // No serial: no tooltip, not an empty one.
+        Assert.Null(new DeviceLegendGroup("").SerialDisplay);
+        Assert.Null(new DeviceLegendGroup("Unknown").SerialDisplay);
     }
 
     /// <summary>A label the session stored at its start wins over the one made from the stored name.</summary>

@@ -64,6 +64,8 @@ public sealed class DeviceNameConsistencyTests : IDisposable
         Assert.Equal(Label, pane.DeviceName);
         Assert.Equal(Label, Assert.Single(pane.ConnectedDeviceNames));
         Assert.Equal($"{Label} · {transport}", device.PickerLabel);
+        // What a screen reader gets for the device that a closed picker shows.
+        Assert.Equal(device.PickerLabel, device.ToString());
     }
 
     [Fact]
