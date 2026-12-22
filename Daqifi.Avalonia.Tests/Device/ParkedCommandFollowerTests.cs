@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 using Daqifi.Core.Device;
 using Daqifi.Desktop.Device;
@@ -34,21 +35,21 @@ public sealed class ParkedCommandFollowerTests
     /// is read now. So the second is followed too, and the wait covers both.
     /// </summary>
     [Fact]
-    public async Task Two_changes_of_one_target_at_the_same_time_are_both_announced_before_the_wait_ends()
+    public async Task Two_changes_of_one_target_at_the_same_time_are_announced_in_order_before_the_wait_ends()
     {
         using var device = new CoreBackedBenchDevice();
         var follower = Follower(() => device.Core);
         var releaseTheDevice = await ParkedChannelChangeTests.HoldTheDeviceAsync(device);
         var firstLanded = false;
-        var announced = 0;
+        var announced = new ConcurrentQueue<string>();
         bool? endedBeforeTheSecond = null;
 
-        follower.Follow(["pin"], Property, _ => Volatile.Read(ref firstLanded), _ => Interlocked.Increment(ref announced));
+        follower.Follow(["pin"], Property, _ => Volatile.Read(ref firstLanded), _ => announced.Enqueue("first"));
         follower.Follow(["pin"], Property, _ => true, _ =>
         {
             // The end of the first follow-up must not take the second one's entry with it.
             endedBeforeTheSecond = follower.WhenSentAsync(Property).IsCompleted;
-            Interlocked.Increment(ref announced);
+            announced.Enqueue("second");
         });
         var wait = follower.WhenSentAsync(Property);
         Assert.False(wait.IsCompleted, "The wait ended with both changes parked.");
@@ -57,9 +58,89 @@ public sealed class ParkedCommandFollowerTests
         await releaseTheDevice();
         await wait.WaitAsync(Patience);
 
-        Assert.Equal(2, Volatile.Read(ref announced));
+        Assert.Equal(["first", "second"], announced);
         Assert.False(endedBeforeTheSecond);
         Assert.True(follower.WhenSentAsync(Property).IsCompleted, "A follow-up stayed behind.");
+    }
+
+    /// <summary>
+    /// Review of PR #1362: the releases that empty Core's backlog prove that the first command went
+    /// out, not that the first follow-up has announced it. The second one must wait for that.
+    /// </summary>
+    [Fact]
+    public async Task A_second_change_waits_for_the_announcement_of_the_first()
+    {
+        using var device = new CoreBackedBenchDevice();
+        var follower = Follower(() => device.Core);
+        var announcing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var releaseTheAnnouncement = new ManualResetEventSlim();
+        var announced = new ConcurrentQueue<string>();
+
+        follower.Follow(["pin"], Property, _ => false, _ =>
+        {
+            announcing.TrySetResult();
+            releaseTheAnnouncement.Wait(Patience);
+            announced.Enqueue("first");
+        });
+        await announcing.Task.WaitAsync(Patience);
+        follower.Follow(["pin"], Property, _ => true, _ => announced.Enqueue("second"));
+        var wait = follower.WhenSentAsync(Property);
+
+        // A follow-up that does not wait ends in some milliseconds, because nothing holds the device.
+        var endedEarly = await Task.WhenAny(wait, Task.Delay(250)) == wait;
+        releaseTheAnnouncement.Set();
+        await wait.WaitAsync(Patience);
+
+        Assert.False(endedEarly, "The wait ended while the first announcement was still open.");
+        Assert.Equal(["first", "second"], announced);
+    }
+
+    /// <summary>
+    /// A follow-up on a Core device that was replaced by a reconnect can stay open until its window
+    /// ends. A change on the new device must not wait for it.
+    /// </summary>
+    [Fact]
+    public async Task A_change_after_a_reconnect_does_not_wait_for_a_follow_up_on_the_old_device()
+    {
+        using var oldDevice = new CoreBackedBenchDevice();
+        using var newDevice = new CoreBackedBenchDevice();
+        CoreStreamingDevice current = oldDevice.Core;
+        var reads = 0;
+        var isWaiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var follower = Follower(() =>
+        {
+            var device = Volatile.Read(ref current);
+            if (Interlocked.Increment(ref reads) == 2)   // at the follow, then before the first operation
+            {
+                isWaiting.TrySetResult();
+            }
+
+            return device;
+        });
+        var releaseTheOldDevice = await ParkedChannelChangeTests.HoldTheDeviceAsync(oldDevice);
+        follower.Follow(["pin"], Property, _ => false, _ => { });
+        await isWaiting.Task.WaitAsync(Patience);
+
+        Volatile.Write(ref current, newDevice.Core);
+        var announced = false;
+        follower.Follow(["pin"], Property, _ => true, _ => announced = true);
+        await follower.WhenSentAsync(Property).WaitAsync(Patience);   // the old device is held all this time
+
+        Assert.True(announced);
+        await releaseTheOldDevice();
+    }
+
+    [Fact]
+    public async Task A_target_that_is_in_the_list_twice_is_followed_once()
+    {
+        using var device = new CoreBackedBenchDevice();
+        var follower = Follower(() => device.Core);
+        IReadOnlyList<string>? announced = null;
+
+        follower.Follow(["pin", "pin"], Property, _ => false, pins => announced = pins);
+        await follower.WhenSentAsync(Property).WaitAsync(Patience);
+
+        Assert.Equal(["pin"], announced);
     }
 
     [Fact]

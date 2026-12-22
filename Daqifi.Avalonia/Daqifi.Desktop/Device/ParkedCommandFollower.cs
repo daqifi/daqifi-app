@@ -35,13 +35,15 @@ internal sealed class ParkedCommandFollower(
     private const int ReleasesThatDrainCore =
         DaqifiDevice.DefaultMaximumDeferredSends / CoreParkedSendsPerRelease + 1;
 
+    private readonly record struct FollowUp(Task Ended, CoreStreamingDevice Device);
+
     private readonly TimeSpan _window = window ?? DefaultWindow;
 
     /// <summary>
     /// The latest open follow-up of each (target, property) pair. A follow-up removes its entries
     /// before its task completes, so each task in here is still open. Guarded by itself.
     /// </summary>
-    private readonly Dictionary<(object Target, string Property), Task> _followUps = [];
+    private readonly Dictionary<(object Target, string Property), FollowUp> _followUps = [];
 
     /// <summary>
     /// Completes when every followed command for <paramref name="property"/> has gone out, or its
@@ -53,7 +55,7 @@ internal sealed class ParkedCommandFollower(
         {
             return Task.WhenAll(_followUps
                 .Where(followUp => followUp.Key.Property == property)
-                .Select(followUp => followUp.Value));
+                .Select(followUp => followUp.Value.Ended));
         }
     }
 
@@ -83,8 +85,9 @@ internal sealed class ParkedCommandFollower(
     /// While an earlier follow-up of the target is open, what the target reads proves nothing: in
     /// that profile switch, the two commands can go out in different releases, and the channel reads
     /// off in between. So the target is followed even when it already reads the requested state, and
-    /// its state counts only once the earlier follow-up has ended. Thus the last announcement for a
-    /// target comes after the last command for it.
+    /// its state counts only once the earlier follow-up has ended. The announcement then waits for the
+    /// earlier one too: releases prove that a command went out, not that it was announced. Thus the
+    /// last announcement for a target comes after the last command for it.
     /// </para>
     /// </remarks>
     public void Follow<T>(
@@ -97,7 +100,7 @@ internal sealed class ParkedCommandFollower(
         }
 
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var earlier = new List<Task>();
+        var earlier = new List<FollowUp>();
         var pending = new List<T>();
         lock (_followUps)
         {
@@ -105,6 +108,11 @@ internal sealed class ParkedCommandFollower(
             {
                 if (_followUps.TryGetValue((target, property), out var followUp))
                 {
+                    if (followUp.Ended == finished.Task)
+                    {
+                        continue;   // the target is in the list twice
+                    }
+
                     earlier.Add(followUp);
                 }
                 else if (landed(target))
@@ -113,7 +121,7 @@ internal sealed class ParkedCommandFollower(
                 }
 
                 pending.Add(target);
-                _followUps[(target, property)] = finished.Task;
+                _followUps[(target, property)] = new FollowUp(finished.Task, coreDevice);
             }
         }
 
@@ -124,8 +132,7 @@ internal sealed class ParkedCommandFollower(
 
         _ = Task.Run(async () =>
         {
-            await WaitUntilSentAsync(
-                coreDevice, () => earlier.All(followUp => followUp.IsCompleted) && pending.All(landed)).ConfigureAwait(false);
+            await WaitUntilSentAsync(coreDevice, earlier, () => pending.All(landed)).ConfigureAwait(false);
 
             try
             {
@@ -144,7 +151,7 @@ internal sealed class ParkedCommandFollower(
                     foreach (var target in pending)
                     {
                         // A later follow-up may have taken the entry over.
-                        if (_followUps.GetValueOrDefault((target, property)) == finished.Task)
+                        if (_followUps.GetValueOrDefault((target, property)).Ended == finished.Task)
                         {
                             _followUps.Remove((target, property));
                         }
@@ -156,19 +163,30 @@ internal sealed class ParkedCommandFollower(
         });
     }
 
-    private async Task WaitUntilSentAsync(CoreStreamingDevice coreDevice, Func<bool> landed)
+    private async Task WaitUntilSentAsync(
+        CoreStreamingDevice coreDevice, List<FollowUp> earlier, Func<bool> landed)
     {
+        bool InUse() => ReferenceEquals(currentDevice(), coreDevice) && coreDevice.IsConnected;
+
         using var limit = new CancellationTokenSource(_window);
         try
         {
             for (var releases = 0;
-                 releases < ReleasesThatDrainCore && !landed()
-                 && ReferenceEquals(currentDevice(), coreDevice) && coreDevice.IsConnected;
+                 releases < ReleasesThatDrainCore
+                 && !(earlier.All(followUp => followUp.Ended.IsCompleted) && landed()) && InUse();
                  releases++)
             {
                 // Waits for the operation holding the device; its end, and this one's, each send
                 // the next batch Core parked.
                 await coreDevice.RunExclusiveAsync(_ => Task.CompletedTask, limit.Token).ConfigureAwait(false);
+            }
+
+            if (InUse())
+            {
+                // Not a follow-up on a Core device from before a reconnect: it can stay open until its
+                // window ends, and what it follows went away with that connection.
+                await Task.WhenAll(earlier.Where(followUp => followUp.Device == coreDevice).Select(followUp => followUp.Ended))
+                    .WaitAsync(limit.Token).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is OperationCanceledException or DeviceNotConnectedException or ObjectDisposedException)
