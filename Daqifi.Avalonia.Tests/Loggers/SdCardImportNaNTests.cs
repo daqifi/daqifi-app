@@ -113,7 +113,7 @@ public sealed class SdCardImportNaNTests : IDisposable
 
         // Nothing about left-out readings. The one sentence it does carry is #777's: this
         // fixture has no record of its channels and no device, so they are named by position.
-        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
+        Assert.Equal(SdCardImportGuidance.AnalogNamesByPosition, result.OutcomeGuidance);
         Assert.DoesNotContain(_log.Warnings, w => w.Contains("NaN"));
     }
 
@@ -214,7 +214,7 @@ public sealed class SdCardImportNaNTests : IDisposable
 
         // No NaN sentence; only the note for a file with no device: its values are raw counts
         // (#801). The CSV header names its channels (ain0, ain1), and Core reports them (#777).
-        Assert.Equal(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance);
+        Assert.Equal(SdCardImportGuidance.CalibrationUnknownRawCounts, result.OutcomeGuidance);
 
         var stored = StoredValues(result.Session.ID);
         Assert.Contains(double.PositiveInfinity, stored);
@@ -246,7 +246,7 @@ public sealed class SdCardImportNaNTests : IDisposable
         {
             Assert.False(outcome.IsFailure);
             Assert.Equal(cut, outcome.Message.Contains("Keep the original file.", StringComparison.Ordinal));
-            Assert.Contains(SdCardSessionImporter.CalibrationUnknownRawCounts, outcome.Message);
+            Assert.Contains(SdCardImportGuidance.CalibrationUnknownRawCounts, outcome.Message);
         }
     }
 

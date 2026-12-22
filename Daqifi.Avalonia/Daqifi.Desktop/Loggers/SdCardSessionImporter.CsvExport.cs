@@ -240,7 +240,7 @@ public partial class SdCardSessionImporter
 
             if (readingsDropped > 0)
             {
-                guidance.Insert(0, NaNReadingsLeftOut);
+                guidance.Insert(0, SdCardImportGuidance.NaNReadingsLeftOut);
             }
 
             if (relativeStart != null)

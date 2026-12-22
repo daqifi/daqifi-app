@@ -445,10 +445,10 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.StartsWith("Could not write a.csv. Nothing was saved.", unwritten.Message);
 
         var raw = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: true,
-            Result(persisted: true, samples: 24, channels: 2, guidance: SdCardSessionImporter.CalibrationUnknownRawCounts));
+            Result(persisted: true, samples: 24, channels: 2, guidance: SdCardImportGuidance.CalibrationUnknownRawCounts));
         Assert.False(raw.IsFailure);
         Assert.Equal(
-            $"Exported {TheFile} to a.csv — 24 samples from 2 channels.\n\n{SdCardSessionImporter.CalibrationUnknownRawCounts}",
+            $"Exported {TheFile} to a.csv — 24 samples from 2 channels.\n\n{SdCardImportGuidance.CalibrationUnknownRawCounts}",
             raw.Message);
 
         var lost = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false,

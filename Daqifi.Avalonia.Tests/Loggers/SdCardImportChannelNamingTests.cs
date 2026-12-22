@@ -159,7 +159,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
         Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
         Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(5.0, v, precision: 9));
-        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
+        Assert.Equal(SdCardImportGuidance.AnalogNamesByPosition, result.OutcomeGuidance);
     }
 
     /// <summary>
@@ -175,7 +175,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         var result = await Importer().ImportFromDeviceAsync(device, FileName);
 
         Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
-        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
+        Assert.Equal(SdCardImportGuidance.AnalogNamesByPosition, result.OutcomeGuidance);
     }
 
     /// <summary>
@@ -201,7 +201,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
         Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
         Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(5.0, v, precision: 9));
-        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
+        Assert.Equal(SdCardImportGuidance.AnalogNamesByPosition, result.OutcomeGuidance);
         Assert.Contains(_log.Warnings, w => w.Contains("does not name them", StringComparison.Ordinal));
     }
 
@@ -221,7 +221,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
         Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
         Assert.Equal(
-            $"{SdCardSessionImporter.CalibrationUnknownRawCounts} {SdCardSessionImporter.AnalogNamesByPosition}",
+            $"{SdCardImportGuidance.CalibrationUnknownRawCounts} {SdCardImportGuidance.AnalogNamesByPosition}",
             result.OutcomeGuidance);
         Assert.Contains(_log.Warnings, w => w.Contains("does not name them", StringComparison.Ordinal));
     }
@@ -326,7 +326,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
         // No device and no calibration in the file: the values are raw counts as well (#801).
         Assert.Equal(
-            $"{SdCardSessionImporter.CalibrationUnknownRawCounts} {SdCardSessionImporter.AnalogNamesByPosition}",
+            $"{SdCardImportGuidance.CalibrationUnknownRawCounts} {SdCardImportGuidance.AnalogNamesByPosition}",
             result.OutcomeGuidance);
     }
 
@@ -341,7 +341,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
         Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
         // No device and no calibration in the file: the only note is that the values are raw counts.
-        Assert.Equal(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance);
+        Assert.Equal(SdCardImportGuidance.CalibrationUnknownRawCounts, result.OutcomeGuidance);
     }
 
     /// <summary>
@@ -466,7 +466,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
             Assert.True(context.Sessions.Single(s => s.ID == result.Session.ID).AnalogValuesAreRawCounts);
         }
         Assert.Equal(
-            $"{SdCardSessionImporter.SameNameRawCounts} {SdCardSessionImporter.AnalogNamesByPosition}",
+            $"{SdCardImportGuidance.SameNameRawCounts} {SdCardImportGuidance.AnalogNamesByPosition}",
             result.OutcomeGuidance);
     }
 
@@ -554,7 +554,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         var result = await Importer().ImportFromDeviceAsync(device, "P001/" + FileName);
 
         Assert.Equal(16, result.ChannelCount);
-        Assert.DoesNotContain(SdCardSessionImporter.SameNameRawCounts, result.OutcomeGuidance);
+        Assert.DoesNotContain(SdCardImportGuidance.SameNameRawCounts, result.OutcomeGuidance);
         using var context = Factory().CreateDbContext();
         Assert.False(context.Sessions.Single(s => s.ID == result.Session.ID).AnalogValuesAreRawCounts);
     }
@@ -708,7 +708,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         Assert.All(values.Skip(1), v => Assert.Equal(2048.0, v));
         var saved = StoredSession(result.Session.ID);
         Assert.True(saved.AnalogValuesAreRawCounts);
-        Assert.StartsWith(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
+        Assert.StartsWith(SdCardImportGuidance.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
         var csv = await ExportThroughTheDialog(saved.ID);
         Assert.Contains($"AI0 ({LoggingSessionSampleSource.RAW_COUNTS_UNIT})", csv[0], StringComparison.Ordinal);
         Assert.DoesNotContain("(V)", csv[0], StringComparison.Ordinal);
@@ -730,7 +730,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(5.0, v, precision: 9));
         var saved = StoredSession(result.Session.ID);
         Assert.False(saved.AnalogValuesAreRawCounts);
-        Assert.DoesNotContain(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
+        Assert.DoesNotContain(SdCardImportGuidance.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
         var header = (await ExportThroughTheDialog(saved.ID))[0];
         Assert.DoesNotContain(LoggingSessionSampleSource.RAW_COUNTS_UNIT, header, StringComparison.Ordinal);
         Assert.Contains("AI0 (V)", header, StringComparison.Ordinal);
@@ -753,7 +753,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
         Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(volts, v, precision: 6));
         Assert.False(StoredSession(result.Session.ID).AnalogValuesAreRawCounts);
-        Assert.DoesNotContain(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
+        Assert.DoesNotContain(SdCardImportGuidance.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
     }
 
     /// <summary>
