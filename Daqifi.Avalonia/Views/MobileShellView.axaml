@@ -516,6 +516,18 @@
 		<Style Selector="Button.outcomeOpen:pressed">
 			<Setter Property="Opacity" Value="0.7"/>
 		</Style>
+		<!-- The smallest pop-up windows (review of PR #1310). LIVE shows only its icon, and the pills
+		     are narrower, so that REC is whole beside it. The 44 px targets stay. While the plot is
+		     held there is no width for the result too: it shows again after a tap on LIVE. -->
+		<Style Selector="views|MobileShellView.stackDevice Button.plotPill /template/ Border#Pill">
+			<Setter Property="Padding" Value="3"/>
+		</Style>
+		<Style Selector="views|MobileShellView.stackDevice Button.livePill TextBlock">
+			<Setter Property="IsVisible" Value="False"/>
+		</Style>
+		<Style Selector="views|MobileShellView.stackDevice Border.shellRoot.streaming DockPanel.held Panel.compactOutcome">
+			<Setter Property="IsVisible" Value="False"/>
+		</Style>
 		<Style Selector="Button.outcomePill">
 			<Setter Property="BorderBrush" Value="{DynamicResource StatusAmber}"/>
 		</Style>
@@ -846,7 +858,7 @@
 				     in the strip ends before the result pill and REC (#1152, review of PR #1156). -->
 				<!-- A DockPanel: REC gets its width before the result pill, so the pill's text ends in an
 				     ellipsis in a small window and does not move REC off the screen (#1302). -->
-				<DockPanel x:Name="RecRow" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,0">
+				<DockPanel x:Name="RecRow" Classes.held="{Binding #Plot.IsFrozen}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,0">
 				<!-- LIVE (#1230): a drag, a pinch or a long press on the plot holds it for a closer look.
 				     A tap here, or a double tap on the plot, goes back to the moving trace. In the REC
 				     row, so the sample count in the strip ends before it too. -->

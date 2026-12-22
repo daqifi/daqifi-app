@@ -21,9 +21,9 @@ internal static partial class AvaloniaCapture
     // streaming, recording and logging to the device. It compares the bounds: no control of the
     // device row covers another one, Disconnect and the stream button have a gap, no text of the two
     // is cut, and the device name shows at least its start. The stream button is whole on the screen
-    // with no scroll at all sizes, and Disconnect from 280 dp of height. The plot of a recording of
-    // 16 channels keeps its traces. It saves no screen, and it puts the view model, the text size
-    // and the window back.
+    // with no scroll at all sizes, and Disconnect from 280 dp of height. The plot of 16 channels
+    // keeps its traces, and REC is whole in its row, also while the plot is held and LIVE shows.
+    // It saves no screen, and it puts the view model, the text size and the window back.
     private static readonly (int Width, int Height, string What)[] SmallWindows =
     [
         (384, 416, "split, half"),
@@ -57,14 +57,40 @@ internal static partial class AvaloniaCapture
         var shell = mobile.FindControl<MobileShellView>("StreamView");
         var plot = shell?.FindControl<LivePlot>("Plot");
         var redraw = typeof(MobileShellView).GetMethod("RedrawPlot", BindingFlags.Instance | BindingFlags.NonPublic);
-        if (shell?.DataContext is not MobileShellViewModel vm || plot is null || redraw is null)
+        var freeze = typeof(LivePlot).GetMethod("Freeze", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (shell?.DataContext is not MobileShellViewModel vm || plot is null || redraw is null || freeze is null)
         {
             _failed = true;
-            Console.WriteLine($"[FAIL] {name}: no StreamView view model, Plot or MobileShellView.RedrawPlot");
+            Console.WriteLine($"[FAIL] {name}: no StreamView view model, Plot, MobileShellView.RedrawPlot or LivePlot.Freeze");
             return;
         }
 
         Rect On(Control control) => new(control.TranslatePoint(default, host) ?? default, control.Bounds.Size);
+
+        // REC, LIVE and the recording result: whole targets of 44 px that do not overlap, in the plot,
+        // and the text REC is whole.
+        void CheckRecRow(string when, List<string> problems)
+        {
+            var pills = shell.GetVisualDescendants().OfType<Button>()
+                .Where(b => b.IsEffectivelyVisible && b.Classes.Contains("plotPill")).ToList();
+            var area = On(plot);
+            foreach (var pill in pills)
+            {
+                var at = On(pill);
+                var id = pill.Classes.First(c => c.EndsWith("Pill") && c != "plotPill" || c == "recToggle");
+                if (at.Left < area.Left - 0.5 || at.Right > area.Right + 0.5) { problems.Add($"{when}: {id} is cut at the side"); }
+                if (at.Width < 43.5 || at.Height < 43.5) { problems.Add(Invariant($"{when}: {id} is {at.Width:0} x {at.Height:0} px")); }
+                if (pills.Any(other => other != pill && On(other).Intersects(at))) { problems.Add($"{when}: {id} covers a different control"); }
+            }
+
+            var rec = pills.Single(b => b.Classes.Contains("recToggle"));
+            var text = rec.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "REC");
+            if (text.TextLayout.WidthIncludingTrailingWhitespace > text.Bounds.Width + 0.5 || !On(rec).Contains(On(text)))
+            {
+                problems.Add(Invariant($"{when}: the text REC has {text.Bounds.Width:0} of {text.TextLayout.WidthIncludingTrailingWhitespace:0} px"));
+            }
+        }
+
         const string device = "Nyquist 1 E898";
         vm.ConnectedDeviceName = device;
         vm.ConnectedDeviceDetail = "FW 3.9.1  •  192.168.1.30";
@@ -148,20 +174,31 @@ internal static partial class AvaloniaCapture
                             }
                         }
 
+                        if (vm.IsStreaming) { CheckRecRow("REC", problems); }
+
                         if (vm.IsStreaming)
                         {
-                            var rec = On(shown.OfType<Button>().Single(b => b.Classes.Contains("recToggle")));
-                            if (rec.Right > page.Right + 0.5) { problems.Add(Invariant($"REC is cut at the right side ({rec.Right - page.Right:0} px)")); }
-                        }
+                            // The floor follows the legend height of the last render, and the legend can
+                            // wrap again at the new height. The app redraws many times each second.
+                            for (var pass = 0; pass < 3; pass++)
+                            {
+                                Encode(host);
+                                redraw.Invoke(shell, [true]);
+                                Pump();
+                            }
 
-                        if (state == "recording")
-                        {
-                            // The floor follows the legend height of the last render, so render, then redraw.
-                            Encode(host);
-                            redraw.Invoke(shell, [true]);
-                            Pump();
                             Encode(host);
                             if (plot.TracesHeight < 1) { problems.Add("the plot shows no traces"); }
+                        }
+
+                        if (vm.IsStreaming)
+                        {
+                            // A long press on the plot holds it, and LIVE then shows in the row of REC.
+                            var held = freeze.Invoke(plot, null) is true;
+                            Pump();
+                            if (held) { CheckRecRow("REC beside LIVE", problems); } else { problems.Add("the plot was not held"); }
+                            plot.ResumeLive();
+                            Pump();
                         }
 
                         var title = shown.OfType<TextBlock>().Single(t => t.Classes.Contains("deviceName"));
@@ -176,7 +213,7 @@ internal static partial class AvaloniaCapture
                         Console.WriteLine(Invariant(
                             $"[{(problems.Count == 0 ? "OK" : "FAIL")}]{(problems.Count == 0 ? "  " : "")} {name} {width}x{height} ({what}) {scale:0.0}x {state}: ") +
                             (problems.Count == 0
-                                ? Invariant($"name '{seen}', gap {gap:0} px{(state == "recording" ? Invariant($", traces {plot.TracesHeight:0} px") : "")}")
+                                ? Invariant($"name '{seen}', gap {gap:0} px{(vm.IsStreaming ? Invariant($", traces {plot.TracesHeight:0} px") : "")}")
                                 : string.Join("; ", problems)));
                     }
                 }

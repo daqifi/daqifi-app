@@ -824,8 +824,9 @@ device name, Disconnect, the stream button and the rate picker. It fails the run
 overlap, when Disconnect is less than 20 px from the stream button, when one of them is cut at the
 side, when the text of one of the two buttons is cut, when the stream button needs a scroll, when
 Disconnect needs one in a window of 280 dp or more in height, when fewer than four characters of the
-device name show, or when a recording shows no trace. With the layout before the fix, 139 of the 168
-cases fail: STOP RECORDING covered Disconnect.
+device name show, or when the plot shows no trace. It also holds the plot, and fails when REC, LIVE
+or the recording result cover each other, are less than 44 px, or when the text REC is cut. With
+the layout before the fix, 139 of the 168 cases fail: STOP RECORDING covered Disconnect.
 
 The mobile phase ends with `devicelogs-no-device-connect` (#819) and `channels-no-device-scan`
 (#1217), which also save no screen. The first opens Logged Data → DEVICE LOGS with no device, and
