@@ -40,6 +40,8 @@ public partial class MessageDialog : Window
 
         var ok = this.FindControl<Button>("OkButton")!;
         ok.IsVisible = button is MessageBoxButton.OK or MessageBoxButton.OKCancel;
+        // With no other answer, Escape closes the box too (#1306).
+        ok.IsCancel = button is MessageBoxButton.OK;
         if (okLabel is not null)
         {
             ok.Content = okLabel;
@@ -61,7 +63,6 @@ public partial class MessageDialog : Window
             action.IsVisible = true;
             ok.Theme = cancel.Theme;
             ok.IsDefault = false;
-            ok.IsCancel = true;
         }
     }
 

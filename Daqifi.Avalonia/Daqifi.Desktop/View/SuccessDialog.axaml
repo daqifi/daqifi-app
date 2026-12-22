@@ -37,7 +37,7 @@
                  FontSize="14" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}"/>
 
         <Button Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Content="OK" Click="btnOk_Click"
-                IsDefault="True" Width="100" Height="32" Margin="0,20,0,0"
+                IsDefault="True" IsCancel="True" Width="100" Height="32" Margin="0,20,0,0"
                 Theme="{StaticResource DarkPrimaryButton}"
                 HorizontalAlignment="Right"/>
     </Grid>
