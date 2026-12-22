@@ -60,7 +60,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// The folder a typed name without a full path goes into: the one the dialog suggested, or the
-    /// one last chosen in the save panel or exported to. Null when there was none.
+    /// one last chosen with Browse. A one-file export also moves it to the folder it exported to.
+    /// Null when there was none.
     /// </summary>
     private string? _baseFolder;
 
@@ -139,7 +140,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         {
             _exportFilePath = value ?? string.Empty;
             ExportLocationError = ExportFileNamer.DestinationNameError(
-                _writesIntoFolder ? _exportFilePath : ExportFileNamer.CompleteCsvPath(_exportFilePath));
+                _writesIntoFolder ? ExportFileNamer.TypedFolder(_exportFilePath) : ExportFileNamer.CompleteCsvPath(_exportFilePath));
             OnPropertyChanged();
             OnPropertyChanged(nameof(ExportLocationError));
             // WPF CommandManager.InvalidateRequerySuggested() has no Avalonia analog;
@@ -344,15 +345,20 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// The full path the box stands for. A one-file export completes what the user typed: <c>test1</c>
-    /// is <c>test1.csv</c> in <see cref="_baseFolder"/>. A full path to a folder stays as it is, so
-    /// that the export refuses it. An existing file chosen in the save panel is also taken as it is,
-    /// because the user agreed to replace that file and no other.
+    /// The full path the box stands for. A name without a full path is in <see cref="_baseFolder"/>.
+    /// A one-file export also completes it: <c>test1</c> is <c>test1.csv</c>. There, a full path to a
+    /// folder stays as it is, so that the export refuses it. An existing file chosen in the save panel
+    /// is also taken as it is, because the user agreed to replace that file and no other.
     /// </summary>
     internal async Task<string> DestinationAsync()
     {
         var text = ExportFilePath;
-        if (_writesIntoFolder || ExportLocationError is not null || ReplaceConfirmed(text)) { return text; }
+        if (ExportLocationError is not null || ReplaceConfirmed(text)) { return text; }
+
+        if (_writesIntoFolder)
+        {
+            return Path.GetFullPath(ExportFileNamer.TypedFolder(text), _baseFolder ?? Environment.CurrentDirectory);
+        }
 
         var typed = ExportFileNamer.TypedPath(text);
         var file = ExportFileNamer.CompleteCsvPath(text);
@@ -489,13 +495,20 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         var folders = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
             AllowMultiple = false,
-            SuggestedStartLocation = await PickerStartFolderAsync(owner.StorageProvider, ExportFilePath)
+            SuggestedStartLocation = await PickerStartFolderAsync(owner.StorageProvider, await DestinationAsync())
         });
 
         var path = folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
         if (path == null) { return; }
 
+        AcceptPickedFolder(path);
+    }
+
+    /// <summary>Takes the folder the folder panel returned.</summary>
+    internal void AcceptPickedFolder(string path)
+    {
         ExportFilePath = path;
+        _baseFolder = path;
     }
 
     private Window? FindOwnerWindowForPicker()
@@ -528,12 +541,10 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         var cancellationToken = _cts.Token;
         AppLogger.Instance.AddBreadcrumb("export", $"Data export started ({_sessionsIds.Count} session(s))");
 
-        if (!_writesIntoFolder)
-        {
-            // Written back, so the checks below, the result page and OPEN FOLDER all use the full path.
-            ExportFilePath = await DestinationAsync();
-            _baseFolder = await FolderOfAsync(ExportFilePath) ?? _baseFolder;
-        }
+        // Written back, so the checks below, the result page and OPEN FOLDER all use the full path.
+        ExportFilePath = await DestinationAsync();
+        // Not for Export All: after a failure, the same folder name typed again must mean the same folder.
+        if (!_writesIntoFolder) { _baseFolder = await FolderOfAsync(ExportFilePath) ?? _baseFolder; }
 
         // Resolved here rather than on the worker below because it reads LoggingManager's
         // UI-bound session collection. For Export All it also asks whether each name is already
@@ -1125,6 +1136,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.ExportToDirectoryAsync
     internal Task ExportToDirectoryAsync(string directory)
     {
+        // The harness means its own working directory, not the folder the dialog suggests.
+        directory = Path.GetFullPath(directory);
         Directory.CreateDirectory(directory);
         _writesIntoFolder = true;
         ExportFilePath = directory;
