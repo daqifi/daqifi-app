@@ -235,7 +235,7 @@ missing part is there:
 | Profiles | `ProfilesPaneViewModel`, `ProfileLibrary`, `ProfileXmlStore` |
 | The search for a board | `ConnectionDialogViewModel`, `DiscoveryScan` (desktop), `DiscoverySweep` (phone) |
 | What happens on a lost connection | `ConnectionManager`, `UsbReplugReconnector`, `StreamStallWatch` |
-| WiFi settings of the board | `NetworkSettingsEditor`, `WifiSettingsRule` |
+| WiFi settings of the board, and whether it joined the network | `NetworkSettingsEditor`, `WifiSettingsRule`, `WifiStatusMonitor` |
 | SD card import and texts | `SdCardSessionImporter`, `SdCardSampleWriter`, `ImportedSessionStore`, `SdCardLogFileImport`, `SdCardImportReport.cs`, `SdCardFailureClassifier` |
 | CSV export | `ExportDialogViewModel`, `OptimizedLoggingSessionExporter`, `CsvColumnHeaders` |
 | Messages in the bell | `NotificationCenter`, `MobileNotificationsViewModel` |
