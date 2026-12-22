@@ -274,6 +274,179 @@ public class ConnectionDialogDiscoveryFailureTests
 
     #endregion
 
+    #region The life of a scan, both transports
+
+    /// <summary>
+    /// A stop unsubscribes from the finder, but it cannot call back an event that Core is raising at
+    /// that moment. The handler then runs after the replacement scan started, and must not touch it.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_late_event_of_a_stopped_scan_does_not_touch_the_scan_that_replaced_it(bool wifi)
+    {
+        using var viewModel = CreateViewModel(SilentScript());
+        Start(viewModel.Value, wifi);
+        var stopped = Finder(viewModel.Value, wifi)!;
+        var lateFound = HandlerOf<DeviceDiscoveredEventArgs>(stopped, "DeviceDiscovered");
+        var lateLost = HandlerOf<DeviceLostEventArgs>(stopped, "DeviceLost");
+        var lateFault = HandlerOf<ContinuousDiscoveryErrorEventArgs>(stopped, "ScanError");
+
+        await Stop(viewModel.Value, wifi);
+        Start(viewModel.Value, wifi);
+        var current = Finder(viewModel.Value, wifi)!;
+        Assert.NotSame(stopped, current);
+        HandlerOf<DeviceDiscoveredEventArgs>(current, "DeviceDiscovered")(
+            current, new DeviceDiscoveredEventArgs(Board("KEEP")));
+
+        lateFound(stopped, new DeviceDiscoveredEventArgs(Board("GHOST")));
+        lateLost(stopped, new DeviceLostEventArgs(Board("KEEP")));
+        for (var i = 0; i < MaxConsecutiveDiscoveryFaults; i++)
+        {
+            lateFault(stopped, new ContinuousDiscoveryErrorEventArgs(new IOException("late")));
+        }
+
+        Assert.Equal(["KEEP"], ListedSerialNumbers(viewModel.Value, wifi));
+        Assert.Null(GiveUpMessage(viewModel.Value, wifi));
+        Assert.Same(current, Finder(viewModel.Value, wifi));
+    }
+
+    /// <summary>
+    /// The finder binds sockets or lists ports when it is made, and that can throw. The scan must
+    /// not count as running then, or the next start does nothing and the dialog finds no device.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_start_that_fails_does_not_block_the_next_start(bool wifi)
+    {
+        using var viewModel = CreateViewModel(SilentScript());
+        var field = wifi ? "_createWifiFinder" : "_createSerialFinder";
+        var working = typeof(ConnectionDialogViewModel)
+            .GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(viewModel.Value);
+        SetPrivateField(viewModel.Value, field, wifi
+            ? (Func<WifiDeviceFinder>)(() => throw new IOException("no socket"))
+            : (Func<SerialDeviceFinder>)(() => throw new IOException("no ports")));
+
+        Assert.Throws<IOException>(() => Start(viewModel.Value, wifi));
+        Assert.Null(Finder(viewModel.Value, wifi));
+
+        SetPrivateField(viewModel.Value, field, working);
+        Start(viewModel.Value, wifi);
+
+        Assert.NotNull(Finder(viewModel.Value, wifi));
+    }
+
+    /// <summary>
+    /// The user closes the dialog while the first pass still looks for devices. The scan is retired at
+    /// once, what the pass finds later is dropped, and a later start (the end of a firmware update)
+    /// does not bring the scan back.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_close_during_the_first_pass_retires_the_scan_for_good(bool wifi)
+    {
+        var passStarted = new TaskCompletionSource();
+        var passCanEnd = new TaskCompletionSource<IEnumerable<IDeviceInfo>>();
+        var script = new SweepScript(_ =>
+        {
+            passStarted.TrySetResult();
+            return passCanEnd.Task;
+        });
+        using var viewModel = CreateViewModel(script, wifiScript: script);
+        Start(viewModel.Value, wifi);
+        await passStarted.Task.WaitAsync(Patience);
+
+        viewModel.Value.Close();
+        Assert.Null(Finder(viewModel.Value, wifi));
+        passCanEnd.SetResult([Board("LATE")]);
+        Start(viewModel.Value, wifi);
+        await Task.Delay(TimeSpan.FromMilliseconds(100));
+
+        Assert.Null(Finder(viewModel.Value, wifi));
+        Assert.Empty(ListedSerialNumbers(viewModel.Value, wifi));
+        Assert.Equal(1, script.Sweeps);
+    }
+
+    /// <summary>
+    /// A scan that comes back after it gave up starts with a clean count. If it did not, its first
+    /// fault would end it. The resume that keeps the list clears the message too.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_resume_after_a_give_up_tolerates_as_many_faults_as_the_first_scan(bool wifi)
+    {
+        var script = new SweepScript(sweep => sweep == 1
+            ? Task.FromResult<IEnumerable<IDeviceInfo>>([Board("KEEP")])
+            : Fault());
+        using var viewModel = CreateViewModel(script, wifiScript: script);
+        Start(viewModel.Value, wifi);
+        await WaitFor(
+            () => GiveUpMessage(viewModel.Value, wifi) is not null && Finder(viewModel.Value, wifi) is null,
+            "Arrangement: the first scan must give up.");
+        var sweepsAtResume = script.Sweeps;
+
+        var messages = new List<string?>();
+        viewModel.Value.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(ConnectionDialogViewModel.WiFiDiscoveryError)
+                or nameof(ConnectionDialogViewModel.SerialDiscoveryError))
+            {
+                lock (messages) { messages.Add(GiveUpMessage(viewModel.Value, wifi)); }
+            }
+        };
+        if (wifi) { viewModel.Value.ResumeWiFiDiscoveryKeepingDiscoveredDevices(); }
+        else { viewModel.Value.ResumeSerialDiscoveryKeepingDiscoveredDevices(); }
+
+        await WaitFor(() => { lock (messages) { return messages.Count == 2; } }, "The resumed scan must give up in its turn.");
+        Assert.Null(messages[0]);
+        Assert.NotNull(messages[1]);
+        Assert.Equal(MaxConsecutiveDiscoveryFaults, script.Sweeps - sweepsAtResume);
+        Assert.Equal(["KEEP"], ListedSerialNumbers(viewModel.Value, wifi));
+    }
+
+    private static void Start(ConnectionDialogViewModel viewModel, bool wifi)
+    {
+        if (wifi) { viewModel.StartWiFiDiscovery(); }
+        else { viewModel.StartSerialDiscovery(); }
+    }
+
+    private static Task Stop(ConnectionDialogViewModel viewModel, bool wifi) =>
+        wifi ? viewModel.StopWiFiDiscoveryAsync() : viewModel.StopSerialDiscoveryAsync();
+
+    private static ContinuousDeviceFinder? Finder(ConnectionDialogViewModel viewModel, bool wifi) =>
+        wifi ? viewModel.WiFiFinder : viewModel.SerialFinder;
+
+    private static string? GiveUpMessage(ConnectionDialogViewModel viewModel, bool wifi) =>
+        wifi ? viewModel.WiFiDiscoveryError : viewModel.SerialDiscoveryError;
+
+    private static IEnumerable<string> ListedSerialNumbers(ConnectionDialogViewModel viewModel, bool wifi) =>
+        wifi
+            ? viewModel.AvailableWiFiDevices.Select(device => device.DeviceSerialNo)
+            : viewModel.AvailableSerialDevices.Select(device => device.DeviceSerialNo);
+
+    /// <summary>A device that both transports can list.</summary>
+    private static DeviceInfo Board(string serialNumber) => new()
+    {
+        Name = "Nq1",
+        SerialNumber = serialNumber,
+        PortName = "COM-" + serialNumber,
+        IpAddress = IPAddress.Parse("192.0.2.90"),
+        Port = 9760,
+    };
+
+    /// <summary>
+    /// The handler that the dialog gave to one of the finder's events, taken before a stop
+    /// unsubscribes it. That is what Core holds when it is raising the event at that moment.
+    /// </summary>
+    private static EventHandler<TArgs> HandlerOf<TArgs>(ContinuousDeviceFinder finder, string eventName) =>
+        Assert.IsType<EventHandler<TArgs>>(typeof(ContinuousDeviceFinder)
+            .GetField(eventName, BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(finder));
+
+    #endregion
+
     #region Busy USB port (#885)
 
     private const string BusyHint =
