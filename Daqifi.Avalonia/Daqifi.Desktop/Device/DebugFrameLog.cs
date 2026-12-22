@@ -19,10 +19,17 @@ internal sealed class DebugFrameLog(IAppLogger logger, TimeProvider clock)
     private static readonly TimeSpan LineInterval = TimeSpan.FromSeconds(1);
 
     /// <summary>
-    /// A frame that comes this long after the one before gets its line at once. Less than
+    /// A frame this long after the one before gets its line at once, by the time it came or by the
+    /// device clock: a frame that came late makes the time to the next one short. Less than
     /// <see cref="LineInterval"/>, so each frame of a 1 Hz stream has a line, also when it is early.
     /// </summary>
     private static readonly TimeSpan SlowFrame = TimeSpan.FromSeconds(0.9);
+
+    /// <summary>
+    /// How many lines more than one for each second a stream can have because of the device clock. A
+    /// clock that jumps with each frame must not bring the line for each frame back.
+    /// </summary>
+    private const int ExtraLines = 10;
 
     private readonly Lock _gate = new();
 
@@ -36,6 +43,9 @@ internal sealed class DebugFrameLog(IAppLogger logger, TimeProvider clock)
     private TimeSpan _largestDeviceDistance;
     private TimeSpan _largestArrivalDistance;
 
+    // Since the first frame of the stream.
+    private long _firstAt;
+    private long _lines;
     private long _layoutChanges;
 
     /// <summary>Counts <paramref name="frame"/>, and writes a line when one is due.</summary>
@@ -64,6 +74,7 @@ internal sealed class DebugFrameLog(IAppLogger logger, TimeProvider clock)
         {
             line = _frames > 0 ? TakeLine(clock.GetTimestamp()) : null;
             _last = null;
+            _lines = 0;
             _layoutChanges = 0;
         }
 
@@ -78,7 +89,7 @@ internal sealed class DebugFrameLog(IAppLogger logger, TimeProvider clock)
         (_last, _lastAt) = (frame, now);
         if (before is null)
         {
-            _lineAt = now;
+            _firstAt = _lineAt = now;
             return true;
         }
 
@@ -92,7 +103,10 @@ internal sealed class DebugFrameLog(IAppLogger logger, TimeProvider clock)
         var isUnusual = (frame.AnalogDataCount, frame.ChannelEnableMask) != (before.AnalogDataCount, before.ChannelEnableMask)
                         && AbstractStreamingDevice.IsReportedDiscardOccurrence(++_layoutChanges);
 
-        return isUnusual || arrivalDistance >= SlowFrame || clock.GetElapsedTime(_lineAt, now) >= LineInterval;
+        var isSlow = arrivalDistance >= SlowFrame ||
+                     (deviceDistance >= SlowFrame && _lines < clock.GetElapsedTime(_firstAt, now).TotalSeconds + ExtraLines);
+
+        return isUnusual || isSlow || clock.GetElapsedTime(_lineAt, now) >= LineInterval;
     }
 
     /// <summary>The line of the frames since the last line, with the values of the newest one.</summary>
@@ -114,6 +128,7 @@ internal sealed class DebugFrameLog(IAppLogger logger, TimeProvider clock)
         }
 
         _lineAt = now;
+        _lines++;
         _frames = 0;
         _largestDeviceDistance = _largestArrivalDistance = TimeSpan.Zero;
         return line;

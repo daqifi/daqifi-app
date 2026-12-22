@@ -40,6 +40,48 @@ public sealed class DebugFrameLogTests
         Assert.Equal(frames.Select(frame => frame.LogSummary), Lines);
     }
 
+    /// <summary>One read is late, so the time to the next frame is short. Or a stall ends, and its frames come together.</summary>
+    [Theory]
+    [InlineData(1200, 800, 1000, 1000)]
+    [InlineData(4000, 0, 0, 0)]
+    public void Each_frame_of_a_slow_stream_keeps_its_line_when_the_frames_come_late(params int[] arrivals)
+    {
+        var frames = new List<DebugDataModel> { Add(0, 0) };
+
+        // Many times, as in a stream of some minutes.
+        for (var i = 0; i < 100; i++) { frames.Add(Add(i + 1, arrivals[i % arrivals.Length], deviceMs: 1000)); }
+
+        Assert.Equal(frames.Select(frame => frame.LogSummary), Lines);
+    }
+
+    [Theory]
+    [InlineData(5000)]
+    [InlineData(-5000)]
+    public void A_device_clock_that_jumps_does_not_bring_the_line_for_each_frame_back(int jump)
+    {
+        for (var i = 0; i <= 60_000; i++) { Add(i, 1, deviceMs: i % 2 == 0 ? jump : 1); }
+
+        // One minute at 1000 Hz: a line for each second, and not more than ten others.
+        Assert.InRange(Lines.Count, 60, 71);
+    }
+
+    [Fact]
+    public void Each_stream_has_its_own_limit_for_a_device_clock_that_jumps()
+    {
+        for (var stream = 0; stream < 2; stream++)
+        {
+            var before = Lines.Count;
+            for (var i = 0; i < 100; i++) { Add(i, 1, deviceMs: 1000); }
+
+            // Ten or eleven at once, and one for the stop.
+            _log.Flush();
+            Assert.InRange(Lines.Count - before, 11, 12);
+
+            // The time between two streams does not count.
+            _clock.Advance(TimeSpan.FromHours(1));
+        }
+    }
+
     [Fact]
     public void The_line_shows_the_longest_stall_of_the_device_and_of_the_arrival()
     {
@@ -56,13 +98,15 @@ public sealed class DebugFrameLogTests
         Assert.EndsWith(" 10.0 ms by the device clock, 10.0 ms at arrival", Lines[^1]);
     }
 
-    [Fact]
-    public void A_frame_after_a_long_stall_has_its_line_at_once()
+    [Theory]
+    [InlineData(900, 1)] // the frame came late
+    [InlineData(1, 900)] // the device sent nothing
+    public void A_frame_after_a_long_stall_has_its_line_at_once(int ms, int deviceMs)
     {
         Add(0, 0);
         Add(1, 1);
 
-        Add(2, ms: 900);
+        Add(2, ms, deviceMs);
 
         Assert.Equal(["[0]", "[2]"], Lines.Select(ValuesOf));
     }
