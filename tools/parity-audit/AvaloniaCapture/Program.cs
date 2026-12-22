@@ -223,6 +223,7 @@ internal static partial class AvaloniaCapture
             CheckRecordingNoticeFits(desktop.MainWindow);
             CheckRecordingShowsOnEveryPane(desktop.MainWindow);
             CheckDesktopQuestions(desktop.MainWindow); // QuestionsHoldInput.cs (#1425)
+            CheckDesktopToolTips(desktop.MainWindow); // ToolTipsClearOfPointer.cs (#1460)
             VerifyExpectedScreens();
         }
         finally
@@ -1836,6 +1837,7 @@ internal static partial class AvaloniaCapture
         CheckSessionViewerClosesOnLeave(mobile, host); // SessionViewerClosesOnLeave.cs (#1392)
         // After the last mobile capture: see NotificationBadgeClear.cs (#1305).
         CheckNotificationBadgeClear(mobile, host);
+        CheckToolTips("mobile", host); // ToolTipsClearOfPointer.cs (#1460)
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own windows, with its own view-models: see ChannelNameBox.cs (#1297).
         CheckChannelNameBox();
