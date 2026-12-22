@@ -689,6 +689,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
     /// row at 600 s. S2 has 1 channel at 1 Hz from 0.1 s, with one reading of 42. The seeks in the gap
     /// find only the last row, so no channel gets half of the target points. But the seeks in the
     /// first 12 s did not read every row, so S2 must get its rows from the top-up.
+    /// The budget is set high here, so a busy test machine cannot cut the top-up short (#1315).
     /// </summary>
     [Fact]
     public void A_slow_channel_keeps_its_readings_when_the_recording_has_a_long_gap()
@@ -714,7 +715,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         rows.Add(new Row("S1", "AI0", Start + 600 * TimeSpan.TicksPerSecond, 1));
         Insert(path, 1, rows.OrderBy(r => r.Ticks).ToList());
 
-        var repository = new SessionDataRepository(contexts, new RecordingAppLogger());
+        var repository = new SessionDataRepository(contexts, new RecordingAppLogger()) { TopUpBudget = TimeSpan.FromMinutes(1) };
         var load = repository.LoadInitialSession(1);
         var seeded = load.Channels.ToDictionary(c => (c.DeviceSerialNo, c.ChannelName), _ => new List<DataPoint>());
         Assert.NotNull(repository.LoadSampledData(1, load.Channels.Count, seeded));

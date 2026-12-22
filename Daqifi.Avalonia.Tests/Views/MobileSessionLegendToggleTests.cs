@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Logger;
@@ -124,8 +125,10 @@ public class MobileSessionLegendToggleTests
     [Fact]
     public void A_toggle_tells_the_view_that_the_chip_states_changed()
     {
-        var raised = new List<string?>();
-        ((INotifyPropertyChanged)_viewer).PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        // The constructor starts a load of the session list. In the app it goes on on the UI thread;
+        // here it goes on on a pool thread, and can raise events while the asserts read (#1315).
+        var raised = new ConcurrentQueue<string?>();
+        ((INotifyPropertyChanged)_viewer).PropertyChanged += (_, e) => raised.Enqueue(e.PropertyName);
 
         _viewer.ToggleViewerChannelCommand.Execute(Chip("AI0"));
 

@@ -87,6 +87,11 @@ public class LivePlotAxesTests
     [InlineData(80.0, 10.0, 95.0, "1:20")]
     [InlineData(60.0, 10.0, 95.0, "1:00")]
     [InlineData(3725.0, 300.0, 3800.0, "1:02:05")]
+    // #1230: a frozen window zoomed in after the first minute has ticks below one second apart.
+    [InlineData(75.25, 0.05, 75.5, "1:15.25")]
+    [InlineData(75.0, 0.5, 76.0, "1:15.0")]
+    [InlineData(119.999, 0.01, 121.0, "2:00.00")]
+    [InlineData(3725.5, 0.5, 3726.0, "1:02:05.5")]
     public void A_time_label_is_seconds_in_the_first_minute_then_minutes_and_seconds(
         double seconds, double step, double windowEnd, string expected) =>
         Assert.Equal(expected, LivePlot.FormatElapsed(seconds, step, windowEnd, CultureInfo.InvariantCulture));

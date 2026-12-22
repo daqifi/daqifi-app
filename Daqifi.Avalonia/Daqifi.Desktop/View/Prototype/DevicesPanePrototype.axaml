@@ -241,7 +241,7 @@
                         <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto">
                             <TextBlock Grid.Column="0"
                                        Text="{Binding Name}"
-                                       FontFamily="Consolas"
+                                       FontFamily="{DynamicResource MonoFontFamily}"
                                        FontSize="18"
                                        FontWeight="Medium"
                                        Foreground="{DynamicResource TextPrimary}"/>
@@ -282,7 +282,7 @@
                              port path such as /dev/cu.usbmodem1101 tells the user nothing on the tile. -->
                         <StackPanel Grid.Row="1" Margin="0,6,0,0">
                             <TextBlock Text="{Binding SerialNumber, Converter={StaticResource SerialDisplay}}"
-                                       FontFamily="Consolas"
+                                       FontFamily="{DynamicResource MonoFontFamily}"
                                        FontSize="11"
                                        Foreground="{DynamicResource TextTertiary}"/>
                         </StackPanel>
@@ -298,7 +298,7 @@
                                                Foreground="{DynamicResource TextTertiary}"
                                                VerticalAlignment="Center"/>
                                     <TextBlock Text="{Binding Version}"
-                                               FontFamily="Consolas"
+                                               FontFamily="{DynamicResource MonoFontFamily}"
                                                FontSize="11"
                                                Margin="6,0,0,0"
                                                Foreground="{DynamicResource TextSecondary}"
@@ -319,7 +319,7 @@
                                                Foreground="{DynamicResource TextTertiary}"
                                                VerticalAlignment="Center"/>
                                     <TextBlock Text="{Binding WifiVersion}"
-                                               FontFamily="Consolas"
+                                               FontFamily="{DynamicResource MonoFontFamily}"
                                                FontSize="11"
                                                Margin="6,0,0,0"
                                                Foreground="{DynamicResource TextSecondary}"
@@ -385,7 +385,7 @@
         </Style>
 
         <Style Selector=":is(TextBlock).infoValue">
-            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
         </Style>
@@ -403,7 +403,7 @@
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
-            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="Height" Value="32"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
@@ -518,7 +518,7 @@
                                        FontWeight="Bold"
                                        Foreground="{DynamicResource TextTertiary}"/>
                             <SelectableTextBlock Text="{Binding SelectedTile.Name}"
-                                                 FontFamily="Consolas"
+                                                 FontFamily="{DynamicResource MonoFontFamily}"
                                                  FontSize="20"
                                                  FontWeight="Medium"
                                                  Foreground="{DynamicResource TextPrimary}"/>

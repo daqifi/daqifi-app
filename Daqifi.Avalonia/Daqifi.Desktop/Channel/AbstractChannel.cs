@@ -35,6 +35,9 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     // @port: Daqifi.Desktop.Channel.AbstractChannel.Name
     public abstract string Name { get; set; }
 
+    /// <inheritdoc />
+    public virtual string NameText { get => Name; set => Name = value; }
+
     // Written on the UI thread when a session starts, read on the device reader thread by every
     // sample, hence the volatile accesses.
     private string? _recordedName;
@@ -278,6 +281,43 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     public bool ShowsScaleExpressionError =>
         IsScalingActive && !HasValidExpression && !string.IsNullOrWhiteSpace(_scaledExpression);
 
+    /// <inheritdoc />
+    [NotMapped]
+    public bool AppliesScaling => IsScalingActive && HasValidExpression;
+
+    /// <summary>The scaling that an open recording keeps: no expression for raw values.</summary>
+    private sealed record HeldScaling(Expression? Expression);
+
+    // Written on the UI thread when a recording opens or closes, read on the device reader thread.
+    private HeldScaling? _heldScaling;
+
+    /// <inheritdoc />
+    public void HoldScaling()
+    {
+        Hold(new HeldScaling(AppliesScaling ? Expression : null));
+        if (ShowsScaleExpressionError)
+        {
+            ScaleResultsRejected?.Invoke(this);
+        }
+    }
+
+    /// <inheritdoc />
+    public void HoldScalingOf(IChannel? recorded) =>
+        Hold((recorded as AbstractChannel)?._heldScaling ?? new HeldScaling(null));
+
+    /// <inheritdoc />
+    public void ReleaseScaling() => Hold(null);
+
+    private void Hold(HeldScaling? scaling)
+    {
+        Volatile.Write(ref _heldScaling, scaling);
+        OnPropertyChanged(nameof(IsScalingLocked));
+    }
+
+    /// <inheritdoc />
+    [NotMapped]
+    public bool IsScalingLocked => Volatile.Read(ref _heldScaling) is not null;
+
     /// <summary>
     /// Checks <see cref="ScaleExpression"/> and publishes it as <see cref="Expression"/> only when
     /// it is safe to evaluate; otherwise says why in <see cref="ScaleExpressionError"/>.
@@ -316,11 +356,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         // count above was reset. Validating the published instance also had both threads
         // writing its Parameters at once. Now the UI thread is done with the instance before
         // the reader can see it.
-        var expression = new Expression(_scaledExpression)
-        {
-            Parameters = { ["x"] = 1 }
-        };
-
+        //
         // No wall-clock deadline around this parse, deliberately. An earlier revision of this
         // PR wrapped it in a 250 ms CancellationTokenSource as a backstop against the depth
         // counting disagreeing with NCalc's grammar a third time. That made the guard
@@ -331,17 +367,15 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         // A guard that refuses valid input is a worse defect than the freeze it was insuring
         // against, and the insurance was never load-bearing: see MaxScaleExpressionDepth for
         // why the caps bound a contiguous run of '(' lexically, whatever the grammar does.
-        try
+        if (!ScaleExpressionReader.TryRead(_scaledExpression, out var expression, out var error))
         {
-            expression.Evaluate();
-            Expression = expression;
-            HasValidExpression = true;
-            ScaleExpressionError = InvalidExpressionMessage;
+            Reject(error);
+            return;
         }
-        catch (Exception)
-        {
-            Reject(InvalidExpressionMessage);
-        }
+
+        Expression = expression;
+        HasValidExpression = true;
+        ScaleExpressionError = InvalidExpressionMessage;
     }
 
     /// <summary>
@@ -464,8 +498,11 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
             // Read once: the user can replace or clear the expression on the UI thread while a
             // sample is being scaled here, and a null read halfway through would be counted as a
             // sample the expression could not scale. A non-null expression has already been
-            // validated, so HasValidExpression is not consulted here.
-            var expression = Expression;
+            // validated, so HasValidExpression is not consulted here. A recording keeps the
+            // scaling that it started with.
+            var expression = Volatile.Read(ref _heldScaling) is { } held ? held.Expression
+                : IsScalingActive ? Expression
+                : null;
 
             // Ahead of the scale check: a dropped sample is still data from the device, and the
             // phone's watchdog counts these to decide whether the connection is alive (#540).
@@ -474,8 +511,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
                 SampleReceived?.Invoke(this, EventArgs.Empty);
             }
 
-            if (expression != null && IsScalingActive && value != null
-                && !TryScale(expression, value))
+            if (expression != null && value != null && !TryScale(expression, value))
             {
                 // Dropped, not published: the previous sample stays the active one, and no logger
                 // sees this one. A gap in the data is true; the raw value in scaled units is not,
@@ -526,8 +562,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     {
         try
         {
-            expression.Parameters["x"] = sample.Value;
-            var scaledValue = Convert.ToDouble(expression.Evaluate());
+            var scaledValue = ScaleExpressionReader.Evaluate(expression, sample.Value);
 
             if (double.IsFinite(scaledValue))
             {
@@ -551,7 +586,9 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     /// <summary>
     /// Raised, from the thread the sample arrived on, for the FIRST sample of a session that the
     /// channel's scale expression could not scale. Once per channel per session, however many
-    /// samples follow, so a subscriber can show one notification rather than one per sample.
+    /// samples follow, so a subscriber can show one notification rather than one per sample. Also
+    /// raised when a recording opens while the expression is refused, so it has the raw values.
+    /// <see cref="RejectedScaleResultsNotification"/> says which.
     /// </summary>
     /// <remarks>
     /// Static because it is a statement about the app as a whole that both shells' notification
@@ -591,9 +628,14 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
              "THE APP DID NOT RECORD THEM."
     };
 
-    /// <summary>The notification text for a channel whose expression dropped samples.</summary>
-    public string RejectedScaleResultsNotification =>
-        $"Channel {Name}: the scale expression gave no valid result for some samples. " +
+    /// <summary>
+    /// The notification text for a channel whose expression dropped samples, or whose expression is
+    /// refused, so that a recording has its raw values.
+    /// </summary>
+    public string RejectedScaleResultsNotification => ShowsScaleExpressionError && Volatile.Read(ref _heldScaling)?.Expression is null
+        ? $"Channel {Name}: the app cannot use the scale expression ({ScaleExpressionError}). " +
+          "The recording has the raw values of this channel."
+        : $"Channel {Name}: the scale expression gave no valid result for some samples. " +
         "The app did not record those samples.";
 
     /// <summary>

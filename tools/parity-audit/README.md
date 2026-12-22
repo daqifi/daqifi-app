@@ -564,6 +564,14 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were
+re-recorded 2026-12-21 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for #1270. The capture has no
+device that connected before, so the Live Graph card now shows the three first-use steps in place of
+NO DEVICE CONNECTED. In landscape the card is a second column. The settings screen shows the portrait
+Live Graph behind its drawer. Three local `--determinism` runs of the branch (merged with `main` at
+`cf7a123a`) agreed on all forty-one screens, and the hashes are from run 1. The other thirty-eight
+hashes are `main`'s.
+
 The nine mobile screens (`mobile-portrait-1-stream` to `mobile-portrait-5-settings` and
 `mobile-landscape-1-stream` to `mobile-landscape-4-profiles`) were re-recorded 2026-12-20 (macOS
 26.5, Apple silicon, .NET SDK 10.0.303) for #1217. Every phone tab now shows one shared empty state
@@ -815,6 +823,14 @@ state with a "Scan for devices" button, or when that button does not show Live G
 scan. The checks stay offline: before the press they put a WiFi finder that opens no socket in the
 shell's finder seam, and no mDNS finder, and they stop the scan again. They run after the last mobile capture because they leave the
 Storage pane on DEVICE LOGS.
+
+In landscape the mobile phase also runs `busy-overlay-in-view` (#1327), which saves no screen. It
+poses a share at 72% and then a delete over six rows of the phone Logged Data view, in the full shell
+at sizes from 384x800 down to 220x220 (the smallest window of Android), with 1.0x and 1.3x text. It
+fails the run when the bar, the text or Cancel is not whole on an opaque card inside the pane. For the
+share it also fails when the text has no percentage, when the bar is not filled to 72%, or when Cancel
+is less than 44 px high in a pane that has the height for it. For the delete it also fails when Cancel
+shows or when the bar does not move.
 
 `mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were
 re-recorded 2026-11-29 for the Live Graph tablet layout (#742). The phone stream screen's column

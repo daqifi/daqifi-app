@@ -158,7 +158,7 @@ internal static class GraphImageSaver
         Title = PICKER_TITLE,
         SuggestedFileName = suggestedFileName,
         DefaultExtension = "png",
-        FileTypeChoices = new[] { FilePickerFileTypes.ImagePng }
+        FileTypeChoices = new[] { FilePickerFileTypes.ImagePng.IgnoringCase() }
     };
 
     /// <summary>

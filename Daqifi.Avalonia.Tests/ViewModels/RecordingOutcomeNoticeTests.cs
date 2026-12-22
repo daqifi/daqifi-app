@@ -96,6 +96,43 @@ public sealed class RecordingOutcomeNoticeTests : IDisposable
         Assert.Equal(DaqifiViewModel.NoSamplesRecordedNotice, _viewModel.RecordingOutcome);
     }
 
+    /// <summary>
+    /// #1276 review: a recording that starts while a channel has scaling on with an expression the
+    /// app refuses says so, with the channel's name, for both ways to start it.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_recording_with_a_refused_scale_expression_names_the_channel(bool duringPreview)
+    {
+        var channel = new Daqifi.Desktop.Channel.AnalogChannel(_device, new Daqifi.Core.Channel.AnalogChannel(3))
+        {
+            Name = "Pressure",
+            ScaleExpression = "x**2**3",
+            IsScalingActive = true
+        };
+        LoggingManager.Instance.Subscribe(channel);
+        try
+        {
+            if (duringPreview)
+            {
+                StartOrStop();
+                Assert.False(_viewModel.HasRecordingOutcome);
+            }
+
+            _viewModel.IsRecording = true;
+
+            Assert.StartsWith("Pressure: raw values, not scaled.", _viewModel.RecordingOutcome, StringComparison.Ordinal);
+            Assert.True(_viewModel.IsRecordingOutcomeWarning);
+            Assert.False(_viewModel.CanOpenRecordingOutcome);
+        }
+        finally
+        {
+            _viewModel.IsLogging = false;
+            LoggingManager.Instance.Unsubscribe(channel);
+        }
+    }
+
     [Fact]
     public void The_notice_says_saving_then_the_committed_count_and_offers_open()
     {

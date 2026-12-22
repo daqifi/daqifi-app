@@ -66,7 +66,7 @@ public class MobileEmptyStateTests
     [InlineData("Daqifi.Avalonia/Views/MobileShellView.axaml", "{Binding PlotPlaceholderTitle}", false)]
     [InlineData("Daqifi.Avalonia/Views/Mobile/ChannelsMobileView.axaml", "NO DEVICE CONNECTED", true)]
     [InlineData("Daqifi.Avalonia/Views/Mobile/DeviceLogsMobileView.axaml", "NO DEVICE CONNECTED", true)]
-    [InlineData("Daqifi.Avalonia/Views/Mobile/LoggedSessionsMobileView.axaml", "NO LOGGED SESSIONS", false)]
+    [InlineData("Daqifi.Avalonia/Views/Mobile/LoggedSessionsMobileView.axaml", "{Binding NoSessionsTitle}", false)]
     [InlineData("Daqifi.Avalonia/Views/Mobile/ProfilesMobileView.axaml", "NO PROFILES SAVED", false)]
     public void Each_tab_shows_the_shared_state(string view, string title, bool scan)
     {

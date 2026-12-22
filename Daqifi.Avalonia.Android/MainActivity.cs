@@ -1,9 +1,12 @@
 using Android.App;
+using Android.Content;
 using Android.Content.PM;
 using Android.Content.Res;
 using Android.OS;
 using Avalonia.Android;
+using Daqifi.Avalonia.Android.Save;
 using Daqifi.Avalonia.Services;
+using Daqifi.Avalonia.Views;
 
 namespace Daqifi.Avalonia.Android;
 
@@ -28,8 +31,22 @@ namespace Daqifi.Avalonia.Android;
     LaunchMode = LaunchMode.SingleTask,
     // FontScale: a change of the system font size reaches OnConfigurationChanged below. Without
     // it Android re-creates the activity, which discarded typed text and the next tap (#865).
+    //
+    // ScreenLayout and SmallestScreenSize: split screen and pop-up windows. Keyboard to Touchscreen:
+    // a Bluetooth or USB keyboard or mouse. Locale and LayoutDirection always change together.
+    // Without these, Android re-created the activity during a recording (#1282). Avalonia needs
+    // nothing from a new activity for them: it lays out again when its surface changes size.
+    //
+    // Density is NOT here, on purpose. Avalonia 12.2.1 reads the scale only when its surface is
+    // created or changes size (InvalidationAwareSurfaceView.CacheSurfaceProperties). A new display
+    // size while the app is visible, for example next to Settings in split screen, changes neither,
+    // so the app would keep the old scale. Android re-creates the activity for it; see OnDestroy.
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode
-                           | ConfigChanges.FontScale)]
+                           | ConfigChanges.FontScale
+                           | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize
+                           | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden
+                           | ConfigChanges.Navigation | ConfigChanges.Touchscreen
+                           | ConfigChanges.Locale | ConfigChanges.LayoutDirection)]
 // Avalonia 12: AvaloniaMainActivity is non-generic and no longer carries the builder hooks —
 // the app type and CustomizeAppBuilder moved to AvaloniaAndroidApplication<TApp>. See MainApplication.
 public class MainActivity : AvaloniaMainActivity
@@ -79,11 +96,54 @@ public class MainActivity : AvaloniaMainActivity
         RequestNotificationPermissionIfNeeded();
     }
 
+    /// <summary>
+    /// False while the user cannot see the app: Home, another app, or the screen is off. In split
+    /// screen the app is started, and so on screen, also when the other app has the focus.
+    /// </summary>
+    internal static bool IsOnScreen { get; private set; }
+
+    protected override void OnStart()
+    {
+        base.OnStart();
+        IsOnScreen = true;
+        // The app shows the same text on Live Graph and on the Notifications page.
+        RecordingAlert.Cancel(this);
+    }
+
+    protected override void OnStop()
+    {
+        IsOnScreen = false;
+        base.OnStop();
+    }
+
+    /// <summary>Avalonia's pickers start their system pages here. The save page needs a correction (#1341).</summary>
+    public override void StartActivityForResult(Intent? intent, int requestCode)
+    {
+        AndroidSaveRequest.CorrectTypes(intent);
+        base.StartActivityForResult(intent, requestCode);
+    }
+
     public override void OnConfigurationChanged(Configuration newConfig)
     {
         base.OnConfigurationChanged(newConfig);
         // Rescales the text in place; the views read the sizes through DynamicResource (#865).
         FontScale.ApplyToApplication(newConfig.FontScale);
+    }
+
+    protected override void OnDestroy()
+    {
+        // For a configuration change that the list above does not have, Android makes the next
+        // activity at once, and Avalonia attaches the same view to it. The view must then keep its
+        // device and its recording (#1282). base.OnDestroy detaches the view before it returns.
+        MobileShellView.KeepOnDetach = IsChangingConfigurations;
+        try
+        {
+            base.OnDestroy();
+        }
+        finally
+        {
+            MobileShellView.KeepOnDetach = false;
+        }
     }
 
     /// <summary>

@@ -346,7 +346,9 @@ public sealed class ChannelIdentityTests : IDisposable
             ["Temp", "Temp (AI2)", "Temp (AI2 2)", "AI3", "AI3 (AI4)"],
             device.DataChannels.Select(c => c.RecordedName));
         Assert.Equal("Temp", other.DataChannels[0].RecordedName);
-        Assert.Equal("", device.DataChannels[3].Name);
+        // The channel itself has the label too; only the NAME box stays empty (#1297).
+        Assert.Equal("AI3", device.DataChannels[3].Name);
+        Assert.Equal("", device.DataChannels[3].NameText);
     }
 
     /// <summary>

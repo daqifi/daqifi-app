@@ -314,7 +314,7 @@ internal sealed class ProfileXmlStore
                 // .Where/.Select without a null check.
                 Channels = d.Element("Channels")?.Elements("Channel").Select(c => new ProfileChannel
                 {
-                    Name = (string)c.Element("Name"),
+                    Name = ReadChannelName(c),
                     Type = (string)c.Element("Type"),
                     IsChannelActive = (bool)c.Element("IsActive"),
                     // Absent in files saved before PR #678's review; activation then matches by name.
@@ -323,6 +323,23 @@ internal sealed class ProfileXmlStore
                 }).ToList() ?? []
             }).ToList() ?? [])
         }).ToList();
+
+    /// <summary>
+    /// The name of a profile channel. Earlier versions saved an empty name for a channel whose name
+    /// the user cleared. It reads as the hardware name, for example AI0, when the file has the input
+    /// number (#1297).
+    /// </summary>
+    private static string ReadChannelName(XElement channel)
+    {
+        var name = (string?)channel.Element("Name");
+        if (!string.IsNullOrWhiteSpace(name) || (int?)channel.Element("Index") is not { } index)
+        {
+            return name ?? string.Empty;
+        }
+
+        var isDigital = ((string?)channel.Element("Type"))?.TrimStart().StartsWith("Digital", StringComparison.Ordinal) == true;
+        return $"{(isDigital ? "DIO" : "AI")}{index}";
+    }
 
     /// <summary>
     /// The element that holds a profile device's serial in the hex form the app shows (issue #553).

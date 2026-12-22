@@ -135,6 +135,38 @@ public static class BackgroundActivityStatus
     }
 
     public static void RequestStop(long runId) => StopRequested?.Invoke(runId);
+
+    /// <summary>
+    /// Raised when a recording ends and the user did not stop it (#1283). Two times: at once, with
+    /// <see cref="EarlyRecordingEnd.Saving"/> true, and again when the save has its result.
+    /// </summary>
+    public static event Action<EarlyRecordingEnd>? RecordingEndedEarly;
+
+    public static void ReportRecordingEndedEarly(EarlyRecordingEnd end) => RecordingEndedEarly?.Invoke(end);
+
+    private static long _latestRun;
+
+    /// <summary>
+    /// The last run (a stream, or a recording that started during one) that the shell started. For
+    /// the process, not for one shell: a new shell can record while an old one still saves.
+    /// </summary>
+    public static long LatestRun => Interlocked.Read(ref _latestRun);
+
+    /// <summary>The shell starts a new run, so an earlier recording's alert is out of date.</summary>
+    public static void BeginRun() => Interlocked.Increment(ref _latestRun);
+}
+
+/// <summary>A recording that ended when the user did not stop it (#1283).</summary>
+/// <param name="Text">Why it ended and what is saved, for the user.</param>
+/// <param name="Saving">True while the save has no result yet.</param>
+/// <param name="Run">The <see cref="BackgroundActivityStatus.LatestRun"/> when the recording ended.</param>
+public sealed record EarlyRecordingEnd(string Text, bool Saving, long Run)
+{
+    /// <summary>
+    /// False after the user started a new run. "Recording stopped" would then be wrong outside the
+    /// app: a recording can be running. Read it when the alert goes out, not before.
+    /// </summary>
+    public bool IsLatestRun => Run == BackgroundActivityStatus.LatestRun;
 }
 
 /// <summary>
