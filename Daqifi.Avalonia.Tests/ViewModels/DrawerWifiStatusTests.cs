@@ -249,6 +249,62 @@ public class DrawerWifiStatusTests
     }
 
     /// <summary>
+    /// Review of PR #1383: the result of an apply belongs to the device that got the settings. When
+    /// the drawer shows a different device at the end of the apply, that device must not say
+    /// "Settings applied" or show the failure, and its WiFi did not restart.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("The device refused the settings.")]
+    public async Task An_apply_that_ends_after_a_change_of_device_shows_nothing_for_the_new_device(string? failure)
+    {
+        var shell = new DaqifiViewModel(new NullDialogService());
+        var first = new ScriptedWifiDevice(WifiLinkState.NoLink) { Connected = true };
+        var second = new ScriptedWifiDevice(WifiLinkState.NoLink) { Connected = true };
+        using var pane = new DevicesPaneViewModel(shell)
+        {
+            ProbeReachableAsync = NoAnswer,
+            WifiStatusPollInterval = TimeSpan.FromMilliseconds(1),
+        };
+        Daqifi.Desktop.Device.IStreamingDevice? sentTo = null;
+        var send = new TaskCompletionSource<string?>();
+        shell.NetworkSettings.Send = device =>
+        {
+            sentTo = device;
+            return send.Task;
+        };
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(first));
+        var apply = shell.NetworkSettings.ApplyCommand.ExecuteAsync(null);
+        Assert.Same(first, sentTo);
+
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(second));
+        send.SetResult(failure);
+        await apply;
+
+        Assert.False(shell.NetworkSettings.Applied);
+        Assert.Null(shell.NetworkSettings.Error);
+        Assert.False(shell.NetworkSettings.IsApplying);
+        await Task.Delay(TimeSpan.FromMilliseconds(50));
+        Assert.Equal(1, second.Reads);
+    }
+
+    [Fact]
+    public async Task The_result_of_an_apply_goes_when_the_drawer_shows_a_different_device()
+    {
+        var shell = new DaqifiViewModel(new NullDialogService())
+        {
+            SelectedDevice = new ScriptedWifiDevice(WifiLinkState.NoLink) { Connected = true },
+        };
+        shell.NetworkSettings.Send = _ => Task.FromResult<string?>("The device refused the settings.");
+        await shell.NetworkSettings.ApplyCommand.ExecuteAsync(null);
+        Assert.Equal("The device refused the settings.", shell.NetworkSettings.Error);
+
+        shell.SelectedDevice = new ScriptedWifiDevice(WifiLinkState.NoLink);
+
+        Assert.Null(shell.NetworkSettings.Error);
+    }
+
+    /// <summary>
     /// Review of PR #786: a link with no address yet is not the result. The phone needs the
     /// address, so the poll goes on until the address arrives.
     /// </summary>
@@ -572,6 +628,11 @@ public class DrawerWifiStatusTests
         }
 
         public Exception? Refusal { get; set; }
+
+        /// <summary>APPLY NETWORK SETTINGS needs a connected device; the query does not.</summary>
+        public bool Connected { get; init; }
+
+        public override bool IsConnected => Connected || base.IsConnected;
 
         public int Reads => Volatile.Read(ref _reads);
 

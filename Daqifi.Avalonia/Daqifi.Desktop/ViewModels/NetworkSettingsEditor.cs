@@ -45,13 +45,15 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun, bool
 
     private CancellationTokenSource? _appliedLine;
 
-    /// <summary>The device whose settings are edited. An edit of the device before it does not count.</summary>
+    /// <summary>The device whose settings are edited. An edit of the device before it does not count,
+    /// and its result goes.</summary>
     public IStreamingDevice? Device
     {
         get => _device;
         set
         {
             _device = value;
+            ClearResult();
             HideRuleLines();
         }
     }
@@ -189,6 +191,10 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun, bool
         try
         {
             var failure = await Send(device);
+
+            // The editor shows a different device now, which did not get these settings.
+            if (!ReferenceEquals(device, Device)) { return; }
+
             if (failure is null && resultFollowsBoxes && SentSettings.From(device.NetworkConfiguration) != sent)
             {
                 failure = ChangedDuringApplyText;
