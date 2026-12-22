@@ -207,6 +207,27 @@ public class ChannelSyncInvariantTests
     private static string Describe(IEnumerable<CoreChannel> channels) =>
         string.Join(", ", channels.Select(Key));
 
+    /// <summary>
+    /// Core syncs on its own thread while the UI reads. A list that the UI is reading must not
+    /// change: a copy of a list that is cleared and filled can be empty or hold a null entry.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_list_that_a_reader_holds_does_not_change(bool disconnect)
+    {
+        var device = new SyncTestDevice();
+        device.SyncChannelsFromCore([new CoreAnalogChannel(0), new CoreAnalogChannel(1)]);
+        var held = device.DataChannels;
+        var channels = held.ToList();
+
+        if (disconnect) { device.Disconnect(); }
+        else { device.SyncChannelsFromCore([new CoreAnalogChannel(1)]); }
+
+        Assert.Equal(channels, held);
+        Assert.Equal(disconnect ? [] : [channels[1]], device.DataChannels);
+    }
+
     private sealed class SyncTestDevice : AbstractStreamingDevice
     {
         public override ConnectionType ConnectionType => ConnectionType.Usb;
