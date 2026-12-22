@@ -3,7 +3,6 @@ using Daqifi.Desktop.DialogService;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
-using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
@@ -324,10 +323,4 @@ public sealed class DeleteAllImportHostTests : IDisposable
 
     private LoggingManager Manager() =>
         new(new UnusedContextFactory(), Path.Combine(Current, PreviousSettingsImport.ProfilesFileName));
-
-    private sealed class UnusedContextFactory : IDbContextFactory<LoggingContext>
-    {
-        public LoggingContext CreateDbContext() =>
-            throw new InvalidOperationException("Profile persistence must not touch the database.");
-    }
 }
