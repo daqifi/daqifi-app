@@ -112,10 +112,19 @@ public sealed class WifiStatusMonitor : ObservableObject, IDisposable
     /// <summary>True when the device did not join the network of the last apply.</summary>
     public bool IsJoinFailed => _join == Join.Failed && _device is not null && IsOffNetwork(_device);
 
-    /// <summary>True when the device joined the network of the last apply and is still on it.</summary>
+    /// <summary>
+    /// True when the device joined the network of the last apply and is still on it. A device that gets
+    /// its address after the time limit joined too.
+    /// </summary>
     public bool IsJoined =>
-        _join == Join.Ended && JoinText is not null
+        _join is Join.Ended or Join.Failed && JoinText is not null
         && _device is { WifiLinkState: WifiLinkState.Connected } && UsableAddress(_device) is not null;
+
+    /// <summary>
+    /// True when the device joined and the app found it over WiFi. A device can report a joined network and
+    /// an address where nothing answers, so its own report is not shown as a success.
+    /// </summary>
+    public bool IsJoinConfirmed => IsJoined && Reachable == true;
 
     /// <summary>
     /// <see cref="NetworkSettingsEditor.Note"/>, without "if it does not join the network, check the
@@ -236,6 +245,7 @@ public sealed class WifiStatusMonitor : ObservableObject, IDisposable
         OnPropertyChanged(nameof(JoinText));
         OnPropertyChanged(nameof(IsJoinFailed));
         OnPropertyChanged(nameof(IsJoined));
+        OnPropertyChanged(nameof(IsJoinConfirmed));
         OnPropertyChanged(nameof(ApplyNote));
     }
 

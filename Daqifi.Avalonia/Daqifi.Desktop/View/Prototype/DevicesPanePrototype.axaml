@@ -825,24 +825,24 @@
                             <Grid ColumnDefinitions="Auto,*"
                                   Margin="0,0,0,12"
                                   IsVisible="{Binding WifiStatus.Text, Converter={x:Static ObjectConverters.IsNotNull}}">
-                                <!-- The device joined the network of the last apply. -->
+                                <!-- The device joined the network of the last apply, and the app found it there. -->
                                 <i:Icon Value="mdi-check-circle-outline"
                                         FontSize="14"
                                         Foreground="{DynamicResource StatusGreen}"
                                         VerticalAlignment="Top"
                                         Margin="0,1,6,0"
-                                        IsVisible="{Binding WifiStatus.IsJoined}"/>
+                                        IsVisible="{Binding WifiStatus.IsJoinConfirmed}"/>
                                 <TextBlock Grid.Column="1"
                                            Text="{Binding WifiStatus.Text}"
                                            AutomationProperties.AutomationId="WifiStatusText"
-                                           Classes.joined="{Binding WifiStatus.IsJoined}"
+                                           Classes.found="{Binding WifiStatus.IsJoinConfirmed}"
                                            FontSize="12"
                                            TextWrapping="Wrap">
                                     <TextBlock.Styles>
                                         <Style Selector="TextBlock">
                                             <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
                                         </Style>
-                                        <Style Selector="TextBlock.joined">
+                                        <Style Selector="TextBlock.found">
                                             <Setter Property="Foreground" Value="{DynamicResource StatusGreen}"/>
                                         </Style>
                                     </TextBlock.Styles>

@@ -239,9 +239,9 @@
             <Grid x:Name="NetworkJoin" ColumnDefinitions="Auto,*"
                   IsVisible="{Binding WifiStatus.JoinText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
               <i:Icon Value="mdi-check-circle-outline" FontSize="16" Foreground="{DynamicResource StatusGreen}"
-                      VerticalAlignment="Top" Margin="0,0,6,0" IsVisible="{Binding WifiStatus.IsJoined}" />
+                      VerticalAlignment="Top" Margin="0,0,6,0" IsVisible="{Binding WifiStatus.IsJoinConfirmed}" />
               <TextBlock Grid.Column="1" x:Name="NetworkJoinText" Classes="hint" Classes.error="{Binding WifiStatus.IsJoinFailed}"
-                         Classes.success="{Binding WifiStatus.IsJoined}"
+                         Classes.success="{Binding WifiStatus.IsJoinConfirmed}"
                          Text="{Binding WifiStatus.JoinText}" />
             </Grid>
             <TextBlock x:Name="NetworkAnswer" Classes="error" Text="{Binding NetworkSettings.Error}"
