@@ -424,9 +424,11 @@ public sealed class DeviceLogsStaleListTests : IDisposable
     [Fact]
     public void Both_heads_tell_the_pane_when_their_stream_stops()
     {
-        var desktop = BindingFacts.CodeOnly(BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/ViewModels/DaqifiViewModel.cs"));
+        var run = BindingFacts.CodeOnly(BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/ViewModels/LoggingRun.cs"));
+        var desktop = BindingFacts.CodeOnly(BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/ViewModels/DaqifiViewModel.LoggingRun.cs"));
         var storage = BindingFacts.CodeOnly(BindingFacts.Source("Daqifi.Avalonia/Views/Mobile/StorageMobileView.axaml.cs"));
 
+        Assert.Contains("host.NotifyStreamingStopped();", run, StringComparison.Ordinal);
         Assert.Contains("DeviceLogsViewModel?.NotifyStreamingStopped();", desktop, StringComparison.Ordinal);
         Assert.Contains("MobileShellViewModel.StreamingStopped += OnStreamingStopped;", storage, StringComparison.Ordinal);
         Assert.Contains("MobileShellViewModel.StreamingStopped -= OnStreamingStopped;", storage, StringComparison.Ordinal);

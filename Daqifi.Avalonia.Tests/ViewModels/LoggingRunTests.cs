@@ -273,7 +273,7 @@ public sealed class LoggingRunTests : IDisposable
     private FakeDiskSpaceMonitor Disk(DiskSpaceLevel level)
     {
         var monitor = new FakeDiskSpaceMonitor { PreLoggingResult = new(40L * 1024 * 1024, level) };
-        _shell.DiskSpace = new DiskSpaceMonitorCoordinator(new SilentHost(), monitor, new RecordingAppLogger());
+        _shell.Run.DiskSpace = new DiskSpaceMonitorCoordinator(new SilentHost(), monitor, new RecordingAppLogger());
         return monitor;
     }
 

@@ -769,7 +769,7 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         var pane = Pane(shell, new TestUiThread { IsThisThread = true });
         Action? save = null;
         var saveDone = new TaskCompletionSource();
-        shell.RunSessionSave = work =>
+        shell.Run.RunSessionSave = work =>
         {
             save = work;
             return saveDone.Task;
@@ -877,7 +877,7 @@ public sealed class ChannelsPanePreviewRestartTests : IDisposable
         private readonly Queue<(Func<FleetCommandResult> Work, TaskCompletionSource<FleetCommandResult> Done)> _held = new();
 
         public HeldStarts(DaqifiViewModel shell) =>
-            shell.RunDeviceStart = work =>
+            shell.Run.RunDeviceStart = work =>
             {
                 var done = new TaskCompletionSource<FleetCommandResult>();
                 _held.Enqueue((work, done));
