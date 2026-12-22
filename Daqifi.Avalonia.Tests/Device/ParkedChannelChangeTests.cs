@@ -105,6 +105,46 @@ public sealed class ParkedChannelChangeTests
     }
 
     /// <summary>
+    /// The wait is for channel enables and disables only. A parked direction change has its own
+    /// follow-up, which must not hold the phone's stream restart.
+    /// </summary>
+    [Fact]
+    public async Task A_parked_direction_change_does_not_hold_the_wait_for_channel_changes()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 0, digitalChannels: 1);
+        var dio = device.AddDigitalChannel(0, "DIO0");
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        dio.Direction = ChannelDirection.Output;
+        Assert.False(dio.IsOutput, "The direction went out at once, so nothing was parked.");
+        Assert.True(device.WhenChannelChangesSentAsync().IsCompleted, "The direction change holds the wait.");
+
+        await releaseTheDevice();
+    }
+
+    /// <summary>
+    /// A disconnect while an enable is parked must end the wait. The phone's stream restart would
+    /// otherwise stay open for the ten minutes of the follow-up window.
+    /// </summary>
+    [Fact]
+    public async Task The_wait_ends_when_the_device_is_disconnected_during_it()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1);
+        var channel = device.AddAnalogInput(0, "AI0");
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        device.AddChannel(channel);
+        var wait = device.WhenChannelChangesSentAsync();
+        Assert.False(wait.IsCompleted, "The enable went out at once, so nothing was parked.");
+
+        var disconnect = Task.Run(device.Disconnect);   // waits for the operation that holds the device
+        await releaseTheDevice();
+
+        Assert.True(await disconnect.WaitAsync(Patience));
+        await wait.WaitAsync(Patience);
+    }
+
+    /// <summary>
     /// Review of PR #706: an SD log started while an input's enable is still parked must log that
     /// input. The start used to resend the analog mask from a snapshot taken before the parked
     /// enable went out, so the board ended on AI0 alone.
