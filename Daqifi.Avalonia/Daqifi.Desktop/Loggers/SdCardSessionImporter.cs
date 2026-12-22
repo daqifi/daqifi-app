@@ -200,7 +200,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         // Download to temp file, bounded by a stall watchdog. Core exposes no timeout on either
         // public DownloadSdCardFileAsync overload, so the desktop has to impose the bound itself or
         // a silent device leaves the import hanging forever (issue #754).
-        var downloadResult = await DownloadAfterACancelAsync(device, fileName, ct);
+        var downloadResult = await DownloadAfterACancelAsync(device, fileName, progress, ct);
+        progress?.Report(new ImportProgress(0, null)); // The download is over; the parse starts.
 
         if (string.IsNullOrEmpty(downloadResult.FilePath))
         {
@@ -411,13 +412,13 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// The user's Cancel stops the wait as it stops the download.
     /// </summary>
     private async Task<SdCardDownloadResult> DownloadAfterACancelAsync(
-        IStreamingDevice device, string fileName, CancellationToken ct)
+        IStreamingDevice device, string fileName, IProgress<ImportProgress>? progress, CancellationToken ct)
     {
         while (true)
         {
             try
             {
-                var result = await DownloadWithStallWatchdogAsync(device, fileName, ct);
+                var result = await DownloadWithStallWatchdogAsync(device, fileName, progress, ct);
                 CancelledDownloads.Remove(device);
                 return result;
             }
@@ -470,6 +471,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     internal async Task<SdCardDownloadResult> DownloadWithStallWatchdogAsync(
         IStreamingDevice device,
         string fileName,
+        IProgress<ImportProgress>? progress,
         CancellationToken ct)
     {
         using var stallCts = new CancellationTokenSource();
@@ -538,6 +540,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             {
                 // The download already finished and disposed the source; nothing left to extend.
             }
+
+            progress?.Report(ImportProgress.Downloading(report.BytesReceived));
         });
 
         device.ConnectionLost += OnConnectionLost;
@@ -2003,4 +2007,13 @@ public class ImportProgress
         SamplesProcessed = samplesProcessed;
         EstimatedTotal = estimatedTotal;
     }
+
+    /// <summary>
+    /// How much of the log has arrived from the SD card, or null when the download is over (#1252).
+    /// Core 2.2.0 reports no total: the caller has it from the card's list.
+    /// </summary>
+    public long? BytesDownloaded { get; private init; }
+
+    /// <summary>The log is on its way from the SD card, and this much of it has arrived.</summary>
+    public static ImportProgress Downloading(long bytes) => new(0, null) { BytesDownloaded = bytes };
 }
