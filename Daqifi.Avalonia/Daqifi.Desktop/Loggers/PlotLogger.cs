@@ -770,7 +770,11 @@ public partial class PlotLogger : ObservableObject, ILogger
     {
         var key = (DeviceSerialNo, channelName);
 
-        var serialSuffix = DeviceSerials.ToShortDisplay(DeviceSerialNo);
+        var subscribedChannel = LoggingManager.Instance?.SubscribedChannels
+            .FirstOrDefault(ch => ch.DeviceSerialNo == DeviceSerialNo && ch.RecordedName == channelName);
+
+        // The label that the legend shows (#816), else one made from the serial alone.
+        var deviceLabel = (subscribedChannel as AbstractChannel)?.DeviceLabel ?? DeviceLabels.ForStored(null, DeviceSerialNo);
 
         var newLineSeries = new LiveLineSeries
         {
@@ -786,22 +790,15 @@ public partial class PlotLogger : ObservableObject, ILogger
             // series draws a reduced copy, issue #961). The tracker reads every sample, so hover
             // values are unchanged (LiveLineSeries.TrackerPoints).
             Decimator = OxyPlot.Decimator.Decimate,
-            TrackerFormatString = $"{{0}} ({serialSuffix})\n{{1}}: {{2}}\n{{3}}: {{4:0.######}}"
+            DeviceLabel = deviceLabel,
+            TrackerFormatString = PlotModelFactory.TrackerFormat(deviceLabel)
         };
 
         // Synchronize IsVisible with the IChannel
-        if (LoggingManager.Instance != null)
+        if (subscribedChannel != null)
         {
-            var subscribedChannel = LoggingManager.Instance.SubscribedChannels
-                .FirstOrDefault(ch => ch.DeviceSerialNo == DeviceSerialNo && ch.RecordedName == channelName);
-
-            if (subscribedChannel != null)
-            {
-                newLineSeries.IsVisible = subscribedChannel.IsVisible;
-                newLineSeries.LaneOrder = subscribedChannel.Index;
-            }
-            // Optional: else, default to true or log a warning if channel not found
-            // For now, if not found, it will use the default LineSeries.IsVisible (which is true)
+            newLineSeries.IsVisible = subscribedChannel.IsVisible;
+            newLineSeries.LaneOrder = subscribedChannel.Index;
         }
 
         newLineSeries.YAxisKey = channelType switch

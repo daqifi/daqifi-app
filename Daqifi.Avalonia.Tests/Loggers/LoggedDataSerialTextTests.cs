@@ -153,15 +153,17 @@ public sealed class LoggedDataSerialTextTests : IDisposable
         Assert.Equal(BenchIdnHex, new DeviceLegendGroup(BenchDecimal).SerialDisplay);
     }
 
-    /// <summary>A brace in a stored name does not break the tracker's format string.</summary>
+    /// <summary>A brace in a stored name does not break the tracker: OxyPlot formats its text on each hover.</summary>
     [Fact]
-    public void A_brace_in_a_stored_name_is_kept_as_text_in_the_tracker()
+    public void A_brace_in_a_stored_name_does_not_break_the_tracker()
     {
         var (series, legendItem) = new PlotModelFactory().CreateChannelSeries(
             "AI0", "AB12", Daqifi.Core.Channel.ChannelType.Analog, "#FFD32F2F", new PlotModel(), null, "Rig {1}");
 
         Assert.Equal("Rig {1}", legendItem.DeviceLabel);
-        Assert.StartsWith("AI0 (Rig {{1}})\n", series.TrackerFormatString);
+        Assert.StartsWith(
+            "AI0 (Rig (1))\n",
+            StringHelper.Format(System.Globalization.CultureInfo.InvariantCulture, series.TrackerFormatString, new DataPoint(1, 2), "AI0", "Time", 1.0, "Analog", 2.0));
     }
 
     private void AssertLoggedDataShows(int sessionId, string expectedLabel)
@@ -175,7 +177,7 @@ public sealed class LoggedDataSerialTextTests : IDisposable
 
         Assert.Equal(expectedLabel, legendItem.DeviceLabel);
         Assert.Equal(expectedLabel, group.DeviceLabel);
-        Assert.StartsWith($"{channel.ChannelName} ({expectedLabel})", series.TrackerFormatString);
+        Assert.StartsWith($"{{0}} ({expectedLabel})", series.TrackerFormatString);
 
         // The identity the legend keys on is still the stored value.
         Assert.Equal(channel.DeviceSerialNo, group.DeviceSerialNo);

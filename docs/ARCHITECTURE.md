@@ -205,10 +205,17 @@ does. App issues #917, #920, #921 and #922 have the full lists.
 | `PostRestartFirmwareVersion`, `PostRestartNetworkSettings`: Core does not report the state of the board after an update | daqifi-core#1111 |
 | `FirmwareUpdateCoordinator.CanFlashWifiModule`: the tool for the WiFi module is only for Windows | daqifi-core#271 |
 
-Core now has a function for these, but the app still uses its own code. Read the comment of the class
-and the app issue for the reason before you delete one: `ParkedCommandFollower` (daqifi-core#1107),
-`UsbReplugReconnector` (daqifi-core#1110), `SerialPortHolderCheck` (daqifi-core#1098),
-`BootloaderHoldService` (daqifi-core#1112) and `SdCardLogChannelStore` (daqifi-core#1100).
+Core has a function for these, but it does not do all that the app needs. Do not delete one before the
+missing part is there:
+
+| App code | Core has | What is missing |
+| --- | --- | --- |
+| `ParkedCommandFollower` | `ChannelStateChanged` (daqifi-core#1107) | No event for a parked command that is dropped, refused or changes nothing, so the app cannot know when all are done (daqifi-core#1226) |
+| `UsbReplugReconnector` | `ReconnectOptions.ReplugTimeout` (daqifi-core#1110) | It waits only while the port name is out of the list, and on Windows the name can stay there (daqifi-core#1227). It connects the same Core device again, but the app disposes that device after a loss |
+| `SerialPortHolderCheck` | Busy ports in discovery (daqifi-core#1098) | No check before a connect |
+| `BootloaderHoldService` | `Pic32BootloaderHold` (daqifi-core#1112) | No signal when the device goes away. It does not work on Linux |
+| `SdCardLogChannelStore` | The channels at the start of a log (daqifi-core#1100) | The log file does not name its channels before firmware daqifi-nyquist-firmware#1377, and it has no scale, name or colour |
+| `SdCardFileDownloader` | Idle limit and loss of connection (daqifi-core#1102) | A USB read that hangs ends only after 30 minutes. A DISCONNECT waits for the download |
 
 ## I want to change X: start here
 

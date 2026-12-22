@@ -622,7 +622,50 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     /// <inheritdoc />
     // Downstream-only: no upstream counterpart.
-    public string ShortLabel => DeviceLabels.For(this);
+    // Kept, because the Log Summary reads it for each frame. The parts are compared, so it is never old.
+    public string ShortLabel
+    {
+        get
+        {
+            var label = _shortLabel;
+            if (label is null || label.FriendlyName != FriendlyName || label.Type != DeviceType
+                || label.PartNumber != DevicePartNumber || label.Serial != DeviceSerialNo || label.Suffix != LabelSuffix)
+            {
+                label = new LabelParts(FriendlyName, DeviceType, DevicePartNumber, DeviceSerialNo, LabelSuffix,
+                    DeviceLabels.Alone(this) + LabelSuffix);
+
+                // With none of the parts, the label is the port or the address, which can change.
+                if (!string.IsNullOrWhiteSpace(FriendlyName) || !string.IsNullOrWhiteSpace(DeviceSerialNo))
+                {
+                    _shortLabel = label;
+                }
+            }
+
+            return label.Text;
+        }
+    }
+
+    private sealed record LabelParts(
+        string? FriendlyName, DeviceType Type, string? PartNumber, string? Serial, string Suffix, string Text);
+
+    private LabelParts? _shortLabel;
+
+    /// <summary>
+    /// The part of the serial that <see cref="ShortLabel"/> ends with while another connected device
+    /// has the same name (" (E898)"), else empty. <see cref="ConnectionManager"/> sets it.
+    /// </summary>
+    internal string LabelSuffix
+    {
+        get => _labelSuffix;
+        set
+        {
+            if (value == _labelSuffix) { return; }
+            _labelSuffix = value;
+            OnPropertyChanged(nameof(LabelSuffix));
+        }
+    }
+
+    private string _labelSuffix = string.Empty;
 
     /// <inheritdoc />
     // Downstream-only: no upstream counterpart.
@@ -656,7 +699,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         base.OnPropertyChanged(e);
         if (e.PropertyName is nameof(FriendlyName) or nameof(DeviceType) or nameof(DevicePartNumber)
-            or nameof(DeviceSerialNo) or nameof(DisplayIdentifier) or nameof(DeviceDisplayName) or nameof(Name))
+            or nameof(DeviceSerialNo) or nameof(DisplayIdentifier) or nameof(DeviceDisplayName) or nameof(Name)
+            or nameof(LabelSuffix))
         {
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(ShortLabel)));
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(PickerLabel)));
@@ -1301,6 +1345,16 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// </summary>
     private volatile bool _connectionLost;
 
+    /// <summary>
+    /// Makes <see cref="Disconnect"/> release the connection on the pool, also on a live link. The
+    /// caller limits its wait for <see cref="PendingRelease"/>. A quit does this: Core waits up to
+    /// 10 s for an operation in progress, and a serial port on Windows closes with no limit.
+    /// </summary>
+    internal bool ReleaseInBackground { get; set; }
+
+    /// <summary>Ends when the connection is released. Complete when no release runs on the pool.</summary>
+    internal Task PendingRelease => _releaseQueue;
+
     /// <summary>The release steps that run off the calling thread, in order.</summary>
     private Task _releaseQueue = Task.CompletedTask;
 
@@ -1343,12 +1397,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// (18.5 s before the import cancelled its download). The link is gone, so nothing waits on
     /// this release except a new connect of the same endpoint, which waits for it (see
     /// <see cref="Connect"/>). A cleanup the app starts on a live link releases on the calling
-    /// thread, as before.
+    /// thread, except with <see cref="ReleaseInBackground"/>.
     /// </remarks>
     /// <param name="release">The step. It must catch its own exceptions.</param>
     protected void ReleaseConnectionPart(Action release)
     {
-        if (!_connectionLost)
+        if (!_connectionLost && !ReleaseInBackground)
         {
             release();
             return;
@@ -1795,6 +1849,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             DispatchDeviceMessage(new DeviceMessage
             {
                 DeviceName = Name,
+                DeviceLabel = ShortLabel,
                 // The device's own serial, not the frame's DeviceSn: streaming frames leave it out
                 // (it decodes to 0), and the channel samples carry this one, so the two agree on
                 // which device they came from (#955).

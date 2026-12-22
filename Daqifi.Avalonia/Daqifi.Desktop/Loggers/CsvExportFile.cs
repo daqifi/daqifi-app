@@ -201,7 +201,7 @@ internal sealed class CsvExportFile
     /// Undoes Core's formula guard: a header that starts with <c>=</c>, <c>+</c>, <c>-</c> or
     /// <c>@</c> is written with a <c>'</c> in front, so a spreadsheet does not run it.
     /// </summary>
-    private static string Unescape(string header)
+    internal static string Unescape(string header)
     {
         if (header.Length > 1 && header[0] == '\'')
         {

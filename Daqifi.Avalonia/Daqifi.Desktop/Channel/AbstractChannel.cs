@@ -135,6 +135,11 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     // @port: Daqifi.Desktop.Channel.AbstractChannel.DeviceName
     public string DeviceName { get; set; }
 
+    /// <summary>The short label of the channel's device (<see cref="IStreamingDevice.ShortLabel"/>), or null without one.</summary>
+    // Downstream-only (issue #816).
+    [NotMapped]
+    public string? DeviceLabel => _owner?.ShortLabel;
+
     // @port: Daqifi.Desktop.Channel.AbstractChannel.DeviceSerialNo
     public string DeviceSerialNo { get; set; }
 
