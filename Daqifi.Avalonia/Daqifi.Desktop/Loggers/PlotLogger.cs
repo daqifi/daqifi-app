@@ -77,18 +77,7 @@ public partial class PlotLogger : ObservableObject, ILogger
 
     /// <summary>The points of every live series, and what the plot draws of them. Changed only under <c>PlotModel.SyncRoot</c>.</summary>
     private readonly LivePointBuffers _buffers = new();
-    private Dictionary<(string deviceSerial, string channelName), LineSeries> _loggedChannels = [];
 
-    /// <summary>
-    /// The colour string each live series was last built from, keyed like
-    /// <see cref="LoggedChannels"/>. Kept so <see cref="Log(DataSample)"/>'s per-sample "has the
-    /// colour changed?" test can compare the sample's raw string against the raw string behind the
-    /// current colour, instead of against that colour rendered back out to text — see the comment at
-    /// the test. Same lifetime and same lock as <see cref="LoggedChannels"/>: written by
-    /// <see cref="AddChannelSeries"/>, dropped by <see cref="ClearPlot"/>, both under
-    /// <c>PlotModel.SyncRoot</c>. Not exposed: this is bookkeeping, not plot state.
-    /// </summary>
-    private readonly Dictionary<(string deviceSerial, string channelName), string?> _rawSeriesColors = [];
     private string _plotStatsSummary = EMPTY_PLOT_STATS_SUMMARY;
 
     /// <summary>
@@ -123,7 +112,7 @@ public partial class PlotLogger : ObservableObject, ILogger
     /// <see cref="_sweepEchoAxis"/>. It shares the channel's points, colour and visibility. Empty in
     /// Strip mode. Changed only under <c>PlotModel.SyncRoot</c>.
     /// </summary>
-    private readonly Dictionary<(string deviceSerial, string channelName), LineSeries> _sweepEchoes = [];
+    private readonly Dictionary<(string deviceSerial, string channelName), LiveLineSeries> _sweepEchoes = [];
 
     /// <summary>True when a pan or zoom holds the view: the time axis no longer shows one sweep, so the echoes hide.</summary>
     private bool _heldByMove;
@@ -404,11 +393,7 @@ public partial class PlotLogger : ObservableObject, ILogger
     public Dictionary<(string deviceSerial, string channelName), List<DataPoint>> LoggedPoints => _buffers.Points;
 
     // @port: Daqifi.Desktop.Logger.PlotLogger.LoggedChannels
-    public Dictionary<(string deviceSerial, string channelName), LineSeries> LoggedChannels
-    {
-        get => _loggedChannels;
-        set { _loggedChannels = value; OnPropertyChanged(); }
-    }
+    public Dictionary<(string deviceSerial, string channelName), LiveLineSeries> LoggedChannels { get; } = [];
 
     /// <summary>
     /// The decimals the analog axis labels prefer ("Y-axis decimals"). The axis spaces its ticks no
@@ -682,7 +667,7 @@ public partial class PlotLogger : ObservableObject, ILogger
         if (seriesChanged)
         {
             TraceStyles.Apply(LoggedChannels.Select(pair =>
-                (pair.Key.deviceSerial, pair.Key.channelName, pair.Value)));
+                (pair.Key.deviceSerial, pair.Key.channelName, (LineSeries)pair.Value)));
         }
 
         if (drained > 0)
@@ -740,29 +725,13 @@ public partial class PlotLogger : ObservableObject, ILogger
             AddChannelSeries(dataSample.ChannelName, dataSample.DeviceSerialNo, dataSample.Type, dataSample.Color);
             seriesChanged = true;
         }
-        // Check for a change in color, by comparing the sample's string against the STRING that
-        // produced the series' current colour rather than against that colour rendered back out.
-        // Raw-to-raw is what makes this an equality test: any value whose canonical form differs
-        // from its stored form — a fallback, a named colour, a six-digit hex — would never compare
-        // equal to `series.Color.ToString()`, so it would be re-converted on every single sample
-        // of the stream, and an unusable one would throw and be caught every time. It is also one
-        // less string allocated per sample, since nothing has to be rendered to compare.
-        // Ordinal, and case-SENSITIVE, so this stays a plain "is it the same string?" test. Case
-        // happens not to change meaning on OxyPlot 2.2.0 — hex is all it parses, and hex is
-        // case-insensitive — but that is a fact about a third-party parser, and resting a
-        // correctness decision on it means a version that added named colours (looked up by
-        // reflection, hence case-sensitively) would silently strand a series on the wrong colour.
-        // Ignoring case buys nothing anyway: a case-only change costs one conversion and settles,
-        // because the new spelling is what gets remembered. Ordinal, not the current culture,
-        // which mangles ASCII letters in e.g. the Turkish locale.
-        else if (!string.Equals(_rawSeriesColors.GetValueOrDefault(key), dataSample.Color, StringComparison.Ordinal))
+        // The raw strings, not the series' colour as text: a fallback or a named colour never equals its
+        // text, so every sample would convert it again, and an unusable one would throw each time.
+        // Ordinal, so that neither a culture nor a parser that reads case can change the answer.
+        else if (!string.Equals(series.RawColor, dataSample.Color, StringComparison.Ordinal))
         {
-            // No ToLowerInvariant: the hex path is already case-insensitive, and lower-casing was
-            // the one thing that could break a named colour (OxyColors is looked up by reflection,
-            // which IS case-sensitive). It also dereferenced dataSample.Color, so a null colour
-            // threw here BEFORE Parse was reached.
+            series.RawColor = dataSample.Color;
             series.Color = ChannelSeriesColor.ParseOrFallback(dataSample.Color);
-            _rawSeriesColors[key] = dataSample.Color;
             seriesChanged = true;
         }
 
@@ -808,6 +777,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             IsDigital = channelType == ChannelType.Digital,
             Title = channelName,
             Tag = key,
+            RawColor = newColor,
             Color = ChannelSeriesColor.ParseOrFallback(newColor),
             // Collapse the points that land on one pixel column to that column's first, min, max and
             // last before drawing, so the geometry drawn is at most about four points per pixel of
@@ -848,10 +818,6 @@ public partial class PlotLogger : ObservableObject, ILogger
         // starts during the pause has nothing to show until Follow live.
         newLineSeries.ItemsSource = _isPaused ? new List<DataPoint>() : LoggedPoints[key];
         LoggedChannels.Add(key, newLineSeries);
-        // Indexer, not Add. The key cannot be present today — LoggedChannels.Add above would have
-        // thrown first — but this is bookkeeping, and it should not be the thing that takes the
-        // transport thread down if the two ever fall out of step.
-        _rawSeriesColors[key] = newColor;
         PlotModel.Series.Add(newLineSeries);
         PlotModelFactory.LayOutValueAxes(PlotModel);
     }
@@ -906,7 +872,7 @@ public partial class PlotLogger : ObservableObject, ILogger
                     // The series is keyed by the name the samples carry, which is not the channel's
                     // current name after a rename during the session (#668).
                     var key = (channel.DeviceSerialNo, channel.RecordedName);
-                    if (LoggedChannels.TryGetValue(key, out LineSeries series))
+                    if (LoggedChannels.TryGetValue(key, out var series))
                     {
                         if (series.IsVisible != channel.IsVisible)
                         {
@@ -1072,7 +1038,6 @@ public partial class PlotLogger : ObservableObject, ILogger
             _hasScaledAnalog = false;
             PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false);
             _sweepEchoes.Clear();
-            _rawSeriesColors.Clear();
             PlotModel.Series.Clear();
             PlotModelFactory.LayOutValueAxes(PlotModel);
 
@@ -1216,11 +1181,8 @@ public partial class PlotLogger : ObservableObject, ILogger
             foreach (var (key, series) in LoggedChannels)
             {
                 series.ItemsSource = new List<DataPoint>(LoggedPoints[key]);
-                if (series is LiveLineSeries live)
-                {
-                    // The copy holds every sample, so the tracker reads what is drawn.
-                    live.TrackerPoints = null;
-                }
+                // The copy holds every sample, so the tracker reads what is drawn.
+                series.TrackerPoints = null;
             }
 
             // The echoes draw the same copies; after a pan or zoom they hide. Set after the Zoom above,
@@ -1330,10 +1292,7 @@ public partial class PlotLogger : ObservableObject, ILogger
         foreach (var (key, series) in LoggedChannels)
         {
             series.ItemsSource = _buffers.Drawn(key);
-            if (series is LiveLineSeries live)
-            {
-                live.TrackerPoints = _buffers.IsReduced ? LoggedPoints[key] : null;
-            }
+            series.TrackerPoints = _buffers.IsReduced ? LoggedPoints[key] : null;
         }
     }
 
@@ -1411,7 +1370,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             {
                 echo = new LiveLineSeries
                 {
-                    IsDigital = series is LiveLineSeries { IsDigital: true },
+                    IsDigital = series.IsDigital,
                     XAxisKey = SWEEP_ECHO_AXIS_KEY,
                     Decimator = series.Decimator,
                     TrackerFormatString = series.TrackerFormatString
@@ -1423,7 +1382,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             echo.Title = series.Title;
             echo.YAxisKey = series.YAxisKey;
             echo.ItemsSource = series.ItemsSource;
-            ((LiveLineSeries)echo).TrackerPoints = (series as LiveLineSeries)?.TrackerPoints;
+            echo.TrackerPoints = series.TrackerPoints;
             echo.Color = series.Color;
             echo.Dashes = series.Dashes;
             echo.IsVisible = shown && series.IsVisible;

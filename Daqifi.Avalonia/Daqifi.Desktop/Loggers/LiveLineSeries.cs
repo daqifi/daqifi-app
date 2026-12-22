@@ -17,6 +17,9 @@ public sealed class LiveLineSeries : ChannelLineSeries
     /// </summary>
     public List<DataPoint>? TrackerPoints { get; set; }
 
+    /// <summary>The channel's colour string that <c>Color</c> was made from, to see when a sample brings a new one.</summary>
+    public string? RawColor { get; set; }
+
     /// <inheritdoc />
     public override TrackerHitResult? GetNearestPoint(ScreenPoint point, bool interpolate)
     {
