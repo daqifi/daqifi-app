@@ -8,79 +8,56 @@ using ChannelType = Daqifi.Core.Channel.ChannelType;
 namespace Daqifi.Avalonia.Views;
 
 /// <summary>
-/// The channels the phone turns on at a connect (#838), and the Start that waits for them.
+/// The phone's connect default (#838): the channels a connect turns on, through their own active
+/// state, so a fresh connect plus one tap on Start streams. Core can hold that change behind the
+/// connect's own status read (about 1 s on the bench Nq1), so a Start tapped before the channels are
+/// on waits here, and runs when they are.
 /// </summary>
+/// <remarks>Call it on the UI thread, where the device also announces a channel change.</remarks>
+/// <param name="startStream">Starts the stream of a device, for a Start that waited.</param>
 internal sealed class ConnectDefault(
     Func<TimeProvider> clock,
     Action<Action> postToUiThread,
-    Action<AbstractStreamingDevice> startStream)
+    Action<IStreamingDevice> startStream)
 {
-    /// <summary>
-    /// How long Start waits for the connect default to land before it streams whatever is active.
-    /// Core holds a change behind the connect's own status read; on the bench Nq1 that took about
-    /// 1 s.
-    /// </summary>
-    internal static readonly TimeSpan Window = TimeSpan.FromSeconds(5);
+    /// <summary>How long a Start waits before it streams whatever is active.</summary>
+    public static readonly TimeSpan Window = TimeSpan.FromSeconds(5);
 
-    /// <summary>The channels (type and number) the connect default turned on that the device has not recorded yet.</summary>
-    private readonly HashSet<(ChannelType Type, int Index)> _pending = [];
+    /// <summary>The change that is still on its way, or <c>null</c>.</summary>
+    private Landing? _landing;
 
-    /// <summary>
-    /// The channels of the connect default that have no box in the picker (a restored digital
-    /// input, #1200). Their own change tells a queued Start that they landed.
-    /// </summary>
-    private readonly List<IChannel> _watched = [];
-    private long _requestedAt;
-    private bool _startWhenLanded;
-    private AbstractStreamingDevice? _device;
-
-    /// <summary>The channels (type and number) that the device has not turned on yet.</summary>
-    public IReadOnlyCollection<(ChannelType Type, int Index)> Pending => _pending;
-
-    /// <summary>Makes <see cref="StartIfLanded"/>, or the end of the window, start the stream.</summary>
-    public void StartWhenLanded() => _startWhenLanded = true;
-
-    /// <summary>
-    /// Fires once when <see cref="Window"/> ends, so a Start queued behind a default
-    /// that never lands (the board holds or refuses it, and announces nothing more) still runs.
-    /// </summary>
-    private ITimer? _deadline;
-
-    /// <summary>Which connect default a deadline belongs to; a newer one, or a cancel, makes an older deadline do nothing.</summary>
-    private int _generation;
-
-    /// <summary>Stops waiting for the connect default: a new connect, a disconnect, or a pick by hand.</summary>
-    public void Cancel()
+    private sealed class Landing(IStreamingDevice device, List<IChannel> channels, long requestedAt)
     {
-        _generation++;
-        _pending.Clear();
-        foreach (var channel in _watched)
-        {
-            if (channel is INotifyPropertyChanged source) { source.PropertyChanged -= OnChannelChanged; }
-        }
-        _watched.Clear();
-        _startWhenLanded = false;
-        _deadline?.Dispose();
-        _deadline = null;
+        public IStreamingDevice Device => device;
+        public List<IChannel> Channels => channels;
+        public HashSet<(ChannelType Type, int Index)> Keys { get; } = [.. channels.Select(c => (c.Type, c.Index))];
+        public long RequestedAt => requestedAt;
+        public bool StartIsQueued { get; set; }
+
+        /// <summary>
+        /// Fires once at the end of <see cref="Window"/>, so a queued Start still runs when the
+        /// device holds or refuses the change and announces nothing more.
+        /// </summary>
+        public ITimer? Deadline { get; set; }
     }
 
+    /// <summary>The channels (type and number) that were asked for and are not on yet.</summary>
+    public IReadOnlyCollection<(ChannelType Type, int Index)> Pending => _landing?.Keys ?? [];
+
     /// <summary>
-    /// The phone's connect default (#838): every analog input on, through the channels' own active
-    /// state, so the Channels tab reads 16 / 16 ACTIVE, the picker shows every box checked, and a
-    /// fresh connect plus one tap on Start streams. A board that already left once in this run gets
-    /// the set it had then instead (#1200), as on the desktop (#878).
+    /// Turns on every input in <paramref name="analog"/>, or the set the board had when it last left
+    /// in this run (#1200), as on the desktop (#878).
     /// </summary>
     /// <remarks>
     /// An active profile that applied when the device was listed wins: its channels stay as they
     /// are. A set the device reported as already enabled is not adopted. The connect cleared it
     /// (<see cref="AbstractStreamingDevice.AdoptDeviceChannelSet"/>, #165), because the app owns
     /// the active set, and this default is the app's set. A remembered set comes back as it was,
-    /// also when it is empty; an input the board no longer has is skipped.
+    /// also when it is empty; a channel the board no longer has is skipped.
     /// </remarks>
-    public void Apply(AbstractStreamingDevice device, List<IChannel> analog, ChannelSetMemory channelSets)
+    public void Apply(IStreamingDevice device, IReadOnlyList<IChannel> analog, ChannelSetMemory channelSets)
     {
         Cancel();
-        _device = device;
         if (AnActiveProfileConfigured(device))
         {
             AppLogger.Instance.AddBreadcrumb("profile", "Connect default skipped — an active profile configured the device");
@@ -104,44 +81,74 @@ internal sealed class ConnectDefault(
             return;
         }
 
-        // Core may hold the enable behind another operation and record it later (see
-        // AbstractStreamingDevice.SetChannelsEnabled). Until it lands, Start waits for it.
-        foreach (var channel in inactive.Where(c => CanWaitFor(c) && !c.IsActive))
-        {
-            _pending.Add((channel.Type, channel.Index));
-            if (channel.Type != ChannelType.Analog && channel is INotifyPropertyChanged source)
-            {
-                source.PropertyChanged += OnChannelChanged;
-                _watched.Add(channel);
-            }
-        }
-        if (_pending.Count == 0) { return; }
-        _requestedAt = clock().GetTimestamp();
-        var generation = _generation;
-        _deadline = clock().CreateTimer(
-            _ => postToUiThread(() => OnDeadline(generation, device)),
-            null, Window, Timeout.InfiniteTimeSpan);
+        var held = inactive.Where(c => CanWaitFor(c) && !c.IsActive).ToList();
+        if (held.Count == 0) { return; }
+        var landing = _landing = new Landing(device, held, clock().GetTimestamp());
+        foreach (var channel in held.OfType<INotifyPropertyChanged>()) { channel.PropertyChanged += OnChannelChanged; }
+        landing.Deadline = clock().CreateTimer(
+            _ => postToUiThread(() => OnDeadline(landing)), null, Window, Timeout.InfiniteTimeSpan);
     }
 
     /// <summary>
-    /// The window for the connect default has ended. A Start that is still waiting runs now, with
-    /// whatever is active: the inputs that did land, or none, and then it says so.
+    /// Makes a Start wait for the channels that are not on yet. Returns <c>false</c> when there is
+    /// nothing to wait for: they are on, or the window is over. The caller then starts at once.
     /// </summary>
-    private void OnDeadline(int generation, AbstractStreamingDevice device)
+    public bool TryQueueStart()
     {
-        if (generation != _generation) { return; }
-        var startWasWaiting = _startWhenLanded;
-        Cancel();
-        if (startWasWaiting) { startStream(device); }
+        EndWaitIfLanded();
+        if (_landing is null) { return false; }
+        _landing.StartIsQueued = true;
+        return true;
     }
+
+    /// <summary>
+    /// Stops the wait and drops a queued Start: a new connect, a disconnect, or a set the user
+    /// changed by hand. The channels stay as they are.
+    /// </summary>
+    public void Cancel()
+    {
+        if (_landing is not { } landing) { return; }
+        _landing = null;
+        foreach (var channel in landing.Channels.OfType<INotifyPropertyChanged>()) { channel.PropertyChanged -= OnChannelChanged; }
+        landing.Deadline?.Dispose();
+    }
+
+    private void OnChannelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(IChannel.IsActive) || _landing is not { StartIsQueued: true } landing) { return; }
+        EndWaitIfLanded();
+        if (_landing is null) { postToUiThread(() => startStream(landing.Device)); }
+    }
+
+    /// <summary>The window is over. A queued Start runs with whatever is active, which can be nothing.</summary>
+    private void OnDeadline(Landing landing)
+    {
+        // The timer can post this just before a cancel or a newer connect.
+        if (!ReferenceEquals(landing, _landing)) { return; }
+        Cancel();
+        if (landing.StartIsQueued) { startStream(landing.Device); }
+    }
+
+    /// <summary>Ends the wait when every channel is on, or when the window is over and the timer is late.</summary>
+    private void EndWaitIfLanded()
+    {
+        if (_landing is not { } landing) { return; }
+        // The device's current channels, not the ones that were asked for: it can replace the instances.
+        var landed = landing.Device.DataChannels.ToList()
+            .Where(c => CanWaitFor(c) && landing.Keys.Contains((c.Type, c.Index)))
+            .All(c => c.IsActive);
+        if (landed || clock().GetElapsedTime(landing.RequestedAt) >= Window) { Cancel(); }
+    }
+
+    /// <summary>Any channel but an analog output, which shares its type and number with an analog input.</summary>
+    private static bool CanWaitFor(IChannel channel) => !(channel.Type == ChannelType.Analog && channel.IsOutput);
 
     /// <summary>Whether an active profile turned on this device's channels when it was listed (#829).</summary>
     /// <remarks>
     /// With no app services there is no profile store, so no profile can be active. That is checked
     /// first because reading <c>LoggingManager.Instance</c> then would fail and its lazy singleton
-    /// would keep the failure for the rest of the process (review of PR #841). A lookup that fails
-    /// for another reason keeps the device's set: a profile that could not be read must not be
-    /// overwritten by the default.
+    /// would keep the failure for the rest of the process. A lookup that fails for another reason
+    /// keeps the device's set: a profile that could not be read must not be overwritten by the default.
     /// </remarks>
     private static bool AnActiveProfileConfigured(IStreamingDevice device)
     {
@@ -156,45 +163,5 @@ internal sealed class ConnectDefault(
             AppLogger.Instance.Warning(ex, "Could not read the active profiles at connect; the channels are left as they are.");
             return true;
         }
-    }
-
-    /// <summary>
-    /// Whether the connect default is still on its way to the device. Ends when every input it
-    /// turned on is active, when the user changes the picker, or after <see cref="Window"/>.
-    /// </summary>
-    public bool StillLanding(AbstractStreamingDevice device)
-    {
-        if (_pending.Count == 0) { return false; }
-        var landed = device.DataChannels.ToList()
-            .Where(c => CanWaitFor(c) && _pending.Contains((c.Type, c.Index)))
-            .All(c => c.IsActive);
-        if (landed || clock().GetElapsedTime(_requestedAt) >= Window)
-        {
-            Cancel();
-            return false;
-        }
-        return true;
-    }
-
-    /// <summary>
-    /// Whether the connect default can wait for <paramref name="channel"/>: any channel but an
-    /// analog output, which shares its type and number with an analog input.
-    /// </summary>
-    private static bool CanWaitFor(IChannel channel) => !(channel.Type == ChannelType.Analog && channel.IsOutput);
-
-    /// <summary>A restored channel with no box in the picker changed: a queued Start may run now (#1200).</summary>
-    private void OnChannelChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(IChannel.IsActive)) { StartIfLanded(); }
-    }
-
-    /// <summary>Runs the Start that was queued behind the connect default, once every channel of it is on.</summary>
-    public void StartIfLanded()
-    {
-        if (!_startWhenLanded) { return; }
-        var device = _device;
-        if (device == null || StillLanding(device)) { return; }
-        _startWhenLanded = false;
-        postToUiThread(() => startStream(device));
     }
 }

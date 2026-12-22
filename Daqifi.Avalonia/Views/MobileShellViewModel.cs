@@ -9,7 +9,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile;
-using Daqifi.Core.Communication.Transport;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
@@ -1565,12 +1564,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         _previewWaitsForInput = false;
     }
 
-    /// <summary>Starts the stream a tap asked for once the connect default has landed.</summary>
     private void OnChannelToggleChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(ChannelToggle.IsSelected)) { return; }
         RefreshChannelSelectionHint();
-        _connectDefault.StartIfLanded();
     }
 
     [RelayCommand(CanExecute = nameof(CanToggleStream))]
@@ -1618,10 +1615,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         // A tap right after the connect must not stream a set the connect default has not
         // finished turning on. Start once it lands instead.
-        if (_connectDefault.StillLanding(device))
+        if (_connectDefault.TryQueueStart())
         {
             AppLogger.Instance.AddBreadcrumb("ui", "Tapped Start streaming — waiting for the connect default");
-            _connectDefault.StartWhenLanded();
             Status = "Turning on the channels. Streaming starts when they are on.";
             return;
         }
