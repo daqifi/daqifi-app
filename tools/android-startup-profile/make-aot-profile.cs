@@ -50,12 +50,19 @@ foreach (var line in File.ReadLines(logPath))
     }
 }
 
-File.WriteAllBytes(output, writer.ToBytes());
 Console.WriteLine($"{seen.Count} methods in the log, {writer.MethodCount} in the profile");
 foreach (var (reason, list) in skipped.OrderByDescending(s => s.Value.Count))
 {
     Console.WriteLine($"  skipped, {reason}: {list.Count}, such as {string.Join(" | ", list.Take(3))}");
 }
+if (writer.MethodCount == 0)
+{
+    // The README writes over the profile that the app is built with. Keep that one.
+    Console.Error.WriteLine($"No profile written, {output} is not changed. Check that the phone ran the build with " +
+        "-p:RecordStartupProfile=true, that the log holds the start of the app, and that the assemblies are from the same build.");
+    return 1;
+}
+File.WriteAllBytes(output, writer.ToBytes());
 return 0;
 
 /// <summary>An assembly: the profile names it by its name and its module version id.</summary>
