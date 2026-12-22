@@ -349,7 +349,7 @@ public class LivePlotAxesTests
 
     /// <summary>
     /// Issue #1351: REC and the traces come first in a low window, so the legend leaves names out and says
-    /// how many. One place is then for "+12 more". No limit where the rows fit, and never no name.
+    /// how many. One place is then for "+12 more". No limit where the rows fit,
     /// </summary>
     [Theory]
     [InlineData(16, 3, double.PositiveInfinity, 16)]
@@ -357,9 +357,9 @@ public class LivePlotAxesTests
     [InlineData(16, 2, 7.9, 13)]
     [InlineData(4, 1, 3.4, 2)]
     [InlineData(4, 1, 4, 4)]
-    [InlineData(4, 1, 1.2, 1)]
-    [InlineData(2, 1, -3, 2)]
-    [InlineData(16, 1, -3, 1)]
+    [InlineData(4, 1, 2, 1)]
+    [InlineData(2, 1, 2, 2)]
+    [InlineData(16, 2, 1, 1)]
     public void A_low_window_leaves_names_out_of_the_strip(int count, int columns, double rowsThatFit, int shown) =>
         Assert.Equal(shown, LivePlot.ShownInStrip(count, columns, rowsThatFit));
 

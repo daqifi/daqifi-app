@@ -245,13 +245,12 @@ internal static partial class AvaloniaCapture
     //
     // A recording with 1 to 16 analog channels. In this order: STOP is whole on the screen with no
     // scroll; with the page at the top of the plot, REC is whole on the screen; the traces keep some
-    // height; and the legend names the channels that fit and counts the others ("+12 more"). A pop-up
-    // window of 220 x 220 shows only about 100 px of the page, less than REC, the axes and two names,
-    // so the plot does not fit there: the traces then keep 80 px and the page scrolls (#1302).
+    // height; and the legend names the channels that fit and counts the others ("+12 more"). So
+    // REC does not depend on the number of channels. A pop-up window of 220 x 220 shows only about
+    // 100 px of the page, and the plot fits there without its axis labels. 384 x 800 is a normal phone.
     private static void CheckSmallWindowLegend(MobileMainView mobile, Window host)
     {
         const string name = "small-window-legend";
-        const double pageTooLow = 120;
         var shell = mobile.FindControl<MobileShellView>("StreamView");
         var plot = shell?.FindControl<LivePlot>("Plot");
         var scroll = shell?.FindControl<ScrollViewer>("ShellScroll");
@@ -277,7 +276,7 @@ internal static partial class AvaloniaCapture
         {
             foreach (var count in new[] { 1, 2, 4, 16 })
             {
-                foreach (var (width, height) in new[] { (326, 235), (240, 220), (221, 220), (220, 220) })
+                foreach (var (width, height) in new[] { (220, 220), (221, 220), (240, 220), (320, 300), (326, 235), (250, 360), (384, 800) })
                 {
                     foreach (var scale in new[] { FontScale.Min, FontScale.Max })
                     {
@@ -300,18 +299,18 @@ internal static partial class AvaloniaCapture
                         }
 
                         var problems = new List<string>();
-                        var low = scroll.Viewport.Height < pageTooLow;
                         scroll.Offset = default;
                         Pump();
                         if (!IsOnScreen(Shown("streamToggle"))) { problems.Add("STOP is not whole on the screen"); }
                         scroll.Offset = new Vector(0, plot.TranslatePoint(default, (Visual)scroll.Content!)?.Y ?? 0);
                         Pump();
-                        if (!low && !IsOnScreen(Shown("recToggle"))) { problems.Add("REC is not on the screen with the plot"); }
-                        if (plot.TracesHeight < (low ? 79 : 28)) { problems.Add("the traces are too low"); }
+                        if (!IsOnScreen(Shown("recToggle"))) { problems.Add("REC is not on the screen with the plot"); }
+                        if (plot.TracesHeight < 28) { problems.Add("the traces are too low"); }
                         if (plot.NamedAnalogInputs < 1 || plot.NamedAnalogInputs + plot.UnnamedAnalogInputs != count)
                         {
                             problems.Add("an input has no name and is not counted");
                         }
+                        if (height == 800 && plot.UnnamedAnalogInputs > 0) { problems.Add("a normal phone must name each input"); }
                         scroll.Offset = default;
 
                         if (problems.Count > 0) { _failed = true; }

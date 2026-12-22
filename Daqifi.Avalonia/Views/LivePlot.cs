@@ -80,11 +80,6 @@ public sealed partial class LivePlot : Control
     private const double LeastTracesBesideNames = 36;
     /// <summary>The fewest rows of a legend that leaves names out: one name, and how many more there are.</summary>
     private const int FewestLegendRows = 2;
-    /// <summary>
-    /// The most rows of the analog legend in a window that is too low for the plot in any case, so the
-    /// page scrolls: a pop-up window of 220 x 220 shows only about 100 px of the page.
-    /// </summary>
-    private const int LegendRowsInLowWindow = 4;
     private const string TooNarrowText = "Too narrow for the traces. Make the window larger.";
     /// <summary>The largest part of the width that a legend at the side can take (#982).</summary>
     internal const double MaximumSideLegendShare = 0.4;
@@ -486,13 +481,18 @@ public sealed partial class LivePlot : Control
         var refreshReadouts = unitsChanged || cursorChanged || _captionText == null || SampleCount < _captionSamples
             || Stopwatch.GetElapsedTime(_readoutsAt, now).TotalMilliseconds >= ReadoutIntervalMs;
         if (refreshReadouts) { _readoutsAt = now; }
+        // A pop-up window of 220 x 220 shows only about 100 px of the page. The plot then has one row of
+        // names and no axis labels, so that REC and the traces are on the screen (#1351).
+        var compact = lanes == 0 && WindowHeight < LegendTop + unitRowHeight + timeLabelHeight + captionHeight
+            + FewestLegendRows * LegendMetrics(LegendFontSize).LineHeight + MobileShellView.MinTracesHeight;
+        if (compact) { (unitRowHeight, timeLabelHeight) = (0, 0); }
         NamedLanes = 0;
         NamedAnalogInputs = 0;
         UnnamedAnalogInputs = 0;
         LegendGaveWay = false;
         TooNarrow = false;
         var (legendBottom, plotRight, lanesInLegend) = DrawLegend(ctx, series, lanes, w, h - captionHeight, timeLabelHeight + unitRowHeight,
-            refreshReadouts);
+            compact, refreshReadouts);
         var plotTop = legendBottom + (showVolts ? unitRowHeight : 0);
         var plotBottom = Math.Max(plotTop, h - captionHeight - timeLabelHeight);
         var plotHeight = plotBottom - plotTop;
@@ -604,7 +604,7 @@ public sealed partial class LivePlot : Control
         ctx.FillRectangle(PlotAreaFill, plotArea);
         SetTraceArea(plotLeft, plotWidth);
 
-        if (showVolts)
+        if (showVolts && !compact)
         {
             var unit = Text(VoltsUnit, axisSize, AxisText);
             DrawText(ctx, unit, new Point(plotLeft - Inset - unit.Width, legendBottom + (unitRowHeight - unit.Height) / 2));
@@ -634,6 +634,7 @@ public sealed partial class LivePlot : Control
             {
                 var x = plotLeft + plotWidth * (t - viewStart) / span;
                 ctx.DrawLine(GridPen, new Point(x, plotTop), new Point(x, plotBottom));
+                if (compact) { continue; }
                 var label = Text(FormatElapsed(t, timeStep, viewEnd, culture), axisSize, AxisText);
                 var labelX = Math.Clamp(x - label.Width / 2, plotLeft, Math.Max(plotLeft, plotRight - label.Width));
                 DrawText(ctx, label, new Point(labelX, plotBottom + 2));
@@ -880,7 +881,7 @@ public sealed partial class LivePlot : Control
     /// </para>
     /// </remarks>
     private (double Bottom, double PlotRight, bool HasLanes) DrawLegend(DrawingContext ctx, IReadOnlyList<ChannelSeries> series,
-        int lanes, double width, double height, double axisRows, bool refreshValues)
+        int lanes, double width, double height, double axisRows, bool compact, bool refreshValues)
     {
         var available = Math.Max(1, width - 2 * Inset);
         var size = LegendFontSize;
@@ -970,19 +971,27 @@ public sealed partial class LivePlot : Control
             }
             // From the height of the window and not of the plot, which can follow the legend.
             var room = WindowHeight - LegendTop - axisRows - AxisMetrics(AxisFontSize).Caption;
-            var isLow = room < FewestLegendRows * lineHeight + MobileShellView.MinTracesHeight;
-            var shown = ShownInStrip(analog, columns, isLow ? LegendRowsInLowWindow : (room - LeastTracesBesideNames) / lineHeight);
-            LegendGaveWay = !isLow && (shown < analog || !analogReadings
+            var shown = compact
+                ? Math.Max(1, ShownInStrip(analog, columns, 1))
+                : ShownInStrip(analog, columns, Math.Max(FewestLegendRows, (room - LeastTracesBesideNames) / lineHeight));
+            LegendGaveWay = compact || shown < analog || !analogReadings
                 || columns < (int)(available / LegendColumnWidth(_legendColumnWidth, _legendValueWidth, available, analog,
-                    maximumNameWidth, shortNameWidth)));
+                    maximumNameWidth, shortNameWidth));
+            var rows = (shown + columns - 1) / columns;
             if (shown < analog)
             {
                 UnnamedAnalogInputs = analog - shown;
+                rows = compact ? 1 : shown / columns + 1;
+                // In the next place, or beside the only name when the window has one row and one column.
+                var x = compact && columns == 1
+                    ? Math.Min(columnWidth, names[0].Width + (analogReadings ? values[0].Width : 0) + LegendColumnGap)
+                    : shown % columns * columnWidth;
                 var more = Text($"+{UnnamedAnalogInputs} more", size, AxisText);
-                if (more.Width > columnWidth) { more = Text($"+{UnnamedAnalogInputs}", size, AxisText); }
-                DrawText(ctx, more, new Point(Inset + shown % columns * columnWidth, bottom + shown / columns * lineHeight));
+                if (x + more.Width > available) { more = Text($"+{UnnamedAnalogInputs}", size, AxisText); }
+                DrawText(ctx, more, new Point(Inset + x, bottom + (rows - 1) * lineHeight));
             }
-            DrawRows(0, shown, columns, columnWidth, shown < analog ? 1 : 0);
+            DrawRows(0, shown, columns, columnWidth);
+            bottom = LegendTop + rows * lineHeight;
         }
         if (lanes > 0)
         {
@@ -1001,13 +1010,13 @@ public sealed partial class LivePlot : Control
         return (bottom, width - Inset, hasLanes);
 
         // A strip fills each row from left to right.
-        void DrawRows(int first, int count, int columns, double columnWidth, int more = 0)
+        void DrawRows(int first, int count, int columns, double columnWidth)
         {
             for (var i = 0; i < count; i++)
             {
                 DrawLabel(first + i, Inset + i % columns * columnWidth, bottom + i / columns * lineHeight, columnWidth);
             }
-            bottom += (count + more + columns - 1) / columns * lineHeight;
+            bottom += (count + columns - 1) / columns * lineHeight;
         }
 
         void DrawLabel(int i, double x, double y, double columnWidth)
@@ -1051,7 +1060,7 @@ public sealed partial class LivePlot : Control
     /// </summary>
     internal static int ShownInStrip(int count, int columns, double rowsThatFit)
     {
-        var places = columns * Math.Max(FewestLegendRows, Math.Floor(rowsThatFit));
+        var places = columns * Math.Floor(rowsThatFit);
         return count <= places ? count : (int)places - 1;
     }
 
