@@ -1182,7 +1182,7 @@
                                     unambiguously "what the running flash is doing" — it can never be
                                     left showing a finished run's last message. Outcomes are already
                                     owned by the success/failure dialogs and by HasErrorOccured /
-                                    IsUploadComplete. CanCancelFirmwareUpload reads the same flag, so
+                                    IsUploadComplete. The command reads the same flag, so
                                     the button is enabled for exactly as long as it is visible.
 
                                     One panel holds both, so the code-behind can scroll the pair into

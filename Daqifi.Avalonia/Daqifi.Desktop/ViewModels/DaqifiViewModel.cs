@@ -1371,7 +1371,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     {
         if (IsDeviceSetupLockedByRun)
         {
-            Firmware?.CancelFirmwareUpdatePreparation();
+            Firmware.CancelFirmwareUpdatePreparation();
         }
 
         OnPropertyChanged(nameof(IsDeviceSetupLockedByRun));

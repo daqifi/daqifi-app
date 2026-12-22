@@ -59,7 +59,7 @@ public class FirmwareUpdateCoordinator
 
     /// <summary>
     /// The retry budget the app spends asking a WiFi module what firmware it carries. Shared with
-    /// the connect-time probe in <c>DaqifiViewModel</c> — the two surfaces must never disagree
+    /// the connect-time probe in <see cref="WifiFirmwareProbe"/> — the two surfaces must never disagree
     /// about how hard to try, for the same reason they share
     /// <see cref="WifiFirmwareNeedsFlash"/>: a module that answers one of them and not the other
     /// would be reported as two different versions.

@@ -12,7 +12,7 @@ namespace Daqifi.Desktop.Device.Firmware;
 /// Narrow seam the <see cref="FirmwareUpdateCoordinator"/> uses to read user input and push
 /// progress/status/result state back to the host view model.
 /// <para>
-/// Implemented by <c>DaqifiViewModel</c> so its existing bound <c>[ObservableProperty]</c> fields
+/// Implemented by <c>FirmwareUpdateViewModel</c> so its existing bound <c>[ObservableProperty]</c> fields
 /// remain the binding source (firmware XAML is unchanged), while the firmware orchestration and
 /// version-check logic live in the coordinator and are unit-testable against a lightweight fake.
 /// Only firmware-relevant members are exposed here — the coordinator never reaches into desktop
@@ -137,7 +137,7 @@ public interface IFirmwareUpdateHost
     /// </summary>
     /// <remarks>
     /// A default no-op so that a host with no screen to navigate (the test doubles) needs no change.
-    /// <c>DaqifiViewModel</c> is the only host that ships, and it implements this.
+    /// <c>FirmwareUpdateViewModel</c> is the only host that ships, and it implements this.
     /// </remarks>
     // Downstream-only: no upstream counterpart.
     void ShowFirmwareSection(IStreamingDevice device) { }

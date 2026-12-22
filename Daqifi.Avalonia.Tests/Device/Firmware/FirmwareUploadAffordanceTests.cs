@@ -13,7 +13,7 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// and that the status line describing it is actually rendered.
 ///
 /// <para>
-/// Both commands (<c>DaqifiViewModel.CancelFirmwareUploadCommand</c> and
+/// Both commands (<c>FirmwareUpdateViewModel.CancelFirmwareUploadCommand</c> and
 /// <c>FirmwareDialogViewModel.CancelUploadFirmwareCommand</c>) were implemented, correct and bound by
 /// no view; <c>FirmwareUpdateStatusText</c> was assigned 18 times and read zero times. Nothing in C#
 /// could detect either, because both are absences in XAML — and Avalonia bindings here are resolved

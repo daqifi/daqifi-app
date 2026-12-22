@@ -204,9 +204,6 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// </summary>
     internal WifiFirmwareProbe WifiFirmwareProbe { get; }
 
-    private string _latestFirmwareVersion = string.Empty;
-    private Uri? _latestFirmwareReleaseNotesUri;
-
     /// <summary>
     /// The newest published firmware version, or an empty string until a check has succeeded.
     /// The Devices drawer shows it beside the installed version.
@@ -217,11 +214,11 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// nothing else announces those results, so this is what tells the drawer to read them again.
     /// </remarks>
     // Downstream-only: no upstream counterpart.
-    public string LatestFirmwareVersion => _latestFirmwareVersion;
+    public string LatestFirmwareVersion { get; private set; } = string.Empty;
 
     /// <summary>The release-notes page of <see cref="LatestFirmwareVersion"/>, or <c>null</c> when it is not known.</summary>
     // Downstream-only: no upstream counterpart.
-    public Uri? LatestFirmwareReleaseNotesUri => _latestFirmwareReleaseNotesUri;
+    public Uri? LatestFirmwareReleaseNotesUri { get; private set; }
 
     /// <summary>
     /// Records the newest release and announces it. <paramref name="tag"/> is the GitHub release tag
@@ -239,8 +236,8 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// </remarks>
     public void SetLatestFirmwareRelease(string version, string tag)
     {
-        _latestFirmwareVersion = version ?? string.Empty;
-        _latestFirmwareReleaseNotesUri = string.IsNullOrWhiteSpace(_latestFirmwareVersion) || string.IsNullOrWhiteSpace(tag)
+        LatestFirmwareVersion = version ?? string.Empty;
+        LatestFirmwareReleaseNotesUri = string.IsNullOrWhiteSpace(LatestFirmwareVersion) || string.IsNullOrWhiteSpace(tag)
             ? null
             : new Uri($"https://github.com/daqifi/daqifi-nyquist-firmware/releases/tag/{Uri.EscapeDataString(tag)}");
         OnPropertyChanged(nameof(LatestFirmwareReleaseNotesUri));
@@ -286,7 +283,7 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// </remarks>
     internal bool? FirmwareComparisonFor(IStreamingDevice? device)
     {
-        if (device == null || string.IsNullOrWhiteSpace(device.DeviceSerialNo) || _latestFirmwareVersion.Length == 0)
+        if (device == null || string.IsNullOrWhiteSpace(device.DeviceSerialNo) || LatestFirmwareVersion.Length == 0)
         {
             return null;
         }
@@ -299,7 +296,7 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
 
         return result != null
                && result.DeviceVersion == (device.DeviceVersion ?? string.Empty)
-               && result.LatestVersion == _latestFirmwareVersion
+               && result.LatestVersion == LatestFirmwareVersion
             ? result.IsOutdated
             : null;
     }
@@ -320,15 +317,9 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     // Downstream-only: no upstream counterpart.
     private bool CanUploadFirmware() => !_shell.IsDeviceSetupLockedByRun;
 
-    [RelayCommand(CanExecute = nameof(CanCancelFirmwareUpload))]
+    [RelayCommand(CanExecute = nameof(IsFirmwareUploading))]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CancelFirmwareUpload
     private void CancelFirmwareUpload() => _firmwareCoordinator.CancelUpload();
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CanCancelFirmwareUpload
-    private bool CanCancelFirmwareUpload()
-    {
-        return IsFirmwareUploading;
-    }
 
     [RelayCommand(CanExecute = nameof(CanBrowseForFirmware))]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.BrowseForFirmware
@@ -442,18 +433,14 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.ShowFirmwareError
     void IFirmwareUpdateHost.ShowFirmwareError(string message)
-        => ShowDialogOnUiThread<ErrorDialog>(new ErrorDialogViewModel(message));
+        => ShowError(message);
 
     /// <summary>
     /// Presents the firmware-update success dialog on the UI thread and closes the firmware flyout.
     /// The coordinator writes the text, which names the device and both versions (issue #570).
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.ShowFirmwareUpdateSucceeded
-    void IFirmwareUpdateHost.ShowFirmwareUpdateSucceeded(string message)
-    {
-        ShowDialogOnUiThread<SuccessDialog>(new SuccessDialogViewModel(message));
-        _shell.CloseFlyouts();
-    }
+    void IFirmwareUpdateHost.ShowFirmwareUpdateSucceeded(string message) => ShowSuccess(message);
 
     /// <summary>
     /// Shows the firmware-update prompt in the Devices pane (issue #564). The affirmative button is
@@ -561,7 +548,7 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
             WifiFirmwareProbe.Forget(SelectedDevice);
             UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged();
 
-            ShowUploadSuccessMessage("WiFi firmware");
+            ShowSuccess("WiFi firmware update completed successfully.");
         }
         catch (OperationCanceledException)
         {
@@ -651,10 +638,9 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     public string WifiFlashUnavailableMessage => FirmwareUpdateCoordinator.WifiFlashUnavailableMessage;
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowUploadSuccessMessage
-    private void ShowUploadSuccessMessage(string firmwareLabel)
+    private void ShowSuccess(string message)
     {
-        ShowDialogOnUiThread<SuccessDialog>(
-            new SuccessDialogViewModel($"{firmwareLabel} update completed successfully."));
+        ShowDialogOnUiThread<SuccessDialog>(new SuccessDialogViewModel(message));
         _shell.CloseFlyouts();
     }
 
@@ -665,8 +651,9 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowWifiFlashFailedDialog
     private void ShowWifiFlashFailedDialog()
-        => ShowDialogOnUiThread<ErrorDialog>(new ErrorDialogViewModel(
-            "WiFi firmware flash failed. Disconnect the device, ensure power is cycled, and try again."));
+        => ShowError("WiFi firmware flash failed. Disconnect the device, ensure power is cycled, and try again.");
+
+    private void ShowError(string message) => ShowDialogOnUiThread<ErrorDialog>(new ErrorDialogViewModel(message));
 
     /// <summary>
     /// User-facing message for a WiFi flash that completed but whose post-flash serial reconnect timed
@@ -681,8 +668,7 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// </param>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowWifiFirmwareInstalledPowerCycleDialog
     private void ShowWifiFirmwareInstalledPowerCycleDialog(FirmwareUpdateState failedState)
-        => ShowDialogOnUiThread<ErrorDialog>(new ErrorDialogViewModel(
-            FirmwareFailureClassifier.BuildInstalledButNotReconnectedMessage(failedState)));
+        => ShowError(FirmwareFailureClassifier.BuildInstalledButNotReconnectedMessage(failedState));
 
     /// <summary>
     /// Shows a dialog from any thread and does not wait for the user to close it. Firmware runs
