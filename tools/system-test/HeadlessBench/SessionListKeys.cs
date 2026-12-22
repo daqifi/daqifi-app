@@ -639,6 +639,9 @@ internal static partial class HeadlessBench
         public override Task InvokeAsync(Action action, DispatcherPriority priority = default) =>
             _original.InvokeAsync(action, priority);
 
+        public override Task InvokeAsync(Action action, DispatcherPriority priority = default) =>
+            _original.InvokeAsync(action, priority);
+
         public override void Invoke(Action action)
         {
             if (!IsCurrent)
