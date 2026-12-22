@@ -1,3 +1,4 @@
+using Avalonia.Media;
 using Daqifi.Desktop.Logger;
 using OxyPlot;
 using OxyPlot.Series;
@@ -32,7 +33,7 @@ public class GraphImageLegendTests
         model.Series.Add(new LineSeries { Title = "AI0", XAxisKey = PlotLogger.SWEEP_ECHO_AXIS_KEY });
         model.Series.Add(new LineSeries { Title = "AI1", IsVisible = false });
 
-        Assert.Equal(("AI0", OxyColors.Coral), Assert.Single(GraphImageSaver.VisibleChannels(model)));
+        Assert.Equal(("AI0", shown), Assert.Single(GraphImageSaver.VisibleChannels(model)));
         shown.IsVisible = false;
         Assert.Empty(GraphImageSaver.VisibleChannels(model));
     }
@@ -47,4 +48,33 @@ public class GraphImageLegendTests
         Assert.Equal(["AI0 (Left)", "AI0 (Rear)"], GraphImageSaver.VisibleChannels(model).Select(c => c.Label));
         Assert.All(model.Series, s => Assert.Equal("AI0", s.Title));
     }
+
+    /// <summary>
+    /// #1101: the same input of two boards has one colour, and only the dashes tell the traces apart.
+    /// A solid key for both did not.
+    /// </summary>
+    [Fact]
+    public void The_key_of_each_trace_has_its_dashes_and_its_colour()
+    {
+        var left = new LineSeries { Title = "AI0", Color = OxyColors.Coral };
+        var rear = new LineSeries { Title = "AI0", Color = OxyColors.Coral };
+        TraceStyles.Apply([("Left", "AI0", left), ("Rear", "AI0", rear)]);
+
+        var solid = GraphImageSaver.LegendKey(left);
+        var dashed = GraphImageSaver.LegendKey(rear);
+
+        Assert.Null(solid.StrokeDashArray);
+        Assert.NotNull(rear.Dashes);
+        Assert.Equal(rear.Dashes, dashed.StrokeDashArray);
+        Assert.All([solid, dashed], key =>
+        {
+            Assert.Equal(left.StrokeThickness, key.StrokeThickness);
+            Assert.Equal(Coral, Assert.IsAssignableFrom<ISolidColorBrush>(key.Stroke).Color);
+        });
+        // The key is long enough to show the whole pattern.
+        Assert.True(dashed.Width >= rear.Dashes.Sum() * rear.StrokeThickness);
+    }
+
+    private static readonly Color Coral = Color.FromArgb(
+        OxyColors.Coral.A, OxyColors.Coral.R, OxyColors.Coral.G, OxyColors.Coral.B);
 }
