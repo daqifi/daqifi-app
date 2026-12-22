@@ -106,7 +106,10 @@ public sealed partial class LivePlot : Control
     //
     // The per-colour caches are plain Dictionaries with no lock: Render is only ever invoked on
     // the UI thread, so there is no second writer to race with.
-    private static readonly IBrush PlotFill = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF));
+    internal static readonly Color PlotFillColor = Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF);
+    private static readonly IBrush PlotFill = new SolidColorBrush(PlotFillColor);
+    /// <summary>What is behind the legend and the names of the lanes: <see cref="PlotFill"/> on the page.</summary>
+    internal static readonly Color TextBackground = Color.FromRgb(0x2D, 0x2F, 0x32);
     private static readonly IBrush PlotAreaFill = new SolidColorBrush(Color.FromArgb(0x55, 0x0E, 0x16, 0x1C));
     private static readonly IBrush AxisText = new SolidColorBrush(Color.FromArgb(0xCC, 0xC9, 0xDA, 0xE8));
     /// <summary>The StatusAmber token, for <see cref="Notice"/>.</summary>
@@ -116,6 +119,7 @@ public sealed partial class LivePlot : Control
     private static readonly Pen CursorPen = new(new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF)), 1);
     private static readonly IBrush CursorLabelFill = new SolidColorBrush(Color.FromRgb(0x1E, 0x2A, 0x33));
     private static readonly Dictionary<uint, IBrush> SeriesBrushes = [];
+    private static readonly Dictionary<uint, IBrush> DigitalTextBrushes = [];
     private static readonly Dictionary<uint, Pen> SeriesPens = [];
 
     private static IBrush BrushFor(uint argb)
@@ -126,6 +130,44 @@ public sealed partial class LivePlot : Control
             SeriesBrushes[argb] = brush;
         }
         return brush;
+    }
+
+    /// <summary>
+    /// The brush for the name and the reading of a series. The default colours of the digital inputs
+    /// are bright enough for a trace, but not all are for small text: DIO4 had a contrast of 2.5:1
+    /// (review of PR #1338). The analog legend keeps the colours of its traces.
+    /// </summary>
+    private static IBrush TextBrushFor(ChannelSeries series)
+    {
+        if (!series.IsDigital) { return BrushFor(series.ColorArgb); }
+        if (!DigitalTextBrushes.TryGetValue(series.ColorArgb, out var brush))
+        {
+            brush = new SolidColorBrush(LegibleText(Color.FromUInt32(series.ColorArgb)));
+            DigitalTextBrushes[series.ColorArgb] = brush;
+        }
+        return brush;
+    }
+
+    /// <summary>
+    /// <paramref name="color"/>, with as much white as it needs for a contrast of 4.5:1 (WCAG 2 AA
+    /// text) on <see cref="TextBackground"/>.
+    /// </summary>
+    internal static Color LegibleText(Color color)
+    {
+        const int steps = 32;
+        for (var white = 0; ; white++)
+        {
+            var mixed = Color.FromRgb(Mix(color.R, white), Mix(color.G, white), Mix(color.B, white));
+            if (white == steps || (Luminance(mixed) + 0.05) / (Luminance(TextBackground) + 0.05) >= 4.5) { return mixed; }
+        }
+
+        static byte Mix(byte channel, int white) => (byte)(channel + (255 - channel) * white / steps);
+        static double Luminance(Color c) => 0.2126 * Linear(c.R) + 0.7152 * Linear(c.G) + 0.0722 * Linear(c.B);
+        static double Linear(byte channel)
+        {
+            var v = channel / 255.0;
+            return v <= 0.04045 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4);
+        }
     }
 
     private static Pen PenFor(uint argb)
@@ -718,7 +760,7 @@ public sealed partial class LivePlot : Control
         // First the width of all names, so that it does not change with the names that are drawn.
         foreach (var s in series)
         {
-            if (s.IsDigital) { widest = Math.Max(widest, Math.Min(room, Text(s.Name, size, BrushFor(s.ColorArgb)).Width)); }
+            if (s.IsDigital) { widest = Math.Max(widest, Math.Min(room, Text(s.Name, size, TextBrushFor(s)).Width)); }
         }
         var columnWidth = widest + reading + Inset;
         if (room < 1 || right - left - columns * columnWidth < MinimumTracesWidth - 1) { return null; }
@@ -729,7 +771,7 @@ public sealed partial class LivePlot : Control
             if (!s.IsDigital) { continue; }
             if (lane % every < columns)
             {
-                var brush = BrushFor(s.ColorArgb);
+                var brush = TextBrushFor(s);
                 var name = Text(s.Name, size, brush);
                 if (name.Width > room) { name = Text(s.Name, size, brush, room); }
                 var at = new Point(right + Inset - (columns - lane % every) * columnWidth,
@@ -765,7 +807,7 @@ public sealed partial class LivePlot : Control
         var least = 0.0;
         foreach (var s in series)
         {
-            if (s.IsDigital) { least = Math.Max(least, Text(s.Name, size, BrushFor(s.ColorArgb)).Width); }
+            if (s.IsDigital) { least = Math.Max(least, Text(s.Name, size, TextBrushFor(s)).Width); }
         }
         return Math.Min(least, LeastNameWidth(size));
     }
@@ -814,7 +856,7 @@ public sealed partial class LivePlot : Control
         for (var si = 0; si < series.Count; si++)
         {
             var s = series[si];
-            var brush = BrushFor(s.ColorArgb);
+            var brush = TextBrushFor(s);
             var name = Text(s.Name, size, brush);
             if (s.Name.Length <= ShortLegendNameLength)
             {
@@ -913,7 +955,7 @@ public sealed partial class LivePlot : Control
             if (name.Width > nameWidth + 0.01)
             {
                 // Whole pixels, so a value that is a little wider or narrower reuses the text.
-                name = Text(series[i].Name, size, BrushFor(series[i].ColorArgb), Math.Max(1, Math.Floor(nameWidth)));
+                name = Text(series[i].Name, size, TextBrushFor(series[i]), Math.Max(1, Math.Floor(nameWidth)));
             }
             if (series[i].IsDigital && nameWidth + 1 >= Math.Min(names[i].Width, leastNameWidth)) { NamedLanes++; }
             DrawText(ctx, name, new Point(x, y));

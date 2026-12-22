@@ -1,4 +1,7 @@
+using System.Text.RegularExpressions;
+using Avalonia.Media;
 using Daqifi.Avalonia.Views;
+using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Helpers;
 using Xunit;
 
@@ -95,5 +98,51 @@ public class LivePlotDigitalTests
 
         Assert.InRange(DigitalLanes.FitLabels(lanes, least + 0.1, fontSize).Every, 1, 2);
         Assert.Equal(3, DigitalLanes.FitLabels(lanes, least - 1, fontSize).Every);
+    }
+
+    /// <summary>
+    /// Review of PR #1338: on the phone, the name of DIO4 had a contrast of 2.5:1. The text of each
+    /// digital default must have 4.5:1 on what the plot draws it on.
+    /// </summary>
+    [Fact]
+    public void Each_digital_default_has_a_legible_name()
+    {
+        for (var i = 0; i < 16; i++)
+        {
+            var trace = ((ISolidColorBrush)ChannelColorManager.Instance.ColorFor(Core.Channel.ChannelType.Digital, i)).Color;
+            var text = LivePlot.LegibleText(trace);
+
+            Assert.True(Contrast(text) >= 4.5, $"DIO{i} {trace} as text {text}: {Contrast(text):F2}:1");
+            // A colour that is bright enough does not change.
+            if (Contrast(trace) >= 4.5) { Assert.Equal(trace, text); }
+        }
+        Assert.Equal(Colors.White, LivePlot.LegibleText(Colors.White));
+        Assert.True(Contrast(LivePlot.LegibleText(Colors.Black)) >= 4.5);
+    }
+
+    /// <summary>The contrast is for the page's surface with the plot's fill on it, in each theme.</summary>
+    [Fact]
+    public void The_text_background_is_the_fill_of_the_plot_on_the_page()
+    {
+        var tokens = File.ReadAllText(Path.Combine(BindingFacts.RepoRoot(), "Daqifi.Avalonia", "Daqifi.Desktop",
+            "Resources", "DesignTokens.axaml"));
+        var surfaces = Regex.Matches(tokens, "x:Key=\"Surface\"\\s+Color=\"(#[0-9A-F]{6})\"");
+        Assert.NotEmpty(surfaces);
+
+        var fill = LivePlot.PlotFillColor;
+        byte On(byte under, byte over) => (byte)Math.Round(under + (over - under) * fill.A / 255.0);
+        foreach (Match surface in surfaces)
+        {
+            var page = Color.Parse(surface.Groups[1].Value);
+            Assert.Equal(LivePlot.TextBackground,
+                Color.FromRgb(On(page.R, fill.R), On(page.G, fill.G), On(page.B, fill.B)));
+        }
+    }
+
+    private static double Contrast(Color text)
+    {
+        static double Linear(byte v) => v / 255.0 <= 0.04045 ? v / 255.0 / 12.92 : Math.Pow((v / 255.0 + 0.055) / 1.055, 2.4);
+        static double Luminance(Color c) => 0.2126 * Linear(c.R) + 0.7152 * Linear(c.G) + 0.0722 * Linear(c.B);
+        return (Luminance(text) + 0.05) / (Luminance(LivePlot.TextBackground) + 0.05);
     }
 }
