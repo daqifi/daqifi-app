@@ -202,8 +202,13 @@
                                  Title="{Binding NoSessionsTitle}"
                                  Body="{Binding NoSessionsText}" />
 
-        <!-- Session list (desktop DataGrid row → touch list row with SAMPLES + Hz chips) -->
-        <ItemsControl ItemsSource="{Binding Sessions}" IsVisible="{Binding HasSessions}">
+        <!-- Session list (desktop DataGrid row → touch list row with SAMPLES + Hz chips).
+             Virtual (#1409): only the rows near the screen exist. With all rows, 100 recordings
+             stopped the phone for more than 4 s at each visit. -->
+        <ItemsControl x:Name="SessionRows" ItemsSource="{Binding Sessions}" IsVisible="{Binding HasSessions}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><VirtualizingStackPanel CacheLength="0.5" /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate>
               <Border Classes="listRow">
