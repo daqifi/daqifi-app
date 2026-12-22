@@ -305,6 +305,38 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
 
         Assert.Contains(expected, lines);
     }
+
+    /// <summary>A tap on Copy diagnostics changed nothing on the phone, also when nothing was copied.</summary>
+    [Fact]
+    public async Task Copy_diagnostics_says_that_the_text_was_copied()
+    {
+        Wifi();
+        var vm = OpenPane();
+        string? copied = null;
+        vm.CopyText = text => { copied = text; return Task.FromResult(true); };
+
+        await vm.CopyDiagnosticInfoCommand.ExecuteAsync(null);
+
+        Assert.Equal(vm.DiagnosticInfo(), copied);
+        Assert.True(vm.HasImportOutcome);
+        Assert.False(vm.ImportOutcomeIsFailure);
+        Assert.Equal("Diagnostics Copied", vm.ImportOutcomeTitle);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Copy_diagnostics_that_fails_says_what_to_do_next(bool throws)
+    {
+        Wifi();
+        var vm = OpenPane();
+        vm.CopyText = _ => throws ? throw new InvalidOperationException("no clipboard") : Task.FromResult(false);
+
+        await vm.CopyDiagnosticInfoCommand.ExecuteAsync(null);
+
+        Assert.True(vm.ImportOutcomeIsFailure);
+        Assert.StartsWith("The diagnostics were not copied. Try again", vm.ImportOutcomeMessage, StringComparison.Ordinal);
+    }
     #endregion
 
     #region Helpers
