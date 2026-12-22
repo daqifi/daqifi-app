@@ -1208,7 +1208,7 @@ internal static partial class AvaloniaCapture
         var shell = mobile.FindControl<MobileShellView>("StreamView");
         var notice = shell?.FindControl<TextBlock>("RateNoticeText");
         var plot = shell?.FindControl<LivePlot>("Plot");
-        var recRow = shell?.FindControl<StackPanel>("RecRow");
+        var recRow = shell?.FindControl<Control>("RecRow");
         var status = shell?.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Classes.Contains("status"));
         var redrawPlot = typeof(MobileShellView).GetMethod("RedrawPlot", BindingFlags.Instance | BindingFlags.NonPublic);
         if (shell?.DataContext is not MobileShellViewModel vm || notice is null || plot is null || recRow is null

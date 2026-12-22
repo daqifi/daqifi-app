@@ -103,6 +103,7 @@
 			<Setter Property="Padding" Value="16,10,10,10"/>
 		</Style>
 		<Style Selector="Button.disconnect">
+			<Setter Property="Grid.Column" Value="1"/>
 			<Setter Property="Padding" Value="14,0"/>
 		</Style>
 		<!-- The rate picker during a stream (#876): under the stream button in portrait. -->
@@ -243,8 +244,9 @@
 			<Setter Property="Padding" Value="8,0"/>
 		</Style>
 		<!-- "stackDevice": beside the side rail in a small landscape pop-up there is no width for the
-		     name and Disconnect in one row, so Disconnect goes under the name (review of PR #1310). The
-		     card is then high, so the stream button goes above it: the stop is on the screen first. -->
+		     name and Disconnect in one row, so Disconnect goes under the name (review of PR #1310).
+		     "buttonFirst": there, and in a very low window, the stream button goes above the card. The
+		     stop is then on the screen with no scroll. -->
 		<Style Selector="Button.deviceSettings">
 			<Setter Property="Grid.Column" Value="0"/>
 		</Style>
@@ -253,17 +255,26 @@
 		</Style>
 		<Style Selector="views|MobileShellView.stackDevice Button.disconnect">
 			<Setter Property="Grid.Row" Value="1"/>
+			<Setter Property="Grid.Column" Value="0"/>
+			<Setter Property="Grid.ColumnSpan" Value="2"/>
+			<Setter Property="HorizontalAlignment" Value="Right"/>
 			<Setter Property="Margin" Value="0,4,0,0"/>
+			<Setter Property="Padding" Value="2,0"/>
 		</Style>
 		<Style Selector="views|MobileShellView.tight Button.streamToggle">
 			<Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
 		</Style>
 		<Style Selector="views|MobileShellView.stackDevice Button.streamToggle">
-			<Setter Property="Grid.Row" Value="0"/>
-			<Setter Property="Margin" Value="0,6,0,10"/>
 			<Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}"/>
 		</Style>
-		<Style Selector="views|MobileShellView.stackDevice Border.shellRoot Border.deviceBar">
+		<Style Selector="views|MobileShellView.stackDevice Border.deviceBar">
+			<Setter Property="Padding" Value="6,10"/>
+		</Style>
+		<Style Selector="views|MobileShellView.buttonFirst Button.streamToggle">
+			<Setter Property="Grid.Row" Value="0"/>
+			<Setter Property="Margin" Value="0,6,0,10"/>
+		</Style>
+		<Style Selector="views|MobileShellView.buttonFirst Border.shellRoot Border.deviceBar">
 			<Setter Property="Grid.Row" Value="1"/>
 			<Setter Property="Margin" Value="0,0,0,10"/>
 		</Style>
@@ -475,6 +486,7 @@
 		     is hidden. A tap on a saved result opens Logged Data and closes the result (#1194); a tap
 		     on any other result closes it, as the banner's X does. The border has the banner's colours. -->
 		<Style Selector="Panel.compactOutcome">
+			<Setter Property="Margin" Value="0,0,6,0"/>
 			<Setter Property="IsVisible" Value="False"/>
 		</Style>
 		<Style Selector="views|MobileShellView.wide Border.shellRoot.streaming Panel.compactOutcome">
@@ -506,10 +518,6 @@
 		</Style>
 		<Style Selector="Button.outcomePill">
 			<Setter Property="BorderBrush" Value="{DynamicResource StatusAmber}"/>
-		</Style>
-		<!-- Leaves REC its place in a small window (#1302). -->
-		<Style Selector="views|MobileShellView.tight:not(.buttonInRow) Panel.compactOutcome">
-			<Setter Property="MaxWidth" Value="140"/>
 		</Style>
 		<Style Selector="Button.outcomePill.saving">
 			<Setter Property="BorderBrush" Value="{DynamicResource BorderBright}"/>
@@ -626,7 +634,7 @@
 						     capitals (#1216): "DISCONNECT" is wider, and at 384 dp the device's address
 						     then ends in an ellipsis (AvaloniaCapture's device-bar-names-fit). The label is
 						     a TextBlock, which the pill shows as it is. -->
-						<Button Grid.Column="1" Classes="disconnect" Theme="{StaticResource DangerPillButton}"
+						<Button Classes="disconnect" Theme="{StaticResource DangerPillButton}"
 						        AutomationProperties.Name="Disconnect"
 						        Command="{Binding DisconnectCommand}"
 						        MinHeight="44" VerticalAlignment="Center"
@@ -649,11 +657,17 @@
 				        Padding="0,14"
 				        FontWeight="SemiBold"
 				        CornerRadius="10">
-					<StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
-						<Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="White"
+					<!-- A DockPanel, not a StackPanel: a StackPanel gives the label unlimited width, and in
+					     the smallest pop-up window the label was cut. FirstThatFits then shows only START
+					     or STOP (review of PR #1310). The name for a screen reader stays complete. -->
+					<DockPanel HorizontalAlignment="Center">
+						<Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="White" Margin="0,0,10,0"
 						         IsVisible="{Binding ShowRecordStyle}" />
-						<TextBlock Text="{Binding StreamButtonText, Converter={x:Static converters:UpperCaseConverter.Instance}}" VerticalAlignment="Center" />
-					</StackPanel>
+						<views:FirstThatFits VerticalAlignment="Center">
+							<TextBlock Text="{Binding StreamButtonText, Converter={x:Static converters:UpperCaseConverter.Instance}}" VerticalAlignment="Center" />
+							<TextBlock Text="{Binding StreamButtonText, Converter={x:Static views:MobileShellView.FirstWordInCapitals}}" VerticalAlignment="Center" />
+						</views:FirstThatFits>
+					</DockPanel>
 				</Button>
 
 				<!-- The rate during a stream (#876). A pick restarts a stream that does not record, at
@@ -830,12 +844,13 @@
 				     records. -->
 				<!-- RecRow: MobileShellView.RedrawPlot measures the whole row, so that the no-data warning
 				     in the strip ends before the result pill and REC (#1152, review of PR #1156). -->
-				<StackPanel x:Name="RecRow" Orientation="Horizontal" Spacing="6"
-				            HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,0">
+				<!-- A DockPanel: REC gets its width before the result pill, so the pill's text ends in an
+				     ellipsis in a small window and does not move REC off the screen (#1302). -->
+				<DockPanel x:Name="RecRow" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,0">
 				<!-- LIVE (#1230): a drag, a pinch or a long press on the plot holds it for a closer look.
 				     A tap here, or a double tap on the plot, goes back to the moving trace. In the REC
 				     row, so the sample count in the strip ends before it too. -->
-				<Button Classes="plotPill livePill" IsVisible="{Binding #Plot.IsFrozen}"
+				<Button Classes="plotPill livePill" IsVisible="{Binding #Plot.IsFrozen}" Margin="0,0,6,0"
 				        Click="OnResumeLiveTapped"
 				        AutomationProperties.Name="Back to the live trace">
 					<StackPanel Orientation="Horizontal" Spacing="4">
@@ -844,6 +859,28 @@
 						<TextBlock Text="LIVE" VerticalAlignment="Center"
 						           FontSize="{DynamicResource FontSizeSmall}" FontWeight="Bold" />
 					</StackPanel>
+				</Button>
+				<Button DockPanel.Dock="Right" Classes="plotPill recToggle" Classes.recording="{Binding ShowRecordingIndicator}"
+				        IsVisible="{Binding ShowRecordToggle}"
+				        Command="{Binding ToggleRecordingCommand}"
+				        AutomationProperties.Name="{Binding RecordToggleName}">
+					<DockPanel>
+						<!-- The dot pulses from the view's render timer, not from an animation: an infinite
+						     animation drew the whole screen on every display refresh, ~75 fps (#1017). -->
+						<Ellipse x:Name="RecDot"
+						         Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,6,0"
+						         Fill="{DynamicResource StatusRed}" />
+						<TextBlock Text="REC" VerticalAlignment="Center"
+						           FontSize="{DynamicResource FontSizeSmall}" FontWeight="Bold" />
+						<!-- Monospace digits, so the pill does not change width on each second. In the
+						     smallest pop-up window there is no room for the time: the empty Panel shows. -->
+						<views:FirstThatFits VerticalAlignment="Center">
+							<TextBlock Text="{Binding RecordingElapsed}" IsVisible="{Binding ShowRecordingIndicator}"
+							           Margin="6,0,0,0" FontFamily="{DynamicResource MonoFontFamily}"
+							           FontSize="{DynamicResource FontSizeSmall}" />
+							<Panel />
+						</views:FirstThatFits>
+					</DockPanel>
 				</Button>
 				<Panel Classes="compactOutcome">
 					<Button Classes="plotPill outcomePill"
@@ -867,25 +904,7 @@
 						</Grid>
 					</Button>
 				</Panel>
-				<Button Classes="plotPill recToggle" Classes.recording="{Binding ShowRecordingIndicator}"
-				        IsVisible="{Binding ShowRecordToggle}"
-				        Command="{Binding ToggleRecordingCommand}"
-				        AutomationProperties.Name="{Binding RecordToggleName}">
-					<StackPanel Orientation="Horizontal" Spacing="6">
-						<!-- The dot pulses from the view's render timer, not from an animation: an infinite
-						     animation drew the whole screen on every display refresh, ~75 fps (#1017). -->
-						<Ellipse x:Name="RecDot"
-						         Width="8" Height="8" VerticalAlignment="Center"
-						         Fill="{DynamicResource StatusRed}" />
-						<TextBlock Text="REC" VerticalAlignment="Center"
-						           FontSize="{DynamicResource FontSizeSmall}" FontWeight="Bold" />
-						<!-- Monospace digits, so the pill does not change width on each second. -->
-						<TextBlock Text="{Binding RecordingElapsed}" IsVisible="{Binding ShowRecordingIndicator}"
-						           VerticalAlignment="Center" FontFamily="{DynamicResource MonoFontFamily}"
-						           FontSize="{DynamicResource FontSizeSmall}" />
-					</StackPanel>
-				</Button>
-				</StackPanel>
+				</DockPanel>
 				<!-- The footer is hidden in landscape. Keep the wait visible over the empty plot. The
 				     no-data warning shows under it in amber when the wait is long: the status line is
 				     hidden while the recording waits (review of PR #1191). -->

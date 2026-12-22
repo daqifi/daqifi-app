@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -48,6 +49,10 @@ public partial class MobileShellView : UserControl
     /// shapes it anew four times a second. A pan, a pinch or the cursor redraws the plot at once.
     /// </summary>
     internal const long FrozenRedrawIntervalMs = 250;
+
+    /// <summary>The stream button's label where the full one does not fit: "Stop recording" gives "STOP".</summary>
+    public static readonly FuncValueConverter<string?, string> FirstWordInCapitals =
+        new(text => (text ?? "").Split(' ')[0].ToUpperInvariant());
 
     private readonly DispatcherTimer _renderTimer;
     private readonly ViewAttachmentLifetime<MobileShellViewModel> _lifetime;
@@ -329,7 +334,10 @@ public partial class MobileShellView : UserControl
         var buttonInRow = PutsButtonInDeviceRow(size);
         Classes.Set("buttonInRow", buttonInRow);
         Classes.Set("tight", size.Width < (buttonInRow ? ButtonInDeviceRowWidth * scale : TightWidth));
-        Classes.Set("stackDevice", size.Width < StackDeviceWidth * scale);
+        var stackDevice = size.Width < StackDeviceWidth * scale;
+        Classes.Set("stackDevice", stackDevice);
+        // Above the device card, the button needs 60 px of height. Under the card it needs 160.
+        Classes.Set("buttonFirst", stackDevice || (!buttonInRow && size.Height < 200 * scale));
         // Reserve the space for a full IPv4 address, the port, Connect and margins
         // before the user types. Changing the text must never move a button (#1050).
         Classes.Set("stackAddress", size.Width < 400 * scale);

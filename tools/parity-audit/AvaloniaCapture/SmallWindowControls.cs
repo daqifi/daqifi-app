@@ -17,10 +17,13 @@ internal static partial class AvaloniaCapture
     // is a question of text measurement.
     //
     // This check poses a connected device on the real app view at the window sizes of a Galaxy A16
-    // (384 x 832 dp), at text 1.0 and 1.3, idle, streaming and recording. It compares the bounds:
-    // no control of the device row covers another one, Disconnect and the stream button have a gap,
-    // both are whole and on the screen with no scroll, and the device name shows at least its
-    // start. The plot of a recording of 16 channels keeps its traces. It saves no screen, and it puts the view model, the text size and the window back.
+    // (384 x 832 dp), down to its smallest pop-up (220 x 220 dp), at text 1.0 and 1.3, idle,
+    // streaming, recording and logging to the device. It compares the bounds: no control of the
+    // device row covers another one, Disconnect and the stream button have a gap, no text of the two
+    // is cut, and the device name shows at least its start. The stream button is whole on the screen
+    // with no scroll at all sizes, and Disconnect from 280 dp of height. The plot of a recording of
+    // 16 channels keeps its traces. It saves no screen, and it puts the view model, the text size
+    // and the window back.
     private static readonly (int Width, int Height, string What)[] SmallWindows =
     [
         (384, 416, "split, half"),
@@ -31,6 +34,12 @@ internal static partial class AvaloniaCapture
         (326, 310, "pop-up, landscape, with the rail"),
         (320, 300, "pop-up, landscape, with the rail"),
         (300, 280, "pop-up, landscape, with the rail"),
+        (280, 220, "pop-up, landscape, with the rail"),
+        (240, 220, "pop-up, landscape, with the rail"),
+        (221, 220, "pop-up, the smallest one, with the rail"),
+        (220, 220, "pop-up, the smallest one"),
+        (240, 240, "pop-up, small"),
+        (380, 220, "split and pop-up, low"),
         (260, 416, "pop-up, narrow"),
         (410, 360, "landscape split, half"),
         (560, 360, "landscape split, the large part"),
@@ -75,10 +84,11 @@ internal static partial class AvaloniaCapture
                 foreach (var scale in new[] { FontScale.Min, FontScale.Max })
                 {
                     FontScale.ApplyToApplication(scale);
-                    foreach (var state in new[] { "idle", "streaming", "recording" })
+                    foreach (var state in new[] { "idle", "streaming", "recording", "logging to the device" })
                     {
                         vm.RecordStream = state != "streaming";
-                        vm.IsStreaming = state != "idle";
+                        vm.IsStreaming = state is "streaming" or "recording";
+                        vm.IsLoggingToDevice = state == "logging to the device";
                         vm.IsRecording = state == "recording";
                         // A result beside REC, as after REC ends a recording and the stream goes on (#1144).
                         vm.RecordingSaved = state == "streaming";
@@ -93,7 +103,7 @@ internal static partial class AvaloniaCapture
                         {
                             (vm.StreamButtonText, On(stream)), ("Disconnect", On(disconnect)), ("the device", On(settings)),
                         };
-                        if (state != "idle")
+                        if (vm.IsStreaming)
                         {
                             row.Add(("the rate", On(shown.OfType<Grid>().Single(g => g.Classes.Contains("rateRow")))));
                         }
@@ -111,16 +121,25 @@ internal static partial class AvaloniaCapture
                         var gap = Math.Max(Math.Max(b.Left - a.Right, a.Left - b.Right), Math.Max(b.Top - a.Bottom, a.Top - b.Bottom));
                         if (gap < leastGap) { problems.Add(Invariant($"the gap to Disconnect is {gap:0} px")); }
 
-                        // The page scrolls, so "on the screen" is the part of the view it shows now.
-                        var page = On(shell);
-                        foreach (var (control, bounds) in row.Take(2))
+                        // The page scrolls, so "on the screen" is the part of the view it shows now. In a
+                        // window under 280 px high, Disconnect can need a scroll; the stream button never.
+                        var page = On(shell.FindControl<ScrollViewer>("ShellScroll")!);
+                        foreach (var (control, bounds) in row)
+                        {
+                            if (bounds.Left < page.Left - 0.5 || bounds.Right > page.Right + 0.5) { problems.Add($"{control} is cut at the side"); }
+                        }
+
+                        foreach (var (control, bounds) in row.Take(height < 280 ? 1 : 2))
                         {
                             if (!page.Inflate(0.5).Contains(bounds)) { problems.Add($"{control} is not whole on the screen"); }
                         }
 
+                        var card = On(shown.OfType<Border>().Single(c => c.Classes.Contains("deviceBar")));
+                        if (!card.Contains(row[1].Bounds) || !card.Contains(row[2].Bounds)) { problems.Add("the device card is too small for its controls"); }
+
                         foreach (var button in new[] { stream, disconnect })
                         {
-                            var text = button.GetVisualDescendants().OfType<TextBlock>().First(t => t.IsEffectivelyVisible);
+                            var text = button.GetVisualDescendants().OfType<TextBlock>().First(t => t.IsEffectivelyVisible && t.Bounds.Width > 0);
                             var at = On(text);
                             if (text.TextLayout.TextLines.Any(l => l.HasCollapsed || l.Width > text.Bounds.Width + 0.5)
                                 || !On(button).Contains(at))
@@ -129,10 +148,10 @@ internal static partial class AvaloniaCapture
                             }
                         }
 
-                        if (state != "idle")
+                        if (vm.IsStreaming)
                         {
                             var rec = On(shown.OfType<Button>().Single(b => b.Classes.Contains("recToggle")));
-                            if (rec.Right > page.Right + 0.5) { problems.Add("REC is cut at the right side"); }
+                            if (rec.Right > page.Right + 0.5) { problems.Add(Invariant($"REC is cut at the right side ({rec.Right - page.Right:0} px)")); }
                         }
 
                         if (state == "recording")
@@ -173,6 +192,7 @@ internal static partial class AvaloniaCapture
             FontScale.ApplyToApplication(FontScale.Min);
             vm.IsRecording = false;
             vm.IsStreaming = false;
+            vm.IsLoggingToDevice = false;
             vm.RecordingSaved = false;
             vm.RecordingOutcome = "";
             vm.RecordStream = recordStream;
