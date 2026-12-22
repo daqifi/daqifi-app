@@ -325,10 +325,7 @@ public partial class LoggingManager : ObservableObject
         {
             if (hadSamples)
             {
-                if (!LoggingSessions.Any(s => s.RecordingId == Session.RecordingId))
-                {
-                    LoggingSessions.Add(Session);
-                }
+                ListNewRecording(Session);
 
                 // Finalize the session by recording its sample count so the
                 // list view never has to count rows. Runs on a background
@@ -1490,6 +1487,27 @@ public partial class LoggingManager : ObservableObject
         {
             // The row is still worth listing without its duration.
             AppLogger.Error(ex, $"Failed to read the duration of imported session {session.ID}");
+        }
+
+        ListNewRecording(session);
+    }
+
+    /// <summary>
+    /// Lists a recording that this window stored, once. An entry of another recording with its ID goes:
+    /// another window deleted that recording, and the plot reads by ID, so the entry would show the
+    /// samples of the new recording under the old name.
+    /// </summary>
+    private void ListNewRecording(LoggingSession session)
+    {
+        var sameId = LoggingSessions.Where(s => s.ID == session.ID).ToList();
+        if (sameId.Any(s => s.RecordingId is not null && s.RecordingId == session.RecordingId))
+        {
+            return;
+        }
+
+        foreach (var stale in sameId)
+        {
+            LoggingSessions.Remove(stale);
         }
 
         LoggingSessions.Add(session);

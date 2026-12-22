@@ -158,21 +158,27 @@ public sealed class SessionSaveConfirmationTests : IDisposable
     }
 
     /// <summary>
-    /// The list can still have an entry with the ID of a recording that another window deleted. The
-    /// new recording that got the ID is listed also.
+    /// The list can still have an entry of a recording that another window deleted. The plot reads by
+    /// ID, so when a new recording gets that ID, the old entry would show its samples under the old
+    /// name. The new recording takes the place of the entry.
     /// </summary>
-    [Fact]
-    public async Task A_recording_is_listed_beside_an_old_entry_with_its_ID()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_recording_takes_the_place_of_an_old_entry_with_its_ID(bool imported)
     {
         _manager.Active = true;
-        var old = new LoggingSession(_manager.Session.ID, "Deleted in another window");
-        _manager.LoggingSessions.Add(old);
+        var recording = _manager.Session;
+        var other = new LoggingSession(recording.ID + 1, "Other");
+        _manager.LoggingSessions.Add(new LoggingSession(recording.ID, "Deleted in another window"));
+        _manager.LoggingSessions.Add(other);
         Sample(1);
 
+        if (imported) { _manager.AddImportedSession(recording); }
         _manager.Active = false;
         await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(60));
 
-        Assert.Equal([old, _manager.Session], _manager.LoggingSessions);
+        Assert.Equal([other, recording], _manager.LoggingSessions);
     }
 
     /// <summary>
