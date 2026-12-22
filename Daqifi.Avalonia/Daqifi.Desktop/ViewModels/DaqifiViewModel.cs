@@ -2965,6 +2965,31 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             var selectedPath = files.Count > 0 ? files[0].TryGetLocalPath() : null;
             if (selectedPath == null) return;
 
+            await ImportLogFileAsync(selectedPath);
+        }
+        catch (Exception ex)
+        {
+            // The picker failed: the import handles its own faults.
+            _appLogger.Error(ex, "Error importing SD card log file");
+            await ShowMessage("Import Failed",
+                "Failed to import the selected file. Please verify the file is a valid SD card log file and try again.",
+                MessageBoxButton.OK);
+        }
+        finally
+        {
+            IsLoggedDataBusy = false;
+            LoggedDataBusyReason = string.Empty;
+        }
+    }
+
+    /// <summary>Test seam: the import itself. Null uses a real <see cref="SdCardSessionImporter"/>.</summary>
+    internal Func<string, IProgress<ImportProgress>, Task<SdCardImportResult>>? ImportFileOverride { get; set; }
+
+    /// <summary>Imports the file the user picked and tells the user the result.</summary>
+    internal async Task ImportLogFileAsync(string selectedPath)
+    {
+        try
+        {
             // Claimed for the whole import, so it never overlaps DELETE ALL's purge (#682).
             using var claim = _sessionStore.TryBeginImport();
             if (claim is null)
@@ -2976,20 +3001,20 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             IsLoggedDataBusy = true;
             LoggedDataBusyReason = $"Importing {System.IO.Path.GetFileName(selectedPath)}...";
 
-            var loggingContext = App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
-            var importer = new SdCardSessionImporter(loggingContext);
+            var import = ImportFileOverride ?? ((path, report) =>
+                new SdCardSessionImporter(App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>())
+                    .ImportFromFileAsync(path, report, CancellationToken.None));
 
             var progress = new Progress<ImportProgress>(p =>
             {
                 LoggedDataBusyReason = $"Importing... {p.SamplesProcessed:N0} samples";
             });
 
-            var result = await Task.Run(() =>
-                importer.ImportFromFileAsync(selectedPath, progress, CancellationToken.None));
+            var result = await Task.Run(() => import(selectedPath, progress));
 
             if (result.SessionPersisted)
             {
-                Dispatcher.UIThread.Invoke(() =>
+                UiThread.App.Invoke(() =>
                 {
                     LoggingManager.Instance.AddImportedSession(result.Session);
                 });
@@ -3261,7 +3286,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         try
         {
-            await _messageBoxService.ShowAsync(message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            await MessageBox.ShowAsync(message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch (Exception ex)
         {
@@ -4251,10 +4276,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // mechanism); MessageBoxButton.OK maps to MessageBoxButton.OK.
     public async Task<MessageBoxResult> ShowMessage(string title, string message, MessageBoxButton button)
     {
-        return await _messageBoxService.ShowAsync(message, title, button, MessageBoxImage.Information);
+        return await MessageBox.ShowAsync(message, title, button, MessageBoxImage.Information);
     }
 
-    private static readonly IMessageBoxService _messageBoxService = new AvaloniaMessageBoxService();
+    /// <summary>The app's message box. A test puts its own here to read what the user is told.</summary>
+    internal IMessageBoxService MessageBox { get; set; } = new AvaloniaMessageBoxService();
 
     /// <summary>
     /// What installing an update would cut off right now, since installing restarts the app.
@@ -4354,7 +4380,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         async (message, title) =>
         {
             IsNotificationsOpen = false;
-            return await _messageBoxService.ShowAsync(message, title, MessageBoxButton.OKCancel, MessageBoxImage.Question)
+            return await MessageBox.ShowAsync(message, title, MessageBoxButton.OKCancel, MessageBoxImage.Question)
                    == MessageBoxResult.OK;
         },
         _notificationCenter.NewSlot().Show,
@@ -4962,7 +4988,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         try
         {
-            await _messageBoxService.ShowAsync(message, title, MessageBoxButton.OK, MessageBoxImage.Information);
+            await MessageBox.ShowAsync(message, title, MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex)
         {

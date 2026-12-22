@@ -1,0 +1,199 @@
+using System.Text;
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.Services;
+using Daqifi.Desktop.ViewModels;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.ViewModels;
+
+/// <summary>
+/// The import of a file from the disk into Logged Data: what the list holds after it, and what the
+/// user is told. The file picker needs a window, so these start at the path it gives.
+/// </summary>
+[Collection(AppHostCollection.Name)]
+public sealed class SdCardLogFileImportTests : IDisposable
+{
+    private readonly string _directory =
+        Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "file-import-" + Guid.NewGuid().ToString("N"));
+
+    private readonly DaqifiViewModel _shell;
+    private readonly MessageBoxes _messages = new();
+
+    public SdCardLogFileImportTests()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        Directory.CreateDirectory(_directory);
+        _shell = new DaqifiViewModel(new NullDialogService()) { MessageBox = _messages };
+    }
+
+    public void Dispose()
+    {
+        _shell.Dispose();
+        try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
+    }
+
+    /// <summary>A real file through the real importer: stored, listed once, and told with its count.</summary>
+    [Fact]
+    public async Task AFile_IsStoredAndListed_AndTheUserReadsHowMuchItHeld()
+    {
+        var path = WriteLog("log_20261222_101500.csv", samples: 3);
+
+        await _shell.ImportLogFileAsync(path);
+
+        var session = Assert.Single(_shell.LoggingSessions, s => s.Name.Contains("log_20261222_101500", StringComparison.Ordinal));
+        try
+        {
+            // The row, not the listed object: that one gets its count on the UI thread.
+            using (var context = Contexts.CreateDbContext())
+            {
+                Assert.Equal(3, context.Sessions.Single(s => s.ID == session.ID).SampleCount);
+                Assert.Equal(3, context.Samples.Count(s => s.LoggingSessionID == session.ID));
+            }
+
+            var (title, text) = Assert.Single(_messages.Shown);
+            Assert.Equal("Import Complete", title);
+            Assert.StartsWith("Imported log_20261222_101500.csv — 3 samples from 1 channel.", text, StringComparison.Ordinal);
+            AssertIdle();
+        }
+        finally
+        {
+            _shell.LoggingSessions.Remove(session);
+            var repository = new SessionDataRepository(Contexts, new RecordingAppLogger());
+            repository.DeleteSession(session);
+            await repository.WhenDeletedSamplesRemoved();
+        }
+    }
+
+    /// <summary>A log with nothing in it is no failure, and it adds no session.</summary>
+    [Fact]
+    public async Task AnEmptyLog_AddsNoSession_AndSaysWhy()
+    {
+        var before = _shell.LoggingSessions.Count;
+        _shell.ImportFileOverride = (_, _) => Task.FromResult(new SdCardImportResult
+        {
+            Session = new LoggingSession(91_300, "SD Import - empty"),
+            SamplesImported = 0,
+            SessionPersisted = false,
+            OutcomeGuidance = "The log contained no samples, so no session was created.",
+            TimestampQuality = new ImportTimestampQuality(),
+        });
+
+        await _shell.ImportLogFileAsync(Path.Combine(_directory, "empty.bin"));
+
+        Assert.Equal(before, _shell.LoggingSessions.Count);
+        Assert.Equal(
+            ("Import Complete", "empty.bin: The log contained no samples, so no session was created."),
+            Assert.Single(_messages.Shown));
+        AssertIdle();
+    }
+
+    /// <summary>While it runs, the pane is busy and names the file. The import runs off the calling thread.</summary>
+    [Fact]
+    public async Task WhileItRuns_ThePaneIsBusy_AndDeleteAllCannotStart()
+    {
+        var store = ((ILoggingSessionListHost)_shell).SessionStore;
+        var finish = new TaskCompletionSource<SdCardImportResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _shell.ImportFileOverride = (_, _) => finish.Task;
+
+        var import = _shell.ImportLogFileAsync(Path.Combine(_directory, "long.bin"));
+
+        Assert.True(_shell.IsLoggedDataBusy);
+        Assert.Equal("Importing long.bin...", _shell.LoggedDataBusyReason);
+        Assert.True(store.IsImportRunning);
+        Assert.Null(store.TryBeginPurge());
+
+        finish.SetException(new IOException("the end of the test"));
+        await import;
+
+        AssertIdle();
+        Assert.False(store.IsImportRunning);
+    }
+
+    /// <summary>DELETE ALL replaces the database file, so no import can start while it runs.</summary>
+    [Fact]
+    public async Task DuringDeleteAll_TheImportIsRefused()
+    {
+        var imports = 0;
+        _shell.ImportFileOverride = (_, _) => { imports++; throw new InvalidOperationException(); };
+        using var purge = ((ILoggingSessionListHost)_shell).SessionStore.TryBeginPurge();
+        Assert.NotNull(purge);
+
+        await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
+
+        Assert.Equal(0, imports);
+        Assert.Equal(("Cannot Import", SessionStoreGate.WaitForDeleteAll), Assert.Single(_messages.Shown));
+    }
+
+    /// <summary>Each failure ends the busy state, lists nothing, and has its own sentence.</summary>
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("full disk")]
+    [InlineData("database")]
+    [InlineData("other")]
+    public async Task AFailure_IsToldOnce_AndLeavesThePaneReady(string kind)
+    {
+        const string refusal = "SD card log row '2000,x' cannot be read.";
+        Exception failure = kind switch
+        {
+            "refused" => new InvalidDataException(refusal),
+            "full disk" => SdCardFailureClassifierTests.RealSqliteFull(),
+            "database" => new SqliteException("SQLite Error 10: 'disk I/O error'.", 10),
+            _ => new InvalidOperationException("a defect"),
+        };
+        var expected = kind switch
+        {
+            "refused" => refusal,
+            "full disk" => SdCardFailureClassifier.LOCAL_DISK_FULL_GUIDANCE,
+            "database" => SdCardFailureClassifier.LOCAL_DATABASE_GUIDANCE,
+            _ => "Failed to import the selected file.",
+        };
+        var before = _shell.LoggingSessions.Count;
+        _shell.ImportFileOverride = (_, _) => Task.FromException<SdCardImportResult>(failure);
+
+        await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
+
+        var (title, text) = Assert.Single(_messages.Shown);
+        Assert.Equal("Import Failed", title);
+        Assert.Contains(expected, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("a defect", text, StringComparison.Ordinal);
+        Assert.Equal(before, _shell.LoggingSessions.Count);
+        AssertIdle();
+    }
+
+    private static IDbContextFactory<LoggingContext> Contexts =>
+        Daqifi.Desktop.App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
+
+    private void AssertIdle()
+    {
+        Assert.False(_shell.IsLoggedDataBusy);
+        Assert.Equal(string.Empty, _shell.LoggedDataBusyReason);
+    }
+
+    private string WriteLog(string name, int samples)
+    {
+        var csv = new StringBuilder(
+            "# Device: Nyquist 1\n# Serial Number: 7E2815914104\n# Timestamp Tick Rate: 50000000 Hz\nain0_ts,ain0_val\n");
+        for (var i = 0; i < samples; i++) { csv.Append(1000 * (i + 1)).Append(',').Append(100 + i).Append('\n'); }
+        var path = Path.Combine(_directory, name);
+        File.WriteAllText(path, csv.ToString(), Encoding.ASCII);
+        return path;
+    }
+
+    /// <summary>Records each message box instead of a window.</summary>
+    private sealed class MessageBoxes : IMessageBoxService
+    {
+        internal List<(string Title, string Text)> Shown { get; } = [];
+
+        public Task<MessageBoxResult> ShowAsync(
+            string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
+        {
+            Shown.Add((caption, messageBoxText));
+            return Task.FromResult(MessageBoxResult.OK);
+        }
+    }
+}
