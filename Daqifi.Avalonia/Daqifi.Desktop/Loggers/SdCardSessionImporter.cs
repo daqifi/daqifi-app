@@ -765,6 +765,13 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 $"recorded scale expression could not scale. The first: {scaling.FirstRejection}.");
         }
 
+        if (scaling.OtherUnit > 0)
+        {
+            _logger.Warning(
+                $"SD card file '{logSession.FileName}' has raw ADC counts and volts, and no calibration to convert " +
+                $"the counts. {scaling.OtherUnit:N0} reading(s) in the other unit than the first one were left out.");
+        }
+
         if (timestampQuality.HasDegenerateTimeAxis)
         {
             _logger.Warning(
@@ -783,6 +790,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 
         bool sessionPersisted;
         string outcomeGuidance;
+        var guidanceNamesFile = false;
 
         if (samplesProcessed == 0)
         {
@@ -854,18 +862,23 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             }
 
             // Scaled and unscaled values look the same, so say which one this is (#1345).
+            var notScaled = scaling.NotUsed
+                || (hints is { Scales: null, DeviceHasScaling: true } && analogSource != AnalogChannelSource.None);
+            guidanceNamesFile = notScaled || scaling.Rejected > 0 || scaling.OtherUnit > 0;
+            if (scaling.OtherUnit > 0)
+            {
+                outcomeGuidance = $"{OtherUnitLeftOut} {outcomeGuidance}".TrimEnd();
+            }
+
             if (scaling.Rejected > 0)
             {
                 outcomeGuidance = $"{ReadingsNotScaledLeftOut} {outcomeGuidance}".TrimEnd();
             }
 
-            if (scaling.NotUsed)
+            if (notScaled)
             {
-                outcomeGuidance = $"{RecordedScalingNotUsed} {outcomeGuidance}".TrimEnd();
-            }
-            else if (hints is { Scales: null, DeviceHasScaling: true } && analogSource != AnalogChannelSource.None)
-            {
-                outcomeGuidance = $"{NoRecordOfScaling} {outcomeGuidance}".TrimEnd();
+                var why = scaling.NotUsed ? RecordedScalingNotUsed : NoRecordOfScaling;
+                outcomeGuidance = $"{why} {outcomeGuidance}".TrimEnd();
             }
 
             // Counts must never read as volts (#801). The plot axis and the CSV header say so too.
@@ -892,7 +905,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             ReadingsDropped = readingsDropped,
             ReadingsNotScaled = scaling.Rejected,
             SessionPersisted = sessionPersisted,
-            OutcomeGuidance = outcomeGuidance
+            OutcomeGuidance = outcomeGuidance,
+            GuidanceNamesFile = guidanceNamesFile
         };
     }
 
@@ -927,6 +941,10 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// <summary>What the user is told when a scale expression had no result for some readings (#1345).</summary>
     internal const string ReadingsNotScaledLeftOut =
         "The scale expression gave no valid result for some readings, and they were left out.";
+
+    /// <summary>What the user is told when a log with no calibration has raw counts and volts (#1345).</summary>
+    internal const string OtherUnitLeftOut =
+        "The log has raw counts and volts. The readings that do not have the unit of the first reading were left out.";
 
     /// <summary>What the user is told when the analog values could not be scaled to volts (#801).</summary>
     internal const string CalibrationUnknownRawCounts =
@@ -978,11 +996,12 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         IReadOnlyDictionary<int, string>? Scales = null,
         bool DeviceHasScaling = false);
 
-    /// <summary>What the scale expressions of the recording did in an import (#1345).</summary>
+    /// <summary>What the scale expressions of the recording and the unit of the log did in an import (#1345).</summary>
     /// <param name="NotUsed">A channel of the log has a recorded expression that was not used.</param>
     /// <param name="Rejected">How many readings an expression had no valid result for.</param>
     /// <param name="FirstRejection">Why, for the first of them.</param>
-    private sealed record ScalingOutcome(bool NotUsed, long Rejected, string FirstRejection);
+    /// <param name="OtherUnit">How many readings were left out because the log starts in the other unit.</param>
+    private sealed record ScalingOutcome(bool NotUsed, long Rejected, string FirstRejection, long OtherUnit);
 
     /// <summary>
     /// The analog channels of <paramref name="recorded"/> to give the parse, or <c>null</c> when
@@ -1144,10 +1163,11 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         // has a full-scale count, from the file or the connected device, and says whether it did
         // (RawAdcCodesScaled). A value the device calibrated itself (a .bin float, a CSV value in
         // volts or millivolts) is not in raw ADC codes, so it is volts either way (daqifi-core#1089).
-        var allValuesAreRawCodes = true;
-        bool RawCounts() => !logSession.RawAdcCodesScaled
-                            && analogChannels != null
-                            && allValuesAreRawCodes;
+        // The session has one mark for all its rows, so the first analog reading sets the unit of the
+        // log, and an entry in the other unit is left out (#1345). Null until that reading.
+        bool? logIsRawCounts = null;
+        long otherUnit = 0;
+        bool RawCounts() => logIsRawCounts == true;
 
         // The scale expression of each channel of the log, compiled one time on first use, or null.
         // The recording's own (#1345): a sample of a live recording is scaled by the same evaluator.
@@ -1278,6 +1298,19 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 }
 
                 sampleIndex++;
+
+                if (entry.AnalogValues.Count > 0)
+                {
+                    var isRawCounts = !logSession.RawAdcCodesScaled
+                                      && entry.SourceAnalogValueUnit == SdCardAnalogValueUnit.RawAdcCodes;
+                    logIsRawCounts ??= isRawCounts;
+                    if (isRawCounts != logIsRawCounts)
+                    {
+                        otherUnit += entry.AnalogValues.Count;
+                        continue;
+                    }
+                }
+
                 timestampQuality.Observe(entry);
 
                 if (analogChannels == null && entry.AnalogValues.Count > 0)
@@ -1285,11 +1318,6 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     (analogChannels, analogSource) = ResolveAnalogChannels(
                         entry.AnalogValues.Count, entry.AnalogChannelNumbers, hints.DeviceAnalogPortCount);
                     LogAnalogChannels(logSession.FileName, entry.AnalogValues.Count, analogChannels, analogSource);
-                }
-
-                if (entry.AnalogValues.Count > 0 && entry.SourceAnalogValueUnit != SdCardAnalogValueUnit.RawAdcCodes)
-                {
-                    allValuesAreRawCodes = false;
                 }
 
                 // A JSON log names the channels reading by reading, so each entry's own list wins.
@@ -1319,7 +1347,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     var value = entry.AnalogValues[i];
                     if (ScaleFor(channel) is { } scale)
                     {
-                        if (entry.SourceAnalogValueUnit == SdCardAnalogValueUnit.RawAdcCodes && !logSession.RawAdcCodesScaled)
+                        if (RawCounts())
                         {
                             // The expression is for volts, and this value is a raw count (#801).
                             scalingNotUsed = true;
@@ -1450,7 +1478,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 
         // Every channel with a colour got at least one sample: a colour is given on first use.
         return (samplesProcessed, readingsDropped, channelColors.Count, analogSource, RawCounts(),
-            new ScalingOutcome(scalingNotUsed, scaleRejected, firstRejection));
+            new ScalingOutcome(scalingNotUsed, scaleRejected, firstRejection, otherUnit));
     }
 
     /// <summary>Writes where an import's analog names came from (#777).</summary>
@@ -1872,6 +1900,12 @@ public sealed class SdCardImportResult
     /// valid result for them (#1345).
     /// </summary>
     public long ReadingsNotScaled { get; init; }
+
+    /// <summary>
+    /// <see cref="OutcomeGuidance"/> says that values of this log are not scaled or are left out for
+    /// their scale or unit (#1345), so an Import All must name the log beside it.
+    /// </summary>
+    public bool GuidanceNamesFile { get; init; }
 
     /// <summary>Core discarded an incomplete final record. Keep all preceding complete samples.</summary>
     public bool TruncatedFinalRow { get; init; }

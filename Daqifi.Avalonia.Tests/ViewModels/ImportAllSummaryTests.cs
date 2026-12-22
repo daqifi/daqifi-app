@@ -50,6 +50,26 @@ public class ImportAllSummaryTests
             summary);
     }
 
+    /// <summary>
+    /// Values with no scale look like scaled ones, so the summary names their logs (review of
+    /// PR #1350), with the limit that the other lists have.
+    /// </summary>
+    [Fact]
+    public void A_notice_about_scaling_names_its_files()
+    {
+        var outcome = new ImportAllOutcome { TotalCount = 8, ImportedCount = 8 };
+        outcome.RecordNotice("other");
+        for (var i = 1; i <= 7; i++)
+        {
+            outcome.RecordNotice("not scaled", $"LOG_{i}.bin");
+        }
+
+        Assert.Equal(
+            "Imported 8 of 8 files.\n\nother\n\nnot scaled\n  • LOG_1.bin\n  • LOG_2.bin\n  • LOG_3.bin" +
+            "\n  • LOG_4.bin\n  • LOG_5.bin\n  • ...and 2 more",
+            DeviceLogsViewModel.BuildImportAllSummary(outcome));
+    }
+
     [Fact]
     public void Partial_files_are_identified_individually_without_repeating_the_warning()
     {

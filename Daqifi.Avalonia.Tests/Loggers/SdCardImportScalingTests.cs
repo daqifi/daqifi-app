@@ -100,6 +100,7 @@ public sealed class SdCardImportScalingTests : IDisposable
         Assert.Equal(Volts(0), ValuesOf(result, "AI0"));
         Assert.All(ListOf(result.Session.ID), channel => Assert.False(channel.Scaled));
         Assert.Equal(told, result.OutcomeGuidance.Contains(SdCardSessionImporter.NoRecordOfScaling, StringComparison.Ordinal));
+        Assert.Equal(told, result.GuidanceNamesFile);
     }
 
     /// <summary>The record says that nothing was scaled, so scaling that is on now is no news.</summary>
@@ -151,6 +152,47 @@ public sealed class SdCardImportScalingTests : IDisposable
         Assert.All(ListOf(result.Session.ID), channel => Assert.False(channel.Scaled));
         Assert.Contains(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
         Assert.Contains(SdCardSessionImporter.RecordedScalingNotUsed, result.OutcomeGuidance, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A log with raw counts and volts, and no calibration, keeps only the unit it starts in: a column
+    /// must not have both (review of PR #1350). The other unit starts after a batch is committed.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_log_with_two_units_keeps_the_unit_it_starts_in(bool rawFirst)
+    {
+        const int first = SdCardSessionImporter.BatchSize + 10;
+        var log = new SdCardLogSession(FileName, DateTime.UtcNow, null, Mixed());
+
+        var result = await Importer().ImportSessionAsync(
+            log, progress: null, CancellationToken.None,
+            new SdCardSessionImporter.ImportChannelHints(Scales: new Dictionary<int, string> { [0] = Scale }));
+
+        Assert.Equal(Enumerable.Repeat(rawFirst ? 1000.0 : 25.0, first), ValuesOf(result, "AI0"));
+        Assert.Equal(!rawFirst, Assert.Single(ListOf(result.Session.ID)).Scaled);
+        using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
+        Assert.Equal(rawFirst, context.Sessions.Single(s => s.ID == result.Session.ID).AnalogValuesAreRawCounts);
+        Assert.Contains(SdCardSessionImporter.OtherUnitLeftOut, result.OutcomeGuidance, StringComparison.Ordinal);
+        Assert.True(result.GuidanceNamesFile);
+
+        async IAsyncEnumerable<SdCardLogEntry> Mixed()
+        {
+            for (var i = 0; i < first + 20; i++)
+            {
+                var raw = rawFirst == i < first;
+                yield return new SdCardLogEntry
+                {
+                    Timestamp = new DateTime(2026, 12, 21).AddMilliseconds(i * 10),
+                    AnalogValues = [raw ? 1000 : 2],
+                    DigitalData = 0,
+                    AnalogTimestamps = null,
+                    SourceAnalogValueUnit = raw ? SdCardAnalogValueUnit.RawAdcCodes : SdCardAnalogValueUnit.Volts,
+                };
+                await Task.Yield();
+            }
+        }
     }
 
     /// <summary>
