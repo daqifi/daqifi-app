@@ -212,6 +212,16 @@
             <Setter Property="CaretBrush"               Value="{StaticResource TextPrimary}"/>
         </Style>
 
+        <!-- One frame, the Border's: the theme draws its own frame and fill inside it when the box
+             has the focus or the pointer (#1317). -->
+        <Style Selector="Border.darkTextField:focus-within">
+            <Setter Property="BorderBrush"     Value="{StaticResource Accent}"/>
+        </Style>
+        <Style Selector="TextBox.darkTextBox /template/ Border#PART_BorderElement">
+            <Setter Property="Background"      Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+
         <!-- ── Device tile list (upstream keyed ListBox style → class) ── -->
         <Style Selector="ListBox.tileList">
             <Setter Property="Background"      Value="Transparent"/>
@@ -376,7 +386,8 @@
                     <StackPanel Grid.Row="0" VerticalAlignment="Top">
                         <TextBlock Text="IP ADDRESS" Classes="fieldLabel"/>
                         <Border Classes="darkTextField">
-                            <TextBox Text="{Binding ManualIpAddress}"
+                            <TextBox x:Name="ManualIpBox"
+                                     Text="{Binding ManualIpAddress}"
                                      AutomationProperties.AutomationId="ManualIpInput"
                                      AutomationProperties.Name="IP address"
                                      Classes="darkTextBox"/>
@@ -404,6 +415,7 @@
                             <Button Grid.Column="1"
                                     AutomationProperties.AutomationId="ConnectButton_Manual"
                                     Theme="{StaticResource AccentPillButton}"
+                                    Click="ManualConnect_Click"
                                     Command="{Binding ConnectManualWifiCommand}"
                                     Content="Connect"/>
                         </Grid>
@@ -563,7 +575,8 @@
                              OS's port name (#986). -->
                         <TextBlock Text="PORT" Classes="fieldLabel"/>
                         <Border Classes="darkTextField">
-                            <TextBox Text="{Binding ManualPortName}"
+                            <TextBox x:Name="ManualPortBox"
+                                     Text="{Binding ManualPortName}"
                                      AutomationProperties.AutomationId="ManualPortInput"
                                      AutomationProperties.Name="Port"
                                      Classes="darkTextBox"/>
@@ -591,6 +604,7 @@
                             <Button Grid.Column="1"
                                     AutomationProperties.AutomationId="ConnectButton_ManualSerial"
                                     Theme="{StaticResource AccentPillButton}"
+                                    Click="ManualConnect_Click"
                                     Command="{Binding ConnectManualSerialCommand}"
                                     Content="Connect"/>
                         </Grid>

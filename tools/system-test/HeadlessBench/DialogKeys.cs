@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device;
@@ -18,7 +19,7 @@ using Daqifi.Desktop.ViewModels;
 
 internal static partial class HeadlessBench
 {
-    // #1306. Return and Escape in the real connect dialog and message boxes, with real key events.
+    // #1306, #1317. Return and Escape in the real connect dialog and message boxes, with real key events.
     // Only the connect itself is replaced, through the view model's own test seam, and discovery
     // never starts, so nothing here opens a port or a socket.
     private static void RunDialogKeysCheck(Window main)
@@ -88,6 +89,19 @@ internal static partial class HeadlessBench
                     empty.Press(Key.Enter, PhysicalKey.Enter);
                     PumpFor(TimeSpan.FromMilliseconds(100));
                     Expect(empty.Connects == 0 && !empty.Closed, $"{tabs[tab]}: Return with nothing to connect did something");
+                    if (tabs[tab].StartsWith("Manual", StringComparison.Ordinal))
+                    {
+                        ExpectEmptyBoxMessage(empty, $"{tabs[tab]}: Return with an empty box");
+                    }
+                }
+                if (tabs[tab].StartsWith("Manual", StringComparison.Ordinal))
+                {
+                    using var click = new ConnectRig(main, tab, "nothing", withDevice: false);
+                    Click(click.Dialog, click.VisibleButton());
+                    PumpFor(TimeSpan.FromMilliseconds(100));
+                    Expect(click.Connects == 0 && !click.Closed, $"{tabs[tab]}: Connect with an empty box did something");
+                    ExpectEmptyBoxMessage(click, $"{tabs[tab]}: Connect with an empty box");
+                    Capture(click.Dialog, $"t1-connect-manual-{(tab == 1 ? "wifi" : "usb")}");
                 }
                 using (var button = new ConnectRig(main, tab, "content"))
                 {
@@ -137,6 +151,23 @@ internal static partial class HeadlessBench
         Step(1, "EXPORT-FAIL", "dialog-keys", failures.Count == 0,
             $"{checks} checks of Return and Escape in the connect dialog and the message boxes: " +
             (failures.Count == 0 ? "all passed" : string.Join("; ", failures)), shot);
+
+        // #1317. The message shows, the box has the focus, and only the outer frame shows it.
+        void ExpectEmptyBoxMessage(ConnectRig rig, string name)
+        {
+            var error = rig.Vm.SelectedTabIndex == 1 ? rig.Vm.ManualWifiError : rig.Vm.ManualPortError;
+            Expect(error?.StartsWith("Enter the ", StringComparison.Ordinal) == true
+                   && rig.Dialog.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible && t.Text == error),
+                $"{name}: no message shows");
+            var box = rig.Dialog.GetVisualDescendants().OfType<TextBox>().Single(b => b.IsEffectivelyVisible);
+            Expect(box.IsFocused, $"{name}: the box does not have the focus");
+            var inner = box.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_BorderElement");
+            var outer = box.FindAncestorOfType<Border>();
+            Expect(inner.BorderThickness == default && inner.Background is ISolidColorBrush { Color.A: 0 },
+                $"{name}: the box draws a second frame ({inner.BorderThickness}, {inner.Background})");
+            Expect(Equals((outer?.BorderBrush as ISolidColorBrush)?.Color, Color.Parse("#119EDA")),
+                $"{name}: the frame is not blue ({outer?.BorderBrush})");
+        }
 
         // The answer the key gave, or null when the box stays open.
         MessageBoxResult? Answer(Window box, Key key, PhysicalKey physical, bool focusText = false)
