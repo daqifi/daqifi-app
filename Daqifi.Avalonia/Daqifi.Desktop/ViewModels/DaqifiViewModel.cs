@@ -361,7 +361,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.Plotter
     public PlotLogger Plotter { get; private set; }
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DbLogger
-    public DatabaseLogger DbLogger { get; private set; }
+    public DatabaseLogger DbLogger { get; internal set; }
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SummaryLogger
     public SummaryLogger SummaryLogger { get; private set; }
 
@@ -3778,6 +3778,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     private readonly SessionStoreGate _sessionStore = new();
 
+    /// <summary>The UI thread. A test can replace it.</summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
+
     /// <summary>
     /// Re-raises the session-collection notifications on the UI thread. The list view model calls this
     /// off the UI thread (from a collection-changed callback or after a background delete), so this
@@ -3786,9 +3789,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.NotifyLoggingSessionsChanged
     void ILoggingSessionListHost.NotifyLoggingSessionsChanged()
     {
-        if (!Dispatcher.UIThread.CheckAccess())
+        if (!UiThread.IsCurrent)
         {
-            _ = Dispatcher.UIThread.InvokeAsync(NotifyLoggingSessionsChanged);
+            _ = UiThread.InvokeAsync(NotifyLoggingSessionsChanged);
             return;
         }
 
@@ -3814,7 +3817,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // confirmation was open (#680 review). Nothing was deleted. Show what is stored at that ID
             // now; the list view model tells the user. Posted, because this runs off the UI thread.
             var id = session.ID;
-            Dispatcher.UIThread.Post(() => LoggingManager.Instance.ApplyPersistedSessionChanges([id], [id]));
+            UiThread.Post(() => LoggingManager.Instance.ApplyPersistedSessionChanges([id], [id]));
             throw;
         }
     }
@@ -3823,7 +3826,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// The plot found that another window deleted the recording to show. The list shows what is stored
     /// at that ID now, and one sentence says why the plot is empty.
     /// </summary>
-    private void OnPlottedRecordingGone(int sessionId) => Dispatcher.UIThread.Post(async () =>
+    internal void OnPlottedRecordingGone(int sessionId) => UiThread.Post(async () =>
     {
         try
         {
