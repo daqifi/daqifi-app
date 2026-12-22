@@ -221,6 +221,25 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.Equal(MobileDeviceSheetViewModel.LogToDeviceNeedsUsbText, sheet.LogToDeviceUnavailableText);
     }
 
+    /// <summary>The sheet scrolls to the refusal when its text changes, so a second tap must change it.</summary>
+    [Fact]
+    public void A_logging_mode_that_is_refused_again_shows_the_reason_again()
+    {
+        var sheet = OpenSheet();
+        sheet.SelectLogToDeviceCommand.Execute(null);
+        var reason = sheet.LoggingModeError;
+        Assert.NotNull(reason);
+        var shown = new List<string?>();
+        sheet.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(sheet.LoggingModeError)) { shown.Add(sheet.LoggingModeError); }
+        };
+
+        sheet.SelectLogToDeviceCommand.Execute(null);
+
+        Assert.Equal([null, reason], shown);
+    }
+
     [Fact]
     public void Log_to_device_over_USB_switches_the_device_and_the_start_button()
     {
