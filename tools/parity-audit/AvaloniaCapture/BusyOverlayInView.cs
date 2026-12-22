@@ -51,7 +51,7 @@ internal static partial class AvaloniaCapture
                         vm.BusyMessage = share ? $"Preparing to share… {percent}%" : "Deleting…";
                         Pump();
 
-                        var problem = BusyOverlayProblem(view, share ? "LoggedSessionsCancelButton" : null, share ? percent : null);
+                        var problem = BusyOverlayProblem(view, vm.BusyMessage, share ? "LoggedSessionsCancelButton" : null, share ? percent : null);
                         if (problem is not null) { _failed = true; }
                         var label = $"{width}x{height} (pane {view.Bounds.Width:0}x{view.Bounds.Height:0}) " +
                                     $"font {scale.ToString("0.0", CultureInfo.InvariantCulture)} {(share ? "share" : "delete")}";
@@ -86,8 +86,8 @@ internal static partial class AvaloniaCapture
 
     /// <summary>What is wrong with the busy cover of a phone pane, or null. <paramref name="cancelId"/> is
     /// null for an operation with no Cancel, and <paramref name="percent"/> for one with no percentage:
-    /// its bar must move, and a small pane can show the bar and Cancel without the message.</summary>
-    private static string? BusyOverlayProblem(Control pane, string? cancelId, int? percent)
+    /// its bar must move. Only a small pane can show the short text and not the message.</summary>
+    private static string? BusyOverlayProblem(Control pane, string message, string? cancelId, int? percent)
     {
         var card = pane.GetVisualDescendants().OfType<Border>().SingleOrDefault(b => b.Name == "BusyCard" && b.IsEffectivelyVisible);
         if (card is not { Background: ISolidColorBrush { Color.A: 255, Opacity: 1 } }) { return "no card hides the rows below"; }
@@ -96,11 +96,12 @@ internal static partial class AvaloniaCapture
         var bar = card.GetVisualDescendants().OfType<ProgressBar>().Single();
         var cancel = card.GetVisualDescendants().OfType<Button>().SingleOrDefault(b => b.IsEffectivelyVisible);
         var texts = card.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("busyText") && t.IsEffectivelyVisible).ToList();
-        var small = pane.Bounds.Height <= 160 || (pane.Bounds.Height <= 230 && pane.Bounds.Width <= 300);
-        if (texts.Count != 1 && !(texts.Count == 0 && small && cancelId is not null && percent is null)) { return $"{texts.Count} texts show"; }
-        var text = texts.SingleOrDefault();
+        var small = pane.Bounds.Height <= 160 || (pane.Bounds.Height <= 260 && pane.Bounds.Width <= 300);
+        if (texts is not [var text]) { return $"{texts.Count} texts show"; }
+        var shortText = percent is null ? message.Split(' ')[0].TrimEnd('.', '…') + "…" : $"{percent}%";
+        if (text.Text != message && !(small && text.Text == shortText)) { return $"the text is '{text.Text}'"; }
         // A TextBlock drops the lines that have no room, so compare the text that it draws too.
-        if (text is not null && (text.TextLayout.Width > text.Bounds.Width + 1 || NoSpaces(ShownText(text)) != NoSpaces(text.Text)))
+        if (text.TextLayout.Width > text.Bounds.Width + 1 || NoSpaces(ShownText(text)) != NoSpaces(text.Text))
         {
             return $"the text '{text.Text}' is cut";
         }
@@ -120,7 +121,6 @@ internal static partial class AvaloniaCapture
         }
 
         if (percent is null) { return bar.IsIndeterminate ? null : "the bar does not move"; }
-        if (text?.Text?.EndsWith($"{percent}%", StringComparison.Ordinal) != true) { return $"the text is '{text?.Text}'"; }
         if (bar.IsIndeterminate) { return "the bar moves from side to side"; }
         var filled = bar.GetVisualDescendants().OfType<Border>().SingleOrDefault(b => b.Name == "PART_Indicator");
         if (filled is null) { return "the bar has no PART_Indicator"; }
@@ -131,6 +131,6 @@ internal static partial class AvaloniaCapture
     private static string NoSpaces(string? text) => string.Concat((text ?? "").Where(c => !char.IsWhiteSpace(c)));
 
     private static bool IsInside(Control part, Control whole) =>
-        part.TranslatePoint(default, whole) is { } at
-        && new Rect(whole.Bounds.Size).Inflate(0.5).Contains(new Rect(at, part.Bounds.Size));
+        part.TransformToVisual(whole) is { } place
+        && new Rect(whole.Bounds.Size).Inflate(0.5).Contains(new Rect(part.Bounds.Size).TransformToAABB(place));
 }

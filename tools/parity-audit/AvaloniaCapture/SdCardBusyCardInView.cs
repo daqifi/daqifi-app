@@ -12,7 +12,7 @@ internal static partial class AvaloniaCapture
     // ---- Mobile: the busy cover of the DAQiFi SD CARD page is a solid card (#1347) ----
     //
     // The list showed through the text and Cancel, because the cover had no card. This check poses the
-    // longest message of an import, and a refresh, over a list of logs on the real shell, from 412x915
+    // messages of an import, a CSV export and a refresh over a list of logs on the real shell, from 412x915
     // down to 220x220 (the smallest window of Android) at font scale 1.0 and 1.3. The cover must pass
     // the rules of BusyOverlayInView.cs. It saves no screen.
     private static void CheckSdCardBusyCardInView(MobileMainView mobile, Window host)
@@ -49,12 +49,15 @@ internal static partial class AvaloniaCapture
             foreach (var scale in new[] { FontScale.Min, FontScale.Max })
             {
                 FontScale.ApplyToApplication(scale);
-                foreach (var (width, height) in new[] { (412, 915), (820, 360), (740, 320), (326, 235), (240, 280), (240, 220), (221, 220), (220, 220) })
+                foreach (var (width, height) in new[] { (412, 915), (301, 740), (300, 740), (820, 360), (740, 320), (326, 235), (240, 280), (240, 220), (221, 220), (220, 220) })
                 {
                     Resize(host, width, height);
                     foreach (var (message, cancel) in new[]
                              {
                                  ("Importing log_20261212_102426.bin (P002) (12/78)... 145,360 samples", true),
+                                 ("Downloading log_20261212_102426.bin (P002)...", true),
+                                 // Cancel goes away before the copy into the selected file.
+                                 ("Saving log_20261212_102426.csv...", false),
                                  ("Refreshing files...", false),
                              })
                     {
@@ -63,10 +66,10 @@ internal static partial class AvaloniaCapture
                         logs.IsBusy = true;
                         Pump();
 
-                        var problem = BusyOverlayProblem(view, cancel ? "DeviceLogsCancelButton" : null, null);
+                        var problem = BusyOverlayProblem(view, message, cancel ? "DeviceLogsCancelButton" : null, null);
                         if (problem is not null) { _failed = true; }
                         var label = $"{width}x{height} (pane {view.Bounds.Width:0}x{view.Bounds.Height:0}) " +
-                                    $"font {scale.ToString("0.0", CultureInfo.InvariantCulture)} {(cancel ? "import" : "refresh")}";
+                                    $"font {scale.ToString("0.0", CultureInfo.InvariantCulture)} {message.Split(' ')[0]}";
                         Console.WriteLine(problem is null ? $"[OK]   {name} {label}" : $"[FAIL] {name} {label}: {problem}");
                         logs.IsBusy = false;
                     }
