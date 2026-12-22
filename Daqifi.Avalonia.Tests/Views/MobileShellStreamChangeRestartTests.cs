@@ -68,7 +68,6 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
         device.AttachCore(core);
         device.SyncFromCore(core);
         device.DeviceSerialNo = serial;   // after the sync, so a saved profile matches this device again
-        device.MarshalChannelNotification = notify => notify();
         return (transport, core, device);
     }
 

@@ -213,6 +213,26 @@ public class DeleteSessionFailureTests
     }
 
     /// <summary>
+    /// Another window can still record the session: nothing goes, the row stays, and one sentence says
+    /// what to do.
+    /// </summary>
+    [Fact]
+    public async Task DeleteSession_WhenAnotherWindowMayStillRecordIt_KeepsItAndSaysWhatToDo()
+    {
+        var session = new LoggingSession(7, "Session_7");
+        var logger = new RecordingAppLogger();
+        var host = new RecordingHost(session) { DeleteFailure = new SessionNotFinishedException(7) };
+
+        await NewListViewModel(host, logger).DeleteSessionAsync(session);
+
+        var shown = Assert.Single(host.MessagesShown);
+        Assert.Equal("Recording Not Finished", shown.Title);
+        Assert.Contains("Stop the recording there, or close that window", shown.Message, StringComparison.Ordinal);
+        Assert.Same(session, Assert.Single(host.LoggingSessions));
+        Assert.Empty(logger.Errors);
+    }
+
+    /// <summary>
     /// The single-session path never touches the logging context or the database path — only the
     /// delete-all purge does — so both are supplied as tripwires rather than as working values.
     /// </summary>
@@ -267,7 +287,7 @@ public class DeleteSessionFailureTests
 
         public LoggingSession SelectedLoggingSession { set { } }
 
-        public int? DisplayedSessionId => null;
+        public LoggingSession? DisplayedSession => null;
 
         public bool IsLoggingSessionSettingsOpen { set { } }
 

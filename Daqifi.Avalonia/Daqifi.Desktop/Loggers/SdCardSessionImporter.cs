@@ -5,8 +5,6 @@
 
 using System.Globalization;
 using System.IO;
-using System.Runtime.CompilerServices;
-using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
@@ -65,21 +63,10 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     private readonly IAppLogger _logger;
     private readonly SdCardLogChannelStore _channelStore;
 
-    /// <summary>
-    /// How long the desktop waits for the device to deliver more of an SD card file before it
-    /// gives up. The deadline is reset on every chunk received, so this bounds a stall, not the
-    /// total transfer — a large file downloading steadily is never cut off.
-    ///
-    /// Deliberately longer than Core's own empty-transfer retry window (~50s observed): when the
-    /// SD subsystem is wedged, Core's typed SdCardEmptyTransferException carries a better message
-    /// than a bare timeout, so it must be allowed to win the race. This watchdog is the backstop
-    /// for the case Core cannot detect — a transfer that simply never completes, which otherwise
-    /// left the UI sitting on a busy overlay indefinitely (issue #754).
-    /// </summary>
-    // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT
-    internal static readonly TimeSpan DOWNLOAD_STALL_TIMEOUT = TimeSpan.FromSeconds(90);
+    /// <inheritdoc cref="SdCardFileDownloader.DefaultStallTimeout"/>
+    internal static readonly TimeSpan DOWNLOAD_STALL_TIMEOUT = SdCardFileDownloader.DefaultStallTimeout;
 
-    private readonly TimeSpan _downloadStallTimeout;
+    private readonly SdCardFileDownloader _downloader;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SdCardSessionImporter"/> class.
@@ -103,8 +90,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         SdCardLogChannelStore? channelStore = null)
     {
         _loggingContext = loggingContext;
-        _downloadStallTimeout = downloadStallTimeout;
         _logger = logger ?? AppLogger.Instance;
+        _downloader = new SdCardFileDownloader(_logger, downloadStallTimeout);
         _channelStore = channelStore ?? SdCardLogChannelStore.Default;
     }
 
@@ -198,10 +185,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         var deviceHasScaling = device.DataChannels.ToList()
             .Any(channel => channel is { IsAnalog: true, AppliesScaling: true });
 
-        // Download to temp file, bounded by a stall watchdog. Core exposes no timeout on either
-        // public DownloadSdCardFileAsync overload, so the desktop has to impose the bound itself or
-        // a silent device leaves the import hanging forever (issue #754).
-        var downloadResult = await DownloadAfterACancelAsync(device, fileName, progress, ct);
+        var downloadResult = await _downloader.DownloadAsync(device, fileName, progress, ct);
         progress?.Report(new ImportProgress(0, null)); // The download is over; the parse starts.
 
         if (string.IsNullOrEmpty(downloadResult.FilePath))
@@ -369,314 +353,6 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         }
     }
 
-    /// <summary>
-    /// How long after this app cancelled a download on a device a busy refusal from Core is taken
-    /// as that download still unwinding (#1252), and how often the new download is tried again in
-    /// that time.
-    /// </summary>
-    internal static readonly TimeSpan BusyAfterCancelWindow = TimeSpan.FromSeconds(5);
-    internal static readonly TimeSpan BusyAfterCancelRetryInterval = TimeSpan.FromMilliseconds(200);
-
-    /// <summary>
-    /// How long after this app cancelled a download on a device a failed echo-off step full of
-    /// device output is taken as the rest of the cancelled file still arriving (#1252,
-    /// daqifi-core#1215). The board sends the whole file whatever the host does; after a cancel
-    /// about halfway into a 7.5 MB file, the rest took between 13 and 20 s. This is the limit, not
-    /// the wait: each try ends as soon as the link is quiet and echo-off is confirmed.
-    /// </summary>
-    internal static readonly TimeSpan TrailingFileAfterCancelWindow = TimeSpan.FromMinutes(2);
-
-    // When this app last cancelled a download on each device. Weak, so a device that goes away is
-    // not kept alive by it.
-    private static readonly ConditionalWeakTable<IStreamingDevice, StrongBox<long>>
-        CancelledDownloads = new();
-
-    /// <summary>
-    /// Downloads as <see cref="DownloadWithStallWatchdogAsync"/> does, and tries again while a
-    /// download that the user cancelled on this device has not finished on the board. Two cases
-    /// (both daqifi-core#1215, Core 2.2.0):
-    /// <list type="bullet">
-    /// <item><description>
-    /// Core refuses a new download with <see cref="SdCardBusyException"/> until the cancelled
-    /// transfer's worker returns from its read, which on USB takes up to one 500 ms read. Tried
-    /// again only in <see cref="BusyAfterCancelWindow"/>: any other busy refusal (a log, a format)
-    /// reaches the caller at once, as before.
-    /// </description></item>
-    /// <item><description>
-    /// The board keeps sending the rest of the cancelled file. The next download's echo-off step
-    /// reads those bytes as its answer, and Core fails it with
-    /// <see cref="Daqifi.Core.Device.DeviceCommandFailedException"/> after about 14 s (bench, PR #1259). Each such try
-    /// takes in more of the file, so the next try finds a quieter link. Tried again only in
-    /// <see cref="TrailingFileAfterCancelWindow"/>, only for the echo-off command, and only when the
-    /// device did answer something: a silent device is a real fault and reaches the caller at once.
-    /// </description></item>
-    /// </list>
-    /// The user's Cancel stops the wait as it stops the download.
-    /// </summary>
-    private async Task<SdCardDownloadResult> DownloadAfterACancelAsync(
-        IStreamingDevice device, string fileName, IProgress<ImportProgress>? progress, CancellationToken ct)
-    {
-        while (true)
-        {
-            try
-            {
-                var result = await DownloadWithStallWatchdogAsync(device, fileName, progress, ct);
-                CancelledDownloads.Remove(device);
-                return result;
-            }
-            catch (SdCardBusyException) when (SinceTheLastCancel(device) < BusyAfterCancelWindow)
-            {
-                _logger.Information($"The SD card of {device.DeviceSerialNo} is still busy with a cancelled download; trying '{fileName}' again.");
-                await Task.Delay(BusyAfterCancelRetryInterval, ct);
-            }
-            catch (Daqifi.Core.Device.DeviceCommandFailedException ex) when (IsTheRestOfACancelledFile(device, ex))
-            {
-                _logger.Information($"{device.DeviceSerialNo} still sends the rest of a cancelled download ({ex.RawDeviceResponse.Sum(line => line.Length)} characters in the answer to '{ex.Command}'); trying '{fileName}' again.");
-                await Task.Delay(BusyAfterCancelRetryInterval, ct);
-            }
-        }
-    }
-
-    private static TimeSpan SinceTheLastCancel(IStreamingDevice device)
-        => CancelledDownloads.TryGetValue(device, out var at)
-            ? System.Diagnostics.Stopwatch.GetElapsedTime(Volatile.Read(ref at.Value))
-            : TimeSpan.MaxValue;
-
-    private static bool IsTheRestOfACancelledFile(IStreamingDevice device, Daqifi.Core.Device.DeviceCommandFailedException ex)
-        => ex.ErrorCode == null
-            && ex.Command == ScpiMessageProducer.DisableDeviceEcho.Data
-            && ex.RawDeviceResponse.Count > 0
-            && SinceTheLastCancel(device) < TrailingFileAfterCancelWindow;
-
-    private static SdCardDownloadCancelledException DownloadCancelled(
-        IStreamingDevice device, string fileName, Exception inner, CancellationToken ct)
-    {
-        CancelledDownloads.AddOrUpdate(device, new StrongBox<long>(System.Diagnostics.Stopwatch.GetTimestamp()));
-        return new SdCardDownloadCancelledException(fileName, inner, ct);
-    }
-
-    /// <summary>
-    /// Downloads <paramref name="fileName"/> while watching for a stalled transfer: the deadline
-    /// restarts every time the device delivers another chunk, so only a device that goes quiet
-    /// trips it.
-    /// </summary>
-    /// <exception cref="SdCardTransferStalledException">
-    /// Thrown when no data arrives for <see cref="_downloadStallTimeout"/>, or when Core abandons
-    /// the download on its own hard deadline. Core's own stalls — a transport that returned an
-    /// empty read or closed — already arrive as this type and pass through untouched, carrying the
-    /// <see cref="SdCardTransferStalledException.Reason"/> that decides what the user is told.
-    /// The reason is <see cref="SdCardTransferStallReason.TransportClosed"/> when the device
-    /// reports its connection lost or is disconnected during the download, or is no longer
-    /// connected when the download runs out of time (#890).
-    /// </exception>
-    // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.DownloadWithStallWatchdogAsync
-    internal async Task<SdCardDownloadResult> DownloadWithStallWatchdogAsync(
-        IStreamingDevice device,
-        string fileName,
-        IProgress<ImportProgress>? progress,
-        CancellationToken ct)
-    {
-        using var stallCts = new CancellationTokenSource();
-
-        // Cancelled when the device goes away during the download (#890): Core reports the
-        // connection lost (a USB unplug, known in about 2 s), or the user disconnects it, which
-        // raises no ConnectionLost, only an IsConnected change. Before this nothing told the
-        // download, so it ran on to the stall deadline and then told the user to power-cycle a
-        // device whose cable came out. Core races the transfer against this token, so the
-        // download ends at once even when its worker is parked in serial I/O.
-        using var connectionLostCts = new CancellationTokenSource();
-        void CancelOnDrop()
-        {
-            // ConnectionLost is raised on Core's transport thread, and ConnectionManager's
-            // teardown handler is on the same event. CancelAsync runs the download's unwind on the
-            // pool, not here, and nothing may throw into the event: that would stop the teardown.
-            try
-            {
-                _ = connectionLostCts.CancelAsync();
-            }
-            catch (ObjectDisposedException)
-            {
-                // The download already ended; nothing is left to cancel.
-            }
-        }
-
-        // A drop raises ConnectionLost before anything cancels the download; the user's
-        // DISCONNECT never raises it. So this tells the two apart for the message.
-        var dropped = false;
-        void OnConnectionLost(object? sender, ConnectionLostEventArgs e)
-        {
-            Volatile.Write(ref dropped, true);
-            CancelOnDrop();
-        }
-
-        void OnPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-        {
-            if (e.PropertyName == nameof(IStreamingDevice.IsConnected) && !device.IsConnected)
-            {
-                CancelOnDrop();
-            }
-        }
-
-        var notifier = device as System.ComponentModel.INotifyPropertyChanged;
-
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
-            ct, stallCts.Token, connectionLostCts.Token);
-
-        // How much of the file arrived before it stalled, so the stall report carries the same
-        // diagnostic Core's own stalls do. Written from the progress callback and read from the
-        // catch blocks, which can be different threads.
-        long bytesReceived = 0;
-        var elapsed = System.Diagnostics.Stopwatch.StartNew();
-
-        stallCts.CancelAfter(_downloadStallTimeout);
-        var transferProgress = new SynchronousProgress<SdCardTransferProgress>(report =>
-        {
-            // Another chunk arrived, so the device is alive — restart the deadline.
-            Volatile.Write(ref bytesReceived, report.BytesReceived);
-
-            try
-            {
-                stallCts.CancelAfter(_downloadStallTimeout);
-            }
-            catch (ObjectDisposedException)
-            {
-                // The download already finished and disposed the source; nothing left to extend.
-            }
-
-            progress?.Report(ImportProgress.Downloading(report.BytesReceived));
-        });
-
-        device.ConnectionLost += OnConnectionLost;
-        if (notifier != null)
-        {
-            notifier.PropertyChanged += OnPropertyChanged;
-        }
-
-        try
-        {
-            // A drop just before the subscriptions raised no event here, so ask once.
-            if (!device.IsConnected)
-            {
-                Volatile.Write(ref dropped, true);
-                connectionLostCts.Cancel();
-            }
-
-            return await device.DownloadSdCardFileAsync(fileName, transferProgress, linkedCts.Token);
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested
-            && (connectionLostCts.IsCancellationRequested || ex is Daqifi.Core.Device.DeviceNotConnectedException))
-        {
-            // DeviceNotConnectedException: the user's DISCONNECT disposes the Core device, and the
-            // download can throw this ("disposing or disconnecting") before the IsConnected change
-            // reaches the handler above. A drop raises ConnectionLost first, so `dropped` still
-            // tells the two apart.
-            // Whatever the download threw after the device went away (the cancel above, a
-            // transport fault, a stall), that is the cause. The user must be told that, not that
-            // the device stopped responding. A user cancel still wins.
-            if (!Volatile.Read(ref dropped))
-            {
-                throw new SdCardImportDisconnectedException(fileName, ex);
-            }
-
-            throw new SdCardTransferStalledException(
-                fileName,
-                Volatile.Read(ref bytesReceived),
-                SdCardTransferStallReason.TransportClosed,
-                elapsed.Elapsed,
-                ex);
-        }
-        catch (OperationCanceledException) when (stallCts.IsCancellationRequested && !ct.IsCancellationRequested)
-        {
-            // Distinguish our watchdog from a caller-requested cancel: only the watchdog becomes a
-            // stall, so a genuine user cancel still propagates as OperationCanceledException.
-            //
-            // Reported as TransferTimeout rather than NoDataReceived because that is what it means
-            // to the classifier: the deadline this importer imposes on a transfer elapsed with the
-            // file incomplete. NoDataReceived is Core's ordinary per-read stall, which gives up in
-            // well under a second and says far less about the device (see SdCardFailureClassifier).
-            throw new SdCardTransferStalledException(
-                fileName,
-                Volatile.Read(ref bytesReceived),
-                StallReasonFor(device),
-                _downloadStallTimeout);
-        }
-        catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
-        {
-            // The user cancelled the download (#1252). Its own type, so the caller can say that the
-            // board may need a reconnect (daqifi-core#1215).
-            throw DownloadCancelled(device, fileName, ex, ct);
-        }
-        catch (TimeoutException ex)
-        {
-            // Core 2.0 reports its own overall download deadline as a typed
-            // SdCardTransferStalledException with Reason TransferTimeout (SdCardFileReceiver), so
-            // that case no longer comes through here. Core 1.7.0 surfaced it as a bare
-            // TimeoutException, which is why this catch was added. It stays as a guard: a transport
-            // read can still throw TimeoutException out of the download (issue #923).
-            // Unnormalised, that would fall through to the classifier's default arm — a Sentry issue
-            // plus "check the device connection" — the exact #754 regression this catch exists to
-            // prevent.
-            //
-            // Caught by type rather than by message, and deliberately not tied to one Core throw
-            // site. What makes the normalisation safe is the *scope*: a timeout out of the download
-            // call is by definition a transfer that did not complete, whereas a TimeoutException
-            // from anywhere else in the import says nothing about the SD card and must keep the
-            // generic Error path. Core's exception is preserved as the inner one.
-            //
-            // Note that Core's own typed stalls do not come through here at all:
-            // SdCardTransferStalledException derives from SdCardOperationException, not
-            // TimeoutException, so it propagates to the classifier untouched — with its Reason,
-            // which is the whole point of the type.
-            //
-            // A caller-requested cancel wins over all of that. Over serial the read does not
-            // observe the token, so pressing cancel can surface as a transport timeout rather than
-            // a cancellation — and reporting that back as a device fault would tell the user their
-            // hardware failed when in fact they stopped it themselves.
-            if (ct.IsCancellationRequested)
-            {
-                throw DownloadCancelled(device, fileName, ex, ct);
-            }
-
-            // The elapsed time, not the desktop's stall window: reaching a deadline here means
-            // progress kept arriving inside every one of this importer's windows, so reporting the
-            // window would misstate how long the user actually waited.
-            throw new SdCardTransferStalledException(
-                fileName,
-                Volatile.Read(ref bytesReceived),
-                StallReasonFor(device),
-                elapsed.Elapsed,
-                ex);
-        }
-        finally
-        {
-            device.ConnectionLost -= OnConnectionLost;
-            if (notifier != null)
-            {
-                notifier.PropertyChanged -= OnPropertyChanged;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Why a download that ran out of time stopped. A device that is no longer connected lost its
-    /// link (#890), and a power cycle does not fix that; a connected one stopped responding.
-    /// </summary>
-    private static SdCardTransferStallReason StallReasonFor(IStreamingDevice device) =>
-        device.IsConnected
-            ? SdCardTransferStallReason.TransferTimeout
-            : SdCardTransferStallReason.TransportClosed;
-
-    /// <summary>
-    /// An <see cref="IProgress{T}"/> that invokes its handler inline instead of posting to the
-    /// captured <see cref="SynchronizationContext"/> like <see cref="Progress{T}"/> does. The
-    /// stall watchdog must observe progress the moment it happens; a callback queued behind a
-    /// busy UI thread would let the deadline expire on a healthy transfer.
-    /// </summary>
-    private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
-    {
-        public void Report(T value) => handler(value);
-    }
-
     // Progress<T> posts asynchronously and could deliver the last report after the dialog.
     // Core reads the file while Samples is enumerated. Capture each report inline and use
     // the final one, including when a channel-width check causes a second parse.
@@ -762,7 +438,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             // not write a line per sample.
             _logger.Warning(
                 $"SD card import of '{logSession.FileName}' left out {readingsDropped:N0} reading(s) of NaN, " +
-                "which the database cannot store; every other reading was written.");
+                "which the database cannot store.");
         }
 
         if (scaling.Rejected > 0)
@@ -821,11 +497,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 : truncated || skipped > 0 ? "No complete readings could be recovered" : "The log contained no samples";
 
             sessionPersisted = false;
-            outcomeGuidance = RemoveSessions([session.ID])
-                ? $"{whyEmpty}, so no session was created."
-                : $"{whyEmpty}. The empty session entry it had already created "
-                  + "could not be removed, so it will appear in the session list as an incomplete "
-                  + "import until you delete it.";
+            outcomeGuidance = SdCardImportGuidance.NothingStored(whyEmpty, entryRemoved: RemoveSessions([session.ID]));
         }
         else
         {
@@ -835,71 +507,26 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             sessionPersisted = FinalizeSession(
                 session, samplesProcessed, SessionStatus.Complete, SessionNameFor(session, analogSource), rawCounts);
 
-            if (sessionPersisted)
-            {
-                outcomeGuidance = string.Empty;
-            }
-            else
-            {
-                // The samples are committed but the session could not be marked finished, so the
-                // row still reads as an import in progress. Reporting success here would put a
-                // session in the list that the next launch flags as incomplete with no
-                // explanation.
-                outcomeGuidance =
-                    "The samples were imported, but the session could not be recorded as finished. "
-                    + "It will appear in the session list as an incomplete import. Import the file "
-                    + "again for a complete session, then delete the incomplete one.";
-            }
-
-            if (readingsDropped > 0)
-            {
-                // Free of the count and the file name, like every other OutcomeGuidance sentence,
-                // so Import All reads it out once for a card of affected logs. The count is in the
-                // Warning above.
-                outcomeGuidance = outcomeGuidance.Length > 0
-                    ? $"{NaNReadingsLeftOut} {outcomeGuidance}"
-                    : NaNReadingsLeftOut;
-            }
-
-            // A channel name that is a guess must say so, or the user reads "AI0" as a fact (#777).
-            if (analogSource == AnalogChannelSource.Position)
-            {
-                outcomeGuidance = outcomeGuidance.Length > 0
-                    ? $"{AnalogNamesByPosition} {outcomeGuidance}"
-                    : AnalogNamesByPosition;
-            }
-
-            // Scaled and unscaled values look the same, so say which one this is (#1345).
-            var notScaled = scaling.NotUsed
-                || (hints is { Scales: null, DeviceHasScaling: true } && analogSource != AnalogChannelSource.None);
-            guidanceNamesFile = notScaled || scaling.Rejected > 0 || scaling.OtherUnit > 0;
-            if (scaling.OtherUnit > 0)
-            {
-                outcomeGuidance = $"{OtherUnitLeftOut} {outcomeGuidance}".TrimEnd();
-            }
-
-            if (scaling.Rejected > 0)
-            {
-                outcomeGuidance = $"{ReadingsNotScaledLeftOut} {outcomeGuidance}".TrimEnd();
-            }
-
-            if (notScaled)
-            {
-                var why = scaling.NotUsed ? RecordedScalingNotUsed : NoRecordOfScaling;
-                outcomeGuidance = $"{why} {outcomeGuidance}".TrimEnd();
-            }
-
-            // Counts must never read as volts (#801). The plot axis and the CSV header say so too.
             if (rawCounts)
             {
                 _logger.Warning(
                     $"SD card file '{logSession.FileName}' states no calibration and no connected device " +
                     "supplied one, so its analog values were stored as raw ADC counts, not volts.");
-                var countsReason = hints.SameNameInAnotherFolder ? SameNameRawCounts : CalibrationUnknownRawCounts;
-                outcomeGuidance = outcomeGuidance.Length > 0
-                    ? $"{countsReason} {outcomeGuidance}"
-                    : countsReason;
             }
+
+            var noRecordOfScaling = hints is { Scales: null, DeviceHasScaling: true } && analogSource != AnalogChannelSource.None;
+            guidanceNamesFile = scaling.NotUsed || noRecordOfScaling || scaling.Rejected > 0 || scaling.OtherUnit > 0;
+            outcomeGuidance = SdCardImportGuidance.Join(
+                !rawCounts ? null
+                    : hints.SameNameInAnotherFolder ? SdCardImportGuidance.SameNameRawCounts
+                    : SdCardImportGuidance.CalibrationUnknownRawCounts,
+                scaling.NotUsed ? SdCardImportGuidance.RecordedScalingNotUsed
+                    : noRecordOfScaling ? SdCardImportGuidance.NoRecordOfScaling : null,
+                scaling.Rejected > 0 ? SdCardImportGuidance.ReadingsNotScaledLeftOut : null,
+                scaling.OtherUnit > 0 ? SdCardImportGuidance.OtherUnitLeftOut : null,
+                analogSource == AnalogChannelSource.Position ? SdCardImportGuidance.AnalogNamesByPosition : null,
+                readingsDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
+                sessionPersisted ? null : SdCardImportGuidance.SessionNotFinished);
         }
 
         return new SdCardImportResult
@@ -917,52 +544,6 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             GuidanceNamesFile = guidanceNamesFile
         };
     }
-
-    /// <summary>
-    /// What the user is told when a log's values were kept as raw counts because another folder
-    /// holds a log of the same name (#1085). Not <see cref="CalibrationUnknownRawCounts"/>: this log
-    /// was read through the device that recorded it, and the reason is the name.
-    /// </summary>
-    internal const string SameNameRawCounts =
-        "Another folder on the SD card holds a log with the same name, so the app cannot tell which "
-        + "channels this log recorded. Its values are raw counts, not volts.";
-
-    /// <summary>What the user is told when an import left out NaN readings but kept the rest.</summary>
-    private const string NaNReadingsLeftOut =
-        "Some readings in the log were NaN (they had no numeric value) and were left out; "
-        + "every other reading was imported.";
-
-    /// <summary>
-    /// What the user is told when the app has no record of the scaling of a log and the device has a
-    /// channel with SCALING on now (#1345): the log is from another computer, or from before the app
-    /// kept the scaling.
-    /// </summary>
-    internal const string NoRecordOfScaling =
-        "The log was imported without scaling: the app has no record of the scale expressions that "
-        + "were on during the recording.";
-
-    /// <summary>What the user is told when a recorded scale expression was not used (#1345).</summary>
-    internal const string RecordedScalingNotUsed =
-        "The log was imported without scaling for one or more channels: the app could not use the "
-        + "scale expression of the recording.";
-
-    /// <summary>What the user is told when a scale expression had no result for some readings (#1345).</summary>
-    internal const string ReadingsNotScaledLeftOut =
-        "The scale expression gave no valid result for some readings, and they were left out.";
-
-    /// <summary>What the user is told when a log with no calibration has raw counts and volts (#1345).</summary>
-    internal const string OtherUnitLeftOut =
-        "The log has raw counts and volts. The readings that do not have the unit of the first reading were left out.";
-
-    /// <summary>What the user is told when the analog values could not be scaled to volts (#801).</summary>
-    internal const string CalibrationUnknownRawCounts =
-        "Calibration unknown: values are raw counts, not volts. To get volts, import the log "
-        + "through the device that recorded it.";
-
-    /// <summary>What the user is told when nothing says which channel each analog value is.</summary>
-    internal const string AnalogNamesByPosition =
-        "The log does not say which analog channels it recorded, so the analog channels are named "
-        + "by their position in the log (AI0, AI1, ...), not by their channel number.";
 
     /// <summary>Where the channel number of each analog value in an imported log came from (#777).</summary>
     internal enum AnalogChannelSource

@@ -15,7 +15,7 @@ namespace Daqifi.Desktop.Loggers;
 /// What to do about it. Deliberately free of the row text and the file name, like every other
 /// user-facing guidance sentence in the import surfaces, so a batch import that skips several
 /// files for the same reason reads it out once (see
-/// <c>DeviceLogsViewModel.BuildImportAllSummary</c>).
+/// <c>SdCardImportReport.BuildImportAllSummary</c>).
 /// </param>
 public sealed record SdCardLogParseFailure(string Explanation, string Guidance)
 {

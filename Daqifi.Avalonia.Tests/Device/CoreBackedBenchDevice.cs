@@ -43,10 +43,6 @@ internal class CoreBackedBenchDevice : AbstractStreamingDevice, IDisposable
             DigitalPortNum = (uint)digitalChannels,
         });
         CoreDevice = _core;
-
-        // No dispatcher is pumped in the tests, so a notification posted from the thread that
-        // follows a parked channel change would never arrive.
-        MarshalChannelNotification = notify => notify();
     }
 
     public override ConnectionType ConnectionType => ConnectionType.Usb;

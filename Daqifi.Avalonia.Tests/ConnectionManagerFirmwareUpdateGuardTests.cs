@@ -22,14 +22,61 @@ public class ConnectionManagerFirmwareUpdateGuardTests
 {
     private static ConnectionManager NewManager() =>
         new(() => new List<IChannel>(),
-            _ => { },
-            action => action());
+            _ => { });
 
     private static DroppableTestDevice Connected(ConnectionManager manager, string serial)
     {
         var device = new DroppableTestDevice(serial, ConnectionType.Usb) { RecordSentMessages = true };
         manager.ConnectedDevices.Add(device);
         return device;
+    }
+
+    /// <summary>
+    /// The update clears <see cref="ConnectionManager.DeviceBeingUpdated"/> in its finally block, on
+    /// the UI thread or on another one. The cleanup of a device that did not come back must wait until
+    /// that block has ended.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_device_that_did_not_come_back_is_removed_after_the_update_has_ended(bool onUiThread)
+    {
+        var ui = new TestUiThread();
+        var released = new List<IChannel>();
+        var manager = new ConnectionManager(() => [], released.Add) { UiThread = ui };
+        var device = Connected(manager, "SN-538-F");
+        var channel = new FakeChannel("AI0", "SN-538-F");
+        device.DataChannels.Add(channel);
+        manager.DeviceBeingUpdated = device;
+
+        void EndUpdate() => manager.DeviceBeingUpdated = null;
+        if (onUiThread) { ui.Invoke(EndUpdate); } else { EndUpdate(); }
+        Assert.Contains(device, manager.ConnectedDevices);
+        Assert.Equal(0, device.DisconnectCalls);
+
+        ui.RunPosted();
+        Assert.DoesNotContain(device, manager.ConnectedDevices);
+        Assert.Equal(1, device.DisconnectCalls);
+        Assert.Same(channel, Assert.Single(released));
+    }
+
+    [Fact]
+    public void A_second_update_that_starts_before_the_cleanup_keeps_its_device()
+    {
+        var ui = new TestUiThread();
+        var released = new List<IChannel>();
+        var manager = new ConnectionManager(() => [], released.Add) { UiThread = ui };
+        var device = Connected(manager, "SN-538-G");
+        device.DataChannels.Add(new FakeChannel("AI0", "SN-538-G"));
+        manager.DeviceBeingUpdated = device;
+
+        manager.DeviceBeingUpdated = null;
+        manager.DeviceBeingUpdated = device;
+        ui.RunPosted();
+
+        Assert.Contains(device, manager.ConnectedDevices);
+        Assert.Equal(0, device.DisconnectCalls);
+        Assert.Empty(released);
     }
 
     [Fact]

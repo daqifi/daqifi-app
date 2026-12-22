@@ -1,5 +1,4 @@
 using System.Data.Common;
-using System.Reflection;
 using Daqifi.Desktop.Logger;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -72,7 +71,7 @@ public sealed class SessionOpenCostTests : IDisposable
         var path = Seed("header", ShortFrames);
         using var logger = Logger(TestDatabase.Contexts(path));
 
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session") { SampleCount = stored });
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session") { SampleCount = stored }.AsStored(path));
 
         Assert.Equal(expected, logger.CurrentSessionSampleCount);
         Assert.Equal(Channels, logger.PlotModel.Series.Count);
@@ -83,7 +82,7 @@ public sealed class SessionOpenCostTests : IDisposable
     {
         var contexts = new CountingContexts(path);
         using var logger = Logger(contexts);
-        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session") { SampleCount = frames * Channels });
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session") { SampleCount = frames * Channels }.AsStored(path));
         Assert.Equal(Channels, logger.PlotModel.Series.Count);
         return contexts.Instructions;
     }
@@ -100,9 +99,6 @@ public sealed class SessionOpenCostTests : IDisposable
     private static DatabaseLogger Logger(IDbContextFactory<LoggingContext> contexts)
     {
         var logger = new DatabaseLogger(contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
         return logger;
     }
 

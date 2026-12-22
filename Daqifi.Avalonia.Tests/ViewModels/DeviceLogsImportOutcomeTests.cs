@@ -251,7 +251,7 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
     [Fact]
     public void A_persisted_import_is_confirmed_with_what_it_imported()
     {
-        var outcome = DeviceLogsViewModel.DescribeImport(TheFile, Persisted(samples: 9112));
+        var outcome = SdCardImportReport.DescribeImport(TheFile, Persisted(samples: 9112));
 
         Assert.False(outcome.IsFailure);
         Assert.Contains(TheFile, outcome.Message);
@@ -262,7 +262,7 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
     [Fact]
     public void A_single_sample_import_is_worded_in_the_singular()
     {
-        var outcome = DeviceLogsViewModel.DescribeImport(TheFile, Persisted(samples: 1));
+        var outcome = SdCardImportReport.DescribeImport(TheFile, Persisted(samples: 1));
 
         Assert.Contains("1 sample.", outcome.Message);
         Assert.DoesNotContain("1 samples", outcome.Message);
@@ -279,7 +279,7 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
     public void A_persisted_import_says_how_many_channels_the_count_covers(long samples, int channels, string expected)
     {
         var result = Persisted(samples);
-        var outcome = DeviceLogsViewModel.DescribeImport(TheFile, new SdCardImportResult
+        var outcome = SdCardImportReport.DescribeImport(TheFile, new SdCardImportResult
         {
             Session = result.Session,
             SamplesImported = result.SamplesImported,
@@ -300,7 +300,7 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
     public void A_persisted_import_with_guidance_reports_both()
     {
         const string guidance = "Some readings could not be read and were left out.";
-        var outcome = DeviceLogsViewModel.DescribeImport(TheFile, Persisted(samples: 10, guidance));
+        var outcome = SdCardImportReport.DescribeImport(TheFile, Persisted(samples: 10, guidance));
 
         Assert.Contains("10 samples", outcome.Message);
         Assert.Contains(guidance, outcome.Message);
@@ -400,7 +400,7 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
         vm.OpenSessionRequested += opened.Add;
         _dialogs.ActionAnswer = MessageBoxResult.Yes;
 
-        await vm.ReportImportOutcome(DeviceLogsViewModel.DescribeImport(TheFile, Persisted(10)), importedSession: session);
+        await vm.ReportImportOutcome(SdCardImportReport.DescribeImport(TheFile, Persisted(10)), importedSession: session);
 
         var dialog = Assert.Single(_dialogs.Shown);
         Assert.Equal("Import Complete", dialog.Caption);
@@ -420,7 +420,7 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
         _dialogs.ActionAnswer = MessageBoxResult.OK;
 
         await vm.ReportImportOutcome(
-            DeviceLogsViewModel.DescribeImport(TheFile, Persisted(10)), importedSession: new LoggingSession(7, "x"));
+            SdCardImportReport.DescribeImport(TheFile, Persisted(10)), importedSession: new LoggingSession(7, "x"));
 
         Assert.Equal(DeviceLogsViewModel.OpenSessionLabel, Assert.Single(_dialogs.Shown).Action);
         Assert.Empty(opened);
@@ -441,7 +441,7 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
         vm.OpenSessionRequested += opened.Add;
         _dialogs.ActionAnswer = MessageBoxResult.None;
 
-        await vm.ReportImportOutcome(DeviceLogsViewModel.DescribeImport(TheFile, Persisted(10)), importedSession: session);
+        await vm.ReportImportOutcome(SdCardImportReport.DescribeImport(TheFile, Persisted(10)), importedSession: session);
         Assert.Empty(opened);
         Assert.True(vm.CanOpenImportedSession);
 
@@ -461,7 +461,7 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
         vm.OpenSessionRequested += opened.Add;
         _dialogs.ActionAnswer = MessageBoxResult.None;
         await vm.ReportImportOutcome(
-            DeviceLogsViewModel.DescribeImport(TheFile, Persisted(10)), importedSession: new LoggingSession(7, "x"));
+            SdCardImportReport.DescribeImport(TheFile, Persisted(10)), importedSession: new LoggingSession(7, "x"));
 
         vm.ClearImportOutcomeCommand.Execute(null);
         vm.OpenImportedSessionCommand.Execute(null);
@@ -500,7 +500,7 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
         var (vm, importer) = await PaneWithOneFile();
         _dialogs.ActionAnswer = MessageBoxResult.None;
         await vm.ReportImportOutcome(
-            DeviceLogsViewModel.DescribeImport(TheFile, Persisted(10)), importedSession: new LoggingSession(7, "x"));
+            SdCardImportReport.DescribeImport(TheFile, Persisted(10)), importedSession: new LoggingSession(7, "x"));
 
         var openableWhileRunning = true;
         importer.OnImport = _ => openableWhileRunning = vm.CanOpenImportedSession;

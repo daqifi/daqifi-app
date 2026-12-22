@@ -511,7 +511,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 catch (Exception ex)
                 {
                     _appLogger.Error(ex, "Mobile: export save-picker failed");
-                    StatusMessage = "Unable to open the export picker.";
+                    StatusMessage = "Couldn't open the file picker. Nothing was exported. Try again.";
                     return;
                 }
                 // Null is only ever a cancel now: no picked file is refused for lacking a path.
@@ -549,7 +549,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 catch (Exception ex)
                 {
                     _appLogger.Error(ex, "Mobile: export folder-picker failed");
-                    StatusMessage = "Unable to open the folder picker.";
+                    StatusMessage = "Couldn't open the folder picker. Nothing was exported. Try again.";
                     return;
                 }
                 if (folder is null) { return; }

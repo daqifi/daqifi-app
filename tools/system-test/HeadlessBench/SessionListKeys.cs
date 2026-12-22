@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Collections.Specialized;
 using System.Globalization;
 using System.Reflection;
 using Avalonia.Automation;
@@ -6,7 +8,9 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using EFCore.BulkExtensions;
 
@@ -79,6 +83,8 @@ internal static partial class HeadlessBench
     /// <item><c>drawer</c> — Tab and Shift+Tab stay in the drawer and Escape returns to the row.</item>
     /// <item><c>focus-ring</c> — after mouse clicks the row gets the focus back without the focus
     /// rectangle; after keys it gets the rectangle too.</item>
+    /// <item><c>ui-thread</c> — calls of a worker thread through <see cref="UiThread.App"/>, and the
+    /// lists that a session load and the debug data change, all run on the UI thread.</item>
     /// <item><c>layout</c> — long names and the voltage axis remain legible at small sizes.</item>
     /// </list>
     /// </summary>
@@ -96,7 +102,7 @@ internal static partial class HeadlessBench
         {
             var lost = $"setup: the four seeded sessions did not all reach the list ({ListedSessions(shell)}), " +
                        $"or the pane has no SessionList ({list is not null}) or SessionSearchBox ({search is not null})";
-            foreach (var check in new[] { "search", "enter", "delete", "f2", "dates", "drawer", "focus-ring", "layout" })
+            foreach (var check in new[] { "search", "enter", "delete", "f2", "dates", "drawer", "focus-ring", "layout", "ui-thread" })
             {
                 Step(1, "LOGGED-KEYS", check, false, lost, null);
             }
@@ -104,6 +110,7 @@ internal static partial class HeadlessBench
         }
         var (pump, kiln, tank, oven) = (seeded[0]!, seeded[1]!, seeded[2]!, seeded[3]!);
 
+        RunUiThreadCheck(shell, pump);
         RunDrawerFocusCheck(main, shell, search);
         RunDialogFocusCheck(main, shell, search);
         RunSessionSearchCheck(main, shell, list, search, kiln);
@@ -114,6 +121,49 @@ internal static partial class HeadlessBench
         RunSessionF2Check(main, shell, list, search, pump);
         RunSessionDatesCheck(main, shell, list, oven);
         RunSessionLayoutCheck(main, shell, list, oven);
+    }
+
+    /// <summary>
+    /// The unit tests have no Avalonia application, where <see cref="UiThread.App"/> runs inline. This
+    /// check has one, so there each call from a worker thread must move to the UI thread.
+    /// </summary>
+    private static void RunUiThreadCheck(DaqifiViewModel shell, LoggingSession session)
+    {
+        var ranOnUi = new ConcurrentDictionary<string, bool>();
+        void Record(string call) => ranOnUi.AddOrUpdate(call, _ => Dispatcher.UIThread.CheckAccess(),
+                                                        (_, before) => before && Dispatcher.UIThread.CheckAccess());
+        var logger = shell.DbLogger;
+        var debugData = new DebugDataCollection();
+        void LegendChanged(object? _, NotifyCollectionChangedEventArgs e) => Record("session load");
+        logger.LegendItems.CollectionChanged += LegendChanged;
+        logger.DeviceLegendGroups.CollectionChanged += LegendChanged;
+        debugData.Entries.CollectionChanged += (_, _) => Record("debug data");
+
+        var workerIsCurrent = true;
+        var worker = Task.Run(() =>
+        {
+            workerIsCurrent = UiThread.App.IsCurrent;
+            UiThread.App.Post(() => Record("Post"));
+            UiThread.App.RunOrPost(() => Record("RunOrPost"));
+            UiThread.App.Invoke(() => Record("Invoke"));
+            UiThread.App.InvokeAsync(() => Record("InvokeAsync")).Wait();
+            debugData.AddEntry(new DebugDataModel());
+            logger.DisplayLoggingSession(session);
+            logger.ClearPlot();
+        });
+        var ended = PumpUntil(() => worker.IsCompleted, KeysStepTimeout);
+        Pump();
+        logger.LegendItems.CollectionChanged -= LegendChanged;
+        logger.DeviceLegendGroups.CollectionChanged -= LegendChanged;
+
+        string[] expected = ["Post", "RunOrPost", "Invoke", "InvokeAsync", "debug data", "session load"];
+        var ok = ended && worker.IsCompletedSuccessfully && !workerIsCurrent && UiThread.App.IsCurrent &&
+                 expected.All(call => ranOnUi.TryGetValue(call, out var onUi) && onUi);
+        Step(1, "LOGGED-KEYS", "ui-thread", ok,
+             $"worker ended={ended} ({worker.Exception?.GetBaseException().Message ?? "no error"}), " +
+             $"worker is the UI thread={workerIsCurrent}, main is the UI thread={UiThread.App.IsCurrent}; on the UI thread: " +
+             string.Join(", ", expected.Select(call => $"{call}={(ranOnUi.TryGetValue(call, out var onUi) ? onUi : "did not run")}")),
+             null);
     }
 
     private static void RunSessionSearchCheck(Window main, DaqifiViewModel shell, ListBox list, TextBox search, LoggingSession kiln)
@@ -548,19 +598,19 @@ internal static partial class HeadlessBench
 
     /// <summary>
     /// Holds each session load that starts while it is in place, until <see cref="Release"/> (#956).
-    /// It wraps <c>DatabaseLogger._marshalToUiThread</c>, the logger's existing test seam. A load
-    /// calls it first from its worker thread (the <c>ClearPlot</c> at its start), so the worker
-    /// waits there and the load stays busy. A call from the UI thread is not held: the UI thread
-    /// must stay free to take keys. <see cref="Release"/> puts the original back.
+    /// It takes the place of the logger's <see cref="UiThread"/>. A load calls <c>Invoke</c> first from
+    /// its worker thread (the <c>ClearPlot</c> at its start), so the worker waits there and the load
+    /// stays busy. A call from the UI thread is not held: the UI thread must stay free to take keys.
+    /// <see cref="Release"/> puts the original back.
     /// </summary>
-    private sealed class LoadHold
+    private sealed class LoadHold : UiThread
     {
-        private static readonly FieldInfo MarshalField = typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new MissingFieldException(nameof(DatabaseLogger), "_marshalToUiThread");
+        private static readonly PropertyInfo LoggerUiThread = typeof(DatabaseLogger)
+            .GetProperty(nameof(UiThread), BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new MissingMemberException(nameof(DatabaseLogger), nameof(UiThread));
 
         private readonly DatabaseLogger _logger;
-        private readonly Action<Action> _original;
+        private readonly UiThread _original;
         // Not disposed: a held worker can still be inside Wait when Release returns.
         private readonly ManualResetEventSlim _released = new(false);
         private int _held;
@@ -568,8 +618,8 @@ internal static partial class HeadlessBench
         public LoadHold(DatabaseLogger logger)
         {
             _logger = logger;
-            _original = (Action<Action>)MarshalField.GetValue(logger)!;
-            MarshalField.SetValue(logger, (Action<Action>)HoldThenMarshal);
+            _original = (UiThread)LoggerUiThread.GetValue(logger)!;
+            LoggerUiThread.SetValue(logger, this);
         }
 
         /// <summary>How many worker-thread calls reached the hold: one for each load that started.</summary>
@@ -577,19 +627,26 @@ internal static partial class HeadlessBench
 
         public void Release()
         {
-            MarshalField.SetValue(_logger, _original);
+            LoggerUiThread.SetValue(_logger, _original);
             _released.Set();
         }
 
-        private void HoldThenMarshal(Action action)
+        public override bool IsCurrent => _original.IsCurrent;
+
+        public override void Post(Action action) => _original.Post(action);
+
+        public override Task InvokeAsync(Action action, DispatcherPriority priority = default) =>
+            _original.InvokeAsync(action, priority);
+
+        public override void Invoke(Action action)
         {
-            if (!Dispatcher.UIThread.CheckAccess())
+            if (!IsCurrent)
             {
                 Interlocked.Increment(ref _held);
                 // Bounded, so a check that never releases cannot hang the run.
                 _released.Wait(KeysStepTimeout);
             }
-            _original(action);
+            _original.Invoke(action);
         }
     }
 }

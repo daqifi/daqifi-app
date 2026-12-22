@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Reflection;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
 using Daqifi.Desktop.Channel;
@@ -52,9 +51,6 @@ public sealed class WholeFrameSessionTests : IDisposable
             MarshalToUiThread = action => action()
         };
         _writer = new DatabaseLogger(_contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(_writer, (Action<Action>)(action => action()));
 
         _harness = CoreDecodingHarness.Create(analogPorts: Channels);
         _harness.Device.DeviceMessageDispatched = message => _manager.HandleDeviceMessage(_harness.Device, message);

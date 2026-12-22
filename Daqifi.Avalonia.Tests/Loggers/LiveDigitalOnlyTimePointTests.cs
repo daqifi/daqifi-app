@@ -1,4 +1,3 @@
-using System.Reflection;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Tests.ViewModels;
 using Daqifi.Avalonia.Views;
@@ -61,9 +60,6 @@ public sealed class LiveDigitalOnlyTimePointTests : IDisposable
             MarshalToUiThread = action => action()
         };
         _writer = new DatabaseLogger(_contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(_writer, (Action<Action>)(action => action()));
         _plot = new PlotLogger();
         _manager.AddLogger(_plot);
 

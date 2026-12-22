@@ -84,11 +84,7 @@ internal sealed class ShellTestDevice : AbstractStreamingDevice
     /// The handler <c>Connect</c> subscribes to Core's <c>StateChanged</c>, for a test that drops the
     /// transport. Its notifications arrive on the calling thread, in the device's own order.
     /// </summary>
-    public void ForwardCoreStatus(object? sender, DeviceStateChangedEventArgs e)
-    {
-        CheckUiThreadAccess = static () => true;
-        OnCoreStatusChanged(sender, e);
-    }
+    public void ForwardCoreStatus(object? sender, DeviceStateChangedEventArgs e) => OnCoreStatusChanged(sender, e);
 
     public void SyncFromCore(DaqifiDevice coreDevice) => SyncFromCoreDevice(coreDevice);
 
