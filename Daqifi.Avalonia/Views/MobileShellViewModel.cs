@@ -1523,7 +1523,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // Publish into the shared registry so the projected panes (Storage / Channels)
         // observe this device. Best-effort + idempotent (a USB device the connector
         // already registered is a no-op here).
-        try { ConnectionManager.Instance.RegisterConnectedDevice(device); } catch { /* best-effort */ }
+        try { ConnectionManager.Instance.RegisterConnectedDevice(device); }
+        catch (Exception ex) { AppLogger.Instance.Warning(ex, $"Mobile: could not list {device.Name} as connected"); }
         // A WiFi device is remembered so the next Scan also asks its address by unicast (#837).
         ConnectionManager.RememberWifiDevice(device, StreamingFrequencyMemory);
         TakeRequestedRateFromDevice(device);
@@ -1652,7 +1653,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // ADC front-end streams NO data (matching the bench "streaming yields no data"
         // symptom). Idempotent to re-send.
         try { device.TurnDeviceOn(); }
-        catch { /* best-effort; InitializeStreaming still gates on IsStreaming */ }
+        catch (Exception ex)
+        {
+            // InitializeStreaming still gates on IsStreaming.
+            AppLogger.Instance.Warning(ex, "Mobile: the power-on before the stream start failed");
+        }
 
         // One series per selected input, keyed by its type and INDEX, not by instance: enabling
         // channels makes the device re-sync DataChannels with fresh instances, and the render tick
@@ -2785,7 +2790,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private void StopStream()
     {
         try { _connected?.StopStreaming(); }
-        catch { /* best-effort */ }
+        catch (Exception ex) { AppLogger.Instance.Warning(ex, "Mobile: the stream stop failed"); }
         StopCountingSamples();
         IsStreaming = false;
         if (IsConnected) { Status = "Streaming stopped."; }
@@ -3081,7 +3086,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private void ReleaseDevice(AbstractStreamingDevice device, bool reboot = false)
     {
         device.PropertyChanged -= OnConnectedDevicePropertyChanged;
-        try { ConnectionManager.Instance.UnregisterConnectedDevice(device); } catch { /* best-effort */ }
+        try { ConnectionManager.Instance.UnregisterConnectedDevice(device); }
+        catch (Exception ex) { AppLogger.Instance.Warning(ex, $"Mobile: could not remove {device.Name} from the connected devices"); }
 
         var key = EndpointKey(device);
         var start = _deviceStart;
@@ -3097,7 +3103,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 if (reboot) { device.Reboot(); }
                 else { device.Disconnect(); }
             }
-            catch { /* best-effort */ }
+            catch (Exception ex)
+            {
+                AppLogger.Instance.Warning(ex, $"Mobile: the {(reboot ? "reboot" : "close")} of {device.Name} failed");
+            }
         });
         PendingDeviceReleases.Process.Add(key, close);
     }
