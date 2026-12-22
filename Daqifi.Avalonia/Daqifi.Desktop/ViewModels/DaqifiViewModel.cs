@@ -56,9 +56,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private readonly ILogger<FirmwareUpdateService> _firmwareLogger;
 
     #region Private Variables
-    private const int SidePanelWidth = 85;
-    private const int TopToolbarHeight = 30;
-
     [ObservableProperty]
     private bool _isBusy;
     [ObservableProperty]
@@ -162,14 +159,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     public SettingsViewModel AppSettings => _appSettings ??= new SettingsViewModel();
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(FlyoutWidth))]
     private int _width = 800;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(FlyoutHeight))]
     private int _height = 600;
     private int _selectedIndex;
-    private WindowState _viewWindowState;
     private readonly IDialogService _dialogService;
 
     [ObservableProperty]
@@ -1479,65 +1473,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         set => _streamingFrequencyMemory = value;
     }
 
-    // WPF SystemParameters.WorkArea → the main window's screen working area (DIP-scaled).
-    private static Rect? GetMainWindowWorkArea()
-    {
-        if (GetMainWindow() is not { } main)
-        {
-            return null;
-        }
-
-        var screen = main.Screens.ScreenFromWindow(main) ?? main.Screens.Primary;
-        if (screen == null)
-        {
-            return null;
-        }
-
-        return new Rect(0, 0, screen.WorkingArea.Width / screen.Scaling, screen.WorkingArea.Height / screen.Scaling);
-    }
-
     private static Window? GetMainWindow()
         => Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } main }
             ? main
             : null;
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.FlyoutWidth
-    public double FlyoutWidth
-    {
-        get
-        {
-            if (ViewWindowState == WindowState.Maximized && GetMainWindowWorkArea() is { } workArea)
-            {
-                return workArea.Width - SidePanelWidth;
-            }
-            return Width - SidePanelWidth;
-        }
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.FlyoutHeight
-    public double FlyoutHeight
-    {
-        get
-        {
-            if (ViewWindowState == WindowState.Maximized && GetMainWindowWorkArea() is { } workArea)
-            {
-                return workArea.Height - TopToolbarHeight;
-            }
-            return Height - TopToolbarHeight;
-        }
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ViewWindowState
-    public WindowState ViewWindowState
-    {
-        get => _viewWindowState;
-        set
-        {
-            _viewWindowState = value;
-            OnPropertyChanged("FlyoutWidth");
-            OnPropertyChanged("FlyoutHeight");
-        }
-    }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SelectedLoggingMode
     public string SelectedLoggingMode
@@ -1547,14 +1486,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         {
             if (_selectedLoggingMode != value)
             {
-                // Handle ComboBoxItem content
-                var mode = value;
-                if (value?.Contains("ComboBoxItem") == true)
-                {
-                    mode = value.Split(':').Last().Trim();
-                }
-
-                var isLogToDeviceMode = mode == "Log to Device";
+                var isLogToDeviceMode = value == "Log to Device";
                 var deviceMode = isLogToDeviceMode ? DeviceMode.LogToDevice : DeviceMode.StreamToApp;
 
                 // No mode change during a session (#536). SwitchMode stops each device's stream or
@@ -2079,12 +2011,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         IsAppSettingsOpen || IsNotificationsOpen || IsLiveGraphSettingsOpen || IsLogSummaryOpen;
 
     /// <summary>
-    /// Closes whichever right-side panel is open. MainWindow calls it when the pane is dismissed
-    /// from the view — a click on the scrim, or Escape — so the flags, which drive the pane, agree
-    /// with what is on screen. Unlike <see cref="CloseFlyouts"/> it leaves the Logged Data session
-    /// drawer alone: that one is not in this pane.
-    /// </summary>
-    /// <summary>
     /// Escape from anywhere in the window (#615): closes the open right-side panel and reports
     /// whether there was one, so the key is only consumed when it did something.
     /// </summary>
@@ -2099,6 +2025,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         return true;
     }
 
+    /// <summary>
+    /// Closes whichever right-side panel is open. MainWindow calls it when the pane is dismissed
+    /// from the view — a click on the scrim, or Escape — so the flags, which drive the pane, agree
+    /// with what is on screen. Unlike <see cref="CloseFlyouts"/> it leaves the Logged Data session
+    /// drawer alone: that one is not in this pane.
+    /// </summary>
     public void CloseDrawers()
     {
         IsAppSettingsOpen = false;
@@ -3523,7 +3455,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         set => _isImportingPreviousSessions = value;
     }
 
-    /// <summary>The offer (or a retry after a failure): a short line, Import, and Dismiss.</summary>
     /// <summary>
     /// The refusal with the size it needs, so a user knows whether freeing a little space is enough
     /// (#532). Sizes in the same units as the log list and Windows Explorer.
@@ -3537,6 +3468,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         return $"Not enough disk space to import: it needs about {size}.";
     }
 
+    /// <summary>The offer (or a retry after a failure): a short line, Import, and Dismiss.</summary>
     private Notifications OfferedImportNotice(PreviousVersionImport import, string message) => new()
     {
         Message = message,
@@ -3793,8 +3725,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         foreach (var connectedDevice in ConnectionManager.Instance.ConnectedDevices)
         {
-            var SerailDeviceProperty = connectedDevice.GetType().GetProperty("DeviceVersion");
-            var DeviceVersion = SerailDeviceProperty.GetValue(connectedDevice)?.ToString();
             var latestFirmwareVersion = _firmwareCoordinator.LatestFirmwareVersion;
             // The coordinator's rule (issue #569). FirmwareVersion.Compare sorts a version that does
             // not parse before every release, which would mark an unknown version outdated; Core
@@ -3802,7 +3732,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             if (FirmwareVersion.TryParse(latestFirmwareVersion, out var latestRelease))
             {
                 connectedDevice.IsFirmwareOutdated =
-                    FirmwareUpdateCoordinator.CompareWithRelease(DeviceVersion, latestRelease) == true;
+                    FirmwareUpdateCoordinator.CompareWithRelease(connectedDevice.DeviceVersion, latestRelease) == true;
             }
 
             ConnectedDevices.Add(connectedDevice);
@@ -3866,12 +3796,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             _subscribedDevices.Remove(stale);
         }
 
-        var anyAdded = false;
         foreach (var added in current.Except(_subscribedDevices, ReferenceComparer<IStreamingDevice>.Instance).ToList())
         {
             SubscribeDeviceEvents(added);
             _subscribedDevices.Add(added);
-            anyAdded = true;
         }
 
         RaiseLoggingStateChanged();
@@ -4431,21 +4359,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateUi
     public async void UpdateUi(object? sender, PropertyChangedEventArgs args)
     {
-
         switch (args.PropertyName)
         {
-            case "SubscribedProfiles":
-
-                if (LoggingManager.Instance.SubscribedProfiles.Count == 0)
-                { Profiles.Clear(); }
-                foreach (var connectedProfiles in LoggingManager.Instance.SubscribedProfiles)
-                {
-                    if (Profiles.All(x => x.ProfileId != connectedProfiles.ProfileId))
-                    {
-                        Profiles.Add(connectedProfiles);
-                    }
-                }
-                break;
             case "ConnectedDevices":
                 // Every change of the list starts with no run closed by it; see _runClosedByDeviceLoss.
                 _runClosedByDeviceLoss = null;
@@ -4977,21 +4892,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.ShowFirmwareError
     void IFirmwareUpdateHost.ShowFirmwareError(string message)
-    {
-        void ShowDialog()
-        {
-            var errorDialogViewModel = new ErrorDialogViewModel(message);
-            _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, errorDialogViewModel);
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            ShowDialog();
-            return;
-        }
-
-        Dispatcher.UIThread.Invoke(ShowDialog);
-    }
+        => ShowDialogOnUiThread<ErrorDialog>(new ErrorDialogViewModel(message));
 
     /// <summary>
     /// Presents the firmware-update success dialog on the UI thread and closes the firmware flyout.
@@ -5000,20 +4901,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.ShowFirmwareUpdateSucceeded
     void IFirmwareUpdateHost.ShowFirmwareUpdateSucceeded(string message)
     {
-        void ShowDialog()
-        {
-            var successDialogViewModel = new SuccessDialogViewModel(message);
-            _ = _dialogService.ShowDialogAsync<SuccessDialog>(this, successDialogViewModel);
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            ShowDialog();
-            CloseFlyouts();
-            return;
-        }
-
-        Dispatcher.UIThread.Invoke(ShowDialog);
+        ShowDialogOnUiThread<SuccessDialog>(new SuccessDialogViewModel(message));
         CloseFlyouts();
     }
 
@@ -5215,21 +5103,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowUploadSuccessMessage
     private void ShowUploadSuccessMessage(string firmwareLabel)
     {
-        void ShowDialog()
-        {
-            var successDialogViewModel =
-                new SuccessDialogViewModel($"{firmwareLabel} update completed successfully.");
-            _ = _dialogService.ShowDialogAsync<SuccessDialog>(this, successDialogViewModel);
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            ShowDialog();
-            CloseFlyouts();
-            return;
-        }
-
-        Dispatcher.UIThread.Invoke(ShowDialog);
+        ShowDialogOnUiThread<SuccessDialog>(
+            new SuccessDialogViewModel($"{firmwareLabel} update completed successfully."));
         CloseFlyouts();
     }
 
@@ -5240,22 +5115,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowWifiFlashFailedDialog
     private void ShowWifiFlashFailedDialog()
-    {
-        void ShowDialog()
-        {
-            var errorDialogViewModel = new ErrorDialogViewModel(
-                "WiFi firmware flash failed. Disconnect the device, ensure power is cycled, and try again.");
-            _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, errorDialogViewModel);
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            ShowDialog();
-            return;
-        }
-
-        Dispatcher.UIThread.Invoke(ShowDialog);
-    }
+        => ShowDialogOnUiThread<ErrorDialog>(new ErrorDialogViewModel(
+            "WiFi firmware flash failed. Disconnect the device, ensure power is cycled, and try again."));
 
     /// <summary>
     /// User-facing message for a WiFi flash that completed but whose post-flash serial reconnect timed
@@ -5270,13 +5131,16 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </param>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowWifiFirmwareInstalledPowerCycleDialog
     private void ShowWifiFirmwareInstalledPowerCycleDialog(FirmwareUpdateState failedState)
+        => ShowDialogOnUiThread<ErrorDialog>(new ErrorDialogViewModel(
+            FirmwareFailureClassifier.BuildInstalledButNotReconnectedMessage(failedState)));
+
+    /// <summary>
+    /// Shows a dialog from any thread and does not wait for the user to close it. Firmware runs
+    /// report their result from a worker thread.
+    /// </summary>
+    private void ShowDialogOnUiThread<TDialog>(object dialogViewModel) where TDialog : Window
     {
-        void ShowDialog()
-        {
-            var dialogViewModel = new ErrorDialogViewModel(
-                FirmwareFailureClassifier.BuildInstalledButNotReconnectedMessage(failedState));
-            _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, dialogViewModel);
-        }
+        void ShowDialog() => _ = _dialogService.ShowDialogAsync<TDialog>(this, dialogViewModel);
 
         if (Dispatcher.UIThread.CheckAccess())
         {
