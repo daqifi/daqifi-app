@@ -159,7 +159,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         return await ImportSessionAsync(
             logSession, progress, ct,
             new ImportChannelHints(recordedChannels?.Digital, DeviceAnalogPortCount: 0,
-                Scales: fits ? recordedChannels?.Scales : null, Names: fits ? recordedChannels?.Names : null), feedback);
+                Scales: fits ? recordedChannels?.Scales : null, Names: fits ? recordedChannels?.Names : null,
+                Colors: fits ? recordedChannels?.Colors : null), feedback);
     }
 
     /// <inheritdoc />
@@ -342,7 +343,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 logSession, progress, ct,
                 new ImportChannelHints(
                     recordedChannels?.Digital, deviceConfig.AnalogPortCount, sameNameElsewhere,
-                    fits ? recordedChannels?.Scales : null, deviceHasScaling, fits ? recordedChannels?.Names : null),
+                    fits ? recordedChannels?.Scales : null, deviceHasScaling, fits ? recordedChannels?.Names : null,
+                    fits ? recordedChannels?.Colors : null),
                 feedback);
 
             _logger.Information(
@@ -999,13 +1001,18 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// The names of the recording by input ("AI5", "DIO0"), or <c>null</c> when they are not known: a
     /// channel then has the name of its input.
     /// </param>
+    /// <param name="Colors">
+    /// The colours of the recording by input, or <c>null</c> when they are not known: a channel then has
+    /// the default colour of its number (#1378).
+    /// </param>
     internal sealed record ImportChannelHints(
         IReadOnlyList<int>? Digital = null,
         int DeviceAnalogPortCount = 0,
         bool SameNameInAnotherFolder = false,
         IReadOnlyDictionary<int, string>? Scales = null,
         bool DeviceHasScaling = false,
-        IReadOnlyDictionary<string, string>? Names = null);
+        IReadOnlyDictionary<string, string>? Names = null,
+        IReadOnlyDictionary<string, string>? Colors = null);
 
     /// <summary>What the scale expressions of the recording and the unit of the log did in an import (#1345).</summary>
     /// <param name="NotUsed">A channel of the log has a recorded expression that was not used.</param>
@@ -1242,7 +1249,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         {
             if (!nameOf.TryGetValue((type, channel), out var name))
             {
-                var input = type == ChannelType.Digital ? $"DIO{channel}" : $"AI{channel}";
+                var input = InputOf(type, channel);
                 if (hints.Names?.TryGetValue(input, out name) != true)
                 {
                     name = input = type == ChannelType.Digital ? $"DI{channel}" : input;
@@ -1262,7 +1269,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 ChannelName = channelName,
                 DeviceName = deviceName,
                 DeviceSerialNo = deviceSerialNo,
-                Color = ColorFor(channelColors, channelName, type, channel),
+                Color = ColorFor(channelColors, channelName, type, channel, hints.Colors),
                 Type = type,
                 Value = value,
                 TimestampTicks = entry.Timestamp.Ticks
@@ -1871,18 +1878,28 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         transaction.Commit();
     }
 
+    /// <summary>The input of a channel as a record of the log names it: "AI5", "DIO0".</summary>
+    private static string InputOf(ChannelType type, int channel) =>
+        type == ChannelType.Digital ? $"DIO{channel}" : $"AI{channel}";
+
     /// <summary>
-    /// The colour of <paramref name="channelName"/> in this import: the default colour of its
-    /// channel number, the one the live channel has (#863). It took the next entry of the
-    /// app-wide colour counter, so AI0 was red in a live session and blue in the import of the
-    /// same board. Upstream gave one to every port of the device up front, used or not.
+    /// The colour of <paramref name="channelName"/> in this import: the one it had when the recording
+    /// started (#1378), or else the default colour of its channel number, the one the live channel has
+    /// (#863). Not the present colour of the device, which can be of another test.
     /// </summary>
+    /// <param name="recorded">The colours in the record of the log, by input. One that is not a colour is not used.</param>
     // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.AssignChannelColors
     private static string ColorFor(
-        Dictionary<string, string> channelColors, string channelName, ChannelType type, int channel)
+        Dictionary<string, string> channelColors, string channelName, ChannelType type, int channel,
+        IReadOnlyDictionary<string, string>? recorded = null)
     {
         if (!channelColors.TryGetValue(channelName, out var color))
         {
+            if (recorded?.TryGetValue(InputOf(type, channel), out color) == true && Color.TryParse(color, out _))
+            {
+                return channelColors[channelName] = color;
+            }
+
             // WPF Brush.ToString(culture) → ISolidColorBrush.Color.ToString(), the
             // recorded #AARRGGBB dialect shared with DataSample.
             var brush = ChannelColorManager.Instance.ColorFor(type, channel);

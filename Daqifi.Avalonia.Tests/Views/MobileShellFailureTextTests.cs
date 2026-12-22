@@ -10,7 +10,7 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// <summary>
 /// Issue #1177: on seven failure paths the phone put the exception's own text on the status line,
 /// for example "Connect failed: A task was canceled.". That text is for a developer and gives no
-/// next step. <see cref="MobileShellViewModel.DescribeFailure"/> gives plain words and a next step,
+/// next step. <see cref="MobileFailureText.DescribeFailure"/> gives plain words and a next step,
 /// and the log keeps the exception.
 /// </summary>
 public sealed class MobileShellFailureTextTests
@@ -34,8 +34,8 @@ public sealed class MobileShellFailureTextTests
         { new Daqifi.Core.Device.DeviceNotConnectedException(Internal), "The connection to the device closed. Connect to the device again." },
         { new IOException(Internal), "The connection to the device closed. Connect to the device again." },
         { new Daqifi.Core.Device.SdCard.SdCardNotPresentException(["No SD Card Detected"], ""), "No SD card is installed in the device. Insert a card and try again." },
-        { new InvalidOperationException(Internal), MobileShellViewModel.UnexpectedFailure },
-        { new NullReferenceException(Internal), MobileShellViewModel.UnexpectedFailure },
+        { new InvalidOperationException(Internal), MobileFailureText.UnexpectedFailure },
+        { new NullReferenceException(Internal), MobileFailureText.UnexpectedFailure },
         // Found through the inner exceptions, as a wrapped socket error is for a connect (#593).
         { new AggregateException(Internal, new TimeoutException(Internal)), NoAnswer },
     };
@@ -44,7 +44,7 @@ public sealed class MobileShellFailureTextTests
     [MemberData(nameof(KnownFailures))]
     public void A_failure_is_described_in_plain_words_with_a_next_step(Exception error, string expected)
     {
-        var text = MobileShellViewModel.DescribeFailure(error);
+        var text = MobileFailureText.DescribeFailure(error);
 
         Assert.Equal(expected, text);
         Assert.DoesNotContain(Internal, text, StringComparison.Ordinal);
@@ -62,23 +62,23 @@ public sealed class MobileShellFailureTextTests
         var blocked = new SdOperationBlockedException(SdOperationBlockedReason.Streaming);
         var startBlocked = new CaptureStartBlockedException("Wait for the SD card operation to finish, then try again.");
 
-        Assert.Equal(busy.Message, MobileShellViewModel.DescribeFailure(busy));
-        Assert.Equal(blocked.Message, MobileShellViewModel.DescribeFailure(blocked));
-        Assert.Equal(startBlocked.Message, MobileShellViewModel.DescribeFailure(startBlocked));
+        Assert.Equal(busy.Message, MobileFailureText.DescribeFailure(busy));
+        Assert.Equal(blocked.Message, MobileFailureText.DescribeFailure(blocked));
+        Assert.Equal(startBlocked.Message, MobileFailureText.DescribeFailure(startBlocked));
     }
 
     /// <summary>
     /// No path may put an exception's own text on the status line or the recording banner again.
-    /// Every <c>.Message</c> read in the shell is one of the three below, whose text the app writes
+    /// Every <c>.Message</c> read in the shell and its failure text is one of the three below, whose text the app writes
     /// for a person. A new one fails here, so that a reviewer decides whether a person can read it.
     /// </summary>
     [Fact]
     public void The_shell_reads_no_exception_message_but_the_ones_written_for_a_person()
     {
-        var source = File.ReadAllText(Path.Combine(
-            BindingFacts.RepoRoot(), "Daqifi.Avalonia", "Views", "MobileShellViewModel.cs"));
+        var views = Path.Combine(BindingFacts.RepoRoot(), "Daqifi.Avalonia", "Views");
 
-        var reads = source.Split('\n')
+        var reads = new[] { "MobileShellViewModel.cs", "MobileFailureText.cs", "ConnectDefault.cs", "DiscoverySweep.cs" }
+            .SelectMany(file => File.ReadLines(Path.Combine(views, file)))
             .Where(line => Regex.IsMatch(line, @"\.Message\b"))
             .Select(line => line.Trim())
             .ToList();

@@ -253,6 +253,9 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
             IsChannelActive = random.Next(3) != 0,
             Index = random.Next(5) == 0 ? null : i,
             SerialNo = RandomName(random)!,
+            Settings = random.Next(3) == 0
+                ? null
+                : new ChannelUserSettings("", RandomName(random), random.Next(2) == 0, random.Next(2) == 0 ? null : "#ff7b1fa2"),
         })],
     };
 
@@ -268,6 +271,16 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
     {
         if (written is null) return string.Empty;
 
+        var text = ExpectedCharacters(written).Replace("\r\n", "\n").Replace('\r', '\n');
+        return text.All(c => c is ' ' or '\t' or '\n') ? string.Empty : text;
+    }
+
+    /// <summary>
+    /// The part of <see cref="ExpectedText"/> that also applies to an attribute. A scale expression is
+    /// in one, where line breaks and a value of only spaces do not change.
+    /// </summary>
+    private static string ExpectedCharacters(string written)
+    {
         var builder = new StringBuilder(written.Length);
         for (var i = 0; i < written.Length; i++)
         {
@@ -286,8 +299,7 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
             }
         }
 
-        var text = builder.Replace("\r\n", "\n").Replace('\r', '\n').ToString();
-        return text.All(c => c is ' ' or '\t' or '\n') ? string.Empty : text;
+        return builder.ToString();
     }
 
     private static Profile ExpectedAfterReload(Profile written) => new()
@@ -312,6 +324,9 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
                 IsChannelActive = true,
                 Index = c.Index,
                 SerialNo = ExpectedText(d.DeviceSerialNo),
+                Settings = c.Settings is { ScaleExpression: { } expression } settings
+                    ? settings with { ScaleExpression = ExpectedCharacters(expression) }
+                    : c.Settings,
             })],
         })],
     };
@@ -340,6 +355,8 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
                 AssertText(ec.SerialNo, ac.SerialNo, $"{where} device {d} channel {c} serial number");
                 Assert.Equal(ec.IsChannelActive, ac.IsChannelActive);
                 Assert.Equal(ec.Index, ac.Index);
+                // Its name is the name of the channel, which is compared above.
+                Assert.Equal(ec.Settings, ac.Settings is null ? null : ac.Settings with { Name = ec.Settings?.Name ?? "" });
             }
         }
     }

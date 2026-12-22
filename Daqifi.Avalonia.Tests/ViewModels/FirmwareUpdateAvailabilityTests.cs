@@ -339,8 +339,8 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
 
         var coordinator = new FirmwareUpdateCoordinator(
             new ShellWithDevices(shell, device),
-            new OutdatedFirmwareNotificationTests.NoFlashUpdateService(),
-            new OutdatedFirmwareNotificationTests.LatestIs390DownloadService(),
+            new FakeFirmwareUpdateService { RefuseFlashes = true },
+            new FakeFirmwareDownloadService { LatestRelease = OutdatedFirmwareNotificationTests.Release(3, 9, 0) },
             NullLogger<FirmwareUpdateService>.Instance,
             new RecordingAppLogger(),
             Path.Combine(Path.GetTempPath(), "daqifi-569-direct-check", Guid.NewGuid().ToString("N")),
@@ -366,10 +366,10 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
         var (shell, pane, device) = DrawerOpenOn("3.9.0", outdated: false);
         shell.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
         Assert.True(pane.SelectedDeviceFirmwareIsCurrent);
-        var downloads = new OutdatedFirmwareNotificationTests.LatestIs390DownloadService { NoRelease = true };
+        var downloads = new FakeFirmwareDownloadService();
         var coordinator = new FirmwareUpdateCoordinator(
             new ShellWithDevices(shell, device),
-            new OutdatedFirmwareNotificationTests.NoFlashUpdateService(),
+            new FakeFirmwareUpdateService { RefuseFlashes = true },
             downloads,
             NullLogger<FirmwareUpdateService>.Instance,
             new RecordingAppLogger(),
@@ -396,13 +396,14 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
         var pane = Track(new DevicesPaneViewModel(shell));
         var device = Nq1("9090539562006014104", "3.8.0");
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
-        var downloads = new OutdatedFirmwareNotificationTests.LatestIs390DownloadService
+        var downloads = new FakeFirmwareDownloadService
         {
+            LatestRelease = OutdatedFirmwareNotificationTests.Release(3, 9, 0),
             WhileLookingUp = () => { device.DeviceVersion = "3.9.0"; return Task.CompletedTask; }
         };
         var coordinator = new FirmwareUpdateCoordinator(
             new ShellWithDevices(shell, device),
-            new OutdatedFirmwareNotificationTests.NoFlashUpdateService(),
+            new FakeFirmwareUpdateService { RefuseFlashes = true },
             downloads,
             NullLogger<FirmwareUpdateService>.Instance,
             new RecordingAppLogger(),
@@ -428,13 +429,14 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
         var pane = Track(new DevicesPaneViewModel(shell));
         var device = Nq1("9090539562006014104", "3.9.0");
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
-        var downloads = new OutdatedFirmwareNotificationTests.LatestIs390DownloadService
+        var downloads = new FakeFirmwareDownloadService
         {
+            LatestRelease = OutdatedFirmwareNotificationTests.Release(3, 9, 0),
             ReleaseSeenByCheck = OutdatedFirmwareNotificationTests.Release(3, 10, 0)
         };
         var coordinator = new FirmwareUpdateCoordinator(
             new ShellWithDevices(shell, device),
-            new OutdatedFirmwareNotificationTests.NoFlashUpdateService(),
+            new FakeFirmwareUpdateService { RefuseFlashes = true },
             downloads,
             NullLogger<FirmwareUpdateService>.Instance,
             new RecordingAppLogger(),
@@ -600,7 +602,6 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
         public string FirmwareUpdateStatusText { set => _shell.FirmwareUpdateStatusText = value; }
         public ObservableCollection<Notifications> Notifications => _shell.Notifications;
         public IStreamingDevice? DeviceBeingUpdated { set { } }
-        public void RefreshNotificationCount() => _shell.RefreshNotificationCount();
         public void ShowFirmwareError(string message) { }
         public void ShowFirmwareUpdateSucceeded(string message) { }
         // The version check never asks for a write; refuse if anything does.

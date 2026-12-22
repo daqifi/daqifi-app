@@ -155,7 +155,7 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
             "_createWifiFinder",
             (Func<Daqifi.Core.Device.Discovery.WifiDeviceFinder>)(() => new BlockingWiFiFinder(passCanFinish.Task)));
         SetPrivateField(viewModelUnderTest, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
-        InvokePrivate(viewModelUnderTest, "StartWiFiDiscovery");
+        viewModelUnderTest.StartWiFiDiscovery();
 
         // The call returns only once the window has suspended on that drain — an async method runs
         // synchronously up to its first real suspension point — so control is back here at a moment
@@ -340,14 +340,14 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
     /// </summary>
     private static void StartDiscovery(ConnectionDialogViewModel viewModel)
     {
-        InvokePrivate(viewModel, "StartWiFiDiscovery");
-        InvokePrivate(viewModel, "StartSerialDiscovery");
+        viewModel.StartWiFiDiscovery();
+        viewModel.StartSerialDiscovery();
     }
 
     private static void AssertNoFinderWasCreated(ConnectionDialogViewModel viewModel)
     {
-        Assert.Null(GetPrivateField(viewModel, "_serialFinder"));
-        Assert.Null(GetPrivateField(viewModel, "_wifiFinder"));
+        Assert.Null(viewModel.SerialFinder);
+        Assert.Null(viewModel.WiFiFinder);
     }
 
     /// <summary>
@@ -371,14 +371,6 @@ public class ConnectionDialogFirmwarePauseTests : IDisposable
             "IsDiscoveryPausedForFirmware", BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(property);
         return (bool)property.GetValue(viewModel)!;
-    }
-
-    private static void InvokePrivate(ConnectionDialogViewModel viewModel, string methodName)
-    {
-        var method = typeof(ConnectionDialogViewModel).GetMethod(
-            methodName, BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(method);
-        method.Invoke(viewModel, null);
     }
 
     private static object? GetPrivateField(ConnectionDialogViewModel viewModel, string fieldName)

@@ -93,7 +93,7 @@ public sealed class PreviousVersionImportOfferTests : IDisposable
 
         using (new FileStream(OldProfiles, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            await viewModel.ImportPreviousSessionsAsync(import);
+            await viewModel.PreviousVersionImportOffer.ImportAsync(import);
         }
 
         var retry = Assert.Single(viewModel.NotificationList);
@@ -108,6 +108,48 @@ public sealed class PreviousVersionImportOfferTests : IDisposable
         var result = Assert.Single(viewModel.NotificationList);
         Assert.Equal("Imported the saved profiles and settings.", result.Message);
         Assert.Null(result.Action);
+        Assert.Null(import.CheckOffer());
+    }
+
+    /// <summary>
+    /// The import has one line in the bell. Each new state of it takes the place of the line before,
+    /// and does not move below the notices that came later.
+    /// </summary>
+    [Fact]
+    public async Task Each_state_of_the_import_takes_the_place_of_the_one_before()
+    {
+        var manager = Manager();
+        var import = Import(manager, new DaqifiSettings(Path.Combine(Current, PreviousSettingsImport.SettingsFileName)));
+        var viewModel = NewViewModel();
+        using (new FileStream(OldProfiles, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            await viewModel.PreviousVersionImportOffer.ImportAsync(import);
+        }
+        viewModel.AddAppNotification("A later notice.");
+
+        await ((IAsyncRelayCommand)viewModel.NotificationList[0].Action!).ExecuteAsync(null);
+
+        Assert.Equal(
+            ["Imported the saved profiles and settings.", "A later notice."],
+            viewModel.NotificationList.Select(notice => notice.Message));
+        Assert.Equal(2, viewModel.NotificationCount);
+    }
+
+    /// <summary>Dismiss in the bell takes away the line and ends the offer.</summary>
+    [Fact]
+    public async Task Dismiss_in_the_bell_removes_the_line_and_ends_the_offer()
+    {
+        var import = Import(Manager(), new DaqifiSettings(Path.Combine(Current, PreviousSettingsImport.SettingsFileName)));
+        var viewModel = NewViewModel();
+        using (new FileStream(OldProfiles, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            await viewModel.PreviousVersionImportOffer.ImportAsync(import);
+        }
+
+        Assert.Single(viewModel.NotificationList).Dismiss!.Execute(null);
+
+        Assert.Empty(viewModel.NotificationList);
+        Assert.Equal(0, viewModel.NotificationCount);
         Assert.Null(import.CheckOffer());
     }
 

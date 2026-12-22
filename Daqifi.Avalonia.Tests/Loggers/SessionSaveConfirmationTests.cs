@@ -92,6 +92,10 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         _manager.Active = true;
         var session = _manager.Session;
 
+        // A second window that starts now must not count this recording as 0: nothing repairs that.
+        NewWindow().LoadPersistedLoggingSessions();
+        Assert.Null(StoredCount(session.ID));
+
         _writerContexts.Fail = true;
         Sample(1);
         Sample(2);
@@ -117,10 +121,77 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         _manager.GetLoggingSessionsSnapshot();
         Assert.Null(StoredCount(session.ID));
 
-        // The next load is the next start: a new process, so a new manager.
-        new LoggingManager(_contexts, Path.Combine(_directory, "profiles.xml")).LoadPersistedLoggingSessions();
+        // Nor does a second window, while this one runs.
+        NewWindow().LoadPersistedLoggingSessions();
+        Assert.Null(StoredCount(session.ID));
+
+        // This process ends. The next load is the next start: a new process, so a new manager.
+        _manager._recordingLease!.Dispose();
+        NewWindow().LoadPersistedLoggingSessions();
 
         Assert.Equal(3, StoredCount(session.ID));
+    }
+
+    /// <summary>Another start of the app on the same database.</summary>
+    private LoggingManager NewWindow() =>
+        new(_contexts, Path.Combine(_directory, "profiles.xml")) { CurrentMode = LoggingMode.Stream };
+
+    /// <summary>
+    /// A second window starts while this one records and has no sample yet. The start-up of the second
+    /// window removes empty rows, but not this one: this window still writes into it. Before, the
+    /// second window's own recording got the ID, and the samples of this window went into it.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_second_window_that_starts_leaves_the_row_of_a_run_with_no_samples_yet(bool rowOnlyPrepared)
+    {
+        if (rowOnlyPrepared) { _manager.PrepareApplicationSession(); }
+        else { _manager.Active = true; }
+
+        var second = NewWindow();
+        second.LoadPersistedLoggingSessions();
+        second.Active = true;
+
+        _manager.Active = true; // takes the prepared row; no change when the run is on already
+        var session = _manager.Session;
+        Sample(1);
+        Sample(2);
+        Assert.True(_writer.WaitForIdle(TimeSpan.FromSeconds(60)), "The writer did not finish.");
+        _manager.Active = false;
+
+        using (var context = _contexts.CreateDbContext())
+        {
+            Assert.Equal(0, context.Samples.Count(s => s.LoggingSessionID == second.Session.ID));
+            Assert.Equal(session.RecordingId, context.Sessions.Single(s => s.ID == session.ID).RecordingId);
+        }
+        Assert.Equal(2, await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(60)));
+        Assert.Equal(2, StoredCount(session.ID));
+        second.Active = false;
+    }
+
+    /// <summary>
+    /// The list can still have an entry of a recording that another window deleted. The plot reads by
+    /// ID, so when a new recording gets that ID, the old entry would show its samples under the old
+    /// name. The new recording takes the place of the entry.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_recording_takes_the_place_of_an_old_entry_with_its_ID(bool imported)
+    {
+        _manager.Active = true;
+        var recording = _manager.Session;
+        var other = new LoggingSession(recording.ID + 1, "Other");
+        _manager.LoggingSessions.Add(new LoggingSession(recording.ID, "Deleted in another window"));
+        _manager.LoggingSessions.Add(other);
+        Sample(1);
+
+        if (imported) { _manager.AddImportedSession(recording); }
+        _manager.Active = false;
+        await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal([other, recording], _manager.LoggingSessions);
     }
 
     /// <summary>

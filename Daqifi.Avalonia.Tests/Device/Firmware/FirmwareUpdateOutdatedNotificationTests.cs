@@ -1,5 +1,4 @@
 using Daqifi.Core.Communication.Messages;
-using System.Collections.ObjectModel;
 using Daqifi.Core.Device;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device.Firmware;
@@ -56,9 +55,13 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
     /// <summary>A run that does not depend on the network finishes at once; a hung one fails fast.</summary>
     private static readonly TimeSpan RunTimeout = TimeSpan.FromSeconds(5);
 
-    private readonly FakeHost _host = new();
-    private readonly ReleaseDownloadService _downloads;
-    private readonly RestartingUpdateService _updates = new();
+    private readonly SuccessSnapshotHost _host = new();
+    private readonly UnreliableDownloadService _downloads;
+    /// <summary>
+    /// Leaves Core's metadata as it was, the case where nothing after the reconnect updated it.
+    /// <see cref="LeaveInMetadata"/> changes that.
+    /// </summary>
+    private readonly FakeFirmwareUpdateService _updates = new() { RequireTarget = true };
     private readonly ReportedVersionReader _reader = new();
     private readonly RecordingAppLogger _logger = new();
     private readonly string _dataDirectory =
@@ -71,17 +74,16 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
 
     public FirmwareUpdateOutdatedNotificationTests()
     {
-        _downloads = new ReleaseDownloadService(_host, Latest);
-        _host.CountLookups = () => _downloads.LatestReleaseQueries;
-        _downloads.WriteHasStarted = () => _updates.FlashesStarted > 0;
+        _downloads = new UnreliableDownloadService(_host) { LatestRelease = FakeFirmwareDownloadService.Release(Latest) };
+        _host.CountLookups = () => _downloads.LookupCount;
+        _downloads.WriteHasStarted = () => _updates.Pic32FlashCount > 0;
 
         _core = new StatusReplyingCoreDevice(_transport);
         _core.Connect();
         _device = new SerialStreamingDevice("COM-TEST-566", _core);
 
         _host.SelectedDevice = _device;
-        _host.ConnectedDevices.Add(_device);
-        _updates.Core = _core;
+        _host.SetConnectedDevices(_device);
 
         _coordinator = CreateCoordinator(_reader.ReadAsync);
     }
@@ -141,13 +143,12 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
 
         await RunUpdate();
 
-        Assert.Equal(1, _host.Confirmations);
-        Assert.Equal(["v" + Latest], _downloads.TagsDownloaded);
+        Assert.Equal(1, _host.PromptCount);
+        Assert.Equal(["v" + Latest], _downloads.DownloadedTags);
         Assert.True(_host.UpdateSucceeded, "The update did not reach the success dialog.");
         Assert.Equal(Latest, _device.DeviceVersion);
         Assert.False(_device.IsFirmwareOutdated);
         Assert.DoesNotContain(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -186,7 +187,7 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         await RunUpdate();
 
         Assert.Equal(comparisonsBefore + 1, _host.ComparisonsWhenSucceeded);
-        Assert.Equal((Latest, Latest, false), _host.Comparisons[comparisonsBefore]);
+        Assert.Equal((_device, Latest, Latest, false), _host.Comparisons[comparisonsBefore]);
         Assert.True(_host.AnnouncementsWhenSucceeded > announcementsBefore, "The write did not announce its result.");
     }
 
@@ -266,7 +267,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.False(_host.IsFirmwareUploading);
         Assert.False(_device.IsFirmwareOutdated);
         Assert.DoesNotContain(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -288,7 +288,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.False(_host.IsFirmwareUploading);
         Assert.False(_device.IsFirmwareOutdated);
         Assert.DoesNotContain(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -303,12 +302,12 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         await ConnectOn(Previous);
         _downloads.LatestFirmwarePath = FirmwareFile();
         _reader.Reported = Latest;
-        var lookupsBefore = _downloads.LatestReleaseQueries;
+        var lookupsBefore = _downloads.LookupCount;
 
         await RunUpdate();
 
         Assert.Equal(lookupsBefore + 1, _host.LookupsWhenSucceeded);
-        Assert.True(_downloads.LatestReleaseQueries > _host.LookupsWhenSucceeded, "No release refresh followed the run.");
+        Assert.True(_downloads.LookupCount > _host.LookupsWhenSucceeded, "No release refresh followed the run.");
         Assert.All(_downloads.UploadingWhenLookedUp, Assert.False);
     }
 
@@ -322,7 +321,7 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         await ConnectOn(Previous);
         _downloads.LatestFirmwarePath = FirmwareFile();
         _reader.Reported = Latest;
-        _updates.OnFlash = () => _downloads.Publish("3.10.0");
+        _updates.OnPic32Flash = () => _downloads.LatestRelease = FakeFirmwareDownloadService.Release("3.10.0");
 
         await RunUpdate();
 
@@ -349,7 +348,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.True(_host.UpdateSucceeded);
         Assert.False(_device.IsFirmwareOutdated);
         Assert.DoesNotContain(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -374,7 +372,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.True(_device.IsFirmwareOutdated);
         var notification = Assert.Single(_host.Notifications, n => n.IsFirmwareUpdate);
         Assert.Equal(Serial, notification.DeviceSerialNo);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -393,7 +390,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.True(_host.UpdateSucceeded);
         Assert.True(_device.IsFirmwareOutdated);
         Assert.Single(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -416,7 +412,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.Equal(Latest, _device.DeviceVersion);
         Assert.False(_device.IsFirmwareOutdated);
         Assert.Equal(0, _host.FirmwareNotificationsWhenSucceeded);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -430,7 +425,7 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         await ConnectOn(Previous);
         _downloads.LatestFirmwarePath = FirmwareFile();
         _reader.Reported = null;
-        _updates.MetadataAfterRestart = Latest;
+        _updates.OnPic32Flash = () => LeaveInMetadata(Latest);
         var comparisonsBefore = _host.Comparisons.Count;
 
         await RunUpdate();
@@ -447,7 +442,6 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.Equal(Previous, _device.DeviceVersion);
         Assert.True(_device.IsFirmwareOutdated);
         Assert.Single(_host.Notifications, n => n.IsFirmwareUpdate);
-        Assert.Equal(_host.Notifications.Count, _host.NotificationCount);
     }
 
     /// <summary>
@@ -553,7 +547,7 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         await ConnectOn(Previous, coordinator);
         _downloads.LatestFirmwarePath = FirmwareFile();
         _downloads.Lookup = LookupMode.Hang;
-        _updates.MetadataAfterRestart = Latest;
+        _updates.OnPic32Flash = () => LeaveInMetadata(Latest);
         var responder = _core.AnswerNextStatusRequestWith(
             new DaqifiOutMessage { DevicePn = "Nq1" });
 
@@ -605,12 +599,12 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         await ConnectOn(Previous);
         _downloads.LatestFirmwarePath = FirmwareFile();
         _reader.Reported = Latest;
-        _updates.FailFlash = true;
+        _updates.Pic32Failure = new InvalidOperationException("Simulated flash failure.");
 
         await RunUpdate();
 
         Assert.False(_host.UpdateSucceeded);
-        Assert.Equal(1, _updates.FlashesStarted);
+        Assert.Equal(1, _updates.Pic32FlashCount);
         Assert.Equal(0, _downloads.LookupsAfterWriteStarted);
         Assert.True(_device.IsFirmwareOutdated);
         Assert.Single(_host.Notifications, n => n.IsFirmwareUpdate);
@@ -632,6 +626,10 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
 
         Assert.Equal(Latest, coordinator.LatestFirmwareVersion);
     }
+
+    /// <summary>Puts <paramref name="version"/> in Core's metadata, as a reply after the restart would.</summary>
+    private void LeaveInMetadata(string version) =>
+        _core.Metadata = _core.Metadata with { FirmwareVersion = version };
 
     private static FirmwareVersion ParseVersion(string value) =>
         FirmwareVersion.TryParse(value, out var version)
@@ -660,10 +658,8 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
     }
 
     /// <summary>
-    /// Download service with one published release. <see cref="CheckForUpdateAsync"/> follows Core's
-    /// rule: an update is available when the release is newer than the device. The release lookup
-    /// can be made to answer, hang until teardown, or throw, and it records whether the host was
-    /// uploading each time it was asked.
+    /// Download service whose release lookup can hang until teardown, or throw, and which records
+    /// whether the host was uploading each time it was asked.
     /// <para>
     /// <see cref="Lookup"/> applies only once the write has started (<see cref="WriteHasStarted"/>).
     /// Before that, the lookup always answers: the one that names the release in the confirmation
@@ -671,79 +667,34 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
     /// tests model is GitHub becoming unavailable during or after the write.
     /// </para>
     /// </summary>
-    private sealed class ReleaseDownloadService(FakeHost host, string latestVersion) : IFirmwareDownloadService
+    private sealed class UnreliableDownloadService(FakeFirmwareUpdateHost host) : FakeFirmwareDownloadService
     {
         private readonly CancellationTokenSource _releaseHung = new();
-        private FirmwareReleaseInfo _latest = Release(latestVersion);
-
-        /// <summary>What the PIC32 package downloads return; null means "no package".</summary>
-        public string? LatestFirmwarePath { get; set; }
 
         public LookupMode Lookup { get; set; } = LookupMode.Answer;
 
         /// <summary>Whether the firmware write has started; set by the test.</summary>
         public Func<bool> WriteHasStarted { get; set; } = () => false;
 
-        /// <summary>How many times the release lookup was asked.</summary>
-        public int LatestReleaseQueries { get; private set; }
-
         /// <summary>How many release lookups were asked once the write had started.</summary>
         public int LookupsAfterWriteStarted { get; private set; }
-
-        /// <summary>The tags the run downloaded, in order (issue #564: the auto path downloads by tag).</summary>
-        public List<string> TagsDownloaded { get; } = [];
 
         /// <summary>The host's upload flag at each lookup, in order.</summary>
         public List<bool> UploadingWhenLookedUp { get; } = [];
 
-        /// <summary>Makes a newer release the latest, as a release published mid-write would.</summary>
-        public void Publish(string version) => _latest = Release(version);
-
         /// <summary>Frees any hung lookup so it cannot outlive the test.</summary>
         public void ReleaseHungLookups() => _releaseHung.Cancel();
 
-        /// <summary>How many times the WiFi package was asked for.</summary>
-        public int WifiDownloads { get; private set; }
-
-        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            WifiDownloads++;
-            return Task.FromResult<WifiFirmwareDownloadResult?>(null);
-        }
-
-        public Task<string?> DownloadLatestFirmwareAsync(
-            string destinationDirectory,
-            bool includePreRelease = false,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult(LatestFirmwarePath);
-
-        /// <summary>
-        /// The auto-update downloads the release it named in the confirmation, by tag (issue #564),
-        /// so this returns the same package as the "latest" download.
-        /// </summary>
-        public Task<string?> DownloadFirmwareByTagAsync(
-            string tagName,
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            TagsDownloaded.Add(tagName);
-            return Task.FromResult(LatestFirmwarePath);
-        }
-
-        public async Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
+        public override async Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
             bool includePreRelease = false,
             CancellationToken cancellationToken = default)
         {
-            LatestReleaseQueries++;
             UploadingWhenLookedUp.Add(host.IsFirmwareUploading);
+            var latest = await base.GetLatestReleaseAsync(includePreRelease, cancellationToken);
 
             if (!WriteHasStarted())
             {
-                return _latest;
+                return latest;
             }
 
             LookupsAfterWriteStarted++;
@@ -755,37 +706,9 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
                 case LookupMode.Throw:
                     throw new HttpRequestException("Simulated: GitHub is unavailable.");
                 default:
-                    return _latest;
+                    return latest;
             }
         }
-
-        public Task<FirmwareReleaseInfo?> GetLatestWifiReleaseAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<FirmwareReleaseInfo?>(null);
-
-        public Task<FirmwareUpdateCheckResult> CheckForUpdateAsync(
-            string deviceVersionString,
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default)
-        {
-            var parsed = FirmwareVersion.TryParse(deviceVersionString, out var deviceVersion);
-            return Task.FromResult(new FirmwareUpdateCheckResult
-            {
-                UpdateAvailable = !parsed || _latest.Version > deviceVersion,
-                DeviceVersion = parsed ? deviceVersion : null,
-                LatestRelease = _latest
-            });
-        }
-
-        public void InvalidateCache() { }
-
-        private static FirmwareReleaseInfo Release(string version) => new()
-        {
-            Version = FirmwareVersion.TryParse(version, out var parsed)
-                ? parsed
-                : throw new ArgumentException($"Not a firmware version: {version}", nameof(version)),
-            TagName = "v" + version,
-            IsPreRelease = false
-        };
     }
 
     /// <summary>
@@ -834,144 +757,19 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         }
     }
 
-    /// <summary>
-    /// PIC32 update service that flashes nothing. By default it leaves Core's metadata as it was —
-    /// the case where nothing after the reconnect updated it. <see cref="MetadataAfterRestart"/>
-    /// overwrites it instead. It throws, for the failure path.
-    /// </summary>
-    private sealed class RestartingUpdateService : IFirmwareUpdateService
+    /// <summary>Host that records what the bell and the tile would show at the moment the success dialog opens.</summary>
+    private sealed class SuccessSnapshotHost : FakeFirmwareUpdateHost
     {
-        public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
-
-        public TestCoreDevice? Core { get; set; }
-
-        /// <summary>What the flash leaves in Core's metadata; null leaves it unchanged.</summary>
-        public string? MetadataAfterRestart { get; set; }
-
-        public bool FailFlash { get; set; }
-
-        /// <summary>How many PIC32 writes were started.</summary>
-        public int FlashesStarted { get; private set; }
-
-        /// <summary>Runs during the write, for a test that changes the world while it runs.</summary>
-        public Action? OnFlash { get; set; }
-
-#pragma warning disable CS0067 // Part of the interface; nothing in these tests raises it.
-        public event EventHandler<FirmwareUpdateStateChangedEventArgs>? StateChanged;
-#pragma warning restore CS0067
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            FirmwareUpdateTarget? target = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            if (target is null)
-            {
-                throw new NotSupportedException("The coordinator always passes a FirmwareUpdateTarget.");
-            }
-
-            FlashesStarted++;
-            OnFlash?.Invoke();
-
-            if (FailFlash)
-            {
-                throw new InvalidOperationException("Simulated flash failure.");
-            }
-
-            if (MetadataAfterRestart != null)
-            {
-                Core!.Metadata = Core!.Metadata with { FirmwareVersion = MetadataAfterRestart };
-            }
-
-            return Task.CompletedTask;
-        }
-
-        /// <summary>How many WiFi-module flashes were started.</summary>
-        public int WifiFlashes { get; private set; }
-
-        public Task UpdateWifiModuleAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string firmwarePath,
-            WifiUpdateOptions? options = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default)
-        {
-            WifiFlashes++;
-            return Task.CompletedTask;
-        }
-
-        public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    }
-
-    /// <summary>
-    /// Host seam. <see cref="RefreshNotificationCount"/> does what the shell's does
-    /// (<c>NotificationCount = NotificationList.Count</c>), and the success dialog records what the
-    /// bell and the tile would show at the moment it opens.
-    /// </summary>
-    private sealed class FakeHost : IFirmwareUpdateHost
-    {
-        public DesktopStreamingDevice? SelectedDevice { get; set; }
-
-        public List<DesktopStreamingDevice> ConnectedDevices { get; } = [];
-
-        IReadOnlyList<DesktopStreamingDevice> IFirmwareUpdateHost.ConnectedDevices => ConnectedDevices;
-
-        public string FirmwareFilePath { get; set; } = string.Empty;
-
-        public bool SelectedDeviceSupportsFirmwareUpdate { get; set; }
-
-        public bool IsFirmwareUploading { get; set; }
-
-        public bool IsUploadComplete { get; set; }
-
-        public bool HasErrorOccured { get; set; }
-
-        public int UploadFirmwareProgress { get; set; }
-
-        public int UploadWiFiProgress { get; set; }
-
-        public string FirmwareUpdateStatusText { get; set; } = string.Empty;
-
-        public ObservableCollection<Notifications> Notifications { get; } = [];
-
-        public DesktopStreamingDevice? DeviceBeingUpdated { get; set; }
-
-        public int NotificationCount { get; set; }
-
         /// <summary>Set by the test's download service so the dialog can record how many lookups preceded it.</summary>
         public Func<int>? CountLookups { get; set; }
 
-        public bool UpdateSucceeded { get; private set; }
+        public bool UpdateSucceeded => SuccessMessages.Count > 0;
 
         public int FirmwareNotificationsWhenSucceeded { get; private set; } = -1;
 
         public bool WasOutdatedWhenSucceeded { get; private set; }
 
         public int LookupsWhenSucceeded { get; private set; } = -1;
-
-        public void RefreshNotificationCount() => NotificationCount = Notifications.Count;
-
-        public void ShowFirmwareError(string message) { }
-
-        public void ShowFirmwareUpdateSucceeded(string message)
-        {
-            UpdateSucceeded = true;
-            FirmwareNotificationsWhenSucceeded = Notifications.Count(n => n.IsFirmwareUpdate);
-            WasOutdatedWhenSucceeded = SelectedDevice?.IsFirmwareOutdated ?? false;
-            LookupsWhenSucceeded = CountLookups?.Invoke() ?? -1;
-            ComparisonsWhenSucceeded = Comparisons.Count;
-            AnnouncementsWhenSucceeded = Announcements;
-        }
-
-        /// <summary>Each comparison result recorded for the drawer (issue #569), in order.</summary>
-        public List<(string Installed, string Latest, bool IsOutdated)> Comparisons { get; } = [];
-
-        /// <summary>How many times a check announced its release to the drawer (issue #569).</summary>
-        public int Announcements { get; private set; }
 
         public int ComparisonsWhenSucceeded { get; private set; } = -1;
 
@@ -983,31 +781,28 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         /// </summary>
         public Daqifi.Desktop.ViewModels.DaqifiViewModel? Shell { get; set; }
 
-        public void RecordFirmwareComparison(
+        public override void ShowFirmwareUpdateSucceeded(string message)
+        {
+            base.ShowFirmwareUpdateSucceeded(message);
+            FirmwareNotificationsWhenSucceeded = Notifications.Count(n => n.IsFirmwareUpdate);
+            WasOutdatedWhenSucceeded = SelectedDevice?.IsFirmwareOutdated ?? false;
+            LookupsWhenSucceeded = CountLookups?.Invoke() ?? -1;
+            ComparisonsWhenSucceeded = Comparisons.Count;
+            AnnouncementsWhenSucceeded = Announcements;
+        }
+
+        public override void RecordFirmwareComparison(
             DesktopStreamingDevice device, string installedVersion, string latestVersion, bool isOutdated)
         {
-            Comparisons.Add((installedVersion, latestVersion, isOutdated));
+            base.RecordFirmwareComparison(device, installedVersion, latestVersion, isOutdated);
             Shell?.RecordFirmwareComparison(device, installedVersion, latestVersion, isOutdated);
         }
 
-        public void SetLatestFirmwareRelease(string version, string tag)
+        public override void SetLatestFirmwareRelease(string version, string tag)
         {
-            Announcements++;
+            base.SetLatestFirmwareRelease(version, tag);
             Shell?.SetLatestFirmwareRelease(version, tag);
         }
-
-        /// <summary>How many times the confirmation before a write was asked (issue #564).</summary>
-        public int Confirmations { get; private set; }
-
-        /// <summary>Confirms at once: these facts are about the run, not the prompt in front of it (issue #564).</summary>
-        public Task<bool> ConfirmFirmwareUpdateAsync(string title, string message, CancellationToken cancellationToken)
-        {
-            Confirmations++;
-            return Task.FromResult(true);
-        }
-
-        public Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
     }
     #endregion
 }

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Logger;
@@ -37,7 +38,7 @@ public sealed class LoggingModeOnConnectTests : IDisposable
         LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
         _viewModel = new DaqifiViewModel(
             new NullDialogService(),
-            firmwareDownloadService: new DroppedDeviceSessionStopTests.OfflineDownloadService());
+            firmwareDownloadService: new FakeFirmwareDownloadService());
     }
 
     public void Dispose()

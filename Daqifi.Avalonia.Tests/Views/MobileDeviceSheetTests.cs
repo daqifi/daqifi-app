@@ -304,7 +304,7 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.False(_shell.IsStreaming);
         Assert.False(_shell.IsLoggingToDevice);
         Assert.EndsWith("Wait for the SD card operation to finish, then try again.", _shell.Status, StringComparison.Ordinal);
-        Assert.DoesNotContain(MobileShellViewModel.UnexpectedFailure, _shell.Status, StringComparison.Ordinal);
+        Assert.DoesNotContain(MobileFailureText.UnexpectedFailure, _shell.Status, StringComparison.Ordinal);
     }
 
     /// <summary>A stop the device refuses must not show the log as stopped: the card may still be written.</summary>

@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using System.Net;
 using System.Reflection;
+using System.Xml.Linq;
 using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
+using DiscoveryScan = Daqifi.Desktop.Device.DiscoveryScan;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
 
@@ -68,7 +70,7 @@ public class ConnectionDialogDiscoveryFailureTests
             : OneDeviceOn("COM-AFTER-FAULT"));
 
         using var viewModel = CreateViewModel(script);
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         // The device only ever arrives on a pass after the faulted one, so seeing it is proof the scan
         // kept going.
@@ -78,7 +80,7 @@ public class ConnectionDialogDiscoveryFailureTests
             "One faulted pass must end that pass, not USB discovery.");
 
         Assert.Null(viewModel.Value.SerialDiscoveryError);
-        Assert.NotNull(GetPrivateField(viewModel.Value, "_serialFinder"));
+        Assert.NotNull(viewModel.Value.SerialFinder);
     }
 
     /// <summary>
@@ -91,7 +93,7 @@ public class ConnectionDialogDiscoveryFailureTests
         var script = new SweepScript(_ => Fault());
 
         using var viewModel = CreateViewModel(script);
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -103,7 +105,7 @@ public class ConnectionDialogDiscoveryFailureTests
             "The animated 'Scanning for USB devices…' overlay binds to this, so it must stop making that claim.");
         Assert.Equal(
             MaxConsecutiveDiscoveryFaults,
-            GetPrivateFieldValue<int>(viewModel.Value, "_serialConsecutiveFaults"));
+            viewModel.Value.SerialConsecutiveFaults);
     }
 
     /// <summary>
@@ -117,7 +119,7 @@ public class ConnectionDialogDiscoveryFailureTests
         var script = new SweepScript(_ => Fault());
 
         using var viewModel = CreateViewModel(script);
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -127,7 +129,7 @@ public class ConnectionDialogDiscoveryFailureTests
         // The stop is started from the scan-loop thread and cannot be awaited from there, so it
         // completes just after the message lands.
         await WaitFor(
-            () => GetPrivateField(viewModel.Value, "_serialFinder") == null,
+            () => viewModel.Value.SerialFinder == null,
             "The scan the dialog gave up on must be stopped, not left probing ports.");
 
         var sweepsAtGiveUp = script.Sweeps;
@@ -150,7 +152,7 @@ public class ConnectionDialogDiscoveryFailureTests
             : Fault());
 
         using var viewModel = CreateViewModel(script);
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -183,14 +185,14 @@ public class ConnectionDialogDiscoveryFailureTests
             : Fault());
 
         using var viewModel = CreateViewModel(script);
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitFor(
             () => script.Sweeps > 4 * MaxConsecutiveDiscoveryFaults,
             "The scan must keep running long enough for the total fault count to exceed the give-up bound.");
 
         Assert.Null(viewModel.Value.SerialDiscoveryError);
-        Assert.NotNull(GetPrivateField(viewModel.Value, "_serialFinder"));
+        Assert.NotNull(viewModel.Value.SerialFinder);
 
         // Not IsSerialDiscoveryScanning: the clean passes list COM-FLAKY, and the "Scanning for USB
         // devices…" overlay is bound to the list being empty, so it is correctly gone by now. What
@@ -217,8 +219,8 @@ public class ConnectionDialogDiscoveryFailureTests
     {
         using var viewModel = CreateViewModel(SilentScript());
 
-        StartSerialDiscovery(viewModel.Value);
-        var retiredScan = GetPrivateField(viewModel.Value, "_serialFinder");
+        viewModel.Value.StartSerialDiscovery();
+        var retiredScan = viewModel.Value.SerialFinder;
         Assert.NotNull(retiredScan);
         var retiredSink = Assert.IsAssignableFrom<IProgress<DiscoveryPassReport>>(
             retiredScan.GetType().GetField("_progress", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(retiredScan));
@@ -233,7 +235,7 @@ public class ConnectionDialogDiscoveryFailureTests
             NextPassDelay = TestInterval,
         };
 
-        await StopSerialDiscoveryAsync(viewModel.Value);
+        await viewModel.Value.StopSerialDiscoveryAsync();
 
         // The replacement faults on every pass, and the retired finder — still in flight, which is
         // the whole premise — completes a pass of its own alongside each of them. Driving the retired
@@ -247,7 +249,7 @@ public class ConnectionDialogDiscoveryFailureTests
                 retiredSink.Report(cleanPass);
                 return Fault();
             }))));
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -265,11 +267,224 @@ public class ConnectionDialogDiscoveryFailureTests
         using var viewModel = CreateViewModel(SilentScript());
         viewModel.Value.SerialDiscoveryError = "USB discovery stopped after repeated errors.";
 
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         Assert.Null(viewModel.Value.SerialDiscoveryError);
         Assert.True(viewModel.Value.IsSerialDiscoveryScanning);
     }
+
+    #endregion
+
+    #region The life of a scan, both transports
+
+    /// <summary>
+    /// A stop unsubscribes from the finder, but it cannot call back an event that Core is raising at
+    /// that moment. The handler then runs after the replacement scan started, and must not touch it.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_late_event_of_a_stopped_scan_does_not_touch_the_scan_that_replaced_it(bool wifi)
+    {
+        using var viewModel = CreateViewModelWithOpenPasses();
+        Start(viewModel.Value, wifi);
+        var stopped = Finder(viewModel.Value, wifi)!;
+        var lateFound = HandlerOf<DeviceDiscoveredEventArgs>(stopped, "DeviceDiscovered");
+        var lateLost = HandlerOf<DeviceLostEventArgs>(stopped, "DeviceLost");
+        var lateFault = HandlerOf<ContinuousDiscoveryErrorEventArgs>(stopped, "ScanError");
+
+        await Stop(viewModel.Value, wifi);
+        Start(viewModel.Value, wifi);
+        var current = Finder(viewModel.Value, wifi)!;
+        Assert.NotSame(stopped, current);
+        HandlerOf<DeviceDiscoveredEventArgs>(current, "DeviceDiscovered")(
+            current, new DeviceDiscoveredEventArgs(Board("KEEP")));
+
+        lateFound(stopped, new DeviceDiscoveredEventArgs(Board("GHOST")));
+        lateLost(stopped, new DeviceLostEventArgs(Board("KEEP")));
+        for (var i = 0; i < MaxConsecutiveDiscoveryFaults; i++)
+        {
+            lateFault(stopped, new ContinuousDiscoveryErrorEventArgs(new IOException("late")));
+        }
+
+        Assert.Equal(["KEEP"], ListedSerialNumbers(viewModel.Value, wifi));
+        Assert.Null(GiveUpMessage(viewModel.Value, wifi));
+        Assert.Same(current, Finder(viewModel.Value, wifi));
+    }
+
+    /// <summary>
+    /// A scan gives up on Core's thread, and its message waits for the UI thread. A firmware update
+    /// can stop and restart the scan there first. The give-up must then not stop the new scan, nor
+    /// put the message of the old one over it.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_give_up_that_waits_for_the_ui_thread_leaves_the_scan_that_replaced_it_alone(bool wifi)
+    {
+        using var viewModel = CreateViewModelWithOpenPasses();
+        Start(viewModel.Value, wifi);
+        var failed = Finder(viewModel.Value, wifi)!;
+        var fault = HandlerOf<ContinuousDiscoveryErrorEventArgs>(failed, "ScanError");
+        var replaced = false;
+        SetPrivateField(viewModel.Value, "_marshalToUiThread", (Action<Action>)(action =>
+        {
+            if (!replaced)
+            {
+                replaced = true;
+                _ = Stop(viewModel.Value, wifi);
+                Start(viewModel.Value, wifi);
+            }
+
+            action();
+        }));
+
+        for (var i = 0; i < MaxConsecutiveDiscoveryFaults; i++)
+        {
+            // Only the give-up may replace the scan, or this test checks nothing.
+            Assert.False(replaced);
+            fault(failed, new ContinuousDiscoveryErrorEventArgs(new IOException("broken")));
+        }
+
+        Assert.True(replaced);
+        Assert.NotNull(Finder(viewModel.Value, wifi));
+        Assert.NotSame(failed, Finder(viewModel.Value, wifi));
+        Assert.Null(GiveUpMessage(viewModel.Value, wifi));
+    }
+
+    /// <summary>
+    /// The finder binds sockets or lists ports when it is made, and that can throw. The scan must
+    /// not count as running then, or the next start does nothing and the dialog finds no device.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_start_that_fails_does_not_block_the_next_start(bool wifi)
+    {
+        using var viewModel = CreateViewModel(SilentScript());
+        var field = wifi ? "_createWifiFinder" : "_createSerialFinder";
+        var working = typeof(ConnectionDialogViewModel)
+            .GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(viewModel.Value);
+        SetPrivateField(viewModel.Value, field, wifi
+            ? (Func<WifiDeviceFinder>)(() => throw new IOException("no socket"))
+            : (Func<SerialDeviceFinder>)(() => throw new IOException("no ports")));
+
+        Assert.Throws<IOException>(() => Start(viewModel.Value, wifi));
+        Assert.Null(Finder(viewModel.Value, wifi));
+
+        SetPrivateField(viewModel.Value, field, working);
+        Start(viewModel.Value, wifi);
+
+        Assert.NotNull(Finder(viewModel.Value, wifi));
+    }
+
+    /// <summary>
+    /// The user closes the dialog while the first pass still looks for devices. The scan is retired at
+    /// once, what the pass finds later is dropped, and a later start (the end of a firmware update)
+    /// does not bring the scan back.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_close_during_the_first_pass_retires_the_scan_for_good(bool wifi)
+    {
+        var passStarted = new TaskCompletionSource();
+        var passCanEnd = new TaskCompletionSource<IEnumerable<IDeviceInfo>>();
+        var script = new SweepScript(_ =>
+        {
+            passStarted.TrySetResult();
+            return passCanEnd.Task;
+        });
+        using var viewModel = CreateViewModel(script, wifiScript: script);
+        Start(viewModel.Value, wifi);
+        await passStarted.Task.WaitAsync(Patience);
+
+        viewModel.Value.Close();
+        Assert.Null(Finder(viewModel.Value, wifi));
+        passCanEnd.SetResult([Board("LATE")]);
+        Start(viewModel.Value, wifi);
+        await Task.Delay(TimeSpan.FromMilliseconds(100));
+
+        Assert.Null(Finder(viewModel.Value, wifi));
+        Assert.Empty(ListedSerialNumbers(viewModel.Value, wifi));
+        Assert.Equal(1, script.Sweeps);
+    }
+
+    /// <summary>
+    /// A scan that comes back after it gave up starts with a clean count. If it did not, its first
+    /// fault would end it. The resume that keeps the list clears the message too.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_resume_after_a_give_up_tolerates_as_many_faults_as_the_first_scan(bool wifi)
+    {
+        var script = new SweepScript(sweep => sweep == 1
+            ? Task.FromResult<IEnumerable<IDeviceInfo>>([Board("KEEP")])
+            : Fault());
+        using var viewModel = CreateViewModel(script, wifiScript: script);
+        Start(viewModel.Value, wifi);
+        await WaitFor(
+            () => GiveUpMessage(viewModel.Value, wifi) is not null && Finder(viewModel.Value, wifi) is null,
+            "Arrangement: the first scan must give up.");
+        var sweepsAtResume = script.Sweeps;
+
+        var messages = new List<string?>();
+        viewModel.Value.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(ConnectionDialogViewModel.WiFiDiscoveryError)
+                or nameof(ConnectionDialogViewModel.SerialDiscoveryError))
+            {
+                lock (messages) { messages.Add(GiveUpMessage(viewModel.Value, wifi)); }
+            }
+        };
+        if (wifi) { viewModel.Value.ResumeWiFiDiscoveryKeepingDiscoveredDevices(); }
+        else { viewModel.Value.ResumeSerialDiscoveryKeepingDiscoveredDevices(); }
+
+        await WaitFor(() => { lock (messages) { return messages.Count == 2; } }, "The resumed scan must give up in its turn.");
+        Assert.Null(messages[0]);
+        Assert.NotNull(messages[1]);
+        Assert.Equal(MaxConsecutiveDiscoveryFaults, script.Sweeps - sweepsAtResume);
+        Assert.Equal(["KEEP"], ListedSerialNumbers(viewModel.Value, wifi));
+    }
+
+    private static void Start(ConnectionDialogViewModel viewModel, bool wifi)
+    {
+        if (wifi) { viewModel.StartWiFiDiscovery(); }
+        else { viewModel.StartSerialDiscovery(); }
+    }
+
+    private static Task Stop(ConnectionDialogViewModel viewModel, bool wifi) =>
+        wifi ? viewModel.StopWiFiDiscoveryAsync() : viewModel.StopSerialDiscoveryAsync();
+
+    private static ContinuousDeviceFinder? Finder(ConnectionDialogViewModel viewModel, bool wifi) =>
+        wifi ? viewModel.WiFiFinder : viewModel.SerialFinder;
+
+    private static string? GiveUpMessage(ConnectionDialogViewModel viewModel, bool wifi) =>
+        wifi ? viewModel.WiFiDiscoveryError : viewModel.SerialDiscoveryError;
+
+    private static IEnumerable<string> ListedSerialNumbers(ConnectionDialogViewModel viewModel, bool wifi) =>
+        wifi
+            ? viewModel.AvailableWiFiDevices.Select(device => device.DeviceSerialNo)
+            : viewModel.AvailableSerialDevices.Select(device => device.DeviceSerialNo);
+
+    /// <summary>A device that both transports can list.</summary>
+    private static DeviceInfo Board(string serialNumber) => new()
+    {
+        Name = "Nq1",
+        SerialNumber = serialNumber,
+        PortName = "COM-" + serialNumber,
+        IpAddress = IPAddress.Parse("192.0.2.90"),
+        Port = 9760,
+    };
+
+    /// <summary>
+    /// The handler that the dialog gave to one of the finder's events, taken before a stop
+    /// unsubscribes it. That is what Core holds when it is raising the event at that moment.
+    /// </summary>
+    private static EventHandler<TArgs> HandlerOf<TArgs>(ContinuousDeviceFinder finder, string eventName) =>
+        Assert.IsType<EventHandler<TArgs>>(typeof(ContinuousDeviceFinder)
+            .GetField(eventName, BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(finder));
 
     #endregion
 
@@ -300,7 +515,7 @@ public class ConnectionDialogDiscoveryFailureTests
     public async Task A_pass_with_no_device_names_the_program_that_has_a_usb_port_open()
     {
         using var viewModel = CreateViewModel(SilentScript(), busyPorts: CatHoldsTheBoardPort);
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -325,7 +540,7 @@ public class ConnectionDialogDiscoveryFailureTests
                 Interlocked.Increment(ref checks);
                 return [];
             });
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitFor(() => Volatile.Read(ref checks) >= 1 && script.Sweeps >= 2, "The busy-port report was never read.");
 
@@ -350,7 +565,7 @@ public class ConnectionDialogDiscoveryFailureTests
             }
         };
 
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -374,7 +589,7 @@ public class ConnectionDialogDiscoveryFailureTests
     public async Task A_pass_with_no_device_names_a_busy_port_whose_holder_is_not_known()
     {
         using var viewModel = CreateViewModel(SilentScript(), busyPorts: SomethingHoldsCom5);
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -395,7 +610,7 @@ public class ConnectionDialogDiscoveryFailureTests
             SilentScript(),
             busyPorts: () => [new BusySerialPort { PortName = "/dev/ttyACM0" }],
             deniedPorts: ["/dev/ttyACM0"]);
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -411,7 +626,7 @@ public class ConnectionDialogDiscoveryFailureTests
     {
         using var viewModel = CreateViewModel(
             SilentScript(), busyPorts: SomethingHoldsCom5, anotherWindowIsOpen: true);
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -439,7 +654,7 @@ public class ConnectionDialogDiscoveryFailureTests
             }
         };
 
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
         await WaitFor(() => script.Sweeps >= 3, "The scan stopped before the third pass.");
 
         Assert.Null(viewModel.Value.SerialPortBusyHint);
@@ -453,9 +668,154 @@ public class ConnectionDialogDiscoveryFailureTests
         using var viewModel = CreateViewModel(SilentScript());
         viewModel.Value.SerialPortBusyHint = BusyHint;
 
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         Assert.Null(viewModel.Value.SerialPortBusyHint);
+    }
+
+    #endregion
+
+    #region The busy-port hint on the WiFi tab (#885)
+
+    /// <summary>
+    /// The dialog opens on the WiFi tab and a port that another program has open does not move it, so
+    /// the hint was only on a tab that the user did not see. The WiFi tab must show it too. The
+    /// dialog must not move: the busy port can belong to a device that is not a DAQiFi device.
+    /// </summary>
+    [Fact]
+    public async Task The_wifi_tab_names_the_program_that_has_a_usb_port_open()
+    {
+        using var viewModel = CreateViewModel(SilentScript(), busyPorts: CatHoldsTheBoardPort);
+        var shown = BoundWiFiTabHint(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
+
+        await WaitFor(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
+
+        Assert.Equal(ConnectionDialogViewModel.WiFiTabIndex, viewModel.Value.SelectedTabIndex);
+    }
+
+    [Fact]
+    public async Task The_wifi_tab_says_how_to_get_access_to_a_usb_port()
+    {
+        using var viewModel = CreateViewModel(
+            SilentScript(),
+            busyPorts: () => [new BusySerialPort { PortName = "/dev/ttyACM0" }],
+            deniedPorts: ["/dev/ttyACM0"]);
+        var shown = BoundWiFiTabHint(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
+
+        await WaitFor(
+            () => shown() == SerialPortPermission.Describe("/dev/ttyACM0"),
+            "The WiFi tab must say how to get access to the port.");
+    }
+
+    /// <summary>With a WiFi device to connect to, the busy USB port is not the user's problem.</summary>
+    [Fact]
+    public async Task The_wifi_tab_shows_the_hint_only_while_no_wifi_device_is_listed()
+    {
+        using var viewModel = CreateViewModel(
+            SilentScript(),
+            wifiScript: new SweepScript(_ => OneWifiDevice()),
+            busyPorts: CatHoldsTheBoardPort);
+        var shown = BoundWiFiTabHint(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
+        await WaitFor(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
+
+        viewModel.Value.StartWiFiDiscovery();
+
+        await WaitFor(() => shown() is null, "The WiFi tab must hide the busy-port hint.");
+        Assert.Single(viewModel.Value.AvailableWiFiDevices);
+        Assert.Equal(BusyHint, viewModel.Value.SerialPortBusyHint);
+    }
+
+    /// <summary>The user is on another tab and types an address: the hint must not take them away.</summary>
+    [Fact]
+    public async Task The_hint_does_not_move_a_user_who_chose_a_tab()
+    {
+        using var viewModel = CreateViewModel(SilentScript(), busyPorts: CatHoldsTheBoardPort);
+        viewModel.Value.SelectedTabIndex = ConnectionDialogViewModel.ManualWiFiTabIndex;
+        viewModel.Value.ManualIpAddress = "192.0.2.";
+        var shown = BoundWiFiTabHint(viewModel.Value);
+
+        viewModel.Value.StartSerialDiscovery();
+        await WaitFor(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
+
+        Assert.Equal(ConnectionDialogViewModel.ManualWiFiTabIndex, viewModel.Value.SelectedTabIndex);
+        Assert.Equal("192.0.2.", viewModel.Value.ManualIpAddress);
+    }
+
+    [Fact]
+    public async Task The_wifi_tab_hint_goes_away_when_the_other_program_closes_the_port()
+    {
+        var held = 1;
+        using var viewModel = CreateViewModel(
+            SilentScript(),
+            busyPorts: () => Volatile.Read(ref held) == 1 ? CatHoldsTheBoardPort() : []);
+        var shown = BoundWiFiTabHint(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
+        await WaitFor(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
+
+        Volatile.Write(ref held, 0);
+
+        await WaitFor(() => shown() is null, "The WiFi tab must hide the busy-port hint.");
+    }
+
+    /// <summary>
+    /// When the USB search has stopped, nothing updates the hint, so the USB tab hides it. The WiFi
+    /// tab must hide it too.
+    /// </summary>
+    [Fact]
+    public async Task The_wifi_tab_hint_goes_away_when_the_usb_search_stops()
+    {
+        var broken = 0;
+        using var viewModel = CreateViewModel(
+            new SweepScript(_ => Volatile.Read(ref broken) == 1 ? Fault() : NoDevices()),
+            busyPorts: CatHoldsTheBoardPort);
+        var shown = BoundWiFiTabHint(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
+
+        await WaitFor(() => shown() == BusyHint, "The WiFi tab must show the busy-port hint.");
+
+        Volatile.Write(ref broken, 1);
+
+        await WaitFor(() => shown() is null, "The WiFi tab must hide the busy-port hint.");
+        Assert.NotNull(viewModel.Value.SerialDiscoveryError);
+    }
+
+    /// <summary>
+    /// The hint must be on the WiFi tab, and not inside its "Scanning…" overlay: that overlay hides
+    /// when WiFi discovery stops, and the user then still needs the reason.
+    /// </summary>
+    [Fact]
+    public void The_wifi_tab_binds_the_hint_outside_its_scanning_overlay()
+    {
+        var hint = Assert.Single(
+            XDocument.Parse(BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/View/ConnectionDialog.axaml")).Descendants(),
+            e => (string?)e.Attribute("Text") == "{Binding WiFiTabUsbPortHint}");
+
+        Assert.Equal(
+            "{Binding WiFiTabUsbPortHint, Converter={StaticResource NotNullToVis}}",
+            (string?)hint.Attribute("IsVisible"));
+        Assert.Contains(
+            hint.Ancestors(), e => (string?)e.Attribute("AutomationProperties.AutomationId") == "ConnTab_Wifi");
+        Assert.DoesNotContain(hint.Ancestors(), e => e.Attribute("IsVisible") is not null);
+    }
+
+    /// <summary>
+    /// What a binding to <see cref="ConnectionDialogViewModel.WiFiTabUsbPortHint"/> shows: the value
+    /// at the last change notification for that property. Get it before the scan starts.
+    /// </summary>
+    private static Func<string?> BoundWiFiTabHint(ConnectionDialogViewModel viewModel)
+    {
+        var shown = viewModel.WiFiTabUsbPortHint;
+        viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ConnectionDialogViewModel.WiFiTabUsbPortHint))
+            {
+                Volatile.Write(ref shown, viewModel.WiFiTabUsbPortHint);
+            }
+        };
+        return () => Volatile.Read(ref shown);
     }
 
     #endregion
@@ -471,7 +831,7 @@ public class ConnectionDialogDiscoveryFailureTests
     {
         using var viewModel = CreateViewModel(SilentScript());
         Assert.False(viewModel.Value.SerialScanFoundNothing);
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -502,7 +862,7 @@ public class ConnectionDialogDiscoveryFailureTests
             }
         };
 
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -524,7 +884,7 @@ public class ConnectionDialogDiscoveryFailureTests
         var script = SilentScript();
         using var viewModel = CreateViewModel(script, busyPorts: SomethingHoldsCom5);
 
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -544,7 +904,7 @@ public class ConnectionDialogDiscoveryFailureTests
     {
         using var viewModel = CreateViewModel(SilentScript(), busyPorts: SomethingHoldsCom5, connectedPorts: ["COM5"]);
 
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -569,7 +929,7 @@ public class ConnectionDialogDiscoveryFailureTests
             }
         };
 
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -586,7 +946,7 @@ public class ConnectionDialogDiscoveryFailureTests
     public async Task A_failed_usb_pass_is_not_an_empty_pass()
     {
         using var viewModel = CreateViewModel(new SweepScript(_ => Fault()));
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -606,7 +966,7 @@ public class ConnectionDialogDiscoveryFailureTests
         using var viewModel = CreateViewModel(SilentScript(), busyPorts: CatHoldsTheBoardPort);
         viewModel.Value.SerialScanFoundNothing = true;
 
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         Assert.False(viewModel.Value.SerialScanFoundNothing);
     }
@@ -628,7 +988,7 @@ public class ConnectionDialogDiscoveryFailureTests
         using var viewModel = CreateViewModel(
             new SweepScript(_ => OneDeviceOn("/dev/cu.usbmodem1101")),
             busyPorts: CatHoldsTheBoardPort);
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitFor(
             () => viewModel.Value.AvailableSerialDevices.FirstOrDefault()?.PortBusyHint == RowHint,
@@ -649,7 +1009,7 @@ public class ConnectionDialogDiscoveryFailureTests
                 Interlocked.Increment(ref checks);
                 return [];
             });
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitFor(
             () => Volatile.Read(ref checks) >= 1 && viewModel.Value.AvailableSerialDevices.Count == 1,
@@ -668,7 +1028,7 @@ public class ConnectionDialogDiscoveryFailureTests
         using var viewModel = CreateViewModel(
             new SweepScript(_ => OneDeviceOn("/dev/cu.usbmodem1101")),
             busyPorts: () => Volatile.Read(ref held) == 1 ? CatHoldsTheBoardPort() : []);
-        StartSerialDiscovery(viewModel.Value);
+        viewModel.Value.StartSerialDiscovery();
 
         await WaitFor(
             () => viewModel.Value.AvailableSerialDevices.FirstOrDefault()?.PortBusyHint == RowHint,
@@ -693,7 +1053,7 @@ public class ConnectionDialogDiscoveryFailureTests
         var script = new SweepScript(sweep => sweep == 1 ? Fault() : NoDevices());
 
         using var viewModel = CreateViewModel(SilentScript(), wifiScript: script);
-        StartWiFiDiscovery(viewModel.Value);
+        viewModel.Value.StartWiFiDiscovery();
 
         await WaitFor(
             () => script.Sweeps >= 3,
@@ -709,7 +1069,7 @@ public class ConnectionDialogDiscoveryFailureTests
         var script = new SweepScript(_ => Fault());
 
         using var viewModel = CreateViewModel(SilentScript(), wifiScript: script);
-        StartWiFiDiscovery(viewModel.Value);
+        viewModel.Value.StartWiFiDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -734,7 +1094,7 @@ public class ConnectionDialogDiscoveryFailureTests
 
         using var viewModel = CreateViewModel(SilentScript(), wifiScript: script);
         Assert.False(viewModel.Value.WiFiScanFoundNothing);
-        StartWiFiDiscovery(viewModel.Value);
+        viewModel.Value.StartWiFiDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -750,7 +1110,7 @@ public class ConnectionDialogDiscoveryFailureTests
         var script = new SweepScript(_ => OneWifiDevice());
 
         using var viewModel = CreateViewModel(SilentScript(), wifiScript: script);
-        StartWiFiDiscovery(viewModel.Value);
+        viewModel.Value.StartWiFiDiscovery();
 
         await WaitFor(
             () => script.Sweeps >= 3 && viewModel.Value.AvailableWiFiDevices.Count == 1,
@@ -769,7 +1129,7 @@ public class ConnectionDialogDiscoveryFailureTests
         var script = new SweepScript(_ => Fault());
 
         using var viewModel = CreateViewModel(SilentScript(), wifiScript: script);
-        StartWiFiDiscovery(viewModel.Value);
+        viewModel.Value.StartWiFiDiscovery();
 
         await WaitUntil(
             viewModel.Value,
@@ -797,16 +1157,7 @@ public class ConnectionDialogDiscoveryFailureTests
 
     #region Harness
 
-    private static int MaxConsecutiveDiscoveryFaults =>
-        GetPrivateConstant(nameof(MaxConsecutiveDiscoveryFaults));
-
-    private static int GetPrivateConstant(string name)
-    {
-        var field = typeof(ConnectionDialogViewModel).GetField(
-            name, BindingFlags.NonPublic | BindingFlags.Static);
-        Assert.NotNull(field);
-        return (int)field.GetRawConstantValue()!;
-    }
+    private const int MaxConsecutiveDiscoveryFaults = DiscoveryScan.MaxConsecutiveFaults;
 
     private static Task<IEnumerable<IDeviceInfo>> NoDevices() =>
         Task.FromResult(Enumerable.Empty<IDeviceInfo>());
@@ -829,19 +1180,18 @@ public class ConnectionDialogDiscoveryFailureTests
 
     private static SweepScript SilentScript() => new(_ => NoDevices());
 
-    private static void StartSerialDiscovery(ConnectionDialogViewModel viewModel) =>
-        InvokePrivate(viewModel, "StartSerialDiscovery");
-
-    private static void StartWiFiDiscovery(ConnectionDialogViewModel viewModel) =>
-        InvokePrivate(viewModel, "StartWiFiDiscovery");
-
-    /// <summary>Awaits the dialog's own serial stop, so the scan is really retired.</summary>
-    private static async Task StopSerialDiscoveryAsync(ConnectionDialogViewModel viewModel)
+    /// <summary>
+    /// For a test that raises the finder's events by hand: no pass of either transport ends while it
+    /// runs. A pass that ends between two faults sent by hand clears the fault count, so the scan
+    /// does not give up, and its report uses the marshal that the test watches.
+    /// </summary>
+    private static ClosingViewModel CreateViewModelWithOpenPasses()
     {
-        var method = typeof(ConnectionDialogViewModel).GetMethod(
-            "StopSerialDiscoveryAsync", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(method);
-        await Assert.IsAssignableFrom<Task>(method.Invoke(viewModel, null));
+        var script = new SweepScript(_ => new TaskCompletionSource<IEnumerable<IDeviceInfo>>().Task) { EndsOnCancel = true };
+        var viewModel = CreateViewModel(script, wifiScript: script);
+        SetPrivateField(viewModel.Value, "_serialPassTimeout", TimeSpan.FromHours(1));
+        SetPrivateField(viewModel.Value, "_wifiPassTimeout", TimeSpan.FromHours(1));
+        return viewModel;
     }
 
     /// <summary>
@@ -954,7 +1304,14 @@ public class ConnectionDialogDiscoveryFailureTests
 
         public int Sweeps => Volatile.Read(ref _sweeps);
 
-        public Task<IEnumerable<IDeviceInfo>> NextSweep() => decide(Interlocked.Increment(ref _sweeps));
+        /// <summary>A stop ends the sweep, as in Core's finders. Without it, a stop waits for the pass timeout.</summary>
+        public bool EndsOnCancel { get; init; }
+
+        public Task<IEnumerable<IDeviceInfo>> NextSweep(CancellationToken cancellationToken)
+        {
+            var sweep = decide(Interlocked.Increment(ref _sweeps));
+            return EndsOnCancel ? sweep.WaitAsync(cancellationToken) : sweep;
+        }
     }
 
     /// <summary>
@@ -972,7 +1329,7 @@ public class ConnectionDialogDiscoveryFailureTests
     {
         protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
         {
-            var found = await script.NextSweep().ConfigureAwait(false);
+            var found = await script.NextSweep(cancellationToken).ConfigureAwait(false);
             return [.. found];
         }
     }
@@ -982,7 +1339,7 @@ public class ConnectionDialogDiscoveryFailureTests
     {
         protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
         {
-            var found = await script.NextSweep().ConfigureAwait(false);
+            var found = await script.NextSweep(cancellationToken).ConfigureAwait(false);
             return [.. found];
         }
     }
@@ -997,25 +1354,6 @@ public class ConnectionDialogDiscoveryFailureTests
 
         public void Dispose() => Value.Close();
     }
-
-    private static void InvokePrivate(ConnectionDialogViewModel viewModel, string methodName)
-    {
-        var method = typeof(ConnectionDialogViewModel).GetMethod(
-            methodName, BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(method);
-        method.Invoke(viewModel, null);
-    }
-
-    private static object? GetPrivateField(ConnectionDialogViewModel viewModel, string fieldName)
-    {
-        var field = typeof(ConnectionDialogViewModel).GetField(
-            fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(field);
-        return field.GetValue(viewModel);
-    }
-
-    private static T GetPrivateFieldValue<T>(ConnectionDialogViewModel viewModel, string fieldName) =>
-        (T)GetPrivateField(viewModel, fieldName)!;
 
     private static void SetPrivateField(ConnectionDialogViewModel viewModel, string fieldName, object? value)
     {
