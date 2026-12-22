@@ -2354,28 +2354,26 @@ internal static partial class AvaloniaCapture
     // reads that text and the whole notice is on screen, with its OPEN and close buttons, at
     // 1440x900 and at the window's minimum size. (The desktop has no text scale: FontScale is the
     // phone's.) Then OPEN, pressed after the user left Logged Data on its SD card tab, must show
-    // the ON THIS COMPUTER tab, and both tabs must still select by a click after it. It saves no
+    // the ON THIS COMPUTER tab, and both tabs must still select by a click after it. The notice of a
+    // recording to the SD card (#1318) must fit too, and its OPEN must show the SD card tab. It saves no
     // screen: a new screen also needs the count in the workflow. It puts
     // the notice, the tab and the window size back as it found them.
     private static void CheckRecordingNoticeFits(Window? main)
     {
         const string name = "livegraph-recording-notice";
         var show = typeof(DaqifiViewModel).GetMethod("ShowRecordingOutcome", BindingFlags.Instance | BindingFlags.NonPublic);
-        if (main?.DataContext is not DaqifiViewModel vm || show is null || MinimumWindowSize(main) is not { } minimum)
+        var showText = typeof(DaqifiViewModel).GetMethod("SetRecordingOutcome", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (main?.DataContext is not DaqifiViewModel vm || show is null || showText is null || MinimumWindowSize(main) is not { } minimum)
         {
             _failed = true;
-            Console.WriteLine($"[FAIL] {name}: no MainWindow DaqifiViewModel, ShowRecordingOutcome or minimum size");
+            Console.WriteLine($"[FAIL] {name}: no MainWindow DaqifiViewModel, notice method or minimum size");
             return;
         }
 
         var cut = new List<string>();
-        try
+        // Every part of the notice is on screen, at both window sizes.
+        void RequireWhole(string what)
         {
-            Set(vm, "SelectedIndex", 0);
-            show.Invoke(vm, [new Daqifi.Desktop.Logger.LoggingSession(1, "Session 1"), Task.FromResult<long?>(3824)]);
-            Pump();
-            RequireRenderedText(main, name, "RecordingOutcomeText", "Session 1 saved: 3,824 samples.");
-
             foreach (var (width, height) in new[] { DesktopSize, minimum })
             {
                 Resize(main, width, height);
@@ -2389,9 +2387,19 @@ internal static partial class AvaloniaCapture
                                 && p.X + part.Bounds.Width <= main.Bounds.Width + 0.5
                                 && p.Y + part.Bounds.Height <= main.Bounds.Height + 0.5
                                 && part.Bounds.Height >= part.DesiredSize.Height - part.Margin.Top - part.Margin.Bottom - 0.5;
-                    if (!whole) { cut.Add($"{id} at {width}x{height}"); }
+                    if (!whole) { cut.Add($"{what}: {id} at {width}x{height}"); }
                 }
             }
+        }
+
+        try
+        {
+            Set(vm, "SelectedIndex", 0);
+            show.Invoke(vm, [new Daqifi.Desktop.Logger.LoggingSession(1, "Session 1"), Task.FromResult<long?>(3824)]);
+            Pump();
+            RequireRenderedText(main, name, "RecordingOutcomeText", "Session 1 saved: 3,824 samples.");
+
+            RequireWhole("a recording to the computer");
 
             // OPEN from the SD card tab comes back to ON THIS COMPUTER, where the recording is
             // (review of PR #1244), and the user can still switch tabs after it.
@@ -2439,6 +2447,41 @@ internal static partial class AvaloniaCapture
                     }
                 }
             }
+
+            // After a recording to the SD card (#1318): the same notice, with its own button, which
+            // shows the DAQiFi SD CARD tab. The first text is the one for a device that did not
+            // confirm its log.
+            var recorder = SeedSerialDevice();
+            foreach (var (text, warning) in new[]
+                     {
+                         ("The device did not confirm that the log on the SD card is closed. To check it, open Logged Data, DAQiFi SD CARD.", true),
+                         ("Logging to the SD card stopped (0:08). To get the log, open Logged Data, DAQiFi SD CARD.", false),
+                     })
+            {
+                Set(vm, "SelectedIndex", 0);
+                showText.Invoke(vm, [text, warning, null]);
+                Set(vm, nameof(DaqifiViewModel.RecordingOutcomeDevice), recorder);
+                Pump();
+                RequireRenderedText(main, name, "RecordingOutcomeText", text);
+                RequireWhole(text);
+                var open = main.GetVisualDescendants().OfType<Button>()
+                    .FirstOrDefault(b => AutomationProperties.GetAutomationId(b) == "OpenRecordingOutcomeButton");
+                if (open?.Content as string != "OPEN SD CARD LOGS") { cut.Add($"the SD card button reads '{open?.Content}'"); }
+            }
+
+            // OPEN needs the device that recorded in the pane's list.
+            vm.DeviceLogsViewModel.ConnectedDevices.Add(recorder);
+            vm.OpenRecordingOutcomeCommand.Execute(null);
+            Pump();
+            vm.DeviceLogsViewModel.ConnectedDevices.Remove(recorder);
+            vm.DeviceLogsViewModel.SelectedDevice = null!;
+            if (vm.SelectedIndex != 1 || Tab(DeviceLogsTabId)?.IsChecked != true || Tab("AppLogsTab")?.IsChecked == true)
+            {
+                cut.Add("OPEN SD CARD LOGS does not show the SD card tab");
+            }
+
+            vm.IsComputerLogsTabSelected = true;
+            Pump();
         }
         finally
         {

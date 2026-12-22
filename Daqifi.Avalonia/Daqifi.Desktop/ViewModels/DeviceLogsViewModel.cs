@@ -277,6 +277,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// <summary>The label of the action that opens an imported session, on the dialog and the notice.</summary>
     internal const string OpenSessionLabel = "Open session";
 
+    /// <summary>The label of the action that shows an exported CSV in its folder, as on the Export window.</summary>
+    internal const string OpenFolderLabel = "Open folder";
+
+    /// <summary>Shows a file in the file manager; a test replaces it.</summary>
+    internal Action<string> ShowInFileManager { get; set; } = Helpers.ExternalLaunch.ShowInFileManager;
+
     /// <summary>
     /// Raised when the user asks to see the session that an import made (#1214). The host shows its
     /// list of the sessions on this computer and opens the session there: the desktop Logged Data
@@ -811,7 +817,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         RefreshIfStale();
     }
 
-    private void MarkFilesStale()
+    /// <summary>Lists the card again: now when the list is on screen and the device is idle, else at the next visit.</summary>
+    internal void MarkFilesStale()
     {
         _filesStale = true;
         RefreshFilesCommand.NotifyCanExecuteChanged();
@@ -1315,6 +1322,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         // Reported after EndBusy, as in ImportFile.
         ImportOutcome? report = null;
+        string? savedPath = null;
         var showDialog = true;
         using (destination)
         {
@@ -1379,7 +1387,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     earlierContentLost = outcome == StorageExportWriter.ReplaceOutcome.EarlierContentLost;
                 }
 
-                report = DescribeCsvExport(file.DisplayName, destination.Name, written, result, earlierContentLost);
+                // The full path where there is one (the desktop), so the user can find the file (#1318).
+                savedPath = written ? LocalPathOf(destination) : null;
+                report = DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost);
             }
             catch (OperationCanceledException ex)
             {
@@ -1410,7 +1420,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         if (report != null)
         {
-            await ReportImportOutcome(report, showDialog);
+            await ReportImportOutcome(report, showDialog, savedPath: savedPath);
         }
     }
 
@@ -1419,7 +1429,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// asserted without a device or a dialog (see <see cref="DescribeImport"/>).
     /// </summary>
     /// <param name="fileName">The log on the card.</param>
-    /// <param name="destinationName">The name of the picked file.</param>
+    /// <param name="destinationName">The full path of the picked file, or its name where it has no path.</param>
     /// <param name="written">Whether the picked file holds the complete CSV.</param>
     /// <param name="result">What the import of the log said, or <c>null</c> when it did not run.</param>
     /// <param name="earlierContentLost">The copy into a file that had content failed, and the
@@ -1525,6 +1535,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             Title = "Export SD card log to CSV",
             // No extension in the name: the picker appends DefaultExtension.
             SuggestedFileName = suggestedName,
+            // Documents, as the export of a session (#1318). A phone's picker keeps its own start.
+            SuggestedStartLocation = OperatingSystem.IsIOS() || OperatingSystem.IsAndroid()
+                ? null
+                : await top.StorageProvider.TryGetWellKnownFolderAsync(WellKnownFolder.Documents),
             DefaultExtension = ExportFileNamer.CsvExtension,
             FileTypeChoices =
             [
@@ -1889,8 +1903,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// <param name="showDialog">False when another dialog already reports the same event (#890).</param>
     /// <param name="importedSession">The session the import made, which both surfaces then offer to
     /// open (#1214); null when there is none to open.</param>
+    /// <param name="savedPath">The full path of the CSV that an export wrote, which the desktop dialog
+    /// then offers to show in its folder (#1318); null when there is none.</param>
     internal async Task ReportImportOutcome(
-        ImportOutcome outcome, bool showDialog = true, LoggingSession? importedSession = null)
+        ImportOutcome outcome, bool showDialog = true, LoggingSession? importedSession = null, string? savedPath = null)
     {
         // The flag before the message: HasImportOutcome — what the notice's visibility binds to —
         // changes with the message, so setting the message last means the notice is never shown for
@@ -1904,6 +1920,17 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         if (!showDialog)
         {
+            return;
+        }
+
+        if (savedPath is not null)
+        {
+            if (await _messageBoxService.ShowWithActionAsync(
+                    outcome.Message, outcome.Title, OpenFolderLabel, MessageBoxImage.Information) == MessageBoxResult.Yes)
+            {
+                ShowInFileManager(savedPath);
+            }
+
             return;
         }
 
