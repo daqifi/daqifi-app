@@ -47,31 +47,25 @@ internal static partial class AvaloniaCapture
             else if (button != no && (button.Focusable || !isOpen())) { e.Handled = true; } // no command runs
         }
 
-        void Down(Key key, PhysicalKey physical)
+        void Down(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
         {
-            window.KeyPress(key, RawInputModifiers.None, physical, null);
+            window.KeyPress(key, modifiers, physical, null);
             Pump();
         }
 
-        void Press(Key key, PhysicalKey physical)
+        void Press(Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
         {
-            Down(key, physical);
-            window.KeyRelease(key, RawInputModifiers.None, physical, null);
+            Down(key, physical, modifiers);
+            window.KeyRelease(key, modifiers, physical, null);
             Pump();
         }
 
-        void Click(Point at)
-        {
-            window.MouseMove(at, RawInputModifiers.None);
-            window.MouseDown(at, MouseButton.Left, RawInputModifiers.None);
-            window.MouseUp(at, MouseButton.Left, RawInputModifiers.None);
-            Pump();
-        }
+        void Click(Point at) => ClickAt(window, at);
 
         Control? Focused() => window.FocusManager?.GetFocusedElement() as Control;
         List<Button> Usable() => [.. pane.GetVisualDescendants().OfType<Button>()
             .Where(b => b is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true, Focusable: true, Bounds.Width: > 0 })];
-        Point Middle(Button b) => b.TranslatePoint(new Point(b.Bounds.Width / 2, b.Bounds.Height / 2), window) ?? default;
+        Point Middle(Button b) => MiddleOf(window, b);
         void Ask()
         {
             cancel();
@@ -147,17 +141,19 @@ internal static partial class AvaloniaCapture
                 }
             }
 
-            var reached = new List<string>();
-            for (var i = 0; i < 60; i++)
+            foreach (var from in coversPane ? new[] { no, yes } : [])
             {
-                Press(Key.Tab, PhysicalKey.Tab);
-                if (coversPane && Focused() is { } focused && pane.IsVisualAncestorOf(focused) && focused != no && focused != yes)
+                foreach (var modifiers in new[] { RawInputModifiers.None, RawInputModifiers.Shift })
                 {
-                    reached.Add(Describe(focused));
+                    from.Focus(NavigationMethod.Tab);
+                    Press(Key.Tab, PhysicalKey.Tab, modifiers);
+                    if (Focused() != (from == no ? yes : no))
+                    {
+                        problems.Add($"{(modifiers == RawInputModifiers.Shift ? "Shift+Tab" : "Tab")} from {Describe(from)} goes to {Describe(Focused())}");
+                    }
                 }
             }
 
-            if (reached.Count > 0) { problems.Add($"Tab goes to {string.Join(", ", reached.Distinct())}"); }
             foreach (var (button, at) in coversPane ? behind : [])
             {
                 if (!isOpen()) { Ask(); }
@@ -182,6 +178,41 @@ internal static partial class AvaloniaCapture
         Console.WriteLine(problems.Count == 0
             ? $"[OK]   {name}: Cancel is first, and no key or click goes behind the question"
             : $"[FAIL] {name}: {string.Join("; ", problems.Distinct())}");
+    }
+
+    private static Point MiddleOf(Window window, Control control) =>
+        control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window) ?? default;
+
+    private static void ClickAt(Window window, Point at)
+    {
+        window.MouseMove(at, RawInputModifiers.None);
+        window.MouseDown(at, MouseButton.Left, RawInputModifiers.None);
+        window.MouseUp(at, MouseButton.Left, RawInputModifiers.None);
+        Pump();
+    }
+
+    /// <summary>
+    /// The bottom bar of the phone, and the strip above Logged Data, stay on while a pane asks. A tap on
+    /// another tab must answer no: the user cannot see the question there, and must not find it later.
+    /// </summary>
+    private static void CheckTabAnswersNo(string label, Window window, Action ask, Func<bool> isOpen, Action goBack, params Control[] tabs)
+    {
+        var problems = new List<string>();
+        foreach (var tab in tabs)
+        {
+            goBack();
+            ask();
+            Pump();
+            if (!isOpen()) { throw new InvalidOperationException($"{label}: nothing asked"); }
+            ClickAt(window, MiddleOf(window, tab));
+            if (isOpen()) { problems.Add($"still open after a tap on {tab.Name}"); }
+            goBack();
+            if (isOpen()) { problems.Add($"open again after a tap on {tab.Name} and the way back"); }
+        }
+
+        if (problems.Count > 0) { _failed = true; }
+        Console.WriteLine($"{(problems.Count == 0 ? "[OK]  " : "[FAIL]")} question-holds-input {label}, other tab: "
+            + (problems.Count == 0 ? "a tap answers no" : string.Join("; ", problems)));
     }
 
     /// <summary>The answer of a question goes on in a later turn, so a control can come on a bit later.</summary>
@@ -357,6 +388,11 @@ internal static partial class AvaloniaCapture
             () => ButtonFor(appLogs, vm.DeleteSessionCommand), vm.ConfirmOverlay);
         CheckOverlayQuestion("phone Logged Data, delete all", host, appLogs,
             () => ButtonFor(appLogs, vm.DeleteAllCommand), vm.ConfirmOverlay);
+        var nav = new[] { "NavStream", "NavStorage", "NavChannels", "NavProfiles" }.Select(n => mobile.FindControl<Button>(n)!).ToList();
+        void Pose(ConfirmOverlayViewModel overlay) => _ = overlay.ShowAsync("Delete?", "This cannot be undone.", "DELETE", true);
+        CheckTabAnswersNo("phone Logged Data", host, () => Pose(vm.ConfirmOverlay), () => vm.ConfirmOverlay.IsOpen,
+            () => { NavClick(mobile, "NavStorage"); SelectTab("AppLogsTab"); },
+            [nav[0], nav[2], nav[3], storage.FindControl<RadioButton>("DeviceLogsTab")!]);
         ShowSessions(vm, before);
 
         SelectTab("DeviceLogsTab");
@@ -371,34 +407,45 @@ internal static partial class AvaloniaCapture
         Pump();
         CheckOverlayQuestion("phone SD card, delete a log", host, sdCard,
             () => ButtonIn(sdCard, "DeleteSdCardFileButton"), logs.ConfirmOverlay);
+        CheckTabAnswersNo("phone SD card", host, () => ButtonIn(sdCard, "DeleteSdCardFileButton").Command!.Execute(logs.DeviceFiles[0]),
+            () => logs.ConfirmOverlay.IsOpen, () => { NavClick(mobile, "NavStorage"); SelectTab("DeviceLogsTab"); },
+            [nav[0], nav[2], nav[3], storage.FindControl<RadioButton>("AppLogsTab")!]);
         logs.DeviceFiles = [];
         device.SetConnected(false);
         logs.SelectedDevice = null!;
         logs.ConnectedDevices.Remove(device);
 
-        var profilesVm = new ProfilesPaneViewModel();
-        var profiles = new ProfilesMobileView { DataContext = profilesVm };
-        InPhoneWindow(profiles, 384, 800, 1.0, () => WithProfile(profilesVm, profile =>
+        NavClick(mobile, "NavProfiles");
+        var profiles = (ProfilesMobileView)mobile.FindControl<ContentControl>("SecondaryHost")!.Content!;
+        var profilesVm = (ProfilesPaneViewModel)profiles.DataContext!;
+        WithProfile(profilesVm, profile =>
         {
-            var window = (Window)TopLevel.GetTopLevel(profiles)!;
-            CheckOverlayQuestion("phone Profiles, switch", window, profiles,
+            CheckOverlayQuestion("phone Profiles, switch", host, profiles,
                 () => ButtonIn(profiles, "ActivateProfileRowButton"), profilesVm.ConfirmOverlay,
                 () => _ = profilesVm.ConfirmOverlay.ShowAsync("Switch profile?", "'A' is currently active. Switch to 'B'?", "SWITCH"));
             profilesVm.SelectedProfile = profile;
             profilesVm.IsDrawerOpen = true;
             Pump();
-            CheckOverlayQuestion("phone Profiles, delete", window, profiles,
+            CheckOverlayQuestion("phone Profiles, delete", host, profiles,
                 () => ButtonIn(profiles, "DeleteProfileButton"), profilesVm.ConfirmOverlay);
-        }));
-        profilesVm.Cleanup();
+            CheckTabAnswersNo("phone Profiles", host, () => Pose(profilesVm.ConfirmOverlay), () => profilesVm.ConfirmOverlay.IsOpen,
+                () => NavClick(mobile, "NavProfiles"), [nav[0], nav[1], nav[2]]);
+        });
 
         var shell = (MobileShellViewModel)mobile.FindControl<MobileShellView>("StreamView")!.DataContext!;
         var sheet = new MobileDeviceSheetViewModel(shell, new DaqifiStreamingDevice(IPAddress.Parse("192.168.1.30"), 9760, "Nyquist 1"));
-        var sheetView = new DeviceMobileView { DataContext = sheet };
-        InPhoneWindow(sheetView, 384, 800, 1.0, () => CheckQuestion("phone Device sheet, reboot",
-            (Window)TopLevel.GetTopLevel(sheetView)!, sheetView, () => ButtonFor(sheetView, sheet.RebootCommand),
-            () => sheet.IsRebootConfirmationShown, () => sheet.IsRebootConfirmationShown = false, coversPane: false));
+        NavClick(mobile, "NavStream");
+        shell.DeviceSheet = sheet;
+        Pump();
+        var sheetView = mobile.GetVisualDescendants().OfType<DeviceMobileView>().Single();
+        CheckQuestion("phone Device sheet, reboot", host, sheetView, () => ButtonFor(sheetView, sheet.RebootCommand),
+            () => sheet.IsRebootConfirmationShown, () => sheet.IsRebootConfirmationShown = false, coversPane: false);
+        CheckTabAnswersNo("phone Device sheet", host, () => sheet.IsRebootConfirmationShown = true, () => sheet.IsRebootConfirmationShown,
+            () => NavClick(mobile, "NavStream"), [nav[1], nav[2], nav[3]]);
+        shell.DeviceSheet = null;
         sheet.Dispose();
+        NavClick(mobile, "NavStorage"); // the checks after this one start on the SD card page
+        SelectTab("DeviceLogsTab");
         Resize(host, (int)size.Width, (int)size.Height);
     }
 }

@@ -853,7 +853,8 @@ not come back afterwards.
 `question-holds-input` (#1425) does the same for each yes/no question of the two heads: the deletes, the
 profile switch, the firmware write, the reboot, and the two desktop dialogs. It opens a question with a
 real Enter. It fails the run when the held Enter answers, when Cancel does not have the focus, when Enter
-or Escape is not a no, when a click or Tab gets behind the question, or when the focus does not come back.
+or Escape is not a no, when a click gets behind the question, when Tab or Shift+Tab leaves its two answers,
+or when the focus does not come back. On the phone a tap on another tab must answer no.
 It stops the yes answer before its command, so nothing is deleted.
 
 At the end of the mobile phase, `sd-card-busy-card-in-view` (#1347) holds the DAQiFi SD CARD page to

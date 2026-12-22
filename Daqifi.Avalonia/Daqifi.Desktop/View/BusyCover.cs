@@ -19,7 +19,8 @@ namespace Daqifi.Desktop.View;
 /// afterwards. A cover without that button takes no focus, and Tab goes to its first control. The
 /// button that started the work can stay off for some time after the cover, until its command ends, so
 /// the focus waits for it, unless the user puts the focus on a different control first. A question always
-/// takes the focus: its <c>IsCancel</c> button is the safe answer.
+/// takes the focus: its <c>IsCancel</c> button is the safe answer. A question that goes off the screen with
+/// its page, for example after a tap on another tab, is answered no.
 /// </remarks>
 public static class BusyCover
 {
@@ -56,6 +57,7 @@ public static class BusyCover
         private bool _isClosed;
         private readonly List<IDisposable> _disabled = [];
         private TopLevel? _window;
+        private IDisposable? _pageWatch;
         private Control? _return;
         private NavigationMethod _returnMethod;
 
@@ -76,10 +78,14 @@ public static class BusyCover
                 _window?.AddHandler(InputElement.KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
                 _window?.AddHandler(InputElement.KeyUpEvent, OnKeyUp, RoutingStrategies.Tunnel, handledEventsToo: true);
                 if (_window is WindowBase window) { window.Deactivated += OnDeactivated; }
+                if (_isQuestion) { _pageWatch = Visual.IsVisibleProperty.Changed.AddClassHandler<Visual>(OnPageVisible); }
                 Update();
             };
             cover.DetachedFromVisualTree += (_, _) =>
             {
+                _pageWatch?.Dispose();
+                _pageWatch = null;
+                if (_isQuestion && _isClosed) { AnswerNo(); }
                 _window?.RemoveHandler(InputElement.KeyDownEvent, OnKeyDown);
                 _window?.RemoveHandler(InputElement.KeyUpEvent, OnKeyUp);
                 if (_window is WindowBase window) { window.Deactivated -= OnDeactivated; }
@@ -151,6 +157,15 @@ public static class BusyCover
             _return.PropertyChanged += OnReturnChanged;
             Dispatcher.UIThread.Post(ReturnFocus, DispatcherPriority.Input);
         }
+
+        // Avalonia raises no event for IsEffectivelyVisible, so this looks at each page above the question.
+        private void OnPageVisible(Visual page, AvaloniaPropertyChangedEventArgs e)
+        {
+            if (_isClosed && e.NewValue is false && page.IsVisualAncestorOf(_cover)) { AnswerNo(); }
+        }
+
+        private void AnswerNo() =>
+            _cover.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.IsCancel)?.Command?.Execute(null);
 
         private void OnReturnChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
         {

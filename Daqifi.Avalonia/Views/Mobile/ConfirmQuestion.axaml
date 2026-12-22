@@ -5,7 +5,8 @@
              x:Class="Daqifi.Avalonia.Views.Mobile.ConfirmQuestion"
              x:DataType="vm:ConfirmOverlayViewModel"
              x:CompileBindings="True"
-             IsVisible="{Binding IsOpen, FallbackValue=False}" view:BusyCover.IsQuestion="True">
+             IsVisible="{Binding IsOpen, FallbackValue=False}" view:BusyCover.IsQuestion="True"
+             KeyboardNavigation.TabNavigation="Cycle">
   <!-- The yes/no question of a phone pane, such as the one before a delete. Put it over the whole pane,
        with a ConfirmOverlayViewModel as its DataContext. While it shows, nothing behind it answers a tap or
        a key, and CANCEL has the focus (BusyCover). The scrim and CANCEL both answer no. With a
