@@ -756,7 +756,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             // not write a line per sample.
             _logger.Warning(
                 $"SD card import of '{logSession.FileName}' left out {readingsDropped:N0} reading(s) of NaN, " +
-                "which the database cannot store; every other reading was written.");
+                "which the database cannot store.");
         }
 
         if (scaling.Rejected > 0)

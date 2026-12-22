@@ -44,9 +44,9 @@ internal static class SdCardImportGuidance
         "The log does not say which analog channels it recorded, so the analog channels are named "
         + "by their position in the log (AI0, AI1, ...), not by their channel number.";
 
+    /// <summary>Not that all other readings were imported: another note can say that more were left out.</summary>
     internal const string NaNReadingsLeftOut =
-        "Some readings in the log were NaN (they had no numeric value) and were left out; "
-        + "every other reading was imported.";
+        "Some readings in the log were NaN (they had no numeric value) and were left out.";
 
     /// <summary>The samples are stored, but the session could not be marked as finished, so the next start of the app shows it as incomplete.</summary>
     internal const string SessionNotFinished =

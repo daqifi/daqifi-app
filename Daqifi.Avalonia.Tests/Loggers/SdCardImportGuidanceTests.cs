@@ -21,7 +21,7 @@ public sealed class SdCardImportGuidanceTests : IDisposable
     private const string TwoUnits = "The log has raw counts and volts. The readings that do not have the unit of the first reading were left out. ";
     private const string ByPosition = "The log does not say which analog channels it recorded, so the analog channels are named by their position in the log " +
                                       "(AI0, AI1, ...), not by their channel number. ";
-    private const string NaN = "Some readings in the log were NaN (they had no numeric value) and were left out; every other reading was imported.";
+    private const string NaN = "Some readings in the log were NaN (they had no numeric value) and were left out.";
 
     private readonly string _directory = Path.Combine(
         Path.GetTempPath(), "daqifi-avalonia-tests", "sd-guidance-" + Guid.NewGuid().ToString("N"));
@@ -39,19 +39,22 @@ public sealed class SdCardImportGuidanceTests : IDisposable
 
     private string DatabasePath => Path.Combine(_directory, "DAQiFiDatabase.db");
 
-    public static TheoryData<string, bool, bool, string> Logs => new()
+    public static TheoryData<string, bool, bool, int, string> Logs => new()
     {
-        { "refused", false, false, NotScaled + Rejected + TwoUnits + ByPosition + NaN },
-        { "refused", true, false, RawCounts + NotScaled + TwoUnits + ByPosition + NaN },
-        { "refused", true, true, SameName + NotScaled + TwoUnits + ByPosition + NaN },
-        { "not known", false, false, NoRecord + TwoUnits + ByPosition + NaN },
-        { "none", false, false, TwoUnits + ByPosition + NaN },
+        { "refused", false, false, 4, NotScaled + Rejected + TwoUnits + ByPosition + NaN },
+        { "refused", true, false, 5, RawCounts + NotScaled + TwoUnits + ByPosition + NaN },
+        { "refused", true, true, 5, SameName + NotScaled + TwoUnits + ByPosition + NaN },
+        { "not known", false, false, 5, NoRecord + TwoUnits + ByPosition + NaN },
+        { "none", false, false, 5, TwoUnits + ByPosition + NaN },
     };
 
-    /// <summary>A log with NaN readings, with a second unit, and with no channel numbers.</summary>
+    /// <summary>
+    /// A log of 7 readings: one is NaN, one has the second unit, and there are no channel numbers. No
+    /// note may say that all other readings were imported.
+    /// </summary>
     [Theory]
     [MemberData(nameof(Logs))]
-    public async Task The_notes_have_this_order(string scaling, bool rawFirst, bool sameName, string expected)
+    public async Task The_notes_have_this_order(string scaling, bool rawFirst, bool sameName, int stored, string expected)
     {
         var result = await Import(
             Entries([[1, 2, 3], [4, double.NaN, 6]], rawFirst),
@@ -63,6 +66,7 @@ public sealed class SdCardImportGuidanceTests : IDisposable
                 DeviceHasScaling: true));
 
         Assert.True(result.SessionPersisted);
+        Assert.Equal(stored, result.SamplesImported);
         Assert.Equal(expected, result.OutcomeGuidance);
         Assert.True(result.GuidanceNamesFile);
     }
