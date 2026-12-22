@@ -1,5 +1,4 @@
-using Daqifi.Core.Firmware;
-using Daqifi.Desktop.Device.Firmware;
+using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
@@ -21,8 +20,8 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// </summary>
 public sealed class FirmwareDialogCloseDuringUploadTests : IDisposable
 {
-    private readonly ParkedDownloadService _downloads = new();
-    private readonly ParkedUpdateService _updates = new();
+    private readonly ParkedDownloadService _downloads = new() { RefuseDownloads = true };
+    private readonly FakeFirmwareUpdateService _updates = new() { ParkUntilCancelled = true, RefuseWifiFlash = true };
     private readonly string _hexFile = Path.Combine(Path.GetTempPath(), $"daqifi-539-{Guid.NewGuid():N}.hex");
 
     public FirmwareDialogCloseDuringUploadTests()
@@ -105,7 +104,7 @@ public sealed class FirmwareDialogCloseDuringUploadTests : IDisposable
         await first.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.True(viewModel.CloseRefusedDuringUpload);
 
-        _updates.Reset();
+        _updates.ResetStarted();
         var second = viewModel.UploadFirmwareCommand.ExecuteAsync(null);
         await _updates.Started.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
@@ -130,50 +129,12 @@ public sealed class FirmwareDialogCloseDuringUploadTests : IDisposable
     }
 
     #region Fakes
-    /// <summary>A firmware write that runs until it is cancelled.</summary>
-    private sealed class ParkedUpdateService : IFirmwareUpdateService
-    {
-        public TaskCompletionSource Started { get; private set; } = NewSignal();
-
-        public void Reset() => Started = NewSignal();
-
-        public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
-
-#pragma warning disable CS0067 // Part of the interface; nothing in these tests raises it.
-        public event EventHandler<FirmwareUpdateStateChangedEventArgs>? StateChanged;
-#pragma warning restore CS0067
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            FirmwareUpdateTarget? target = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => Park(cancellationToken);
-
-        public Task UpdateWifiModuleAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string firmwarePath,
-            WifiUpdateOptions? options = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        private Task Park(CancellationToken cancellationToken)
-        {
-            Started.TrySetResult();
-            return Task.Delay(Timeout.Infinite, cancellationToken);
-        }
-    }
-
     /// <summary>A firmware download that runs until it is cancelled. The release feed reports nothing.</summary>
-    private sealed class ParkedDownloadService : IFirmwareDownloadService
+    private sealed class ParkedDownloadService : FakeFirmwareDownloadService
     {
-        public TaskCompletionSource Started { get; } = NewSignal();
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public async Task<string?> DownloadLatestFirmwareAsync(
+        public override async Task<string?> DownloadLatestFirmwareAsync(
             string destinationDirectory,
             bool includePreRelease = false,
             IProgress<int>? progress = null,
@@ -183,33 +144,6 @@ public sealed class FirmwareDialogCloseDuringUploadTests : IDisposable
             await Task.Delay(Timeout.Infinite, cancellationToken);
             return null;
         }
-
-        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<string?> DownloadFirmwareByTagAsync(
-            string tagName,
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => Task.FromResult<FirmwareReleaseInfo?>(null);
-
-        public Task<FirmwareReleaseInfo?> GetLatestWifiReleaseAsync(CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<FirmwareUpdateCheckResult> CheckForUpdateAsync(
-            string deviceVersionString,
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public void InvalidateCache() { }
     }
-
-    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     #endregion
 }
