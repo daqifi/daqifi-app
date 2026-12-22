@@ -1630,7 +1630,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // For an error that the classifier has only general advice for, show the error. The format
             // advice must not show here: a format erases every other log on the card.
             var reason = failure.Guidance is SdCardFailureClassifier.CARD_FAULT_GUIDANCE or SdCardFailureClassifier.OPERATION_FAILED_GUIDANCE
-                ? $"The device reported: {failure.StatusMessage}"
+                ? failure.StatusMessage
                 : failure.Guidance;
 
             return await IsStillOnCardAsync(device, file) switch

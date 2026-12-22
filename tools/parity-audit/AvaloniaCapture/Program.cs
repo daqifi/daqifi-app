@@ -2661,8 +2661,8 @@ internal static partial class AvaloniaCapture
                                "DEVICE BUSY", paneAtRest);
 
         // The classifier's default arm — an unattributed failure — is the one that produces the red
-        // panel. Its StatusMessage is the exception's own text, so this literal is what the second
-        // line of that panel renders; fixed and invented, like every other seeded string here,
+        // panel. Its StatusMessage ends with the exception's own text, so the panel shows this literal
+        // after "Details:"; fixed and invented, like every other seeded string here,
         // because anything a real device produced would vary per host.
         PoseSdCardFailure(logs, new IOException(SdCardErrorText));
         CaptureDeviceLogsState(main, "devicelogs-5-sd-card-error", "DeviceLogsErrorTitle",
