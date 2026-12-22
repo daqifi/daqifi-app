@@ -174,27 +174,46 @@ public partial class PlotLogger : ObservableObject, ILogger
     /// How many times its own cost a redraw waits before the next one (issue #595). A redraw that
     /// costs the UI thread C milliseconds is followed by at least 3C of other work, so the live plot
     /// takes at most about a third of the UI thread and input, layout and the other panes stay
-    /// responsive. Below about 8 ms a redraw, <see cref="REDRAW_INTERVAL_MS"/> still sets the pace.
+    /// responsive. Below about 8 ms a redraw, <see cref="REDRAW_INTERVAL_MS"/> still sets the pace,
+    /// and above about 83 ms <see cref="SpacedIntervalMs"/> gives less, but at least half.
     /// </summary>
     internal const long REDRAW_COST_FACTOR = 3;
 
     /// <summary>
-    /// The longest the redraw budget may space two redraws, in milliseconds: the plot keeps moving at
-    /// four frames a second or more, even when one redraw is very expensive.
+    /// The longest interval that <see cref="REDRAW_COST_FACTOR"/> asks for, in milliseconds: the plot keeps
+    /// moving at four frames a second while a redraw costs 125 ms or less. A dearer redraw gets fewer
+    /// frames: see <see cref="MAX_FREE_TIME_MS"/>.
     /// </summary>
     internal const long MAX_REDRAW_INTERVAL_MS = 250;
 
     /// <summary>
+    /// The UI thread is free after each redraw for as long as the redraw took, up to this time (#1434). With
+    /// only the limit above, a redraw of 250 ms made the next one due at once. The render timer goes before
+    /// input, so clicks did not run at all. The limit here is for one long stall, such as a sleep of the
+    /// computer: it must not hold the plot for the same time again.
+    /// </summary>
+    internal const long MAX_FREE_TIME_MS = 1000;
+
+    /// <summary>
+    /// The time from the start of one redraw to the start of the next: <paramref name="factor"/> times what
+    /// the last one cost, between <see cref="REDRAW_INTERVAL_MS"/> and <see cref="MAX_REDRAW_INTERVAL_MS"/>,
+    /// and never without the free time of <see cref="MAX_FREE_TIME_MS"/>. The phone's plot uses it too.
+    /// </summary>
+    internal static long SpacedIntervalMs(double lastRedrawCostMs, double factor) => Math.Max(
+        Math.Clamp((long)Math.Ceiling(lastRedrawCostMs * factor), REDRAW_INTERVAL_MS, MAX_REDRAW_INTERVAL_MS),
+        (long)Math.Ceiling(lastRedrawCostMs + Math.Min(lastRedrawCostMs, MAX_FREE_TIME_MS)));
+
+    /// <summary>
     /// Whether enough time has passed since the last redraw for another one. The interval is
-    /// <see cref="REDRAW_INTERVAL_MS"/>, stretched to <see cref="REDRAW_COST_FACTOR"/> times what the
-    /// last redraw cost the UI thread, and never past <see cref="MAX_REDRAW_INTERVAL_MS"/>.
+    /// <see cref="REDRAW_INTERVAL_MS"/>, stretched by what the last redraw cost the UI thread
+    /// (<see cref="SpacedIntervalMs"/>).
     /// </summary>
     internal static bool IsRedrawDue(long nowMs, long lastRedrawMs, double lastRedrawCostMs = 0) =>
         nowMs - lastRedrawMs >= RedrawIntervalMs(lastRedrawCostMs);
 
     /// <summary>The interval <see cref="IsRedrawDue"/> applies for a given last redraw cost.</summary>
     internal static long RedrawIntervalMs(double lastRedrawCostMs) =>
-        Math.Clamp((long)Math.Ceiling(lastRedrawCostMs * REDRAW_COST_FACTOR), REDRAW_INTERVAL_MS, MAX_REDRAW_INTERVAL_MS);
+        SpacedIntervalMs(lastRedrawCostMs, REDRAW_COST_FACTOR);
 
     /// <summary>
     /// Estimates what a redraw cost the UI thread from how late the next render-timer tick came.

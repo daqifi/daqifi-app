@@ -36,13 +36,12 @@ public partial class MobileShellView : UserControl
     internal const double RedrawCostFactor = 2;
 
     /// <summary>
-    /// Whether enough time has passed since the last redraw for another one: at least
-    /// <see cref="PlotLogger.REDRAW_INTERVAL_MS"/>, at least <see cref="RedrawCostFactor"/> times
-    /// what the last redraw cost, and never more than <see cref="PlotLogger.MAX_REDRAW_INTERVAL_MS"/>.
+    /// Whether enough time has passed since the last redraw for another one: the desktop's rule
+    /// (<see cref="PlotLogger.SpacedIntervalMs"/>) with <see cref="RedrawCostFactor"/>.
     /// </summary>
     internal static bool IsRedrawDue(long nowMs, long lastRedrawMs, double lastRenderMs, bool frozen = false) =>
-        nowMs - lastRedrawMs >= (frozen ? FrozenRedrawIntervalMs : Math.Clamp((long)Math.Ceiling(lastRenderMs * RedrawCostFactor),
-            PlotLogger.REDRAW_INTERVAL_MS, PlotLogger.MAX_REDRAW_INTERVAL_MS));
+        nowMs - lastRedrawMs >= Math.Max(
+            frozen ? FrozenRedrawIntervalMs : 0, PlotLogger.SpacedIntervalMs(lastRenderMs, RedrawCostFactor));
 
     /// <summary>
     /// The redraw interval of a frozen plot (#1230): only the sample count changes, and the plot

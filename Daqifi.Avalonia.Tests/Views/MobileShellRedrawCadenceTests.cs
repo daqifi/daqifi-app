@@ -47,12 +47,19 @@ public class MobileShellRedrawCadenceTests
         Assert.True(MobileShellView.IsRedrawDue(1000 + 2 * Interval, 1000, 25));
     }
 
-    /// <summary>A very expensive redraw still leaves the plot moving at 4 fps.</summary>
-    [Fact]
-    public void A_very_expensive_redraw_still_redraws_four_times_a_second()
+    /// <summary>
+    /// A redraw of 125 ms or less still leaves the plot moving at 4 fps. A dearer one leaves the UI thread
+    /// free for as long as it took, up to 1 s, also while the plot is frozen (#1434).
+    /// </summary>
+    [Theory]
+    [InlineData(125, false, 250)]
+    [InlineData(400, false, 800)]
+    [InlineData(400, true, 800)]
+    [InlineData(5000, false, 6000)]
+    public void A_very_expensive_redraw_leaves_time_for_a_touch(double lastRenderMs, bool frozen, long intervalMs)
     {
-        Assert.False(MobileShellView.IsRedrawDue(1000 + 249, 1000, 5000));
-        Assert.True(MobileShellView.IsRedrawDue(1000 + 250, 1000, 5000));
+        Assert.False(MobileShellView.IsRedrawDue(1000 + intervalMs - 1, 1000, lastRenderMs, frozen));
+        Assert.True(MobileShellView.IsRedrawDue(1000 + intervalMs, 1000, lastRenderMs, frozen));
     }
 
     /// <summary>Two redraws are never closer than the desktop floor, however cheap.</summary>

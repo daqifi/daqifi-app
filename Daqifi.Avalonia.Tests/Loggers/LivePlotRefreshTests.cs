@@ -1,4 +1,5 @@
 using Daqifi.Avalonia.Tests.ViewModels;
+using Daqifi.Avalonia.Views;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Xunit;
@@ -34,8 +35,8 @@ public class LivePlotCadenceTests
             $"REDRAW_INTERVAL_MS is {PlotLogger.REDRAW_INTERVAL_MS} ms; the live plot should redraw at least 10 times a second.");
 
     /// <summary>
-    /// The redraw budget (issue #595): a redraw that costs the UI thread C ms is followed by at least
-    /// 3C ms of other work, between the 24 ms floor and the 250 ms ceiling. With 16 channels a redraw
+    /// The redraw budget (issue #595): the next redraw starts 3C ms after a redraw that costs the UI thread
+    /// C ms, between the 24 ms floor and the 250 ms ceiling, and above 125 ms of cost, 2C (#1434). With 16 channels a redraw
     /// costs tens of milliseconds, and a fixed frame rate then kept the UI thread busy most of the time.
     /// </summary>
     [Theory]
@@ -45,9 +46,29 @@ public class LivePlotCadenceTests
     [InlineData(20, 60)]
     [InlineData(50, 150)]
     [InlineData(83.4, 250)]   // just past the ceiling: held to it
-    [InlineData(5000, 250)]   // a pathological redraw still leaves the plot moving at 4 fps
+    [InlineData(125, 250)]
+    [InlineData(250, 500)]    // 250 ms from start to start left no time for a click (#1434)
+    [InlineData(400, 800)]
+    [InlineData(1000, 2000)]
+    [InlineData(5000, 6000)]  // one long stall holds the plot for one more second, not for five
     public void An_expensive_redraw_spaces_the_next_one(double costMs, long expectedIntervalMs) =>
         Assert.Equal(expectedIntervalMs, PlotLogger.RedrawIntervalMs(costMs));
+
+    /// <summary>
+    /// The UI thread is free for as long as the redraw took, up to 1 s, so a click waits for one redraw at
+    /// most and not for each one after it (#1434). The phone uses the same rule with its own factor.
+    /// </summary>
+    [Fact]
+    public void After_each_redraw_the_UI_thread_is_free_for_as_long_as_the_redraw_took()
+    {
+        foreach (var factor in new[] { PlotLogger.REDRAW_COST_FACTOR, MobileShellView.RedrawCostFactor })
+        {
+            for (var cost = 0; cost <= 5000; cost++)
+            {
+                Assert.True(PlotLogger.SpacedIntervalMs(cost, factor) - cost >= Math.Min(cost, 1000), $"cost {cost} ms, factor {factor}");
+            }
+        }
+    }
 
     /// <summary>
     /// The cost is read from how late the next 16 ms timer tick came. The tick's own work is already
