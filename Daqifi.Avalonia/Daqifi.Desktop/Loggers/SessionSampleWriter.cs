@@ -98,7 +98,7 @@ public sealed class SessionSampleWriter : IDisposable
     /// Creates the writer and starts its background consumer thread immediately, matching the
     /// startup timing of the original inline implementation in <see cref="DatabaseLogger"/>.
     /// </summary>
-    /// <param name="loggingContext">Factory for the logging database context used by the bulk insert.</param>
+    /// <param name="loggingContext">Factory for the logging database context used by the insert.</param>
     /// <param name="appLogger">Application logger used to report consumer-thread failures.</param>
     public SessionSampleWriter(IDbContextFactory<LoggingContext> loggingContext, IAppLogger appLogger)
     {
@@ -150,8 +150,8 @@ public sealed class SessionSampleWriter : IDisposable
 
         if (dataSample is null)
         {
-            // Not defensive padding: a null in the batch faults the bulk insert before any SQL is
-            // generated, every time it is retried, so it wedges the writer exactly as a NaN did.
+            // Not defensive padding: a null in the batch faults the insert of the whole batch,
+            // every time it is retried, so it wedges the writer exactly as a NaN did.
             Report(NullSampleOrigin, "a null sample was dropped");
             return;
         }
@@ -379,12 +379,12 @@ public sealed class SessionSampleWriter : IDisposable
 
                     using (var context = _loggingContext.CreateDbContext())
                     {
-                        // Start a new transaction for bulk insert
+                        // Start a new transaction for the insert
                         using var transaction = context.Database.BeginTransaction();
                         // Perform the insert
                         context.InsertSamples(samples);
 
-                        // Commit the transaction after the bulk insert
+                        // Commit the transaction after the insert
                         transaction.Commit();
 
                         // Clear only after a successful commit. If disposal of the transaction or

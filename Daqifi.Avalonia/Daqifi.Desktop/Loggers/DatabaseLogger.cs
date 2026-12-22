@@ -15,7 +15,6 @@ using OxyPlot.Series;
 using System.Collections.ObjectModel;
 using Exception = System.Exception;
 using Microsoft.EntityFrameworkCore;
-using EFCore.BulkExtensions;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Avalonia;
@@ -350,7 +349,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         // transactional delete) lives in SessionDataRepository, built with the same context factory.
         _sessionDataRepository = new SessionDataRepository(_loggingContext, _appLogger);
 
-        // The sample write path (buffer + background consumer thread + SQLite bulk insert) lives in
+        // The sample write path (buffer + background consumer thread + SQLite insert) lives in
         // SessionSampleWriter. Constructing it here starts the consumer thread, matching the original
         // startup timing.
         _sampleWriter = new SessionSampleWriter(_loggingContext, _appLogger);
