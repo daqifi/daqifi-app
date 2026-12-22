@@ -45,10 +45,10 @@ public sealed class ConnectDefaultTests
 
         Land(device, 1);
         Assert.Empty(_started);   // posted, not run inside the notification of the channel
-        Assert.Empty(_connectDefault.Pending);
-        Assert.Equal(0, _clock.LiveTimers);
 
         RunPosted();
+        Assert.Empty(_connectDefault.Pending);
+        Assert.Equal(0, _clock.LiveTimers);
         Land(device, 1);
         RunPosted();
         Assert.Same(device, Assert.Single(_started));
@@ -126,6 +126,37 @@ public sealed class ConnectDefaultTests
         Assert.Empty(_started);
         Assert.Empty(_connectDefault.Pending);
         Assert.Equal(0, _clock.LiveTimers);
+    }
+
+    /// <summary>Review of PR #1363: a Start that is posted and has not run yet can still be cancelled.</summary>
+    [Fact]
+    public void A_cancel_drops_a_start_that_is_already_posted()
+    {
+        var device = NewDevice(analog: 1);
+        Apply(device);
+        _connectDefault.TryQueueStart();
+        Land(device, 0);
+        Assert.Single(_posted);
+
+        _connectDefault.Cancel();
+        RunPosted();
+
+        Assert.Empty(_started);
+    }
+
+    /// <summary>A second tap starts the stream by itself, so the posted Start must not run after it.</summary>
+    [Fact]
+    public void A_tap_before_the_posted_start_runs_replaces_it()
+    {
+        var device = NewDevice(analog: 1);
+        Apply(device);
+        _connectDefault.TryQueueStart();
+        Land(device, 0);
+
+        Assert.False(_connectDefault.TryQueueStart());
+        RunPosted();
+
+        Assert.Empty(_started);
     }
 
     /// <summary>The timer posts its callback on its own thread, so a newer connect can come before the callback runs.</summary>

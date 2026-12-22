@@ -529,6 +529,32 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
     [Fact]
     public async Task A_posted_Start_does_not_run_on_the_next_device()
     {
+        var posted = await PostTheQueuedStartAsync();
+
+        (_core, _device) = NewDevice();
+        Connect();
+        while (posted.TryDequeue(out var action)) { action(); }
+
+        Assert.False(_shell.IsStreaming, "The Start of the first device ran on the second.");
+    }
+
+    /// <summary>Review of PR #1363: a box changed between the post and the callback cancels the Start too.</summary>
+    [Fact]
+    public async Task A_box_changed_by_hand_cancels_a_posted_Start()
+    {
+        var posted = await PostTheQueuedStartAsync();
+        await WaitUntil(() => SelectedInPicker().Length == AnalogPorts);
+
+        _shell.Channels[0].IsSelected = false;
+        while (posted.TryDequeue(out var action)) { action(); }
+
+        Assert.False(_shell.IsStreaming, $"A set the user changed started with no new tap ({_shell.Status}).");
+        Assert.Equal([1, 2, 3], SelectedInPicker());
+    }
+
+    /// <summary>Taps Start while Core holds the default, lets the default land, and returns the posted callbacks, not run yet.</summary>
+    private async Task<System.Collections.Concurrent.ConcurrentQueue<Action>> PostTheQueuedStartAsync()
+    {
         var posted = new System.Collections.Concurrent.ConcurrentQueue<Action>();
         var release = await HoldTheDeviceAsync(_core);
         try
@@ -542,12 +568,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
             await release();
         }
         await WaitUntil(() => !posted.IsEmpty);
-
-        (_core, _device) = NewDevice();
-        Connect();
-        while (posted.TryDequeue(out var action)) { action(); }
-
-        Assert.False(_shell.IsStreaming, "The Start of the first device ran on the second.");
+        return posted;
     }
 
     /// <summary>The picker shows the channel's current name, so a rename on the Channels tab shows there too.</summary>

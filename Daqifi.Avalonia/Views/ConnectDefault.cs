@@ -86,7 +86,7 @@ internal sealed class ConnectDefault(
         var landing = _landing = new Landing(device, held, clock().GetTimestamp());
         foreach (var channel in held.OfType<INotifyPropertyChanged>()) { channel.PropertyChanged += OnChannelChanged; }
         landing.Deadline = clock().CreateTimer(
-            _ => postToUiThread(() => OnDeadline(landing)), null, Window, Timeout.InfiniteTimeSpan);
+            _ => postToUiThread(() => EndWait(landing)), null, Window, Timeout.InfiniteTimeSpan);
     }
 
     /// <summary>
@@ -95,14 +95,18 @@ internal sealed class ConnectDefault(
     /// </summary>
     public bool TryQueueStart()
     {
-        EndWaitIfLanded();
-        if (_landing is null) { return false; }
-        _landing.StartIsQueued = true;
+        if (_landing is not { } landing) { return false; }
+        if (IsOver(landing))
+        {
+            Cancel();
+            return false;
+        }
+        landing.StartIsQueued = true;
         return true;
     }
 
     /// <summary>
-    /// Stops the wait and drops a queued Start: a new connect, a disconnect, or a set the user
+    /// Stops the wait and drops a queued Start, also one that is already posted: a new connect, a disconnect, or a set the user
     /// changed by hand. The channels stay as they are.
     /// </summary>
     public void Cancel()
@@ -115,30 +119,30 @@ internal sealed class ConnectDefault(
 
     private void OnChannelChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName != nameof(IChannel.IsActive) || _landing is not { StartIsQueued: true } landing) { return; }
-        EndWaitIfLanded();
-        if (_landing is null) { postToUiThread(() => startStream(landing.Device)); }
+        if (e.PropertyName == nameof(IChannel.IsActive) && _landing is { StartIsQueued: true } landing && IsOver(landing))
+        {
+            postToUiThread(() => EndWait(landing));
+        }
     }
 
-    /// <summary>The window is over. A queued Start runs with whatever is active, which can be nothing.</summary>
-    private void OnDeadline(Landing landing)
+    /// <summary>
+    /// Runs a queued Start with whatever is active, which can be nothing when the window ended. It is
+    /// posted, so a cancel, a newer connect or a tap can come first, and then it does nothing.
+    /// </summary>
+    private void EndWait(Landing landing)
     {
-        // The timer can post this just before a cancel or a newer connect.
         if (!ReferenceEquals(landing, _landing)) { return; }
         Cancel();
         if (landing.StartIsQueued) { startStream(landing.Device); }
     }
 
-    /// <summary>Ends the wait when every channel is on, or when the window is over and the timer is late.</summary>
-    private void EndWaitIfLanded()
-    {
-        if (_landing is not { } landing) { return; }
+    /// <summary>Whether every channel is on, or the window ended and the timer is late.</summary>
+    private bool IsOver(Landing landing) =>
         // The device's current channels, not the ones that were asked for: it can replace the instances.
-        var landed = landing.Device.DataChannels.ToList()
+        landing.Device.DataChannels.ToList()
             .Where(c => CanWaitFor(c) && landing.Keys.Contains((c.Type, c.Index)))
-            .All(c => c.IsActive);
-        if (landed || clock().GetElapsedTime(landing.RequestedAt) >= Window) { Cancel(); }
-    }
+            .All(c => c.IsActive)
+        || clock().GetElapsedTime(landing.RequestedAt) >= Window;
 
     /// <summary>Any channel but an analog output, which shares its type and number with an analog input.</summary>
     private static bool CanWaitFor(IChannel channel) => !(channel.Type == ChannelType.Analog && channel.IsOutput);
