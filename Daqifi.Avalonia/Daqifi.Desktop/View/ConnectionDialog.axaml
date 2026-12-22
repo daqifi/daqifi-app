@@ -379,7 +379,6 @@
                             <TextBox Text="{Binding ManualIpAddress}"
                                      AutomationProperties.AutomationId="ManualIpInput"
                                      AutomationProperties.Name="IP address"
-                                     KeyDown="ManualIpInput_KeyDown"
                                      Classes="darkTextBox"/>
                         </Border>
                         <TextBlock Text="Enter the IP address or hostname of the DAQiFi device."
@@ -567,7 +566,6 @@
                             <TextBox Text="{Binding ManualPortName}"
                                      AutomationProperties.AutomationId="ManualPortInput"
                                      AutomationProperties.Name="Port"
-                                     KeyDown="ManualPortInput_KeyDown"
                                      Classes="darkTextBox"/>
                         </Border>
                         <TextBlock Text="{Binding ManualPortHint}"

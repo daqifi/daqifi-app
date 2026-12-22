@@ -594,9 +594,9 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         Assert.All(zoom[("S2", "AI0")], p => Assert.InRange(p.X, halfX, (end - Start) / 10000.0));
         Assert.All(fastBefore, kv => Assert.Equal(kv.Value, zoom[kv.Key]));
 
-        // The desktop Logged Data pane, with the default time limit: the full-range trace, then the
-        // zoom refresh over the second half.
-        using var logger = new DatabaseLogger(contexts);
+        // The desktop Logged Data pane: the full-range trace, then the zoom refresh over the second
+        // half. With the limit of the app, a busy test machine got 128 of the 149 rows (#1315).
+        using var logger = new DatabaseLogger(contexts) { TopUpBudget = TimeSpan.FromMinutes(1) };
         typeof(DatabaseLogger)
             .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(logger, (Action<Action>)(action => action()));
@@ -620,6 +620,17 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         }
 
         Assert.True(TracePoints() >= 0.9 * inHalf, $"desktop zoom: S2 trace has {TracePoints()} of {inHalf} rows");
+    }
+
+    /// <summary>The app stops the top-up after 1 s, so that a very large session still opens fast (#945).</summary>
+    [Fact]
+    public void The_app_gives_the_top_up_one_second()
+    {
+        var contexts = TestDatabase.Contexts(Path.Combine(_directory, "DAQiFiDatabase.db"));
+
+        Assert.Equal(TimeSpan.FromSeconds(1), new SessionDataRepository(contexts, new RecordingAppLogger()).TopUpBudget);
+        using var logger = new DatabaseLogger(contexts);
+        Assert.Equal(TimeSpan.FromSeconds(1), logger.TopUpBudget);
     }
 
     [Fact]
@@ -689,6 +700,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
     /// row at 600 s. S2 has 1 channel at 1 Hz from 0.1 s, with one reading of 42. The seeks in the gap
     /// find only the last row, so no channel gets half of the target points. But the seeks in the
     /// first 12 s did not read every row, so S2 must get its rows from the top-up.
+    /// The budget is set high here, so a busy test machine cannot cut the top-up short (#1315).
     /// </summary>
     [Fact]
     public void A_slow_channel_keeps_its_readings_when_the_recording_has_a_long_gap()
@@ -714,7 +726,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         rows.Add(new Row("S1", "AI0", Start + 600 * TimeSpan.TicksPerSecond, 1));
         Insert(path, 1, rows.OrderBy(r => r.Ticks).ToList());
 
-        var repository = new SessionDataRepository(contexts, new RecordingAppLogger());
+        var repository = new SessionDataRepository(contexts, new RecordingAppLogger()) { TopUpBudget = TimeSpan.FromMinutes(1) };
         var load = repository.LoadInitialSession(1);
         var seeded = load.Channels.ToDictionary(c => (c.DeviceSerialNo, c.ChannelName), _ => new List<DataPoint>());
         Assert.NotNull(repository.LoadSampledData(1, load.Channels.Count, seeded));

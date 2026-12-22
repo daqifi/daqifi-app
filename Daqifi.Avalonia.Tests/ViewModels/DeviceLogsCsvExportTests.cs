@@ -65,9 +65,12 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         File.WriteAllText(destination, string.Empty); // what the Android and iOS pickers leave
         vm.PickCsvFile = name => Pick(name, destination);
         vm.LocalPathOf = _ => null;
+        bool? busyBehindDialog = null;
+        _dialogs.OnShow = () => busyBehindDialog = vm.IsBusy;
 
         await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
 
+        Assert.False(busyBehindDialog); // #1307
         Assert.Equal(["log_20261207_101500"], _picked);
         var lines = File.ReadLines(destination).Where(line => line.Length > 0).ToList();
         Assert.Equal(13, lines.Count);
@@ -78,6 +81,30 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.Equal([("Export Complete", vm.ImportOutcomeMessage)], _dialogs.Shown);
         Assert.False(vm.IsBusy);
         Assert.Same(device, vm.SelectedDevice);
+    }
+
+    /// <summary>As an import (#890): the app announces a device that went away, so the export adds only
+    /// its inline notice.</summary>
+    [Fact]
+    public async Task A_failure_from_a_device_that_dropped_shows_no_second_dialog()
+    {
+        var device = Usb();
+        device.OnDownload = (_, _) =>
+        {
+            device.IsConnected = false;
+            throw new SdCardTransferStalledException(
+                TheFile, bytesReceived: 0, SdCardTransferStallReason.TransportClosed, TimeSpan.FromSeconds(1));
+        };
+        var vm = await OpenPane();
+        var destination = Path.Combine(_directory, "picked.csv");
+        vm.PickCsvFile = name => Pick(name, destination);
+        vm.LocalPathOf = _ => destination;
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+        Assert.Empty(_dialogs.Shown);
+        Assert.True(vm.ImportOutcomeIsFailure);
+        Assert.Contains(SdCardFailureClassifier.TRANSPORT_CLOSED_GUIDANCE, vm.ImportOutcomeMessage);
     }
 
     /// <summary>
@@ -287,7 +314,8 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         await downloading.Task.WaitAsync(TimeSpan.FromSeconds(15));
         Assert.True(vm.CanCancelBusyOperation);
         vm.CancelBusyOperationCommand.Execute(null);
-        await export.WaitAsync(TimeSpan.FromSeconds(2));
+        // Only stops a hang: the download waits on its token and on nothing else (#1315).
+        await export.WaitAsync(TimeSpan.FromSeconds(30));
 
         Assert.False(vm.IsBusy);
         Assert.False(vm.ImportOutcomeIsFailure);
@@ -587,9 +615,13 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     {
         internal List<(string Caption, string Text)> Shown { get; } = [];
 
+        /// <summary>Runs when a dialog opens, so a test can read what the pane shows behind it.</summary>
+        internal Action? OnShow { get; set; }
+
         public Task<MessageBoxResult> ShowAsync(
             string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
         {
+            OnShow?.Invoke();
             Shown.Add((caption, messageBoxText));
             return Task.FromResult(MessageBoxResult.OK);
         }

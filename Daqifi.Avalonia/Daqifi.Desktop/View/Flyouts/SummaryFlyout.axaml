@@ -242,8 +242,11 @@
                                         <!-- No per-channel "last update" column: the device stamps every
                                              channel in a frame with the same time, so all sixteen read
                                              identically and duplicate the device's own Updated row. -->
-                                        <TextBlock Grid.Row="0" Grid.Column="0" Classes="cell"
-                                                   Text="{Binding Name}"/>
+                                        <!-- Two columns, so that a long name does not widen the Auto
+                                             column and push the figures out of the drawer (#1279). -->
+                                        <TextBlock Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" Classes="cell"
+                                                   Text="{Binding Name}" TextTrimming="CharacterEllipsis"
+                                                   ToolTip.Tip="{Binding Name}"/>
                                         <TextBlock Grid.Row="0" Grid.Column="2" Classes="cellHeader"
                                                    Text="Count" TextAlignment="Right"/>
                                         <TextBlock Grid.Row="0" Grid.Column="3" Classes="cell"

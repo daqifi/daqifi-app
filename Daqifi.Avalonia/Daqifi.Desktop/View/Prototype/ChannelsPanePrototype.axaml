@@ -91,6 +91,10 @@
                 <Setter Property="Background" Value="#141821"/>
                 <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
             </Style>
+            <!-- As the shared theme in Shell.axaml: a recording turns CLEAR ALL off (#1307). -->
+            <Style Selector="^:disabled">
+                <Setter Property="Opacity" Value="0.4"/>
+            </Style>
         </ControlTheme>
 
         <!-- Defined before ChannelTileTemplate: a StaticResource inside a template cannot
@@ -637,6 +641,24 @@
                                 IsVisible="{Binding CanStopRecording}"
                                 Command="{Binding StopRecordingCommand}"/>
                     </StackPanel>
+                    <!-- Why the preview stopped, and how to continue (#1340). -->
+                    <Border Grid.Column="1"
+                            Background="#2A1A0A"
+                            BorderBrush="#F59E0B"
+                            BorderThickness="1"
+                            CornerRadius="3"
+                            Padding="8,3"
+                            Margin="16,0"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Center"
+                            IsVisible="{Binding IsWaitingForInput}">
+                        <TextBlock FontSize="10"
+                                   FontWeight="SemiBold"
+                                   Foreground="#F59E0B"
+                                   TextWrapping="Wrap"
+                                   AutomationProperties.AutomationId="WaitingForInputNotice"
+                                   Text="{Binding WaitingForInputText}"/>
+                    </Border>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button Theme="{StaticResource PillButton}"
                                 Content="CLEAR ALL"
@@ -713,7 +735,8 @@
                                     CornerRadius="3"
                                     Padding="10,0">
                                 <TextBox AutomationProperties.Name="Channel name"
-                                         Text="{Binding SelectedChannel.Name}"
+                                         Text="{Binding SelectedChannel.NameText}"
+                                         PlaceholderText="{Binding SelectedChannel.PhysicalName}"
                                          Background="Transparent"
                                          BorderThickness="0"
                                          Foreground="{DynamicResource TextPrimary}"

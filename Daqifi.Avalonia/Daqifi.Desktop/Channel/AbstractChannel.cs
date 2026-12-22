@@ -35,6 +35,9 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     // @port: Daqifi.Desktop.Channel.AbstractChannel.Name
     public abstract string Name { get; set; }
 
+    /// <inheritdoc />
+    public virtual string NameText { get => Name; set => Name = value; }
+
     // Written on the UI thread when a session starts, read on the device reader thread by every
     // sample, hence the volatile accesses.
     private string? _recordedName;

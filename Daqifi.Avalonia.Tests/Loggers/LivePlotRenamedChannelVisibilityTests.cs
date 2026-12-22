@@ -5,6 +5,7 @@ using Daqifi.Core.Communication.Messages;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
+using OxyPlot;
 using OxyPlot.Series;
 using Xunit;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
@@ -113,6 +114,68 @@ public sealed class LivePlotRenamedChannelVisibilityTests : IDisposable
         var analog = _plot.PlotModel.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY);
         Assert.False(analog.IsAxisVisible);
         Assert.False(analog.IsZoomEnabled);
+    }
+
+    /// <summary>
+    /// #1278: the lane had the name from the start of the stream, while the legend showed the new one.
+    /// The tracker must agree with them, and two channels with one name must stay apart.
+    /// </summary>
+    [Fact]
+    public void Renaming_a_streaming_digital_channel_renames_its_lane_and_its_tracker()
+    {
+        var (first, second) = (Digital(0), Digital(1));
+        try
+        {
+            _plot.TimeWindow = LiveGraphWindow.FromSeconds(10);
+            _plot.Display = LiveGraphDisplay.From(LiveGraphDisplayMode.Sweep);
+            var start = DateTime.UtcNow;
+            for (var i = 0; i <= 120; i++)
+            {
+                _plot.Log(new DataSample(_device, first, start.AddMilliseconds(100 * i), 0));
+                _plot.Log(new DataSample(_device, second, start.AddMilliseconds(100 * i), 1));
+            }
+
+            _plot.DrainPendingSamples();
+            RenderTick();
+            Assert.Equal(["DIO0", "DIO1"], LaneNames());
+
+            second.Name = "Pump relay";
+            RenderTick();
+            Assert.Equal(["DIO0", "Pump relay"], LaneNames());
+            var line = _plot.LoggedChannels[(Serial, "DIO1")];
+            var middle = new ScreenPoint(line.XAxis.Transform(11_000), line.YAxis.Transform(1));
+            Assert.StartsWith("Pump relay (", line.GetNearestPoint(middle, true)!.Text);
+            Assert.Equal(2, _plot.PlotModel.Series.Count(s => s.Title == "Pump relay")); // The line and its echo.
+
+            first.Name = "Pump relay";
+            RenderTick();
+            Assert.Equal(["Pump relay", "Pump relay (DIO1)"], LaneNames());
+        }
+        finally
+        {
+            LoggingManager.Instance.Unsubscribe(first);
+            LoggingManager.Instance.Unsubscribe(second);
+        }
+    }
+
+    private DigitalChannel Digital(int index)
+    {
+        var core = new Daqifi.Core.Channel.DigitalChannel(index);
+        core.SetEnabledForTest(true);
+        var channel = new DigitalChannel(_device, core) { Name = $"DIO{index}" };
+        _device.DataChannels.Add(channel);
+        LoggingManager.Instance.Subscribe(channel);
+        LoggingManager.FixRecordedNames([channel]);
+        return channel;
+    }
+
+    /// <summary>The names beside the lanes, from the top, after a render.</summary>
+    private List<string> LaneNames()
+    {
+        SvgExporter.ExportToString(_plot.PlotModel, 1200, 500, isDocument: false);
+        var axis = _plot.PlotModel.Axes.Single(a => a.Key == PlotModelFactory.DIGITAL_AXIS_KEY);
+        axis.GetTickValues(out var ticks, out _, out _);
+        return ticks.Select(axis.FormatValue).ToList();
     }
 
     /// <summary>

@@ -132,7 +132,7 @@ public class DigitalEdgeTests
         var series = factory.CreateChannelSeries("CH", "SN-1", type, Color, model, null).series;
         series.ItemsSource = points;
         model.Series.Add(series);
-        PlotModelFactory.ShowValueAxesOnlyWhenUsed(model);
+        PlotModelFactory.LayOutValueAxes(model);
         return (model, series);
     }
 

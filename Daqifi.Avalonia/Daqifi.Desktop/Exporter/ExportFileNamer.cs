@@ -268,6 +268,12 @@ internal sealed class ExportFileNamer
     }
 
     /// <summary>
+    /// The folder Export All means by <paramref name="text"/>. A full path is taken as it is, because
+    /// a folder name on macOS and Linux can end in a space. Any other text is a <see cref="TypedPath"/>.
+    /// </summary>
+    internal static string TypedFolder(string text) => Path.IsPathFullyQualified(text) ? text : TypedPath(text);
+
+    /// <summary>
     /// The file a one-file export means by <paramref name="text"/>: its <see cref="TypedPath"/>, with
     /// <c>.csv</c> unless it already ends in one of <see cref="TextExtensions"/> (issue #1280).
     /// </summary>

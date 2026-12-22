@@ -504,7 +504,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         DeviceFiles = new ObservableCollection<SdCardFile>();
         DeviceFiles.CollectionChanged += OnDeviceFilesCollectionChanged;
 
-        RefreshFilesCommand = new AsyncRelayCommand(RefreshFilesAsync, () => CanAccessSdCard && !IsBusy);
+        RefreshFilesCommand = new AsyncRelayCommand(
+            RefreshFilesAsync, () => CanAccessSdCard && !IsBusy && SelectedDevice is not { IsLoggingToSdCard: true });
 
         ConnectionManager.Instance.PropertyChanged += OnConnectionManagerPropertyChanged;
         try
@@ -810,6 +811,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     internal void MarkFilesStale()
     {
         _filesStale = true;
+        RefreshFilesCommand.NotifyCanExecuteChanged();
         RefreshIfStale();
     }
 
@@ -836,7 +838,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         {
             // A first visit mid-stream still needs the same guidance as a refused refresh.
             // Keep the pending listing for the stop notification, without touching the device.
-            if (ListsAutomatically && SdCardState == SdCardState.Unknown)
+            // A recording to the card replaces a list too: no row can be imported until the stop,
+            // which lists the card again (#1307).
+            if (SelectedDevice.IsLoggingToSdCard || (ListsAutomatically && SdCardState == SdCardState.Unknown))
             {
                 var reason = SelectedDevice.IsLoggingToSdCard
                     ? SdOperationBlockedReason.SdCardLogging
@@ -1060,6 +1064,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // Reported after EndBusy, so that "Downloading ..." does not stay behind the dialog (#1307).
+        ImportOutcome? outcome = null;
+        LoggingSession? importedSession = null;
+        var showDialog = true;
+
         try
         {
             var ct = BeginCancellableBusy();
@@ -1078,19 +1087,19 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             if (result.SessionPersisted)
             {
                 AddImportedSession(result.Session);
+                importedSession = result.Session;
             }
 
-            await ReportImportOutcome(
-                DescribeImport(file.DisplayName, result), importedSession: result.SessionPersisted ? result.Session : null);
+            outcome = DescribeImport(file.DisplayName, result);
         }
         catch (SdCardDownloadCancelledException)
         {
             // The user cancelled during the download (#1252). Not a failure, but the board can need
             // a reconnect (daqifi-core#1215), and only the user can do that.
-            await ReportImportOutcome(new ImportOutcome(
+            outcome = new ImportOutcome(
                 "Import Cancelled",
                 $"You cancelled the import of {file.DisplayName}. Nothing was imported.\n\n{SdCardDownloadCancelledException.ReconnectAdvice}",
-                IsFailure: false));
+                IsFailure: false);
         }
         catch (OperationCanceledException)
         {
@@ -1106,12 +1115,17 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // modal for the same event looks broken, so only the inline notice gets the import's
             // sentence. Any other failure (a full disk, a bad file) keeps its dialog: the device
             // going away does not explain it.
-            var announcedElsewhere = !device.IsConnected && IsConnectionLoss(ex);
-            await ReportImportOutcome(DescribeImportFailure(file.DisplayName, failure), showDialog: !announcedElsewhere);
+            showDialog = device.IsConnected || !IsConnectionLoss(ex);
+            outcome = DescribeImportFailure(file.DisplayName, failure);
         }
         finally
         {
             EndBusy();
+        }
+
+        if (outcome != null)
+        {
+            await ReportImportOutcome(outcome, showDialog, importedSession);
         }
     }
 
@@ -1127,6 +1141,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         var filesToImport = DeviceFiles.ToList();
         var outcome = new ImportAllOutcome { TotalCount = filesToImport.Count };
+        ImportOutcome report;
 
         ClearImportOutcome();
 
@@ -1242,24 +1257,27 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 }
             }
 
-            await ReportImportOutcome(new ImportOutcome(
+            report = new ImportOutcome(
                 outcome.Cancelled ? "Import Cancelled"
                     : outcome.PartialFiles.Count == 0 ? "Import Complete"
                     : outcome.ImportedCount > 0 ? "Partial Import" : "Incomplete Recordings",
-                BuildImportAllSummary(outcome), IsFailure: false));
+                BuildImportAllSummary(outcome), IsFailure: false);
         }
         catch (Exception ex)
         {
             _logger.Error(ex, "Error importing all files");
-            await ReportImportOutcome(new ImportOutcome(
+            report = new ImportOutcome(
                 "Import Failed",
                 "Import failed. Please check the device connection and try again.",
-                IsFailure: true));
+                IsFailure: true);
         }
         finally
         {
             EndBusy();
         }
+
+        // After EndBusy, as in ImportFile.
+        await ReportImportOutcome(report);
     }
 
     /// <summary>
@@ -1296,6 +1314,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         if (destination == null) return; // the user backed out of the picker
 
+        // Reported after EndBusy, as in ImportFile.
+        ImportOutcome? report = null;
+        string? savedPath = null;
+        var showDialog = true;
         using (destination)
         {
             try
@@ -1360,10 +1382,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 }
 
                 // The full path where there is one (the desktop), so the user can find the file (#1318).
-                var savedPath = written ? LocalPathOf(destination) : null;
-                await ReportImportOutcome(
-                    DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost),
-                    savedPath: savedPath);
+                savedPath = written ? LocalPathOf(destination) : null;
+                report = DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost);
             }
             catch (OperationCanceledException ex)
             {
@@ -1372,26 +1392,29 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 // during the download is said, because the board can need a reconnect.
                 if (ex is SdCardDownloadCancelledException)
                 {
-                    await ReportImportOutcome(new ImportOutcome(
+                    report = new ImportOutcome(
                         "Export Cancelled",
                         $"You cancelled the export of {file.DisplayName}. No CSV was written.\n\n{SdCardDownloadCancelledException.ReconnectAdvice}",
-                        IsFailure: false, IsExport: true));
+                        IsFailure: false, IsExport: true);
                 }
             }
             catch (Exception ex)
             {
                 var classified = HandleImportFailure(ex, file.RelativePath, device);
                 // As ImportFile: a device that went away was announced already (#890).
-                var announcedElsewhere = !device.IsConnected && IsConnectionLoss(ex);
-                await ReportImportOutcome(
-                    new ImportOutcome(
-                        "Export Failed", $"Could not export {file.DisplayName}.\n\n{classified.Guidance}", IsFailure: true, IsExport: true),
-                    showDialog: !announcedElsewhere);
+                showDialog = device.IsConnected || !IsConnectionLoss(ex);
+                report = new ImportOutcome(
+                    "Export Failed", $"Could not export {file.DisplayName}.\n\n{classified.Guidance}", IsFailure: true, IsExport: true);
             }
             finally
             {
                 EndBusy();
             }
+        }
+
+        if (report != null)
+        {
+            await ReportImportOutcome(report, showDialog, savedPath: savedPath);
         }
     }
 
@@ -1516,7 +1539,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 {
                     Patterns = ["*." + ExportFileNamer.CsvExtension],
                     MimeTypes = ["text/csv"],
-                },
+                }.IgnoringCase(),
             ],
         });
     }

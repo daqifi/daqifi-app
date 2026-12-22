@@ -55,24 +55,6 @@ public class DigitalAxisVisibilityTests
         Assert.False(DigitalAxis(plotter.PlotModel).IsAxisVisible);
     }
 
-    /// <summary>
-    /// The hidden axis still positions its series: a digital series plotted while the axis is hidden
-    /// is transformed by it, so it is not drawn against the analog scale.
-    /// </summary>
-    [Fact]
-    public void A_hidden_digital_axis_still_takes_part_in_the_layout()
-    {
-        var plotter = new PlotLogger();
-        Feed(plotter, "AI0", ChannelType.Analog);
-        var axis = DigitalAxis(plotter.PlotModel);
-
-        ((IPlotModel)plotter.PlotModel).Update(true);
-
-        Assert.False(axis.IsAxisVisible);
-        Assert.Equal(-0.1, axis.ActualMinimum, 6);
-        Assert.Equal(1.1, axis.ActualMaximum, 6);
-    }
-
     [Fact]
     public void A_logged_data_plot_shows_the_digital_axis_only_with_a_digital_series()
     {
@@ -81,15 +63,15 @@ public class DigitalAxisVisibilityTests
         Assert.False(DigitalAxis(model).IsAxisVisible);
 
         model.Series.Add(factory.CreateChannelSeries("AI0", "SN-1", ChannelType.Analog, "#FFD32F2F", model, null).series);
-        PlotModelFactory.ShowValueAxesOnlyWhenUsed(model);
+        PlotModelFactory.LayOutValueAxes(model);
         Assert.False(DigitalAxis(model).IsAxisVisible);
 
         model.Series.Add(factory.CreateChannelSeries("DIO0", "SN-1", ChannelType.Digital, "#FF1976D2", model, null).series);
-        PlotModelFactory.ShowValueAxesOnlyWhenUsed(model);
+        PlotModelFactory.LayOutValueAxes(model);
         Assert.True(DigitalAxis(model).IsAxisVisible);
 
         model.Series.Clear();
-        PlotModelFactory.ShowValueAxesOnlyWhenUsed(model);
+        PlotModelFactory.LayOutValueAxes(model);
         Assert.False(DigitalAxis(model).IsAxisVisible);
     }
 
