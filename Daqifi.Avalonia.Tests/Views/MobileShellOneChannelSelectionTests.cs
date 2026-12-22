@@ -635,8 +635,6 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         device.AttachCore(core);
         device.SyncFromCore(core);
         device.DeviceSerialNo = Serial;   // after the sync, which takes Core's (empty) serial
-        // No dispatcher runs in the test project: announce each channel change inline.
-        device.MarshalChannelNotification = notify => notify();
         return (core, device);
     }
 

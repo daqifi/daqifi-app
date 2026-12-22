@@ -22,8 +22,7 @@ public class ConnectionManagerFirmwareUpdateGuardTests
 {
     private static ConnectionManager NewManager() =>
         new(() => new List<IChannel>(),
-            _ => { },
-            action => action());
+            _ => { });
 
     private static DroppableTestDevice Connected(ConnectionManager manager, string serial)
     {

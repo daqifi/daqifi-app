@@ -56,7 +56,6 @@ public sealed class MobileShellPowerOnWarningTests : IDisposable
         _core.PopulateChannelsFromStatus(new DaqifiOutMessage { AnalogInPortNum = 2, AnalogInRes = 65535 });
         _device.AttachCore(_core);
         _device.SyncFromCore(_core);
-        _device.MarshalChannelNotification = notify => notify();
         _device.AdoptInto(_shell);
     }
 

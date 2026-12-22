@@ -381,37 +381,8 @@ public sealed class ParkedChannelChangeTests
         device.AddChannel(ai0);
         Assert.True(ai0.IsActive);
 
-        var uiQueue = new List<Action>();
-        device.MarshalChannelNotification = notify =>
-        {
-            lock (uiQueue)
-            {
-                uiQueue.Add(notify);
-            }
-        };
-
-        void RunTheUi()
-        {
-            while (true)
-            {
-                Action[] batch;
-                lock (uiQueue)
-                {
-                    batch = [.. uiQueue];
-                    uiQueue.Clear();
-                }
-
-                if (batch.Length == 0)
-                {
-                    return;
-                }
-
-                foreach (var notify in batch)
-                {
-                    notify();
-                }
-            }
-        }
+        var ui = new TestUiThread();
+        device.UiThread = ui;
 
         var seen = new List<bool>();
         ((INotifyPropertyChanged)ai0).PropertyChanged += (_, e) =>
@@ -445,7 +416,7 @@ public sealed class ParkedChannelChangeTests
 
         await holds[3].Holding.WaitAsync(Patience);
         Assert.False(ai0.IsActive, "The replay did not stop between the disable and the re-enable.");
-        RunTheUi();
+        ui.RunPosted();
 
         await holds[3].Release();
 
@@ -458,7 +429,7 @@ public sealed class ParkedChannelChangeTests
         // once its command has gone out, so the re-enable has gone out too (#1179).
         await device.WhenChannelChangesSentAsync().WaitAsync(Patience);
         Assert.True(ai0.IsActive, "The re-enable never went out.");
-        RunTheUi();
+        ui.RunPosted();
         Assert.True(seen.Count > 0 && seen[^1], $"The tile last read AI0 as [{string.Join(", ", seen)}].");
         Assert.Equal("1", device.LastAdcMask());
     }

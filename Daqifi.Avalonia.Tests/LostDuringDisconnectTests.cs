@@ -145,8 +145,7 @@ public sealed class LostDuringDisconnectTests : IDisposable
             {
                 _released.Add(released);
                 _subscribed.Remove(released);
-            },
-            action => action());
+            });
         manager.ConnectedDevices.Add(device);
         manager.SubscribeDeviceEvents(device);
         return manager;

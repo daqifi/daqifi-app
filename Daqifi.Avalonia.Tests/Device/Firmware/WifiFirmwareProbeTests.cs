@@ -16,8 +16,7 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// </summary>
 /// <remarks>
 /// No hardware and no process-wide state: an isolated <see cref="ConnectionManager"/> holds the
-/// devices, and a scripted <see cref="IWifiChipInfoProvider"/> answers for each module. The probe's
-/// UI-thread check answers "yes", so it never reaches the dispatcher. Each answer is a readable
+/// devices, and a scripted <see cref="IWifiChipInfoProvider"/> answers for each module. Each answer is a readable
 /// version, so Core's retry pause runs only in the cancel test, which cancels inside it.
 /// </remarks>
 public class WifiFirmwareProbeTests
@@ -28,8 +27,9 @@ public class WifiFirmwareProbeTests
 
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
-    private readonly ConnectionManager _connections = new(() => Array.Empty<IChannel>(), _ => { }, action => action());
+    private readonly ConnectionManager _connections = new(() => Array.Empty<IChannel>(), _ => { });
     private readonly ObservableCollection<Notifications> _notifications = [];
+    private readonly TestUiThread _ui = new();
     private bool _debugMode = true;
     private bool _uploading;
     private int _resultsApplied;
@@ -39,10 +39,12 @@ public class WifiFirmwareProbeTests
             _notifications,
             isDebugModeEnabled: () => _debugMode,
             isFirmwareUploading: () => _uploading,
-            probeResultApplied: () => _resultsApplied++,
+            probeResultApplied: () => { Assert.True(_ui.IsCurrent); _resultsApplied++; },
             appLogger: new RecordingAppLogger(),
-            firmwareLogger: NullLogger.Instance,
-            checkUiThreadAccess: () => true);
+            firmwareLogger: NullLogger.Instance)
+        {
+            UiThread = _ui,
+        };
 
     private ScriptedWincDevice Connect(string serial, params WifiChipInfo?[] answers)
     {
