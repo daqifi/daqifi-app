@@ -672,6 +672,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public string PickerLabel => DeviceLabels.WithConnection(this);
 
     /// <summary>
+    /// <see cref="PickerLabel"/>, because a screen reader gets this text for the device that a closed
+    /// picker shows: the value of a ComboBox is the item's ToString(), not the text of its template.
+    /// </summary>
+    // Upstream has it for WiFi only, and it gives Name (the host name).
+    // @port: Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice.ToString
+    public override string ToString() => PickerLabel;
+
+    /// <summary>
     /// The name the connect dialog lists this device by while it is a discovery result
     /// (<see cref="DeviceLabels.ForDiscovery"/>, issue #816).
     /// </summary>

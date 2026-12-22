@@ -353,7 +353,7 @@
                                            Foreground="{DynamicResource StatusAmber}"/>
                             </Border>
 
-                            <Button AutomationProperties.Name="Device settings" Grid.Column="2"
+                            <Button AutomationProperties.Name="{Binding Name, StringFormat='Device settings, {0}'}" Grid.Column="2"
                                     Width="22" Height="22"
                                     Theme="{StaticResource TileGearButton}"
                                     ToolTip.Tip="Device settings"

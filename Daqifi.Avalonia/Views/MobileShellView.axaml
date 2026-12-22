@@ -634,7 +634,7 @@
 						        CornerRadius="8"
 						        HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
 						        VerticalContentAlignment="Center" MinHeight="44"
-						        AutomationProperties.Name="Device settings"
+						        AutomationProperties.Name="{Binding ConnectedDeviceName, StringFormat='Device settings, {0}'}"
 						        Command="{Binding OpenDeviceSheetCommand}">
 							<Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
 								<Ellipse Grid.Column="0" Width="10" Height="10" VerticalAlignment="Center"

@@ -60,7 +60,8 @@ public sealed class LegendToolTipTests
 
         channel.Name = LongName;
 
-        Assert.Equal([nameof(LegendChannelViewModel.ToolTipText)], raised);
+        Assert.Equal([nameof(LegendChannelViewModel.ToolTipText), nameof(LegendChannelViewModel.AutomationName)], raised);
+        Assert.Equal(LongName, row.AutomationName);
         Assert.StartsWith(LongName + "\n", row.ToolTipText);
 
         row.Dispose();
@@ -84,6 +85,8 @@ public sealed class LegendToolTipTests
         bench.FriendlyName = "Oven";
 
         Assert.Contains(nameof(LegendChannelViewModel.ToolTipText), raised);
+        Assert.Contains(nameof(LegendChannelViewModel.AutomationName), raised);
+        Assert.Equal("AI0, Oven", rows[0].AutomationName);
         Assert.Equal($"AI0\nOven\n{LegendChannelViewModel.ToggleHint}", rows[0].ToolTipText);
     }
 
