@@ -67,6 +67,13 @@ public sealed partial class LivePlot : Control
     private const double MinimumLaneHeight = 8;
     /// <summary>The most columns of names beside the lanes (see DrawLaneNames).</summary>
     private const int MaximumLaneNameColumns = 2;
+    /// <summary>
+    /// The least width of the traces beside the names of the lanes. The readings go first, and then
+    /// the plot asks for a larger window (<see cref="TooNarrow"/>). In a pop-up window of 221 x 220,
+    /// the names left 1 px, and each trace was a vertical line (review of PR #1338).
+    /// </summary>
+    internal const double MinimumTracesWidth = 40;
+    private const string TooNarrowText = "Too narrow for the traces. Make the window larger.";
     /// <summary>The largest part of the width that a legend at the side can take (#982).</summary>
     internal const double MaximumSideLegendShare = 0.4;
     /// <summary>
@@ -240,6 +247,15 @@ public sealed partial class LivePlot : Control
     /// </summary>
     public double ChromeHeight { get; private set; }
 
+    /// <summary>The width that the last render left for the traces; 0 when it drew none.</summary>
+    public double TracesWidth => _traceWidth;
+
+    /// <summary>
+    /// Whether the last render had no width for the traces beside the names of the digital inputs, and
+    /// said so in place of the traces (#1313).
+    /// </summary>
+    public bool TooNarrow { get; private set; }
+
     /// <summary>
     /// The least height of the control that puts a name on each lane when the legend has no room for
     /// the digital inputs (#1313); 0 when it does not matter. The shell gives it to the control. It
@@ -398,6 +414,7 @@ public sealed partial class LivePlot : Control
             || Stopwatch.GetElapsedTime(_readoutsAt, now).TotalMilliseconds >= ReadoutIntervalMs;
         if (refreshReadouts) { _readoutsAt = now; }
         NamedLanes = 0;
+        TooNarrow = false;
         var (legendBottom, plotRight, lanesInLegend) = DrawLegend(ctx, series, lanes, w, h - captionHeight, timeLabelHeight + unitRowHeight,
             refreshReadouts);
         var plotTop = legendBottom + (showVolts ? unitRowHeight : 0);
@@ -484,7 +501,21 @@ public sealed partial class LivePlot : Control
         }
 
         var plotLeft = gutter;
-        if (lanes > 0) { plotRight -= DrawLaneNames(ctx, series, lanes, lanesInLegend, laneNameColumns, w, plotRight, lanesTop, laneHeight); }
+        if (lanes > 0)
+        {
+            var namesWidth = DrawLaneNames(ctx, series, lanes, lanesInLegend, laneNameColumns, w, plotLeft, plotRight,
+                lanesTop, laneHeight);
+            if (namesWidth is null)
+            {
+                TooNarrow = true;
+                var prompt = new FormattedText(TooNarrowText, culture, FlowDirection.LeftToRight, Typeface.Default, axisSize,
+                    AxisText) { MaxTextWidth = Math.Max(1, w - 2 * Inset) };
+                ctx.DrawText(prompt, new Point(Inset, plotTop));
+                LeastHeight = Math.Max(LeastHeight, Math.Ceiling(ChromeHeight + prompt.Height));
+                return;
+            }
+            plotRight -= namesWidth.Value;
+        }
         var plotWidth = Math.Max(1, plotRight - plotLeft);
         var plotArea = new Rect(plotLeft, plotTop, plotWidth, plotHeight);
         ctx.FillRectangle(PlotAreaFill, plotArea);
@@ -658,7 +689,8 @@ public sealed partial class LivePlot : Control
 
     /// <summary>
     /// Draws the name of each lane at the right of the traces, in the colour of the channel, and
-    /// returns the width that the names take. See <see cref="DigitalLanes.FitLabels"/>
+    /// returns the width that the names take, or draws nothing and returns null when they leave less
+    /// than <see cref="MinimumTracesWidth"/> for the traces. See <see cref="DigitalLanes.FitLabels"/>
     /// for lanes that are lower than a name.
     /// </summary>
     /// <remarks>
@@ -667,15 +699,21 @@ public sealed partial class LivePlot : Control
     /// lanes are in up to <paramref name="mostColumns"/> columns, so that no two overlap (review of PR
     /// #1338).
     /// </remarks>
-    private double DrawLaneNames(DrawingContext ctx, IReadOnlyList<ChannelSeries> series, int lanes, bool inLegend,
-        int mostColumns, double width, double right, double top, double laneHeight)
+    private double? DrawLaneNames(DrawingContext ctx, IReadOnlyList<ChannelSeries> series, int lanes, bool inLegend,
+        int mostColumns, double width, double left, double right, double top, double laneHeight)
     {
         var (size, every) = DigitalLanes.FitLabels(lanes, lanes * laneHeight, AxisFontSize);
         var columns = Math.Min(every, mostColumns);
+        // The most width for one column.
+        var most = (right - left - MinimumTracesWidth) / columns - Inset;
+        var leastRoom = LeastLaneNameRoom(series, size);
         var reading = inLegend ? 0 : LaneReadingWidth(size);
-        var room = inLegend
-            ? Math.Floor(Math.Min(DigitalLanes.MAX_LABEL_WIDTH, width * DigitalLanes.MAX_LABEL_SHARE))
-            : LaneNameRoom(series, width, columns, size);
+        // The lane shows the level too, so its name is more important than its reading.
+        var showReadings = !inLegend && most >= leastRoom + reading;
+        if (!showReadings) { reading = 0; }
+        var share = inLegend ? DigitalLanes.MAX_LABEL_SHARE : MaximumSideLegendShare / columns;
+        var room = Math.Floor(Math.Min(DigitalLanes.MAX_LABEL_WIDTH, Math.Min(most, width * share) - reading));
+        if (!inLegend) { room = Math.Max(room, Math.Ceiling(leastRoom)); }
         var widest = 0.0;
         // First the width of all names, so that it does not change with the names that are drawn.
         foreach (var s in series)
@@ -683,6 +721,7 @@ public sealed partial class LivePlot : Control
             if (s.IsDigital) { widest = Math.Max(widest, Math.Min(room, Text(s.Name, size, BrushFor(s.ColorArgb)).Width)); }
         }
         var columnWidth = widest + reading + Inset;
+        if (room < 1 || right - left - columns * columnWidth < MinimumTracesWidth - 1) { return null; }
         var lane = 0;
         for (var si = 0; si < series.Count; si++)
         {
@@ -698,7 +737,7 @@ public sealed partial class LivePlot : Control
                 DrawText(ctx, name, at);
                 if (!inLegend)
                 {
-                    DrawText(ctx, Text(_legendValueTexts[si], size, brush), at + new Point(name.Width, 0));
+                    if (showReadings) { DrawText(ctx, Text(_legendValueTexts[si], size, brush), at + new Point(name.Width, 0)); }
                     if (room >= Math.Min(Text(s.Name, size, brush).Width, LeastNameWidth(size))) { NamedLanes++; }
                 }
             }
@@ -719,11 +758,6 @@ public sealed partial class LivePlot : Control
             ? MaximumLaneNameColumns
             : 1;
     }
-
-    /// <summary>The width for each name when the readings are beside the lanes too; never too narrow to read.</summary>
-    private double LaneNameRoom(IReadOnlyList<ChannelSeries> series, double width, int columns, double size) =>
-        Math.Ceiling(Math.Max(LeastLaneNameRoom(series, size),
-            Math.Min(DigitalLanes.MAX_LABEL_WIDTH, width * MaximumSideLegendShare / columns - LaneReadingWidth(size))));
 
     /// <summary>The width that shows each name, or as much of it as <see cref="LeastNameWidth"/>.</summary>
     private double LeastLaneNameRoom(IReadOnlyList<ChannelSeries> series, double size)

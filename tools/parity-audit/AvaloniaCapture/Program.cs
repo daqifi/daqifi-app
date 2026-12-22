@@ -728,15 +728,18 @@ internal static partial class AvaloniaCapture
                     for (var k = 0; k < 100; k++) { series.Append(k / 10 % 2, k * 0.01); }
                     vm.Series.Add(series);
                 }
-                foreach (var (width, height) in new[] { (384, 800), (820, 360), (640, 360), (360, 740), (326, 235), (235, 326) })
+                foreach (var (width, height) in new[] { (384, 800), (820, 360), (640, 360), (360, 740), (326, 235), (240, 220), (221, 220) })
                 {
                     Resize(host, width, height);
-                    // A redraw can ask for a higher plot, and the next one draws it. The last two sizes
-                    // are pop-up windows of a Galaxy phone.
+                    // A redraw can ask for a higher plot, and the next one draws it. The last three
+                    // sizes are pop-up windows of a Galaxy phone. The two smallest can be too narrow for
+                    // the names and a trace, and the plot must say so then.
                     for (var k = 0; k < 5; k++) { redraw.Invoke(shell, [true]); Pump(); Encode(host); }
-                    ok &= plot.TracesHeight >= 1 && plot.NamedLanes == digital;
+                    ok &= plot.TracesHeight >= 1 && (plot.TooNarrow
+                        ? width <= 240
+                        : plot.NamedLanes == digital && plot.TracesWidth >= 39);
                     seen.Add(string.Create(CultureInfo.InvariantCulture,
-                        $"{width}x{height} {analog} AI + {digital} DIO {plot.TracesHeight:0} px, {plot.NamedLanes} named"));
+                        $"{width}x{height} {analog} AI + {digital} DIO {plot.TracesWidth:0}x{plot.TracesHeight:0} px, {(plot.TooNarrow ? "says too narrow" : $"{plot.NamedLanes} named")}"));
                 }
             }
         }
