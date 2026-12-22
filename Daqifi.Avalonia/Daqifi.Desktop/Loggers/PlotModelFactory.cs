@@ -255,7 +255,8 @@ public sealed class PlotModelFactory
             Tag = (deviceSerialNo, channelName),
             Color = ChannelSeriesColor.ParseOrFallback(color),
             IsVisible = true,
-            TrackerFormatString = TrackerFormat(channelName, deviceLabel)
+            DeviceLabel = deviceLabel,
+            TrackerFormatString = TrackerFormat(deviceLabel)
         };
 
         var legendItem = new LoggedSeriesLegendItem(
@@ -282,15 +283,17 @@ public sealed class PlotModelFactory
     }
 
     /// <summary>
-    /// The tracker text of a channel series: the channel, the device label in brackets (none when
+    /// The tracker text of a channel series: the channel (the series' title, so a rename during a live
+    /// stream shows, and a brace in the name is only text), the device label in brackets (none when
     /// <paramref name="deviceLabel"/> is null, as the phone viewer of a one-device session shows it,
     /// issue #1129), then the time and the value.
     /// </summary>
-    internal static string TrackerFormat(string channelName, string? deviceLabel)
+    internal static string TrackerFormat(string? deviceLabel)
     {
-        // The label goes into a format string, so a brace in a stored name must not read as a placeholder.
-        var label = deviceLabel is null ? string.Empty : $" ({deviceLabel.Replace("{", "{{").Replace("}", "}}")})";
-        return $"{channelName}{label}\n{{1}}: {{2}}\n{{3}}: {{4:0.######}}";
+        // The label goes into a format string, and OxyPlot has no escape for a brace: it reads "{{1}}" as
+        // a property name and throws on the hover. So a brace in a device name shows as a round bracket.
+        var label = deviceLabel is null ? string.Empty : $" ({deviceLabel.Replace('{', '(').Replace('}', ')')})";
+        return $"{{0}}{label}\n{{1}}: {{2}}\n{{3}}: {{4:0.######}}";
     }
     #endregion
 

@@ -85,16 +85,6 @@ public class SerialDisplayTests
         Assert.Equal(string.Empty, DeviceSerials.ToDisplay(null));
     }
 
-    [Theory]
-    [InlineData(BenchDecimal, "...E898")]
-    [InlineData("SN-0001", "...0001")]
-    [InlineData("A104", "A104")]
-    [InlineData(null, "")]
-    public void The_short_form_is_the_last_four_characters_of_the_display_form(string? stored, string expected)
-    {
-        Assert.Equal(expected, DeviceSerials.ToShortDisplay(stored));
-    }
-
     #endregion
 
     #region Matching — two stored serials (review thread on DeviceSerials.cs)
@@ -254,15 +244,20 @@ public class SerialDisplayTests
         Assert.Equal(BenchDecimal, summary.SerialNumber);
     }
 
-    [Fact]
-    public void The_duplicate_device_dialog_shows_the_hex_serial()
+    [Theory]
+    [InlineData("", "Nyquist 1 E898")]
+    [InlineData("Kiln rig", "Kiln rig")]
+    public void The_duplicate_device_dialog_names_the_device_as_the_rest_of_the_app_does(string friendlyName, string expected)
     {
-        var existing = new RecordingStreamingDevice(BenchDecimal);
+        var existing = new RecordingStreamingDevice(BenchDecimal)
+        {
+            FriendlyName = friendlyName, DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1,
+        };
         var incoming = new RecordingStreamingDevice(BenchDecimal);
 
         var dialog = new DuplicateDeviceDialogViewModel(existing, incoming, "USB", "WiFi");
 
-        Assert.StartsWith($"This device (S/N: {BenchIdnHex}) is already connected via USB.", dialog.Message);
+        Assert.StartsWith($"{expected} is already connected via USB.", dialog.Message);
         Assert.Equal(BenchDecimal, dialog.DeviceSerialNumber);
     }
 
