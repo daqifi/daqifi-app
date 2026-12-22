@@ -13,8 +13,7 @@ using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 
-// The Logged Data session list's keys and search box, kept out of Program.cs like SessionNameBox.cs,
-// so the rows other PRs edit there do not collide with this one.
+// The Logged Data session list's keys and search box.
 //
 //   * --scripted session-list-keys: no board. Seeds four named sessions on fixed dates and boots the
 //     app in the de-DE culture. Types in the list's search box and presses real keys on the headless
@@ -25,9 +24,7 @@ using Daqifi.Desktop.ViewModels;
 
 internal static partial class HeadlessBench
 {
-    private const string StateSessionListKeys = "session-list-keys";
-
-    /// <summary>The names <see cref="StateSessionListKeys"/> seeds, for session IDs 1 to 4, one day
+    /// <summary>The names <c>session-list-keys</c> seeds, for session IDs 1 to 4, one day
     /// apart from <see cref="KeysSeedStart"/>.</summary>
     private static readonly string[] KeysSeedNames = ["Pump test", "Kiln ramp", "Tank 4 overnight", "Oven soak"];
 
@@ -42,22 +39,13 @@ internal static partial class HeadlessBench
 
     private static readonly TimeSpan KeysStepTimeout = TimeSpan.FromSeconds(30);
 
-    private static (int Sessions, long Samples) SeedSessionListKeys(LoggingContext db)
+    private static (int Sessions, long Samples) SeedSessionListKeys(LoggingContext db, DateTime _)
     {
         // Before the app boots, on the thread that will run it, so every binding formats in it.
         CultureInfo.DefaultThreadCurrentCulture = KeysCulture;
         CultureInfo.CurrentCulture = KeysCulture;
 
-        for (var id = 1; id <= KeysSeedNames.Length; id++)
-        {
-            db.Sessions.Add(NewSession(id, KeysSeedStart.AddDays(id), KeysSeedNames[id - 1], KeysSeedSamples));
-            db.SessionDeviceMetadata.Add(NewMetadata(id));
-        }
-        db.SaveChanges();
-        SeedSamples(Enumerable.Range(1, KeysSeedNames.Length)
-            .SelectMany(id => Enumerable.Range(0, KeysSeedSamples)
-                .Select(i => NewSample(id, KeysSeedStart.AddDays(id).AddSeconds(i), i * 0.01))));
-        return (KeysSeedNames.Length, (long)KeysSeedNames.Length * KeysSeedSamples);
+        return SeedNamedSessions(db, KeysSeedNames, 1, KeysSeedSamples, KeysSeedStart.AddDays);
     }
 
     /// <summary>
@@ -94,7 +82,7 @@ internal static partial class HeadlessBench
         var seeded = Enumerable.Range(1, KeysSeedNames.Length)
             .Select(id => shell.LoggedData.LoggingSessions.FirstOrDefault(s => s.ID == id && s.Name == KeysSeedNames[id - 1]))
             .ToArray();
-        var list = main.GetVisualDescendants().OfType<ListBox>().FirstOrDefault(l => l.Name == "SessionList");
+        var list = SessionList(main);
         var search = main.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(t => t.Name == "SessionSearchBox");
         if (seeded.Any(s => s is null) || list is null || search is null)
         {

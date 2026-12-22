@@ -8,8 +8,7 @@ using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.ViewModels;
 
-// --fw-update (issue #329), kept out of Program.cs like SessionIdReuse.cs, so the rows other PRs
-// edit there do not collide with this one.
+// --fw-update (issue #329).
 //
 //   HeadlessBench --port <p> --out <dir> --fw-update latest --dry-run
 //   HeadlessBench --port <p> --out <dir> --fw-update <file.hex> --fw-expect 3.9.1 --dry-run
@@ -44,11 +43,6 @@ internal static partial class HeadlessBench
     /// <summary>The bench flashes took 48-65 s from the click to "Complete" (3.8.0 -> 3.9.0 -> 3.9.1).
     /// Ten minutes is the "it hung" line, not an estimate.</summary>
     private static readonly TimeSpan FirmwareRunTimeout = TimeSpan.FromMinutes(10);
-
-    /// <summary>The <c>SelectedIndex</c> of the Devices tab (<c>DaqifiViewModel.DevicesTabIndex</c>,
-    /// which is internal). The prompt lives in the Devices pane, and the user is on that tab when
-    /// they click UPDATE.</summary>
-    private const int DevicesTab = 3;
 
     /// <summary>The argument rules for <c>--fw-update</c>. Null when the arguments are acceptable,
     /// otherwise the line to print before exit 2. Runs before anything opens a port.</summary>
@@ -140,7 +134,7 @@ internal static partial class HeadlessBench
 
             // The user's path to UPDATE: the Devices tab, the device's tile (which selects it), and for
             // a file, the path the drawer's file picker writes.
-            shell.SelectedIndex = DevicesTab;
+            shell.SelectedIndex = DevicesTabIndex;
             OpenDeviceDrawer(devicesPane, device);
             shell.Firmware.FirmwareFilePath = _fwUpdate == FirmwareLatest ? string.Empty : _fwUpdate!;
             Pump();

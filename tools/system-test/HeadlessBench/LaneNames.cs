@@ -1,12 +1,11 @@
 using Avalonia.Controls;
-using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
-// The names of the digital lanes in Logged Data (issue #1278), kept out of Program.cs like
-// StatsCardFit.cs. It runs in the legend-chip-trim state, which seeds these sessions for it.
+// The names of the digital lanes in Logged Data (issue #1278). It runs in the
+// legend-chip-trim state, which seeds these sessions for it.
 //
 // At 1200x700 the session header, the overview and the VISIBLE RANGE card leave a plot of 176 px.
 // Four lanes beside two analog channels were 11 px high there, and only DIO0 and DIO2 had a name.
@@ -22,16 +21,12 @@ internal static partial class HeadlessBench
         foreach (var (id, digital) in LaneNameSessions)
         {
             var samples = Enumerable.Range(0, LegendSeedSamples)
-                .SelectMany(i => Enumerable.Range(0, 2 + digital).Select(ch => new DataSample
+                .SelectMany(i => Enumerable.Range(0, 2 + digital).Select(ch =>
                 {
-                    LoggingSessionID = id,
-                    DeviceName = SeedDeviceName,
-                    DeviceSerialNo = SeedSerial,
-                    ChannelName = ch < 2 ? $"AI{ch}" : $"DIO{ch - 2}",
-                    Type = ch < 2 ? ChannelType.Analog : ChannelType.Digital,
-                    Color = "#FFE53935",
-                    Value = ch < 2 ? i * 0.01 : i / ch % 2,
-                    TimestampTicks = start.AddMinutes(id).AddSeconds(i).Ticks,
+                    var at = start.AddMinutes(id).AddSeconds(i);
+                    return ch < 2
+                        ? NewSample(id, at, i * 0.01, $"AI{ch}", color: "#FFE53935")
+                        : NewSample(id, at, i / ch % 2, $"DIO{ch - 2}", ChannelType.Digital, "#FFE53935");
                 }))
                 .ToList();
             db.Sessions.Add(NewSession(id, start.AddMinutes(id), $"{digital} digital channels", samples.Count));
