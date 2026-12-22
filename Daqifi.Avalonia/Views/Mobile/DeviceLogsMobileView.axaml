@@ -60,6 +60,20 @@
           <Setter Property="Margin" Value="8,2" />
           <Setter Property="Padding" Value="10,4" />
         </Style>
+        <!-- In the smallest pop-up windows. A pane with the tabs beside it is so narrow that the
+             text goes below the close button, or the heading has no room for a word. -->
+        <Style Selector="Border.outcome.narrow">
+          <Setter Property="Margin" Value="4,2" />
+          <Setter Property="Padding" Value="8,4" />
+        </Style>
+        <Style Selector="Border.outcome ScrollViewer#OutcomeScroll">
+          <Setter Property="Grid.RowSpan" Value="2" />
+        </Style>
+        <Style Selector="Border.outcome.stacked ScrollViewer#OutcomeScroll">
+          <Setter Property="Grid.Row" Value="1" />
+          <Setter Property="Grid.RowSpan" Value="1" />
+          <Setter Property="Grid.ColumnSpan" Value="2" />
+        </Style>
         <Style Selector="Border.outcome TextBlock.outcomeHeading">
           <Setter Property="Foreground" Value="{DynamicResource StatusGreen}" />
         </Style>
@@ -67,7 +81,7 @@
           <Setter Property="Foreground" Value="{DynamicResource StatusRed}" />
         </Style>
       </Border.Styles>
-      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,*">
         <ScrollViewer x:Name="OutcomeScroll">
           <StackPanel Spacing="6">
             <!-- Heading follows the same flag the border does. Text comes from a style pair
@@ -79,7 +93,7 @@
                  records: a TextBlock's automation name does not track Text changed by a style, so
                  without this the heading is in the accessibility tree with the wrong word or none
                  — and the accessibility tree is how #521 was diagnosed in the first place. -->
-            <TextBlock Classes="outcomeHeading" FontWeight="SemiBold"
+            <TextBlock Classes="outcomeHeading" FontWeight="SemiBold" TextWrapping="Wrap"
                        Classes.outcomeFailed="{Binding ImportOutcomeIsFailure}"
                        Classes.outcomeExport="{Binding ImportOutcomeIsExport}"
                        Classes.outcomeDelete="{Binding ImportOutcomeIsDelete}"
@@ -113,7 +127,7 @@
                 </Style>
               </TextBlock.Styles>
             </TextBlock>
-            <TextBlock Text="{Binding ImportOutcomeMessage}" TextWrapping="Wrap"
+            <TextBlock x:Name="OutcomeText" Text="{Binding ImportOutcomeMessage}" TextWrapping="Wrap"
                        AutomationProperties.AutomationId="ImportOutcomeText"
                        FontSize="{DynamicResource FontSizeCaption}"
                        Foreground="{DynamicResource TextPrimary}" />
@@ -125,7 +139,8 @@
                     HorizontalAlignment="Left" MinHeight="40" />
           </StackPanel>
         </ScrollViewer>
-        <!-- As on the banner of IN THIS APP: a 44 px touch target that does not make the box higher. -->
+        <!-- As on the banner of IN THIS APP: a 44 px touch target that does not make the box higher.
+             The space around its icon keeps it clear of the text. -->
         <Button Grid.Column="1" Width="44" Height="44" Margin="0,-6,-10,-10" VerticalAlignment="Top"
                 Theme="{StaticResource RoundCloseButton}"
                 Foreground="{DynamicResource TextSecondary}"

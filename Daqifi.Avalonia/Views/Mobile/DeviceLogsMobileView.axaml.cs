@@ -24,6 +24,15 @@ public partial class DeviceLogsMobileView : UserControl
     /// <summary>The result gets at least this height, also when that is all of a small pane.</summary>
     private const double MinOutcomeHeight = 90;
 
+    /// <summary>The same, when the text is below the close button and the heading takes two lines.</summary>
+    private const double MinStackedOutcomeHeight = 120;
+
+    /// <summary>Below this the result has smaller margins.</summary>
+    private const double NarrowPaneWidth = 240;
+
+    /// <summary>Below this a word of the heading has no room beside the close button.</summary>
+    private const double StackedPaneWidth = 200;
+
     /// <summary>Where the rows start, from the top of this view and without the scroll offset. NaN
     /// when no row shows, and after a change of the size.</summary>
     private double _rowsTop = double.NaN;
@@ -48,8 +57,12 @@ public partial class DeviceLogsMobileView : UserControl
             var height = e.NewSize.Height;
             DeleteQuestionCard.Classes.Set("short", height < ShortPaneHeight);
             Outcome.Classes.Set("short", height < ShortPaneHeight);
+            Outcome.Classes.Set("narrow", e.NewSize.Width < NarrowPaneWidth);
+            var stacked = e.NewSize.Width < StackedPaneWidth;
+            Outcome.Classes.Set("stacked", stacked);
+            var min = stacked ? MinStackedOutcomeHeight : MinOutcomeHeight;
             Outcome.MaxHeight = Math.Max(0,
-                Math.Max(height / 2, Math.Min(height, MinOutcomeHeight)) - Outcome.Margin.Top - Outcome.Margin.Bottom);
+                Math.Max(height / 2, Math.Min(height, min)) - Outcome.Margin.Top - Outcome.Margin.Bottom);
             _rowsTop = double.NaN;
         };
         FileRows.AddHandler(Button.ClickEvent, (_, e) =>
@@ -58,6 +71,11 @@ public partial class DeviceLogsMobileView : UserControl
         DeleteQuestion.PropertyChanged += (_, e) =>
         {
             if (e.Property == IsVisibleProperty) { DeleteQuestionScroll.Offset = default; }
+        };
+        // So does each result, also when the one before it had the same kind (#1286).
+        OutcomeText.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == TextBlock.TextProperty) { OutcomeScroll.Offset = default; }
         };
         LayoutUpdated += (_, _) =>
         {

@@ -24,7 +24,9 @@ internal static partial class AvaloniaCapture
     // model and a device that needs some time. After each one the heading of the result must be whole in
     // the pane. The row of the action must show its buttons, and no row may move, also when the user
     // closes the result. Then a refresh fails, and its panel must show. It looks at a full phone, a
-    // split screen and the smallest pop-up window, with text 1.0x and 1.3x. It saves no screen.
+    // split screen and the smallest pop-up windows, with text 1.0x and 1.3x. A window that is wider than
+    // high has the tabs at the left, so its pane is only 132 px wide. The words of the heading must be
+    // whole, also after a scroll of the result before it and after a new size of the window. It saves no screen.
     private static void CheckSdCardOutcomeShows(MobileMainView mobile, Window host)
     {
         const string name = "sd-card-outcome-shows";
@@ -45,7 +47,7 @@ internal static partial class AvaloniaCapture
             foreach (var scale in new[] { 1.0, FontScale.Max })
             {
                 FontScale.ApplyToApplication(scale);
-                foreach (var (width, height) in new[] { (384, 800), (820, 360), (384, 250), (220, 220) })
+                foreach (var (width, height) in new[] { (384, 800), (820, 360), (384, 250), (220, 220), (221, 220), (240, 220) })
                 {
                     Resize(host, width, height);
                     var problems = SdCardOutcomeProblems(view, logs, device).ToList();
@@ -93,6 +95,11 @@ internal static partial class AvaloniaCapture
             return !outcome.IsEffectivelyVisible ? "no result shows"
                 : heading.Text != text ? $"the result says '{heading.Text}', not '{text}'"
                 : !Whole(outcome) || !InBox(heading) ? $"'{text}' is not whole in the pane"
+                // What is drawn: each line has room, and no line ends inside a word.
+                : heading.TextLayout.TextLines.Any(l => l.Width > heading.Bounds.Width + 0.5)
+                  || string.Join(" ", heading.TextLayout.TextLines.Select(l =>
+                      string.Concat(l.TextRuns.Select(r => r.Text.ToString())).Trim())) != text
+                    ? $"the words of '{text}' are cut"
                 // The user reads the file name and the reason with no scroll. A lower pane has less room.
                 : view.Bounds.Height > 500 && !InBox(message) ? $"the text of '{text}' is not whole"
                 : null;
@@ -198,6 +205,33 @@ internal static partial class AvaloniaCapture
                 var closed = Top(Row(watched)!) - open;
                 if (roomForRows && Math.Abs(closed) > 1) { yield return $"{at}: {watched} moved {closed:0} px when the result closed"; }
             }
+        }
+
+        // The user scrolls one result to its end. The next one must start at its heading.
+        List();
+        foreach (var file in new[] { "log88.bin", "log87.bin" })
+        {
+            page.ScrollToEnd();
+            Pump();
+            (device.DeleteFailure, device.ListFailure) = (new IOException("Execution error"), new IOException("Execution error"));
+            Delete(file);
+            if (HeadingProblem("Delete failed") is { } problem) { yield return $"a failed delete of {file}, after a scroll: {problem}"; }
+            view.FindControl<ScrollViewer>("OutcomeScroll")!.ScrollToEnd();
+            Pump();
+            logs.ClearImportOutcomeCommand.Execute(null);
+            Pump();
+        }
+
+        // The window changes its size while a result is open.
+        List();
+        logs.ImportOutcomeIsExport = true;
+        logs.ImportOutcomeMessage = "Exported log88.bin to log88.bin.csv — 26,208 samples from 16 channels.";
+        var window = (Window)TopLevel.GetTopLevel(view)!;
+        var size = window.ClientSize;
+        foreach (var (width, height) in new[] { (384.0, 800.0), (221, 220), (820, 360), (240, 220), (size.Width, size.Height) })
+        {
+            Resize(window, (int)width, (int)height);
+            if (HeadingProblem("Export complete") is { } problem) { yield return $"an open result, resized to {width}x{height}: {problem}"; }
         }
 
         List();
