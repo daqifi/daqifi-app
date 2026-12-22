@@ -417,7 +417,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
             _shell.StreamToggleCommand.Execute(null);
             Assert.Equal("Turning on the channels. Streaming starts when they are on.", _shell.Status);
 
-            _clock.Advance(MobileShellViewModel.ConnectDefaultWindow);
+            _clock.Advance(ConnectDefault.Window);
             _clock.FireTimers();
 
             Assert.False(_shell.IsStreaming);
@@ -445,7 +445,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
             (_core, _device) = NewDevice();
             Connect();
-            _clock.Advance(MobileShellViewModel.ConnectDefaultWindow);
+            _clock.Advance(ConnectDefault.Window);
             _clock.FireTimers();
 
             Assert.False(_shell.IsStreaming, "The Start queued on the first connection ran on the second.");
@@ -455,6 +455,146 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         {
             await release();
         }
+    }
+
+    /// <summary>A box the user changes replaces the connect default, so the Start that waited for it does not run.</summary>
+    [Fact]
+    public async Task A_box_changed_by_hand_cancels_the_queued_Start()
+    {
+        var release = await HoldTheDeviceAsync(_core);
+        try
+        {
+            Connect();
+            _shell.StreamToggleCommand.Execute(null);
+
+            _shell.Channels[0].IsSelected = true;   // still off: Core holds the default
+        }
+        finally
+        {
+            await release();
+        }
+        await WaitUntil(() => SelectedInPicker().Length == AnalogPorts);
+        _clock.Advance(ConnectDefault.Window);
+        _clock.FireTimers();
+
+        Assert.False(_shell.IsStreaming, "The queued Start ran after the user changed the set.");
+    }
+
+    [Fact]
+    public async Task A_disconnect_cancels_the_queued_Start_and_its_timer()
+    {
+        var release = await HoldTheDeviceAsync(_core);
+        try
+        {
+            Connect();
+            _shell.StreamToggleCommand.Execute(null);
+            Assert.Equal(1, _clock.LiveTimers);
+
+            _shell.DisconnectCommand.Execute(null);
+
+            Assert.Equal(0, _clock.LiveTimers);
+        }
+        finally
+        {
+            await release();
+        }
+        Assert.False(_shell.IsStreaming);
+        Assert.StartsWith("Disconnected from", _shell.Status, StringComparison.Ordinal);
+    }
+
+    /// <summary>The timer can be late. A tap after the window does not wait for it.</summary>
+    [Fact]
+    public async Task Start_tapped_after_the_window_does_not_wait()
+    {
+        var release = await HoldTheDeviceAsync(_core);
+        try
+        {
+            Connect();
+            _clock.Advance(ConnectDefault.Window);
+
+            _shell.StreamToggleCommand.Execute(null);
+
+            Assert.Equal("Select at least one channel to stream.", _shell.Status);
+        }
+        finally
+        {
+            await release();
+        }
+    }
+
+    /// <summary>
+    /// The Start runs in a posted callback. A device that leaves between the post and the callback
+    /// must not be started, and neither must the one that replaced it.
+    /// </summary>
+    [Fact]
+    public async Task A_posted_Start_does_not_run_on_the_next_device()
+    {
+        var posted = await PostTheQueuedStartAsync();
+
+        (_core, _device) = NewDevice();
+        Connect();
+        while (posted.TryDequeue(out var action)) { action(); }
+
+        Assert.False(_shell.IsStreaming, "The Start of the first device ran on the second.");
+    }
+
+    /// <summary>Review of PR #1363: a box changed between the post and the callback cancels the Start too.</summary>
+    [Fact]
+    public async Task A_box_changed_by_hand_cancels_a_posted_Start()
+    {
+        var posted = await PostTheQueuedStartAsync();
+        await WaitUntil(() => SelectedInPicker().Length == AnalogPorts);
+
+        _shell.Channels[0].IsSelected = false;
+        while (posted.TryDequeue(out var action)) { action(); }
+
+        Assert.False(_shell.IsStreaming, $"A set the user changed started with no new tap ({_shell.Status}).");
+        Assert.Equal([1, 2, 3], SelectedInPicker());
+    }
+
+    /// <summary>
+    /// Review of PR #1370: Core syncs the channel list on its own thread, also while Start reads it.
+    /// With a list that was cleared and filled, about 1 start in 25 failed here.
+    /// </summary>
+    [Fact]
+    public async Task Start_streams_all_channels_while_Core_syncs_the_list()
+    {
+        Connect();
+        using var stop = new CancellationTokenSource();
+        var syncing = Task.Run(() => { while (!stop.IsCancellationRequested) { _device.SyncFromCore(_core); } });
+        try
+        {
+            for (var i = 0; i < 500; i++)
+            {
+                _shell.StreamToggleCommand.Execute(null);
+                Assert.StartsWith($"Streaming {AnalogPorts} channels @", _shell.Status, StringComparison.Ordinal);
+                _shell.StreamToggleCommand.Execute(null);
+            }
+        }
+        finally
+        {
+            stop.Cancel();
+            await syncing.WaitAsync(Patience);
+        }
+    }
+
+    /// <summary>Taps Start while Core holds the default, lets the default land, and returns the posted callbacks, not run yet.</summary>
+    private async Task<System.Collections.Concurrent.ConcurrentQueue<Action>> PostTheQueuedStartAsync()
+    {
+        var posted = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+        var release = await HoldTheDeviceAsync(_core);
+        try
+        {
+            Connect();
+            _shell.StreamToggleCommand.Execute(null);
+            _shell.PostToUiThread = posted.Enqueue;
+        }
+        finally
+        {
+            await release();
+        }
+        await WaitUntil(() => !posted.IsEmpty);
+        return posted;
     }
 
     /// <summary>The picker shows the channel's current name, so a rename on the Channels tab shows there too.</summary>
