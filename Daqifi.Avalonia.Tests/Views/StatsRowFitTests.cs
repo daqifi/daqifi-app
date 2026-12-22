@@ -19,7 +19,7 @@ public class StatsRowFitTests
     {
         var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
         var rowGrid = root.Descendants().Single(e => e.Name.LocalName == "Grid"
-            && (string?)e.Attribute("ToolTip.Tip") == "{Binding VisibleStats.SourceDescription}");
+            && (string?)e.Attribute("ToolTip.Tip") == "{Binding StatsToolTipText}");
         Assert.Equal(Row, double.Parse((string)rowGrid.Attribute("Height")!, CultureInfo.InvariantCulture));
 
         var heights = root.Descendants()
@@ -29,6 +29,27 @@ public class StatsRowFitTests
             .ToList();
         Assert.Equal(3, heights.Count);
         Assert.All(heights, h => Assert.Equal(0, h % Row));
+    }
+
+    /// <summary>
+    /// Issue #1279: a long channel name pushed the numbers out of the card. The name column is what
+    /// the numbers leave, and the name ends in an ellipsis. What it renders is HeadlessBench's
+    /// <c>--scripted legend-chip-trim</c> (row LOGGED-LEGEND, check stats-names), which CI runs.
+    /// </summary>
+    [Fact]
+    public void The_numbers_come_first_and_the_name_gets_the_rest()
+    {
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var card = root.Descendants().Single(e => e.Attributes().Any(a => a.Name.LocalName == "Name" && a.Value == "RangeCard"));
+        Assert.Equal("True", (string?)card.Attribute("ClipToBounds"));
+
+        var tables = card.Descendants().Where(e => e.Name.LocalName == "Grid"
+            && e.Elements().Any(t => ((string?)t.Attribute("Classes"))?.StartsWith("stat", StringComparison.Ordinal) == true)).ToList();
+        Assert.Equal(2, tables.Count);
+        Assert.All(tables, t => Assert.Equal("*,Auto,Auto,Auto,Auto", (string?)t.Attribute("ColumnDefinitions")));
+
+        var name = card.Descendants().Single(e => (string?)e.Attribute("Text") == "{Binding ChannelName}");
+        Assert.Equal("CharacterEllipsis", (string?)name.Attribute("TextTrimming"));
     }
 
     [Theory]

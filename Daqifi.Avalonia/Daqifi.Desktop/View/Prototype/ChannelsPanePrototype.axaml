@@ -41,7 +41,7 @@
         - UpdateSourceTrigger=PropertyChanged dropped (Avalonia default); LostFocus kept
           (supported in Avalonia 11.3+).
         - Binding.Delay kept (exists since Avalonia 11.1): 500 ms duty-cycle slider
-          debounce + 300 ms scale-expression debounce, upstream parity.
+          debounce, upstream parity.
         - Panel.ZIndex → ZIndex; d:*/mc:Ignorable design attrs dropped; design tokens
           referenced via DynamicResource (theme-variant dictionaries, MainWindow dialect).
 
@@ -637,6 +637,24 @@
                                 IsVisible="{Binding CanStopRecording}"
                                 Command="{Binding StopRecordingCommand}"/>
                     </StackPanel>
+                    <!-- Why the preview stopped, and how to continue (#1340). -->
+                    <Border Grid.Column="1"
+                            Background="#2A1A0A"
+                            BorderBrush="#F59E0B"
+                            BorderThickness="1"
+                            CornerRadius="3"
+                            Padding="8,3"
+                            Margin="16,0"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Center"
+                            IsVisible="{Binding IsWaitingForInput}">
+                        <TextBlock FontSize="10"
+                                   FontWeight="SemiBold"
+                                   Foreground="#F59E0B"
+                                   TextWrapping="Wrap"
+                                   AutomationProperties.AutomationId="WaitingForInputNotice"
+                                   Text="{Binding WaitingForInputText}"/>
+                    </Border>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button Theme="{StaticResource PillButton}"
                                 Content="CLEAR ALL"
@@ -713,7 +731,8 @@
                                     CornerRadius="3"
                                     Padding="10,0">
                                 <TextBox AutomationProperties.Name="Channel name"
-                                         Text="{Binding SelectedChannel.Name}"
+                                         Text="{Binding SelectedChannel.NameText}"
+                                         PlaceholderText="{Binding SelectedChannel.PhysicalName}"
                                          Background="Transparent"
                                          BorderThickness="0"
                                          Foreground="{DynamicResource TextPrimary}"
@@ -914,23 +933,30 @@
                                     <TextBlock Text="SCALING"
                                                Classes="sectionLabel"
                                                VerticalAlignment="Center"/>
-                                    <ToggleButton AutomationProperties.Name="Scaling" IsChecked="{Binding SelectedChannel.IsScalingActive}"
+                                    <ToggleButton x:Name="ScalingToggle" AutomationProperties.Name="Scaling" IsChecked="{Binding SelectedChannel.IsScalingActive}"
+                                                  IsEnabled="{Binding !SelectedChannel.IsScalingLocked}"
                                                   Theme="{StaticResource DarkToggleSwitch}"
                                                   HorizontalAlignment="Right"
                                                   VerticalAlignment="Center"/>
                                 </Grid>
-                                <!-- Delay=300 debounces expression re-validation while typing
-                                     (upstream parity). drawerTextField gives the box its disabled
+                                <!-- No Delay, unlike upstream: a recording that started inside it kept
+                                     the old expression and showed the new one (#1276). drawerTextField gives the box its disabled
                                      look while SCALING is off (Components.axaml, #1151). -->
                                 <Border Classes="drawerTextField"
                                         Background="{DynamicResource Surface}"
                                         BorderBrush="{DynamicResource BorderDim}"
                                         BorderThickness="1"
                                         CornerRadius="3"
-                                        Padding="10,0"
-                                        IsEnabled="{Binding SelectedChannel.IsScalingActive}">
-                                    <TextBox AutomationProperties.Name="Scale expression"
-                                             Text="{Binding SelectedChannel.ScaleExpression, Delay=300}"
+                                        Padding="10,0">
+                                    <Border.IsEnabled>
+                                        <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                            <Binding Path="SelectedChannel.IsScalingActive"/>
+                                            <Binding Path="!SelectedChannel.IsScalingLocked"/>
+                                        </MultiBinding>
+                                    </Border.IsEnabled>
+                                    <TextBox x:Name="ScaleExpressionBox"
+                                             AutomationProperties.Name="Scale expression"
+                                             Text="{Binding SelectedChannel.ScaleExpression}"
                                              Background="Transparent"
                                              BorderThickness="0"
                                              Foreground="{DynamicResource TextPrimary}"
@@ -940,14 +966,22 @@
                                              VerticalContentAlignment="Center"
                                              CaretBrush="{DynamicResource TextPrimary}"/>
                                 </Border>
-                                <TextBlock Text="e.g. x * 2 + 1   (x = raw value)"
+                                <!-- One recording has one scale for each channel (#1276). -->
+                                <TextBlock x:Name="ScalingLockedText"
+                                           Text="Locked while recording. Stop the recording to change the scaling."
+                                           FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0"
+                                           Foreground="{DynamicResource StatusAmber}"
+                                           IsVisible="{Binding SelectedChannel.IsScalingLocked}"/>
+                                <TextBlock Text="e.g. x * 2 + 1, x^2, sqrt(x)   (x = raw value)"
                                            FontSize="10"
                                            Foreground="{DynamicResource TextTertiary}"
+                                           TextWrapping="Wrap"
                                            Margin="0,6,0,0"/>
                                 <!-- Text is bound, not literal: a refusal for length or nesting
                                      depth says which, instead of the generic wording (#311).
                                      An empty box shows no error (#1034). -->
-                                <TextBlock Text="{Binding SelectedChannel.ScaleExpressionError}"
+                                <TextBlock x:Name="ScaleExpressionErrorText"
+                                           Text="{Binding SelectedChannel.ScaleExpressionError}"
                                            FontSize="10"
                                            FontWeight="SemiBold"
                                            Foreground="#F43F5E"

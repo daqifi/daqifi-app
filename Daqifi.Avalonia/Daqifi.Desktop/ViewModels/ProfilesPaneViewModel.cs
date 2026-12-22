@@ -751,7 +751,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     // Downstream-only: no upstream counterpart.
     private void ChangeDevices(Action change)
     {
-        if (_host is not { IsPreviewRunning: true })
+        if (_host is not ({ IsPreviewRunning: true } or { IsPreviewWaitingForInput: true }))
         {
             change();
             return;

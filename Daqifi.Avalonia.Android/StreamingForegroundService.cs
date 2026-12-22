@@ -201,6 +201,18 @@ internal sealed class StreamingForegroundService : Service
         }
     }
 
+    /// <summary>What a tap on a notification does: it opens the app.</summary>
+    internal static PendingIntent? OpenAppIntent(Context context)
+    {
+        // Typed Intent rather than a class name string: MainActivity's Java name is a
+        // mangled crc64 hash that changes across SDK bumps, and hard-coding it would
+        // silently break the tap target (same reasoning as the note in AndroidManifest.xml).
+        var open = new Intent(context, typeof(MainActivity));
+        open.SetFlags(ActivityFlags.NewTask | ActivityFlags.ClearTop);
+        return PendingIntent.GetActivity(
+            context, 0, open, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
+    }
+
     /// <summary>
     /// The notification for <paramref name="activity"/> (#1018): what the phone does and with which
     /// device, a timer from the start of a run, and a Stop action while a run is on.
@@ -220,20 +232,12 @@ internal sealed class StreamingForegroundService : Service
             manager.CreateNotificationChannel(channel);
         }
 
-        // Typed Intent rather than a class name string: MainActivity's Java name is a
-        // mangled crc64 hash that changes across SDK bumps, and hard-coding it would
-        // silently break the tap target (same reasoning as the note in AndroidManifest.xml).
-        var open = new Intent(context, typeof(MainActivity));
-        open.SetFlags(ActivityFlags.NewTask | ActivityFlags.ClearTop);
-        var contentIntent = PendingIntent.GetActivity(
-            context, 0, open, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
-
         var builder = new Notification.Builder(context, ChannelId)
             .SetSmallIcon(Resource.Drawable.ic_stat_daqifi)
             .SetOngoing(true)
             // An update replaces the text in place; it must never sound or vibrate again.
             .SetOnlyAlertOnce(true)
-            .SetContentIntent(contentIntent);
+            .SetContentIntent(OpenAppIntent(context));
 
         if (activity.Kind == BackgroundActivityKind.None)
         {

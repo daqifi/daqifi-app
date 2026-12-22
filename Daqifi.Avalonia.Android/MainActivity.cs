@@ -1,8 +1,10 @@
 using Android.App;
+using Android.Content;
 using Android.Content.PM;
 using Android.Content.Res;
 using Android.OS;
 using Avalonia.Android;
+using Daqifi.Avalonia.Android.Save;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
 
@@ -92,6 +94,33 @@ public class MainActivity : AvaloniaMainActivity
         Window?.SetBackgroundDrawableResource(Resource.Color.daqifi_surface);
 
         RequestNotificationPermissionIfNeeded();
+    }
+
+    /// <summary>
+    /// False while the user cannot see the app: Home, another app, or the screen is off. In split
+    /// screen the app is started, and so on screen, also when the other app has the focus.
+    /// </summary>
+    internal static bool IsOnScreen { get; private set; }
+
+    protected override void OnStart()
+    {
+        base.OnStart();
+        IsOnScreen = true;
+        // The app shows the same text on Live Graph and on the Notifications page.
+        RecordingAlert.Cancel(this);
+    }
+
+    protected override void OnStop()
+    {
+        IsOnScreen = false;
+        base.OnStop();
+    }
+
+    /// <summary>Avalonia's pickers start their system pages here. The save page needs a correction (#1341).</summary>
+    public override void StartActivityForResult(Intent? intent, int requestCode)
+    {
+        AndroidSaveRequest.CorrectTypes(intent);
+        base.StartActivityForResult(intent, requestCode);
     }
 
     public override void OnConfigurationChanged(Configuration newConfig)

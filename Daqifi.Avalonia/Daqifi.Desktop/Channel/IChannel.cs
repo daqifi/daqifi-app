@@ -25,9 +25,17 @@ public interface IChannel
     /// The label the user sees and edits. It is not the channel's identity: two channels can share
     /// one, and it changes on every keystroke in the NAME box. The identity is the device's serial
     /// number, the type and the <see cref="Index"/> (see <see cref="AbstractChannel.IsSameInput"/>).
+    /// Never blank: a channel whose name the user cleared has its <see cref="PhysicalName"/> (#1297).
     /// </summary>
     // @port: Daqifi.Desktop.Channel.IChannel.Name
     string Name { get; set; }
+
+    /// <summary>
+    /// The text of the NAME box: the <see cref="Name"/>, but empty when the user cleared it. The box
+    /// must not bind to <see cref="Name"/>, or the fallback name fills it again while the user types
+    /// a new one, as in #681. It shows the fallback as its placeholder.
+    /// </summary>
+    string NameText { get; set; }
 
     /// <summary>
     /// The name this channel's samples carry. The live plot, the database, the CSV export and Logged
@@ -135,6 +143,32 @@ public interface IChannel
 
     // @port: Daqifi.Desktop.Channel.IChannel.HasValidExpression
     bool HasValidExpression { get; set; }
+
+    /// <summary>
+    /// Whether samples get scaled now: scaling is on and its expression is valid. With an expression
+    /// the app refuses, or none, the channel keeps its raw values.
+    /// </summary>
+    bool AppliesScaling { get; }
+
+    /// <summary>
+    /// Keeps the scaling the channel applies now until <see cref="ReleaseScaling"/>. A recording
+    /// calls it when it opens: its channel list says one time whether the values are scaled, so a
+    /// change during the recording must not mix raw and scaled values in one column (#1276).
+    /// </summary>
+    void HoldScaling();
+
+    /// <summary>
+    /// For a channel that joins an open recording, for example after its board connected again:
+    /// keeps the scaling that the recording holds for the same input, <paramref name="recorded"/>,
+    /// or raw values when the recording does not list the input.
+    /// </summary>
+    void HoldScalingOf(IChannel? recorded);
+
+    /// <summary>The recording closed: the scaling in the settings applies again.</summary>
+    void ReleaseScaling();
+
+    /// <summary>Whether a recording holds the scaling. The settings drawers then lock its controls.</summary>
+    bool IsScalingLocked { get; }
 
     /// <summary>
     /// Why the current <see cref="ScaleExpression"/> was refused. Declared here, not only on

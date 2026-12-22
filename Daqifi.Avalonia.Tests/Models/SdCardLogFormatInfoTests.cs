@@ -114,7 +114,7 @@ public class SdCardLogFormatInfoTests
 
         // The combined entry offers every extension at once, so a user who does not care about
         // the format still sees all of their logs.
-        Assert.Equal(formatCount, types[0].Patterns?.Count);
+        Assert.Equal(SdCardLogFile.SupportedExtensions.Select(e => $"*{e}"), types[0].Patterns!.Take(formatCount));
 
         // Each per-format entry is a single extension, labeled with the same name the session
         // list shows, so the two cannot disagree about what a ".bin" is called.
@@ -122,7 +122,8 @@ public class SdCardLogFormatInfoTests
                      .Skip(1).Take(formatCount)
                      .Zip(SdCardLogFile.SupportedExtensions))
         {
-            Assert.Equal(new[] { $"*{extension}" }, type.Patterns);
+            // First, not only: Linux gets a second pattern for the other spellings (#1312).
+            Assert.Equal($"*{extension}", type.Patterns![0]);
             Assert.StartsWith(SdCardLogFormatInfo.DisplayNameFor($"*{extension}"), type.Name);
         }
 

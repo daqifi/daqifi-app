@@ -124,6 +124,7 @@ public class FontScaleTests
         Assert.Equal(4 * FontScale.LineHeightLabel, tokens["MinHeightStatus"]);
         Assert.Equal(3 * FontScale.LineHeightLabel, tokens["MinHeightStatusShort"]);
         Assert.Equal(2 * FontScale.LineHeightLabel, tokens["MinHeightStatusStreaming"]);
+        Assert.Equal(FontScale.WidthChannelBox, tokens["WidthChannelBox"]);
 
         // A new step in the type ramp that is not scaled would stay small.
         Assert.All(tokens.Keys.Where(k => k.StartsWith("FontSize", StringComparison.Ordinal)),
@@ -295,7 +296,7 @@ public class FontScaleTests
         if (e.Name.LocalName == "TextBlock" && IsNumber(e.Attribute("FontSize")?.Value))
         {
             // The unread-count badge is a fixed 15 px circle; a larger digit would not fit in it.
-            return e.Attribute("Text")?.Value != "{Binding NotificationCount}";
+            return e.Attribute("Text")?.Value != "{Binding BadgeText}";
         }
 
         return e.Name.LocalName == "Setter"

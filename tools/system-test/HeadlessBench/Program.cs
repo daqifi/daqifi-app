@@ -1642,6 +1642,7 @@ internal static partial class HeadlessBench
         var okBytes = File.Exists(okPath) ? new FileInfo(okPath).Length : 0;
 
         RunExportKeysCheck(main, session.ID, writable);
+        RunDialogKeysCheck(main);
 
         try
         {
