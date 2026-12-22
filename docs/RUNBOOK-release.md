@@ -127,8 +127,8 @@ Only these suffixes exist, and their order is the order the in-app updater uses:
 
 ### 1a. Record the start profile of the Android app again, if it is old
 
-This step is for the Android bundle only. The tag does not build that bundle, but the bundle for
-Play must come from the same tree, so do this before the tag.
+This step is for the Android bundle only, which the tag does not build. Do it before the tag, so
+that the tag and the bundle for Play can come from one commit.
 
 `Daqifi.Avalonia.Android/startup.aotprofile` names the methods that the build compiles ahead of
 time for the first screen (#844). An old profile is safe: the app works, but the phone must compile
