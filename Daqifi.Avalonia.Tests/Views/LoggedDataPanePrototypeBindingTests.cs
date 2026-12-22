@@ -148,10 +148,10 @@ public class LoggedDataPanePrototypeBindingTests
         // The words are the view model's, because they follow the recording (#1265):
         // NoSessionsStateTests has them.
         var empty = root.Descendants()
-            .Single(element => element.Attribute("Text")?.Value == "{Binding NoSessionsTitle}")
+            .Single(element => element.Attribute("Text")?.Value == "{Binding LoggedData.NoSessionsTitle}")
             .Parent!;
-        Assert.Equal("{Binding !HasLoggingSessions}", empty.Attribute("IsVisible")?.Value);
-        Assert.Equal("{Binding NoSessionsText}", empty.Elements()
+        Assert.Equal("{Binding !LoggedData.HasLoggingSessions}", empty.Attribute("IsVisible")?.Value);
+        Assert.Equal("{Binding LoggedData.NoSessionsText}", empty.Elements()
             .Single(element => element.Attribute("Classes")?.Value == "emptyBody")
             .Attribute("Text")?.Value);
         Assert.Contains("REC ON", BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/LiveGraphPane.axaml"),
@@ -166,7 +166,7 @@ public class LoggedDataPanePrototypeBindingTests
     public void The_import_button_names_both_kinds_of_file_it_takes()
     {
         var import = XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants()
-            .Single(element => element.Attribute("Command")?.Value == "{Binding ImportSdCardLogFileCommand}");
+            .Single(element => element.Attribute("Command")?.Value == "{Binding LoggedData.ImportSdCardLogFileCommand}");
 
         Assert.Equal("↑  IMPORT FILE", import.Attribute("Content")?.Value);
         Assert.Equal("Import an SD card log or a CSV export of this app", import.Attribute(XName.Get("ToolTip.Tip"))?.Value);
@@ -188,8 +188,8 @@ public class LoggedDataPanePrototypeBindingTests
 
         Assert.Equal(
             [
-                ("{Binding SelectedLoggingSession.DurationDisplay}", "{Binding SelectedLoggingSession.HasDurationDisplay}"),
-                ("—", "{Binding !SelectedLoggingSession.HasDurationDisplay}"),
+                ("{Binding LoggedData.SelectedLoggingSession.DurationDisplay}", "{Binding LoggedData.SelectedLoggingSession.HasDurationDisplay}"),
+                ("—", "{Binding !LoggedData.SelectedLoggingSession.HasDurationDisplay}"),
             ],
             values);
     }

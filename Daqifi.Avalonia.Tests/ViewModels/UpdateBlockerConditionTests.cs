@@ -116,10 +116,10 @@ public sealed class UpdateBlockerConditionTests : IDisposable
     [Fact]
     public void LoggedDataBusy_HoldsTheUpdate_UntilItEnds()
     {
-        _viewModel.IsLoggedDataBusy = true;
+        _viewModel.LoggedData.IsLoggedDataBusy = true;
         Assert.Equal(UpdateBlocker.LoggedDataBusy, _viewModel.CurrentUpdateBlocker());
 
-        _viewModel.IsLoggedDataBusy = false;
+        _viewModel.LoggedData.IsLoggedDataBusy = false;
         Assert.Equal(UpdateBlocker.None, _viewModel.CurrentUpdateBlocker());
     }
 

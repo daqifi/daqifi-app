@@ -1,8 +1,9 @@
 using System.Net.Sockets;
 using System.Text.RegularExpressions;
-using Daqifi.Avalonia.Views;
+using Daqifi.Core.Communication.Consumers;
 using Daqifi.Core.Communication.Transport;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Helpers;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Views;
@@ -10,7 +11,7 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// <summary>
 /// Issue #1177: on seven failure paths the phone put the exception's own text on the status line,
 /// for example "Connect failed: A task was canceled.". That text is for a developer and gives no
-/// next step. <see cref="MobileFailureText.DescribeFailure"/> gives plain words and a next step,
+/// next step. <see cref="FailureText.Describe"/> gives plain words and a next step,
 /// and the log keeps the exception.
 /// </summary>
 public sealed class MobileShellFailureTextTests
@@ -34,8 +35,8 @@ public sealed class MobileShellFailureTextTests
         { new Daqifi.Core.Device.DeviceNotConnectedException(Internal), "The connection to the device closed. Connect to the device again." },
         { new IOException(Internal), "The connection to the device closed. Connect to the device again." },
         { new Daqifi.Core.Device.SdCard.SdCardNotPresentException(["No SD Card Detected"], ""), "No SD card is installed in the device. Insert a card and try again." },
-        { new InvalidOperationException(Internal), MobileFailureText.UnexpectedFailure },
-        { new NullReferenceException(Internal), MobileFailureText.UnexpectedFailure },
+        { new InvalidOperationException(Internal), FailureText.Unexpected },
+        { new NullReferenceException(Internal), FailureText.Unexpected },
         // Found through the inner exceptions, as a wrapped socket error is for a connect (#593).
         { new AggregateException(Internal, new TimeoutException(Internal)), NoAnswer },
     };
@@ -44,10 +45,23 @@ public sealed class MobileShellFailureTextTests
     [MemberData(nameof(KnownFailures))]
     public void A_failure_is_described_in_plain_words_with_a_next_step(Exception error, string expected)
     {
-        var text = MobileFailureText.DescribeFailure(error);
+        var text = FailureText.Describe(error);
 
         Assert.Equal(expected, text);
         Assert.DoesNotContain(Internal, text, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The desktop's message box (#1439). It showed Core's own text for each refused START. The
+    /// technical text stays only where the app has nothing else to say.
+    /// </summary>
+    [Fact]
+    public void A_refused_start_shows_the_technical_text_only_for_an_unknown_failure()
+    {
+        Assert.DoesNotContain(Internal, Refusal(new ConsumerThreadNotExitedException(Internal)), StringComparison.Ordinal);
+        Assert.Equal($"Nyquist 1: {FailureText.Unexpected} Details: {Internal}", Refusal(new InvalidOperationException(Internal)));
+
+        static string Refusal(Exception error) => new DeviceCommandRefusal(null!, "Nyquist 1", error).Description;
     }
 
     /// <summary>
@@ -62,22 +76,22 @@ public sealed class MobileShellFailureTextTests
         var blocked = new SdOperationBlockedException(SdOperationBlockedReason.Streaming);
         var startBlocked = new CaptureStartBlockedException("Wait for the SD card operation to finish, then try again.");
 
-        Assert.Equal(busy.Message, MobileFailureText.DescribeFailure(busy));
-        Assert.Equal(blocked.Message, MobileFailureText.DescribeFailure(blocked));
-        Assert.Equal(startBlocked.Message, MobileFailureText.DescribeFailure(startBlocked));
+        Assert.Equal(busy.Message, FailureText.Describe(busy));
+        Assert.Equal(blocked.Message, FailureText.Describe(blocked));
+        Assert.Equal(startBlocked.Message, FailureText.Describe(startBlocked));
     }
 
     /// <summary>
     /// No path may put an exception's own text on the status line or the recording banner again.
-    /// Every <c>.Message</c> read in the shell and its failure text is one of the three below, whose text the app writes
-    /// for a person. A new one fails here, so that a reviewer decides whether a person can read it.
+    /// Every <c>.Message</c> read in the shell and its failure text is one of those below: a text the app writes for a person,
+    /// or the details of an unknown failure in a message box. A new one fails here, so that a reviewer decides whether a person can read it.
     /// </summary>
     [Fact]
     public void The_shell_reads_no_exception_message_but_the_ones_written_for_a_person()
     {
         var views = Path.Combine(BindingFacts.RepoRoot(), "Daqifi.Avalonia", "Views");
 
-        var reads = new[] { "MobileShellViewModel.cs", "MobileFailureText.cs", "ConnectDefault.cs", "DiscoverySweep.cs" }
+        var reads = new[] { "MobileShellViewModel.cs", "MobileFailureText.cs", "../Daqifi.Desktop/Helpers/FailureText.cs", "ConnectDefault.cs", "DiscoverySweep.cs" }
             .SelectMany(file => File.ReadLines(Path.Combine(views, file)))
             .Where(line => Regex.IsMatch(line, @"\.Message\b"))
             .Select(line => line.Trim())
@@ -88,6 +102,7 @@ public sealed class MobileShellFailureTextTests
                 "Status = result.Message;",                                       // MobileUsbConnector's own text
                 "Status = $\"{mismatch.Message} Scan again and select your device.\";", // WifiIdentityException
                 "return ex.Message;",                                             // DeviceBusyException, SdOperationBlockedException, CaptureStartBlockedException
+                "return text == Unexpected ? WithDetails(text, error.GetBaseException().Message) : text;", // the desktop's message boxes, #1439
             ],
             reads);
     }

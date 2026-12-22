@@ -14,6 +14,7 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.WiFiDevice;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using static Daqifi.Desktop.Channel.StreamedInputs;
@@ -1283,14 +1284,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     /// <summary>
-    /// Logs <paramref name="ex"/> with its stack trace and returns <see cref="MobileFailureText.DescribeFailure"/> for
+    /// Logs <paramref name="ex"/> with its stack trace and returns <see cref="FailureText.Describe"/> for
     /// it (#1177). A known device or network condition is a warning; an exception that
-    /// <see cref="MobileFailureText.DescribeFailure"/> does not know is an error, which Sentry reports.
+    /// <see cref="FailureText.Describe"/> does not know is an error, which Sentry reports.
     /// </summary>
     private static string ReportFailure(string context, Exception ex)
     {
-        var reason = MobileFailureText.DescribeFailure(ex);
-        if (reason == MobileFailureText.UnexpectedFailure) { AppLogger.Instance.Error(ex, context); }
+        var reason = FailureText.Describe(ex);
+        if (reason == FailureText.Unexpected) { AppLogger.Instance.Error(ex, context); }
         else { AppLogger.Instance.Warning(ex, context); }
         return reason;
     }

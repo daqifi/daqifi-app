@@ -178,14 +178,14 @@ public sealed class RecordingOutcomeNoticeTests : IDisposable
     {
         LoggingManager.Instance.LoggingSessions.Add(_session);
         _viewModel.SelectedIndex = DaqifiViewModel.LiveGraphTabIndex;
-        _viewModel.SessionSearchText = "no such session";
+        _viewModel.LoggedData.SessionSearchText = "no such session";
         _viewModel.ShowRecordingOutcome(_session, Task.FromResult<long?>(12));
 
         _viewModel.OpenRecordingOutcomeCommand.Execute(null);
 
         Assert.Equal(DaqifiViewModel.LoggedDataTabIndex, _viewModel.SelectedIndex);
-        Assert.Same(_session, _viewModel.SelectedLoggingSession);
-        Assert.Equal(string.Empty, _viewModel.SessionSearchText);
+        Assert.Same(_session, _viewModel.LoggedData.SelectedLoggingSession);
+        Assert.Equal(string.Empty, _viewModel.LoggedData.SessionSearchText);
         Assert.False(_viewModel.HasRecordingOutcome);
     }
 
@@ -220,15 +220,15 @@ public sealed class RecordingOutcomeNoticeTests : IDisposable
         var changes = 0;
         _viewModel.OpenRecordingOutcomeCommand.CanExecuteChanged += (_, _) => changes++;
 
-        _viewModel.IsLoggedDataBusy = true;
+        _viewModel.LoggedData.IsLoggedDataBusy = true;
 
         Assert.False(_viewModel.OpenRecordingOutcomeCommand.CanExecute(null));
         _viewModel.OpenRecordingOutcomeCommand.Execute(null);
         Assert.True(_viewModel.HasRecordingOutcome);
         Assert.Equal(DaqifiViewModel.LiveGraphTabIndex, _viewModel.SelectedIndex);
-        Assert.NotSame(_session, _viewModel.SelectedLoggingSession);
+        Assert.NotSame(_session, _viewModel.LoggedData.SelectedLoggingSession);
 
-        _viewModel.IsLoggedDataBusy = false;
+        _viewModel.LoggedData.IsLoggedDataBusy = false;
 
         Assert.Equal(2, changes);
         Assert.True(_viewModel.OpenRecordingOutcomeCommand.CanExecute(null));
@@ -252,7 +252,7 @@ public sealed class RecordingOutcomeNoticeTests : IDisposable
         _viewModel.OpenRecordingOutcomeCommand.Execute(null);
 
         Assert.Equal(DaqifiViewModel.LoggedDataTabIndex, _viewModel.SelectedIndex);
-        Assert.NotSame(_session, _viewModel.SelectedLoggingSession);
+        Assert.NotSame(_session, _viewModel.LoggedData.SelectedLoggingSession);
         Assert.False(_viewModel.HasRecordingOutcome);
     }
 

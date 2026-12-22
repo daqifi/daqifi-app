@@ -274,7 +274,7 @@ public sealed class DeleteAllImportHostTests : IDisposable
         var started = false;
         var import = Import(() => { started = true; return Manager(); });
 
-        using (var purge = ((ILoggingSessionListHost)viewModel).SessionStore.TryBeginPurge())
+        using (var purge = ((ILoggingSessionListHost)viewModel.LoggedData).SessionStore.TryBeginPurge())
         {
             Assert.NotNull(purge);
             await viewModel.PreviousVersionImportOffer.ImportAsync(import);
@@ -291,7 +291,7 @@ public sealed class DeleteAllImportHostTests : IDisposable
     public async Task TheEarlierVersionImport_HoldsTheStoreWhileItRuns_SoDeleteAllCannotClaimIt()
     {
         var viewModel = NewViewModel();
-        var store = ((ILoggingSessionListHost)viewModel).SessionStore;
+        var store = ((ILoggingSessionListHost)viewModel.LoggedData).SessionStore;
         var purgeDuringImport = "not tried";
         var import = Import(() =>
         {

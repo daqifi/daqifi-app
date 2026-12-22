@@ -36,6 +36,9 @@ public partial class App : Application
             // icon's muddy 16px frame; the taskbar keeps the full icon (#492).
             Services.WindowsTitleBarIcon.Install();
 
+            // Linux: a dialog keeps the keyboard after a click on the window behind it (#1430).
+            Services.LinuxModalDialogs.Install();
+
             // Absorption seam: the ported Daqifi.Desktop.App startup host owns DI, database
             // migration, exception hooks, and MainWindow creation (upstream WPF OnStartup);
             // this bootstrap only hands it the desktop lifetime.
