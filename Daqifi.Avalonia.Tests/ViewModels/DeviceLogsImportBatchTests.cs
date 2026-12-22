@@ -385,7 +385,9 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.StartsWith($"You cancelled the import of {FileA}. Nothing was imported.", dialog.Text);
         Assert.Contains(SdCardDownloadCancelledException.ReconnectAdvice, dialog.Text);
         Assert.False(vm.ImportOutcomeIsFailure);
-        Assert.True(vm.ImportOutcomeIsWarning); // Not the green of a good import.
+        // The phone's notice is not the green of a good import. The desktop box has no warning icon.
+        Assert.True(vm.ImportOutcomeIsWarning);
+        Assert.Equal(MessageBoxImage.Information, _dialogs.LastIcon);
         Assert.Equal(dialog.Caption, vm.ImportOutcomeTitle);
         Assert.Equal(dialog.Text, vm.ImportOutcomeMessage);
     }

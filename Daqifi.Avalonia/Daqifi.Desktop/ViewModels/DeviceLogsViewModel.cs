@@ -244,8 +244,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private string _importOutcomeTitle = string.Empty;
 
     /// <summary>
-    /// Whether the outcome needs attention but is not a failure: an Import All that stopped (#1346), or
-    /// an import or a CSV export that the user cancelled.
+    /// Whether the mobile notice is amber: an Import All that stopped (#1346), or an import or a CSV
+    /// export that the user cancelled. Neither is a failure, and neither is complete.
     /// </summary>
     [ObservableProperty]
     private bool _importOutcomeIsWarning;
@@ -1158,7 +1158,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             outcome = new ImportOutcome(
                 "Import Cancelled",
                 $"You cancelled the import of {file.DisplayName}. Nothing was imported.\n\n{SdCardDownloadCancelledException.ReconnectAdvice}",
-                IsFailure: false, IsWarning: true);
+                IsFailure: false, IsCancelled: true);
         }
         catch (OperationCanceledException)
         {
@@ -1450,7 +1450,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     report = new ImportOutcome(
                         "Export Cancelled",
                         $"You cancelled the export of {file.DisplayName}. No CSV was written.\n\n{SdCardDownloadCancelledException.ReconnectAdvice}",
-                        IsFailure: false, IsExport: true, IsWarning: true);
+                        IsFailure: false, IsExport: true, IsCancelled: true);
                 }
             }
             catch (Exception ex)
@@ -1797,7 +1797,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// <summary>
     /// Words the end of an Import All. A batch that the device or the card stopped is a warning with
     /// its own title: a user who reads "Import Complete" can format a card that still holds the only
-    /// copy of most logs (#1346). So is a batch that the user cancelled: not all logs are in the app.
+    /// copy of most logs (#1346).
     /// </summary>
     internal static ImportOutcome DescribeImportAll(ImportAllOutcome outcome)
     {
@@ -1806,7 +1806,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             : stopped ? "Import Stopped"
             : outcome.PartialFiles.Count == 0 ? "Import Complete"
             : outcome.ImportedCount > 0 ? "Partial Import" : "Incomplete Recordings";
-        return new ImportOutcome(title, BuildImportAllSummary(outcome), IsFailure: false, IsWarning: stopped || outcome.Cancelled);
+        return new ImportOutcome(title, BuildImportAllSummary(outcome), IsFailure: false,
+            IsWarning: stopped, IsCancelled: outcome.Cancelled);
     }
 
     /// <summary>
@@ -2019,8 +2020,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// <param name="IsFailure">Whether this reports an import that failed.</param>
     /// <param name="IsExport">Whether this reports a CSV export (#334) rather than an import.</param>
     /// <param name="IsWarning">Whether the outcome is shown as a warning (#1346).</param>
+    /// <param name="IsCancelled">Whether the user cancelled. The phone's notice is then not green, but the
+    /// desktop dialog has no warning icon: the user knows what they did.</param>
     internal sealed record ImportOutcome(
-        string Title, string Message, bool IsFailure, bool IsExport = false, bool IsWarning = false);
+        string Title, string Message, bool IsFailure, bool IsExport = false, bool IsWarning = false,
+        bool IsCancelled = false);
 
     /// <summary>
     /// Words the outcome of one import that did not throw: a persisted session, or a run that
@@ -2135,7 +2139,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // changes with the message, so setting the message last means the notice is never shown for
         // an instant carrying the previous outcome's colour and heading.
         ImportOutcomeTitle = outcome.Title;
-        ImportOutcomeIsWarning = outcome.IsWarning;
+        ImportOutcomeIsWarning = outcome.IsWarning || outcome.IsCancelled;
         ImportOutcomeIsFailure = outcome.IsFailure;
         ImportOutcomeIsExport = outcome.IsExport;
         ImportedSession = importedSession;
