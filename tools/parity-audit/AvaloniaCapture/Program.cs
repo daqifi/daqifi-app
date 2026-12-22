@@ -1783,6 +1783,8 @@ internal static partial class AvaloniaCapture
         // After the last mobile capture: see NotificationBadgeClear.cs (#1305).
         CheckNotificationBadgeClear(mobile, host);
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
+        // In its own windows, with its own view-models: see ChannelNameBox.cs (#1297).
+        CheckChannelNameBox();
         // In its own window, with its own view-model: see ChannelSettingsInView.cs (#1022).
         CheckChannelSettingsInView();
         // In its own windows, with its own view-models: see ScaleErrorInView.cs (#1276).
