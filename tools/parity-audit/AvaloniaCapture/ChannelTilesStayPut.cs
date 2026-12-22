@@ -24,7 +24,8 @@ internal static partial class AvaloniaCapture
     // its own window and view-model and saves no screen, so the captures are unchanged.
     //
     // The pane's host says that a live stream waits for an input (#1340), so the notice for that shows
-    // with all channels off, and goes away with the first input. It must be whole, and move no tile.
+    // with all channels off, and goes away with the first input. It must be whole, and move no tile, at
+    // the top and at the end of the list. At the end it must not cover CLEAR ALL, the last control.
     private static void CheckChannelTilesStayPut()
     {
         const string name = "channel-tiles-stay-put";
@@ -72,6 +73,16 @@ internal static partial class AvaloniaCapture
     }
 
     private static string? MovedTile(ChannelsMobileView view, ChannelsPaneViewModel vm)
+    {
+        if (MovedTileHere(view, vm) is { } atTop) { return atTop; }
+        view.FindControl<ScrollViewer>("ChannelListScroller")!.ScrollToEnd();
+        Pump();
+        if (MovedTileHere(view, vm) is { } atEnd) { return $"at the end of the list, {atEnd}"; }
+        var noticeTop = view.FindControl<Border>("WaitingForInputNotice")!.TranslatePoint(default, view)!.Value.Y;
+        return TileListBounds(view)["ClearAllChannels"].Bottom > noticeTop ? "the notice covers CLEAR ALL at the end of the list" : null;
+    }
+
+    private static string? MovedTileHere(ChannelsMobileView view, ChannelsPaneViewModel vm)
     {
         SetActiveChannels(vm, 0, 0);
         if (NoticeProblem(view, shows: true) is { } missing) { return missing; }
