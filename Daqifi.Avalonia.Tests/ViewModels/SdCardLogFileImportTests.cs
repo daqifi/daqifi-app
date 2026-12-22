@@ -1,0 +1,344 @@
+using System.Text;
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.Services;
+using Daqifi.Desktop.ViewModels;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.ViewModels;
+
+/// <summary>
+/// The import of a file from the disk into Logged Data: what the list holds after it, and what the
+/// user is told. The file picker needs a window, so these start at the path it gives.
+/// </summary>
+[Collection(AppHostCollection.Name)]
+public sealed class SdCardLogFileImportTests : IDisposable
+{
+    private readonly string _directory =
+        Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "file-import-" + Guid.NewGuid().ToString("N"));
+
+    private readonly DaqifiViewModel _shell;
+    private readonly MessageBoxes _messages = new();
+
+    public SdCardLogFileImportTests()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        Directory.CreateDirectory(_directory);
+        _shell = new DaqifiViewModel(new NullDialogService()) { MessageBox = _messages };
+    }
+
+    public void Dispose()
+    {
+        _shell.Dispose();
+        try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
+    }
+
+    /// <summary>A real file through the real importer: stored, listed once, and told with its count.</summary>
+    [Fact]
+    public async Task AFile_IsStoredAndListed_AndTheUserReadsHowMuchItHeld()
+    {
+        var path = WriteLog("log_20261222_101500.csv", samples: 3);
+
+        await _shell.ImportLogFileAsync(path);
+
+        var session = Assert.Single(_shell.LoggingSessions, s => s.Name.Contains("log_20261222_101500", StringComparison.Ordinal));
+        try
+        {
+            // The row, not the listed object: that one gets its count on the UI thread.
+            using (var context = Contexts.CreateDbContext())
+            {
+                Assert.Equal(3, context.Sessions.Single(s => s.ID == session.ID).SampleCount);
+                Assert.Equal(3, context.Samples.Count(s => s.LoggingSessionID == session.ID));
+            }
+
+            var (title, text) = Assert.Single(_messages.Shown);
+            Assert.Equal("Import Complete", title);
+            Assert.StartsWith("Imported log_20261222_101500.csv — 3 samples from 1 channel.", text, StringComparison.Ordinal);
+            AssertIdle();
+        }
+        finally
+        {
+            _shell.LoggingSessions.Remove(session);
+            var repository = new SessionDataRepository(Contexts, new RecordingAppLogger());
+            repository.DeleteSession(session);
+            await repository.WhenDeletedSamplesRemoved();
+        }
+    }
+
+    /// <summary>A log with nothing in it is no failure, and it adds no session.</summary>
+    [Fact]
+    public async Task AnEmptyLog_AddsNoSession_AndSaysWhy()
+    {
+        var before = _shell.LoggingSessions.Count;
+        _shell.FileImport.ImportFile = (_, _) => Task.FromResult(EmptyLog());
+
+        await _shell.ImportLogFileAsync(Path.Combine(_directory, "empty.bin"));
+
+        Assert.Equal(before, _shell.LoggingSessions.Count);
+        Assert.Equal(
+            ("Import Complete", "empty.bin: The log contained no samples, so no session was created."),
+            Assert.Single(_messages.Shown));
+        AssertIdle();
+    }
+
+    /// <summary>While it runs, the pane is busy and names the file. The import runs off the calling thread.</summary>
+    [Fact]
+    public async Task WhileItRuns_ThePaneIsBusy_AndDeleteAllCannotStart()
+    {
+        var store = ((ILoggingSessionListHost)_shell).SessionStore;
+        var finish = new TaskCompletionSource<SdCardImportResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _shell.FileImport.ImportFile = (_, _) => finish.Task;
+
+        var import = _shell.ImportLogFileAsync(Path.Combine(_directory, "long.bin"));
+
+        Assert.True(_shell.IsLoggedDataBusy);
+        Assert.Equal("Importing long.bin...", _shell.LoggedDataBusyReason);
+        Assert.True(store.IsImportRunning);
+        Assert.Null(store.TryBeginPurge());
+
+        finish.SetException(new IOException("the end of the test"));
+        await import;
+
+        AssertIdle();
+        Assert.False(store.IsImportRunning);
+    }
+
+    /// <summary>The pane shows the count while the import runs. A report that comes after the end changes nothing.</summary>
+    [Fact]
+    public async Task TheCountShows_AndALateReportDoesNotMakeThePaneBusyAgain()
+    {
+        var before = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new InlineContext());
+        try
+        {
+            IProgress<ImportProgress>? progress = null;
+            string? reason = null;
+            _shell.FileImport.ImportFile = (_, report) =>
+            {
+                progress = report;
+                report.Report(new ImportProgress(2000, null));
+                reason = _shell.LoggedDataBusyReason;
+                return Task.FromException<SdCardImportResult>(new InvalidOperationException("the end of the test"));
+            };
+
+            await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
+            progress!.Report(new ImportProgress(3000, null));
+
+            Assert.Equal($"Importing... {2000:N0} samples", reason);
+            AssertIdle();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(before);
+        }
+    }
+
+    /// <summary>DELETE ALL replaces the database file, so no import can start while it runs.</summary>
+    [Fact]
+    public async Task DuringDeleteAll_TheImportIsRefused()
+    {
+        var imports = 0;
+        _shell.FileImport.ImportFile = (_, _) => { imports++; throw new InvalidOperationException(); };
+        using var purge = ((ILoggingSessionListHost)_shell).SessionStore.TryBeginPurge();
+        Assert.NotNull(purge);
+
+        await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
+
+        Assert.Equal(0, imports);
+        Assert.Equal(("Cannot Import", SessionStoreGate.WaitForDeleteAll), Assert.Single(_messages.Shown));
+    }
+
+    /// <summary>
+    /// The File menu of macOS can start an import while Logged Data is busy with a delete. An import
+    /// that does not run, because DELETE ALL does or because no file was picked, must leave that busy
+    /// state: it covers the pane and holds back an app update.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnImportThatDoesNotRun_LeavesTheBusyStateOfTheDelete(bool filePicked)
+    {
+        using var purge = ((ILoggingSessionListHost)_shell).SessionStore.TryBeginPurge();
+        _shell.IsLoggedDataBusy = true;
+        _shell.LoggedDataBusyReason = "Deleting All Logged Data";
+
+        // With no window there is no picker, which ends as a picker that the user cancels does.
+        await (filePicked
+            ? _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"))
+            : _shell.ImportSdCardLogFileCommand.ExecuteAsync(null));
+
+        Assert.True(_shell.IsLoggedDataBusy);
+        Assert.Equal("Deleting All Logged Data", _shell.LoggedDataBusyReason);
+    }
+
+    /// <summary>
+    /// A second operation would end the busy state of the first: an import that ends while a session
+    /// is still being deleted. The overlay covers the button, but not the File menu of macOS.
+    /// </summary>
+    [Fact]
+    public void WhileThePaneIsBusy_NoImportCanStart()
+    {
+        var changes = 0;
+        _shell.ImportSdCardLogFileCommand.CanExecuteChanged += (_, _) => changes++;
+
+        _shell.IsLoggedDataBusy = true;
+        Assert.False(_shell.ImportSdCardLogFileCommand.CanExecute(null));
+
+        _shell.IsLoggedDataBusy = false;
+        Assert.True(_shell.ImportSdCardLogFileCommand.CanExecute(null));
+        Assert.Equal(2, changes);
+    }
+
+    /// <summary>
+    /// A file that is gone, or that another program holds open (a spreadsheet program does that to a
+    /// CSV file), says nothing about what is in it. It is no defect either, so it is no Error in the
+    /// log, which would report it to Sentry. The file can also go away after the import started.
+    /// </summary>
+    [Theory]
+    [InlineData("gone", false)]
+    [InlineData("in use", false)]
+    [InlineData("gone", true)]
+    [InlineData("in use", true)]
+    public async Task AFileThatCannotBeRead_IsNotCalledAnInvalidLog(string fault, bool afterTheFirstOpen)
+    {
+        var path = WriteLog("log_20261222_111500.csv", samples: 3);
+        FileStream? other = null;
+        void TakeAway()
+        {
+            if (fault == "gone") { File.Delete(path); }
+            else { other = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
+        }
+
+        var log = new RecordingAppLogger();
+        var import = new SdCardLogFileImport(new SessionStoreGate(), _ => { }, log);
+        if (afterTheFirstOpen)
+        {
+            var real = import.ImportFile;
+            import.ImportFile = (file, progress) =>
+            {
+                File.OpenRead(file).Dispose();
+                TakeAway();
+                return real(file, progress);
+            };
+        }
+        else
+        {
+            TakeAway();
+        }
+
+        var outcome = await import.ImportAsync(path);
+        other?.Dispose();
+
+        Assert.Equal(new SdCardOutcome("Import Failed", SdCardLogFileImport.CannotReadFile, IsFailure: true), outcome);
+        Assert.Empty(log.Errors);
+        Assert.Single(log.Warnings);
+    }
+
+    /// <summary>"Importing ..." must not stay behind the box that says how the import ended, as #1307 for a device.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThePaneIsFree_WhenTheResultShows(bool fails)
+    {
+        _shell.FileImport.ImportFile = (_, _) => fails
+            ? Task.FromException<SdCardImportResult>(new InvalidOperationException())
+            : Task.FromResult(EmptyLog());
+        bool? busy = null;
+        _messages.OnShow = () => busy = _shell.IsLoggedDataBusy;
+
+        await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
+
+        Assert.False(busy);
+    }
+
+    /// <summary>Each failure ends the busy state, lists nothing, and has its own sentence.</summary>
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("full disk")]
+    [InlineData("database")]
+    [InlineData("other")]
+    public async Task AFailure_IsToldOnce_AndLeavesThePaneReady(string kind)
+    {
+        const string refusal = "SD card log row '2000,x' cannot be read.";
+        Exception failure = kind switch
+        {
+            "refused" => new InvalidDataException(refusal),
+            "full disk" => SdCardFailureClassifierTests.RealSqliteFull(),
+            "database" => new SqliteException("SQLite Error 10: 'disk I/O error'.", 10),
+            _ => new InvalidOperationException("a defect"),
+        };
+        var expected = kind switch
+        {
+            "refused" => refusal,
+            "full disk" => SdCardFailureClassifier.LOCAL_DISK_FULL_GUIDANCE,
+            "database" => SdCardFailureClassifier.LOCAL_DATABASE_GUIDANCE,
+            _ => "Failed to import the selected file.",
+        };
+        var before = _shell.LoggingSessions.Count;
+        _shell.FileImport.ImportFile = (_, _) => Task.FromException<SdCardImportResult>(failure);
+
+        await _shell.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
+
+        var (title, text) = Assert.Single(_messages.Shown);
+        Assert.Equal("Import Failed", title);
+        Assert.Contains(expected, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("a defect", text, StringComparison.Ordinal);
+        Assert.Equal(before, _shell.LoggingSessions.Count);
+        AssertIdle();
+    }
+
+    private static SdCardImportResult EmptyLog() => new()
+    {
+        Session = new LoggingSession(91_300, "SD Import - empty"),
+        SamplesImported = 0,
+        SessionPersisted = false,
+        OutcomeGuidance = "The log contained no samples, so no session was created.",
+        TimestampQuality = new ImportTimestampQuality(),
+    };
+
+    private static IDbContextFactory<LoggingContext> Contexts =>
+        Daqifi.Desktop.App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
+
+    private void AssertIdle()
+    {
+        Assert.False(_shell.IsLoggedDataBusy);
+        Assert.Equal(string.Empty, _shell.LoggedDataBusyReason);
+    }
+
+    private string WriteLog(string name, int samples)
+    {
+        var csv = new StringBuilder(
+            "# Device: Nyquist 1\n# Serial Number: 7E2815914104\n# Timestamp Tick Rate: 50000000 Hz\nain0_ts,ain0_val\n");
+        for (var i = 0; i < samples; i++) { csv.Append(1000 * (i + 1)).Append(',').Append(100 + i).Append('\n'); }
+        var path = Path.Combine(_directory, name);
+        File.WriteAllText(path, csv.ToString(), Encoding.ASCII);
+        return path;
+    }
+
+    /// <summary>Runs each post at once, so a progress report arrives before <c>Report</c> returns.</summary>
+    private sealed class InlineContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state) => d(state);
+    }
+
+    /// <summary>Records each message box instead of a window.</summary>
+    private sealed class MessageBoxes : IMessageBoxService
+    {
+        internal List<(string Title, string Text)> Shown { get; } = [];
+
+        /// <summary>Runs when a box opens, so a test can read what the pane shows behind it.</summary>
+        internal Action? OnShow { get; set; }
+
+        public Task<MessageBoxResult> ShowAsync(
+            string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
+        {
+            OnShow?.Invoke();
+            Shown.Add((caption, messageBoxText));
+            return Task.FromResult(MessageBoxResult.OK);
+        }
+    }
+}

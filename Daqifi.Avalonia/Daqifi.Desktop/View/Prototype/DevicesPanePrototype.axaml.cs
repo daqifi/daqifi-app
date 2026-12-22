@@ -9,6 +9,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input.Platform; // Avalonia 12: IClipboard.SetTextAsync is an extension method
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Daqifi.Desktop.View.Flyouts;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.ViewModels;
 
@@ -70,6 +71,9 @@ public partial class DevicesPanePrototype : UserControl
             },
             DispatcherPriority.Loaded);
     }
+
+    private void OnFirmwareReleaseNotesClick(object? sender, RoutedEventArgs e) =>
+        NotificationsFlyout.Hyperlink_RequestNavigate(sender, e);
 
     /// <summary>
     /// Puts the drawer device's info on the clipboard for a bug report or a support ticket, then
