@@ -95,6 +95,23 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
     }
 
     /// <summary>
+    /// Core refuses a damaged or cut-short .hex file before it sends anything to the device
+    /// (daqifi-core#1254). The dialog says so, and no Sentry event is sent.
+    /// </summary>
+    [Fact]
+    public async Task A_refused_firmware_file_tells_the_user_to_get_the_file_again()
+    {
+        _updates.Pic32Failure = new InvalidDataException("Firmware HEX file is incomplete.");
+        var viewModel = CreateViewModel();
+
+        await UploadAsync(viewModel);
+
+        Assert.Equal(FirmwareFailureClassifier.FileRefusedMessage, ShownErrorText(viewModel));
+        Assert.False(viewModel.IsUploadComplete);
+        Assert.Empty(_logger.Errors);
+    }
+
+    /// <summary>
     /// The guidance belongs to the upload that failed. A retry starts with no error line, so the user
     /// never reads the earlier board state as the state of the run in progress.
     /// </summary>

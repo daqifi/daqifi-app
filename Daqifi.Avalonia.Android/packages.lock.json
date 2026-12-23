@@ -96,10 +96,10 @@
       },
       "Daqifi.Core": {
         "type": "Transitive",
-        "resolved": "2.3.0",
-        "contentHash": "TqdpJerktQ+lxPuzu4vjhVoEx99LZAmG2o6sKifp2y+fQk3gnPLD384bh28tLqDOAc17zLfhlEtp6tv14iMVfA==",
+        "resolved": "2.4.0",
+        "contentHash": "KvpXt4zvqvih14Tkq+0a1a4ut/rpr3kB924pQNmJx9dcAoG0szf6TfFjaW3WEidc5/QzP7ZYz5AMJQob/6bzDA==",
         "dependencies": {
-          "Google.Protobuf": "3.37.0",
+          "Google.Protobuf": "3.37.1",
           "HidSharp": "2.6.4",
           "Microsoft.Extensions.Logging.Abstractions": "10.0.16",
           "System.IO.Ports": "11.0.1",
@@ -108,8 +108,8 @@
       },
       "Google.Protobuf": {
         "type": "Transitive",
-        "resolved": "3.37.0",
-        "contentHash": "qyfUWUvKx/W+0PKypLFdM664RTkI8fCQPh3+35UsNTCVMstyhBJMmARhH1SsDLiE0tkovexp10QX6wYIPHarSA=="
+        "resolved": "3.37.1",
+        "contentHash": "VqdUbXoLypd3ujQCN4Z06LOlBDMUQT76pLHUhyZDBUdhFRbKUiNljmHyWWUx9MYCLAeenTVoe+mP2jaqnaUsbQ=="
       },
       "HarfBuzzSharp": {
         "type": "Transitive",
@@ -1429,7 +1429,7 @@
           "Avalonia.Fonts.Inter": "[12.2.1, )",
           "Avalonia.Themes.Fluent": "[12.2.1, )",
           "CommunityToolkit.Mvvm": "[8.4.2, )",
-          "Daqifi.Core": "[2.3.0, )",
+          "Daqifi.Core": "[2.4.0, )",
           "Microsoft.Data.Sqlite": "[10.0.16, )",
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Microsoft.EntityFrameworkCore.Sqlite": "[10.0.16, )",

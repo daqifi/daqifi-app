@@ -823,6 +823,28 @@ public class FirmwareUpdateOutcomeTests : IDisposable
             Assert.Equal([failure.ExpectedErrorLog], _logger.Errors);
         }
     }
+
+    /// <summary>
+    /// Core 2.4.0 refuses a .hex file with no end before it sends anything to the device
+    /// (daqifi-core#1254). The same file fails each time, so the user must get it again. A bad file
+    /// sends no Sentry event.
+    /// </summary>
+    [Fact]
+    public async Task A_refused_firmware_file_tells_the_user_to_get_the_file_again()
+    {
+        using var harness = ConnectedDevice();
+        _host.SelectedDevice = harness.Device;
+        _host.FirmwareFilePath = FirmwareFile();
+        _updates.Pic32Failure = new InvalidDataException("Firmware HEX file is incomplete.");
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Equal([FirmwareFailureClassifier.FileRefusedMessage], _host.ErrorMessages);
+        Assert.True(_host.HasErrorOccured);
+        Assert.Empty(_host.SuccessMessages);
+        Assert.Empty(_logger.Errors);
+        Assert.Single(_logger.Warnings);
+    }
     #endregion
 
     #region Helpers

@@ -36,7 +36,7 @@ public sealed class DeviceLogsWifiFirmwareGateTests : IDisposable
     internal const string AffectedFirmware = "3.9.1";
 
     /// <summary>A firmware newer than the last affected one.</summary>
-    internal const string FixedFirmware = "3.10.0";
+    internal const string FixedFirmware = "3.10.1";
 
     private const string UsbHintGate = nameof(DeviceLogsViewModel.NeedsUsbForSdCard);
 
@@ -61,8 +61,8 @@ public sealed class DeviceLogsWifiFirmwareGateTests : IDisposable
 
     #region The predicate
     /// <summary>
-    /// The device answers with Core's gate: only a firmware from 3.9.2 on may read the card over
-    /// WiFi. A 3.9.1 revision and a 3.9.2 pre-release are refused, as Core's SD operations refuse
+    /// The device answers with Core's gate: only a firmware from 3.10.1 on may read the card over
+    /// WiFi. A 3.9.1 revision and a 3.10.1 pre-release are refused, as Core's SD operations refuse
     /// them; the app's own compare ("newer than 3.9.1") let both through.
     /// </summary>
     [Theory]
@@ -70,9 +70,10 @@ public sealed class DeviceLogsWifiFirmwareGateTests : IDisposable
     [InlineData("3.9.1rc1", false)]
     [InlineData("3.9.0", false)]
     [InlineData("3.8.0", false)]
-    [InlineData("3.9.2b1", false)]
-    [InlineData("3.9.2", true)]
-    [InlineData("3.10.0", true)]
+    [InlineData("3.9.2", false)]
+    [InlineData("3.10.0", false)]
+    [InlineData("3.10.1b1", false)]
+    [InlineData("3.10.1", true)]
     [InlineData("4.0.0", true)]
     public void The_device_asks_Core_whether_SD_may_run_over_WiFi(string version, bool supported) =>
         Assert.Equal(supported, CoreGatedDevice.On(version).SupportsSdOverWifi);

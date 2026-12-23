@@ -348,7 +348,7 @@ public interface IStreamingDevice : IDevice
 
     /// <summary>
     /// Whether Core lets SD file operations (list, download, delete) run over WiFi on this device:
-    /// Core's <c>DeviceFeature.SdFileTransferOverWifi</c>, which needs firmware newer than 3.9.1
+    /// Core's <c>DeviceFeature.SdFileTransferOverWifi</c>, which needs firmware newer than 3.10.0
     /// (daqifi-core#1101, app #857). Says nothing about USB, where they always run.
     /// </summary>
     /// <remarks>

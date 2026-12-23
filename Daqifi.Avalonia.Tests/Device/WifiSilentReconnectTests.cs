@@ -23,6 +23,7 @@ namespace Daqifi.Avalonia.Tests.Device;
 public class WifiSilentReconnectTests
 {
     private static readonly string StatusQuery = ScpiMessageProducer.GetDeviceInfo.Data.Trim();
+    private static readonly string IdentityQuery = ScpiMessageProducer.GetDeviceIdentity.Data.Trim();
 
     /// <summary>The board's console idle timeout (firmware #663).</summary>
     private static readonly TimeSpan BoardIdleTimeout = TimeSpan.FromSeconds(300);
@@ -97,7 +98,8 @@ public class WifiSilentReconnectTests
             await lost.Task.WaitAsync(HangCeiling);
             var replacementCommands = transport.Commands.Skip(initialCommands).ToArray();
             Assert.NotEmpty(replacementCommands);
-            Assert.All(replacementCommands, command => Assert.Equal(StatusQuery, command));
+            // Core also asks *IDN? when the status does not come (daqifi-core#1233). Both only read.
+            Assert.All(replacementCommands, command => Assert.Contains(command, new[] { StatusQuery, IdentityQuery }));
         }
         finally
         {

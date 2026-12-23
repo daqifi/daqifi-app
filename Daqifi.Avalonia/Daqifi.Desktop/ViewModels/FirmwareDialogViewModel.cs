@@ -358,6 +358,10 @@ public partial class FirmwareDialogViewModel : ObservableObject
                 ErrorMessage = report.Message;
             }
         }
+        catch (InvalidDataException ex)
+        {
+            ErrorMessage = FirmwareFailureClassifier.ReportRefusedFile(ex, _appLogger);
+        }
         catch (Exception ex)
         {
             ErrorMessage = GenericFailureMessage;

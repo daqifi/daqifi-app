@@ -307,6 +307,7 @@ public class FirmwareUpdateCoordinator
         // "uploading" behind a Cancel button with nothing left to cancel. Every statement the
         // preamble used to run before opening the run therefore moved inside.
         var refreshReleasesAfterRun = false;
+        var pic32Written = false;
         var cancellationToken = BeginUpload();
         try
         {
@@ -401,6 +402,8 @@ public class FirmwareUpdateCoordinator
                     cancellationToken);
             }
 
+            pic32Written = true;
+
             // The success dialog names the version the device reports AFTER its restart (issue #570):
             // from one status reply that the restarted device sends, not from Core's shared metadata,
             // which keeps an earlier value when a reply has no version. Null means "not known". The
@@ -478,6 +481,13 @@ public class FirmwareUpdateCoordinator
         catch (FirmwareUpdateException ex)
         {
             HandleFirmwareUpdateException(ex);
+        }
+        // Not after the write: a damaged WiFi package throws the same type, and by then the
+        // firmware on the device has changed.
+        catch (InvalidDataException ex) when (!pic32Written)
+        {
+            _host.HasErrorOccured = true;
+            _host.ShowFirmwareError(FirmwareFailureClassifier.ReportRefusedFile(ex, _appLogger));
         }
         catch (Exception ex)
         {
