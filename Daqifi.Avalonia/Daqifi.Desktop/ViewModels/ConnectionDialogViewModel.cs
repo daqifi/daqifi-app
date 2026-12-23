@@ -97,6 +97,13 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private volatile IReadOnlyList<BusySerialPort> _lastBusySerialPorts = [];
 
     /// <summary>
+    /// A manual connect that was denied before a scan had seen its port, with the text it shows. The
+    /// next scan that reports the port gives the reason (see <see cref="ExplainManualDenial"/>). UI
+    /// thread only.
+    /// </summary>
+    private (string PortName, string ShownError)? _unexplainedManualDenial;
+
+    /// <summary>
     /// The ports of the USB devices that this app has connected. On Windows Core reports such a port
     /// busy with no holders, so the busy-port hint must leave it out by name (#1145). Read on the UI
     /// thread. The same test-only seam as <see cref="_busyPortsOf"/>.
@@ -745,6 +752,30 @@ public partial class ConnectionDialogViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Replaces the guess under Manual USB with the permission text when a scan after the failed
+    /// connect reports that this user may not open the port. The port can appear between two scans, so
+    /// at the connect no scan has its reason yet (#1240). A newer message stays.
+    /// </summary>
+    private void ExplainManualDenial(IReadOnlyList<BusySerialPort> busyPorts)
+    {
+        var denied = busyPorts.Where(port => port.Reason == BusySerialPortReason.AccessDenied).ToList();
+        if (denied.Count == 0) { return; }
+
+        InvokeOnUiThread(() =>
+        {
+            if (_unexplainedManualDenial is not { } denial || denied.All(port => port.PortName != denial.PortName)) { return; }
+
+            _unexplainedManualDenial = null;
+            if (ManualPortError == denial.ShownError)
+            {
+                ManualPortError = CouldNotConnectTo(denial.PortName) + SerialPortPermission.Describe(denial.PortName);
+            }
+        });
+    }
+
+    private static string CouldNotConnectTo(string portName) => $"Could not connect to '{portName}'. ";
+
+    /// <summary>
     /// After a completed serial pass: with no device listed, names the program that has a port open
     /// that the pass did not probe, if one does (#885). On Windows the holders are not known, so it
     /// names the port and, when one is open, another DAQiFi window (#1145). With no busy-port hint,
@@ -757,6 +788,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     {
         var busyPorts = _busyPortsOf(report);
         _lastBusySerialPorts = busyPorts;
+        ExplainManualDenial(busyPorts);
         var ownProcessId = Environment.ProcessId;
         var ownProcessName = SerialPortHolderCheck.OwnProcessName;
 
@@ -1017,10 +1049,17 @@ public partial class ConnectionDialogViewModel : ObservableObject
             if (!result.WasCancelledByUser)
             {
                 ManualPortError =
-                    $"Could not connect to '{portName}'. " +
+                    CouldNotConnectTo(portName) +
                     DescribeSerialConnectFailure(
                         result.Device,
                         "The port may be in use by another application or the device is not responding.");
+
+                // Set before the scan starts again below, so that its first pass can explain it.
+                _unexplainedManualDenial =
+                    (result.Device as AbstractStreamingDevice)?.LastConnectError
+                        is SerialPortConnectException { Reason: SerialPortConnectFailure.AccessDenied }
+                        ? (portName, ManualPortError)
+                        : null;
             }
 
             // Restart discovery so the dialog keeps finding devices after a failed manual attempt.
