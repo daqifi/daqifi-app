@@ -12,6 +12,9 @@ namespace Daqifi.Desktop.Channel;
 /// </summary>
 internal static partial class ScaleExpressionReader
 {
+    /// <summary>The one input of a scale expression: the raw value.</summary>
+    internal static readonly IReadOnlyList<string> ScaleInput = ["x"];
+
     private const string PowerOfPowerMessage = "USE PARENTHESES FOR A POWER OF A POWER: (x^2)^3";
     private const string SignedExponentMessage = "USE PARENTHESES FOR A SIGN IN AN EXPONENT: 10^(-x)";
     private const string MultiplyMessage = "WRITE * TO MULTIPLY: 2*x, NOT 2x";
@@ -27,9 +30,12 @@ internal static partial class ScaleExpressionReader
     /// when the text changes, never for a sample.
     /// </remarks>
     /// <param name="text">The text of the box, already inside the length and nesting limits.</param>
+    /// <param name="inputs">The names that get a value for each sample.</param>
+    /// <param name="nameHint">What the message about an unknown name tells the user to write.</param>
     /// <param name="expression">The expression, or null when the text is refused.</param>
     /// <param name="error">Why the text is refused, for the label under the box; otherwise empty.</param>
-    internal static bool TryRead(string text, out Expression? expression, out string error)
+    internal static bool TryRead(
+        string text, IReadOnlyList<string> inputs, string nameHint, out Expression? expression, out string error)
     {
         expression = null;
 
@@ -70,7 +76,8 @@ internal static partial class ScaleExpressionReader
 
         try
         {
-            Evaluate(candidate, 1);
+            foreach (var input in inputs) { candidate.Parameters[input] = 1.0; }
+            _ = Convert.ToDouble(candidate.Evaluate());
             expression = candidate;
             error = string.Empty;
             return true;
@@ -81,7 +88,7 @@ internal static partial class ScaleExpressionReader
         }
         catch (NCalcParameterNotDefinedException ex)
         {
-            error = $"UNKNOWN NAME {ex.ParameterName}, USE x";
+            error = $"UNKNOWN NAME {ex.ParameterName}, {nameHint}";
         }
         catch (NCalcEvaluationException ex) when (ex.Message.Contains("() takes", StringComparison.Ordinal))
         {

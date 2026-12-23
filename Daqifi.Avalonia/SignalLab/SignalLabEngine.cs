@@ -1,0 +1,156 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Logger;
+
+namespace Daqifi.SignalLab;
+
+/// <summary>Names one signal: a channel of a device, or a math channel. The live graph has the same key.</summary>
+public readonly record struct SignalKey(string DeviceSerial, string Name)
+{
+    /// <summary>The key that the samples of <paramref name="channel"/> have.</summary>
+    public static SignalKey Of(IChannel channel) => new(channel.DeviceSerialNo, channel.RecordedName);
+}
+
+/// <summary>
+/// Takes a copy of the live samples and does the work of the signal lab on one thread of its own. See
+/// docs/signal-lab.md.
+/// </summary>
+/// <remarks>
+/// The device thread calls <see cref="Log(DataSample)"/>. With no task it returns at once, so a lab that
+/// is closed costs nothing. With a task it copies two numbers. All that it does not do is important: it
+/// makes no object, calls no other code, and waits for no other thread but the copy of one block.
+/// </remarks>
+public sealed class SignalLabEngine : ILogger, IDisposable
+{
+    /// <summary>The samples a ring has room for until a task asks for more: 16 s at 1 kHz.</summary>
+    internal const int MinimumCapacity = 1 << 14;
+
+    /// <summary>The time between two looks at the rings. The worker adds this to the age of what the user sees.</summary>
+    internal const int CycleMs = 15;
+
+    private readonly ConcurrentDictionary<SignalKey, SampleRing> _rings = new();
+    private readonly object _tasksGate = new();
+    private readonly AutoResetEvent _wake = new(false);
+    private volatile LabTask[] _tasks = [];
+    private Thread? _worker;
+    private long _busy;
+    private bool _disposed;
+
+    /// <summary>Gets each sample of a math channel, on the worker thread. The app gives them to the live graph.</summary>
+    public Action<DataSample>? MathSampleReady { get; set; }
+
+    /// <summary>How long the worker thread has worked, without its waits.</summary>
+    public TimeSpan BusyTime => TimeSpan.FromSeconds((double)Interlocked.Read(ref _busy) / Stopwatch.Frequency);
+
+    /// <summary>Whether samples are taken: a task needs them.</summary>
+    public bool IsCollecting => _tasks.Length > 0;
+
+    /// <inheritdoc />
+    public void Log(DataSample dataSample)
+    {
+        if (_tasks.Length == 0 || dataSample is null) { return; }
+        RingOf(new SignalKey(dataSample.DeviceSerialNo, dataSample.ChannelName))
+            .Append(dataSample.TimestampTicks, dataSample.Value);
+    }
+
+    /// <summary>The lab reads channels only.</summary>
+    public void Log(DeviceMessage dataSample)
+    {
+    }
+
+    /// <summary>The samples of <paramref name="key"/>. A signal that has sent nothing yet has an empty ring.</summary>
+    public SampleRing RingOf(SignalKey key) =>
+        _rings.TryGetValue(key, out var ring) ? ring : _rings.GetOrAdd(key, static _ => new SampleRing(MinimumCapacity));
+
+    /// <summary>Starts a task. The first one starts the worker thread.</summary>
+    public void Add(LabTask task)
+    {
+        lock (_tasksGate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _tasks = [.. _tasks, task];
+            if (_worker is not null) { return; }
+            _worker = new Thread(Work) { IsBackground = true, Name = "Signal lab", Priority = ThreadPriority.BelowNormal };
+            _worker.Start();
+        }
+    }
+
+    /// <summary>Ends a task. After this it publishes nothing. The worker thread ends with the last one.</summary>
+    public void Remove(LabTask task)
+    {
+        lock (_tasksGate)
+        {
+            _tasks = [.. _tasks.Where(t => !ReferenceEquals(t, task))];
+            if (_tasks.Length == 0) { _rings.Clear(); }
+        }
+
+        task.Stop();
+        _wake.Set();
+    }
+
+    public void Dispose()
+    {
+        lock (_tasksGate)
+        {
+            _disposed = true;
+            foreach (var task in _tasks) { task.Stop(); }
+            _tasks = [];
+        }
+
+        _wake.Set();
+    }
+
+    private void Work()
+    {
+        while (true)
+        {
+            var start = Stopwatch.GetTimestamp();
+            foreach (var task in _tasks)
+            {
+                try
+                {
+                    task.RunOnce(this);
+                }
+                catch (Exception ex)
+                {
+                    // One bad task must not stop the others, and must not write this at each cycle.
+                    task.Stop();
+                    AppLogger.Instance.Error(ex, $"The signal lab stopped a task: {task.GetType().Name}");
+                }
+            }
+
+            Interlocked.Add(ref _busy, Stopwatch.GetTimestamp() - start);
+            lock (_tasksGate)
+            {
+                if (_tasks.Length == 0)
+                {
+                    _worker = null;
+                    return;
+                }
+            }
+
+            _wake.WaitOne(CycleMs);
+        }
+    }
+}
+
+/// <summary>Something that the worker thread of the lab does again and again.</summary>
+public abstract class LabTask
+{
+    private volatile bool _stopped;
+
+    protected bool IsStopped => _stopped;
+
+    internal void RunOnce(SignalLabEngine engine)
+    {
+        if (!_stopped) { Run(engine); }
+    }
+
+    internal virtual void Stop() => _stopped = true;
+
+    /// <summary>Looks at the new samples. On the worker thread, each <see cref="SignalLabEngine.CycleMs"/>.</summary>
+    protected abstract void Run(SignalLabEngine engine);
+}

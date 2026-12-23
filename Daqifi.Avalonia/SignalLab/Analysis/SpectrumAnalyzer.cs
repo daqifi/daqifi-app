@@ -49,7 +49,7 @@ public sealed class SpectrumAnalyzer
     private readonly double[] _windowed;
     private readonly double[] _newest;
     private readonly double[] _power;
-    private readonly double[] _sorted;
+    private readonly double[] _work;
     private double _dc;
     private double _rate;
     private long _samplesSeen;
@@ -62,7 +62,7 @@ public sealed class SpectrumAnalyzer
         _windowed = new double[settings.Length];
         _newest = new double[_fft.BinCount];
         _power = new double[_fft.BinCount];
-        _sorted = new double[_fft.BinCount];
+        _work = new double[_fft.BinCount];
     }
 
     public SpectrumSettings Settings { get; }
@@ -132,11 +132,12 @@ public sealed class SpectrumAnalyzer
 
     private SpectrumPeak[] FindPeaks(out double floor)
     {
-        _power.CopyTo(_sorted, 0);
-        Array.Sort(_sorted);
-        floor = _sorted[_sorted.Length / 2];
+        _power.CopyTo(_work, 0);
+        floor = OrderStatistics.Median(_work);
+        var highest = 0.0;
+        foreach (var power in _power) { highest = Math.Max(highest, power); }
         // Below this the bins hold only the rounding of the numbers, in which a clean signal has "peaks" too.
-        var threshold = Math.Max(floor * PeakOverNoise, (_dc * _dc + _sorted[^1]) * RoundingFloor);
+        var threshold = Math.Max(floor * PeakOverNoise, (_dc * _dc + highest) * RoundingFloor);
 
         // The highest local maximum, then the next one that is not a side lobe of those before it.
         Span<(int Bin, double Power)> found = stackalloc (int, double)[MaximumPeaks];
