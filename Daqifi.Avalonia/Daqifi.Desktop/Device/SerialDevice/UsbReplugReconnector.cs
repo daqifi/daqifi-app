@@ -31,8 +31,9 @@ namespace Daqifi.Desktop.Device.SerialDevice;
 /// reconnect. The reconnector never starts a stream.
 /// </para>
 /// <para>
-/// On Windows the port name stays in the list after the cable is out, until the app ends (issue
-/// #1330), so the list cannot show a replug there. The drop itself then counts as one: the
+/// The port name can be in the list for all of the time. On Windows it stays there after the cable is
+/// out, until the app ends (issue #1330). On each OS a board that restarts can be back before Core
+/// reports the drop (daqifi-core#1323). The drop itself then counts as a replug: the
 /// reconnector identifies the board on the port every <see cref="IdentifyInterval"/> until it
 /// answers or the window ends. A drop with the cable in (repeated I/O faults) looks the same, so a
 /// board that drops again soon after an automatic reconnect waits <see cref="RepeatPause"/>, and
@@ -87,7 +88,6 @@ public sealed class UsbReplugReconnector
     private readonly Func<IReadOnlyList<IStreamingDevice>> _connectedDevices;
     private readonly Func<DateTime> _utcNow;
     private readonly Func<TimeSpan, Task> _delay;
-    private readonly bool _portNameOutlivesDevice;
 
     private readonly List<PendingReplug> _watches = [];
 
@@ -119,15 +119,13 @@ public sealed class UsbReplugReconnector
         public DateTime? PortBackAt { get; set; }
 
         /// <summary>
-        /// The port was seen absent at least once. Where the port name goes away with the device, a
-        /// drop that leaves the port in place (repeated I/O faults) is not a replug, and connecting
-        /// at once would only fail the same way.
+        /// The port was seen absent at least once, so this is a real replug. A drop that leaves the port
+        /// in place can also come from repeated I/O faults, so its reconnects have a growing pause.
         /// </summary>
         public bool PortWasGone { get; set; }
 
         /// <summary>
-        /// The earliest next identity check while the port name never left the list. Used only
-        /// where the name outlives the device (Windows).
+        /// The earliest next identity check while the port name never left the list.
         /// </summary>
         public DateTime NextIdentifyAt { get; set; }
 
@@ -144,8 +142,7 @@ public sealed class UsbReplugReconnector
             static device => ConnectionManager.Instance.Disconnect(device),
             static () => ConnectionManager.Instance.ConnectedDevices,
             static () => DateTime.UtcNow,
-            static interval => Task.Delay(interval),
-            OperatingSystem.IsWindows())
+            static interval => Task.Delay(interval))
     {
     }
 
@@ -160,10 +157,6 @@ public sealed class UsbReplugReconnector
     /// <param name="connectedDevices">The devices now connected.</param>
     /// <param name="utcNow">The clock.</param>
     /// <param name="delay">The wait between two passes.</param>
-    /// <param name="portNameOutlivesDevice">
-    /// True where the port name can stay in <paramref name="portNames"/> while the device is out
-    /// (Windows, issue #1330).
-    /// </param>
     internal UsbReplugReconnector(
         Func<IReadOnlyCollection<string>> portNames,
         Func<string, Task<IStreamingDevice?>> identify,
@@ -171,8 +164,7 @@ public sealed class UsbReplugReconnector
         Action<IStreamingDevice> disconnect,
         Func<IReadOnlyList<IStreamingDevice>> connectedDevices,
         Func<DateTime> utcNow,
-        Func<TimeSpan, Task> delay,
-        bool portNameOutlivesDevice = false)
+        Func<TimeSpan, Task> delay)
     {
         _portNames = portNames;
         _identify = identify;
@@ -181,7 +173,6 @@ public sealed class UsbReplugReconnector
         _connectedDevices = connectedDevices;
         _utcNow = utcNow;
         _delay = delay;
-        _portNameOutlivesDevice = portNameOutlivesDevice;
     }
 
     /// <summary>
@@ -230,8 +221,8 @@ public sealed class UsbReplugReconnector
             NextIdentifyAt = inARow == 0 ? now : last.At + RepeatPause * Math.Pow(2, inARow - 1),
         };
 
-        // Core reports a USB drop when its port is gone, so the port is usually absent here (not on
-        // Windows). Record that now: a user who plugs the cable in again before the first pass must
+        // Core reports most USB drops while the port is gone, so the port is usually absent here (not
+        // on Windows). Record that now: a user who plugs the cable in again before the first pass must
         // still be seen to have taken it out.
         try
         {
@@ -324,7 +315,7 @@ public sealed class UsbReplugReconnector
                 watch.PortBackAt ??= now;
                 await TryReconnectAsync(watch);
             }
-            else if (_portNameOutlivesDevice && now >= watch.NextIdentifyAt)
+            else if (now >= watch.NextIdentifyAt)
             {
                 await TryReconnectAsync(watch);
                 watch.NextIdentifyAt = _utcNow() + IdentifyInterval;
