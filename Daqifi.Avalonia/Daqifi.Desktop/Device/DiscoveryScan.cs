@@ -95,8 +95,8 @@ internal sealed class DiscoveryScan
     /// </summary>
     /// <remarks>
     /// A probe that was in progress can still have its port open for a moment after the task ends: the
-    /// cancelled pass does not wait for it. A connect that follows allows for that
-    /// (<c>SerialStreamingDevice.OpenPort</c>, #1331).
+    /// cancelled pass does not wait for it. Core's connect waits for that probe before it opens the
+    /// port (daqifi-core#1219, app #1331).
     /// </remarks>
     public async Task StopAsync()
     {
