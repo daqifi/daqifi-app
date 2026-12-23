@@ -91,8 +91,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private Func<DiscoveryPassReport, IReadOnlyList<BusySerialPort>> _busyPortsOf = static report => report.BusyPorts;
 
     /// <summary>
-    /// The ports that the last serial pass found open in another program. See
-    /// <see cref="StopSerialDiscoveryForConnectAsync"/>.
+    /// The ports that the last completed serial pass could not open, with the reason. A failed USB
+    /// connect reads it: only discovery knows if this user may not open the port (#1240).
     /// </summary>
     private volatile IReadOnlyList<BusySerialPort> _lastBusySerialPorts = [];
 
@@ -109,13 +109,6 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// seam as <see cref="_busyPortsOf"/>: the test host can share its process name with others.
     /// </summary>
     private Func<bool> _isAnotherWindowOpen = SerialPortHolderCheck.IsAnotherWindowOpen;
-
-    /// <summary>
-    /// Whether this user may not open a port (Linux only, #1240). Asked on the scan thread for each
-    /// busy port, and on the UI thread after a failed USB connect. The same test-only seam as
-    /// <see cref="_busyPortsOf"/>: the test host has no serial port that it may not open.
-    /// </summary>
-    private Func<string, bool> _isPortAccessDenied = SerialPortPermission.IsDenied;
 
     /// <summary>
     /// The WiFi counterpart of <see cref="_createSerialFinder"/>, and the same test-only seam. A real
@@ -748,7 +741,6 @@ public partial class ConnectionDialogViewModel : ObservableObject
             }
         });
 
-        _lastBusySerialPorts = [];
         _serialScan.Start(_createSerialFinder(), _serialScanInterval, _serialPassTimeout);
     }
 
@@ -772,11 +764,10 @@ public partial class ConnectionDialogViewModel : ObservableObject
         {
             // Here on the scan thread, not in the marshal below: it lists the processes of the machine.
             var anotherWindowIsOpen = busyPorts.Any(port => port.Holders.Count == 0) && _isAnotherWindowOpen();
-            var deniedPorts = busyPorts.Select(port => port.PortName).Where(_isPortAccessDenied).ToList();
             InvokeOnUiThread(() =>
             {
                 var hint = SerialPortHolderCheck.DescribeBusyPorts(
-                    busyPorts, ownProcessId, _connectedSerialPorts(), ownProcessName, anotherWindowIsOpen, deniedPorts);
+                    busyPorts, ownProcessId, _connectedSerialPorts(), ownProcessName, anotherWindowIsOpen);
                 SerialPortBusyHint = hint;
                 SerialScanFoundNothing = hint is null;
             });
@@ -908,25 +899,12 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// </summary>
     private sealed class ConnectingNotice(ConnectionDialogViewModel owner) : IDisposable
     {
-        private string? _target;
-
         public string? Text { get; private set; }
 
         /// <summary>Names the device the connect moved on to (a multi-select list connects in turn).</summary>
         public void Show(string target)
         {
-            _target = target;
-            ShowPortInUse(null);
-        }
-
-        /// <summary>
-        /// Says that <paramref name="portName"/> is in use while the connect tries again, or, with
-        /// null, that the connect goes on (#1331). It names no other program: the port can be held by
-        /// this app's own scan.
-        /// </summary>
-        public void ShowPortInUse(string? portName)
-        {
-            Text = portName is null ? $"Connecting to {_target}…" : $"{portName} is in use. Retrying…";
+            Text = $"Connecting to {target}…";
             owner.ShowLatestConnectingNotice();
         }
 
@@ -946,7 +924,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         SerialConnectError = null;
         using var connecting = BeginConnecting(DeviceLabels.ForDiscovery(selectedDevices[0]));
 
-        await StopSerialDiscoveryForConnectAsync(selectedDevices.OfType<SerialStreamingDevice>());
+        await StopSerialDiscoveryAsync();
 
         // Act on each device's OWN result, per device. A discovered device can fail here (e.g. one
         // left streaming over WiFi returns a SCPI error when told to switch to USB), and without
@@ -955,7 +933,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         foreach (var device in selectedDevices)
         {
             connecting.Show(DeviceLabels.ForDiscovery(device));
-            var result = await ConnectSerialDeviceAsync(device, connecting);
+            var result = await _connectDevice(device);
             if (result.IsConnected) { continue; }
 
             if (result.WasCancelledByUser)
@@ -984,27 +962,6 @@ public partial class ConnectionDialogViewModel : ObservableObject
         }
 
         RaiseCloseRequested();
-    }
-
-    /// <summary>
-    /// Connects one USB device. While its port stays in use, <paramref name="connecting"/> says so.
-    /// </summary>
-    private async Task<ConnectionAttemptResult> ConnectSerialDeviceAsync(
-        IStreamingDevice device, ConnectingNotice connecting)
-    {
-        if (device is not SerialStreamingDevice serial) { return await _connectDevice(device); }
-
-        serial.PortStillInUseChanged = inUse =>
-            InvokeOnUiThread(() => connecting.ShowPortInUse(inUse ? serial.PortName : null));
-        try
-        {
-            return await _connectDevice(device);
-        }
-        finally
-        {
-            // The device outlives the dialog.
-            serial.PortStillInUseChanged = null;
-        }
     }
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.ConnectManualSerialAsync
@@ -1047,9 +1004,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
         // stranded in transparent mode: it isn't auto-discovered, so the user connects to it by port
         // here while discovery is still hammering it.
         ManualSerialDevice = new SerialStreamingDevice(portName);
-        await StopSerialDiscoveryForConnectAsync([ManualSerialDevice]);
+        await StopSerialDiscoveryAsync();
 
-        var result = await ConnectSerialDeviceAsync(ManualSerialDevice, connecting);
+        var result = await _connectDevice(ManualSerialDevice);
 
         // Post-connect check covers failures the pre-flight enumeration cannot catch — most notably
         // "port exists but is held by another process", which SerialStreamingDevice.Connect
@@ -1083,21 +1040,22 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// </summary>
     // @port-divergence: upstream shows only the guess.
     private string DescribeSerialConnectFailure(IStreamingDevice device, string guess) =>
-        DescribeSerialConnectFailure((device as AbstractStreamingDevice)?.LastConnectError, guess, _isPortAccessDenied);
+        DescribeSerialConnectFailure((device as AbstractStreamingDevice)?.LastConnectError, guess, _lastBusySerialPorts);
 
     /// <summary>
     /// The decision behind <see cref="DescribeSerialConnectFailure(IStreamingDevice, string)"/>. On
     /// Linux, Core reports <see cref="SerialPortConnectFailure.AccessDenied"/> both for a port that
-    /// this user may not open and for a port that another program holds for exclusive use. Only
-    /// <paramref name="isPortAccessDenied"/> tells the two apart, so the permission text shows only
-    /// when it confirms the cause (#1240).
+    /// this user may not open and for a port that another program holds for exclusive use. Core's
+    /// discovery tells the two apart (<see cref="BusySerialPort.Reason"/>), so the permission text
+    /// shows only when <paramref name="busyPorts"/> confirms the cause (#1240).
     /// </summary>
     internal static string DescribeSerialConnectFailure(
-        Exception? error, string guess, Func<string, bool> isPortAccessDenied) => error switch
+        Exception? error, string guess, IReadOnlyList<BusySerialPort> busyPorts) => error switch
     {
         SerialPortInUseException inUse => inUse.Message,
         SerialPortConnectException { Reason: SerialPortConnectFailure.AccessDenied } denied
-            when isPortAccessDenied(denied.PortName) => SerialPortPermission.Describe(denied.PortName),
+            when busyPorts.Any(port => port.PortName == denied.PortName && port.Reason == BusySerialPortReason.AccessDenied)
+            => SerialPortPermission.Describe(denied.PortName),
         _ => guess,
     };
 
@@ -1587,30 +1545,6 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.StopSerialDiscoveryAsync
     internal Task StopSerialDiscoveryAsync() => _serialScan.StopAsync();
-
-    /// <summary>
-    /// Stops serial discovery before a connect to <paramref name="devices"/>, and gives each one the
-    /// time that a probe of this scan can still need to close its port (#1331).
-    /// </summary>
-    /// <remarks>
-    /// Not when no scan ran, and not for a port that the scan itself found open in another program:
-    /// there the user must see the "in use" message soon.
-    /// </remarks>
-    private Task StopSerialDiscoveryForConnectAsync(IEnumerable<SerialStreamingDevice> devices)
-    {
-        var scanning = _serialScan.IsRunning;
-        var busyPorts = _lastBusySerialPorts;
-        foreach (var device in devices)
-        {
-            var heldElsewhere = busyPorts.Any(port =>
-                string.Equals(port.PortName, device.PortName, StringComparison.OrdinalIgnoreCase));
-            device.PortInUseRetryLimit = scanning && !heldElsewhere
-                ? SerialStreamingDevice.OwnScanPortInUseRetryLimit
-                : SerialStreamingDevice.DefaultPortInUseRetryLimit;
-        }
-
-        return StopSerialDiscoveryAsync();
-    }
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.StopWiFiDiscoveryAsync
     internal Task StopWiFiDiscoveryAsync() => _wifiScan.StopAsync();

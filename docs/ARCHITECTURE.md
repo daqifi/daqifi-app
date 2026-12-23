@@ -206,7 +206,6 @@ does. App issues #917, #920, #921 and #922 have the full lists.
 
 | App code | Core issue |
 | --- | --- |
-| `SerialPortPermission`: a port with no access looks like a busy port on Linux | daqifi-core#1210 |
 | `SdCardDownloadCancelledException` and the retry in `SdCardFileDownloader`: a cancelled download leaves the board in a bad state | daqifi-core#1215 |
 | `PostRestartFirmwareVersion`, `PostRestartNetworkSettings`: Core does not report the state of the board after an update | daqifi-core#1111 |
 | `FirmwareUpdateCoordinator.CanFlashWifiModule`: the tool for the WiFi module is only for Windows | daqifi-core#271 |

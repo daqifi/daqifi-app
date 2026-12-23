@@ -2,9 +2,11 @@ using System.ComponentModel;
 using System.Net;
 using System.Reflection;
 using System.Xml.Linq;
+using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device.SerialDevice;
+using IStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 using DiscoveryScan = Daqifi.Desktop.Device.DiscoveryScan;
@@ -596,7 +598,7 @@ public class ConnectionDialogDiscoveryFailureTests
     }
 
     /// <summary>
-    /// On Linux Core reports a port that this user may not open as busy, with no holder
+    /// Core reports a port that this user may not open as busy, with the reason AccessDenied
     /// (daqifi-core#1210). The tab said that another program had it open (#1240). It must say how
     /// to get access instead, and it must not also show the general help.
     /// </summary>
@@ -605,8 +607,7 @@ public class ConnectionDialogDiscoveryFailureTests
     {
         using var viewModel = CreateViewModel(
             SilentScript(),
-            busyPorts: () => [new BusySerialPort { PortName = "/dev/ttyACM0" }],
-            deniedPorts: ["/dev/ttyACM0"]);
+            busyPorts: () => [new BusySerialPort { PortName = "/dev/ttyACM0", Reason = BusySerialPortReason.AccessDenied }]);
         viewModel.Value.StartSerialDiscovery();
 
         await WaitUntil(
@@ -615,6 +616,42 @@ public class ConnectionDialogDiscoveryFailureTests
             "A busy port that this user may not open must get the permission hint.");
         Assert.False(viewModel.Value.SerialScanFoundNothing);
         Assert.DoesNotContain("Another program", viewModel.Value.SerialPortBusyHint, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Manual USB (#1240): Core's connect cannot tell a held port from a missing permission on Linux,
+    /// so the message uses the reason that the last scan reported for the port.
+    /// </summary>
+    [Theory]
+    [InlineData(BusySerialPortReason.AccessDenied, true)]
+    [InlineData(BusySerialPortReason.InUse, false)]
+    public async Task A_denied_manual_connect_uses_the_reason_of_the_last_scan(BusySerialPortReason reason, bool saysPermission)
+    {
+        const string port = "/dev/ttyACM0";
+        using var viewModel = CreateViewModel(
+            SilentScript(), busyPorts: () => [new BusySerialPort { PortName = port, Reason = reason }]);
+        SetPrivateField(viewModel.Value, "_isPortAvailable", (Func<string, bool>)(_ => true));
+        SetPrivateField(
+            viewModel.Value,
+            "_connectDevice",
+            (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(async device =>
+            {
+                var serial = (SerialStreamingDevice)device;
+                serial.FindOtherPortHolders = _ => [];
+                serial.CreateTransport = name => throw new SerialPortConnectException(
+                    name, SerialPortConnectFailure.AccessDenied, "Access is denied.", new UnauthorizedAccessException());
+                await Task.Run(serial.Connect);
+                return new ConnectionAttemptResult(serial, DAQiFiConnectionStatus.Error);
+            }));
+        viewModel.Value.StartSerialDiscovery();
+        await WaitUntil(viewModel.Value, vm => vm.SerialPortBusyHint is not null, "The scan must report the port.");
+        viewModel.Value.ManualPortName = port;
+
+        await viewModel.Value.ConnectManualSerialCommand.ExecuteAsync(null);
+
+        Assert.Equal(
+            saysPermission,
+            viewModel.Value.ManualPortError == $"Could not connect to '{port}'. {SerialPortPermission.Describe(port)}");
     }
 
     /// <summary>A second DAQiFi window is the likely holder, so the hint says so in plain words.</summary>
@@ -696,8 +733,7 @@ public class ConnectionDialogDiscoveryFailureTests
     {
         using var viewModel = CreateViewModel(
             SilentScript(),
-            busyPorts: () => [new BusySerialPort { PortName = "/dev/ttyACM0" }],
-            deniedPorts: ["/dev/ttyACM0"]);
+            busyPorts: () => [new BusySerialPort { PortName = "/dev/ttyACM0", Reason = BusySerialPortReason.AccessDenied }]);
         var shown = BoundWiFiTabHint(viewModel.Value);
         viewModel.Value.StartSerialDiscovery();
 
@@ -1237,8 +1273,7 @@ public class ConnectionDialogDiscoveryFailureTests
         Action<ScriptedSerialFinder>? onSerialFinderCreated = null,
         Func<IReadOnlyList<BusySerialPort>>? busyPorts = null,
         IReadOnlyCollection<string>? connectedPorts = null,
-        bool anotherWindowIsOpen = false,
-        IReadOnlyCollection<string>? deniedPorts = null)
+        bool anotherWindowIsOpen = false)
     {
         var viewModel = new ConnectionDialogViewModel(null!, null, connectionManager: new ConnectionManager(() => [], _ => { }));
         SetPrivateField(
@@ -1250,10 +1285,6 @@ public class ConnectionDialogDiscoveryFailureTests
             "_connectedSerialPorts",
             (Func<IReadOnlyCollection<string>>)(() => connectedPorts ?? []));
         SetPrivateField(viewModel, "_isAnotherWindowOpen", (Func<bool>)(() => anotherWindowIsOpen));
-        SetPrivateField(
-            viewModel,
-            "_isPortAccessDenied",
-            (Func<string, bool>)(port => deniedPorts?.Contains(port) == true));
         SetPrivateField(
             viewModel,
             "_createSerialFinder",
