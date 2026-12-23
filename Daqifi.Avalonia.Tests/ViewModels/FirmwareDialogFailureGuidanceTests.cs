@@ -3,6 +3,7 @@ using System.Xml.Linq;
 using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device.Firmware;
+using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 
@@ -109,6 +110,46 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
         Assert.Equal(FirmwareFailureClassifier.FileRefusedMessage, ShownErrorText(viewModel));
         Assert.False(viewModel.IsUploadComplete);
         Assert.Empty(_logger.Errors);
+    }
+
+    /// <summary>
+    /// Review of PR #1482: the next try after a refused automatic download gets a new copy. A file
+    /// the user chose stays the choice.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_retry_after_a_refused_file_downloads_again_unless_the_user_chose_the_file(bool chosen)
+    {
+        var newCopy = _hexFile + ".new.hex";
+        File.WriteAllText(newCopy, ":00000001FF\n");
+        try
+        {
+            var downloads = new FakeFirmwareDownloadService { LatestFirmwarePath = _hexFile, RefuseDownloads = chosen };
+            var viewModel = new FirmwareDialogViewModel(
+                hidDeviceName: "DAQiFi Bootloader",
+                firmwareDownloadService: downloads,
+                firmwareUpdateService: _updates,
+                appLogger: _logger)
+            {
+                SelectedFirmware = new FirmwareOption { DeviceModel = "DAQiFi", Version = "3.9.1" },
+                FirmwareFilePath = chosen ? _hexFile : string.Empty,
+            };
+            _updates.Pic32Failure = new InvalidDataException("Firmware HEX file is incomplete.");
+            await UploadAsync(viewModel);
+
+            downloads.LatestFirmwarePath = newCopy;
+            _updates.Pic32Failure = null;
+            await UploadAsync(viewModel);
+
+            Assert.Equal(chosen ? [_hexFile, _hexFile] : [_hexFile, newCopy], _updates.FlashedPaths);
+            Assert.Equal(chosen ? 0 : 2, downloads.LatestFirmwareDownloadCount);
+            Assert.True(viewModel.IsUploadComplete);
+        }
+        finally
+        {
+            File.Delete(newCopy);
+        }
     }
 
     /// <summary>
