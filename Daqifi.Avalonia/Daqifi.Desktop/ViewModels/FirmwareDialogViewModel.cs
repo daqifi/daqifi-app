@@ -281,15 +281,18 @@ public partial class FirmwareDialogViewModel : ObservableObject
             IsFirmwareUploading = true;
             _appLogger.AddBreadcrumb("firmware", "Firmware update started");
 
+            // Kept out of FirmwareFilePath, as the drawer's update does (#599): a path in that property
+            // is a manual choice, so the next try would write the same file and not download again.
+            var firmwarePath = FirmwareFilePath;
             if (!isManualUpload)
             {
-                FirmwareFilePath = await _firmwareDownloadService.DownloadLatestFirmwareAsync(
+                firmwarePath = await _firmwareDownloadService.DownloadLatestFirmwareAsync(
                     GetFirmwareDownloadDirectory(),
                     includePreRelease: true,
                     cancellationToken: _updateCts.Token);
             }
 
-            if (string.IsNullOrWhiteSpace(FirmwareFilePath) || !File.Exists(FirmwareFilePath))
+            if (string.IsNullOrWhiteSpace(firmwarePath) || !File.Exists(firmwarePath))
             {
                 ErrorMessage = GenericFailureMessage;
                 return;
@@ -316,7 +319,7 @@ public partial class FirmwareDialogViewModel : ObservableObject
                 // Several identical bootloaders may be present — target this exact one by path.
                 await _firmwareUpdateService.UpdateFirmwareAsync(
                     _coreDevice,
-                    FirmwareFilePath,
+                    firmwarePath,
                     new FirmwareUpdateTarget { DevicePath = _targetDevicePath },
                     progress,
                     _updateCts.Token);
@@ -326,7 +329,7 @@ public partial class FirmwareDialogViewModel : ObservableObject
                 // No specific target (tests / standalone) — first-match flash.
                 await _firmwareUpdateService.UpdateFirmwareAsync(
                     _coreDevice,
-                    FirmwareFilePath,
+                    firmwarePath,
                     progress: progress,
                     cancellationToken: _updateCts.Token);
             }
