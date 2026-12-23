@@ -108,8 +108,7 @@ public sealed class SdCardImportReportTests : IDisposable
     {
         { "complete", 9, "Import Complete", "Imported 9 of 9 files." },
         { "cancelled", 0, "Import Cancelled", $"Imported 0 of 9 files.\n\nImport stopped: you cancelled it.{TheRest}" },
-        { "cancelled download", 2, "Import Cancelled",
-            $"Imported 2 of 9 files.\n\nImport stopped: you cancelled it.{TheRest}\n\n{SdCardDownloadCancelledException.ReconnectAdvice}" },
+        { "cancelled", 2, "Import Cancelled", $"Imported 2 of 9 files.\n\nImport stopped: you cancelled it.{TheRest}" },
         { "disconnected", 0, "Import Stopped",
             "Imported 0 of 9 files.\n\nImport stopped early: the device disconnected. Reconnect it and run Import All again." },
         { "disconnected", 2, "Import Stopped",
@@ -140,9 +139,6 @@ public sealed class SdCardImportReportTests : IDisposable
         {
             case "cancelled":
                 batch.Cancelled = true;
-                break;
-            case "cancelled download":
-                batch.Cancelled = batch.CancelledDuringDownload = true;
                 break;
             case "disconnected":
                 batch.DisconnectedMidBatch = true;

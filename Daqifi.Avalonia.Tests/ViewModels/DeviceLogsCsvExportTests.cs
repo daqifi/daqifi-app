@@ -375,8 +375,8 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
 
     /// <summary>
     /// #1252: Cancel on a CSV export whose download stalls. The export ends at once, writes no CSV
-    /// and leaves no work folder; on a phone the file the picker made is removed. It says that it
-    /// was cancelled and that the board can need a reconnect (daqifi-core#1215).
+    /// and leaves no work folder; on a phone the file the picker made is removed. The
+    /// user gets no message about what they did themselves.
     /// </summary>
     [Theory]
     [InlineData(true)]
@@ -410,10 +410,8 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
 
         Assert.False(vm.IsBusy);
         Assert.False(vm.ImportOutcomeIsFailure);
-        Assert.StartsWith($"You cancelled the export of {TheFile}. No CSV was written.", vm.ImportOutcomeMessage);
-        Assert.Contains(SdCardDownloadCancelledException.ReconnectAdvice, vm.ImportOutcomeMessage);
-        Assert.Equal([("Export Cancelled", vm.ImportOutcomeMessage)], _dialogs.Shown);
-        Assert.True(vm.ImportOutcomeIsWarning);
+        Assert.Equal(string.Empty, vm.ImportOutcomeMessage);
+        Assert.Empty(_dialogs.Shown);
         Assert.False(File.Exists(destination));
         Assert.Empty(Directory.GetDirectories(_directory, SdCardCsvExporter.WorkFolderPrefix + "*"));
     }

@@ -1,7 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Runtime.CompilerServices;
-using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Common.Loggers;
@@ -35,8 +33,8 @@ internal sealed class SdCardFileDownloader(IAppLogger logger, TimeSpan stallTime
 
     /// <summary>
     /// Downloads <paramref name="fileName"/>, and reports each chunk to <paramref name="progress"/>.
-    /// After a cancel on the same device it first waits until that download has gone (see the end of
-    /// this class).
+    /// After a cancel, Core discards the rest of that file and puts the board back, and the next
+    /// download waits for it (daqifi-core#1221).
     /// </summary>
     /// <exception cref="SdCardTransferStalledException">
     /// No data arrived for the stall timeout, the transport timed out, or Core found a stall itself.
@@ -44,33 +42,9 @@ internal sealed class SdCardFileDownloader(IAppLogger logger, TimeSpan stallTime
     /// connection (#890): a power cycle does not correct that.
     /// </exception>
     /// <exception cref="SdCardImportDisconnectedException">The user disconnected the device.</exception>
-    /// <exception cref="SdCardDownloadCancelledException">The user cancelled the download.</exception>
-    internal async Task<SdCardDownloadResult> DownloadAsync(
-        IStreamingDevice device, string fileName, IProgress<ImportProgress>? progress, CancellationToken ct)
-    {
-        while (true)
-        {
-            try
-            {
-                var result = await DownloadOnceAsync(device, fileName, progress, ct);
-                CancelledDownloads.Remove(device);
-                return result;
-            }
-            catch (SdCardDownloadCancelledException)
-            {
-                CancelledDownloads.AddOrUpdate(device, new StrongBox<long>(Stopwatch.GetTimestamp()));
-                throw;
-            }
-            catch (Exception ex) when (IsTheCancelledDownload(device, ex))
-            {
-                logger.Information($"{device.DeviceSerialNo} is still busy with a cancelled download ({ex.GetType().Name}); trying '{fileName}' again.");
-                await Task.Delay(AfterCancelRetryInterval, ct);
-            }
-        }
-    }
-
+    /// <exception cref="OperationCanceledException">The user cancelled the download.</exception>
     // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.DownloadWithStallWatchdogAsync
-    private async Task<SdCardDownloadResult> DownloadOnceAsync(
+    internal async Task<SdCardDownloadResult> DownloadAsync(
         IStreamingDevice device, string fileName, IProgress<ImportProgress>? progress, CancellationToken ct)
     {
         using var stallCts = new CancellationTokenSource();
@@ -138,7 +112,7 @@ internal sealed class SdCardFileDownloader(IAppLogger logger, TimeSpan stallTime
         // cancel can also arrive as a timeout of the transport.
         catch (Exception ex) when (ct.IsCancellationRequested && ex is OperationCanceledException or TimeoutException)
         {
-            throw new SdCardDownloadCancelledException(fileName, ex, ct);
+            throw new OperationCanceledException($"The download of '{fileName}' was cancelled.", ex, ct);
         }
         // Whatever the download threw after the device went away, that is the cause. A DISCONNECT can
         // make it throw DeviceNotConnectedException before the IsConnected change arrives.
@@ -178,51 +152,4 @@ internal sealed class SdCardFileDownloader(IAppLogger logger, TimeSpan stallTime
     {
         public void Report(T value) => handler(value);
     }
-
-    #region After a cancel: goes away with daqifi-core#1221
-
-    // Core 2.2.0 leaves a cancelled download to end on its own, and the board sends the rest of the
-    // file (daqifi-core#1215). daqifi-core#1221 makes Core discard that file, and daqifi-core#1223
-    // must be in the same release. Then delete this region, the loop and the catch blocks of
-    // DownloadAsync (DownloadOnceAsync takes its place), and SdCardDownloadCancelledException.ReconnectAdvice.
-
-    /// <summary>How long Core can refuse a new download as busy: its worker returns after one read of 500 ms.</summary>
-    private static readonly TimeSpan BusyAfterCancelWindow = TimeSpan.FromSeconds(5);
-
-    /// <summary>
-    /// How long the rest of the cancelled file can arrive. Measured: 13 to 20 s for half of a 7.5 MB
-    /// file. It is a limit; a try succeeds as soon as the link is quiet.
-    /// </summary>
-    private static readonly TimeSpan RestOfFileWindow = TimeSpan.FromMinutes(2);
-
-    private static readonly TimeSpan AfterCancelRetryInterval = TimeSpan.FromMilliseconds(200);
-
-    /// <summary>
-    /// When the user last cancelled a download on each device. Static, because each import makes a
-    /// new importer. Weak, so it does not keep a device alive.
-    /// </summary>
-    private static readonly ConditionalWeakTable<IStreamingDevice, StrongBox<long>> CancelledDownloads = new();
-
-    /// <summary>
-    /// Whether <paramref name="ex"/> comes from the cancelled download and not from a new fault: Core
-    /// is busy, or its echo-off step read bytes of the file as the answer. A step with no answer is a
-    /// silent device, and one with an error code is an answer of the board.
-    /// </summary>
-    private static bool IsTheCancelledDownload(IStreamingDevice device, Exception ex)
-    {
-        if (!CancelledDownloads.TryGetValue(device, out var cancelledAt)) { return false; }
-
-        var since = Stopwatch.GetElapsedTime(cancelledAt.Value);
-        return ex switch
-        {
-            SdCardBusyException => since < BusyAfterCancelWindow,
-            DeviceCommandFailedException { ErrorCode: null } failure =>
-                failure.Command == ScpiMessageProducer.DisableDeviceEcho.Data
-                && failure.RawDeviceResponse.Count > 0
-                && since < RestOfFileWindow,
-            _ => false,
-        };
-    }
-
-    #endregion
 }

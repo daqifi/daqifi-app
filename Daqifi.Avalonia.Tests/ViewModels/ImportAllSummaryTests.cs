@@ -270,14 +270,6 @@ public class ImportAllSummaryTests
         Assert.StartsWith("Imported 2 of 5 files.", summary, StringComparison.Ordinal);
         Assert.Contains("you cancelled it. The imported files are kept.", summary, StringComparison.Ordinal);
         Assert.DoesNotContain("Import All again", summary, StringComparison.Ordinal);
-        Assert.DoesNotContain(SdCardDownloadCancelledException.ReconnectAdvice, summary, StringComparison.Ordinal);
-
-        outcome.CancelledDuringDownload = true;
-        summary = SdCardImportReport.BuildImportAllSummary(outcome);
-        Assert.EndsWith(SdCardDownloadCancelledException.ReconnectAdvice, summary, StringComparison.Ordinal);
-        // A reconnect alone does not protect the last log on the card (daqifi-core#1222).
-        Assert.Contains("refresh the SD card list before you start a live stream", summary, StringComparison.Ordinal);
-        Assert.Contains("the stream can replace your last recording", summary, StringComparison.Ordinal);
     }
 
     /// <summary>

@@ -1188,19 +1188,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
             outcome = SdCardImportReport.DescribeImport(file.DisplayName, result);
         }
-        catch (SdCardDownloadCancelledException)
-        {
-            // The user cancelled during the download (#1252). Not a failure, but the board can need
-            // a reconnect (daqifi-core#1215), and only the user can do that.
-            outcome = new SdCardOutcome(
-                "Import Cancelled",
-                $"You cancelled the import of {file.DisplayName}. Nothing was imported.\n\n{SdCardDownloadCancelledException.ReconnectAdvice}",
-                IsFailure: false, IsCancelled: true);
-        }
         catch (OperationCanceledException)
         {
-            // The user cancelled after the download (#1252): the importer kept no session and no
-            // file, the board is as it was, and the user needs no message about what they did.
+            // The user cancelled (#1252): the importer kept no session and no file, Core puts the
+            // board back, and the user needs no message about what they did.
         }
         catch (Exception ex)
         {
@@ -1318,11 +1309,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
                     outcome.ImportedCount++;
                 }
-                catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     // Not a skip: the file was not tried to the end. The importer kept nothing of it.
                     outcome.Cancelled = true;
-                    outcome.CancelledDuringDownload = ex is SdCardDownloadCancelledException;
                     break;
                 }
                 catch (Exception ex)
@@ -1483,18 +1473,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 savedPath = written ? LocalPathOf(destination) : null;
                 report = SdCardImportReport.DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost);
             }
-            catch (OperationCanceledException ex)
+            catch (OperationCanceledException)
             {
-                // The user cancelled (#1252). No CSV was written: the exporter puts it in the picked
-                // file only when it is complete, and a file that the picker made is removed. A cancel
-                // during the download is said, because the board can need a reconnect.
-                if (ex is SdCardDownloadCancelledException)
-                {
-                    report = new SdCardOutcome(
-                        "Export Cancelled",
-                        $"You cancelled the export of {file.DisplayName}. No CSV was written.\n\n{SdCardDownloadCancelledException.ReconnectAdvice}",
-                        IsFailure: false, IsCancelled: true);
-                }
+                // The user cancelled (#1252), which needs no message. No CSV was written: the exporter
+                // puts it in the picked file only when it is complete, and a file that the picker made
+                // is removed.
             }
             catch (Exception ex)
             {

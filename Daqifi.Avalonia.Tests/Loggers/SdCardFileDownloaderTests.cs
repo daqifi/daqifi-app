@@ -92,73 +92,10 @@ public sealed class SdCardFileDownloaderTests
             throw new TimeoutException("The read timed out.");
         };
 
-        var cancelled = await Assert.ThrowsAsync<SdCardDownloadCancelledException>(
+        var cancelled = await Assert.ThrowsAsync<OperationCanceledException>(
             () => DownloadAsync(device, ct: userCancel.Token));
 
         Assert.IsType<TimeoutException>(cancelled.InnerException);
-    }
-
-    #endregion
-
-    #region After a cancel (daqifi-core#1215)
-
-    /// <summary>A download that ended normally proves that the cancelled one is gone.</summary>
-    [Fact]
-    public async Task After_a_good_download_a_busy_card_fails_at_once_again()
-    {
-        var device = Nyquist();
-        await CancelADownloadOnAsync(device);
-        device.OnDownload = (name, _) => Task.FromResult(Result(name));
-        await DownloadAsync(device);
-
-        Assert.Equal(1, await TriesUntilFailureAsync<SdCardBusyException>(device, Busy));
-    }
-
-    /// <summary>A cancel on one device says nothing about another one.</summary>
-    [Fact]
-    public async Task A_cancel_on_one_device_does_not_make_another_wait()
-    {
-        await CancelADownloadOnAsync(Nyquist());
-
-        Assert.Equal(1, await TriesUntilFailureAsync<SdCardBusyException>(Nyquist(), Busy));
-    }
-
-    /// <summary>
-    /// Only the echo-off step with no SCPI error is the rest of the cancelled file. An error code is
-    /// an answer of the board, and another command did not read the file.
-    /// </summary>
-    [Theory]
-    [InlineData("SYSTem:ECHO -1", -200)]
-    [InlineData("SYSTem:STORage:SD:ENAble 1", null)]
-    public async Task Another_command_failure_after_a_cancel_fails_at_once(string command, int? errorCode)
-    {
-        var device = Nyquist();
-        await CancelADownloadOnAsync(device);
-
-        var tries = await TriesUntilFailureAsync<DeviceCommandFailedException>(device, () => errorCode is { } code
-            ? new DeviceCommandFailedException(command, code, "file bytes")
-            : new DeviceCommandFailedException(command, "file bytes"));
-
-        Assert.Equal(1, tries);
-    }
-
-    /// <summary>The user can cancel the wait too.</summary>
-    [Fact]
-    public async Task A_cancel_stops_the_tries()
-    {
-        var device = Nyquist();
-        await CancelADownloadOnAsync(device);
-        using var userCancel = new CancellationTokenSource();
-        var tries = 0;
-        device.OnDownload = (_, _) =>
-        {
-            if (++tries == 2) { userCancel.Cancel(); }
-            throw Busy();
-        };
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => DownloadAsync(device, ct: userCancel.Token));
-
-        Assert.Equal(2, tries);
     }
 
     #endregion
@@ -171,33 +108,6 @@ public sealed class SdCardFileDownloaderTests
         new SdCardFileDownloader(new RecordingAppLogger(), stallTimeout ?? LongStallTimeout)
             .DownloadAsync(device, FileName, progress: null, ct)
             .WaitAsync(HangGuard, CancellationToken.None);
-
-    private static SdCardBusyException Busy() => new("A previous SD card download is still in flight.");
-
-    private static async Task<int> TriesUntilFailureAsync<TException>(RecordingStreamingDevice device, Func<Exception> failure)
-        where TException : Exception
-    {
-        var tries = 0;
-        device.OnDownload = (_, _) =>
-        {
-            tries++;
-            throw failure();
-        };
-        await Assert.ThrowsAsync<TException>(() => DownloadAsync(device));
-        return tries;
-    }
-
-    private static async Task CancelADownloadOnAsync(RecordingStreamingDevice device)
-    {
-        using var userCancel = new CancellationTokenSource();
-        device.OnDownload = async (_, ct) =>
-        {
-            await userCancel.CancelAsync();
-            await Task.Delay(Timeout.Infinite, ct);
-            throw new InvalidOperationException("unreachable");
-        };
-        await Assert.ThrowsAsync<SdCardDownloadCancelledException>(() => DownloadAsync(device, ct: userCancel.Token));
-    }
 
     private static void Receive(RecordingStreamingDevice device, string name, long bytes) =>
         device.DownloadProgress!.Report(new SdCardTransferProgress { FileName = name, BytesReceived = bytes });

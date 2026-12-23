@@ -63,9 +63,6 @@ internal sealed class ImportAllOutcome
     /// <summary>True when the user stopped the batch with the overlay's Cancel (#1252).</summary>
     public bool Cancelled { get; set; }
 
-    /// <summary>True when that cancel stopped a download, after which the board can need a reconnect.</summary>
-    public bool CancelledDuringDownload { get; set; }
-
     /// <summary>Records a file whose import left readings out; other files are ignored.</summary>
     public void RecordIncompleteData(string fileName, SdCardImportResult result)
     {
