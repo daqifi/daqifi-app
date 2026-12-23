@@ -363,8 +363,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // alone: IsConnected must be checked because a device can drop mid-session (silently over
     // WiFi) while still selected — a non-null-but-disconnected Core would otherwise pass the
     // GetConnectedCoreDevice null-guard and run SD ops against a dead transport.
-    // Over WiFi only where Core allows SD file operations over WiFi: firmware newer than 3.9.1,
-    // which has the WiFi SD defect (#857, IStreamingDevice.SupportsSdOverWifi).
+    // Over WiFi only where Core allows SD file operations over WiFi: firmware newer than 3.10.0.
+    // Older firmware can cut a WiFi listing short (#857, IStreamingDevice.SupportsSdOverWifi).
     // SelectedDevice is read exactly once and passed on — the observable property is nullable and
     // could flip to null between two reads under selection/disconnect reentrancy (Qodo
     // "SelectedDevice double-read race").

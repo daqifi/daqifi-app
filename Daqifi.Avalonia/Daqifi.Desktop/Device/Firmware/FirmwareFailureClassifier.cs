@@ -2,6 +2,7 @@
 // (post-5ecf5ffd shape). The `// @port:` markers name the upstream symbols, matching
 // the convention every other file in this folder carries.
 
+using System.IO;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Common.Loggers;
 
@@ -37,6 +38,11 @@ public static class FirmwareFailureClassifier
     internal const string WIFI_INSTALLED_NO_RECONNECT_MESSAGE =
         "WiFi firmware was installed successfully, but the device did not return to normal mode on " +
         "its own. Please power-cycle the device (unplug and replug its USB cable), then reconnect.";
+
+    /// <summary>Shown when Core refuses the .hex file before it sends anything to the device.</summary>
+    internal const string FileRefusedMessage =
+        "The firmware file is damaged or incomplete, so the update did not start. The firmware on the " +
+        "device did not change. Download the firmware file again, then start the update again.";
     #endregion
 
     #region Public Methods
@@ -197,6 +203,26 @@ public static class FirmwareFailureClassifier
             FirmwareInstalled: false,
             $"The firmware update did not complete.{Environment.NewLine}{Environment.NewLine}{guidance}" +
             $"{Environment.NewLine}{Environment.NewLine}Details: {exception.Operation.TrimEnd('.')} ({exception.FailedState}).");
+    }
+
+    /// <summary>
+    /// Logs that Core refused the .hex file, and returns what to tell the user. Core checks the whole
+    /// file first and throws a bare <see cref="InvalidDataException"/> with the device untouched (since
+    /// 2.4.0 also for a file with no end, daqifi-core#1254). A bad file is not a defect of the app, so
+    /// it is logged at Warning, which sends no Sentry event. The next try with the same file fails
+    /// too, so the text tells the user to get the file again.
+    /// </summary>
+    /// <param name="exception">The refusal Core threw. Never null.</param>
+    /// <param name="logger">Where the refusal is logged.</param>
+    /// <returns>The text to show the user.</returns>
+    public static string ReportRefusedFile(InvalidDataException exception, IAppLogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        ArgumentNullException.ThrowIfNull(logger);
+
+        logger.AddBreadcrumb("firmware", "Firmware file refused", Common.Loggers.BreadcrumbLevel.Warning);
+        logger.Warning(exception, "Daqifi.Core refused the firmware file. Nothing was sent to the device.");
+        return FileRefusedMessage;
     }
     #endregion
 }

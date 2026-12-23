@@ -277,7 +277,6 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             {
                 Progress = feedback,
                 ConfigurationOverride = deviceConfig,
-                AnalogChannelNumbers = RecordedAnalog(recordedChannels),
             };
 
             _logger.Information(
@@ -302,19 +301,29 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 throw new SdCardLogFromAnotherDeviceException(fileName, mismatch.FileSerialNumber, device.DeviceSerialNo);
             }
 
-            if (parseOptions.AnalogChannelNumbers is { } analog
-                && await AnalogWidthAsync(logSession, ct) is var width
-                && !RecordFits(width, analog))
+            // The width is measured on a parse without the record. Core leaves out the values of an
+            // entry that holds fewer than the channel list it was given (daqifi-core#1272), so a
+            // record that is too large would hide the values that show it does not fit.
+            if (RecordedAnalog(recordedChannels) is { } analog)
             {
-                // A record of another size cannot be the set that wrote the log. Parse again
-                // without it, so the values are named and scaled by position, and say so.
-                LogRecordDoesNotFit(logSession.FileName, width, analog);
-                fits = false;
-                fileStream.Position = 0;
-                logSession = await SdCardLogFile.ParseAsync(
-                    fileStream, downloadResult.FileName, parseOptions with { AnalogChannelNumbers = null }, ct);
+                var width = await AnalogWidthAsync(logSession, ct);
+                fits = RecordFits(width, analog);
+                if (fits)
+                {
+                    parseOptions = parseOptions with { AnalogChannelNumbers = analog };
+                    fileStream.Position = 0;
+                    logSession = await SdCardLogFile.ParseAsync(
+                        fileStream, downloadResult.FileName, parseOptions, ct);
+                }
+                else
+                {
+                    // A record of another size cannot be the set that wrote the log, so the values
+                    // stay named and scaled by position. Say so.
+                    LogRecordDoesNotFit(logSession.FileName, width, analog);
+                }
             }
-            else if (recordedChannels is not null)
+
+            if (fits && recordedChannels is not null)
             {
                 _channelStore.Bind(device.DeviceSerialNo, fileName, recordedChannels);
             }
@@ -622,12 +631,13 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// entry holds any or the log cannot be read that far.
     /// </summary>
     /// <remarks>
-    /// Core measures the width of a <c>.bin</c> log while it scans for the configuration
-    /// (daqifi-core#1100), but not of a CSV or JSON log, and not past the end of that scan. Then
-    /// the width is read from the first entry that holds analog values. The samples are re-read
-    /// from the start on each enumeration, so this costs only the read up to that entry. A file
-    /// that fails to parse here is reported as width 0; the import that follows meets the same
-    /// failure and handles it.
+    /// Core measures the width while it scans for the configuration (daqifi-core#1100), but not past
+    /// the end of that scan, and not of a CSV log with no header. Then the width is read from the
+    /// first entry that holds analog values. To test a record, give this a session that was parsed
+    /// without it: with a channel list, Core leaves out the values of an entry that is shorter than
+    /// the list. The samples are re-read from the start on each enumeration, so this costs only the
+    /// read up to that entry. A file that fails to parse here is reported as width 0; the import that
+    /// follows meets the same failure and handles it.
     /// </remarks>
     private static async Task<int> AnalogWidthAsync(SdCardLogSession logSession, CancellationToken ct)
     {
