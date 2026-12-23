@@ -31,13 +31,11 @@ public static class DeviceLostNotice
     /// <summary>
     /// The same after the device is connected again, on the desktop and on the phone. Core stops a
     /// stream that a board still runs when it connects, and that stop closes the log. It does not say
-    /// that the log is complete: the board can have lost its power. The log comes before the next start because Core 2.2.0 and older do not
-    /// switch the card off for a live stream over USB, and the board then writes that stream over the
-    /// last log (daqifi-core#1222).
+    /// that the log is complete: the board can have lost its power.
     /// </summary>
     public const string SdCardLogEndedText =
-        "The log on the SD card ended. Get it before you start again: open Logged Data, DAQiFi SD CARD. If the " +
-        "device lost its power, the log can stop at that time.";
+        "The log on the SD card ended. To get it, open Logged Data, DAQiFi SD CARD. If the device lost its power, " +
+        "the log can stop at that time.";
 
     /// <summary>What the drop did to the stream that was running.</summary>
     public enum RunOutcome

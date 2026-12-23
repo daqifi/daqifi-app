@@ -201,7 +201,7 @@ internal static partial class AvaloniaCapture
                 else if (action == "a cancelled import")
                 {
                     Pose(file, "Import", heading,
-                        $"You cancelled the import of {file}. Nothing was imported.\n\n{SdCardDownloadCancelledException.ReconnectAdvice}");
+                        "Imported 12 of 88 files.\n\nImport stopped: you cancelled it. The imported files are kept. You can import the remaining files one at a time from the file list.");
                 }
                 else if (action == "a good delete")
                 {

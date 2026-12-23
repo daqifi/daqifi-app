@@ -15,8 +15,7 @@ internal static partial class AvaloniaCapture
     // "Import Stopped" is the one text that says the batch did not finish. At 221x220 with 1.3x text
     // only "Import" showed (review of PR #1348). This check poses each title of an import in the full
     // phone shell. The title must show all of its text, and a line may end only between two words. The
-    // longest message, for a cancelled download, must wrap, and the page must scroll to its end: it
-    // says how to protect the last recording. It runs after CheckDeviceLogsFolderShows, which leaves
+    // long message of a stopped batch must wrap, and the page must scroll to its end. It runs after CheckDeviceLogsFolderShows, which leaves
     // DEVICE LOGS open. It saves no screen.
     private static void CheckImportNoticeTitleShows(MobileMainView mobile, Window host)
     {
@@ -33,7 +32,10 @@ internal static partial class AvaloniaCapture
         try
         {
             logs.ImportOutcomeMessage =
-                $"You cancelled the import of log_20261212_102426.bin (P001). Nothing was imported.\n\n{SdCardDownloadCancelledException.ReconnectAdvice}";
+                "Imported 12 of 88 files.\n\nImport stopped at log_20261212_102426.bin (P001): the device disconnected during the " +
+                "transfer. Connect the device and import the file again. The imported files are kept. You can import the " +
+                "remaining files one at a time from the file list.\n\nSome readings were left out. Keep these original files." +
+                "\n  • log_20261212_101112.bin (P001) — incomplete final record";
             foreach (var scale in new[] { FontScale.Min, FontScale.Max })
             {
                 FontScale.ApplyToApplication(scale);

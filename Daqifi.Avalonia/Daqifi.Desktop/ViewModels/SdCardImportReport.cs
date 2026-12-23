@@ -202,7 +202,6 @@ internal static class SdCardImportReport
         if (outcome.Cancelled)
         {
             yield return "Import stopped: you cancelled it." + importTheRest;
-            if (outcome.CancelledDuringDownload) { yield return SdCardDownloadCancelledException.ReconnectAdvice; }
         }
         else if (outcome.DisconnectedMidBatch)
         {
