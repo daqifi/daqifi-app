@@ -37,7 +37,7 @@ public sealed class UsbReplugReconnectorTests
     /// <summary>What the next connect reports.</summary>
     private DAQiFiConnectionStatus _connectStatus = DAQiFiConnectionStatus.Connected;
 
-    private UsbReplugReconnector NewReconnector(bool portNameOutlivesDevice = false) => new(
+    private UsbReplugReconnector NewReconnector() => new(
         () => _ports.ToList(),
         port =>
         {
@@ -68,8 +68,7 @@ public sealed class UsbReplugReconnectorTests
         },
         () => _connected,
         () => _now,
-        _ => new TaskCompletionSource().Task,
-        portNameOutlivesDevice);
+        _ => new TaskCompletionSource().Task);
 
     /// <summary>Runs the passes of <paramref name="time"/> on the scripted clock.</summary>
     private async Task Pass(UsbReplugReconnector reconnector, TimeSpan time)
@@ -126,26 +125,6 @@ public sealed class UsbReplugReconnectorTests
     }
 
     /// <summary>
-    /// A drop with the port still there (Core's five I/O faults under traffic) is not a replug where
-    /// the port name goes away with the device (macOS, Linux). The reconnector waits for the port to
-    /// go and come back.
-    /// </summary>
-    [Fact]
-    public async Task A_port_that_never_went_away_is_not_connected()
-    {
-        _ports.Add(Port);
-        var reconnector = NewReconnector();
-        reconnector.Watch(DroppedBoard(), _reconnected.Add, GaveUp);
-
-        await reconnector.PollOnceAsync();
-        await reconnector.PollOnceAsync();
-
-        Assert.Empty(_identified);
-        Assert.Empty(_connectAttempts);
-        Assert.True(reconnector.IsWatching);
-    }
-
-    /// <summary>
     /// Issue #1330: Windows keeps the port name in the list, two times after the replug, while the
     /// app runs. The board answers again after 5 s, and it is connected one time.
     /// </summary>
@@ -154,7 +133,7 @@ public sealed class UsbReplugReconnectorTests
     {
         _ports.Add(Port);
         _boardOnPort = null;
-        var reconnector = NewReconnector(portNameOutlivesDevice: true);
+        var reconnector = NewReconnector();
         reconnector.Watch(DroppedBoard(), _reconnected.Add, GaveUp);
 
         await Pass(reconnector, TimeSpan.FromSeconds(5));
@@ -174,12 +153,15 @@ public sealed class UsbReplugReconnectorTests
         Assert.False(reconnector.IsWatching);
     }
 
-    /// <summary>Issue #1330, run 1: the app finds the loss after the cable is in again.</summary>
+    /// <summary>
+    /// Issue #1330, run 1: the app finds the loss after the cable is in again. Core 2.4.0 also reports
+    /// a board that restarted when its port is back, on each OS (daqifi-core#1323).
+    /// </summary>
     [Fact]
     public async Task A_loss_found_after_the_board_is_back_connects_it()
     {
         _ports.AddRange([Port, Port]);
-        var reconnector = NewReconnector(portNameOutlivesDevice: true);
+        var reconnector = NewReconnector();
         reconnector.Watch(DroppedBoard(), _reconnected.Add, GaveUp);
 
         await reconnector.PollOnceAsync();
@@ -195,7 +177,7 @@ public sealed class UsbReplugReconnectorTests
     {
         _ports.Add(Port);
         _boardOnPort = null;
-        var reconnector = NewReconnector(portNameOutlivesDevice: true);
+        var reconnector = NewReconnector();
         reconnector.Watch(DroppedBoard(), _reconnected.Add, GaveUp);
 
         await Pass(reconnector, UsbReplugReconnector.Window);
@@ -214,7 +196,7 @@ public sealed class UsbReplugReconnectorTests
     {
         _ports.Add(Port);
         _boardOnPort = "SN-USB-888-B";
-        var reconnector = NewReconnector(portNameOutlivesDevice: true);
+        var reconnector = NewReconnector();
         reconnector.Watch(DroppedBoard(), _reconnected.Add, GaveUp);
 
         await reconnector.PollOnceAsync();
@@ -225,7 +207,7 @@ public sealed class UsbReplugReconnectorTests
     }
 
     /// <summary>
-    /// Issue #1330: repeated I/O faults with the cable in look like a replug on Windows. The board
+    /// Issue #1330: repeated I/O faults with the cable in look like a replug. The board
     /// always answers and always drops again at once. The pause before the next reconnect grows, and
     /// then the reconnector gives up.
     /// </summary>
@@ -233,7 +215,7 @@ public sealed class UsbReplugReconnectorTests
     public async Task A_board_that_drops_again_and_again_with_its_cable_in_is_not_connected_in_a_fast_loop()
     {
         _ports.Add(Port);
-        var reconnector = NewReconnector(portNameOutlivesDevice: true);
+        var reconnector = NewReconnector();
         var pauses = new List<TimeSpan>();
         var lastReconnect = _now;
         while (_gaveUp == 0)
@@ -265,7 +247,7 @@ public sealed class UsbReplugReconnectorTests
     public async Task A_drop_long_after_a_reconnect_has_no_pause()
     {
         _ports.Add(Port);
-        var reconnector = NewReconnector(portNameOutlivesDevice: true);
+        var reconnector = NewReconnector();
         reconnector.Watch(DroppedBoard(), _reconnected.Add, GaveUp);
         await reconnector.PollOnceAsync();
 
@@ -281,12 +263,10 @@ public sealed class UsbReplugReconnectorTests
     /// Review of PR #1335: a loose cable whose port really goes away, again and again. Each replug
     /// is connected, and no pause builds up.
     /// </summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_port_that_goes_away_again_and_again_is_connected_each_time(bool portNameOutlivesDevice)
+    [Fact]
+    public async Task A_port_that_goes_away_again_and_again_is_connected_each_time()
     {
-        var reconnector = NewReconnector(portNameOutlivesDevice);
+        var reconnector = NewReconnector();
         for (var replug = 1; replug <= 40; replug++)
         {
             _connected.Clear();
@@ -304,7 +284,7 @@ public sealed class UsbReplugReconnectorTests
         _connected.Clear();
         reconnector.Watch(DroppedBoard(), _reconnected.Add, GaveUp);
         await reconnector.PollOnceAsync();
-        Assert.Equal(portNameOutlivesDevice ? 41 : 40, _reconnected.Count);
+        Assert.Equal(41, _reconnected.Count);
         Assert.Equal(0, _gaveUp);
     }
 
@@ -313,7 +293,7 @@ public sealed class UsbReplugReconnectorTests
     public async Task A_port_seen_absent_connects_without_the_pause()
     {
         _ports.Add(Port);
-        var reconnector = NewReconnector(portNameOutlivesDevice: true);
+        var reconnector = NewReconnector();
         reconnector.Watch(DroppedBoard(), _reconnected.Add, GaveUp);
         await reconnector.PollOnceAsync();
 
