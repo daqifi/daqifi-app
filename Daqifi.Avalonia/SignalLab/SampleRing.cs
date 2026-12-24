@@ -16,6 +16,8 @@ public sealed class SampleRing
     private double[] _values;
     private long[] _ticks;
     private long _written;
+    private long _first;
+    private int _run;
 
     public SampleRing(int capacity)
     {
@@ -27,6 +29,25 @@ public sealed class SampleRing
     /// <summary>How many samples were written since the start.</summary>
     public long Written => Volatile.Read(ref _written);
 
+    /// <summary>The number of the oldest sample that can be read. The ones before it are lost, or are of the run before.</summary>
+    public long First => Volatile.Read(ref _first);
+
+    /// <summary>Changes with each <see cref="StartRun"/>.</summary>
+    public int Run => Volatile.Read(ref _run);
+
+    /// <summary>
+    /// The stream starts again: nobody reads the samples from before this any more. Their numbers stay, so a
+    /// reader keeps its position.
+    /// </summary>
+    public void StartRun()
+    {
+        lock (_gate)
+        {
+            Volatile.Write(ref _first, _written);
+            Volatile.Write(ref _run, _run + 1);
+        }
+    }
+
     public void Append(long ticks, double value)
     {
         lock (_gate)
@@ -35,6 +56,7 @@ public sealed class SampleRing
             _values[at] = value;
             _ticks[at] = ticks;
             Volatile.Write(ref _written, _written + 1);
+            if (_written - _first > _values.Length) { Volatile.Write(ref _first, _written - _values.Length); }
         }
     }
 
@@ -47,7 +69,7 @@ public sealed class SampleRing
         var ticks = new long[size];
         lock (_gate)
         {
-            for (var n = Math.Max(0, _written - _values.Length); n < _written; n++)
+            for (var n = _first; n < _written; n++)
             {
                 values[(int)(n & (size - 1))] = _values[(int)(n & (_values.Length - 1))];
                 ticks[(int)(n & (size - 1))] = _ticks[(int)(n & (_ticks.Length - 1))];
@@ -63,7 +85,7 @@ public sealed class SampleRing
     {
         lock (_gate)
         {
-            var count = (int)Math.Min(Math.Min(_written, _values.Length), values.Length);
+            var count = (int)Math.Min(_written - _first, values.Length);
             Copy(_written - count, count, values, ticks);
             return count;
         }
@@ -78,7 +100,7 @@ public sealed class SampleRing
         lock (_gate)
         {
             // Not past the newest one: a reader can have the position of a ring that the engine has forgotten.
-            position = Math.Clamp(position, _written - _values.Length, _written);
+            position = Math.Clamp(position, _first, _written);
             var count = (int)Math.Min(_written - position, values.Length);
             Copy(position, count, values, ticks);
             position += count;
