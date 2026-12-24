@@ -728,6 +728,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // wrapper or from the dropped wrapper of an earlier connect. If that release does not end
         // in time, fail with a reason the user can retry rather than race the closing port.
         _connectionLost = false;
+        LostToOtherProgram = OtherProgramUse.None;
         if (!PendingReleaseOfThisEndpoint().Wait(ReleaseWaitBeforeConnect))
         {
             LastConnectError = new TimeoutException(
@@ -1320,6 +1321,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return;
         }
 
+        ReportConnectionLost(e.CurrentState == DeviceState.Lost ? "connection lost" : "connection failed");
+    }
+
+    /// <summary>Marks the connection as gone and tells the app why.</summary>
+    private void ReportConnectionLost(string reason)
+    {
         // Before ConnectionLost below: the teardown that event starts releases off the UI thread
         // (#890, see ReleaseConnectionPart).
         _connectionLost = true;
@@ -1328,8 +1335,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         RaiseIsConnectedChanged();
 
-        var reason = e.CurrentState == DeviceState.Lost ? "connection lost" : "connection failed";
-        AppLogger.Instance.Warning($"DAQiFi device {DisplayIdentifier} {reason} unexpectedly.");
+        AppLogger.Instance.Warning($"DAQiFi device {DisplayIdentifier} disconnected unexpectedly ({reason}).");
 
         // Raised last, and OUTSIDE the UI-thread marshal, on purpose. The subscriber that matters
         // (ConnectionManager) disposes this device's Core device and its transport, and it does its
