@@ -26,6 +26,7 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     private readonly List<string> _commands = [];
     private readonly Queue<byte> _answers = new();
     private bool _closed;
+    private bool _failsWrites;
     private volatile Task<int>? _asyncRead;
 
     /// <summary>
@@ -69,6 +70,12 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
             Monitor.PulseAll(_gate);
         }
     }
+
+    /// <summary>
+    /// When true, each write fails as it does once the USB cable is out. The link still reads as
+    /// connected, because a transport sees an unplug later than the write does.
+    /// </summary>
+    public bool FailsWrites { get => Volatile.Read(ref _failsWrites); set => Volatile.Write(ref _failsWrites, value); }
 
     public Stream Stream => this;
 
@@ -144,6 +151,11 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
 
     public override void Write(byte[] buffer, int offset, int count)
     {
+        if (FailsWrites)
+        {
+            throw new IOException("The cable is out.");
+        }
+
         lock (_gate)
         {
             foreach (var b in buffer.AsSpan(offset, count))

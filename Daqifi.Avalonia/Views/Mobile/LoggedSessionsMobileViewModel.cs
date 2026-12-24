@@ -954,7 +954,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// Opens the session that an SD import made (#1214), from the list as it is now. The import's
     /// notice can stay up while the user deletes that session and records a new one with the same
     /// ID, so the session is found by its ID and its recording, and a session that is gone opens
-    /// nothing and says so.
+    /// nothing and says so. An export, a share or a delete that runs is waited for, as on the
+    /// desktop, because the list cannot be read until it ends.
     /// </summary>
     /// <param name="imported">The session that the import made.</param>
     /// <param name="isShown">Whether the user is still on the page after the reload; if not, nothing opens.</param>
@@ -967,6 +968,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         }
         else
         {
+            while (IsBusy) { await WhenIdleAsync(); }
             await LoadSessionsAsync(keepOperationResult: true);
         }
 
@@ -980,6 +982,32 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         {
             StatusMessage = ImportedSessionGone;
         }
+    }
+
+    /// <summary>
+    /// Completes when <see cref="IsBusy"/> goes false. The caller looks again after the await: the
+    /// next operation can start before it runs.
+    /// </summary>
+    private Task WhenIdleAsync()
+    {
+        var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(IsBusy) && !IsBusy)
+            {
+                PropertyChanged -= OnChanged;
+                idle.TrySetResult();
+            }
+        }
+
+        PropertyChanged += OnChanged;
+        if (!IsBusy)
+        {
+            PropertyChanged -= OnChanged;
+            idle.TrySetResult();
+        }
+
+        return idle.Task;
     }
 
     /// <summary>The listed session that is the recording <paramref name="imported"/>, or null.</summary>

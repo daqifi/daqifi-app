@@ -172,8 +172,8 @@ public partial class ConnectionManager : ObservableObject
             }
 
             // When the update ends, reconcile the device whose teardown we suppressed during the flash.
-            // On a successful flash Core reconnected it (IsConnected == true) and there's nothing to do;
-            // but on a failed reconnect (e.g. a JumpingToApplication timeout) it is still in ConnectedDevices with
+            // On a successful flash Core reconnected it (IsConnected == true) and it only needs its
+            // selected channels again; but on a failed reconnect (e.g. a JumpingToApplication timeout) it is still in ConnectedDevices with
             // a dead transport, so without this it would show as connected forever and block a clean
             // reconnect. Tear it down now, matching the normal disconnect path (issue #738 follow-up).
             if (previous != null && value == null)
@@ -187,7 +187,8 @@ public partial class ConnectionManager : ObservableObject
 
     /// <summary>
     /// After a firmware update ends, tears down the just-updated device iff Core's post-flash reconnect
-    /// left it disconnected. A successful update reconnects the device (no-op here); a failed one leaves
+    /// left it disconnected. A successful update reconnects the device, which then only gets its
+    /// selected channels back (<see cref="TurnOnSelectedChannelsAgain"/>); a failed one leaves
     /// a stale entry the desktop's teardown paths deliberately skipped during the flash, so reconcile it
     /// exactly as a normal disconnect would (unsubscribe channels, Disconnect). Teardown ONLY — see the
     /// note below on why the port does not raise the generic disconnect alarm here.
@@ -208,9 +209,15 @@ public partial class ConnectionManager : ObservableObject
             // clear that queued this and now (rapid consecutive updates). If so, defer to that update
             // rather than tearing down a device that is being flashed again — the same #738 invariant
             // the ConnectionLost teardown (OnDeviceConnectionLost) guards. Also nothing to do if it
-            // reconnected cleanly or was already removed by another path.
-            if (IsDeviceBeingUpdated(device) || !ConnectedDevices.Contains(device) || device.IsConnected)
+            // was already removed by another path.
+            if (IsDeviceBeingUpdated(device) || !ConnectedDevices.Contains(device))
             {
+                return;
+            }
+
+            if (device.IsConnected)
+            {
+                TurnOnSelectedChannelsAgain(device);
                 return;
             }
 
@@ -224,6 +231,38 @@ public partial class ConnectionManager : ObservableObject
 
             Disconnect(device);
         });
+    }
+
+    /// <summary>
+    /// Turns on again, on the board, the channels the logger holds for <paramref name="device"/>. The
+    /// firmware starts with every channel off, and an update restarts the board behind the same device
+    /// object, so no connect restores the selection. Without this a digital channel still showed as
+    /// on but gave no data, and START with only the old selection was refused by the board.
+    /// </summary>
+    /// <remarks>
+    /// Harmless for a board that did not restart: it gets the set it already has. Best effort: a
+    /// failure is logged, and the user can still pick channels by hand. The guard on the app services
+    /// is the one in <see cref="RestoreChannelSet"/>.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    private void TurnOnSelectedChannelsAgain(IStreamingDevice device)
+    {
+        if (_subscribedChannels == null && App.ServiceProvider is null) { return; }
+
+        try
+        {
+            var subscribed = SubscribedChannels();
+            var channels = device.DataChannels.Where(subscribed.Contains).ToList();
+            if (channels.Count == 0) { return; }
+
+            device.AddChannels(channels);
+            AppLogger.Instance.Information(
+                $"Turned on {channels.Count} selected channel(s) of {device.DeviceDisplayName} again after the firmware update.");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Could not turn on the selected channels of {device.DeviceDisplayName} after the firmware update.");
+        }
     }
 
     /// <summary>
