@@ -2,6 +2,7 @@
 
 using Daqifi.Desktop.Channel;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using System.Data.Common;
 using System.Runtime.InteropServices;
 
@@ -111,6 +112,32 @@ internal static class SampleChunkStore
         }
     }
 
+    /// <summary>The IDs of the recordings in this store.</summary>
+    internal static List<int> ReadSessionIds(LoggingContext context)
+    {
+        context.Database.OpenConnection();
+        try
+        {
+            var connection = context.Database.GetDbConnection();
+            var ids = new List<int>();
+            if (!Exists(connection)) { return ids; }
+            using var command = Command(connection, $"SELECT DISTINCT LoggingSessionID FROM {ChannelTable}");
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) { ids.Add(reader.GetInt32(0)); }
+            return ids;
+        }
+        finally
+        {
+            context.Database.CloseConnection();
+        }
+    }
+
+    /// <summary>The number of samples that the database has of a recording, whichever store they are in.</summary>
+    internal static long CountSamples(LoggingContext context, int sessionId) =>
+        ReadTotals(context.Database.GetDbConnection(), sessionId).TryGetValue(sessionId, out var chunked)
+            ? chunked.Rows
+            : context.Samples.LongCount(s => s.LoggingSessionID == sessionId);
+
     /// <summary>
     /// Adds the samples of one recording, in the transaction that the caller started and commits. After an
     /// exception, the caller must roll back. Call <see cref="Merge"/> after the commit.
@@ -131,6 +158,12 @@ internal static class SampleChunkStore
         var streams = new SortedDictionary<int, List<(long Ticks, int Channel, double Value)>>();
         foreach (var sample in samples)
         {
+            // Every reader makes a DateTime of a stored time. No time of the app can be outside of its range.
+            if (sample.TimestampTicks < DateTime.MinValue.Ticks || sample.TimestampTicks > DateTime.MaxValue.Ticks || double.IsNaN(sample.Value))
+            {
+                throw new InvalidOperationException("Cannot store a sample with no value or no time.");
+            }
+
             var (id, stream) = channels.Of(sample);
             if (!streams.TryGetValue(stream, out var rows)) { streams[stream] = rows = []; }
             rows.Add((sample.TimestampTicks, id, sample.Value));

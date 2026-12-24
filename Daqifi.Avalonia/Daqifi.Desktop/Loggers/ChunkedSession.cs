@@ -141,6 +141,27 @@ internal sealed class ChunkedSession : IDisposable
         }
     }
 
+    /// <summary>
+    /// The number of different (time, device, channel) positions, which is the number of values in an exported
+    /// file: a device can send one time two times.
+    /// </summary>
+    internal long CountPositions()
+    {
+        var numbers = Channels
+            .Select(channel => (channel.Label.DeviceName, channel.Label.DeviceSerialNo, channel.Label.ChannelName))
+            .ToList();
+        var positionOf = numbers.Select(number => numbers.IndexOf(number)).ToArray();
+        var seen = new HashSet<int>();
+        long count = 0, ticks = long.MinValue;
+        for (var rows = ReadRows(); rows.Read();)
+        {
+            if (rows.Ticks != ticks) { seen.Clear(); ticks = rows.Ticks; }
+            if (seen.Add(positionOf[rows.Channel])) { count++; }
+        }
+
+        return count;
+    }
+
     /// <summary>The summaries again, from the samples of a chunk whose stored ones are damaged.</summary>
     private SampleChunkSummary[] SummariesOfData(long chunkId)
     {
