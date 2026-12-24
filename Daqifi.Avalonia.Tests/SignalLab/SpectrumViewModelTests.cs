@@ -51,6 +51,25 @@ public class SpectrumViewModelTests
         Assert.InRange(found, 0, 9);
     }
 
+    /// <summary>A tone beside the place of a harmonic is a tone of its own, and part of the noise. A bin is 0.24 Hz.</summary>
+    [Theory]
+    [InlineData(100.0, true)]
+    [InlineData(100.4, false)]
+    [InlineData(99.6, false)]
+    [InlineData(101.0, false)]
+    public void ToneBesideAHarmonic_IsNoHarmonic(double hz, bool isHarmonic)
+    {
+        foreach (var window in new[] { WindowKind.Hann, WindowKind.BlackmanHarris, WindowKind.FlatTop })
+        {
+            var frame = Frame(Sum(Tone(50, 1), Tone(hz, 0.05), Signals.Noise(Length, 0.0005, 1)), window);
+            Assert.Equal(isHarmonic, frame.Harmonics!.HasFound);
+            Assert.InRange(frame.Harmonics.SignalToNoise, isHarmonic ? 60 : 25.5, isHarmonic ? 66 : 26.5);
+            _spectrum.ShowRecorded(frame);
+            Assert.Equal(isHarmonic ? "×2" : "", _spectrum.Peaks[1].Order);
+            Assert.Equal(!isHarmonic, _spectrum.Thd.StartsWith('<'));
+        }
+    }
+
     /// <summary>With no window the side lobes of the sine cover the noise everywhere.</summary>
     [Fact]
     public void Noise_IsNoNumber_WhenTheWindowHidesIt()

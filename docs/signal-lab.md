@@ -42,7 +42,8 @@ Five rules hold the design together:
   gap. A frame that contains a gap is not transformed: the view says how many samples it waits for.
 - A peak is interpolated between bins, so the readout is finer than the bin width.
 - `Harmonics` tells how pure the largest peak is. THD has the harmonics to the tenth one or to half of the sample rate.
-  A harmonic counts when it has 4 times the power of the noise beside it and of the side lobes at its place. When none does, THD is an
+  A harmonic counts when it has 4 times the power of the noise beside it and of the side lobes at its place, and is less than
+  one bin from that place. Another tone near it is part of the noise. When none does, THD is an
   upper limit. The noise is all the rest: the bins under a tone get the noise of the bins beside them. A harmonic above
   half of the rate folds back to another frequency, and is in the noise. With peak hold there are no such numbers.
 - `Spectrogram` keeps how the spectrum changes: 600 columns of 50 ms for live samples, or 600 columns for the part of a
