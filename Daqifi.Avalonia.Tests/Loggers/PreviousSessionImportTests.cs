@@ -130,6 +130,20 @@ public sealed class PreviousSessionImportTests : IDisposable
             $"SELECT COUNT(*) FROM Samples WHERE LoggingSessionID = {imported[1]} AND DeviceSerialNo = 'SN-TEST' AND Type = 1"));
     }
 
+    /// <summary>The import copies rows. A compact recording has only its marker there, which is not a recording.</summary>
+    [Fact]
+    public async Task The_marker_of_a_compact_recording_is_not_imported_as_a_recording()
+    {
+        CreatePreviousDatabase();
+        AddPreviousSession(1, "2026-03-29 18:51:41", "Compact", 1);
+        Execute(_previous, $"UPDATE Samples SET ChannelName = '{SampleChunkStore.MarkerChannel}'");
+        Assert.False(Import().HasSessionsToImport());
+
+        AddPreviousSession(2, "2026-06-19 00:00:20", "In rows", 2, 3);
+        Assert.Single((await RunImport()).Imported);
+        Assert.Equal("In rows", Scalar<string>(_current, "SELECT Name FROM Sessions"));
+    }
+
     /// <summary>
     /// #693 review: each copy is a new recording in this database, so it gets its own identity (the
     /// earlier version's schema has none to copy). A delete compares it, so a copy without one, or

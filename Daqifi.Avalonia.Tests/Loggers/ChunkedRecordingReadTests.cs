@@ -261,8 +261,8 @@ public sealed class ChunkedRecordingReadTests : IDisposable
         using (var context = _contexts.CreateDbContext())
         {
             context.Sessions.Add(new LoggingSession(3, "Empty"));
-            // A crash left it with no count, and then an older build saved the count of its rows: 0.
-            context.Sessions.Add(new LoggingSession(4, "Counted by an older build") { SampleCount = 0 });
+            // A crash left it with no count, and then an older build saved the count of its rows: 1.
+            context.Sessions.Add(new LoggingSession(4, "Counted by an older build") { SampleCount = 1 });
             context.SaveChanges();
         }
 

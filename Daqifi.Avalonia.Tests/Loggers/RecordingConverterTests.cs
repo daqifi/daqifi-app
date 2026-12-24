@@ -79,7 +79,7 @@ public sealed class RecordingConverterTests : IDisposable
         for (var i = 0; i < 10; i++) { Assert.True(await rows.MoveNextAsync()); }
         Assert.Equal(ConversionResult.Converted, Convert(2));
         await PurgeEnds();
-        Assert.Empty(ReadRows(2));
+        Assert.Single(ReadRows(2)); // the marker
         var read = 10;
         while (await rows.MoveNextAsync()) { read++; }
         await rows.DisposeAsync();
@@ -202,7 +202,7 @@ public sealed class RecordingConverterTests : IDisposable
         Assert.Equal(ConversionResult.NotFinished, converter.Convert(1, default));
         Assert.Equal(before, ReadChunks(1));
         await PurgeEnds();
-        Assert.Equal(2000, ReadRows(1).Count); // the purge did not come before the second conversion
+        Assert.Equal(2001, ReadRows(1).Count); // with the marker: the purge did not come before the second conversion
 
         Execute("DROP TRIGGER KeepRows");
         await PurgeEnds();
@@ -494,7 +494,7 @@ public sealed class RecordingConverterTests : IDisposable
 
     private void AssertCompact(int id, List<(string, string, string, long, long)> expected)
     {
-        Assert.Empty(ReadRows(id));
+        Assert.Equal([SampleChunkStore.MarkerChannel], ReadRows(id).Select(row => row.Item2));
         Assert.Equal(expected, ReadChunks(id));
     }
 
