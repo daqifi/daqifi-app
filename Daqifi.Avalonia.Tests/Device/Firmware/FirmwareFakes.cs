@@ -328,6 +328,8 @@ internal class FakeFirmwareUpdateHost : IFirmwareUpdateHost
     /// <summary>Replaces the list, so a check that is still running keeps the one it read.</summary>
     public void SetConnectedDevices(params DesktopStreamingDevice[] devices) => ConnectedDevices = [.. devices];
 
+    public bool RefusedDuringSdCardTransfer() => false;
+
     public void ShowFirmwareError(string message) => ErrorMessages.Add(message);
 
     public virtual void ShowFirmwareUpdateSucceeded(string message) => SuccessMessages.Add(message);

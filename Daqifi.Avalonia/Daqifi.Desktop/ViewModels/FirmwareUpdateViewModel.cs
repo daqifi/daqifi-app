@@ -310,7 +310,7 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     {
         // The button is disabled during a run (#699); this is the backstop for any other route.
         if (_shell.RefusedDuringRun("Cannot Update Firmware", FirmwareLockedByRunMessage)
-            || _shell.RefusedDuringSdCardTransfer("Cannot Update Firmware", FirmwareLockedBySdCardTransferMessage))
+            || IsRefusedDuringSdCardTransfer())
         {
             return Task.CompletedTask;
         }
@@ -433,6 +433,11 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// <summary>The shared, bound notification collection the coordinator mutates.</summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.Notifications
     ObservableCollection<Notifications> IFirmwareUpdateHost.Notifications => _notifications.Notices;
+
+    bool IFirmwareUpdateHost.RefusedDuringSdCardTransfer() => IsRefusedDuringSdCardTransfer();
+
+    private bool IsRefusedDuringSdCardTransfer() =>
+        _shell.RefusedDuringSdCardTransfer("Cannot Update Firmware", FirmwareLockedBySdCardTransferMessage);
 
     /// <summary>Routes the in-progress-update flag to the connection manager.</summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.DeviceBeingUpdated
