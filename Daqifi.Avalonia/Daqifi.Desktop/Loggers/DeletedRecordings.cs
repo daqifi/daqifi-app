@@ -20,24 +20,33 @@ namespace Daqifi.Desktop.Logger;
 /// </remarks>
 internal static class DeletedRecordings
 {
-    // The value: whether the delete is committed.
+    // The value: whether the delete is committed. False while it runs.
     private static readonly ConcurrentDictionary<(string Database, int Id), bool> Ids = new();
 
     /// <summary>
-    /// Call it before the delete. No recording gets the ID from now on, so none can get it between the
-    /// commit and <see cref="Deleted"/>. If the delete fails, nothing else changes.
+    /// Call it before the transaction of a delete. No recording gets the ID from now on, and the writer stores nothing for it.
+    /// If the delete does not commit, the end of the result takes that back.
     /// </summary>
-    internal static void Deleting(DbConnection connection, int sessionId) => Ids.TryAdd((Database(connection), sessionId), false);
+    internal static Deletion Begin(DbConnection connection, int sessionId) => new((Database(connection), sessionId));
 
-    /// <summary>Call it after the commit of the delete.</summary>
-    internal static void Deleted(DbConnection connection, int sessionId) => Ids[(Database(connection), sessionId)] = true;
-
-    /// <summary>The deleted ones of <paramref name="sessionIds"/>.</summary>
-    internal static HashSet<int> Among(DbConnection connection, IEnumerable<int> sessionIds)
+    /// <summary>
+    /// The deleted ones of <paramref name="sessionIds"/>, or null while a delete of one of them runs. Call it in the
+    /// write transaction that stores their samples: then no delete can commit, and no import can take an ID, before
+    /// the samples are stored.
+    /// </summary>
+    internal static HashSet<int>? Among(DbConnection connection, IEnumerable<int> sessionIds)
     {
         if (Ids.IsEmpty) { return []; }
         var database = Database(connection);
-        return sessionIds.Where(id => Ids.TryGetValue((database, id), out var isDeleted) && isDeleted).ToHashSet();
+        var deleted = new HashSet<int>();
+        foreach (var id in sessionIds)
+        {
+            if (!Ids.TryGetValue((database, id), out var isCommitted)) { continue; }
+            if (!isCommitted) { return null; }
+            deleted.Add(id);
+        }
+
+        return deleted;
     }
 
     /// <summary>The ID for a new recording: <paramref name="free"/>, or the first one after it that is not here.</summary>
@@ -46,6 +55,34 @@ internal static class DeletedRecordings
         var database = Database(connection);
         while (Ids.ContainsKey((database, free))) { free++; }
         return free;
+    }
+
+    internal sealed class Deletion : IDisposable
+    {
+        private readonly (string Database, int Id) _key;
+        private readonly bool _wasDeleted;
+        private bool _isCommitted;
+
+        internal Deletion((string Database, int Id) key)
+        {
+            _key = key;
+            _wasDeleted = Ids.TryGetValue(key, out var isCommitted) && isCommitted; // and an import got the ID after that
+            Ids[key] = false;
+        }
+
+        /// <summary>Call it after the commit of the delete.</summary>
+        internal void Committed()
+        {
+            _isCommitted = true;
+            Ids[_key] = true;
+        }
+
+        public void Dispose()
+        {
+            if (_isCommitted) { return; }
+            if (_wasDeleted) { Ids[_key] = true; }
+            else { Ids.TryRemove(_key, out _); }
+        }
     }
 
     // Not connection.DataSource: an open connection gives the path that SQLite resolved, and a closed one the path that

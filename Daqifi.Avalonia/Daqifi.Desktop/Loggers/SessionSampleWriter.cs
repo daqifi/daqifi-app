@@ -388,12 +388,13 @@ public sealed class SessionSampleWriter : IDisposable
 
                     using (var context = _loggingContext.CreateDbContext())
                     {
-                        // A delete that commits after this makes the insert fail, and the retry comes here again.
-                        DropDeletedRecordings(context, samples);
-                        _pendingRetryCount = samples.Count;
-
                         // Start a new transaction for the insert
                         using var transaction = context.Database.BeginTransaction();
+
+                        // The transaction has the write lock, so no delete commits and no import takes an ID after this.
+                        if (!DropDeletedRecordings(context, samples)) { continue; }
+                        _pendingRetryCount = samples.Count;
+
                         // Perform the insert
                         if (samples.Count > 0) { context.InsertSamples(samples); }
 
@@ -464,17 +465,20 @@ public sealed class SessionSampleWriter : IDisposable
     #endregion
 
     /// <summary>Removes the samples of the recordings that the user deleted (<see cref="DeletedRecordings"/>).</summary>
-    private void DropDeletedRecordings(LoggingContext context, List<DataSample> samples)
+    /// <returns>False while a delete waits for the write lock: give the lock back, and try again.</returns>
+    private bool DropDeletedRecordings(LoggingContext context, List<DataSample> samples)
     {
         var deleted = DeletedRecordings.Among(
             context.Database.GetDbConnection(), _unsavedBySession.Where(session => Volatile.Read(ref session.Value.Value) > 0).Select(session => session.Key));
-        if (deleted.Count == 0) { return; }
+        if (deleted is null) { return false; }
+        if (deleted.Count == 0) { return true; }
 
         var dropped = samples.Where(sample => deleted.Contains(sample.LoggingSessionID)).ToList();
-        if (dropped.Count == 0) { return; }
+        if (dropped.Count == 0) { return true; }
         samples.RemoveAll(sample => deleted.Contains(sample.LoggingSessionID));
         Settle(dropped);
         _appLogger.Information($"Dropped {dropped.Count} samples that were not stored yet, of deleted recording(s) {string.Join(", ", deleted)}.");
+        return true;
     }
 
     /// <summary>Takes samples that need no save any more off <see cref="_unsavedBySession"/>.</summary>

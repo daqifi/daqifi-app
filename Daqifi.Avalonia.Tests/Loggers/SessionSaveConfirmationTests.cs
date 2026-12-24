@@ -1,6 +1,7 @@
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Loggers;
 using Daqifi.Desktop.Models;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
@@ -381,6 +382,38 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         Assert.False(_writer.HasUnsavedSamples, "The writer still holds samples that it cannot store.");
     }
 
+    /// <summary>
+    /// Review of PR #1505: the delete, its purge and an import that gets the ID all come between the start of the writer's retry and
+    /// its transaction. The import must not get the samples of the deleted recording.
+    /// </summary>
+    [Fact]
+    public async Task An_import_that_gets_the_id_of_a_deleted_recording_gets_no_sample_of_it()
+    {
+        _manager.IsPreview = false;
+        _manager.Active = true;
+        var session = _manager.Session;
+        _writerContexts.Fail = true;
+        Sample(1);
+        Sample(2);
+        _manager.Active = false; // STOP while the writer cannot commit
+        Assert.Null(await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(20)));
+
+        LoggingSession? import = null;
+        _writerContexts.Opened = () =>
+        {
+            _writerContexts.Opened = null;
+            var logger = new RecordingAppLogger();
+            new SessionDataRepository(_contexts, logger).DeleteSession(session);
+            DeletedSamplePurge.Request(_contexts, logger).Wait(TimeSpan.FromSeconds(20));
+            import = new ImportedSessionStore(_contexts, logger).Create("Import", DateTime.Now);
+        };
+        _writerContexts.Fail = false;
+
+        Assert.True(_writer.WaitForIdle(TimeSpan.FromSeconds(20)));
+        Assert.Equal(session.ID, import!.ID);
+        Assert.Empty(StoredValues(import.ID));
+    }
+
     /// <summary>A delete that did nothing drops no sample: the writer stores them when it can.</summary>
     [Fact]
     public async Task A_refused_delete_costs_no_sample()
@@ -478,9 +511,19 @@ public sealed class SessionSaveConfirmationTests : IDisposable
             set => _fail = value;
         }
 
-        public LoggingContext CreateDbContext() => _fail
-            ? throw new IOException("The process cannot access the file because it is being used by another process.")
-            : new LoggingContext(TestDatabase.Options(databasePath));
+        /// <summary>Runs when the writer has opened its connection, before its transaction.</summary>
+        public Action? Opened { get; set; }
+
+        public LoggingContext CreateDbContext()
+        {
+            if (_fail) { throw new IOException("The process cannot access the file because it is being used by another process."); }
+            var context = new LoggingContext(TestDatabase.Options(databasePath));
+            context.Database.GetDbConnection().StateChange += (_, change) =>
+            {
+                if (change.CurrentState == System.Data.ConnectionState.Open) { Opened?.Invoke(); }
+            };
+            return context;
+        }
     }
 
     private sealed class TestChannel : AbstractChannel
