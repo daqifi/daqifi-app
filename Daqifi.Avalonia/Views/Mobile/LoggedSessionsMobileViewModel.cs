@@ -1237,6 +1237,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         try
         {
             await Task.Run(() => repo.DeleteSession(session));
+            GiveSpaceBack(repo);
             RemoveListed(session.ID);
             StatusMessage = "Session deleted.";
             OnPropertyChanged(nameof(HasSessions));
@@ -1260,6 +1261,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             IsBusy = false;
         }
     }
+
+    /// <summary>
+    /// Lets the background purge also make the database file smaller, when nothing writes (#1039). The
+    /// delete does not wait for it.
+    /// </summary>
+    private void GiveSpaceBack(SessionDataRepository repo) =>
+        _ = repo.WhenDeletedSamplesRemoved(
+            new DeletedSamplePurge.IdleStore(_sessionStore, static () => WhyLoggingBlocksDeleteAll() is not null));
 
     /// <summary>Refuses a one-session delete while logging is active, saying why on the status line.</summary>
     private bool RefusedWhileLogging()
@@ -1364,6 +1373,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 }
                 return succeeded;
             });
+
+            GiveSpaceBack(repo);
 
             foreach (var session in deleted) { RemoveListed(session.ID); }
             OnPropertyChanged(nameof(HasSessions));

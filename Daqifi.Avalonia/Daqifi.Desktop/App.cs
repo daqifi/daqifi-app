@@ -493,7 +493,8 @@ public static class App
 
             // Same as the desktop path. Never throws.
             DatabaseMigrator.EnableWriteAheadLog(databasePath);
-            DeletedSamplePurge.Request(contexts, AppLogger.Instance);
+            DeletedSamplePurge.Request(contexts, AppLogger.Instance,
+                new DeletedSamplePurge.IdleStore(SessionStoreGate.Phone, () => LoggingManager.IsAppWritingSession));
             OldRecordings.StartIfTurnedOn(contexts, AppLogger.Instance);
             StartupTimeline.Mark("database migrated");
         }

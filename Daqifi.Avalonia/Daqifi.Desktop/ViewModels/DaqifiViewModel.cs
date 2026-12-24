@@ -651,6 +651,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                     // #1181: a recording that a crash cut looks like any other in the list.
                     RecordingMarker.ReportCut(GetLoggingContextFactory(), AddAppNotification);
 
+                    // After the list above, which writes on this thread: lets the purge that App started
+                    // rewrite a database from before #1039, when nothing writes.
+                    _ = DeletedSamplePurge.Request(GetLoggingContextFactory(), _appLogger,
+                        new DeletedSamplePurge.IdleStore(_sessionStore, () => LoggingManager.IsAppWritingSession));
+
                     // Firewall configuration requires administrator rights. Only attempt it
                     // on an elevated, non-test launch (production). Un-elevated runs (the UI
                     // test harness or a normal non-admin Debug launch) cannot change firewall
@@ -1326,6 +1331,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         FriendlyNameApplied = false;
         FriendlyNameError = null;
 
+        if (IsDeviceSetupLockedByRun)
+        {
+            FriendlyNameError = "Stop streaming before you save the name.";
+            return;
+        }
+
         var device = SelectedDevice;
         if (device == null)
         {
@@ -1394,10 +1405,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// SAVE NAME is enabled only for a name the device will accept, so an invalid name cannot be
     /// submitted. The device checks stay in <see cref="SetFriendlyName"/>, which explains them.
     /// It is also disabled while the box holds the name the device already has (issue #1150): a
-    /// save would change nothing.
+    /// save would change nothing. And it is disabled during a run: firmware 3.10.0 and later refuse a
+    /// new name while the device streams, and the app does not read that answer.
     /// </summary>
     private bool CanSetFriendlyName() =>
         CanUseDeviceCommands()
+        && !IsDeviceSetupLockedByRun
         && FriendlyNameRule.Describe(TrimmedPendingFriendlyName) is null
         && TrimmedPendingFriendlyName != (SelectedDevice?.FriendlyName?.Trim() ?? string.Empty);
 
@@ -1453,6 +1466,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
         OnPropertyChanged(nameof(IsDeviceSetupLockedByRun));
         NetworkSettings.ApplyCommand.NotifyCanExecuteChanged();
+        SetFriendlyNameCommand.NotifyCanExecuteChanged();
         Firmware.UploadFirmwareCommand.NotifyCanExecuteChanged();
         Firmware.UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged();
     }
@@ -1552,6 +1566,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         if (!ReferenceEquals(oldValue, newValue))
         {
             Firmware.CancelFirmwareUpdatePreparation();
+            // "Name saved" belongs to the device that was written, not to the one shown now.
+            CancelAndDisposeFriendlyNameAppliedCts();
+            FriendlyNameApplied = false;
         }
 
         if (oldValue is INotifyPropertyChanged oldNotifier)

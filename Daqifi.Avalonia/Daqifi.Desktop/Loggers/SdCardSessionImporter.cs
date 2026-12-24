@@ -701,7 +701,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// known only at the end of the log, so their rows are written in a second pass over it, which
     /// runs only when there is such a bit.</para>
     /// <para>Time points (#800). In a log with analog values, an entry with no analog values gets no
-    /// digital row either, so every channel has one row per analog time point.</para>
+    /// digital row either, so no channel has a row between the analog time points. An analog entry
+    /// with no digital data gets no digital row, as in a live recording and in the CSV export of Core
+    /// (daqifi-core#1290): the log does not say what the lines were.</para>
     /// </remarks>
     private async Task WriteSamplesAsync(
         SdCardSampleWriter writer,
@@ -774,7 +776,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     $"SD card file '{logSession.FileName}': {digitalOnlyEntries:N0} " +
                     $"entr{(digitalOnlyEntries == 1 ? "y" : "ies")} held digital data " +
                     $"and no analog values (first at {firstDigitalOnlyEntry:O}); they got no digital rows, " +
-                    "so every channel has one row per analog time point.");
+                    "so no channel has a row between the analog time points.");
             }
 
             if (digitalChannels == null && digitalBitsSeen != 0)
