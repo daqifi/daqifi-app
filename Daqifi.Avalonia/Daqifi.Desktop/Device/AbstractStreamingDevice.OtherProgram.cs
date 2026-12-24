@@ -1,6 +1,3 @@
-using Daqifi.Core.Communication.Producers;
-using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
-
 namespace Daqifi.Desktop.Device;
 
 /// <summary>
@@ -16,11 +13,19 @@ namespace Daqifi.Desktop.Device;
 // Downstream-only: no upstream counterpart.
 public abstract partial class AbstractStreamingDevice
 {
+    /// <summary>When the last frame of a live stream came, or that stream started, in milliseconds of the system.</summary>
+    private long _ownStreamSeenAt;
+
     /// <summary>
-    /// The last question of <see cref="AskOtherProgramUseAsync"/> went out during a stream of this app,
-    /// and its frames can hide the answer. See <see cref="LateAnswerHasPassed"/>.
+    /// How long after a frame the stream of this app still counts as running now: two sample periods,
+    /// and at least one second.
     /// </summary>
-    private volatile bool _askedDuringOwnStream;
+    internal static long OwnStreamLimitMilliseconds(int rateHz) => Math.Max(1000, 2000 / Math.Max(1, rateHz));
+
+    /// <summary>The live stream of this app runs, and its frames come in now.</summary>
+    private bool OwnStreamArrives =>
+        IsStreaming && Mode == DeviceMode.StreamToApp
+        && Environment.TickCount64 - Interlocked.Read(ref _ownStreamSeenAt) <= OwnStreamLimitMilliseconds(RunningStreamingFrequency);
 
     /// <summary>
     /// Whether the board streams or logs now for another program. Asks the board with
@@ -28,21 +33,24 @@ public abstract partial class AbstractStreamingDevice
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <see cref="IsStreaming"/> and frames that come in are no proof that the stream is ours: another
-    /// program can have taken it, the board does not tell us, and old frames can come out late. Only
-    /// the board knows.
+    /// While the stream of this app arrives, the board is not asked, and the user decides. Core's text
+    /// exchange reads the frames as a part of the answer, so no answer comes through, and the samples of
+    /// those 5 s are lost: a REBOOT that the user answered with NO left a gap in the recording.
     /// </para>
     /// <para>
-    /// The frames of a preview hide the answer: Core's text exchange reads them as a part of the line,
-    /// and it does not end while they come in. The user is then asked. The preview is not stopped to
-    /// get an answer, because that stop can end the stream of another program.
+    /// The frames are no proof that nobody else uses the board: another program can have taken the
+    /// stream, the board does not tell us, and old frames can come out late. So the user is always asked.
+    /// When the stream should run and no frame comes, the board is asked.
     /// </para>
     /// <para>
     /// A stream that an earlier program left on our link is stopped here. Nothing else would stop it
     /// before the restart, because <see cref="IsStreaming"/> is false.
     /// </para>
     /// </remarks>
-    /// <returns><see cref="OtherProgramUse.Possible"/> when the board gave no clear answer.</returns>
+    /// <returns>
+    /// <see cref="OtherProgramUse.OwnStream"/> when the stream of this app runs, and
+    /// <see cref="OtherProgramUse.Possible"/> when the board gave no clear answer. The user decides then.
+    /// </returns>
     /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
     internal async Task<OtherProgramUse> AskOtherProgramUseAsync(CancellationToken cancellationToken = default)
     {
@@ -51,7 +59,7 @@ public abstract partial class AbstractStreamingDevice
             return OtherProgramUse.None;
         }
 
-        if (!_missedAnswer) { _askedDuringOwnStream = IsStreaming; }
+        if (OwnStreamArrives) { return OtherProgramUse.OwnStream; }
 
         BoardStream stream;
         try
@@ -71,6 +79,9 @@ public abstract partial class AbstractStreamingDevice
                 AppLogger.Warning($"DAQiFi device {DisplayIdentifier} still streamed to this connection; stopping that first.");
                 await coreDevice.StopStreamingAsync(cancellationToken).ConfigureAwait(false);
                 return OtherProgramUse.None;
+            // Its frames only paused.
+            case BoardStream.ThisConnection:
+                return OtherProgramUse.OwnStream;
             // It streams, but it did not say where: here the user can decide.
             case BoardStream.AnotherProgram when !_missedAnswer:
                 return OtherProgramUse.Known;
@@ -80,37 +91,6 @@ public abstract partial class AbstractStreamingDevice
             default:
                 return OtherProgramUse.None;
         }
-    }
-
-    /// <summary>
-    /// After a question that the frames of our own stream hid: whether its answer has come through, so
-    /// that the board can be asked again.
-    /// </summary>
-    /// <remarks>
-    /// Without this, a REBOOT during a preview that the user answers with NO would block each later start
-    /// until a new connect. The board answers in order, and the answer to this question is a text. When it
-    /// is here, an earlier number cannot come any more. It only reads, and all firmware knows it.
-    /// </remarks>
-    private bool LateAnswerHasPassed(CoreStreamingDevice coreDevice)
-    {
-        if (!_askedDuringOwnStream || IsStreaming) { return false; }
-
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(_connectionEnd.Token);
-        limit.CancelAfter(BoardQuestionLimit);
-        var lines = Task.Run(() => ExecuteTextCommandAsync(
-            coreDevice,
-            _ =>
-            {
-                coreDevice.Send(ScpiMessageProducer.GetDeviceIdentity);
-                return Task.CompletedTask;
-            },
-            BoardAnswerTimeout,
-            completionTimeout: null,
-            limit.Token)).GetAwaiter().GetResult();
-        if (!lines.Any(line => line.Contains("DAQiFi,", StringComparison.OrdinalIgnoreCase))) { return false; }
-
-        _missedAnswer = false;
-        return true;
     }
 
     /// <summary>What the user reads instead: <paramref name="outcome"/>, the reason, and what to do.</summary>
@@ -131,4 +111,19 @@ public abstract partial class AbstractStreamingDevice
     internal const string UpdateWithoutAnswerQuestion =
         "The device did not say whether it streams or logs data. If another program records with it, " +
         "the update ends that recording. Update it anyway?";
+
+    /// <summary>The question to the user before a reboot that ends the stream or the recording of this app.</summary>
+    internal static string RebootEndsOwnStreamQuestion(bool recording) => recording
+        ? "The app records from this device now. A reboot ends that recording. If another program records with "
+          + "the device, its recording ends too. Reboot it anyway?"
+        : "This device streams to the app now. A reboot ends that stream. If another program records with the "
+          + "device, that recording ends too. Reboot it anyway?";
+
+    /// <summary>
+    /// <see cref="RebootEndsOwnStreamQuestion"/> for a firmware update. UPDATE is locked during a run, so
+    /// this is only for a run that starts at the last moment.
+    /// </summary>
+    internal const string UpdateEndsOwnStreamQuestion =
+        "This device streams to the app now. The update ends that stream. If another program records with the "
+        + "device, that recording ends too. Update it anyway?";
 }

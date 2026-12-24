@@ -64,7 +64,7 @@ public abstract partial class AbstractStreamingDevice
     /// <summary>
     /// A question on this connection got no clear answer. The board answers in order, so a slow
     /// answer would be read as the answer to a later question. No question is asked again on this
-    /// connection, by a start, a reboot or an update. The one exception is <see cref="LateAnswerHasPassed"/>.
+    /// connection.
     /// </summary>
     private volatile bool _missedAnswer;
 
@@ -181,7 +181,7 @@ public abstract partial class AbstractStreamingDevice
     /// The limit ended, or the connection ends. <see cref="_missedAnswer"/> is false when the question
     /// was not sent, because another operation held the device.
     /// </exception>
-    internal BoardStream AskWhoStreams(CoreStreamingDevice coreDevice) => _missedAnswer && !LateAnswerHasPassed(coreDevice)
+    internal BoardStream AskWhoStreams(CoreStreamingDevice coreDevice) => _missedAnswer
         ? BoardStream.NoClearAnswer
         // Task.Run keeps Core's continuations off the caller's synchronization context, which waits here.
         : Task.Run(async () =>

@@ -1510,6 +1510,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
 
         Interlocked.Increment(ref _receivedStreamFrameCount);
+        Interlocked.Exchange(ref _ownStreamSeenAt, Environment.TickCount64);
         var rollover = _hasSeenStreamFrameCounter && message.MsgTimeStamp < _lastStreamFrameCounter;
         _lastStreamFrameCounter = message.MsgTimeStamp;
         _hasSeenStreamFrameCounter = true;
@@ -2291,6 +2292,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
 
         coreStreamingDevice.StartStreaming();
+        Interlocked.Exchange(ref _ownStreamSeenAt, Environment.TickCount64);
         IsStreaming = coreStreamingDevice.IsStreaming;
         OnPropertyChanged(nameof(RunningStreamingFrequency));
         AppLogger.AddBreadcrumb("streaming", $"Streaming started at {RunningStreamingFrequency} Hz");

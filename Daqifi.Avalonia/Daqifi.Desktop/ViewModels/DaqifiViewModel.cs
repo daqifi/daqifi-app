@@ -1753,9 +1753,14 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                 return;
             }
 
-            if (otherProgram == OtherProgramUse.Possible
-                && await ShowMessage("Reboot", AbstractStreamingDevice.RebootWithoutAnswerQuestion, MessageBoxButton.YesNo)
-                    != MessageBoxResult.Yes)
+            var question = otherProgram switch
+            {
+                OtherProgramUse.OwnStream => AbstractStreamingDevice.RebootEndsOwnStreamQuestion(IsRecording),
+                OtherProgramUse.Possible => AbstractStreamingDevice.RebootWithoutAnswerQuestion,
+                _ => null
+            };
+            if (question is not null
+                && await ShowMessage("Reboot", question, MessageBoxButton.YesNo) != MessageBoxResult.Yes)
             {
                 return;
             }
