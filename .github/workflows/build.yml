@@ -555,7 +555,7 @@ jobs:
               "legend-chip-trim": [("LOGGED-LEGEND", "trim")],
               "first-live-trace": [("LIVE-FIRST", "works"), ("LIVE-FIRST", "start"), ("LIVE-FIRST", "choose")],
           }
-          required["number-box-kept-value"] = [("NUMBER-BOX", "limit")]
+          required["number-box-kept-value"] = [("NUMBER-BOX", "limit"), ("NUMBER-BOX", "ways-out")]
           # The shell drawer shares this populated session list with the pane's own checks.
           required["session-list-keys"].append(("LOGGED-KEYS", "drawer-focus"))
           # Graph sharing uses both a recorded session and a live preview.
