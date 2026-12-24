@@ -915,14 +915,12 @@
 				     in the strip ends before the result pill and REC (#1152, review of PR #1156). -->
 				<!-- A DockPanel: REC gets its width before the result pill, so the pill's text ends in an
 				     ellipsis in a small window and does not move REC off the screen (#1302). -->
-				<DockPanel x:Name="RecRow" Classes.held="{Binding #Plot.IsFrozen}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,0">
-				<!-- LIVE (#1230): a drag, a pinch or a long press on the plot holds it for a closer look.
-				     A tap here, or a double tap on the plot, goes back to the moving trace. In the REC
-				     row, so the sample count in the strip ends before it too. -->
+				<!-- PlotPillRow: the tools before REC show only when there is room for them too. -->
+				<views:PlotPillRow x:Name="RecRow" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,0">
+				<Panel>
 				<Panel Classes="labPillHost" Classes.on="{Binding SignalLab.IsOpen}"
 				       Classes.noData="{Binding StallWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-					<StackPanel Orientation="Horizontal" IsVisible="{Binding IsStreaming}">
-					<Button x:Name="AlarmsPill" Classes="plotPill alarmPill" Margin="0,0,6,0"
+					<Button x:Name="AlarmsPill" Classes="plotPill alarmPill" IsVisible="{Binding IsStreaming}" Margin="0,0,6,0"
 					        Classes.active="{Binding SignalLab.Alarms.IsAnyActive}"
 					        AutomationProperties.Name="Alarms">
 						<i:Icon Value="mdi-bell-outline" FontSize="16" />
@@ -932,14 +930,23 @@
 							</Flyout>
 						</Button.Flyout>
 					</Button>
+				</Panel>
+				</Panel>
+				<Panel views:PlotPillRow.IsKept="{Binding SignalLab.IsOpen}">
+				<Panel Classes="labPillHost" Classes.on="{Binding SignalLab.IsOpen}"
+				       Classes.noData="{Binding StallWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
 					<Button Classes="plotPill labPill" Classes.on="{Binding SignalLab.IsOpen}"
 					        IsVisible="{Binding IsStreaming}" Margin="0,0,6,0"
 					        Click="OnSpectrumTapped"
 					        AutomationProperties.Name="Spectrum">
 						<i:Icon Value="mdi-chart-bell-curve" FontSize="16" />
 					</Button>
-					</StackPanel>
 				</Panel>
+				</Panel>
+				<DockPanel Classes.held="{Binding #Plot.IsFrozen}">
+				<!-- LIVE (#1230): a drag, a pinch or a long press on the plot holds it for a closer look.
+				     A tap here, or a double tap on the plot, goes back to the moving trace. In the REC
+				     row, so the sample count in the strip ends before it too. -->
 				<Button Classes="plotPill livePill" IsVisible="{Binding #Plot.IsFrozen}" Margin="0,0,6,0"
 				        Click="OnResumeLiveTapped"
 				        AutomationProperties.Name="Back to the live trace">
@@ -995,6 +1002,7 @@
 					</Button>
 				</Panel>
 				</DockPanel>
+				</views:PlotPillRow>
 				<!-- The footer is hidden in landscape. Keep the wait visible over the empty plot. The
 				     no-data warning shows under it in amber when the wait is long: the status line is
 				     hidden while the recording waits (review of PR #1191). -->
