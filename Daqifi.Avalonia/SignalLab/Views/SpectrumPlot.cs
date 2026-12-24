@@ -153,7 +153,7 @@ public sealed class SpectrumPlot : LabPlot
             if (shown == MostPeakLabels) { return; }
             if (IsLogFrequency && peak.FrequencyHz < frame.BinWidthHz) { continue; }
             var at = new Point(map.X(peak.FrequencyHz), Math.Clamp(map.Y(peak.Rms * peak.Rms), map.Area.Top, map.Area.Bottom));
-            var label = Layout(LabFormat.Frequency(peak.FrequencyHz, frame.BinWidthHz), LabelFontSize, TextBrush);
+            var label = Layout(PeakLine.FrequencyOf(peak, frame), LabelFontSize, TextBrush);
             var chip = ChipFor(label, new Point(at.X - label.Width / 2 - 6, at.Y - label.Height - 13), map.Area);
             if (taken.Any(r => r.Inflate(3).Intersects(chip))) { continue; }
             taken.Add(chip);

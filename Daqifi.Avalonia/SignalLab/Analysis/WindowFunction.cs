@@ -73,6 +73,14 @@ public sealed class WindowFunction
     public int HalfLobeBins => _terms.Length;
 
     /// <summary>
+    /// The lowest bin that a sine can be measured in. Below it, the lobe of the sine lies over the one at its
+    /// negative frequency and over 0 Hz, and what comes out depends on where in its cycle the frame starts.
+    /// </summary>
+    /// <remarks>From the largest errors at any phase: at this bin 0.005 bin and 0.1 %, one bin lower up to 1 bin and 40 %.
+    /// Without a window the side lobes are high everywhere, so there it is 2 % and gets better slowly.</remarks>
+    public int LowestBin => Math.Max(3, HalfLobeBins);
+
+    /// <summary>
     /// How high a sine of height 1 is, at <paramref name="offset"/> bins from its frequency. It is 1 at 0.
     /// </summary>
     internal double Lobe(double offset)

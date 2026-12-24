@@ -56,6 +56,12 @@ Four rules hold the design together:
 - A capture never joins two runs, and it has only the channels of one device: two devices have two clocks.
 - When the signal fires faster than the user can see, some triggers are left out, but no picture is old.
 
+### Signals that are too slow for the frame
+
+- A frame with only some cycles of a sine cannot tell that sine from DC. What comes out depends on where in
+  its cycle the frame starts. So a peak below bin 3 (bin 4 with Blackman-Harris, bin 5 with flat top) has no
+  frequency and no amplitude: the app shows it as "slower than" that limit. A longer frame measures it.
+
 ### Math channels
 
 - The text of a math channel uses the same reader as the SCALING box (`ScaleExpressionReader`), so

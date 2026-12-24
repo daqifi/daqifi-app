@@ -192,6 +192,7 @@ internal static partial class HeadlessBench
             PumpFor(TimeSpan.FromMilliseconds(500));
             Capture(host, "lab-phone-0-trace");
             var pill = view.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("labPill"));
+            CheckPillInSmallWindows(host, view, shell, pill);
             pill.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Feed(1000, 7000);
             var shown = PumpUntil(() => shell.SignalLab.Spectrum is { HasResult: true, IsFilling: false }, TimeSpan.FromSeconds(10));
@@ -240,6 +241,36 @@ internal static partial class HeadlessBench
             shell.IsConnected = false;
             host.Close();
         }
+    }
+
+    /// <summary>The button that opens the lab, while it is closed: on a small phone and in small windows, also beside a recording.</summary>
+    private static void CheckPillInSmallWindows(Window host, MobileShellView view, MobileShellViewModel shell, Button pill)
+    {
+        var (lastWidth, lastHeight) = (host.Width, host.Height);
+        var record = view.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("recToggle"));
+        foreach (var isRecording in new[] { false, true })
+        {
+            shell.IsRecording = isRecording;
+            foreach (var (width, height) in new[] { (384, 800), (320, 800), (320, 568), (260, 480), (220, 400) })
+            {
+                host.Width = width;
+                host.Height = height;
+                PumpFor(TimeSpan.FromMilliseconds(300));
+                var (lab, rec) = (PlaceOf(pill), PlaceOf(record));
+                // Not the height: the page of the smallest windows scrolls to the graph.
+                var fits = lab is { Width: >= 44, Height: >= 44, X: >= 0 } && rec.Width >= 44 && lab.Right <= rec.X && rec.Right <= width;
+                var state = isRecording ? "recording" : "idle";
+                Step(1, "LAB-LOOK", $"phone-pill-{width}x{height}-{state}", fits,
+                    $"{state}: the spectrum button is {lab.Width:F0} x {lab.Height:F0} at {lab.X:F0}, REC is {rec.Width:F0} wide at {rec.X:F0}, time '{shell.RecordingElapsed}'",
+                    Capture(host, $"lab-phone-pill-{width}x{height}-{state}"), 0);
+            }
+        }
+
+        shell.IsRecording = false;
+        (host.Width, host.Height) = (lastWidth, lastHeight);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+
+        Rect PlaceOf(Button button) => button.IsEffectivelyVisible ? new Rect(button.Bounds.Size).TransformToAABB(button.TransformToVisual(host)!.Value) : default;
     }
 
     private static void Press(Window main, string automationId)
