@@ -835,6 +835,9 @@ internal static partial class HeadlessBench
         TypeAndEnter(main, "Hysteresis of the limit", "0.2");
         var isDone = PumpUntil(() => lab.Limits.HasRows && !lab.IsBusy, TimeSpan.FromSeconds(30));
         var search = clock.ElapsedMilliseconds;
+        // A text that is no number changes nothing, so it must not stay in the box.
+        var (level, shown) = (lab.Limits.Level, TypeAndEnter(main, "Level of the limit", "3.3.3"));
+        Step(1, "LAB-LOOK", $"limit-no-number-{id}", shown == "3.3" && lab.Limits.Level == level, $"the box shows '{shown}' after '3.3.3'", null, 0);
         lab.Limits.Selected = lab.Limits.Rows.ElementAtOrDefault(3);
         PumpFor(TimeSpan.FromMilliseconds(300));
         var shot = Capture(main, $"lab-16-recorded-limits-{id}");
@@ -844,14 +847,19 @@ internal static partial class HeadlessBench
             $"{lab.Limits.Count} of about {expected:F0}, {lab.Limits.Total} in all, {lab.Limits.Farthest}; the search took {search} ms", shot, 0);
     }
 
-    /// <summary>What a person does: a tap on the box, the number, and Enter. The focus stays in the box.</summary>
-    private static void TypeAndEnter(Window window, string box, string text)
+    /// <summary>What a person does: a tap on the box, the number in place of the old one, and Enter. The focus stays in the box.</summary>
+    /// <returns>What the box shows then.</returns>
+    private static string? TypeAndEnter(Window window, string box, string text)
     {
-        window.GetVisualDescendants().OfType<TextBox>().First(t => t.IsEffectivelyVisible && AutomationProperties.GetName(t) == box).Focus();
+        var target = window.GetVisualDescendants().OfType<TextBox>().First(t => t.IsEffectivelyVisible && AutomationProperties.GetName(t) == box);
+        target.Focus();
+        target.SelectAll();
         Pump();
         window.KeyTextInput(text);
         window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
         Pump();
+        return target.Text;
     }
 
     /// <summary>The height of a row of each list that opens.</summary>
