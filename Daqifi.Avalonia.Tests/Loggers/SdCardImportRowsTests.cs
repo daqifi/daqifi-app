@@ -162,6 +162,7 @@ public sealed class SdCardImportRowsTests : IDisposable
                         ? [] : [.. channels.Select(c => i % 90 == 89 ? double.NaN : c * 1000 + i * 0.25)],
                     AnalogChannelNumbers = channels,
                     DigitalData = (uint)(i / 100 % 4),
+                    HasDigitalData = true,
                     AnalogTimestamps = null,
                     SourceAnalogValueUnit = raw ? SdCardAnalogValueUnit.RawAdcCodes : SdCardAnalogValueUnit.Volts,
                 };
@@ -246,6 +247,7 @@ public sealed class SdCardImportRowsTests : IDisposable
         AnalogValues = values,
         AnalogChannelNumbers = channels,
         DigitalData = digital,
+        HasDigitalData = true,
         AnalogTimestamps = null,
         SourceAnalogValueUnit = raw ? SdCardAnalogValueUnit.RawAdcCodes : SdCardAnalogValueUnit.Volts,
     };

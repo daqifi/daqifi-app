@@ -131,7 +131,7 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
         // (#1039). One that cannot stop any more would hold the UI here for seconds, so the start
         // refuses. The claim ends when the session is open: from then on Active is true, and no
         // rewrite starts.
-        using var store = _sessionStore.TryBeginImport();
+        using var store = _sessionStore.TryBeginRecordingStart();
         if (store is null)
         {
             return WaitsForDeleteMessage;
@@ -147,6 +147,13 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
             if (manager.CurrentMode != LoggingMode.Stream)
             {
                 manager.CurrentMode = LoggingMode.Stream;
+            }
+
+            // The channel picker turns a channel off at the board only, so it can still be
+            // subscribed from the last recording. The new session would list it with no samples.
+            foreach (var old in manager.SubscribedChannels)
+            {
+                if (!old.IsActive && !channels.Contains(old)) { manager.Unsubscribe(old); }
             }
 
             // Replacing, not plain Subscribe: after a disconnect and a reconnect to the same board,

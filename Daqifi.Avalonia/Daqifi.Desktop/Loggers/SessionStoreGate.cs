@@ -59,10 +59,24 @@ public sealed class SessionStoreGate
     }
 
     /// <summary>
+    /// An import gave its claim back: it stored its session, failed or was cancelled. The phone reads
+    /// its session list again then. Raised on the thread of the import.
+    /// </summary>
+    public event Action? ImportEnded;
+
+    /// <summary>
     /// Claims a place for an import. Null while DELETE ALL holds the store, or a rewrite that did not
     /// stop in <see cref="RewriteStopLimit"/>: the import must not start.
     /// </summary>
-    public IDisposable? TryBeginImport()
+    public IDisposable? TryBeginImport() => Begin(() => ImportEnded?.Invoke());
+
+    /// <summary>
+    /// The same claim for the start of a recording on the phone. Its end does not raise
+    /// <see cref="ImportEnded"/>, which would read the phone's session list again at each start.
+    /// </summary>
+    internal IDisposable? TryBeginRecordingStart() => Begin(ended: null);
+
+    private Claim? Begin(Action? ended)
     {
         Rewrite? rewrite;
         lock (_sync) { rewrite = _rewrite; }
@@ -74,7 +88,11 @@ public sealed class SessionStoreGate
             _imports++;
         }
 
-        return new Claim(() => { lock (_sync) { _imports--; } });
+        return new Claim(() =>
+        {
+            lock (_sync) { _imports--; }
+            ended?.Invoke();
+        });
     }
 
     /// <summary>
