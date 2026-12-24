@@ -11,17 +11,26 @@ public sealed record LimitEvent(long FromTicks, long ToTicks, double Extreme, bo
 }
 
 /// <summary>Finds each time that a recorded signal was past a limit, with the rule of a live alarm.</summary>
-/// <param name="mostEvents">The events that it keeps. It counts all of them.</param>
-public sealed class LimitSearch(AlarmKind kind, double level, double hysteresis, int mostEvents = LimitSearch.MostEvents)
+public sealed class LimitSearch
 {
     public const int MostEvents = 10_000;
 
-    private readonly AlarmDetector _detector = new(kind, level, hysteresis);
-    private readonly RunStarts _runs = new();
-    private readonly double _sign = kind == AlarmKind.Above ? 1 : -1;
+    private readonly int _mostEvents;
+    private readonly AlarmDetector _detector;
+    private readonly RunReader _reader;
+    private readonly double _sign;
     private readonly List<LimitEvent> _events = [];
     private long _from;
     private long _last;
+
+    /// <param name="mostEvents">The events that it keeps. It counts all of them.</param>
+    public LimitSearch(AlarmKind kind, double level, double hysteresis, int mostEvents = MostEvents)
+    {
+        _mostEvents = mostEvents;
+        _detector = new AlarmDetector(kind, level, hysteresis);
+        _reader = new RunReader(Take);
+        _sign = kind == AlarmKind.Above ? 1 : -1;
+    }
 
     /// <summary>The first events, in the order of their time.</summary>
     public IReadOnlyList<LimitEvent> Events => _events;
@@ -37,22 +46,32 @@ public sealed class LimitSearch(AlarmKind kind, double level, double hysteresis,
     /// <summary>The event with the value that was the farthest past the limit.</summary>
     public LimitEvent? Farthest { get; private set; }
 
-    public void Feed(ReadOnlySpan<double> values, ReadOnlySpan<long> ticks)
+    /// <summary>The shortest time between two samples, or 0 when there are no two.</summary>
+    public long ShortestInterval { get; private set; }
+
+    public void Feed(ReadOnlySpan<double> values, ReadOnlySpan<long> ticks) => _reader.Feed(values, ticks);
+
+    /// <summary>There are no more samples.</summary>
+    public void End()
     {
-        for (var i = 0; i < values.Length; i++)
-        {
-            // Nobody knows what the signal did in a gap.
-            if (_runs.IsStart(ticks[i])) { End(); }
-            _last = ticks[i];
-            var wasActive = _detector.IsActive;
-            if (!_detector.Feed(values.Slice(i, 1))) { continue; }
-            if (wasActive) { Close(isOpen: false); }
-            else { _from = ticks[i]; }
-        }
+        _reader.End();
+        Stop();
     }
 
-    /// <summary>There are no more samples, or none for a while.</summary>
-    public void End()
+    private void Take(double value, long tick, bool isStart)
+    {
+        // Nobody knows what the signal did in a gap.
+        if (isStart) { Stop(); }
+        var interval = _last == 0 ? 0 : tick - _last;
+        if (interval > 0 && (ShortestInterval == 0 || interval < ShortestInterval)) { ShortestInterval = interval; }
+        _last = tick;
+        var wasActive = _detector.IsActive;
+        if (!_detector.Feed([value])) { return; }
+        if (wasActive) { Close(isOpen: false); }
+        else { _from = tick; }
+    }
+
+    private void Stop()
     {
         if (_detector.End()) { Close(isOpen: true); }
     }
@@ -64,6 +83,6 @@ public sealed class LimitSearch(AlarmKind kind, double level, double hysteresis,
         TotalTicks += limitEvent.Ticks;
         if (Longest is null || limitEvent.Ticks > Longest.Ticks) { Longest = limitEvent; }
         if (Farthest is null || _sign * (limitEvent.Extreme - Farthest.Extreme) > 0) { Farthest = limitEvent; }
-        if (_events.Count < mostEvents) { _events.Add(limitEvent); }
+        if (_events.Count < _mostEvents) { _events.Add(limitEvent); }
     }
 }

@@ -66,6 +66,41 @@ public sealed class RecordedTriggerTests
         Assert.Empty(Find(new ArrayRecording(values, ticks), Settings(level: 1)).Places);
     }
 
+    /// <summary>The part starts one sample before a gap. Only the samples after the gap tell that it is one.</summary>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(1)]
+    public void AGapAfterTheFirstSample_IsNoEdge(int block)
+    {
+        double[] values = [0, 5, 5, 5, 0, 5];
+        long[] ticks = [T0, T0 + 3_600_000 * Ms, T0 + 3_600_001 * Ms, T0 + 3_600_002 * Ms, T0 + 3_600_003 * Ms, T0 + 3_600_004 * Ms];
+        var search = new TriggerSearch(TriggerKind.Rising, 1, 0.1, 0);
+        for (var i = 0; i < values.Length; i += block) { search.Feed(values.AsSpan(i, block), ticks.AsSpan(i, block)); }
+        search.End();
+        Assert.Equal(ticks[5], Assert.Single(search.Places).Ticks);
+    }
+
+    /// <summary>The last sample comes after a gap and is the only one there. The user keeps it and gets it back.</summary>
+    [Fact]
+    public void ACaptureOfOneSample_CanBeKept()
+    {
+        var triggers = Find(new ArrayRecording([0, 0, 0, 5], [T0, T0 + Ms, T0 + 2 * Ms, T0 + 5000 * Ms]), Settings(TriggerKind.Above, level: 1));
+        var capture = triggers.Take(Assert.Single(triggers.Places), [], CancellationToken.None)!;
+        Assert.Equal([5], capture.SourceTrace.Values);
+
+        var folder = Path.Combine(Path.GetTempPath(), $"signal-lab-{Guid.NewGuid():N}");
+        try
+        {
+            new CaptureLibrary(folder).Keep(new NamedCapture(capture, [new CaptureSignal(Key, "AI0", Colors.Orange.ToString(), "V")]));
+            var kept = Assert.Single(new CaptureLibrary(folder).List());
+            Assert.Equal([5], new CaptureLibrary(folder).Open(kept)!.Capture.SourceTrace.Values);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     [Fact]
     public void Capture_HasTheSamplesAroundTheTrigger_OfEachChannelOfTheDevice()
     {
@@ -128,8 +163,9 @@ public sealed class RecordedTriggerTests
         var search = new TriggerSearch(TriggerKind.Rising, 0.5, 0.1, 0);
         var values = Enumerable.Range(0, 2 * TriggerSearch.MostPlaces + 2).Select(n => (double)(n % 2)).ToArray();
         search.Feed(values.AsSpan(0, values.Length - 2), [.. Enumerable.Range(0, values.Length - 2).Select(n => T0 + n * Ms)]);
-        Assert.Equal((TriggerSearch.MostPlaces, false), (search.Places.Count, search.IsCut));
+        Assert.False(search.IsCut);
         search.Feed(values.AsSpan(values.Length - 2), [T0 + (values.Length - 2) * Ms, T0 + (values.Length - 1) * Ms]);
+        search.End();
         Assert.Equal((TriggerSearch.MostPlaces, true), (search.Places.Count, search.IsCut));
     }
 
