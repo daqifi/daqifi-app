@@ -528,6 +528,32 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
     }
 
     /// <summary>
+    /// The picker follows the profile's rate in a post to the UI thread, which runs after the
+    /// restart. The plot must hold the time for the profile's rate, not for the rate before it.
+    /// </summary>
+    [Fact]
+    public async Task A_profile_activated_during_a_stream_sizes_the_plot_for_its_own_rate()
+    {
+        var profile = CaptureAi0AndAi1At10Hz();
+        _shell.SampleRate = 1000;
+        StartStream();
+        Assert.Equal(15_000, _shell.Series[0].Capacity);
+        List<Action> queued = [];
+        _shell.PostToUiThread = queued.Add;
+
+        await ProfilesTab.ActivateProfileCommand.ExecuteAsync(profile);
+
+        Assert.True(_shell.IsStreaming, $"The stream did not start again ({_shell.Status}).");
+        Assert.Equal("Streaming 2 channels @ 10 Hz", _shell.Status);
+        Assert.All(_shell.Series, series => Assert.Equal(600, series.Capacity));
+
+        foreach (var action in queued.ToList()) { action(); }
+
+        Assert.Equal(10, _shell.SampleRate);
+        Assert.True(_shell.IsStreaming);
+    }
+
+    /// <summary>
     /// The phone gives back the name and the scaling of a channel as the desktop does (#999), before
     /// the stream starts again, so the graph shows the name that the profile holds.
     /// </summary>

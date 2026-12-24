@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
@@ -196,6 +197,66 @@ public class FirmwareDialogBindingTests
         Assert.Equal("TextBlock", line.Name.LocalName);
         Assert.Equal($"{{Binding {nameof(FirmwareDialogViewModel.HasErrorOccured)}}}", line.Attribute("IsVisible")?.Value);
         Assert.Equal($"{{Binding {nameof(FirmwareDialogViewModel.ErrorMessage)}}}", line.Attribute("Text")?.Value);
+    }
+
+    /// <summary>
+    /// The binding mode of the file box is also not the compiler's business. The box was
+    /// <c>OneWay</c>, so it took typing but the view model never got the text: UPLOAD flashed the
+    /// newest release, or the file from an earlier Browse, and not the file on the screen. An empty
+    /// box is the way back from a browsed file to the release in the list, as in the device drawer.
+    /// </summary>
+    [Theory]
+    [InlineData(null, "typed.hex", "typed.hex")]
+    [InlineData("browsed.hex", "typed.hex", "typed.hex")]
+    [InlineData("browsed.hex", null, "newest.hex")]
+    public async Task An_upload_flashes_the_file_that_the_box_shows(string? browsed, string? typed, string flashed)
+    {
+        var directory = Directory.CreateTempSubdirectory("daqifi-firmware-box-");
+        try
+        {
+            string PathOf(string? name) => name is null ? string.Empty : Path.Combine(directory.FullName, name);
+            foreach (var name in new[] { "browsed.hex", "typed.hex", "newest.hex" })
+            {
+                File.WriteAllText(PathOf(name), ":00000001FF\n");
+            }
+
+            var updates = new FakeFirmwareUpdateService { RefuseWifiFlash = true };
+            var viewModel = new FirmwareDialogViewModel(
+                hidDeviceName: "DAQiFi Bootloader",
+                firmwareDownloadService: new FakeFirmwareDownloadService { LatestFirmwarePath = PathOf("newest.hex") },
+                firmwareUpdateService: updates,
+                appLogger: new RecordingAppLogger())
+            {
+                SelectedFirmware = new FirmwareOption { DeviceModel = "DAQiFi", Version = "3.9.1" },
+                FirmwareFilePath = PathOf(browsed),
+            };
+
+            TypeInFileBox(viewModel, PathOf(typed));
+            await viewModel.UploadFirmwareCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.Equal(flashed, Path.GetFileName(Assert.Single(updates.FlashedPaths)));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// What the box's binding does with typed text: the view model gets it, unless the mode is
+    /// <c>OneWay</c>. (No Avalonia control can be made in this project.)
+    /// </summary>
+    private static void TypeInFileBox(FirmwareDialogViewModel viewModel, string text)
+    {
+        var binding = Root().Descendants()
+            .Where(element => element.Name.LocalName == "TextBox")
+            .Select(element => element.Attribute("Text")?.Value ?? "")
+            .Single(value => value.StartsWith($"{{Binding {nameof(FirmwareDialogViewModel.FirmwareFilePath)}", StringComparison.Ordinal));
+
+        if (!binding.Contains("Mode=OneWay", StringComparison.Ordinal))
+        {
+            viewModel.FirmwareFilePath = text;
+        }
     }
 
     /// <summary>

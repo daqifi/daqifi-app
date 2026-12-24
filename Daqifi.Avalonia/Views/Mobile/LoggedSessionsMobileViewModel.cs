@@ -307,11 +307,15 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>Reads <see cref="RecordingMode"/>.</summary>
     private readonly Func<LoggingMode?> _readRecordingMode;
 
+    /// <summary>The gate that the SD CARD half's imports claim, so a delete sees a running import.</summary>
+    private readonly SessionStoreGate _sessionStore;
+
     public LoggedSessionsMobileViewModel()
         : this(
             static () => LoggingManager.Instance.GetLoggingSessionsSnapshot(),
             static action => Dispatcher.UIThread.InvokeAsync(action).GetTask(),
-            AppRecordingMode)
+            AppRecordingMode,
+            SessionStoreGate.Phone)
     {
     }
 
@@ -324,11 +328,13 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     internal LoggedSessionsMobileViewModel(
         Func<IReadOnlyList<LoggingSession>> loadSnapshot,
         Func<Action, Task> invokeOnUiAsync,
-        Func<LoggingMode?>? readRecordingMode = null)
+        Func<LoggingMode?>? readRecordingMode = null,
+        SessionStoreGate? sessionStore = null)
     {
         _loadSnapshot = loadSnapshot;
         _invokeOnUiAsync = invokeOnUiAsync;
         _readRecordingMode = readRecordingMode ?? (static () => null);
+        _sessionStore = sessionStore ?? new SessionStoreGate();
         ViewerChannels.CollectionChanged += (_, _) => OnViewerChannelVisibilityChanged();
         // Fire-and-forget: Reload hydrates off the UI thread and handles its own
         // errors, so there is nothing to await at construction.
@@ -958,7 +964,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// Opens the session that an SD import made (#1214), from the list as it is now. The import's
     /// notice can stay up while the user deletes that session and records a new one with the same
     /// ID, so the session is found by its ID and its recording, and a session that is gone opens
-    /// nothing and says so.
+    /// nothing and says so. An export, a share or a delete that runs is waited for, as on the
+    /// desktop, because the list cannot be read until it ends.
     /// </summary>
     /// <param name="imported">The session that the import made.</param>
     /// <param name="isShown">Whether the user is still on the page after the reload; if not, nothing opens.</param>
@@ -971,6 +978,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         }
         else
         {
+            while (IsBusy) { await WhenIdleAsync(); }
             await LoadSessionsAsync(keepOperationResult: true);
         }
 
@@ -984,6 +992,32 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         {
             StatusMessage = ImportedSessionGone;
         }
+    }
+
+    /// <summary>
+    /// Completes when <see cref="IsBusy"/> goes false. The caller looks again after the await: the
+    /// next operation can start before it runs.
+    /// </summary>
+    private Task WhenIdleAsync()
+    {
+        var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(IsBusy) && !IsBusy)
+            {
+                PropertyChanged -= OnChanged;
+                idle.TrySetResult();
+            }
+        }
+
+        PropertyChanged += OnChanged;
+        if (!IsBusy)
+        {
+            PropertyChanged -= OnChanged;
+            idle.TrySetResult();
+        }
+
+        return idle.Task;
     }
 
     /// <summary>The listed session that is the recording <paramref name="imported"/>, or null.</summary>
@@ -1182,7 +1216,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
         // Refuse before the confirm, as DELETE ALL does: a "can't be undone" warning followed by a
         // refusal asked the user to accept a delete the app was never going to do (#1008).
-        if (RefusedWhileLogging()) { return; }
+        if (RefusedWhileLogging() || RefusedWhileImported(session)) { return; }
 
         var confirmed = await ConfirmOverlay.ShowAsync(
             "Delete session?",
@@ -1190,9 +1224,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             affirmativeLabel: "DELETE", isDestructive: true);
         if (!confirmed) { return; }
 
-        // Re-verify no logging is active before touching storage — it may have started while the
+        // Re-verify nothing writes the session before touching storage — it may have started while the
         // confirm was open, and a delete must not race an in-flight logging session's writes.
-        if (RefusedWhileLogging()) { return; }
+        if (RefusedWhileLogging() || RefusedWhileImported(session)) { return; }
 
         var repo = Repo();
         if (repo is null) { StatusMessage = "Delete isn't available in this app."; return; }
@@ -1235,6 +1269,26 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Refuses a delete of the session that an SD card import writes now, saying why on the status
+    /// line: the next batch of the import has no session to go to and fails. The list shows the
+    /// session after its first batch, unlike the desktop. Another session can be deleted.
+    /// </summary>
+    private bool RefusedWhileImported(LoggingSession session)
+    {
+        if (session.Status != SessionStatus.Importing || !_sessionStore.IsImportRunning) { return false; }
+        StatusMessage = "Wait for the import to finish before deleting this session.";
+        return true;
+    }
+
+    /// <summary>
+    /// Why a bulk delete must wait, or null: for logging, or for an SD card import, which writes a
+    /// session that the list can have and would fill the emptied list again.
+    /// </summary>
+    private string? WhyDeleteAllMustWait() =>
+        WhyLoggingBlocksDeleteAll()
+        ?? (_sessionStore.IsImportRunning ? "Wait for the import to finish before deleting all sessions." : null);
+
+    /// <summary>
     /// Why a bulk delete must wait for logging, or null. The stopped session's buffered samples and
     /// sample count are still written in the background for a moment after logging stops (#698).
     /// </summary>
@@ -1250,8 +1304,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             : null;
     }
 
-    /// <summary>Deletes every listed session after a destructive confirm, refusing while logging is
-    /// active (mirrors the desktop guard). Each delete is independent, so a single failure doesn't
+    /// <summary>Deletes every listed session after a destructive confirm, refusing while logging or an
+    /// import is active (mirrors the desktop guard). Each delete is independent, so a single failure doesn't
     /// abort the rest; only the sessions that actually deleted are removed from the list, and the
     /// reported count is truthful.</summary>
     [RelayCommand]
@@ -1260,10 +1314,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         // Also bail if a confirm is already open, so overlapping destructive prompts can't stack.
         if (IsBusy || Sessions.Count == 0 || ConfirmOverlay.IsOpen) { return; }
 
-        // Refuse while a logging session is writing — a bulk delete must not race active writes.
-        if (WhyLoggingBlocksDeleteAll() is { } logging)
+        // Refuse while a logging session or an import is writing — a bulk delete must not race active writes.
+        if (WhyDeleteAllMustWait() is { } wait)
         {
-            StatusMessage = logging;
+            StatusMessage = wait;
             return;
         }
 
@@ -1277,10 +1331,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             affirmativeLabel: "DELETE ALL", isDestructive: true);
         if (!confirmed) { return; }
 
-        // Re-verify logging didn't start (or stop and begin its save) while the confirm was open.
-        if (WhyLoggingBlocksDeleteAll() is { } stillLogging)
+        // Re-verify logging didn't start (or stop and begin its save), and no import started, while the
+        // confirm was open.
+        if (WhyDeleteAllMustWait() is { } stillWait)
         {
-            StatusMessage = stillLogging;
+            StatusMessage = stillWait;
             return;
         }
 

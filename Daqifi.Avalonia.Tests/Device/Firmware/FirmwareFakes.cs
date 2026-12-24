@@ -184,7 +184,7 @@ internal class FakeFirmwareUpdateService : IFirmwareUpdateService
 
     public int WifiFlashes { get; private set; }
 
-    public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
+    public FirmwareUpdateState CurrentState { get; set; } = FirmwareUpdateState.Idle;
 
 #pragma warning disable CS0067 // Part of the interface; nothing in the app or the tests uses it.
     public event EventHandler<FirmwareUpdateStateChangedEventArgs>? StateChanged;

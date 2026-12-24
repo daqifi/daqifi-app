@@ -196,8 +196,10 @@ public class LoggingSession : ObservableObject
         ? "This session came from an SD card import that did not finish, so it holds only the part "
           + "of the log that had been read when the import stopped. "
           + (SourceLogPath is null
-              ? "A new import of the file adds a complete session and does not remove this one, so delete this one after it."
-              : "When you import the same log from the SD card again and that import completes, it replaces this session.")
+              ? "A new import of the file adds another session and does not remove this one. "
+              : "You can import the same log from the SD card again. A complete import replaces this session only when it has "
+                + "every reading of this one. ")
+          + "If both sessions stay, compare them before you delete one."
         : string.Empty;
 
     // @port: Daqifi.Desktop.Logger.LoggingSession.DataSamples

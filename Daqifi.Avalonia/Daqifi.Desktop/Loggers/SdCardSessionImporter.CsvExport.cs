@@ -15,7 +15,7 @@ public partial class SdCardSessionImporter
 {
     /// <summary>
     /// The zone the app stores clock times in, which is the zone an export writes its UTC offsets
-    /// from. The machine's zone in the app; a test sets the zone its exporter used.
+    /// from. The machine's zone in the app; a test sets a zone of its own.
     /// </summary>
     internal TimeZoneInfo LocalZone { get; init; } = TimeZoneInfo.Local;
 
