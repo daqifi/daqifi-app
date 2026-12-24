@@ -1,10 +1,17 @@
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Microsoft.EntityFrameworkCore;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.Loggers;
+
+/// <summary>A log on the SD card of a device (#1209).</summary>
+/// <param name="DeviceSerial">The serial number of the device.</param>
+/// <param name="Path">The path on the card, <see cref="Models.SdCardFile.RelativePath"/>: two folders can hold logs of one name (#1085).</param>
+internal sealed record SdCardLogSource(string DeviceSerial, string Path);
 
 /// <summary>
 /// The database side of an import, of an SD card log or of a CSV export: it makes the session row,
@@ -19,6 +26,9 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
 {
     /// <summary>How the end of an import reaches the session object, which a view shows.</summary>
     internal UiThread UiThread { get; init; } = UiThread.App;
+
+    /// <summary>Whether an import is stored in chunks (<see cref="SampleStorage"/>).</summary>
+    internal Func<bool> NewRecordingsInChunks { get; init; } = () => Models.DaqifiSettings.Instance.CompactRecordings;
 
     /// <summary>
     /// Marks an import as running until the result is disposed. While it is held, no copy of the app's
@@ -41,20 +51,21 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
     /// <paramref name="devices"/>, whose session ID it sets.
     /// </summary>
     /// <remarks>
-    /// Two imports of one file produce the same session name, and nothing here deduplicates them:
-    /// re-importing a file adds a second session rather than replacing the first. That is the
-    /// behaviour the app has always shipped — the UI offers no overwrite — and the session a given
-    /// import owns is the only row it ever touches.
+    /// Two imports of one file produce the same session name, and nothing selects a session by name:
+    /// re-importing a file adds a second session. The one session that goes is an incomplete import of the
+    /// same log, after the new import completed (<see cref="RemoveIncompleteImportsOf"/>).
     /// </remarks>
     // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.CreateSession
     internal LoggingSession Create(string name, DateTime start, IReadOnlyCollection<SessionDeviceMetadata>? devices = null,
-        TimeSpan? utcOffset = null)
+        TimeSpan? utcOffset = null, SdCardLogSource? source = null)
     {
         using var context = loggingContext.CreateDbContext();
         var session = new LoggingSession(SessionIdAllocator.NextSessionId(context), name)
         {
             SessionStart = start,
             UtcOffsetMinutes = LoggingSession.ToOffsetMinutes(utcOffset),
+            SourceDeviceSerial = source?.DeviceSerial,
+            SourceLogPath = source?.Path,
 
             // Committed before a single sample is parsed, so from this moment until the import
             // finishes the row must not read as a finished session. The startup purge leaves the row
@@ -88,6 +99,31 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
             .FirstOrDefault();
     }
 
+    /// <summary>
+    /// The logs on the SD card of the device <paramref name="serial"/> that a complete session holds (#1286):
+    /// the path on the card, and the time in the name, which is the start of the session. A session from before
+    /// the app kept the log of a session, and one of a log with no time in its name, is not in it. Nor is one with
+    /// less than the card has: with raw counts, or with data left out (<see cref="Finish"/>). The user deletes
+    /// a log from the card when the app says that it is imported.
+    /// </summary>
+    internal IReadOnlySet<(string Path, DateTime Start)> CompleteImportsFrom(string serial)
+    {
+        // Two devices that state no serial are not known to be one device.
+        if (!DeviceSerials.NamesADevice(serial))
+        {
+            return new HashSet<(string Path, DateTime Start)>();
+        }
+
+        using var context = loggingContext.CreateDbContext();
+        return context.Sessions
+            .Where(s => s.Status == SessionStatus.Complete && !s.AnalogValuesAreRawCounts && s.SourceLogPath != null)
+            .Select(s => new { s.SourceDeviceSerial, s.SourceLogPath, s.SessionStart })
+            .AsEnumerable()
+            .Where(s => DeviceSerials.SameDevice(s.SourceDeviceSerial, serial))
+            .Select(s => (s.SourceLogPath!, s.SessionStart))
+            .ToHashSet();
+    }
+
     /// <summary>Commits <paramref name="batch"/> and what it changes in the session, in one transaction.</summary>
     /// <param name="session">The session the import created.</param>
     /// <param name="batch">The samples.</param>
@@ -117,8 +153,9 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
             ReplaceChannelList(context, channelList);
         }
 
-        context.InsertSamples(batch);
+        var inChunks = SampleStorage.Insert(context, batch, NewRecordingsInChunks());
         transaction.Commit();
+        SampleStorage.AfterCommit(context, inChunks, logger);
     }
 
     /// <summary>
@@ -213,12 +250,13 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
     /// </param>
     /// <param name="name">The name the session keeps.</param>
     /// <param name="rawCounts">Whether its analog values are raw ADC counts, not volts (#801).</param>
+    /// <param name="leftOutData">The log has data that the session has not. The row then does not name the log (#1286).</param>
     /// <returns>
     /// <c>false</c> when the row was gone or the database refused the write. The caller must then not
     /// report a finished import: the row still says <see cref="SessionStatus.Importing"/>, which the
     /// next launch flags as failed.
     /// </returns>
-    internal bool Finish(LoggingSession session, long samples, SessionStatus status, string name, bool rawCounts)
+    internal bool Finish(LoggingSession session, long samples, SessionStatus status, string name, bool rawCounts, bool leftOutData = false)
     {
         try
         {
@@ -231,7 +269,8 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
                     .SetProperty(s => s.SampleCount, samples)
                     .SetProperty(s => s.Status, status)
                     .SetProperty(s => s.Name, name)
-                    .SetProperty(s => s.AnalogValuesAreRawCounts, rawCounts)) > 0;
+                    .SetProperty(s => s.AnalogValuesAreRawCounts, rawCounts)
+                    .SetProperty(s => s.SourceLogPath, s => leftOutData ? null : s.SourceLogPath)) > 0;
 
             if (!recorded)
             {
@@ -277,6 +316,113 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
         return true;
     }
 
+    /// <summary>
+    /// Removes the incomplete imports of the log of <paramref name="complete"/> whose every sample it holds (#1209).
+    /// </summary>
+    /// <remarks>
+    /// The device, the path and the start only say that it can be the same log. A file can be replaced under its name,
+    /// and an import can leave out readings that an earlier one stored. So the samples decide
+    /// (<see cref="HoldsEverySampleOf"/>), and when that is not sure, both sessions stay.
+    /// A session that still says <see cref="SessionStatus.Importing"/> stays too: another window can write to it.
+    /// A failure here is a warning: the new session is good.
+    /// </remarks>
+    /// <returns>The sessions that were removed.</returns>
+    internal IReadOnlyList<LoggingSession> RemoveIncompleteImportsOf(LoggingSession complete, bool rawCounts, CancellationToken ct)
+    {
+        var removed = new List<LoggingSession>();
+        if (complete.SourceLogPath is null)
+        {
+            return removed;
+        }
+
+        try
+        {
+            List<LoggingSession> incomplete;
+            using (var context = loggingContext.CreateDbContext())
+            {
+                // The time in the name of the log is the start of each import of it.
+                incomplete = [.. context.Sessions.AsNoTracking()
+                    .Where(s => s.ID != complete.ID && s.Status == SessionStatus.ImportFailed
+                        && s.SourceLogPath == complete.SourceLogPath && s.SessionStart == complete.SessionStart)
+                    .AsEnumerable()
+                    .Where(s => DeviceSerials.SameDevice(s.SourceDeviceSerial, complete.SourceDeviceSerial)
+                        && s.AnalogValuesAreRawCounts == rawCounts
+                        && HoldsEverySampleOf(context, complete.ID, s, ct))];
+            }
+
+            var repository = new SessionDataRepository(loggingContext, logger);
+            foreach (var session in incomplete)
+            {
+                repository.DeleteSession(session);
+                removed.Add(session);
+                logger.Information($"Removed session {session.ID}, an incomplete import of the log that session {complete.ID} has completely.");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The new session is complete, so the import does not fail. The incomplete one stays.
+        }
+        catch (Exception ex)
+        {
+            logger.Warning($"Could not remove an incomplete import of the log of session {complete.ID}: {ex.Message}");
+        }
+
+        return removed;
+    }
+
+    /// <summary>
+    /// Whether each stored sample of <paramref name="part"/> is in the session <paramref name="wholeId"/> too: the same
+    /// time, device, channel and type, and exactly the same value.
+    /// </summary>
+    /// <remarks>
+    /// Both are read one time, in the order of the index, so the memory that this needs does not grow with the log.
+    /// Two imports of one log store its samples in the same order. A part with another number of rows than its stored
+    /// count, or with none, is not compared: the rows that this finds are then not all of its data.
+    /// </remarks>
+    private static bool HoldsEverySampleOf(LoggingContext context, int wholeId, LoggingSession part, CancellationToken ct)
+    {
+        using var whole = Rows(wholeId).GetEnumerator();
+        long stored = 0;
+        long read = 0;
+        foreach (var row in Rows(part.ID))
+        {
+            stored++;
+            do
+            {
+                if (!whole.MoveNext() || whole.Current.Ticks > row.Ticks) { return false; }
+                if ((++read & 0xFFFF) == 0) { ct.ThrowIfCancellationRequested(); }
+            }
+            while (whole.Current != row);
+        }
+
+        return stored > 0 && (part.SampleCount is null || part.SampleCount == stored);
+
+        IEnumerable<(long Ticks, double Value, ChannelType Type, string Channel, string Device)> Rows(int id)
+        {
+            context.Database.OpenConnection();
+            using var chunked = ChunkedSession.TryOpen(context.Database.GetDbConnection(), id);
+            if (chunked is not null)
+            {
+                for (var rows = chunked.ReadRows(); rows.Read();)
+                {
+                    var label = chunked.Channels[rows.Channel].Label;
+                    yield return (rows.Ticks, rows.Value, label.Type, label.ChannelName, label.DeviceSerialNo);
+                }
+
+                yield break;
+            }
+
+            foreach (var s in context.Samples
+                         .AsNoTracking()
+                         .Where(s => s.LoggingSessionID == id)
+                         .OrderBy(s => s.TimestampTicks).ThenBy(s => s.ID)
+                         .Select(s => new { s.TimestampTicks, s.Value, s.Type, s.ChannelName, s.DeviceSerialNo }))
+            {
+                yield return (s.TimestampTicks, s.Value, s.Type, s.ChannelName, s.DeviceSerialNo);
+            }
+        }
+    }
+
     /// <summary>Deletes the session this import created, for an import that the user cancelled or that stored no sample.</summary>
     /// <returns><c>true</c> when the rows are gone, also when another process removed them. <c>false</c>
     /// when the delete failed: the caller must then not tell the user that the session does not exist.</returns>
@@ -293,6 +439,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
             using var context = loggingContext.CreateDbContext();
             using var transaction = context.Database.BeginTransaction();
 
+            SampleChunkStore.Delete(context.Database.GetDbConnection(), session.ID);
             context.Samples.Where(s => s.LoggingSessionID == session.ID).ExecuteDelete();
             context.SessionDeviceMetadata.Where(m => m.LoggingSessionID == session.ID).ExecuteDelete();
             context.Sessions.Where(s => s.ID == session.ID).ExecuteDelete();
