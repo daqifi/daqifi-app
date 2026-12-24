@@ -810,8 +810,10 @@
                             <StackPanel IsVisible="{Binding Shell.IsLogToDeviceMode}">
                                 <TextBlock Text="DATA FORMAT" Classes="infoLabel" Margin="0,16,0,6"/>
                                 <!-- divergence: ObjectDataProvider Enum.GetValues → inline enum items -->
+                                <!-- Disabled during a log: a device takes the format only when its log starts. -->
                                 <ComboBox AutomationProperties.Name="Data format" Theme="{StaticResource DrawerComboBox}"
                                           AutomationProperties.AutomationId="SdCardFormatSelector"
+                                          IsEnabled="{Binding !Shell.IsLogging}"
                                           SelectedItem="{Binding Shell.SelectedSdCardLogFormat, Mode=TwoWay}">
                                     <!-- User names, not the Core enum names (issue #1226). -->
                                     <ComboBox.ItemTemplate>
@@ -823,6 +825,12 @@
                                     <sdCard:SdCardLogFormat>Json</sdCard:SdCardLogFormat>
                                     <sdCard:SdCardLogFormat>Csv</sdCard:SdCardLogFormat>
                                 </ComboBox>
+                                <TextBlock Text="Stop recording to change the format."
+                                           IsVisible="{Binding Shell.IsLogging}"
+                                           FontSize="11"
+                                           Margin="0,4,0,0"
+                                           Foreground="{DynamicResource TextSecondary}"
+                                           TextWrapping="Wrap"/>
                             </StackPanel>
 
                             <!-- NETWORK. Named so the WiFi-settings notification can scroll to it (issue #644). -->
