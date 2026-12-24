@@ -162,8 +162,35 @@ internal static partial class HeadlessBench
     {
         using var connection = OpenDatabase();
         using var query = connection.CreateCommand();
-        query.CommandText = "SELECT COUNT(*) FROM Samples WHERE LoggingSessionID = $id";
         query.Parameters.AddWithValue("$id", sessionId);
+        if (HasChunkTables(connection))
+        {
+            // A recording in the compact format has one row in Samples, which is not a sample of it.
+            query.CommandText = "SELECT SUM(Rows) FROM SampleChunks WHERE LoggingSessionID = $id";
+            if (query.ExecuteScalar() is long samples) { return samples; }
+        }
+
+        query.CommandText = "SELECT COUNT(*) FROM Samples WHERE LoggingSessionID = $id";
         return (long)query.ExecuteScalar()!;
+    }
+
+    /// <summary>Removes a recording as another copy of the app does, in each of the two formats.</summary>
+    private static void DeleteStoredSession(int? sessionId)
+    {
+        using var connection = OpenDatabase();
+        string[] chunks = HasChunkTables(connection) ? ["SampleChunks", "ChunkedChannels"] : [];
+        foreach (var table in (string[])[.. chunks, "Samples", "SessionDeviceMetadata"])
+        {
+            ExecuteSql($"DELETE FROM {table} WHERE LoggingSessionID = {sessionId}");
+        }
+
+        ExecuteSql($"DELETE FROM Sessions WHERE ID = {sessionId}");
+    }
+
+    private static bool HasChunkTables(SqliteConnection connection)
+    {
+        using var query = connection.CreateCommand();
+        query.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'SampleChunks'";
+        return (long)query.ExecuteScalar()! > 0;
     }
 }
