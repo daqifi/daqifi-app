@@ -76,6 +76,11 @@ public class StorageMobilePivotRefreshTests
             BindingFacts.CodeOnly(BindingFacts.Source("Daqifi.Avalonia/Views/Mobile/LoggedSessionsMobileViewModel.cs")));
     }
 
+    /// <summary>The SD CARD half is told that it is on a phone, so its texts do not name a computer.</summary>
+    [Fact]
+    public void The_sd_card_half_knows_that_it_is_on_a_phone() =>
+        Assert.Contains("IsOnPhone = true", BodyOf("OnDeviceLogs"), StringComparison.Ordinal);
+
     /// <summary>
     /// The call has to be in the handler, not merely in the file. Pins that the method this guard
     /// reads is the pivot handler and that it is non-empty, so a rename or a gutted body fails

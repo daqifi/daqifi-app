@@ -48,7 +48,7 @@ public class AppUpdateNotifierTests
             if (DownloadFailure is not null) { throw DownloadFailure; }
         }
 
-        public void ApplyAndRestart(AppUpdateOffer offer)
+        public void ApplyAndRestart(AppUpdateOffer offer, Action beforeExit)
         {
             Applies++;
             if (ApplyFailure is not null) { throw ApplyFailure; }
