@@ -9,6 +9,15 @@ second signal. Do not go above the input range of the board.
 
 Write down each result. A step that does not do what it says is a finding.
 
+**No board at hand?** A simulated one has known signals. Start it, and in the app connect by IP to `127.0.0.1`, port 9760:
+
+```bash
+dotnet run --project tools/system-test/HeadlessBench/HeadlessBench.csproj -- --board 9760
+```
+
+Its AI0 has peaks at 29.5, 59, 88.5 and 180 Hz, and its AI4 goes from 1 V to 3 V for 1 second in each 10 seconds.
+Steps 2 and 3 need a real board.
+
 ## 1. Connect (1 minute)
 
 1. Connect the board. Turn on AI0 and AI1. Set 1,000 Hz. Start the stream.

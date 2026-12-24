@@ -97,8 +97,8 @@ Open a recording and press the same button above its plot. The lab looks at the 
 and the numbers are of what you see. With cursors, they are of the part between them.
 
 - **CAPTURE** finds each trigger of the recording. The two arrows go from one to the next.
-- **LIMITS** lists each time that the signal was past a level: when, for how long, and how far. Click on a row to
-  see the place on the plot.
+- **LIMITS** lists each time that the signal was past a level: when, for how long, and how far. On a computer,
+  click on a row to see the place on the plot.
 
 ![Each time that a recording was past a limit](images/signal-lab/limits.png)
 
