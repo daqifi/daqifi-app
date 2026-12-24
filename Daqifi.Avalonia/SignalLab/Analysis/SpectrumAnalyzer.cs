@@ -159,7 +159,15 @@ public sealed class SpectrumAnalyzer
         }
 
         var peaks = new SpectrumPeak[count];
-        for (var i = 0; i < count; i++) { peaks[i] = Interpolate(found[i].Bin); }
+        for (var i = 0; i < count; i++)
+        {
+            var (bin, power) = found[i];
+            // It still hides its own side lobes from the search, and the user must know that it is there.
+            peaks[i] = bin < _window.LowestBin
+                ? new SpectrumPeak(bin * _rate / Settings.Length, Math.Sqrt(power), IsTooSlow: true)
+                : Interpolate(bin);
+        }
+
         return peaks;
     }
 
