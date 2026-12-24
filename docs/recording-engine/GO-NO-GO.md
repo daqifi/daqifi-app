@@ -8,7 +8,7 @@ to turn it on for new recordings, and later for old ones.
 **Go for a beta, not yet for everyone.** Nothing in the evidence is against the format. But all of it is from one
 Mac, with generated data. Before it is on for each user, it needs the three things under "Before it is on for everyone".
 
-**No-go for the conversion of old recordings, for now.** It passed the same tests, but it is the only part that
+**No-go for the conversion of old recordings, for now.** It passed the same tests after two reviews, but it is the only part that
 removes data that a user has today. Turn it on one release after the format, and only when the user asks for it.
 
 ## Evidence
@@ -34,6 +34,8 @@ last commits then. This was made on a file, and not with a computer that lost it
 3. A converted copy of a recording from the old Windows data folder would be offered for import again. Such recordings are not converted.
 4. A copy that a crash left damaged stopped the conversion. It now starts again.
 5. An interrupted conversion could be offered for import as a recording with a part of its samples (found in review). It is now left out.
+6. An independent review found that an export during a conversion could give a file with channels missing. The recording was complete. Each read now has one view of the database from its first question to its last sample.
+7. The same review: the last step of a conversion held up the start of a recording for some seconds, for the first two recordings of a user. An older version could delete the names of the devices.
 
 ## Known differences
 
