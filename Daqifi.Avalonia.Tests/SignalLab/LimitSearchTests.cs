@@ -61,6 +61,26 @@ public sealed class LimitSearchTests
         Assert.Equal(3 * Ms, search.TotalTicks);
     }
 
+    /// <summary>The part starts one sample before a gap. Only the samples after the gap tell that it is one.</summary>
+    [Fact]
+    public void AGapAfterTheFirstSample_IsNotPastTheLimit()
+    {
+        long[] ticks = [T0, T0 + 3_600_000 * Ms, T0 + 3_600_001 * Ms, T0 + 3_600_002 * Ms];
+        var search = Search(AlarmKind.Above, 3, 0, [5, 5, 5, 0], ticks);
+        Assert.Equal([(0L, true), (2 * Ms, false)], search.Events.Select(e => (e.Ticks, e.IsOpen)));
+        Assert.Equal(2 * Ms, search.TotalTicks);
+    }
+
+    /// <summary>The mean time between two samples has the pause in it, and says nothing about the digits that a time needs.</summary>
+    [Fact]
+    public async Task Lab_TellsTwoFastEventsApart_InARecordingWithAPause()
+    {
+        long[] ticks = [T0, T0 + Ms / 10, T0 + Ms / 5, T0 + 3 * Ms / 10, T0 + 5000 * Ms, T0 + 5001 * Ms];
+        var lab = Lab(new ArrayRecording([0, 5, 0, 5, 0, 0], ticks), key => key == Key ? new AlarmDefinition(Key, "AI0", AlarmKind.Above, 3, 0) : null);
+        await lab.Work;
+        Assert.Equal(["0:00.0001", "0:00.0003"], lab.Limits.Rows.Select(r => r.Start));
+    }
+
     /// <summary>The table has an end, and the sums are of all.</summary>
     [Fact]
     public void ManyEvents_AreAllCounted()

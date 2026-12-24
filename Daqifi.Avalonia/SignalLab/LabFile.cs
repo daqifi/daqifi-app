@@ -12,7 +12,23 @@ namespace Daqifi.SignalLab;
 /// </summary>
 internal sealed class LabFile<T>(string path, JsonTypeInfo<T> type) where T : class, new()
 {
-    public T Load()
+    public T Load() => Read() ?? new T();
+
+    public void Save(T value) => Try(() => Write(value));
+
+    /// <summary>
+    /// Changes what is in the file now, which another copy of the app can have written. Without the lock, each copy
+    /// would drop what the other one saved.
+    /// </summary>
+    /// <param name="change">Gets what is in the file, or null when it could not be read.</param>
+    public void Update(Func<T?, T> change) => Try(() =>
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var held = AppDataFile.HoldWriteLock(path);
+        Write(change(Read()));
+    });
+
+    private T? Read()
     {
         try
         {
@@ -21,15 +37,18 @@ internal sealed class LabFile<T>(string path, JsonTypeInfo<T> type) where T : cl
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             AppLogger.Instance.Warning(ex, $"Could not read '{path}'; using the defaults.");
-            return new T();
+            return null;
         }
     }
 
-    public void Save(T value)
+    private void Write(T value) =>
+        AppDataFile.WriteAtomically(path, temporary => File.WriteAllText(temporary, JsonSerializer.Serialize(value, type)));
+
+    private void Try(Action save)
     {
         try
         {
-            AppDataFile.WriteAtomically(path, temporary => File.WriteAllText(temporary, JsonSerializer.Serialize(value, type)));
+            save();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

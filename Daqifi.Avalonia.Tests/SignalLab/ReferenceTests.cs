@@ -244,6 +244,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
             search.Feed(values.AsSpan(from, count), ticks.AsSpan(from, count));
         }
 
+        search.End();
         Compare("Trigger of a recording", name, [new Check("events", 0, run.Count, 0, "counted")], _ => search.Places.Count);
         Assert.Equal(run.Sum, search.Places.Sum(p => (long)Array.BinarySearch(ticks, p.Ticks)));
     }
