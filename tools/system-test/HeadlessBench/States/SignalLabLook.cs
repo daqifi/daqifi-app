@@ -274,6 +274,8 @@ internal static partial class HeadlessBench
             PumpFor(TimeSpan.FromSeconds(1));
             var smallSpectrum = Capture(main, "lab-6-smallest-spectrum");
             bothFit &= FitsInWindow(main, out var whereSpectrum);
+            CheckHeaderWidths<LabPanel>(main, "header", "LabSignal", tool => Press(main, "Lab" + tool), ["Spectrum", "Histogram", "Capture"],
+                [LabPanel.WidthForNames, LabPanel.WidthForBeta, LabPanel.WidthForReadouts]);
             Step(1, "LAB-LOOK", "smallest", bothFit, $"capture: {whereCapture}; histogram: {where}; spectrum: {whereSpectrum}", small ?? smallSpectrum, 0);
         }
         finally
@@ -537,6 +539,44 @@ internal static partial class HeadlessBench
             .Select(c => c is TextBlock text ? $"\"{text.Text}\"" : c.GetType().Name).ToList();
         message = $"panel {panel.Bounds.Width:F0} x {panel.Bounds.Height:F0} in a window of {window.Width:F0} x {window.Height:F0}; outside: {(outside.Count == 0 ? "nothing" : string.Join(", ", outside))}; {BetaMarkOf(panel, out var isMarked)}";
         return outside.Count == 0 && isMarked;
+    }
+
+    /// <summary>
+    /// The header where its layout changes: at each of these widths of the panel and one pixel below it, with the
+    /// longest name of a channel too. The row must fit there with each tool.
+    /// </summary>
+    private static void CheckHeaderWidths<TPanel>(Window main, string name, string channelBox, Action<string> choose, string[] tools, double[] widths) where TPanel : DockedPanel
+    {
+        var panel = main.GetVisualDescendants().OfType<TPanel>().First();
+        var box = panel.GetVisualDescendants().OfType<ComboBox>().Single(c => AutomationProperties.GetAutomationId(c) == channelBox);
+        var beside = main.Bounds.Width - panel.Bounds.Width;
+        foreach (var tool in tools)
+        {
+            choose(tool);
+            PumpFor(TimeSpan.FromSeconds(1));
+            var bad = new List<string>();
+            // The longest name of a setting there too, whatever it is now.
+            var settings = panel.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("settingName")).ToList();
+            foreach (var text in settings) { text.MinWidth = text.MaxWidth; }
+            foreach (var width in widths.SelectMany(w => new[] { w - 1, w }))
+            {
+                foreach (var isLongName in new[] { false, true })
+                {
+                    box.MinWidth = 0;
+                    main.Width = beside + width;
+                    PumpFor(TimeSpan.FromMilliseconds(200));
+                    box.MinWidth = isLongName ? box.MaxWidth : 0;
+                    PumpFor(TimeSpan.FromMilliseconds(100));
+                    if (Math.Abs(panel.Bounds.Width - width) > 0.5) { bad.Add($"the panel is {panel.Bounds.Width:F0} wide, not {width:F0}"); }
+                    if (!FitsInWindow<TPanel>(main, out var where)) { bad.Add($"{width:F0}{(isLongName ? " with a long name" : "")}: {where}"); }
+                    if (isLongName) { Capture(main, $"{name}-{tool}-{width:F0}"); }
+                }
+            }
+
+            box.MinWidth = 0;
+            foreach (var text in settings) { text.MinWidth = 0; }
+            Step(1, "LAB-LOOK", $"{name}-{tool}", bad.Count == 0, bad.Count == 0 ? $"the header fits at {string.Join(", ", widths)} px and one below each" : string.Join(" | ", bad), null, 0);
+        }
     }
 
     /// <summary>The lab says that it is a beta version: one mark, in the view (which cuts off the rest), which covers nothing, and which a screen reader can say.</summary>
@@ -820,6 +860,13 @@ internal static partial class HeadlessBench
         Step(1, "LAB-LOOK", "recorded-warning", FitsInWindow<RecordedLabPanel>(main, out var warningFit), warningFit, Capture(main, "lab-14-recorded-warning"), 0);
         shell.DbLogger.Lab.Warning = string.Empty;
         Step(1, "LAB-LOOK", "recorded-smallest", FitsInWindow<RecordedLabPanel>(main, out var fit), fit, shot, 0);
+        CheckHeaderWidths<RecordedLabPanel>(main, "recorded-header", "RecordedLabSignal", tool =>
+            {
+                // Not the buttons: the smallest panel has a list in their place.
+                (lab.IsCapture, lab.IsLimits, lab.IsHistogram, lab.IsSpectrum) = (tool == "Capture", tool == "Limits", tool == "Histogram", tool == "Spectrum");
+                PumpUntil(() => !lab.IsBusy, TimeSpan.FromSeconds(30));
+            }, ["Capture", "Limits", "Histogram", "Spectrum"],
+            [RecordedLabPanel.WidthForNames, RecordedLabPanel.WidthForBeta, RecordedLabPanel.WidthForReadouts, RecordedLabPanel.WidthForLevels, RecordedLabPanel.WidthForBin]);
         main.Width = 1440;
         main.Height = 900;
         PumpFor(TimeSpan.FromMilliseconds(300));
