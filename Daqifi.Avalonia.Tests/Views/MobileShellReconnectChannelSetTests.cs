@@ -97,8 +97,9 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         Assert.Equal([0], SelectedInPicker());
     }
 
+    /// <summary>A connect or a restart ends the stream of the other program, so the phone must not ask for one.</summary>
     [Fact]
-    public void After_a_drop_with_the_board_in_use_the_phone_says_so()
+    public void After_a_drop_with_the_board_in_use_the_phone_says_so_and_does_not_ask_for_a_reconnect()
     {
         var first = NewDevice(out _);
         Connect(first);
@@ -107,7 +108,9 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         first.DetachCore();
         first.RaisePropertyChanged(nameof(AbstractStreamingDevice.IsConnected));
 
-        Assert.Equal($"{first.ShortLabel} is in use by another program. Tap Scan to reconnect.", _shell.Status);
+        const string advice = "If you connect now, that program gets no more data. Wait until it has finished.";
+        Assert.Equal($"{first.ShortLabel} is in use by another program. {advice}", _shell.Status);
+        Assert.Equal(advice, _shell.PlotPlaceholderDetail);
     }
 
     /// <summary>

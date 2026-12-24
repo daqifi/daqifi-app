@@ -82,6 +82,7 @@ public static class DeviceLostNotice
     /// <param name="ReconnectsOnReplug">True when the app connects the device again when its cable comes back.</param>
     /// <param name="ReconnectedLabel">The board's label once it is connected again; null before.</param>
     /// <param name="IsWifi">True when the device was connected over WiFi.</param>
+    /// <param name="InUseByAnotherProgram">True when the app left the board to another program.</param>
     public sealed record State(
         string Reason,
         RunOutcome Outcome,
@@ -89,7 +90,8 @@ public static class DeviceLostNotice
         long? SampleCount,
         bool ReconnectsOnReplug,
         string? ReconnectedLabel = null,
-        bool IsWifi = false);
+        bool IsWifi = false,
+        bool InUseByAnotherProgram = false);
 
     /// <summary>The window title for <paramref name="state"/>.</summary>
     public static string TitleOf(State state) => state.ReconnectedLabel is null ? Title : ReconnectedTitle;
@@ -138,6 +140,9 @@ public static class DeviceLostNotice
             (not null, RunOutcome.SdCardLog) => "The app does not start a new log.",
             (not null, _) => "The app does not start a stream. Push START when you are ready.",
             _ when state.ReconnectsOnReplug => "Plug the cable in again. The app then connects the device again.",
+            _ when state.InUseByAnotherProgram =>
+                "If you connect or restart the device now, that program gets no more data. " +
+                "When it has finished, connect the device from the Devices tab.",
             // A board whose WiFi console stopped answering accepts the next connect and does not
             // answer it either; only switching it off and on brings it back (#1262).
             _ when state.IsWifi =>

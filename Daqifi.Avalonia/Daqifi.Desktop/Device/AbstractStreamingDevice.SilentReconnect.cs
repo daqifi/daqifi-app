@@ -37,12 +37,18 @@ public abstract partial class AbstractStreamingDevice
     private int _sdOperationsInFlight;
     private int _silentReconnectPending;
 
-    /// <summary>How long one question to the board can take. See <see cref="WhyNotToTakeControl"/>.</summary>
-    private static readonly TimeSpan BoardQuestionLimit = TimeSpan.FromSeconds(3);
+    /// <summary>How long the first line of an answer can take. See <see cref="WhyNotToTakeControl"/>.</summary>
+    private static readonly TimeSpan BoardAnswerTimeout = TimeSpan.FromSeconds(3);
 
     /// <summary>
-    /// True when the connection ended because another program uses the board. The phone names that
-    /// as the reason; the desktop gets it in <see cref="ConnectionLostEventArgs.Reason"/>.
+    /// How long one question can take. The frames of a fast stream arrive without a pause and would
+    /// hold it open.
+    /// </summary>
+    private static readonly TimeSpan BoardQuestionLimit = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// True when the connection ended because another program uses the board. A connect or a restart
+    /// ends the stream of that program, so the desktop and the phone then give other advice.
     /// </summary>
     public bool LostToAnotherProgram { get; internal set; }
 
@@ -219,8 +225,11 @@ public abstract partial class AbstractStreamingDevice
     /// </para>
     /// <para>
     /// A stream that goes to WiFi is our own, left from before the drop: the board takes one WiFi
-    /// client, and that is this app. Core then stops it, as before. At a high rate its frames
-    /// arrive here without a pause, so the question runs into <see cref="BoardQuestionLimit"/>.
+    /// client, and that is this app. Core then stops it, as before.
+    /// </para>
+    /// <para>
+    /// Only a clear answer lets Core go on. A connection that ends without need costs the user one
+    /// connect by hand, but a stop at the wrong time costs another person the rest of a recording.
     /// </para>
     /// </remarks>
     private string? WhyNotToTakeControl(CoreStreamingDevice coreDevice)
@@ -241,10 +250,6 @@ public abstract partial class AbstractStreamingDevice
                 return goesTo == (int)StreamInterface.Wifi ? null : UsedByAnotherProgram;
             }).GetAwaiter().GetResult();
         }
-        catch (OperationCanceledException)
-        {
-            return null;
-        }
         catch (Exception ex)
         {
             AppLogger.Warning(ex, $"DAQiFi device {DisplayIdentifier} could not be asked whether it streams.");
@@ -253,35 +258,31 @@ public abstract partial class AbstractStreamingDevice
         }
     }
 
-    /// <summary>The number that the board answers, or null when it gave none in two tries.</summary>
-    /// <exception cref="OperationCanceledException">The answer did not end in time.</exception>
+    /// <summary>
+    /// The one number that the board answers, or null when none came in time or there is more than one.
+    /// </summary>
+    /// <remarks>
+    /// Never asks a second time. The board answers in order, so a slow answer to the first question
+    /// would be read as the answer to a later one (review of PR #1604).
+    /// </remarks>
+    /// <exception cref="OperationCanceledException">Lines arrived without a pause until the limit.</exception>
     private static async Task<int?> AskNumberAsync(CoreStreamingDevice coreDevice, IOutboundMessage<string> question)
     {
-        for (var attempt = 0; attempt < 2; attempt++)
-        {
-            using var limit = new CancellationTokenSource(BoardQuestionLimit);
-            var lines = await ExecuteTextCommandAsync(
-                coreDevice,
-                _ =>
-                {
-                    coreDevice.Send(question);
-                    return Task.CompletedTask;
-                },
-                responseTimeout: null,
-                completionTimeout: null,
-                limit.Token).ConfigureAwait(false);
-
-            // The last one: a late answer to an earlier question can only come before it.
-            foreach (var line in lines.Reverse())
+        using var limit = new CancellationTokenSource(BoardQuestionLimit);
+        var lines = await ExecuteTextCommandAsync(
+            coreDevice,
+            _ =>
             {
-                if (int.TryParse(line.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var number))
-                {
-                    return number;
-                }
-            }
-        }
+                coreDevice.Send(question);
+                return Task.CompletedTask;
+            },
+            BoardAnswerTimeout,
+            completionTimeout: null,
+            limit.Token).ConfigureAwait(false);
 
-        return null;
+        // Other lines can be there: an echo of the question, or an error from old firmware.
+        var numbers = lines.Select(line => line.Trim()).Where(line => line.Length > 0 && line.All(char.IsAsciiDigit)).ToList();
+        return numbers.Count == 1 && int.TryParse(numbers[0], CultureInfo.InvariantCulture, out var number) ? number : null;
     }
 
     /// <summary>

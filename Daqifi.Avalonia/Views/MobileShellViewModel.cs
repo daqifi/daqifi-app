@@ -57,6 +57,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // The status of the last lost connection. While the status line shows it, the plot card gives
     // the same instruction (#1283).
     private string? _lostConnectionStatus;
+    private string _lostConnectionHint = ScanToReconnect;
+    // A connect ends the stream of the other program, so this does not ask for one.
+    private const string WaitForTheOtherProgram =
+        "If you connect now, that program gets no more data. Wait until it has finished.";
     // The serial of the device that dropped while it logged to its SD card, until the next connect:
     // the app then says where the log is (#1439).
     private string? _lostWhileLogging;
@@ -507,7 +511,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             : "Waiting for the device. Live data shows here when it starts.")
         : IsLoggingToDevice ? LoggingToDeviceDetail
         : IsLogToDeviceMode ? "Log to device is on: the samples go to the device's SD card, not to this screen."
-        : !IsConnected && Status == _lostConnectionStatus ? _reconnectHint
+        : !IsConnected && Status == _lostConnectionStatus ? _lostConnectionHint
         : IsConnected ? "Select your inputs and start streaming to see live data."
         : Devices.Count > 0 ? "Tap your device in the list to connect."
         : IsScanning ? $"This takes up to {Discovery.WifiSweepLimit.TotalSeconds:0} seconds."
@@ -2707,9 +2711,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 break;
 
             case nameof(AbstractStreamingDevice.IsConnected):
-                if (IsConnected && _connected is { IsConnected: false } gone)
+                if (IsConnected && _connected is { IsConnected: false })
                 {
-                    HandleConnectionLost(gone.LostToAnotherProgram ? "is in use by another program" : null);
+                    HandleConnectionLost();
                 }
                 break;
 
@@ -2790,12 +2794,15 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         var lost = _connected;
         var name = lost?.ShortLabel ?? "device";
+        var inUse = lost is { LostToAnotherProgram: true };
+        if (inUse) { reason = "is in use by another program"; }
+        _lostConnectionHint = inUse ? WaitForTheOtherProgram : _reconnectHint;
         var what = reason is null ? $"Lost connection to {name}" : $"{name} {reason}";
         // Read before ForgetConnectedDevice. The device writes this log itself, so it can go on.
         var logged = IsLoggingToDevice;
         _lostWhileLogging = logged ? lost?.DeviceSerialNo : null;
         // Before ForgetConnectedDevice: IsFirstUse reads it when IsConnected changes.
-        _lostConnectionStatus = LostConnectionText(what, _reconnectHint, logged);
+        _lostConnectionStatus = LostConnectionText(what, _lostConnectionHint, logged);
 
         EndRecording($"{what}, so the recording stopped.");
         StopCountingSamples();

@@ -206,6 +206,29 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
     }
 
     /// <summary>
+    /// A connect and a restart both end the stream of the other program, so the notice must not ask
+    /// for them as it does for another WiFi board.
+    /// </summary>
+    [Fact]
+    public void A_board_that_another_program_uses_is_not_to_be_connected_or_restarted_now()
+    {
+        var device = new Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice(
+            System.Net.IPAddress.Loopback, 9760, "Nq1-BUSY") { LostToAnotherProgram = true };
+        ConnectionManager.Instance.RegisterConnectedDevice(device);
+        _registered.Add(device);
+        _viewModel.ConnectedDevices.Add(device);
+
+        var notice = DropDevice(device);
+
+        Assert.EndsWith(
+            Environment.NewLine + Environment.NewLine +
+            "If you connect or restart the device now, that program gets no more data. " +
+            "When it has finished, connect the device from the Devices tab.",
+            notice.ErrorMessage);
+        Assert.DoesNotContain("switch the device off", notice.ErrorMessage);
+    }
+
+    /// <summary>
     /// #1262: a WiFi board whose console stopped answering accepts the next connect and does not
     /// answer it either. The notice must name the step that brings it back. A USB board does not
     /// get that step.

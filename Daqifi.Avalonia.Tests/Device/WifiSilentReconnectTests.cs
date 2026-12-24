@@ -166,14 +166,61 @@ public class WifiSilentReconnectTests
     }
 
     /// <summary>
+    /// Review of PR #1604: only a clear answer to the question that was asked lets the reconnect go on
+    /// and stop a stream. With a second try, the late answer to the first question was read as the
+    /// answer to the next one, and the recording of another program ended.
+    /// </summary>
+    /// <param name="firstMs">How long the board needs for its first answer, "1" for a running stream.</param>
+    /// <param name="interfaceAnswer">Its answer to where the stream goes, or null when none comes.</param>
+    [Theory]
+    [InlineData(1200, "0")]
+    [InlineData(3500, "0")]
+    [InlineData(0, null)]
+    [InlineData(0, "0\r\n1")]
+    public async Task Without_a_clear_answer_the_hidden_reconnect_only_asks(int firstMs, string? interfaceAnswer)
+    {
+        var questions = 0;
+        using var board = new LoopbackBoard(BoardStatus(), command =>
+            command == StreamQuery ? (questions++ == 0 ? firstMs : 550, "1")
+            : command == InterfaceQuery ? (firstMs == 0 ? 0 : 700, interfaceAnswer)
+            : (0, null));
+        var device = new TcpWifiDevice(board.Port);
+        var lost = 0;
+        device.ConnectionLost += (_, _) => Interlocked.Increment(ref lost);
+        try
+        {
+            Assert.True(await Task.Run(device.Connect), device.LastConnectError?.ToString());
+            var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            device.Core.ReconnectFailed += (_, _) => ended.TrySetResult();
+            device.Core.Reconnected += (_, _) => ended.TrySetResult();
+            var before = board.Commands.Count;
+
+            board.DropClient();
+            await ended.Task.WaitAsync(HangCeiling);
+            await board.ClientClosed.WaitAsync(HangCeiling);
+
+            Assert.Contains(StreamQuery, board.Commands.Skip(before));
+            Assert.All(
+                board.Commands.Skip(before),
+                command => Assert.Contains(command, new[] { StreamQuery, InterfaceQuery }));
+            Assert.Equal(1, Volatile.Read(ref lost));
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>
     /// A stop that went into the dead connection leaves the board streaming to WiFi. Only this app
-    /// can receive that stream, so the reconnect stops it and works as before.
+    /// can receive that stream, so the reconnect stops it and works as before. When the frames hide
+    /// the answers, it is not clear whose stream it is, and the reconnect ends.
     /// </summary>
     /// <param name="framesWithoutPause">True when the frames never let a question end.</param>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_hidden_reconnect_stops_a_stream_that_this_app_left_behind(bool framesWithoutPause)
+    public async Task A_hidden_reconnect_stops_a_stream_that_this_app_left_behind_after_a_clear_answer(bool framesWithoutPause)
     {
         var board = ScriptedReplyTransport.Board(BoardStatus());
         var streams = false;
@@ -216,10 +263,10 @@ public class WifiSilentReconnectTests
 
             transport.Disconnect();
 
-            Assert.True(await ended.Task.WaitAsync(HangCeiling));
-            Assert.Contains(StopCommand, transport.Commands.Skip(before));
-            Assert.Equal(0, Volatile.Read(ref lost));
-            Assert.True(device.IsConnected);
+            Assert.Equal(!framesWithoutPause, await ended.Task.WaitAsync(HangCeiling));
+            Assert.Equal(!framesWithoutPause, transport.Commands.Skip(before).Contains(StopCommand));
+            Assert.Equal(framesWithoutPause ? 1 : 0, Volatile.Read(ref lost));
+            Assert.Equal(!framesWithoutPause, device.IsConnected);
         }
         finally
         {
