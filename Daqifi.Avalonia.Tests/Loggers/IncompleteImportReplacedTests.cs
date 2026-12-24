@@ -142,6 +142,24 @@ public sealed class IncompleteImportReplacedTests : IDisposable
         Assert.Equal(SdCardSessionImporter.BatchSize, SamplesOf(fragment.ID));
     }
 
+    /// <summary>The incomplete import is in the compact format, and the new one is not.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_compact_fragment_is_compared_too(bool hasAnotherReading)
+    {
+        var fragment = await ImportThatStops(Path1);
+        DatabaseMigrator.EnableWriteAheadLog(Path.Combine(_directory, "DAQiFiDatabase.db"));
+        Assert.Equal(ConversionResult.Converted, new RecordingConverter(_contexts, new RecordingAppLogger()).Convert(fragment.ID, default));
+        await WaitFor(() => SamplesOf(fragment.ID) == 1); // the marker
+
+        var result = await Import(Path1, change: (i, entry) => hasAnotherReading && i == 42 ? entry with { AnalogValues = [100] } : entry);
+
+        Assert.Equal(hasAnotherReading ? 0 : 1, result.ReplacedSessions.Count);
+        using var context = _contexts.CreateDbContext();
+        Assert.Equal(hasAnotherReading ? [fragment.ID] : Array.Empty<int>(), SampleChunkStore.ReadSessionIds(context)); // the marker goes later
+    }
+
     /// <summary>Entries with no time of their own are all at the start of the log, so only their order tells them apart.</summary>
     [Fact]
     public async Task A_fragment_with_equal_times_is_removed()
