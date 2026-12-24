@@ -82,7 +82,8 @@ public sealed class IncompleteImportReplacedTests : IDisposable
     [InlineData("complete")]
     [InlineData("importing")] // Another window can write to it.
     [InlineData("old")] // From before the app kept the log of a session.
-    [InlineData("larger")] // The new import can not have all its samples.
+    [InlineData("other count")] // The rows found are not all of its data.
+    [InlineData("no rows")]
     [InlineData("other start")]
     [InlineData("volts")] // The new import has raw counts only.
     public async Task A_session_that_the_new_import_may_not_contain_stays(string kind)
@@ -95,17 +96,62 @@ public sealed class IncompleteImportReplacedTests : IDisposable
                 case "complete": s.Status = SessionStatus.Complete; break;
                 case "importing": s.Status = SessionStatus.Importing; break;
                 case "old": s.SourceDeviceSerial = s.SourceLogPath = null; break;
-                case "larger": s.SampleCount = 1_000_000; break;
+                case "other count": s.SampleCount++; break;
+                case "no rows": s.SampleCount = null; break;
                 case "other start": s.SessionStart = Start.AddSeconds(1); break;
             }
         });
+        if (kind == "no rows") { Execute($"DELETE FROM Samples WHERE LoggingSessionID = {fragment.ID}"); }
 
         var result = await Import(Path1, unit: kind == "volts" ? SdCardAnalogValueUnit.RawAdcCodes : SdCardAnalogValueUnit.Volts);
 
         Assert.True(result.SessionPersisted);
         Assert.Contains(Sessions(), s => s.ID == fragment.ID);
         Assert.Empty(result.ReplacedSessions);
+        Assert.Equal(kind == "no rows" ? 0 : SdCardSessionImporter.BatchSize, SamplesOf(fragment.ID));
+    }
+
+    /// <summary>
+    /// The start comes from the name of the file, so it does not show that the file is the same, and an import can
+    /// leave out readings (review of PR #1526). The incomplete import then has the only copy of a reading.
+    /// </summary>
+    [Theory]
+    [InlineData("one reading is NaN")]
+    [InlineData("one value is different")]
+    [InlineData("one time is different")]
+    [InlineData("the last reading of the fragment is missing")]
+    [InlineData("every value is different")]
+    public async Task A_fragment_with_a_reading_that_the_new_import_has_not_stays(string kind)
+    {
+        var fragment = await ImportThatStops(Path1);
+        const int last = SdCardSessionImporter.BatchSize - 1;
+
+        var result = await Import(Path1, change: (i, entry) => (kind, i) switch
+        {
+            ("one reading is NaN", 42) => entry with { AnalogValues = [double.NaN] },
+            ("one value is different", 42) => entry with { AnalogValues = [Math.BitIncrement(42.0)] },
+            ("one time is different", 42) => entry with { Timestamp = entry.Timestamp.AddTicks(1) },
+            ("the last reading of the fragment is missing", last) => entry with { AnalogValues = [double.NaN] },
+            ("every value is different", _) => entry with { AnalogValues = [i + 100] },
+            _ => entry,
+        });
+
+        Assert.True(result.SessionPersisted);
+        Assert.Equal([fragment.ID, result.Session.ID], Sessions().Select(s => s.ID));
+        Assert.Empty(result.ReplacedSessions);
         Assert.Equal(SdCardSessionImporter.BatchSize, SamplesOf(fragment.ID));
+    }
+
+    /// <summary>Entries with no time of their own are all at the start of the log, so only their order tells them apart.</summary>
+    [Fact]
+    public async Task A_fragment_with_equal_times_is_removed()
+    {
+        SdCardLogEntry AtStart(int i, SdCardLogEntry entry) => entry with { Timestamp = Start, AnalogValues = [i % 7] };
+        await Assert.ThrowsAsync<InvalidDataException>(() => Import(Path1, Start, Serial, stops: true, SdCardAnalogValueUnit.Volts, AtStart));
+
+        var result = await Import(Path1, change: AtStart);
+
+        Assert.Single(result.ReplacedSessions);
     }
 
     /// <summary>An import that also stops has not the complete log, so it replaces nothing.</summary>
@@ -147,8 +193,9 @@ public sealed class IncompleteImportReplacedTests : IDisposable
         Assert.Equal([fragment.ID], replaced);
     }
 
-    private Task<SdCardImportResult> Import(string path, string serial = Serial, SdCardAnalogValueUnit unit = SdCardAnalogValueUnit.Volts) =>
-        Import(path, Start, serial, stops: false, unit);
+    private Task<SdCardImportResult> Import(string path, string serial = Serial, SdCardAnalogValueUnit unit = SdCardAnalogValueUnit.Volts,
+        Func<int, SdCardLogEntry, SdCardLogEntry>? change = null) =>
+        Import(path, Start, serial, stops: false, unit, change);
 
     private Task<SdCardImportResult> Import(string path, DateTime? created) =>
         Import(path, created, Serial, stops: false, SdCardAnalogValueUnit.Volts);
@@ -162,21 +209,23 @@ public sealed class IncompleteImportReplacedTests : IDisposable
         return Sessions()[^1];
     }
 
-    private Task<SdCardImportResult> Import(string path, DateTime? created, string serial, bool stops, SdCardAnalogValueUnit unit) =>
+    private Task<SdCardImportResult> Import(string path, DateTime? created, string serial, bool stops, SdCardAnalogValueUnit unit,
+        Func<int, SdCardLogEntry, SdCardLogEntry>? change = null) =>
         new SdCardSessionImporter(_contexts).ImportSessionAsync(
-            new SdCardLogSession(Path.GetFileName(path), created, deviceConfig: null, Entries(stops, unit)), progress: null, CancellationToken.None,
+            new SdCardLogSession(Path.GetFileName(path), created, deviceConfig: null, Entries(stops, unit, change ?? ((_, entry) => entry))), progress: null, CancellationToken.None,
             new SdCardSessionImporter.ImportChannelHints(Source: new SdCardLogSource(serial, path)));
 
-    private static async IAsyncEnumerable<SdCardLogEntry> Entries(bool stops, SdCardAnalogValueUnit unit)
+    private static async IAsyncEnumerable<SdCardLogEntry> Entries(
+        bool stops, SdCardAnalogValueUnit unit, Func<int, SdCardLogEntry, SdCardLogEntry> change)
     {
         await Task.Yield();
         for (var i = 0; i < SdCardSessionImporter.BatchSize + 10; i++)
         {
             if (stops && i == SdCardSessionImporter.BatchSize) { throw new InvalidDataException("The device went away."); }
-            yield return new SdCardLogEntry
+            yield return change(i, new SdCardLogEntry
             {
                 Timestamp = Start.AddMilliseconds(i), AnalogValues = [i], DigitalData = 0u, AnalogTimestamps = null, SourceAnalogValueUnit = unit,
-            };
+            });
         }
     }
 
@@ -191,6 +240,12 @@ public sealed class IncompleteImportReplacedTests : IDisposable
         using var context = _contexts.CreateDbContext();
         change(context.Sessions.Single(s => s.ID == id));
         context.SaveChanges();
+    }
+
+    private void Execute(string sql)
+    {
+        using var context = _contexts.CreateDbContext();
+        context.Database.ExecuteSqlRaw(sql);
     }
 
     private long SamplesOf(int id)

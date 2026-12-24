@@ -4,6 +4,7 @@ using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Microsoft.EntityFrameworkCore;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.Loggers;
 
@@ -284,16 +285,17 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
     }
 
     /// <summary>
-    /// Removes the incomplete imports of the log that <paramref name="complete"/> holds completely (#1209).
+    /// Removes the incomplete imports of the log of <paramref name="complete"/> whose every sample it holds (#1209).
     /// </summary>
     /// <remarks>
-    /// An incomplete import is a part of the log that the new session has, so no data goes. It stays when that is
-    /// not sure: it has more samples than the new session, or it is in volts and the new session is in raw counts.
+    /// The device, the path and the start only say that it can be the same log. A file can be replaced under its name,
+    /// and an import can leave out readings that an earlier one stored. So the samples decide
+    /// (<see cref="HoldsEverySampleOf"/>), and when that is not sure, both sessions stay.
     /// A session that still says <see cref="SessionStatus.Importing"/> stays too: another window can write to it.
     /// A failure here is a warning: the new session is good.
     /// </remarks>
     /// <returns>The sessions that were removed.</returns>
-    internal IReadOnlyList<LoggingSession> RemoveIncompleteImportsOf(LoggingSession complete, long samples, bool rawCounts)
+    internal IReadOnlyList<LoggingSession> RemoveIncompleteImportsOf(LoggingSession complete, bool rawCounts, CancellationToken ct)
     {
         var removed = new List<LoggingSession>();
         if (complete.SourceLogPath is null)
@@ -312,8 +314,8 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
                         && s.SourceLogPath == complete.SourceLogPath && s.SessionStart == complete.SessionStart)
                     .AsEnumerable()
                     .Where(s => DeviceSerials.SameDevice(s.SourceDeviceSerial, complete.SourceDeviceSerial)
-                        && (s.AnalogValuesAreRawCounts || !rawCounts)
-                        && (s.SampleCount ?? context.Samples.LongCount(row => row.LoggingSessionID == s.ID)) <= samples)];
+                        && s.AnalogValuesAreRawCounts == rawCounts
+                        && HoldsEverySampleOf(context, complete.ID, s, ct))];
             }
 
             var repository = new SessionDataRepository(loggingContext, logger);
@@ -324,12 +326,52 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
                 logger.Information($"Removed session {session.ID}, an incomplete import of the log that session {complete.ID} has completely.");
             }
         }
+        catch (OperationCanceledException)
+        {
+            // The new session is complete, so the import does not fail. The incomplete one stays.
+        }
         catch (Exception ex)
         {
             logger.Warning($"Could not remove an incomplete import of the log of session {complete.ID}: {ex.Message}");
         }
 
         return removed;
+    }
+
+    /// <summary>
+    /// Whether each stored sample of <paramref name="part"/> is in the session <paramref name="wholeId"/> too: the same
+    /// time, device, channel and type, and exactly the same value.
+    /// </summary>
+    /// <remarks>
+    /// Both are read one time, in the order of the index, so the memory that this needs does not grow with the log.
+    /// Two imports of one log store its samples in the same order. A part with another number of rows than its stored
+    /// count, or with none, is not compared: the rows that this finds are then not all of its data.
+    /// </remarks>
+    private static bool HoldsEverySampleOf(LoggingContext context, int wholeId, LoggingSession part, CancellationToken ct)
+    {
+        using var whole = Rows(wholeId).GetEnumerator();
+        long stored = 0;
+        long read = 0;
+        foreach (var row in Rows(part.ID))
+        {
+            stored++;
+            do
+            {
+                if (!whole.MoveNext() || whole.Current.Ticks > row.Ticks) { return false; }
+                if ((++read & 0xFFFF) == 0) { ct.ThrowIfCancellationRequested(); }
+            }
+            while (whole.Current != row);
+        }
+
+        return stored > 0 && (part.SampleCount is null || part.SampleCount == stored);
+
+        IEnumerable<(long Ticks, double Value, ChannelType Type, string Channel, string Device)> Rows(int id) => context.Samples
+            .AsNoTracking()
+            .Where(s => s.LoggingSessionID == id)
+            .OrderBy(s => s.TimestampTicks).ThenBy(s => s.ID)
+            .Select(s => new { s.TimestampTicks, s.Value, s.Type, s.ChannelName, s.DeviceSerialNo })
+            .AsEnumerable()
+            .Select(s => (s.TimestampTicks, s.Value, s.Type, s.ChannelName, s.DeviceSerialNo));
     }
 
     /// <summary>Deletes the session this import created, for an import that the user cancelled or that stored no sample.</summary>
