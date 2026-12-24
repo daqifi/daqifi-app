@@ -686,10 +686,15 @@ public sealed class PreviousSessionImport
 
     /// <summary>
     /// The condition for an old session worth importing. A database from before the status column
-    /// holds only finished sessions; one with it may also hold an unfinished SD card import.
+    /// holds only finished sessions; one with it may also hold an unfinished SD card import. This import copies
+    /// rows, and the rows of a recording in <see cref="SampleChunkStore"/> are its marker, or what a clean-up did
+    /// not remove yet: not the recording.
     /// </summary>
     private static string PreviousIsComplete(SqliteConnection connection) =>
-        HasColumn(connection, "old", "Sessions", "Status") ? "o.Status = 0" : "1 = 1";
+        (HasColumn(connection, "old", "Sessions", "Status") ? "o.Status = 0" : "1 = 1") +
+        (HasTable(connection, "old", SampleChunkStore.ChannelTable)
+            ? $" AND NOT EXISTS (SELECT 1 FROM old.{SampleChunkStore.ChannelTable} c WHERE c.LoggingSessionID = o.ID)"
+            : "");
 
     private static bool HasTable(SqliteConnection connection, string schema, string table) =>
         Scalar<long>(connection, $"SELECT COUNT(*) FROM {schema}.sqlite_master WHERE type = 'table' AND name = '{table}'") > 0;

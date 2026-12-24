@@ -131,6 +131,29 @@ public sealed class PreviousSessionImportTests : IDisposable
     }
 
     /// <summary>
+    /// The import copies rows. A compact recording has only its marker there, and for some time after its
+    /// conversion a part of its old rows. That is not the recording.
+    /// </summary>
+    [Fact]
+    public async Task A_compact_recording_is_not_imported_from_the_rows_that_are_left()
+    {
+        CreatePreviousDatabase();
+        AddPreviousSession(1, "2026-03-29 18:51:41", "Compact", 1);
+        AddPreviousSession(2, "2026-04-01 10:00:00", "Compact, with old rows", 2, 3, 4);
+        Execute(_previous, $"CREATE TABLE {SampleChunkStore.ChannelTable} (ID INTEGER PRIMARY KEY, LoggingSessionID INTEGER NOT NULL);" +
+                           $"INSERT INTO {SampleChunkStore.ChannelTable} (LoggingSessionID) VALUES (1), (2), (2);");
+        Assert.False(Import().HasSessionsToImport());
+
+        // Not compact: a user can give a channel each name.
+        AddPreviousSession(3, "2026-06-19 00:00:20", "In rows", 5, 6);
+        Execute(_previous, $"UPDATE Samples SET ChannelName = '{SampleChunkStore.MarkerChannel}' WHERE LoggingSessionID <> 2");
+        Assert.True(Import().HasSessionsToImport());
+        Assert.Single((await RunImport()).Imported);
+        Assert.Equal("In rows", Scalar<string>(_current, "SELECT Name FROM Sessions"));
+        Assert.Equal(2L, Scalar<long>(_current, "SELECT COUNT(*) FROM Samples"));
+    }
+
+    /// <summary>
     /// #693 review: each copy is a new recording in this database, so it gets its own identity (the
     /// earlier version's schema has none to copy). A delete compares it, so a copy without one, or
     /// two copies with one, would make a stale delete undetectable.
