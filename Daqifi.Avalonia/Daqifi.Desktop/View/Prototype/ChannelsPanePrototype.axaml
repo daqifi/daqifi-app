@@ -984,7 +984,7 @@
                                            FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0"
                                            Foreground="{DynamicResource StatusAmber}"
                                            IsVisible="{Binding SelectedChannel.IsScalingLocked}"/>
-                                <TextBlock Text="e.g. x * 2 + 1, x^2, sqrt(x)   (x = raw value)"
+                                <TextBlock Text="e.g. x * 2 + 1, x^2, sqrt(x)   (x = volts)"
                                            FontSize="10"
                                            Foreground="{DynamicResource TextTertiary}"
                                            TextWrapping="Wrap"
