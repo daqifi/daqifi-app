@@ -13,6 +13,7 @@ using Avalonia.Controls.Platform;
 using Avalonia.Controls.Primitives;
 using Avalonia.Data;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -64,6 +65,20 @@ public partial class ChannelsMobileView : UserControl
         TopLevel.GetTopLevel(this)?.FocusManager?.Focus(null);
     }
 
+    private void OnPwmFrequencyLostFocus(object? sender, RoutedEventArgs e) => EndPwmFrequencyEdit();
+
+    /// <summary>
+    /// Writes the frequency that the user typed. A text that is not a number of whole hertz, for
+    /// example "50,000", goes back to the frequency that still applies. Without this, the box kept the
+    /// text and showed the words of an exception.
+    /// </summary>
+    private void EndPwmFrequencyEdit()
+    {
+        if (BindingOperations.GetBindingExpressionBase(PwmFrequencyBox, TextBox.TextProperty) is not { } binding) { return; }
+        binding.UpdateSource();
+        if (DataValidationErrors.GetHasErrors(PwmFrequencyBox)) { binding.UpdateTarget(); }
+    }
+
     /// <summary>
     /// The Back key of Android closes the keyboard and leaves the focus in the box, so the frequency
     /// that the user typed is written here.
@@ -72,7 +87,7 @@ public partial class ChannelsMobileView : UserControl
     {
         if (e.NewState == InputPaneState.Closed && PwmFrequencyBox.IsFocused)
         {
-            BindingOperations.GetBindingExpressionBase(PwmFrequencyBox, TextBox.TextProperty)?.UpdateSource();
+            EndPwmFrequencyEdit();
         }
     }
 

@@ -711,6 +711,7 @@
                          AutomationProperties.AutomationId="PwmFrequencyInput"
                          TextInputOptions.ContentType="{OnPlatform Normal, Android=Digits}"
                          KeyDown="OnPwmFrequencyKeyDown"
+                         LostFocus="OnPwmFrequencyLostFocus"
                          Text="{Binding SelectedDevice.PwmFrequencyHz, UpdateSourceTrigger=LostFocus}"
                          Background="Transparent"
                          BorderThickness="0"
