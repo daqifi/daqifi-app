@@ -112,7 +112,7 @@ Settled in **Settings → Rules → Rulesets** on `main` (ruleset `main`, enforc
 | Grouping strategy | `ALLGREEN` |
 | Status-check timeout | 60 minutes |
 | Required checks | the six in the table above |
-| `bypass_actors` | **empty** |
+| `bypass_actors` | one team, `always` |
 
 Two of those rows are relied on elsewhere and should not be changed casually:
 
@@ -120,9 +120,10 @@ Two of those rows are relied on elsewhere and should not be changed casually:
   group as one unit, so one bad PR fails the whole batch and everything re-forms. It is
   also what makes the entry's build identical to the commit that lands, which is the
   premise of dropping the `push` trigger.
-- **`bypass_actors: []`** is what makes `main` fully covered without a `push` trigger.
-  Adding a bypass actor — an admin, an app, a deploy key — reopens the hole that trigger
-  used to close. Add the trigger back in the same change, or do not add the actor.
+- **`bypass_actors`** was empty when the `push` trigger was removed, and that made `main` fully
+  covered. Now a team can merge past the queue, and such a merge gets no build of `main`. The
+  nightly `schedule` run of `build.yml` covers them, up to a day later. If the list becomes empty
+  again, the schedule can go.
 
 Alongside the ruleset, the repository also forbids `non_fast_forward` on `main` and
 requires a pull request (0 approvals, squash only).

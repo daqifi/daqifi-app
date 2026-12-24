@@ -34,15 +34,16 @@ on:
   # now, so the minutes are free. The real limit is the org's 5 concurrent macOS jobs:
   # see the note on the ios job.)
   #
-  # What makes this safe is specifically that NOTHING can reach main except through
-  # that queue. The same ruleset requires a pull request, forbids non-fast-forward,
-  # and — the part that actually matters — has an EMPTY bypass_actors list, so there
-  # is no admin or app push that could land unbuilt. Check that before re-deriving
-  # this: if a bypass actor is ever added, or the queue is turned off, main stops
-  # being covered the moment this trigger is gone, and it must come back.
+  # That holds only for a merge through the queue. The ruleset now has a bypass actor (a team),
+  # and a merge with the bypass lands a tree that this workflow may never have built: from
+  # 2026-12-16 to 12-24, main got 241 commits and the queue had 83 green runs. The schedule
+  # below covers those. It is one run each night and not one for each merge, because the macOS
+  # jobs are what limits us. So a break on main shows the next morning, not at once.
   #
-  # The cost, stated plainly: commits on main no longer carry their own check status.
-  # The green tick lives on the queue entry that produced them instead.
+  # The cost, stated plainly: most commits on main carry no check status of their own. The
+  # green tick lives on the queue entry that produced them, or on the nightly run.
+  schedule:
+    - cron: '23 9 * * *'       # each night, 09:23 UTC
   pull_request:
   # Required for the merge queue. A queue entry is built on a synthetic
   # `refs/heads/gh-readonly-queue/main/pr-N-<sha>` ref, and a required check with no
