@@ -1,0 +1,355 @@
+// Downstream addition — no upstream counterpart, so no `// @port:` marker.
+
+using Daqifi.Desktop.Channel;
+using Microsoft.Data.Sqlite;
+using System.Data.Common;
+using System.Runtime.InteropServices;
+
+namespace Daqifi.Desktop.Logger;
+
+/// <summary>
+/// The compact store for the samples of a recording: chunks of packed rows
+/// (<see cref="SampleChunkEncoder"/>) in the app's database, in place of one row of <c>Samples</c> for
+/// each sample. A recording is in one of the two stores, never in both. <see cref="ChunkedSession"/>
+/// reads it.
+/// </summary>
+/// <remarks>
+/// <para><b>Write.</b> Each commit of the writer adds one small chunk for each device
+/// (<see cref="Append"/>), so a crash loses what it lost before: only the samples that no commit had.
+/// Small chunks pack badly, so <see cref="Merge"/> then replaces them by one large chunk, in a
+/// transaction of its own. The writer holds nothing between two commits, so there is nothing to repair
+/// after a crash or a failed commit.</para>
+/// <para><b>Tables.</b> The first commit of a recording in this format makes them
+/// (<see cref="Schema"/>). They are not in the EF model and need no migration, so a database with no such
+/// recording does not change, and its user does not wait for the copy that a migration makes.
+/// <see cref="DeletedSamplePurge.PendingTable"/> does the same.</para>
+/// <para><b>Older builds.</b> A build that does not know this format finds no row in <c>Samples</c> for the
+/// recording. Its start-up then deletes the <c>Sessions</c> row, as of a recording that a crash left
+/// empty. The trigger <see cref="KeepTrigger"/> makes that delete do nothing. The older build does not list the
+/// recording, and this build has it again. <see cref="Delete"/> removes the channels first, which lets the row go.</para>
+/// </remarks>
+internal static class SampleChunkStore
+{
+    internal const string ChannelTable = "ChunkedChannels", ChunkTable = "SampleChunks", KeepTrigger = "KeepChunkedSessions";
+
+    /// <summary>
+    /// The rows of a full chunk: 1.2 s of 16 channels at 3.5 kHz. A larger one is only a little smaller for
+    /// each sample, and a zoom reads whole chunks.
+    /// </summary>
+    internal const int FullChunkRows = 65_536;
+
+    /// <summary>How many small chunks one device can have before some of them become one.</summary>
+    internal const int MaxSmallChunks = 16;
+
+    // Stream: the number of the device in the recording, from 0. A chunk has the rows of one device, whose
+    // times have one step, and not a mix of two clocks.
+    // AUTOINCREMENT: the ID gives the order of rows with one time, so a deleted one must not come again.
+    private const string Schema =
+        $"""
+        CREATE TABLE IF NOT EXISTS {ChannelTable} (
+            ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, LoggingSessionID INTEGER NOT NULL, Stream INTEGER NOT NULL,
+            DeviceSerialNo TEXT NOT NULL, DeviceName TEXT NOT NULL, ChannelName TEXT NOT NULL,
+            Type INTEGER NOT NULL, Color TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS IX_{ChannelTable}_Session ON {ChannelTable} (LoggingSessionID);
+        CREATE TABLE IF NOT EXISTS {ChunkTable} (
+            ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, LoggingSessionID INTEGER NOT NULL, Stream INTEGER NOT NULL,
+            Rows INTEGER NOT NULL, FirstTicks INTEGER NOT NULL, LastTicks INTEGER NOT NULL,
+            Summary BLOB NOT NULL, Data BLOB NOT NULL);
+        CREATE INDEX IF NOT EXISTS IX_{ChunkTable}_Session ON {ChunkTable} (LoggingSessionID, Stream, ID, Rows, FirstTicks, LastTicks);
+        CREATE TRIGGER IF NOT EXISTS {KeepTrigger} BEFORE DELETE ON Sessions
+            WHEN EXISTS (SELECT 1 FROM {ChannelTable} WHERE LoggingSessionID = OLD.ID)
+            BEGIN SELECT RAISE(IGNORE); END;
+        """;
+
+    /// <summary>Whether the database has the tables, so whether it ever had a recording in this format.</summary>
+    internal static bool Exists(DbConnection connection)
+    {
+        using var command = Command(connection, "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = @name)", ("@name", ChunkTable));
+        return command.ExecuteScalar() is long and not 0;
+    }
+
+    /// <summary>Whether the samples of this recording are in this store.</summary>
+    internal static bool Holds(DbConnection connection, int sessionId)
+    {
+        if (!Exists(connection)) { return false; }
+        using var command = Command(
+            connection, $"SELECT EXISTS (SELECT 1 FROM {ChannelTable} WHERE LoggingSessionID = @session)", ("@session", sessionId));
+        return command.ExecuteScalar() is long and not 0;
+    }
+
+    /// <summary>The number of samples of a recording and its first and last time.</summary>
+    internal readonly record struct Totals(long Rows, long FirstTicks, long LastTicks);
+
+    /// <summary>
+    /// The totals of each recording in this store, or of <paramref name="sessionId"/> only. From one index,
+    /// which has an entry for each chunk: 3,000 for one hour of 16 channels at 3.5 kHz.
+    /// </summary>
+    internal static Dictionary<int, Totals> ReadTotals(DbConnection connection, int? sessionId = null)
+    {
+        var totals = new Dictionary<int, Totals>();
+        var wasClosed = connection.State != System.Data.ConnectionState.Open;
+        if (wasClosed) { connection.Open(); }
+        try
+        {
+            if (!Exists(connection)) { return totals; }
+            using var command = Command(
+                connection,
+                $"SELECT LoggingSessionID, SUM(Rows), MIN(FirstTicks), MAX(LastTicks) FROM {ChunkTable} " +
+                (sessionId is null ? "" : "WHERE LoggingSessionID = @session ") + "GROUP BY LoggingSessionID",
+                ("@session", sessionId ?? 0));
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                totals[reader.GetInt32(0)] = new(reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3));
+            }
+
+            return totals;
+        }
+        finally
+        {
+            if (wasClosed) { connection.Close(); }
+        }
+    }
+
+    /// <summary>
+    /// Adds the samples of one recording, in the transaction that the caller started and commits. After an
+    /// exception, the caller must roll back. Call <see cref="Merge"/> after the commit.
+    /// </summary>
+    /// <remarks>A chunk has its rows in time order, and rows of one time in the order that they came: the
+    /// order in which every reader of <c>Samples</c> gets them.</remarks>
+    /// <exception cref="InvalidOperationException">The recording has no <c>Sessions</c> row: it was deleted.</exception>
+    internal static void Append(SqliteConnection connection, int sessionId, List<DataSample> samples)
+    {
+        // The ID of a deleted recording is used again. Samples that came late must not be there for the next one.
+        using (var exists = Command(connection, "SELECT EXISTS (SELECT 1 FROM Sessions WHERE ID = @session)", ("@session", sessionId)))
+        {
+            if (exists.ExecuteScalar() is not (long and not 0)) { throw new InvalidOperationException($"Recording {sessionId} is not there."); }
+        }
+
+        Run(connection, Schema);
+        var channels = new ChannelIds(connection, sessionId);
+        var streams = new SortedDictionary<int, List<(long Ticks, int Channel, double Value)>>();
+        foreach (var sample in samples)
+        {
+            var (id, stream) = channels.Of(sample);
+            if (!streams.TryGetValue(stream, out var rows)) { streams[stream] = rows = []; }
+            rows.Add((sample.TimestampTicks, id, sample.Value));
+        }
+
+        var encoder = new SampleChunkEncoder();
+        var check = new SampleChunkDecoder();
+        foreach (var (stream, unordered) in streams)
+        {
+            var rows = InTimeOrder(unordered);
+            for (var from = 0; from < rows.Count; from += FullChunkRows)
+            {
+                encoder.Clear();
+                foreach (var (ticks, channel, value) in CollectionsMarshal.AsSpan(rows)[from..Math.Min(rows.Count, from + FullChunkRows)])
+                {
+                    encoder.Add(ticks, channel, value);
+                }
+
+                Insert(connection, sessionId, stream, encoder, check);
+            }
+        }
+    }
+
+    private static List<(long Ticks, int Channel, double Value)> InTimeOrder(List<(long Ticks, int Channel, double Value)> rows)
+    {
+        for (var i = 1; i < rows.Count; i++)
+        {
+            // OrderBy keeps the order of equal times. List.Sort does not.
+            if (rows[i].Ticks < rows[i - 1].Ticks) { return rows.OrderBy(row => row.Ticks).ToList(); }
+        }
+
+        return rows;
+    }
+
+    private static void Insert(SqliteConnection connection, int sessionId, int stream, SampleChunkEncoder encoder, SampleChunkDecoder check)
+    {
+        var data = encoder.Encode(check);
+        Run(connection,
+            $"INSERT INTO {ChunkTable} (LoggingSessionID, Stream, Rows, FirstTicks, LastTicks, Summary, Data) " +
+            "VALUES (@session, @stream, @rows, @first, @last, @summary, @data)",
+            ("@session", sessionId), ("@stream", stream), ("@rows", encoder.Rows), ("@first", encoder.MinTicks),
+            ("@last", encoder.MaxTicks), ("@summary", encoder.Summary()), ("@data", data));
+    }
+
+    /// <summary>
+    /// Replaces small chunks of the recording by one, for each device that has enough of them. In a
+    /// transaction of its own. A failure loses nothing: the small chunks stay and are read as they are.
+    /// </summary>
+    /// <remarks>
+    /// All of them become one when they fill a chunk. A slow recording fills one after hours, and each commit has only
+    /// some rows. Then, at <see cref="MaxSmallChunks"/>, the newest ones become one, together with each older one that
+    /// is less than two times as large as those after it. So a row is packed again only a few times, and a
+    /// recording has at most <see cref="MaxSmallChunks"/> small chunks for each device.
+    /// </remarks>
+    internal static void Merge(SqliteConnection connection, int sessionId)
+    {
+        if (!Exists(connection)) { return; }
+        foreach (var stream in StreamsOf(connection, sessionId))
+        {
+            var ids = ChunksToMerge(connection, sessionId, stream);
+            if (ids.Count < 2) { continue; }
+
+            // It takes the write lock first. Nothing else changes the chunks of a recording that is being
+            // written, but a delete can have removed them since the read above.
+            using var transaction = connection.BeginTransaction();
+            var rows = new List<(long Ticks, int Channel, double Value)>();
+            var decoder = new SampleChunkDecoder();
+            var isGone = false;
+            foreach (var id in ids)
+            {
+                if (ReadChunk(connection, id) is not { } data) { isGone = true; break; }
+                decoder.Decode(data);
+                decoder.AddRowsTo(rows);
+            }
+
+            if (isGone) { continue; }
+            var encoder = new SampleChunkEncoder();
+            foreach (var (ticks, channel, value) in InTimeOrder(rows)) { encoder.Add(ticks, channel, value); }
+            Insert(connection, sessionId, stream, encoder, decoder);
+            // The IDs are the newest of the stream, with nothing between them but other streams.
+            Run(connection,
+                $"DELETE FROM {ChunkTable} WHERE LoggingSessionID = @session AND Stream = @stream AND ID BETWEEN @first AND @last",
+                ("@session", sessionId), ("@stream", stream), ("@first", ids[0]), ("@last", ids[^1]));
+            transaction.Commit();
+        }
+    }
+
+    private static List<int> StreamsOf(SqliteConnection connection, int sessionId)
+    {
+        using var command = Command(
+            connection, $"SELECT DISTINCT Stream FROM {ChannelTable} WHERE LoggingSessionID = @session", ("@session", sessionId));
+        using var reader = command.ExecuteReader();
+        var streams = new List<int>();
+        while (reader.Read()) { streams.Add(reader.GetInt32(0)); }
+        return streams;
+    }
+
+    /// <summary>The chunks that <see cref="Merge"/> makes one of, in their order. Fewer than two when there is nothing to do.</summary>
+    private static List<long> ChunksToMerge(SqliteConnection connection, int sessionId, int stream)
+    {
+        // The newest first, up to the last full one. A small chunk before a full one stays: to move its rows
+        // behind the full one would change the order of rows with one time.
+        var small = new List<(long Id, long Rows)>();
+        using (var command = Command(
+            connection,
+            $"SELECT ID, Rows FROM {ChunkTable} WHERE LoggingSessionID = @session AND Stream = @stream ORDER BY ID DESC LIMIT @limit",
+            ("@session", sessionId), ("@stream", stream), ("@limit", 4 * MaxSmallChunks)))
+        using (var reader = command.ExecuteReader())
+        {
+            while (reader.Read() && reader.GetInt64(1) < FullChunkRows) { small.Add((reader.GetInt64(0), reader.GetInt64(1))); }
+        }
+
+        var count = small.Count;
+        if (small.Sum(chunk => chunk.Rows) < FullChunkRows)
+        {
+            if (count < MaxSmallChunks) { return []; }
+            count = 0;
+            for (var rows = 0L; count < small.Count && (count < 2 || small[count].Rows < 2 * rows); count++) { rows += small[count].Rows; }
+        }
+
+        var ids = small.Take(count).Select(chunk => chunk.Id).ToList();
+        ids.Reverse();
+        return ids;
+    }
+
+    /// <summary>The bytes of a chunk, or null when it is not there any more.</summary>
+    internal static byte[]? ReadChunk(DbConnection connection, long id)
+    {
+        using var command = Command(connection, $"SELECT Data FROM {ChunkTable} WHERE ID = @id", ("@id", id));
+        return command.ExecuteScalar() as byte[];
+    }
+
+    /// <summary>
+    /// Deletes the samples of a recording, in the caller's transaction, if they are in this store. Call it
+    /// before the delete of the <c>Sessions</c> row, which <see cref="KeepTrigger"/> refuses until then.
+    /// </summary>
+    /// <remarks>
+    /// One hour of 16 channels at 3.5 kHz takes 13 ms on a desktop and 50 ms on a phone, so it needs no work
+    /// in the background as the rows of <c>Samples</c> do (<see cref="DeletedSamplePurge"/>).
+    /// </remarks>
+    internal static void Delete(DbConnection connection, int sessionId)
+    {
+        if (!Exists(connection)) { return; }
+        Run(connection,
+            $"DELETE FROM {ChannelTable} WHERE LoggingSessionID = @session; DELETE FROM {ChunkTable} WHERE LoggingSessionID = @session",
+            ("@session", sessionId));
+    }
+
+    internal static DbCommand Command(DbConnection connection, string sql, params ReadOnlySpan<(string Name, object Value)> parameters)
+    {
+        // SqliteConnection gives the command the open transaction, if there is one.
+        var command = connection.CreateCommand();
+        command.CommandText = sql;
+        foreach (var (name, value) in parameters) { SessionDataRepository.AddParameter(command, name, value); }
+        return command;
+    }
+
+    private static void Run(DbConnection connection, string sql, params ReadOnlySpan<(string Name, object Value)> parameters)
+    {
+        using var command = Command(connection, sql, parameters);
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>The channel IDs of one recording. A channel gets its row at its first sample.</summary>
+    private sealed class ChannelIds
+    {
+        private readonly SqliteConnection _connection;
+        private readonly int _sessionId;
+        private readonly Dictionary<ChunkedChannel.Labels, (int Id, int Stream)> _known = [];
+        private readonly Dictionary<(string Serial, string Device), int> _streams = [];
+
+        // Nearly every sample has the labels of the sample one frame before it.
+        private readonly List<(DataSample Sample, (int Id, int Stream) Channel)> _seen = [];
+        private int _next;
+
+        public ChannelIds(SqliteConnection connection, int sessionId)
+        {
+            (_connection, _sessionId) = (connection, sessionId);
+            foreach (var channel in ChunkedChannel.ReadAll(connection, sessionId))
+            {
+                _known[channel.Label] = (channel.Id, channel.Stream);
+                _streams[(channel.Label.DeviceSerialNo, channel.Label.DeviceName)] = channel.Stream;
+            }
+        }
+
+        public (int Id, int Stream) Of(DataSample sample)
+        {
+            for (var i = 0; i < _seen.Count; i++)
+            {
+                if (_next >= _seen.Count) { _next = 0; }
+                var (seen, known) = _seen[_next++];
+                if (seen.ChannelName == sample.ChannelName && seen.DeviceSerialNo == sample.DeviceSerialNo
+                    && seen.DeviceName == sample.DeviceName && seen.Type == sample.Type && seen.Color == sample.Color)
+                {
+                    return known;
+                }
+            }
+
+            var label = new ChunkedChannel.Labels(sample.DeviceSerialNo, sample.DeviceName, sample.ChannelName, sample.Type, sample.Color);
+            if (!_known.TryGetValue(label, out var channel)) { _known[label] = channel = Add(label); }
+            _seen.Add((sample, channel));
+            _next = _seen.Count;
+            return channel;
+        }
+
+        private (int Id, int Stream) Add(ChunkedChannel.Labels label)
+        {
+            if (!_streams.TryGetValue((label.DeviceSerialNo, label.DeviceName), out var stream))
+            {
+                _streams[(label.DeviceSerialNo, label.DeviceName)] = stream = _streams.Count;
+            }
+
+            using var command = Command(
+                _connection,
+                $"INSERT INTO {ChannelTable} (LoggingSessionID, Stream, DeviceSerialNo, DeviceName, ChannelName, Type, Color) " +
+                "VALUES (@session, @stream, @serial, @device, @name, @type, @color) RETURNING ID",
+                ("@session", _sessionId), ("@stream", stream), ("@serial", label.DeviceSerialNo), ("@device", label.DeviceName),
+                ("@name", label.ChannelName), ("@type", (int)label.Type), ("@color", label.Color));
+            return (Convert.ToInt32(command.ExecuteScalar()), stream);
+        }
+    }
+}

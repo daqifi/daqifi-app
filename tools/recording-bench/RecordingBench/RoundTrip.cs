@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Logger;
 namespace RecordingBench;
 
 /// <summary>
@@ -8,8 +9,8 @@ internal static class RoundTrip
 {
     public static void Run(int rounds)
     {
-        var encoder = new ChunkEncoder();
-        var decoder = new ChunkDecoder();
+        var encoder = new SampleChunkEncoder();
+        var decoder = new SampleChunkDecoder();
         long rows = 0, damaged = 0;
         for (var round = 0; round < rounds; round++)
         {
@@ -20,12 +21,12 @@ internal static class RoundTrip
             {
                 encoder.Add(written[i].Ticks, written[i].Channel, written[i].Value);
                 // An encode in the middle must not change the chunk that follows.
-                if (random.Next(500) == 0) { Compare(written, i + 1, encoder.Encode(), decoder, round); }
+                if (random.Next(500) == 0) { Compare(written, i + 1, encoder.EncodeUnchecked(), decoder, round); }
             }
 
-            var plain = encoder.Encode();
+            var plain = encoder.EncodeUnchecked();
             Compare(written, written.Count, plain, decoder, round);
-            if (!plain.AsSpan().SequenceEqual(encoder.EncodeVerified(decoder))) { throw new InvalidOperationException($"Round {round}: a channel fell back to raw."); }
+            if (!plain.AsSpan().SequenceEqual(encoder.Encode(decoder))) { throw new InvalidOperationException($"Round {round}: a channel fell back to raw."); }
             rows += written.Count;
 
             for (var i = 0; i < 20; i++)
@@ -41,7 +42,7 @@ internal static class RoundTrip
         Console.WriteLine($"round trip,rounds,{rounds},rows,{rows},damaged-chunks-refused,{damaged}");
     }
 
-    private static void Compare(List<(long Ticks, int Channel, double Value)> written, int count, byte[] bytes, ChunkDecoder decoder, int round)
+    private static void Compare(List<(long Ticks, int Channel, double Value)> written, int count, byte[] bytes, SampleChunkDecoder decoder, int round)
     {
         decoder.Decode(bytes);
         var next = new int[decoder.ChannelIds.Length];
