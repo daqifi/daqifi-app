@@ -168,9 +168,8 @@ public sealed class DeleteGivesStorageBackTests : IDisposable
         using var connection = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
         connection.Open();
         var before = FreePages.Read(connection).FreeBytes;
-        var looks = 0;
 
-        FreePages.GiveBack(connection, () => looks++ > 0);
+        FreePages.GiveBack(connection, () => false);
 
         Assert.Equal(FreePages.PagesPerStep * 4096L, before - FreePages.Read(connection).FreeBytes);
     }
@@ -202,6 +201,43 @@ public sealed class DeleteGivesStorageBackTests : IDisposable
         export.Dispose();
         await pass.WaitAsync(Timeout);
         AssertGaveBack(withLarge, largeBytes);
+    }
+
+    /// <summary>
+    /// An export that starts between two steps keeps in the WAL all that comes after its snapshot. On a full disk
+    /// that is the space that a recording needs, so the next steps wait for the end of the export.
+    /// </summary>
+    [Fact]
+    public async Task AReaderThatStartsBetweenTwoSteps_HoldsUpTheNextOnes()
+    {
+        const long step = FreePages.PagesPerStep * 4096L;
+        StorageTestData.Execute(DatabasePath, "PRAGMA auto_vacuum = INCREMENTAL; VACUUM; CREATE TABLE Other (Data BLOB);"
+            + "INSERT INTO Other VALUES (zeroblob(60000000)); DROP TABLE Other;");
+        using var export = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
+        export.Open();
+        var atStart = FreePages.Read(export).FreeBytes;
+
+        var pass = PurgeEnds();
+        await WaitUntil(() => FreePages.Read(export).FreeBytes < atStart);
+        using var read = export.CreateCommand();
+        read.CommandText = "BEGIN; SELECT COUNT(*) FROM Sessions;";
+        read.ExecuteScalar();
+        var free = FreePages.Read(export).FreeBytes; // of the snapshot
+        var files = StorageTestData.FileBytes(DatabasePath);
+        await Task.Delay(DeletedSamplePurge.PauseBetweenBatches * 10);
+
+        Assert.InRange(free, 2 * step, atStart);
+        Assert.InRange(StorageTestData.FileBytes(DatabasePath), 1, files + (2 * step));
+        Assert.False(pass.IsCompleted);
+        export.Close();
+        using (var now = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath)))
+        {
+            now.Open();
+            Assert.InRange(FreePages.Read(now).FreeBytes, free - (2 * step), free);
+        }
+
+        await pass;
+        Assert.InRange(StorageTestData.FileBytes(DatabasePath), 1, 2_000_000);
     }
 
     /// <summary>
