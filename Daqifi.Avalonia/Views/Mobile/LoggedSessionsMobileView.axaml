@@ -479,6 +479,9 @@
               </ControlTemplate>
             </oxy:PlotView.DefaultTrackerTemplate>
           </oxy:PlotView>
+          <!-- The trigger, or the time past a limit, that the user wants to see here from the signal lab. -->
+          <lab:PlotMarker Plot="{Binding #SessionPlot}" At="{Binding Lab.MarkerAt}" To="{Binding Lab.MarkerTo}"
+                          Line="{DynamicResource Accent}" IsVisible="{Binding !ViewerHasStatus}" />
           <!-- The plot shows a part of a long session while the viewer reads every sample, as the desktop says it. -->
           <ProgressBar IsIndeterminate="{Binding IsViewerRefining}" IsVisible="{Binding IsViewerRefining}"
                        AutomationProperties.Name="Reading all samples"

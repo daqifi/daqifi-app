@@ -119,6 +119,32 @@ public sealed class LimitSearchTests
         Assert.Empty(lab.Limits.LevelText);
     }
 
+    /// <summary>On a phone the lab is in the place of the plot, so it must go away and leave the mark there.</summary>
+    [Fact]
+    public async Task ShowOnPlot_ClosesTheLab_AndLeavesTheMark()
+    {
+        var lab = Lab(new ArrayRecording(Pulses()), key => key == Key ? new AlarmDefinition(Key, "AI0", AlarmKind.Above, 3, 0.5) : null);
+        await lab.Work;
+        Assert.False(lab.ShowOnPlotCommand.CanExecute(null));
+        lab.Limits.Selected = lab.Limits.Rows[1];
+        Assert.True(lab.HasPlace && lab.ShowOnPlotCommand.CanExecute(null));
+        lab.ShowOnPlotCommand.Execute(null);
+        Assert.Equal((false, 3000.0, 3100.0), (lab.IsOpen, lab.MarkerAt, lab.MarkerTo));
+
+        // The same table and the same row, to go on with the next one.
+        lab.IsOpen = true;
+        await lab.Work;
+        Assert.Equal((3, "0:03.000"), (lab.Limits.Rows.Count, lab.Limits.Selected?.Start));
+        lab.IsOpen = false;
+        Assert.True(double.IsNaN(lab.MarkerAt));
+
+        lab.IsOpen = true;
+        await lab.Work;
+        lab.ShowOnPlotCommand.Execute(null);
+        lab.SetRecording(null, []);
+        Assert.True(double.IsNaN(lab.MarkerAt));
+    }
+
     [Fact]
     public async Task Lab_SaysWhyThereIsNoRow()
     {

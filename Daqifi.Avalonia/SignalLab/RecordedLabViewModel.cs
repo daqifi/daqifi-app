@@ -96,7 +96,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     private bool _isOpen;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SelectedTool), nameof(IsSpectrum), nameof(IsHistogram), nameof(IsCapture), nameof(IsLimits))]
+    [NotifyPropertyChangedFor(nameof(SelectedTool), nameof(IsSpectrum), nameof(IsHistogram), nameof(IsCapture), nameof(IsLimits), nameof(HasPlace))]
     private RecordedTool _tool;
 
     public RecordedToolChoice SelectedTool
@@ -132,8 +132,12 @@ public sealed partial class RecordedLabViewModel : ObservableObject
 
     public bool IsLimits { get => Tool == RecordedTool.Limits; set => Choose(RecordedTool.Limits, value); }
 
+    /// <summary>Whether the tool shows a detail of one place of the plot.</summary>
+    public bool HasPlace => IsCapture || IsLimits;
+
     /// <summary>The place that the tool shows a detail of, on the time axis of the plot in milliseconds. NaN when there is none.</summary>
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ShowOnPlotCommand))]
     private double _markerAt = double.NaN;
 
     /// <summary>Where it ends, when it is a time and not a moment. NaN when not.</summary>
@@ -196,6 +200,20 @@ public sealed partial class RecordedLabViewModel : ObservableObject
 
     [RelayCommand]
     private void ToggleOpen() => IsOpen = !IsOpen;
+
+    /// <summary>
+    /// Closes the lab and leaves its mark on the plot. On a phone the lab is in the place of the plot. The part of the plot stays,
+    /// so the lab has the same table when the user opens it again.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(HasMarker))]
+    private void ShowOnPlot()
+    {
+        var (at, to) = (MarkerAt, MarkerTo);
+        IsOpen = false;
+        (MarkerAt, MarkerTo) = (at, to);
+    }
+
+    private bool HasMarker => double.IsFinite(MarkerAt);
 
     partial void OnIsOpenChanged(bool value)
     {
