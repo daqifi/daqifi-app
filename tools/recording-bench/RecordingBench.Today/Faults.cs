@@ -204,12 +204,17 @@ internal static partial class Proof
                     foreach (var id in expected.Keys.Where(id => id != 1 || !inPlaces))
                     {
                         var reads = id == 1 ? rows : compact;
-                        Read(reads, "samples", id, () => ReadAll(damaged, id).SequenceEqual(expected[id]) ? "" : "samples");
+                        // "names": the names and types of the channels have no checksum, in both formats.
+                        Read(reads, "samples", id, () =>
+                        {
+                            var samples = ReadAll(damaged, id);
+                            if (samples.SequenceEqual(expected[id])) { return ""; }
+                            return samples.Select(s => (s.Item1, s.Item3)).SequenceEqual(expected[id].Select(s => (s.Item1, s.Item3))) ? "names" : "samples";
+                        });
                         Read(reads, "export", id, () =>
                         {
                             var text = Csv(damaged, id, folder);
                             if (text == csv[id]) { return ""; }
-                            // The names and types of the channels have no checksum, in both formats.
                             return text.Split('\n')[0] != csv[id].Split('\n')[0] && text.Count(c => c == '\n') == csv[id].Count(c => c == '\n') ? "names" : "samples";
                         });
                         Read(reads, "plot", id, () =>
