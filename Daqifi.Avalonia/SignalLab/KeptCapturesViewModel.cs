@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Common.Loggers;
@@ -14,7 +15,7 @@ public sealed partial class KeptCaptureViewModel(KeptCapture kept) : ObservableO
 
     public string Name => Kept.Header.Signals[0].Name;
 
-    public IBrush Color => global::Avalonia.Media.Color.TryParse(Kept.Header.Signals[0].Color, out var color) ? new SolidColorBrush(color) : Brushes.LightGray;
+    public IBrush Color => global::Avalonia.Media.Color.TryParse(Kept.Header.Signals[0].Color, out var color) ? new ImmutableSolidColorBrush(color) : Brushes.LightGray;
 
     public string Detail
     {
