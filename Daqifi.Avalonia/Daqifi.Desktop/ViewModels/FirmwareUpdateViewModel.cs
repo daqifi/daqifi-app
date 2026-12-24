@@ -546,9 +546,10 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
             IsUploadComplete = true;
             _appLogger.AddBreadcrumb("firmware", "WiFi firmware update completed");
 
-            // Clear the outdated state and allow a fresh probe on reconnect.
-            SelectedDevice.IsWifiFirmwareOutdated = false;
-            WifiFirmwareProbe.Forget(SelectedDevice);
+            // Clear the outdated state and allow a fresh probe on reconnect. Not of SelectedDevice: the user
+            // can open the drawer of another board during the flash.
+            serialStreamingDevice.IsWifiFirmwareOutdated = false;
+            WifiFirmwareProbe.Forget(serialStreamingDevice);
             UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged();
 
             ShowSuccess("WiFi firmware update completed successfully.");
