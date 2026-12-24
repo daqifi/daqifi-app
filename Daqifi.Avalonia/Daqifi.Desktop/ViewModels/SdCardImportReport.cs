@@ -156,6 +156,14 @@ internal static class SdCardImportReport
     /// </summary>
     internal static SdCardOutcome DescribeImportAll(ImportAllOutcome outcome)
     {
+        if (outcome is { TotalCount: 0, AlreadyImportedCount: > 0 and var all })
+        {
+            return new SdCardOutcome(
+                "Nothing to Import",
+                $"{(all == 1 ? "The file is" : $"All {all} files are")} already imported. To import a file again, use the Import button on its row.",
+                IsFailure: false);
+        }
+
         var stopped = !outcome.Cancelled && (outcome.DisconnectedMidBatch || outcome.AbortingFailure != null);
         var title = outcome.Cancelled ? "Import Cancelled"
             : stopped ? "Import Stopped"
@@ -175,7 +183,14 @@ internal static class SdCardImportReport
         ArgumentNullException.ThrowIfNull(outcome);
 
         // Why the batch stopped comes directly after the count, before the notes about files (#1346).
-        List<string> paragraphs = [$"Imported {outcome.ImportedCount} of {outcome.TotalCount} files.", .. WhyItStopped(outcome)];
+        var alreadyImported = outcome.AlreadyImportedCount switch
+        {
+            0 => string.Empty,
+            1 => " Skipped 1 file that is already imported.",
+            var count => $" Skipped {count} files that are already imported.",
+        };
+        List<string> paragraphs =
+            [$"Imported {outcome.ImportedCount} of {outcome.TotalCount} files.{alreadyImported}", .. WhyItStopped(outcome)];
 
         if (outcome.PartialFiles.Count > 0)
         {
@@ -211,8 +226,8 @@ internal static class SdCardImportReport
 
     private static IEnumerable<string> WhyItStopped(ImportAllOutcome outcome)
     {
-        // Import All again would import the kept files a second time, so with a kept file it is not
-        // the advice.
+        // Import All again would import a kept file with no time in its name a second time (#1286), so
+        // with a kept file it is not the advice.
         const string importTheRest =
             " The imported files are kept. You can import the remaining files one at a time from the file list.";
         var keptFiles = outcome.ImportedCount > 0 || outcome.PartialFiles.Count > 0;

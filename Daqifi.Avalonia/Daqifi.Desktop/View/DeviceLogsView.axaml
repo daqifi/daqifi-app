@@ -272,7 +272,7 @@
                     Theme="{StaticResource AccentPillButton}"
                     AutomationProperties.AutomationId="ImportAllSdCardFilesButton"
                     Command="{Binding ImportAllFilesCommand}"
-                    ToolTip.Tip="Import all files to application"
+                    ToolTip.Tip="Import all files that are not imported yet"
                     IsEnabled="{Binding HasFiles}">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <i:Icon Value="mdi-import" FontSize="11" Margin="0,0,5,0" VerticalAlignment="Center"/>
@@ -602,13 +602,31 @@
                     <DataGridTemplateColumn Header="NAME" Width="*" MinWidth="160">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <TextBlock Text="{Binding DisplayName}"
-                                           AutomationProperties.AutomationId="SdCardFileNameText"
-                                           FontFamily="{DynamicResource MonoFontFamily}"
-                                           FontSize="13"
-                                           Foreground="{StaticResource TextPrimary}"
-                                           VerticalAlignment="Center"
-                                           Margin="4,10"/>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding DisplayName}"
+                                               AutomationProperties.AutomationId="SdCardFileNameText"
+                                               FontFamily="{DynamicResource MonoFontFamily}"
+                                               FontSize="13"
+                                               Foreground="{StaticResource TextPrimary}"
+                                               Margin="4,10"/>
+                                    <!-- #1286. Below the name, because the columns have no width left at the
+                                         minimum size. It takes a part of the margin of the name. -->
+                                    <Border Background="{StaticResource SurfaceRaised}"
+                                            BorderBrush="{StaticResource BorderDim}"
+                                            BorderThickness="1"
+                                            CornerRadius="3"
+                                            Padding="6,1"
+                                            HorizontalAlignment="Left"
+                                            Margin="4,-6,4,8"
+                                            ToolTip.Tip="This file is imported. IMPORT ALL skips it."
+                                            IsVisible="{Binding IsImported}">
+                                        <TextBlock Text="IMPORTED"
+                                                   AutomationProperties.AutomationId="SdCardFileImportedChip"
+                                                   FontSize="8"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextSecondary}"/>
+                                    </Border>
+                                </StackPanel>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>

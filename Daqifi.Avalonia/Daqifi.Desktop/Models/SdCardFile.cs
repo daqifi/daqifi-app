@@ -3,10 +3,12 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
+using CommunityToolkit.Mvvm.ComponentModel;
+
 namespace Daqifi.Desktop.Models;
 
 // @port: Daqifi.Desktop.Models.SdCardFile
-public class SdCardFile
+public partial class SdCardFile : ObservableObject
 {
     private readonly string? _relativePath;
 
@@ -93,6 +95,13 @@ public class SdCardFile
     /// size chip: nothing can be imported from it, so it is worth more than a neutral chip.
     /// </summary>
     public bool IsEmpty => SizeInBytes == 0;
+
+    /// <summary>
+    /// True when the app has a complete imported session of this log (#1286). It changes while the row
+    /// is on the screen: after an import, and after the user deletes the session.
+    /// </summary>
+    [ObservableProperty]
+    private bool _isImported;
 
     /// <summary>
     /// Gets a user-facing format label based on the file extension.
