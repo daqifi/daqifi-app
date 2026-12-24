@@ -452,6 +452,34 @@ def triggers():
     OUTPUT["alarms"] = alarms
 
 
+def limits():
+    """The times past a limit in a recording, found one part at a time: a gap ends what goes on."""
+    runs = []
+    SIGNALS["noisy sine with gaps"] = signal(20_000, sine(1, 3.3), noise(0.1, 23), missing=[(4000, 700), (4705, 1000), (12_000, 30)])
+    for name, level, hysteresis in [("noisy sine with gaps", 0.5, 0.4), ("noisy sine with gaps", -0.9, 0.0),
+                                    ("12-bit slow sine", 16 * LSB12, 2 * LSB12), ("pulses", 3.0, 0.5), ("pulses", 0.0, 0.1)]:
+        x, ticks = make(name)
+        for sign, side in [(1, "Above"), (-1, "Below")]:
+            events = []
+            for part in np.split(np.arange(len(x)), np.flatnonzero(np.diff(ticks) > 20 * TICKS / 1000) + 1):
+                past, back = part[sign * (x[part] - level) > 0], part[sign * (x[part] - level) <= -hysteresis]
+                at = part[0]
+                while len(past[past >= at]):
+                    start = past[past >= at][0]
+                    # Without a hysteresis, a value at the level is not past it, and ends the time.
+                    ends = back[back > start]
+                    end = ends[0] if len(ends) else part[-1]
+                    events.append([int(ticks[start]), int(ticks[end]), float(sign * np.max(sign * x[start:end + 1])), len(ends) == 0])
+                    if not len(ends):
+                        break
+                    at = end
+            runs.append(dict(name=f"{side}, {name}, {level:.3g}", signal=name, kind=side, level=level, hysteresis=hysteresis, count=len(events),
+                             total=sum(e[1] - e[0] for e in events), longest=max((e[1] - e[0] for e in events), default=0),
+                             farthest=sign * max(sign * e[2] for e in events) if events else None,
+                             events=[dict(zip(["fromTicks", "toTicks", "extreme", "isOpen"], e)) for e in events[:4] + events[4:][-4:]]))
+    OUTPUT["limits"] = runs
+
+
 def cursors():
     runs = []
     SIGNALS["cursor signal"] = signal(3000, sine(1, 4.7), noise(0.05, 31), dc=0.3, missing=[(1200, 300)])
@@ -527,7 +555,7 @@ def formulas():
 
 def main():
     with np.errstate(all="ignore"):
-        for group in [spectra, sweeps, recorded, timings, statistics, histograms, cycles, triggers, cursors, captures, formulas]:
+        for group in [spectra, sweeps, recorded, timings, statistics, histograms, cycles, triggers, limits, cursors, captures, formulas]:
             group()
     text = json.dumps(dict(signals=SIGNALS, **OUTPUT), indent=None, separators=(",", ":"), allow_nan=False)
     # One run on a line, so that a change shows in a diff.

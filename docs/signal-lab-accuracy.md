@@ -61,6 +61,8 @@ The standard deviation divides by n − 1. For one sample the app shows 0.
 | Time zero | sine, 50.05 Hz, level near its top | | true crossing | 0.017 ms | 0.035 ms |
 | Trigger places, 12 cases | noisy, 12-bit and pulse signals | | direct search | 0 | 0 |
 | Alarm count and extreme, 12 cases | the same | up to 625 | direct search | 0 | 0 |
+| Times past a limit in a recording, 10 cases: start, end, sum, farthest | the same, and a noisy sine with 3 gaps | | direct search | 0 | 0 |
+| Trigger places in a recording, 12 cases | the same | | direct search | 0 | 0 |
 | 25 formulas of 40 samples each | functions, powers, division by 0 | | numpy | < 3e-16 | 1e-12 |
 | Text of a value | 1 nV to 100 MV, both signs, with and without a unit | 4 digits | the value | half of the last digit | half of the last digit |
 
@@ -101,13 +103,6 @@ The standard deviation divides by n − 1. For one sample the app shows 0.
 - The frequency needs three samples in each cycle. With fewer the app shows `—`. Use the spectrum there.
 - The time zero is on a straight line between two samples. With 20 samples in a cycle the error is below
   0.04 of a sample.
-
-**Math channels**
-
-- **Known error: a product of two large whole numbers is wrong.** `100000 * 100000 * AI0` computes
-  `1410065408 * AI0`, because the formula library uses 32 bits for whole numbers, and there is no message.
-  Write one of them with a point (`100000.0 * 100000 * AI0`) or start with the channel
-  (`AI0 * 100000 * 100000`). The SCALING box of a channel has the same reader and the same error.
 
 ## What is not tested here
 

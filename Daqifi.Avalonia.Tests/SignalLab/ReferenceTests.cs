@@ -32,6 +32,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     public static TheoryData<int, string> Cycles => Rows(Reference.Cycles, r => $"{r.Name}, {r.F} Hz");
     public static TheoryData<int, string> Triggers => Rows(Reference.Triggers, r => $"{r.Name}, {r.Level}");
     public static TheoryData<int, string> Alarms => Rows(Reference.Alarms, r => $"{r.Name}, {r.Level}");
+    public static TheoryData<int, string> Limits => Rows(Reference.Limits, r => r.Name);
     public static TheoryData<int, string> Cursors => Rows(Reference.Cursors, r => r.Name);
     public static TheoryData<int, string> Captures => Rows(Reference.Captures, r => r.Name);
     public static TheoryData<int, string> Formulas => Rows(Reference.Formulas.Rows, r => r.Text);
@@ -208,6 +209,46 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     }
 
     [Theory]
+    [MemberData(nameof(Limits))]
+    public void LimitTimes(int index, string name)
+    {
+        var run = Reference.Limits[index];
+        var (values, ticks) = Make(run.Signal);
+        var search = new LimitSearch(Enum.Parse<AlarmKind>(run.Kind), run.Level, run.Hysteresis);
+        for (var from = 0; from < values.Length; from += 97)
+        {
+            var count = Math.Min(97, values.Length - from);
+            search.Feed(values.AsSpan(from, count), ticks.AsSpan(from, count));
+        }
+
+        search.End();
+        Compare("Limit", name, [new Check("events", 0, run.Count, 0, "counted")], _ => search.Count);
+        Assert.Equal((run.Total, run.Longest), (search.TotalTicks, search.Longest?.Ticks ?? 0));
+        Assert.Equal(run.Farthest ?? double.NaN, search.Farthest?.Extreme ?? double.NaN, 1e-12);
+        // The first ones and the last ones.
+        Assert.Equal(run.Events, search.Events.Take(4).Concat(search.Events.Skip(4).TakeLast(4)), (expected, actual) =>
+            expected with { Extreme = 0 } == actual with { Extreme = 0 } && Math.Abs(expected.Extreme - actual.Extreme) <= 1e-12);
+    }
+
+    /// <summary>The same edges as a direct search, also when they come in blocks as from a recording.</summary>
+    [Theory]
+    [MemberData(nameof(Triggers))]
+    public void TriggersOfARecording(int index, string name)
+    {
+        var run = Reference.Triggers[index];
+        var (values, ticks) = Make(run.Signal);
+        var search = new TriggerSearch(Enum.Parse<TriggerKind>(run.Kind), run.Level, run.Hysteresis, 0);
+        for (var from = 0; from < values.Length; from += 97)
+        {
+            var count = Math.Min(97, values.Length - from);
+            search.Feed(values.AsSpan(from, count), ticks.AsSpan(from, count));
+        }
+
+        Compare("Trigger of a recording", name, [new Check("events", 0, run.Count, 0, "counted")], _ => search.Places.Count);
+        Assert.Equal(run.Sum, search.Places.Sum(p => (long)Array.BinarySearch(ticks, p.Ticks)));
+    }
+
+    [Theory]
     [MemberData(nameof(Cursors))]
     public void Cursor(int index, string name)
     {
@@ -358,7 +399,8 @@ public sealed class ReferenceTests(ITestOutputHelper output)
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         using var engine = new SignalLabEngine();
         var signal = new LabSignal(new SignalKey("SN1", "AI0"), Brushes.Red, "V");
-        var panel = new CaptureViewModel(engine, new SignalLabSettings { TriggerMode = TriggerMode.Single }, () => 0, () => [signal]);
+        var panel = new CaptureViewModel(engine, new SignalLabSettings { TriggerMode = TriggerMode.Single }, () => 0, () => [signal],
+            new CaptureLibrary(Path.Combine(Path.GetTempPath(), "no-captures")));
         panel.Show(signal);
         var (values, ticks) = Make("capture: sine");
         for (var n = 0; n < values.Length; n++)
@@ -525,7 +567,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
 
     private sealed record Fixture(
         Dictionary<string, Signal> Signals, SpectrumRun[] Spectra, SweepRun[] Sweeps, RecordedRun[] Recorded, SimpleRun[] Timings, SimpleRun[] Statistics,
-        HistogramRun[] Histograms, CycleRun[] Cycles, EventRun[] Triggers, EventRun[] Alarms, CursorRun[] Cursors, CaptureRun[] Captures, FormulaRuns Formulas);
+        HistogramRun[] Histograms, CycleRun[] Cycles, EventRun[] Triggers, EventRun[] Alarms, LimitRun[] Limits, CursorRun[] Cursors, CaptureRun[] Captures, FormulaRuns Formulas);
 
     private sealed record Signal(
         int Count, double Rate, Part[] Parts, double Dc = 0, double Clip = 0, double Step = 0, int[][]? Missing = null, double Jitter = 0, double[]? Then = null);
@@ -549,6 +591,9 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     private sealed record CycleRun(string Name, string Kind, double F, double Noise, int Count, double Rate, int Phases, string Known, Check[] Checks);
 
     private sealed record EventRun(string Name, string Signal, string Kind, double Level, double Hysteresis, int Count, long Sum = 0, int[]? First = null, double? Extreme = null);
+
+    private sealed record LimitRun(
+        string Name, string Signal, string Kind, double Level, double Hysteresis, int Count, long Total, long Longest, double? Farthest, LimitEvent[] Events);
 
     private sealed record CursorRun(string Name, string Signal, double A, double B, Check[] Checks);
 

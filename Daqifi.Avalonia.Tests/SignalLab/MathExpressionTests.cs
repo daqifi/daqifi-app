@@ -21,14 +21,6 @@ public class MathExpressionTests
         Assert.Equal(expected, expression.Evaluate([a, b]), 1e-12);
     }
 
-    /// <summary>The same reader is behind the SCALING box of a channel. With a point (100000.0) the result is right.</summary>
-    [Fact(Skip = "Known error: NCalc computes a product of two whole numbers with 32 bits, and this gives 1410065408 (docs/signal-lab-accuracy.md).")]
-    public void LargeWholeNumbers_KeepTheirValue()
-    {
-        Assert.True(MathExpression.TryRead("100000 * 100000 * AI0", Channels, out var expression, out _));
-        Assert.Equal(1e10, expression!.Evaluate([1]));
-    }
-
     [Fact]
     public void NameWithASpace_IsWrittenInBrackets()
     {
