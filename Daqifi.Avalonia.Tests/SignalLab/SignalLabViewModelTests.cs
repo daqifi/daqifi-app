@@ -207,6 +207,7 @@ public sealed class SignalLabViewModelTests : IDisposable
         Send(key, Signals.Sine(3000, 1000, 50, 1), loseEach: 100);
         Eventually(() => _lab.Spectrum.IsLosingSamples);
         Assert.False(_lab.Spectrum.HasResult);
+        Assert.False(_lab.Spectrum.IsFilling);
         Assert.StartsWith("About 1 in 10", _lab.Spectrum.Message);
         Assert.Contains("needs 256 in a row", _lab.Spectrum.Message);
 
@@ -223,6 +224,11 @@ public sealed class SignalLabViewModelTests : IDisposable
         Send(key, Signals.Sine(3000, 1000, 50, 1), from: 10 * second, loseEach: 100);
         Eventually(() => _lab.Spectrum.FillText.StartsWith("Samples are missing · this picture is ", StringComparison.Ordinal));
         Assert.True(_lab.Spectrum.HasResult);
+
+        // The same when the picture is of another frame length, and the new length has none yet.
+        _lab.Spectrum.Length = SpectrumViewModel.LengthChoices[0];
+        Send(key, Signals.Sine(3000, 1000, 50, 1), from: 14 * second, loseEach: 100);
+        Eventually(() => _lab.Spectrum is { HasResult: true, IsFilling: true } && _lab.Spectrum.FillText.StartsWith("Samples are missing · ", StringComparison.Ordinal));
 
         _lab.StartRun();
         Assert.False(_lab.Spectrum.IsLosingSamples);

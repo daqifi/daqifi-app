@@ -216,13 +216,14 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     protected override bool Take(LabTask task, bool withNumbers)
     {
         var state = ((SpectrumTask)task).State;
-        IsFilling = state.IsFilling && state.Collected > 0;
         Progress = state.Needed == 0 ? 1 : (double)state.Collected / state.Needed;
         IsLosingSamples = state.LostOneIn > 0;
-        if (!ReferenceEquals(state.Frame, Frame)) { _frameAt = _nowMs(); }
+        // With no picture, the message in its place says that samples are missing.
+        IsFilling = state.IsFilling && state.Collected > 0 && !(IsLosingSamples && !HasResult);
+        if (state.Frame is not null && !ReferenceEquals(state.Frame, Frame)) { _frameAt = _nowMs(); }
         var age = (_nowMs() - _frameAt) / 1000;
         FillText = !IsLosingSamples ? "Collecting samples"
-            : age > 0 && state.Frame is not null ? $"Samples are missing · this picture is {age} s old"
+            : age > 0 && HasResult ? $"Samples are missing · this picture is {age} s old"
             : "Samples are missing";
         // A task that has no frame yet must not take away the picture that the last one left.
         if (state.Frame is null)
