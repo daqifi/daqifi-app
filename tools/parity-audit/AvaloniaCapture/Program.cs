@@ -1836,6 +1836,7 @@ internal static partial class AvaloniaCapture
         CheckWebLinkAnswerInView(mobile, host); // WebLinkAnswerInView.cs (#1417)
         CheckPhoneBusyCovers(mobile, host); // BusyCoverBlocksInput.cs (#1404)
         CheckSessionViewerClosesOnLeave(mobile, host); // SessionViewerClosesOnLeave.cs (#1392)
+        CheckImportedSessionShows(mobile, host); // ImportedSessionShows.cs
         // After the last mobile capture: see NotificationBadgeClear.cs (#1305).
         CheckNotificationBadgeClear(mobile, host);
         CheckToolTips("mobile", host); // ToolTipsClearOfPointer.cs (#1460)
