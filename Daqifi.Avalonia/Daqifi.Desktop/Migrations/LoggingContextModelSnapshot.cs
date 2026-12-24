@@ -102,6 +102,9 @@ partial class LoggingContextModelSnapshot : ModelSnapshot
                 b.Property<int>("Status")
                     .HasColumnType("INTEGER");
 
+                b.Property<int?>("UtcOffsetMinutes")
+                    .HasColumnType("INTEGER");
+
                 b.HasKey("ID");
 
                 b.HasIndex("RecordingId")

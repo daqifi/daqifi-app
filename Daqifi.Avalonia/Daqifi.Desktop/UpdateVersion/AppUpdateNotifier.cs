@@ -70,6 +70,7 @@ public sealed class AppUpdateNotifier
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly UpdateAttemptMarker? _attempts;
     private readonly Func<string?>? _holdingWindow;
+    private readonly Action? _beforeExit;
     private CancellationTokenSource? _installing;
     private bool _checkFailureLogged;
 
@@ -91,6 +92,7 @@ public sealed class AppUpdateNotifier
     /// <param name="delay">Waits between the looks of <see cref="WatchAsync"/>; <see cref="Task.Delay(TimeSpan, CancellationToken)"/> unless a test supplies one.</param>
     /// <param name="attempts">Where the version being installed is remembered across the restart, so a copy that comes back without it can say so.</param>
     /// <param name="holdingWindow">The title of the window that holds the restart, while <paramref name="blocker"/> says <see cref="UpdateBlocker.OtherWindowOpen"/>. The text then names that window.</param>
+    /// <param name="beforeExit">The work of a quit, done after the updater has started and before the app exits. The updater exits the app itself, so the main window does not close.</param>
     public AppUpdateNotifier(
         IAppUpdateService service,
         Func<UpdateBlocker> blocker,
@@ -99,7 +101,8 @@ public sealed class AppUpdateNotifier
         IAppLogger logger,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         UpdateAttemptMarker? attempts = null,
-        Func<string?>? holdingWindow = null)
+        Func<string?>? holdingWindow = null,
+        Action? beforeExit = null)
     {
         _service = service;
         _blocker = blocker;
@@ -109,6 +112,7 @@ public sealed class AppUpdateNotifier
         _delay = delay ?? Task.Delay;
         _attempts = attempts;
         _holdingWindow = holdingWindow;
+        _beforeExit = beforeExit;
     }
 
     /// <summary>True when the last <see cref="CheckAsync"/> got no answer from the update service (#346).</summary>
@@ -322,7 +326,7 @@ public sealed class AppUpdateNotifier
         try
         {
             _attempts?.Remember(offer.Version);
-            _service.ApplyAndRestart(offer);
+            _service.ApplyAndRestart(offer, _beforeExit ?? (() => { }));
         }
         catch (Exception ex)
         {
