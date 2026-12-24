@@ -268,9 +268,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             // bound to this path is used. A record that fits the log is bound to the path below, so a
             // later log of the same name in another folder cannot take it over.
             var leafName = Path.GetFileName(fileName);
-            var nameIsUnique = device.SdCardFiles.Count(f =>
-                string.Equals(f.FileName, leafName, StringComparison.OrdinalIgnoreCase)) <= 1;
-            var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName, nameIsUnique);
+            bool NameIsUnique(string name) => device.SdCardFiles.Count(f =>
+                string.Equals(f.FileName, name, StringComparison.OrdinalIgnoreCase)) <= 1;
+            var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName, NameIsUnique);
             var fits = true;
             var feedback = new ParseFeedback();
             var parseOptions = new SdCardParseOptions
@@ -336,7 +336,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             // then the position is the channel number.
             var sameNameElsewhere = false;
             if (recordedChannels is null
-                && !nameIsUnique
+                && !NameIsUnique(leafName)
                 && logSession.AnalogChannelNumbers is null
                 && await AnalogWidthAsync(logSession, ct) is var observed and > 0
                 && observed != deviceConfig.AnalogPortCount)
