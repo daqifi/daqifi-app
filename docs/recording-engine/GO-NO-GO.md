@@ -49,7 +49,7 @@ the last commits, and nothing before them. That is the same in both formats.
 
 ## The switch
 
-- `CompactRecordings` in `DaqifiConfiguration.xml`: new recordings and imports. A recording stays in the format of its first commit, so on and off again is safe at each moment. Off does not change a compact recording back: this version reads both.
+- `CompactRecordings` in `DAQifiConfiguration.xml`: new recordings and imports. A recording stays in the format of its first commit, so on and off again is safe at each moment. Off does not change a compact recording back: this version reads both.
 - `ConvertOldRecordings` in the same file: works only together with the first.
 - To go back: turn both off. A version that does not have the readers shows only the marker.
 
