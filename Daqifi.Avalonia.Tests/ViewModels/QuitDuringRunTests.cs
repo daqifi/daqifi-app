@@ -2,8 +2,10 @@ using Avalonia.Controls;
 using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop;
+using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using DeviceMode = Daqifi.Desktop.Device.DeviceMode;
 using IStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
@@ -28,12 +30,15 @@ public sealed class QuitDuringRunTests : IDisposable
     private readonly DaqifiViewModel _viewModel;
     private readonly List<IStreamingDevice> _registered = [];
     private readonly List<string> _questions = [];
+    private readonly FakeFirmwareUpdateService _firmwareUpdates = new();
+    private readonly List<IDisposable> _resources = [];
+    private readonly string _firmwareFile = Path.Combine(Path.GetTempPath(), $"daqifi-quit-{Guid.NewGuid():N}.hex");
 
     public QuitDuringRunTests()
     {
         Daqifi.Desktop.App.InitializeMobile();
         LoggingManager.Instance.CurrentMode = Daqifi.Desktop.Models.LoggingMode.Stream;
-        _viewModel = new DaqifiViewModel(new NullDialogService(), firmwareDownloadService: new FakeFirmwareDownloadService())
+        _viewModel = new DaqifiViewModel(new NullDialogService(), firmwareDownloadService: new FakeFirmwareDownloadService(), firmwareUpdateService: _firmwareUpdates)
         {
             QuitSessionSave = () => Task.CompletedTask,
         };
@@ -49,6 +54,8 @@ public sealed class QuitDuringRunTests : IDisposable
             catch { /* best-effort cleanup */ }
         }
         _viewModel.Dispose();
+        foreach (var resource in _resources) { resource.Dispose(); }
+        File.Delete(_firmwareFile);
     }
 
     private RecordingStreamingDevice AConnectedDevice(string serial)
@@ -209,6 +216,108 @@ public sealed class QuitDuringRunTests : IDisposable
         Assert.False(LoggingManager.Instance.Active);
         Assert.Contains("StopStreaming", device.CommandsBeforeDisconnect!);
         Assert.DoesNotContain(device, ConnectionManager.Instance.ConnectedDevices);
+    }
+
+    /// <summary>
+    /// The drawer's firmware update runs in the main window with no modal dialog, so the window could
+    /// close at any moment of it. The quit asked nothing, and the process ended in the middle of the
+    /// write.
+    /// </summary>
+    [Fact]
+    public async Task Cancel_keeps_a_firmware_update_running()
+    {
+        var update = await AFirmwareUpdateIsWriting("Nq1-FLASH-KEEP");
+        Assert.True(_viewModel.HasWorkBeforeQuit);
+
+        var quit = await _viewModel.PrepareToQuitAsync(Answer(stopAndQuit: false));
+
+        Assert.False(quit);
+        Assert.Contains("firmware update is in progress", Assert.Single(_questions), StringComparison.Ordinal);
+        Assert.True(_viewModel.Firmware.IsFirmwareUploading);
+        Assert.False(update.IsCompleted);
+        _viewModel.Firmware.CancelFirmwareUploadCommand.Execute(null);
+        await update.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    /// <summary>
+    /// "Stop and Quit" cancels the update and waits for its end. Core erases a part-written image
+    /// before it ends, which it cannot do in a process that has gone.
+    /// </summary>
+    [Fact]
+    public async Task Stop_and_quit_ends_a_firmware_update_first_and_then_disconnects_its_device()
+    {
+        var update = await AFirmwareUpdateIsWriting("Nq1-FLASH-STOP");
+
+        var quit = await _viewModel.PrepareToQuitAsync(Answer(stopAndQuit: true)).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(quit);
+        Assert.Single(_questions);
+        Assert.False(_viewModel.Firmware.IsFirmwareUploading);
+        await update.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Empty(ConnectionManager.Instance.ConnectedDevices);
+    }
+
+    [Fact]
+    public async Task An_update_that_does_not_end_cannot_block_the_quit()
+    {
+        _viewModel.Firmware.IsFirmwareUploading = true;
+        _viewModel.QuitFirmwareWait = TimeSpan.FromMilliseconds(100);
+
+        // The main window closes at once when this is false.
+        Assert.True(_viewModel.HasWorkBeforeQuit);
+        Assert.True(await _viewModel.PrepareToQuitAsync(Answer(stopAndQuit: true)).WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    /// <summary>
+    /// The operating system's shutdown cannot wait for a question. It cancels the update and gives Core
+    /// the time of <see cref="DaqifiViewModel.QuitStepWait"/> to end it, and no more.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Shutdown_cancels_a_firmware_update_and_waits_for_Core_up_to_its_limit(bool coreEnds)
+    {
+        _viewModel.QuitStepWait = coreEnds ? TimeSpan.FromSeconds(30) : TimeSpan.FromMilliseconds(300);
+        _firmwareUpdates.CurrentState = Daqifi.Core.Firmware.FirmwareUpdateState.Programming;
+        var update = await AFirmwareUpdateIsWriting("Nq1-FLASH-SHUTDOWN");
+
+        var shutdown = Task.Run(_viewModel.Shutdown);
+        await update.WaitAsync(TimeSpan.FromSeconds(10));
+
+        if (coreEnds)
+        {
+            await Task.Delay(200);
+            Assert.False(shutdown.IsCompleted);
+            _firmwareUpdates.CurrentState = Daqifi.Core.Firmware.FirmwareUpdateState.Recovered;
+        }
+
+        await shutdown.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Empty(_questions);
+    }
+
+    /// <summary>
+    /// Starts an update from the drawer's own command, with a flash that runs until it is cancelled.
+    /// </summary>
+    private async Task<Task> AFirmwareUpdateIsWriting(string serial)
+    {
+        var transport = new CapturingTransport();
+        var core = new TestCoreDevice("core", transport, NullLogger.Instance);
+        core.Connect();
+        var device = new SerialStreamingDevice("COM-TEST-QUIT", core) { DeviceSerialNo = serial };
+        _resources.Add(core);
+        _resources.Add(transport);
+        ConnectionManager.Instance.RegisterConnectedDevice(device);
+        _registered.Add(device);
+        _viewModel.ConnectedDevices.Add(device);
+        _viewModel.SelectedDevice = device;
+        File.WriteAllText(_firmwareFile, ":00000001FF\n");
+        _viewModel.Firmware.FirmwareFilePath = _firmwareFile;
+        _firmwareUpdates.ParkUntilCancelled = true;
+
+        var update = _viewModel.Firmware.UploadFirmwareCommand.ExecuteAsync(null);
+        _viewModel.Firmware.FirmwareUpdateConfirm.AffirmativeCommand.Execute(null);
+        await _firmwareUpdates.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        return update;
     }
 
     /// <summary>
