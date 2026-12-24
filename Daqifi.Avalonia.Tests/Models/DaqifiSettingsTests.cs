@@ -220,6 +220,26 @@ public sealed class DaqifiSettingsTests : IDisposable
     }
 
     /// <summary>
+    /// The file also holds what the user set for each channel and the sample rate of each device.
+    /// The notice named only the delimiter, so nothing said why a scaled channel showed raw volts.
+    /// </summary>
+    [Fact]
+    public void The_recovery_notice_names_every_setting_that_is_gone()
+    {
+        var saved = new ChannelUserSettings("Temp probe", "x * 100", IsScalingActive: true, Color: "#ff7b1fa2");
+        NewSettings().RememberChannelSettings("SN-1", Daqifi.Core.Channel.ChannelType.Analog, 0, saved);
+        Assert.Equal(saved, NewSettings().RememberedChannelSettings("SN-1", Daqifi.Core.Channel.ChannelType.Analog, 0));
+        File.WriteAllText(SettingsPath, File.ReadAllText(SettingsPath)[..^5]);
+
+        var settings = NewSettings();
+
+        Assert.Null(settings.RememberedChannelSettings("SN-1", Daqifi.Core.Channel.ChannelType.Analog, 0));
+        const string gone = "The channel names, scaling, colors and sample rates you set are gone. The CSV delimiter ";
+        Assert.Contains(gone, settings.TakeQuarantineNotice());
+        Assert.Contains(gone, DaqifiSettings.DescribeQuarantineForUser("/data/x", replacementWritten: false));
+    }
+
+    /// <summary>
     /// A launch that found nothing wrong has nothing to say, so the pane shows nothing.
     /// </summary>
     [Fact]
