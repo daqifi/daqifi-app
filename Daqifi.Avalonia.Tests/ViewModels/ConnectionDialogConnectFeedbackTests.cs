@@ -483,6 +483,9 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
         SetPrivateField(viewModel, "_createMdnsFinder", (Func<IDeviceFinder?>)(static () => null));
         SetPrivateField(
             viewModel, "_recentWifiDevices", (Func<IReadOnlyList<RecentWifiDevice>>)(static () => []));
+        // One pass each: a row that a failed connect kept leaves the list after two passes with no board.
+        SetPrivateField(viewModel, "_serialScanInterval", TimeSpan.FromHours(1));
+        SetPrivateField(viewModel, "_wifiScanInterval", TimeSpan.FromHours(1));
         if (!realConnect)
         {
             ReplaceConnect(viewModel, DAQiFiConnectionStatus.Connected);
