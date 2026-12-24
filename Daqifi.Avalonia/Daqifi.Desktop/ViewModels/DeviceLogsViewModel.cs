@@ -1061,7 +1061,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Marks the rows that the app has a complete imported session of (#1286). The database decides, so
-    /// the mark goes away with the session. When it cannot be read, the marks stay as they are.
+    /// the mark goes away with the session. When it cannot be read, no row has a mark: a user deletes a log with
+    /// a mark from the card, and IMPORT ALL leaves it out, so it must not be an old one.
     /// </summary>
     private async Task MarkImportedAsync(IStreamingDevice device)
     {
@@ -1077,6 +1078,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
+            rows.ForEach(row => row.IsImported = false);
             _logger.Warning(ex, "Could not read which SD card logs are already imported");
         }
     }
