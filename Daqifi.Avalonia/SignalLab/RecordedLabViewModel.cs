@@ -68,6 +68,10 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     [ObservableProperty]
     private string _rangeHint = string.Empty;
 
+    /// <summary>What part of <see cref="Range"/> the picture does not have, or an empty text. It is always in view.</summary>
+    [ObservableProperty]
+    private string _warning = string.Empty;
+
     public bool HasSignal => SelectedSignal is not null;
 
     /// <summary>For the button. A button that goes off changes nothing: the other one goes on.</summary>
@@ -129,7 +133,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     {
         Spectrum.Show(value);
         Histogram.Show(value);
-        Range = RangeHint = string.Empty;
+        Range = RangeHint = Warning = string.Empty;
         Compute();
     }
 
@@ -159,7 +163,12 @@ public sealed partial class RecordedLabViewModel : ObservableObject
             try
             {
                 if (known is null) { await Task.Delay(Settle, token).ConfigureAwait(false); }
-                var samples = known ?? recording.Read(key, from, to, MostSamples, token);
+                if ((known ?? recording.Read(key, from, to, MostSamples, token)) is not { } samples)
+                {
+                    Finish(() => ShowNothing("This recording is not in the app any more."));
+                    return;
+                }
+
                 var spectrum = isSpectrum ? RecordedSpectrum.Of(samples.Values, samples.Ticks, settings, token) : null;
                 var histogram = isSpectrum ? null : Analysis.Histogram.Build(samples.Values);
                 Finish(() =>
@@ -200,15 +209,21 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         else { Histogram.ShowRecorded(histogram!); }
         var seconds = (samples.Ticks[^1] - samples.Ticks[0]) / (double)TimeSpan.TicksPerSecond;
         Range = $"{samples.Values.Length.ToString("N0", CultureInfo.CurrentCulture)} · {LabFormat.Duration(seconds)}";
-        var parts = new List<string>();
-        if (samples.IsCut) { parts.Add("The part has more samples than the lab reads. These are the first ones."); }
-        if (spectrum is not null) { parts.Add($"Mean of {spectrum.Frames.ToString("N0", CultureInfo.CurrentCulture)} frames"); }
-        RangeHint = string.Join('\n', parts);
+        RangeHint = spectrum is null ? string.Empty
+            : $"{(Spectrum.IsPeakHold ? "The highest values" : "Mean")} of {spectrum.Frames.ToString("N0", CultureInfo.CurrentCulture)} frames";
+        var warnings = new List<string>();
+        if (samples.IsCut) { warnings.Add($"This is only the first {LabFormat.Duration(seconds)} of the part. Zoom in on the rest to include it."); }
+        if (spectrum is { AtOtherRates: > 0 and var others })
+        {
+            warnings.Add($"Without {others.ToString("N0", CultureInfo.CurrentCulture)} samples that are at another sample rate. Zoom in on them to see their spectrum.");
+        }
+
+        Warning = string.Join(' ', warnings);
     }
 
     private void ShowNothing(string message)
     {
-        Range = RangeHint = string.Empty;
+        Range = RangeHint = Warning = string.Empty;
         Spectrum.ShowRecorded(null, message);
         Histogram.ShowRecorded(null, message);
     }

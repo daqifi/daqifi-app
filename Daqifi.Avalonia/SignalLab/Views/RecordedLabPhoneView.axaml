@@ -17,7 +17,7 @@
     <Border Background="{DynamicResource Surface}"
             BorderBrush="{DynamicResource BorderDim}" BorderThickness="1" CornerRadius="12"
             ClipToBounds="True">
-        <Grid RowDefinitions="Auto,*,Auto">
+        <Grid RowDefinitions="Auto,*,Auto,Auto">
             <Grid ColumnDefinitions="Auto,*,Auto" Margin="8,6,4,0">
                 <ComboBox ItemsSource="{Binding Signals}"
                           SelectedItem="{Binding SelectedSignal, Mode=TwoWay}"
@@ -78,7 +78,17 @@
                 <ProgressBar IsIndeterminate="{Binding IsBusy}" IsVisible="{Binding IsBusy}" Height="2" MinHeight="2" MinWidth="0"
                              VerticalAlignment="Top" Background="Transparent" Foreground="{DynamicResource Accent}" BorderThickness="0"/>
             </Panel>
-            <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" Margin="12,4,12,8" HorizontalAlignment="Center">
+            <!-- The numbers are not of all that the plot showed. -->
+            <DockPanel Grid.Row="2" Margin="12,4,12,0"
+                       IsVisible="{Binding Warning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <i:Icon Value="mdi-alert-outline" FontSize="16" Margin="0,0,8,0" VerticalAlignment="Center"
+                        Foreground="{DynamicResource StatusAmber}"/>
+                <TextBlock Text="{Binding Warning}" TextWrapping="Wrap" VerticalAlignment="Center"
+                           AutomationProperties.AutomationId="RecordedLabWarning"
+                           AutomationProperties.LiveSetting="Polite"
+                           FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource StatusAmber}"/>
+            </DockPanel>
+            <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" Margin="12,4,12,8" HorizontalAlignment="Center">
                 <TextBlock Text="SAMPLES" Classes="readoutLabel"/>
                 <TextBlock Text="{Binding Range}" Classes="readoutValue"/>
             </StackPanel>

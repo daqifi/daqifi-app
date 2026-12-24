@@ -111,6 +111,28 @@ public sealed class CursorTests
         Assert.True(double.IsNaN(cursors.A));
     }
 
+    /// <summary>The live graph has a break where samples are missing. The keys must bring the user to the other side.</summary>
+    [Theory]
+    [InlineData(10, 1, 50)]
+    [InlineData(50, -1, 10)]
+    [InlineData(0, 2, 50)]
+    [InlineData(60, -3, 0)]
+    [InlineData(0, 10, 60)]
+    [InlineData(60, -10, 0)]
+    [InlineData(60, 1, 60)]
+    [InlineData(30, 1, 50)]
+    [InlineData(30, -1, 10)]
+    public void Step_GoesOverABreak(double from, int samples, double expected)
+    {
+        DataPoint[] points = [DataPoint.Undefined, new(0, 1), new(10, 1), DataPoint.Undefined, DataPoint.Undefined, new(50, 1), new(60, 1), DataPoint.Undefined];
+        var cursors = new CursorsViewModel(() => [new CursorSource("AI0", Brushes.Red, "V", points)], secondsPerUnit: 1) { IsOn = true };
+        cursors.Place(0, 60);
+        cursors.Move(isB: false, from);
+        Assert.Equal(from, cursors.A);
+        cursors.Step(isB: false, samples);
+        Assert.Equal(expected, cursors.A);
+    }
+
     [Theory]
     [InlineData(0.12034567, "120.35 ms")]
     [InlineData(1.2034567, "1.2035 s")]

@@ -12,7 +12,7 @@ public readonly record struct SampleTiming(int UniformCount, double RateHz)
     /// Reads <paramref name="ticks"/>, the time of each sample in 100 ns, the oldest first.
     /// </summary>
     /// <remarks>
-    /// A gap is an interval that is more than 1.5 times or less than half of the usual one: a sample is
+    /// A gap is an interval that is more than 1.5 times or not more than half of the usual one: a sample is
     /// missing, or the stream started again. A transform across a gap shows frequencies that are not in
     /// the signal, so the block starts after it.
     /// </remarks>
@@ -30,7 +30,7 @@ public readonly record struct SampleTiming(int UniformCount, double RateHz)
         while (first > 0)
         {
             var interval = ticks[first] - ticks[first - 1];
-            if (interval * 2 > usual * 3 || interval * 2 < usual) { break; }
+            if (interval * 2 > usual * 3 || interval * 2 <= usual) { break; }
             first--;
         }
 

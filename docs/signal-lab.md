@@ -85,9 +85,19 @@ Four rules hold the design together:
   across a gap. When no part without a gap is long enough, the frames are shorter.
 - On the phone the lab takes the place of the plot in the session viewer, and looks at the part that the
   plot showed.
+
+- A bin has the same frequency in each frame. So when the sample rate changes in the part, the spectrum is of
+  the rate that most of the samples have, and the lab says how many samples are left out.
+- When a part has more samples than the lab reads, a line in the lab says which ones are in the result.
 - `IRecording` is the only place that knows how a recording is stored. It reads the rows of the range. A
   recording with no rows is read as the export reads it, which knows each format but starts at the first
   sample.
+
+### Signals that are too slow for the frame
+
+- A frame with only some cycles of a sine cannot tell that sine from DC. What comes out depends on where in
+  its cycle the frame starts. So a peak below bin 3 (bin 4 with Blackman-Harris, bin 5 with flat top) has no
+  frequency and no amplitude: the app shows it as "slower than" that limit. A longer frame measures it.
 
 ### Math channels
 

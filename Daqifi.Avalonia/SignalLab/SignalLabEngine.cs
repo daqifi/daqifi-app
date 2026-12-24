@@ -78,6 +78,27 @@ public sealed class SignalLabEngine : ILogger, IDisposable
     public SampleRing RingOf(SignalKey key) =>
         _rings.TryGetValue(key, out var ring) ? ring : _rings.GetOrAdd(key, static _ => new SampleRing(MinimumCapacity));
 
+    /// <summary>
+    /// The stream starts again, before its first sample. Nothing of the lab may join two runs: the time between
+    /// them can look like one interval when the rate is low. So all the samples from before this are forgotten.
+    /// </summary>
+    public void StartRun()
+    {
+        EndRun();
+        foreach (var ring in _rings.Values) { ring.StartRun(); }
+        foreach (var task in _tasks) { task.StartRun(); }
+    }
+
+    /// <summary>
+    /// The stream stopped, or starts again. The samples that the worker thread has not seen yet are looked at
+    /// now, so that nothing of this run comes out in the next one. When this returns, each task is done with it.
+    /// </summary>
+    public void EndRun()
+    {
+        // The math channels first: their last values can be past the limit of an alarm.
+        foreach (var task in _tasks.OrderBy(t => t is MathTask ? 0 : 1)) { Try(task, t => t.EndRun(this)); }
+    }
+
     /// <summary>Starts a task. The first one starts the worker thread.</summary>
     public void Add(LabTask task)
     {
@@ -133,6 +154,20 @@ public sealed class SignalLabEngine : ILogger, IDisposable
         _isAsleep = false;
     }
 
+    private static void Try(LabTask task, Action<LabTask> work)
+    {
+        try
+        {
+            work(task);
+        }
+        catch (Exception ex)
+        {
+            // One bad task must not stop the others, and must not write this at each cycle.
+            task.Stop();
+            AppLogger.Instance.Error(ex, $"The signal lab stopped a task: {task.GetType().Name}");
+        }
+    }
+
     private void Work()
     {
         var idleCycles = 0;
@@ -143,16 +178,7 @@ public sealed class SignalLabEngine : ILogger, IDisposable
             _hasNewSamples = false;
             foreach (var task in _tasks)
             {
-                try
-                {
-                    task.RunOnce(this);
-                }
-                catch (Exception ex)
-                {
-                    // One bad task must not stop the others, and must not write this at each cycle.
-                    task.Stop();
-                    AppLogger.Instance.Error(ex, $"The signal lab stopped a task: {task.GetType().Name}");
-                }
+                Try(task, t => t.RunOnce(this));
             }
 
             Interlocked.Add(ref _busy, Stopwatch.GetTimestamp() - start);
@@ -194,6 +220,16 @@ public abstract class LabTask
     }
 
     internal virtual void Stop() => _stopped = true;
+
+    /// <summary>Finishes what is left of a run. Not on the worker thread, which can be in <see cref="Run"/> now.</summary>
+    internal virtual void EndRun(SignalLabEngine engine)
+    {
+    }
+
+    /// <summary>A new run starts, before its first sample. Not on the worker thread.</summary>
+    internal virtual void StartRun()
+    {
+    }
 
     /// <summary>Looks at the new samples. On the worker thread, each <see cref="SignalLabEngine.CycleMs"/>.</summary>
     protected abstract void Run(SignalLabEngine engine);

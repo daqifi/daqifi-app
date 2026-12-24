@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -237,6 +238,7 @@ internal static partial class HeadlessBench
             PumpFor(TimeSpan.FromMilliseconds(500));
             Capture(host, "lab-phone-0-trace");
             var pill = view.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("labPill"));
+            CheckPillInSmallWindows(host, view, shell, pill);
             pill.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Feed(1000, 7000);
             var shown = PumpUntil(() => shell.SignalLab.Spectrum is { HasResult: true, IsFilling: false }, TimeSpan.FromSeconds(10));
@@ -310,6 +312,42 @@ internal static partial class HeadlessBench
             shell.IsConnected = false;
             host.Close();
         }
+    }
+
+    /// <summary>The button that opens the lab, while it is closed: on a small phone and in small windows, also beside a recording.</summary>
+    private static void CheckPillInSmallWindows(Window host, MobileShellView view, MobileShellViewModel shell, Button pill)
+    {
+        var (lastWidth, lastHeight) = (host.Width, host.Height);
+        var record = view.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("recToggle"));
+        var bell = view.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AlarmsPill");
+        var live = view.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("livePill"));
+        var plot = view.GetVisualDescendants().OfType<LivePlot>().Single(p => p.Name == "Plot");
+        foreach (var state in new[] { "idle", "recording", "held" })
+        {
+            shell.IsRecording = state != "idle";
+            // What a finger on the plot does: it holds the trace, and LIVE comes into the row.
+            if (state == "held") { typeof(LivePlot).GetMethod("Freeze", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(plot, null); }
+            foreach (var (width, height) in new[] { (384, 800), (320, 800), (320, 568), (260, 480), (220, 400) })
+            {
+                host.Width = width;
+                host.Height = height;
+                PumpFor(TimeSpan.FromMilliseconds(300));
+                var (alarm, lab, rec, back) = (PlaceOf(bell), PlaceOf(pill), PlaceOf(record), PlaceOf(live));
+                // Not the height: the page of the smallest windows scrolls to the graph.
+                var fits = alarm is { Width: >= 44, X: >= 0 } && alarm.Right <= lab.X && lab is { Width: >= 44, Height: >= 44 } && rec.Width >= 44 && lab.Right <= rec.X && rec.Right <= width
+                    && (state != "held" || (back.Width >= 44 && lab.Right <= back.X && back.Right <= rec.X));
+                Step(1, "LAB-LOOK", $"phone-pill-{width}x{height}-{state}", fits,
+                    $"{state}: the alarm button is at {alarm.X:F0}, the spectrum button is {lab.Width:F0} x {lab.Height:F0} at {lab.X:F0}, REC is {rec.Width:F0} wide at {rec.X:F0}, time '{shell.RecordingElapsed}'",
+                    Capture(host, $"lab-phone-pill-{width}x{height}-{state}"), 0);
+            }
+        }
+
+        shell.IsRecording = false;
+        plot.ResumeLive();
+        (host.Width, host.Height) = (lastWidth, lastHeight);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+
+        Rect PlaceOf(Button button) => button.IsEffectivelyVisible ? new Rect(button.Bounds.Size).TransformToAABB(button.TransformToVisual(host)!.Value) : default;
     }
 
     private static void Press(Window main, string automationId)
@@ -471,6 +509,10 @@ internal static partial class HeadlessBench
         main.Height = main.MinHeight;
         PumpFor(TimeSpan.FromMilliseconds(400));
         shot = Capture(main, "lab-12-recorded-smallest");
+        shell.DbLogger.Lab.Warning = "This is only the first 1048.6 s of the part. Zoom in on the rest to include it.";
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        Step(1, "LAB-LOOK", "recorded-warning", FitsInWindow<RecordedLabPanel>(main, out var warningFit), warningFit, Capture(main, "lab-14-recorded-warning"), 0);
+        shell.DbLogger.Lab.Warning = string.Empty;
         Step(1, "LAB-LOOK", "recorded-smallest", FitsInWindow<RecordedLabPanel>(main, out var fit), fit, shot, 0);
         main.Width = 1440;
         main.Height = 900;
@@ -509,6 +551,28 @@ internal static partial class HeadlessBench
         (host.Width, host.Height) = (740, 340);
         PumpFor(TimeSpan.FromMilliseconds(400));
         Capture(host, "lab-phone-recorded-side");
+        viewer.Lab.Warning = "This is only the first 1048.6 s of the part. Zoom in on the rest to include it.";
+        foreach (var (width, height) in new[] { (740, 340), (384, 800), (320, 568) })
+        {
+            foreach (var isSpectrum in new[] { true, false })
+            {
+                (host.Width, host.Height) = (width, height);
+                viewer.Lab.IsSpectrum = isSpectrum;
+                PumpUntil(() => !viewer.Lab.IsBusy, TimeSpan.FromSeconds(30));
+                // The result of the computation takes the text away.
+                viewer.Lab.Warning = "This is only the first 1048.6 s of the part. Zoom in on the rest to include it.";
+                PumpFor(TimeSpan.FromMilliseconds(400));
+                var text = host.GetVisualDescendants().OfType<TextBlock>().Single(t => AutomationProperties.GetAutomationId(t) == "RecordedLabWarning");
+                var place = new Rect(text.Bounds.Size).TransformToAABB(text.TransformToVisual(host)!.Value);
+                var plot = host.GetVisualDescendants().OfType<LabPlot>().First(p => p.IsEffectivelyVisible);
+                var tool = isSpectrum ? "spectrum" : "histogram";
+                Step(1, "LAB-LOOK", $"phone-recorded-warning-{width}x{height}-{tool}",
+                    text.IsEffectivelyVisible && new Rect(host.Bounds.Size).Contains(place) && plot.Bounds.Height >= 80,
+                    $"the text is {place.Width:F0} x {place.Height:F0}, the plot is {plot.Bounds.Height:F0} high",
+                    Capture(host, $"lab-phone-recorded-warning-{width}x{height}-{tool}"), 0);
+            }
+        }
+
         viewer.CloseViewerCommand.Execute(null);
         Pump();
         Step(1, "LAB-LOOK", "phone-recorded-close", !viewer.Lab.IsOpen && !viewer.Lab.HasSignal, "to close the viewer closes the lab", null, 0);

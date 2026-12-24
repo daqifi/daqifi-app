@@ -59,8 +59,30 @@ public sealed class AlarmAtStopTests : IDisposable
         Assert.True(alarm.IsPast);
     }
 
-    private void Send(SignalLabViewModel lab, double value) => lab.Engine.Log(new DataSample
+    /// <summary>START on the same channels: the desktop tells the lab before the device sends.</summary>
+    [Fact]
+    public void A_new_run_starts_with_an_empty_picture()
     {
-        DeviceSerialNo = _device.DeviceSerialNo, ChannelName = lab.Signals[0].Key.Name, Value = value, TimestampTicks = DateTime.UtcNow.Ticks,
+        var lab = _viewModel.SignalLab!;
+        lab.SetChannels(_viewModel.ActiveInputChannels);
+        lab.IsOpen = true;
+        _viewModel.IsLogging = true;
+        for (var n = 0; n < 400; n++) { Send(lab, n % 10, 1_000_000 + n * TimeSpan.TicksPerMillisecond); }
+        Assert.True(SpinWait.SpinUntil(() => { lab.Refresh(); return lab.Spectrum.HasResult; }, TimeSpan.FromSeconds(10)));
+        _viewModel.IsLogging = false;
+        // The user looks at the last picture after the stop.
+        Assert.True(lab.Spectrum.HasResult);
+
+        var ring = _engine.RingOf(lab.Signals[0].Key);
+        _viewModel.IsLogging = true;
+        Assert.False(lab.Spectrum.HasResult);
+        Assert.Equal(ring.Written, ring.First);
+    }
+
+    private void Send(SignalLabViewModel lab, double value) => Send(lab, value, DateTime.UtcNow.Ticks);
+
+    private void Send(SignalLabViewModel lab, double value, long ticks) => lab.Engine.Log(new DataSample
+    {
+        DeviceSerialNo = _device.DeviceSerialNo, ChannelName = lab.Signals[0].Key.Name, Value = value, TimestampTicks = ticks,
     });
 }

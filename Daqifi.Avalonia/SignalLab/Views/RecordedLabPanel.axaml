@@ -20,7 +20,7 @@
     <Border Background="{DynamicResource Surface}"
             BorderBrush="{DynamicResource BorderDim}"
             BorderThickness="0,1,0,0">
-        <Grid RowDefinitions="Auto,*">
+        <Grid RowDefinitions="Auto,Auto,*">
 
             <!-- Header: the signal, how to show it, and the numbers that are always useful. -->
             <Border Background="{DynamicResource SurfaceRaised}"
@@ -137,7 +137,21 @@
                 </Grid>
             </Border>
 
-            <Panel Grid.Row="1">
+            <!-- The numbers are not of all that the plot shows. A tooltip is not enough for that. -->
+            <Border Grid.Row="1" x:Name="WarningStrip" Background="{DynamicResource SurfaceRaised}"
+                    BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,0,0,1" Padding="16,6"
+                    IsVisible="{Binding Warning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <DockPanel>
+                    <i:Icon Value="mdi-alert-outline" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Center"
+                            Foreground="{DynamicResource StatusAmber}"/>
+                    <TextBlock Text="{Binding Warning}" TextWrapping="Wrap" VerticalAlignment="Center"
+                               AutomationProperties.AutomationId="RecordedLabWarning"
+                               AutomationProperties.LiveSetting="Polite"
+                               FontSize="{DynamicResource FontSizeSmall}" Foreground="{DynamicResource StatusAmber}"/>
+                </DockPanel>
+            </Border>
+
+            <Panel Grid.Row="2">
                 <labviews:SpectrumView DataContext="{Binding Spectrum}"
                                        IsVisible="{Binding $parent[labviews:RecordedLabPanel].((lab:RecordedLabViewModel)DataContext).IsSpectrum, FallbackValue=False}"/>
                 <labviews:HistogramView DataContext="{Binding Histogram}"
@@ -148,7 +162,7 @@
 
             <!-- The top edge: drag it to change the height. -->
             <Thumb x:Name="TopEdge"
-                   Grid.RowSpan="2"
+                   Grid.RowSpan="3"
                    Height="8" Margin="0,-4,0,0"
                    VerticalAlignment="Top"
                    Cursor="SizeNorthSouth"

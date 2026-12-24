@@ -77,6 +77,57 @@ public class SpectrumAnalyzerTests
         }
     }
 
+    /// <summary>
+    /// A frame with less than some cycles of a sine cannot tell it from DC. Each number that is not marked as
+    /// too slow is right, wherever in its cycle the frame starts.
+    /// </summary>
+    [Theory]
+    [InlineData(WindowKind.Hann, 0.02, 0.01)]
+    [InlineData(WindowKind.BlackmanHarris, 0.02, 0.01)]
+    [InlineData(WindowKind.FlatTop, 0.05, 0.002)]
+    public void SineNearDc_IsMeasured_OrMarkedAsTooSlow(WindowKind kind, double binError, double amplitudeError)
+    {
+        const int length = 1024;
+        var settings = new SpectrumSettings(length, kind);
+        var measured = 0;
+        for (var bins = 0.5; bins < 9; bins += 0.05)
+        {
+            for (var phase = 0.0; phase < Math.PI; phase += Math.PI / 8)
+            {
+                var frame = Analyze(settings, Signals.Sine(length, Rate, bins * Rate / length, 1, phase, dc: 1.2));
+                var peak = frame.Peaks[0];
+                if (peak.IsTooSlow)
+                {
+                    Assert.True(bins * frame.BinWidthHz < frame.LowestHz);
+                    continue;
+                }
+
+                measured++;
+                Assert.InRange(peak.FrequencyHz / frame.BinWidthHz - bins, -binError, binError);
+                Assert.InRange(peak.Amplitude, 1 - amplitudeError, 1 + amplitudeError);
+                Assert.InRange(frame.Dc, 1.2 - 0.03, 1.2 + 0.03);
+            }
+        }
+
+        Assert.True(measured > 500);
+    }
+
+    /// <summary>One cycle in the frame, with its top at the start. This gave a peak at 1.5 bins with 0.59 of the height.</summary>
+    [Fact]
+    public void OneCycle_IsTooSlow_AndALongerFrameMeasuresIt()
+    {
+        const double frequency = Rate / 4096;
+        var signal = Signals.Sine(16384, Rate, frequency, 1, phase: Math.PI / 2, dc: 1.2);
+        Assert.True(Assert.Single(Analyze(new SpectrumSettings(4096), signal[..4096]).Peaks).IsTooSlow);
+
+        var frame = Analyze(new SpectrumSettings(16384), signal);
+        var peak = Assert.Single(frame.Peaks);
+        Assert.False(peak.IsTooSlow);
+        Assert.Equal(frequency, peak.FrequencyHz, 0.05 * frame.BinWidthHz);
+        Assert.Equal(1, peak.Amplitude, 0.01);
+        Assert.Equal(1.2, frame.Dc, 0.01);
+    }
+
     [Fact]
     public void SmallSineNextToALargeOne_IsFoundWithBlackmanHarris()
     {

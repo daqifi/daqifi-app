@@ -492,18 +492,15 @@
 		<Style Selector="Button.plotPill:focus-visible /template/ Border#Pill">
 			<Setter Property="BorderBrush" Value="{DynamicResource TextPrimary}"/>
 		</Style>
-		<!-- The spectrum in place of the trace. A small window has room for REC and the result only. -->
 		<Style Selector="Button.alarmPill.active">
 			<Setter Property="Foreground" Value="{DynamicResource StatusRed}"/>
 		</Style>
+		<!-- The spectrum in place of the trace. -->
 		<Style Selector="Button.labPill.on">
 			<Setter Property="Foreground" Value="{DynamicResource Accent}"/>
 		</Style>
 		<!-- With no data there is no spectrum, and the strip needs its width for the no-data warning. -->
 		<Style Selector="Panel.labPillHost.noData:not(.on)">
-			<Setter Property="IsVisible" Value="False"/>
-		</Style>
-		<Style Selector="views|MobileShellView.tight Panel.labPillHost:not(.on)">
 			<Setter Property="IsVisible" Value="False"/>
 		</Style>
 		<!-- REC: neutral while a tap starts a recording, red while it records. -->
