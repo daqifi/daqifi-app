@@ -40,6 +40,8 @@ public sealed class ChannelSeries
         /// each sample its own unit (#1230).
         /// </summary>
         public ushort ScaledMask;
+        /// <summary>Two bits for each sample: its <see cref="ChannelSeries.ScaledDecimals"/> - 3.</summary>
+        internal uint DecimalsCode;
     }
 
     private readonly double[] _buffer;
@@ -71,7 +73,10 @@ public sealed class ChannelSeries
     public bool IsDigital { get; }
     /// <summary>0xAARRGGBB.</summary>
     public uint ColorArgb { get; }
-    /// <summary>The decimals of a scaled value (<c>DataSample.ScaledDecimals</c>), set with each scaled sample.</summary>
+    /// <summary>
+    /// The decimals, 3 to 6, of the scaled samples that <see cref="Append"/> takes from now on
+    /// (<c>DataSample.ScaledDecimals</c>). Set on the thread that appends.
+    /// </summary>
     internal int ScaledDecimals { get; set; }
     public double Latest { get; private set; }
     public bool HasData => _count > 0;
@@ -119,7 +124,11 @@ public sealed class ChannelSeries
                 block.MaxStep = step;
             }
             if (step < 0) { block.HasBackwardStep = true; }
-            if (isScaled) { block.ScaledMask |= (ushort)(1 << at); }
+            if (isScaled)
+            {
+                block.ScaledMask |= (ushort)(1 << at);
+                block.DecimalsCode |= (uint)(Math.Clamp(ScaledDecimals, 3, 6) - 3) << (2 * at);
+            }
             if (!double.IsFinite(value))
             {
                 block.HasNonFinite = true;

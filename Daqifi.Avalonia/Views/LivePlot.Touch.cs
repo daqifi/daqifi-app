@@ -461,9 +461,9 @@ public sealed partial class LivePlot
             return " " + ChannelValueFormatter.Format(index < 0 ? null : _samples[si][index], isAnalog: false, isScaled: false);
         }
         if (count == 0) { return " waiting…"; }
-        if (!HasCursor) { return FormatReading(_samples[si][count - 1], _latestIsScaled[si], CultureInfo.CurrentCulture, _scaledDecimals[si]); }
+        if (!HasCursor) { return FormatReading(_samples[si][count - 1], _latestIsScaled[si], CultureInfo.CurrentCulture, SampleDecimals(si, count - 1)); }
         var at = CursorIndex(si);
-        return at < 0 ? " —" : FormatReading(_samples[si][at], SampleIsScaled(si, at), CultureInfo.CurrentCulture, _scaledDecimals[si]);
+        return at < 0 ? " —" : FormatReading(_samples[si][at], SampleIsScaled(si, at), CultureInfo.CurrentCulture, SampleDecimals(si, at));
     }
 
     /// <summary>
@@ -475,6 +475,13 @@ public sealed partial class LivePlot
     {
         var offset = at - _firstBlockStarts[si];
         return (_blocks[si][offset / ChannelSeries.BlockSize].ScaledMask & (1 << (offset % ChannelSeries.BlockSize))) != 0;
+    }
+
+    /// <summary>The decimals of scaled sample <paramref name="at"/>: its expression can differ from the latest one.</summary>
+    private int SampleDecimals(int si, int at)
+    {
+        var offset = at - _firstBlockStarts[si];
+        return 3 + (int)((_blocks[si][offset / ChannelSeries.BlockSize].DecimalsCode >> (2 * (offset % ChannelSeries.BlockSize))) & 3);
     }
 
     /// <summary>The first of the first <paramref name="count"/> times that is at or after <paramref name="t"/>; <paramref name="count"/> when none is.</summary>
