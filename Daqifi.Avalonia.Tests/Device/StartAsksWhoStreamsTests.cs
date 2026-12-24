@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using Daqifi.Avalonia.Tests.ViewModels;
 using Daqifi.Avalonia.Tests.Views;
@@ -12,6 +13,7 @@ using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
+using Google.Protobuf;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -89,24 +91,28 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
         bench.Device.InitializeStreaming();
 
         Assert.True(bench.Device.IsStreaming);
-        Assert.Equal([OnlyAi0], bench.ChannelsAtEachStart(1));
+        Assert.Equal([bench.Board.OwnStart(OnlyAi0)], bench.EachStart(1));
     }
 
     /// <summary>
-    /// The board refused AI0 while the other program streamed, and keeps the channels of that program
-    /// when it has ended.
+    /// The board refused AI0 while the other program streamed, and keeps the channels, the
+    /// target and the format of that program when it has ended. Over USB, a target that was left on
+    /// WiFi sent the samples to the other program (review of PR #1609).
     /// </summary>
-    [Fact]
-    public void A_start_after_the_other_program_ended_streams_the_channels_of_this_app()
+    [Theory]
+    [InlineData(ConnectionType.Wifi, 0)]
+    [InlineData(ConnectionType.Usb, 1)]
+    [InlineData(ConnectionType.Usb, 2)]
+    public void A_start_after_the_other_program_ended_has_the_settings_of_this_app(ConnectionType connection, int theirInterface)
     {
-        var bench = NewBench(ConnectionType.Wifi);
-        bench.Board.AnotherProgramStreams(0, OnlyAi5);
+        var bench = NewBench(connection);
+        bench.Board.AnotherProgramStreams(theirInterface, OnlyAi5);
         bench.Board.OtherProgramStops();
 
         bench.Device.InitializeStreaming();
 
         Assert.True(bench.Device.IsStreaming);
-        Assert.Equal([OnlyAi0], bench.ChannelsAtEachStart(1));
+        Assert.Equal([bench.Board.OwnStart(OnlyAi0)], bench.EachStart(1));
     }
 
     /// <summary>
@@ -142,7 +148,7 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
 
         Assert.IsType<DeviceNotConnectedException>(await start.WaitAsync(HangGuard));
         Assert.False(bench.Device.IsStreaming);
-        Assert.DoesNotContain(bench.Board.Transport.Commands, IsStartOrStop);
+        Assert.DoesNotContain(bench.CommandsSoFar, IsStartOrStop);
     }
 
     /// <summary>The devices that are free record. The user reads which device does not, and why.</summary>
@@ -157,7 +163,7 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
 
         Assert.Equal([free.Device], start.Succeeded);
         Assert.Contains("probably for another program", start.RefusalSummary, StringComparison.Ordinal);
-        Assert.Equal([OnlyAi0], free.ChannelsAtEachStart(1));
+        Assert.Equal([free.Board.OwnStart(OnlyAi0)], free.EachStart(1));
         LoggingFleet.Stop([used.Device, free.Device], AppLogger.Instance);
         Assert.DoesNotContain(used.CommandsUntilNow(), IsStartOrStop);
     }
@@ -232,10 +238,18 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
             Board = new SharedBoard(connection);
             _core = new TestCoreDevice("shared board", Board.Transport, NullLogger.Instance);
             _core.Connect();
-            // Below 3.5.0 a board has no capability document, so the start does not wait for one.
-            var status = new DaqifiOutMessage { AnalogInPortNum = 8, AnalogInRes = 4095, DigitalPortNum = 2, DeviceFwRev = "3.4.0" };
-            _core.UpdateMetadataForTest(metadata => metadata with { FirmwareVersion = "3.4.0" });
-            _core.PopulateChannelsFromStatus(status);
+            if (connection == ConnectionType.Usb)
+            {
+                // Core's own switches the SD log off, and Core refuses a start over USB without that.
+                _core.InitializeAsync().WaitAsync(HangGuard).GetAwaiter().GetResult();
+            }
+            else
+            {
+                // Core's own takes seconds, and a network link does not need it.
+                _core.UpdateMetadataForTest(metadata => metadata with { FirmwareVersion = SharedBoard.Status.DeviceFwRev });
+                _core.PopulateChannelsFromStatus(SharedBoard.Status);
+            }
+
             Device = new ShellTestDevice($"Shared board {connection}") { Connection = connection };
             Device.AttachCore(_core);
             Device.SyncFromCore(_core);
@@ -254,17 +268,20 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
             var marker = $"SYSTem:MARKer {++_markers}";
             _core.Send(new ScpiMessage(marker));
             WaitFor(marker);
-            return Board.Transport.Commands.Skip(_seen)
-                .Where(command => !command.StartsWith("SYSTem:MARKer", StringComparison.Ordinal)).ToList();
+            return CommandsSoFar;
         }
+
+        /// <summary>What went out since the connect. For a device that is disconnected.</summary>
+        public List<string> CommandsSoFar => Board.Transport.Commands.Skip(_seen)
+            .Where(command => !command.StartsWith("SYSTem:MARKer", StringComparison.Ordinal)).ToList();
 
         public void WaitFor(string command) =>
             Assert.True(Eventually(() => Board.Transport.Commands.Contains(command)), $"{command} was not sent");
 
-        public IReadOnlyList<string> ChannelsAtEachStart(int starts)
+        public IReadOnlyList<StartedStream> EachStart(int starts)
         {
-            Assert.True(Eventually(() => Board.ChannelsAtEachStart.Count >= starts), "the start was not sent");
-            return Board.ChannelsAtEachStart;
+            Assert.True(Eventually(() => Board.EachStart.Count >= starts), "the start was not sent");
+            return Board.EachStart;
         }
 
         private static bool Eventually(Func<bool> condition)
@@ -287,23 +304,31 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
         }
     }
 
-    /// <summary>The stream state of a board, with the rules that all its connections share.</summary>
+    /// <summary>What the board streams after a start: the analog mask, the interface, the format and the digital port.</summary>
+    private sealed record StartedStream(string Channels, int Interface, string Format, string DigitalPort);
+
+    /// <summary>
+    /// The stream state of a board, with the rules that all its connections share. An interface that a
+    /// command selected stays until another command changes it. With 0, a start streams to the link that
+    /// it came from.
+    /// </summary>
     private sealed class SharedBoard
     {
         private readonly Lock _gate = new();
         private readonly int _ownInterface;
-        private readonly List<string> _channelsAtEachStart = [];
+        private readonly List<StartedStream> _eachStart = [];
         private bool _streams;
-        private int _interface;
+        private int _selected;
+        private int _streamsTo;
         private string _channels = "0";
+        private string _format = "0";
+        private string _digitalPort = "0";
         private bool _isMute;
 
         public SharedBoard(ConnectionType connection)
         {
             _ownInterface = connection == ConnectionType.Usb ? 0 : 1;
-            // Core reads every link of the tests as a network link. Over USB it asks for the SD card in
-            // the connect, which these tests do not run, and refuses a start until that is known.
-            Transport = new ScriptedReplyTransport(Reply);
+            Transport = new ScriptedReplyTransport(Reply) { IsUsbConnection = connection == ConnectionType.Usb };
         }
 
         public ScriptedReplyTransport Transport { get; }
@@ -312,39 +337,67 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
 
         public string Channels { get { lock (_gate) { return _channels; } } }
 
-        /// <summary>The analog mask that the board had at each start that it obeyed.</summary>
-        public IReadOnlyList<string> ChannelsAtEachStart { get { lock (_gate) { return [.. _channelsAtEachStart]; } } }
+        /// <summary>Each start that the board obeyed.</summary>
+        public IReadOnlyList<StartedStream> EachStart { get { lock (_gate) { return [.. _eachStart]; } } }
 
         public bool IsMute { set { lock (_gate) { _isMute = value; } } }
 
+        /// <summary>A stream that this app can read: to its own link, in protobuf, with no digital values.</summary>
+        public StartedStream OwnStart(string channels) => new(channels, _ownInterface, "0", "0");
+
+        /// <summary>It selected the interface with a command, streams CSV, and has the digital port on.</summary>
         public void AnotherProgramStreams(int streamInterface, string channels)
         {
-            lock (_gate) { (_streams, _interface, _channels) = (true, streamInterface, channels); }
+            lock (_gate)
+            {
+                (_streams, _selected, _streamsTo) = (true, streamInterface, streamInterface);
+                (_channels, _format, _digitalPort) = (channels, "2", "1");
+            }
         }
 
         public void OtherProgramStops() { lock (_gate) { _streams = false; } }
 
         private byte[]? Reply(string command)
         {
+            var parts = command.Split(' ', 2);
             lock (_gate)
             {
                 string? answer = null;
-                if (command == StreamQuery) { answer = _streams ? "1" : "0"; }
-                else if (command == InterfaceQuery) { answer = $"{_interface}"; }
-                else if (command == "SYSTem:ERRor?") { answer = "0,\"No error\""; }
-                else if (command.StartsWith("SYSTem:StopStreamData", StringComparison.Ordinal)) { _streams = false; }
-                else if (command.StartsWith("SYSTem:StartStreamData", StringComparison.Ordinal))
+                switch (parts[0])
                 {
-                    (_streams, _interface) = (true, _ownInterface);
-                    _channelsAtEachStart.Add(_channels);
-                }
-                else if (command.StartsWith("ENAble:VOLTage:DC ", StringComparison.Ordinal) && !_streams)
-                {
-                    _channels = command["ENAble:VOLTage:DC ".Length..];
+                    case StreamQuery: answer = _streams ? "1" : "0"; break;
+                    case InterfaceQuery: answer = $"{(_streams ? _streamsTo : _selected)}"; break;
+                    case "SYSTem:ERRor?": answer = "0,\"No error\""; break;
+                    case "SYSTem:ERRor:COUNt?" or "SYSTem:STORage:SD:ENAble?": answer = "0"; break;
+                    case "SYSTem:SYSInfoPB?": return _isMute ? null : Delimited(Status);
+                    case "SYSTem:StopStreamData": _streams = false; break;
+                    case "SYSTem:StartStreamData":
+                        _streams = true;
+                        _streamsTo = _selected == 0 ? _ownInterface : _selected;
+                        _eachStart.Add(new StartedStream(_channels, _streamsTo, _format, _digitalPort));
+                        break;
+                    // The board refuses each of these while it streams.
+                    case "SYSTem:STReam:INTerface" when !_streams: _selected = int.Parse(parts[1], CultureInfo.InvariantCulture); break;
+                    case "SYSTem:STReam:FORmat" when !_streams: _format = parts[1]; break;
+                    case "ENAble:VOLTage:DC" when !_streams: _channels = parts[1]; break;
+                    case "DIO:PORt:ENAble" when !_streams: _digitalPort = parts[1]; break;
                 }
 
                 return answer is null || _isMute ? null : Encoding.ASCII.GetBytes(answer + "\r\n");
             }
+        }
+
+        /// <summary>Below 3.5.0 a board has no capability document, so the start does not wait for one.</summary>
+        public static DaqifiOutMessage Status => new()
+        {
+            DevicePn = "Nq1", DeviceSn = 123, DeviceFwRev = "3.4.0", AnalogInPortNum = 8, AnalogInRes = 4095, DigitalPortNum = 2,
+        };
+
+        private static byte[] Delimited(DaqifiOutMessage message)
+        {
+            using var buffer = new MemoryStream();
+            message.WriteDelimitedTo(buffer);
+            return buffer.ToArray();
         }
     }
 }

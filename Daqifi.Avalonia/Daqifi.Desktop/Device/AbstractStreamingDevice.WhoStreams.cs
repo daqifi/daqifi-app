@@ -75,7 +75,7 @@ public abstract partial class AbstractStreamingDevice
     private volatile CancellationTokenSource _connectionEnd = new();
 
     /// <summary>
-    /// Makes sure that a live start takes the board from nobody, and that the board has the channels
+    /// Makes sure that a live start takes the board from nobody, and that the board has the settings
     /// of this app. Sends nothing that changes the board before the board said that it is free.
     /// </summary>
     /// <remarks>
@@ -134,15 +134,32 @@ public abstract partial class AbstractStreamingDevice
                 break;
         }
 
-        SendChannelSet(coreDevice);
+        SetUpLiveStream(coreDevice);
     }
 
     /// <summary>
-    /// Sends the channels that are on in this app again. The board keeps the channels of the program
-    /// that streamed last, and while it streamed it refused each change from here.
+    /// Sends what a live stream needs again: the format, where the stream goes, and the channels that
+    /// are on in this app. The board keeps these from the program that streamed last, and nothing
+    /// tells this app that they changed. With the target WiFi, a start over USB sends the samples to
+    /// the other program.
     /// </summary>
-    private static void SendChannelSet(CoreStreamingDevice coreDevice)
+    /// <remarks>
+    /// Core will send the format and the target only to firmware 3.9.0 and later (daqifi-core#1377),
+    /// because older firmware also takes them while another program records. Here they go to each
+    /// version: the board has just said that it is free, and older firmware keeps the target too. If
+    /// another program starts after that answer, the start that follows does it more harm than these.
+    /// </remarks>
+    private void SetUpLiveStream(CoreStreamingDevice coreDevice)
     {
+        coreDevice.Send(ScpiMessageProducer.SetProtobufStreamFormat);
+
+        // For a network link, Core's own start sends this. The value 0 means the link that the start
+        // comes from.
+        if (ConnectionType == ConnectionType.Usb)
+        {
+            coreDevice.Send(ScpiMessageProducer.SetStreamInterface(StreamInterface.Usb));
+        }
+
         var channels = coreDevice.GetChannelsSnapshot();
         foreach (var type in new[] { ChannelType.Analog, ChannelType.Digital })
         {
