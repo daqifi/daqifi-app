@@ -425,8 +425,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             $"(source: {logSession.TimestampFrequencySource})");
 
         using var lease = _sessions.HoldLease();
+        var importedAt = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, LocalZone);
         var session = _sessions.Create(
-            $"SD Import - {Path.GetFileNameWithoutExtension(logSession.FileName)}", logSession.CreatedDate ?? DateTime.Now);
+            $"SD Import - {Path.GetFileNameWithoutExtension(logSession.FileName)}", logSession.CreatedDate ?? importedAt.DateTime);
 
         // Only Fallback is worth a warning, and only Fallback is actually a problem: it is the
         // one outcome where the frequency is a guess rather than something the file or the
@@ -444,7 +445,12 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 "factor.");
         }
 
-        var writer = new SdCardSampleWriter(_sessions, _logger, session, logSession, hints, progress, ct);
+        // A log with no date in its name has no start time, so Core starts it at the time of the parse,
+        // in UTC. The app stores clock readings, as SessionStart is.
+        var writer = new SdCardSampleWriter(_sessions, _logger, session, logSession, hints, progress, ct)
+        {
+            UtcOffset = logSession.CreatedDate == null ? importedAt.Offset : TimeSpan.Zero,
+        };
         await WriteSamplesAsync(writer, logSession, session, timestampQuality, hints.Digital, ct);
 
         _logger.Information($"Imported {writer.Written} samples for session '{session.Name}' (ID={session.ID})");
