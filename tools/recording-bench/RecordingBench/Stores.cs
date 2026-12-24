@@ -46,7 +46,18 @@ internal abstract class Store(string folder) : IDisposable
     public abstract void ReadFrames(int session, Action<ReadOnlySpan<long>, ReadOnlySpan<double>> frames);
 
     /// <summary>Points for a first plot: a few thousand for each channel.</summary>
-    public abstract int FirstPicture(int session);
+    /// <summary>The points of the first picture, for each channel.</summary>
+    public abstract List<(long Ticks, double Value)>[] FirstPicture(int session);
+
+    /// <summary>Whether the first picture has the lowest and the highest sample of each channel.</summary>
+    public virtual bool FirstPictureHasPeaks => false;
+
+    protected static List<(long Ticks, double Value)>[] NewPicture()
+    {
+        var points = new List<(long, double)>[Generator.Channels];
+        for (var c = 0; c < points.Length; c++) { points[c] = []; }
+        return points;
+    }
 
     /// <summary>The lowest and highest of each part, from every sample.</summary>
     public abstract Bucket[][] Envelope(int session, int parts);
@@ -232,24 +243,28 @@ internal sealed class RowStore : Store
         (long)Run(connection, "SELECT MIN(Ticks) FROM Rows WHERE SessionId = @s", ("@s", session))!,
         (long)Run(connection, "SELECT MAX(Ticks) FROM Rows WHERE SessionId = @s", ("@s", session))!);
 
-    public override int FirstPicture(int session)
+    public override List<(long Ticks, double Value)>[] FirstPicture(int session)
     {
         using var connection = Open();
         var (first, last) = Bounds(connection, session);
         Check(raw.sqlite3_prepare_v2(connection.Handle, "SELECT Ticks, Channel, Value FROM Rows WHERE SessionId = ?1 AND Ticks >= ?2 ORDER BY Ticks LIMIT 100", out var seek), connection.Handle!);
-        var points = 0;
+        var points = NewPicture();
         using (seek)
         {
             for (var i = 0; i <= 3000; i++)
             {
                 raw.sqlite3_bind_int64(seek, 1, session);
                 raw.sqlite3_bind_int64(seek, 2, first + (last - first) / 3000 * i);
-                while (raw.sqlite3_step(seek) == raw.SQLITE_ROW) { points++; }
+                while (raw.sqlite3_step(seek) == raw.SQLITE_ROW)
+                {
+                    points[raw.sqlite3_column_int(seek, 1)].Add((raw.sqlite3_column_int64(seek, 0), raw.sqlite3_column_double(seek, 2)));
+                }
+
                 raw.sqlite3_reset(seek);
             }
         }
 
-        return points / Generator.Channels;
+        return points;
     }
 
     public override Bucket[][] Envelope(int session, int parts)
@@ -391,13 +406,20 @@ internal abstract class ChunkStore(string folder) : Store(folder)
         }
     }
 
-    public override int FirstPicture(int session)
+    public override bool FirstPictureHasPeaks => true;
+
+    /// <summary>The first, lowest, highest and last sample of each channel in each chunk. It decodes no chunk.</summary>
+    public override List<(long Ticks, double Value)>[] FirstPicture(int session)
     {
-        var points = 0;
+        var points = NewPicture();
         foreach (var chunk in List(session, summaries: true))
         {
-            var summary = SampleChunkSummary.Read(chunk.Summary);
-            points += summary.First.Ticks <= summary.Last.Ticks ? 2 : 0;
+            foreach (var summary in SampleChunkSummary.ReadAll(chunk.Summary) ?? throw new InvalidDataException("A summary is damaged."))
+            {
+                var isLowFirst = summary.Min.Ticks <= summary.Max.Ticks;
+                points[summary.ChannelId].AddRange(
+                    [summary.First, isLowFirst ? summary.Min : summary.Max, isLowFirst ? summary.Max : summary.Min, summary.Last]);
+            }
         }
 
         return points;
