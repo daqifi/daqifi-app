@@ -961,6 +961,13 @@ public class FirmwareUpdateCoordinator
     }
 
     /// <summary>
+    /// True while Core works on the PIC32 flash, which includes the erase after a cancel. It does not
+    /// need the UI thread to become false, so a forced shutdown can wait for it there.
+    /// </summary>
+    internal bool IsFlashRunning => _firmwareUpdateService.CurrentState is not
+        (FirmwareUpdateState.Idle or FirmwareUpdateState.Complete or FirmwareUpdateState.Failed or FirmwareUpdateState.Recovered);
+
+    /// <summary>
     /// Opens a cancellable firmware run: adopts a fresh cancellation source and marks the host as
     /// uploading, in that order, so the Cancel button is never enabled over a source that does not
     /// exist yet. Returns the run's token — callers use the returned value rather than re-reading the

@@ -1057,16 +1057,36 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// closes, so the board does not stream on after the app quits. It waits for the disconnects, up
     /// to <see cref="QuitStepWait"/> for all of them. The sample count is saved in the background and
     /// is not waited for here; if the process ends first, the next start counts the rows.
+    /// A firmware update is cancelled, and the same limit covers the wait for its end.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.Shutdown
     // @port-divergence: upstream only disconnected each device, and nothing called it.
     public void Shutdown()
     {
         SetQuitting(true);
+        var wait = System.Diagnostics.Stopwatch.StartNew();
+        var isUpdatingFirmware = IsUpdatingFirmware;
+        if (isUpdatingFirmware)
+        {
+            Firmware.CancelFirmwareUploadCommand.Execute(null);
+        }
+
         EndRunForQuit();
         if (!DisconnectAllForQuit().Wait(QuitStepWait))
         {
             WarnOfSlowRelease();
+        }
+
+        // This blocks the UI thread, where the update's own end runs, so ask Core.
+        while (isUpdatingFirmware && Firmware.IsFlashRunning)
+        {
+            if (wait.Elapsed >= QuitStepWait)
+            {
+                WarnOfUnfinishedUpdate(QuitStepWait);
+                break;
+            }
+
+            Thread.Sleep(50);
         }
     }
 
@@ -1092,38 +1112,61 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// </summary>
     internal TimeSpan QuitSampleWait { get; set; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// The longest wait of a quit for a firmware update to end after its cancel. Core erases a
+    /// part-written image first, and gives that erase 45 s.
+    /// </summary>
+    internal TimeSpan QuitFirmwareWait { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// True while the Devices drawer updates the firmware of a device or of its WiFi module. The
+    /// bootloader dialog is not in it: that window refuses to close during its upload (#539).
+    /// </summary>
+    private bool IsUpdatingFirmware =>
+        ConnectionManager.Instance.IsFirmwareUpdateInProgress || Firmware.IsFirmwareUploading;
+
     /// <summary>True while recorded samples are not in the database yet. A test replaces it.</summary>
     internal Func<bool> QuitHasUnsavedSamples { get; set; } = static () => LoggingManager.Instance.HasUnsavedSamples;
 
     /// <summary>
     /// True when the main window must do something before it closes (#1218): a run to end, a device
-    /// to disconnect, or samples to save. A run also ends when its last device leaves, and its
-    /// samples can still be in memory then.
+    /// to disconnect, a firmware update to stop, or samples to save. A run also ends when its last
+    /// device leaves, and its samples can still be in memory then.
     /// </summary>
     internal bool HasWorkBeforeQuit =>
         IsLogging || IsStartingRun || ConnectedDevices.Count > 0 || ConnectionManager.Instance.ConnectedDevices.Count > 0
-        || QuitHasUnsavedSamples();
+        || IsUpdatingFirmware || QuitHasUnsavedSamples();
 
     /// <summary>
     /// True when a quit must ask first (#1218): a recording runs or starts, to the app or to a
-    /// device's SD card. A preview records nothing, so it stops with no question.
+    /// device's SD card, or a firmware update runs. A preview records nothing, so it stops with no
+    /// question.
     /// </summary>
-    internal bool QuitNeedsConfirmation => IsRecording || (IsStartingRun && !Run.IsPreview);
+    internal bool QuitNeedsConfirmation => IsUpdatingFirmware || QuitEndsRecording;
+
+    private bool QuitEndsRecording => IsRecording || (IsStartingRun && !Run.IsPreview);
 
     /// <summary>The question a quit asks while <see cref="QuitNeedsConfirmation"/> is true.</summary>
-    internal string QuitConfirmationMessage => IsLogToDeviceMode || IsSdCardLoggingActive
+    internal string QuitConfirmationMessage => IsUpdatingFirmware
+        ? "A firmware update is in progress. If you quit now, the app stops the update. The device can then "
+          + "have no working firmware until you install the firmware again. "
+          + (QuitEndsRecording
+              ? "A recording is in progress too. Stop both and quit?"
+              : "Stop the update and quit?")
+        : IsLogToDeviceMode || IsSdCardLoggingActive
         ? "A device is logging to its SD card. Stop the logging and quit?"
         : "A recording is in progress. Stop the recording and quit?";
 
     /// <summary>
-    /// Gets the app ready to quit (#1218). While a recording runs it asks first. Then it ends the
+    /// Gets the app ready to quit (#1218). While a recording or a firmware update runs it asks first.
+    /// Then it cancels the update and waits for its end (<see cref="QuitFirmwareWait"/>), ends the
     /// run (the stop goes to each device, and the session closes), waits for the session's sample
     /// count to be saved, and disconnects the devices. Each wait is limited to
     /// <see cref="QuitStepWait"/>, except the one for the samples themselves
     /// (<see cref="QuitSampleWait"/>). The recording is saved before a device can hold the quit.
     /// </summary>
     /// <param name="confirm">Shows the question it is given; true to stop and quit.</param>
-    /// <returns>False when the user chose to keep the recording. Nothing changed then.</returns>
+    /// <returns>False when the user chose to keep the recording or the update. Nothing changed then.</returns>
     internal async Task<bool> PrepareToQuitAsync(Func<string, Task<bool>> confirm)
     {
         var asked = QuitNeedsConfirmation;
@@ -1150,6 +1193,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             return false;
         }
 
+        var updateEnded = StopFirmwareUpdateForQuitAsync();
+
         // Awaited, not blocked on: the save sets the count on the UI thread at its end.
         var waitForSave = System.Diagnostics.Stopwatch.StartNew();
         var save = EndRunForQuit();
@@ -1169,6 +1214,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             _appLogger.Error($"Quit: some samples were not saved within {waitForSave.Elapsed.TotalSeconds:0.#} s. They are lost.");
         }
 
+        // Before the disconnect, which leaves the device of an update alone.
+        await updateEnded;
+
         var released = DisconnectAllForQuit();
         if (await Task.WhenAny(released, Task.Delay(QuitStepWait)) != released)
         {
@@ -1177,6 +1225,31 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
         return true;
     }
+
+    /// <summary>
+    /// Cancels a firmware update and waits until it has ended. When the process ends during the write,
+    /// Core cannot erase the part-written image.
+    /// </summary>
+    private async Task StopFirmwareUpdateForQuitAsync()
+    {
+        if (!IsUpdatingFirmware) { return; }
+
+        Firmware.CancelFirmwareUploadCommand.Execute(null);
+        var wait = System.Diagnostics.Stopwatch.StartNew();
+        while (IsUpdatingFirmware)
+        {
+            if (wait.Elapsed >= QuitFirmwareWait)
+            {
+                WarnOfUnfinishedUpdate(QuitFirmwareWait);
+                return;
+            }
+
+            await Task.Delay(50);
+        }
+    }
+
+    private void WarnOfUnfinishedUpdate(TimeSpan limit) =>
+        _appLogger.Warning($"Quit: the firmware update did not end within {limit.TotalSeconds:0.#} s after its cancel. The app closes now.");
 
     private void WarnOfSlowRelease() =>
         _appLogger.Warning($"Quit: a device was not released within {QuitStepWait.TotalSeconds:0.#} s. The app closes now.");

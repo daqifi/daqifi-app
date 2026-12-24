@@ -321,6 +321,9 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CancelFirmwareUpload
     private void CancelFirmwareUpload() => _firmwareCoordinator.CancelUpload();
 
+    /// <inheritdoc cref="FirmwareUpdateCoordinator.IsFlashRunning"/>
+    internal bool IsFlashRunning => _firmwareCoordinator.IsFlashRunning;
+
     [RelayCommand(CanExecute = nameof(CanBrowseForFirmware))]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.BrowseForFirmware
     public async Task BrowseForFirmwareAsync()
