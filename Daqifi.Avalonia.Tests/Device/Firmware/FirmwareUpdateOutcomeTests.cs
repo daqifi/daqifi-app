@@ -89,7 +89,15 @@ public class FirmwareUpdateOutcomeTests : IDisposable
                 }
 
                 return _postRestartNetwork;
-            });
+            })
+        {
+            // One short attempt: no test here has a WiFi module that answers.
+            ChipInfoRetry = FirmwareUpdateCoordinator.WifiChipInfoRetryOptions with
+            {
+                MaximumAttempts = 1,
+                TotalTimeout = TimeSpan.FromMilliseconds(100),
+            },
+        };
 
     public void Dispose()
     {
@@ -844,6 +852,46 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         Assert.Empty(_host.SuccessMessages);
         Assert.Empty(_logger.Errors);
         Assert.Single(_logger.Warnings);
+    }
+
+    /// <summary>
+    /// The WiFi step of an automatic update runs after the main firmware is written. When its package
+    /// cannot be had, the main firmware is installed all the same: the dialog must say so and not send
+    /// the user to flash the main firmware again, and the run must finish what it does after a write
+    /// (the version on the device, the WiFi settings notification).
+    /// </summary>
+    [Theory]
+    [InlineData("no package")]
+    [InlineData("download failed")]
+    [InlineData("damaged package")]
+    public async Task A_failed_wifi_step_says_that_the_main_firmware_is_installed(string failure)
+    {
+        using var harness = ConnectedDevice(versionBeforeFlash: "3.8.0");
+        harness.Device.Metadata = harness.Device.Metadata with { Capabilities = harness.Device.Metadata.Capabilities with { HasWincWifiModule = true } };
+        _host.SelectedDevice = harness.Device;
+        _downloads.LatestFirmwarePath = FirmwareFile();
+        _downloads.OnWifiDownload = failure switch
+        {
+            "download failed" => () => throw new HttpRequestException("rate limit exceeded"),
+            "damaged package" => () => throw new InvalidDataException("End of Central Directory record could not be found."),
+            _ => null,
+        };
+        _updates.OnPic32Flash = () => _host.UploadFirmwareProgress = 100;
+        _postRestartVersion = "3.9.0";
+
+        await CreateCoordinator(canFlashWifiModule: true).UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Equal(1, _downloads.WifiDownloads);
+        var message = Assert.Single(_host.ErrorMessages);
+        Assert.StartsWith("Nq1 now has firmware 3.9.0. The old version was 3.8.0.", message, StringComparison.Ordinal);
+        Assert.Contains("The WiFi module firmware was not updated", message, StringComparison.Ordinal);
+        Assert.Contains(FirmwareUpdateMessages.WifiSettingsMayBeErased("Nq1"), message, StringComparison.Ordinal);
+        Assert.Empty(_host.SuccessMessages);
+        Assert.True(_host.HasErrorOccured);
+        Assert.Single(_logger.Errors);
+        Assert.Equal("3.9.0", harness.Device.DeviceVersion);
+        Assert.Single(_host.Notifications, n => n.ActionText == FirmwareUpdateMessages.OpenWifiSettingsActionText);
+        Assert.Equal(0, _host.UploadFirmwareProgress);
     }
     #endregion
 
