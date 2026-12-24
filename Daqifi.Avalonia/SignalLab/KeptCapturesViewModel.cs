@@ -46,6 +46,9 @@ public sealed partial class KeptCapturesViewModel(
 
     public bool IsEmpty => Items.Count == 0;
 
+    /// <summary>The list is in the live lab only: a kept capture in the lab of a recording would look like a part of that.</summary>
+    public bool HasList => !capture.IsRecorded;
+
     /// <summary>The kept capture that the view shows, or null.</summary>
     public KeptCaptureViewModel? Opened { get; private set; }
 

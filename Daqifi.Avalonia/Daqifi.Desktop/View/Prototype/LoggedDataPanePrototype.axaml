@@ -684,6 +684,10 @@
                             </oxy:PlotView.DefaultTrackerTemplate>
                         </oxy:PlotView>
 
+                        <!-- The trigger that the signal lab shows. -->
+                        <lab:PlotMarker Plot="{Binding #SessionPlot}" At="{Binding DbLogger.Lab.MarkerAt}"
+                                        Grid.Row="1" Margin="16,8,16,0" Line="{DynamicResource Accent}"/>
+
                         <!-- Two cursors that measure the lines. Only the cursors take the pointer: the plot below keeps
                              its gestures. -->
                         <lab:CursorOverlay Plot="{Binding #SessionPlot}"

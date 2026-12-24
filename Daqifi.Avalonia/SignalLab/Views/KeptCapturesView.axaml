@@ -50,43 +50,47 @@
                    AutomationProperties.LiveSetting="Polite"
                    FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource StatusAmber}" TextWrapping="Wrap"/>
 
-        <TextBlock Text="KEPT CAPTURES" Classes="readoutLabel" Margin="0,6,0,0"/>
-        <TextBlock Text="None yet. A kept capture stays here when the stream stops and when the app closes."
-                   IsVisible="{Binding IsEmpty}" TextWrapping="Wrap"
+        <TextBlock Text="The kept captures are in the signal lab of the live graph." IsVisible="{Binding !HasList}" TextWrapping="Wrap"
                    FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}"/>
-        <ScrollViewer MaxHeight="220" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding !IsEmpty}">
-            <ItemsControl ItemsSource="{Binding Items}">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="lab:KeptCaptureViewModel">
-                        <Grid ColumnDefinitions="*,Auto" MinHeight="40">
-                            <Button Classes="keptRow" Padding="6,4"
-                                    Command="{Binding $parent[ItemsControl].((lab:KeptCapturesViewModel)DataContext).OpenCommand}"
-                                    CommandParameter="{Binding}"
-                                    AutomationProperties.Name="{Binding Detail, StringFormat='Show the capture of {0}'}">
-                                <Grid ColumnDefinitions="Auto,*">
-                                    <Ellipse Width="8" Height="8" Fill="{Binding Color}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Name}" FontSize="{DynamicResource FontSizeSmall}"
-                                                   Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="{Binding Detail}" FontSize="{DynamicResource FontSizeMicro}"
-                                                   Foreground="{DynamicResource TextTertiary}" TextTrimming="CharacterEllipsis"/>
-                                    </StackPanel>
-                                </Grid>
-                            </Button>
-                            <Button Grid.Column="1" Classes="labIcon" VerticalAlignment="Center" MinWidth="40" MinHeight="40"
-                                    Command="{Binding $parent[ItemsControl].((lab:KeptCapturesViewModel)DataContext).DeleteCommand}"
-                                    CommandParameter="{Binding}"
-                                    AutomationProperties.Name="{Binding Detail, StringFormat='Delete the capture of {0}'}">
-                                <Panel>
-                                    <i:Icon Value="mdi-trash-can-outline" FontSize="14" Foreground="{DynamicResource TextSecondary}" IsVisible="{Binding !IsAsking}"/>
-                                    <TextBlock Text="Delete" Margin="4,0" FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
-                                               Foreground="{DynamicResource StatusRed}" IsVisible="{Binding IsAsking}"/>
-                                </Panel>
-                            </Button>
-                        </Grid>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </ScrollViewer>
+        <StackPanel Spacing="8" IsVisible="{Binding HasList}">
+            <TextBlock Text="KEPT CAPTURES" Classes="readoutLabel" Margin="0,6,0,0"/>
+            <TextBlock Text="None yet. A kept capture stays here when the stream stops and when the app closes."
+                       IsVisible="{Binding IsEmpty}" TextWrapping="Wrap"
+                       FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}"/>
+            <ScrollViewer MaxHeight="220" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding !IsEmpty}">
+                <ItemsControl ItemsSource="{Binding Items}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="lab:KeptCaptureViewModel">
+                            <Grid ColumnDefinitions="*,Auto" MinHeight="40">
+                                <Button Classes="keptRow" Padding="6,4"
+                                        Command="{Binding $parent[ItemsControl].((lab:KeptCapturesViewModel)DataContext).OpenCommand}"
+                                        CommandParameter="{Binding}"
+                                        AutomationProperties.Name="{Binding Detail, StringFormat='Show the capture of {0}'}">
+                                    <Grid ColumnDefinitions="Auto,*">
+                                        <Ellipse Width="8" Height="8" Fill="{Binding Color}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" FontSize="{DynamicResource FontSizeSmall}"
+                                                       Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Detail}" FontSize="{DynamicResource FontSizeMicro}"
+                                                       Foreground="{DynamicResource TextTertiary}" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Button>
+                                <Button Grid.Column="1" Classes="labIcon" VerticalAlignment="Center" MinWidth="40" MinHeight="40"
+                                        Command="{Binding $parent[ItemsControl].((lab:KeptCapturesViewModel)DataContext).DeleteCommand}"
+                                        CommandParameter="{Binding}"
+                                        AutomationProperties.Name="{Binding Detail, StringFormat='Delete the capture of {0}'}">
+                                    <Panel>
+                                        <i:Icon Value="mdi-trash-can-outline" FontSize="14" Foreground="{DynamicResource TextSecondary}" IsVisible="{Binding !IsAsking}"/>
+                                        <TextBlock Text="Delete" Margin="4,0" FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource StatusRed}" IsVisible="{Binding IsAsking}"/>
+                                    </Panel>
+                                </Button>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </StackPanel>
     </StackPanel>
 </UserControl>

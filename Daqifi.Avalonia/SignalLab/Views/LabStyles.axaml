@@ -50,4 +50,7 @@
     <Style Selector="Button.labIcon:pressed">
         <Setter Property="Background" Value="{DynamicResource BorderDim}"/>
     </Style>
+    <Style Selector="Button.labIcon:disabled">
+        <Setter Property="Opacity" Value="0.3"/>
+    </Style>
 </Styles>

@@ -42,10 +42,13 @@
         </Grid>
         <TextBlock Text="Drag the line in the plot to change the level. An empty box means automatic." Classes="hint"/>
 
-        <TextBlock Text="MODE" Classes="readoutLabel" Margin="0,8,0,0"/>
-        <ComboBox ItemsSource="{x:Static lab:CaptureViewModel.ModeChoices}" SelectedItem="{Binding Mode, Mode=TwoWay}"
-                  AutomationProperties.Name="Trigger mode"/>
-        <TextBlock Text="{Binding ModeHint}" Classes="hint"/>
+        <!-- A recording has all its triggers already. -->
+        <StackPanel Spacing="6" Margin="0,8,0,0" IsVisible="{Binding !IsRecorded}">
+            <TextBlock Text="MODE" Classes="readoutLabel"/>
+            <ComboBox ItemsSource="{x:Static lab:CaptureViewModel.ModeChoices}" SelectedItem="{Binding Mode, Mode=TwoWay}"
+                      AutomationProperties.Name="Trigger mode"/>
+            <TextBlock Text="{Binding ModeHint}" Classes="hint"/>
+        </StackPanel>
 
         <Grid ColumnDefinitions="*,*" ColumnSpacing="8" Margin="0,8,0,0">
             <StackPanel Spacing="6">
