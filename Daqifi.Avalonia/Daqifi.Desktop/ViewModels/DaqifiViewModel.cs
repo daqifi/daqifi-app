@@ -2799,7 +2799,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     {
         var state = new DeviceLostNotice.State(reason, outcome, sessionName, null, ReconnectsOnReplug: false,
             IsWifi: dropped?.ConnectionType == ConnectionType.Wifi,
-            InUseByAnotherProgram: dropped is AbstractStreamingDevice { LostToAnotherProgram: true });
+            OtherProgram: (dropped as AbstractStreamingDevice)?.LostToOtherProgram ?? OtherProgramUse.None);
         var notice = new ErrorDialogViewModel(string.Empty, DeviceLostNotice.Title) { IsWarning = true };
         void Show(DeviceLostNotice.State next)
         {

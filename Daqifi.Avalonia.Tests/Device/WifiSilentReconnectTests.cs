@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using Daqifi.Core.Communication.Messages;
@@ -204,6 +205,40 @@ public class WifiSilentReconnectTests
                 board.Commands.Skip(before),
                 command => Assert.Contains(command, new[] { StreamQuery, InterfaceQuery }));
             Assert.Equal(1, Volatile.Read(ref lost));
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>
+    /// On a real board the first question got no answer in 3 s while another program recorded over
+    /// USB. The user then read "connection lost" and the advice to restart the board, which ends that
+    /// recording.
+    /// </summary>
+    [Fact]
+    public async Task A_board_that_accepts_the_connection_and_gives_no_answer_can_be_in_use()
+    {
+        using var board = new LoopbackBoard(BoardStatus(), _ => (0, null));
+        var device = new TcpWifiDevice(board.Port);
+        var reasons = new ConcurrentQueue<string>();
+        device.ConnectionLost += (_, e) => reasons.Enqueue(e.Reason);
+        try
+        {
+            Assert.True(await Task.Run(device.Connect), device.LastConnectError?.ToString());
+            var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            device.Core.ReconnectFailed += (_, _) => ended.TrySetResult();
+            device.Core.Reconnected += (_, _) => ended.TrySetResult();
+            var before = board.Commands.Count;
+
+            board.DropClient();
+            await ended.Task.WaitAsync(HangCeiling);
+            await board.ClientClosed.WaitAsync(HangCeiling);
+
+            Assert.Equal([StreamQuery], board.Commands.Skip(before));
+            Assert.Equal(["the device gave no clear answer"], reasons);
+            Assert.Equal(OtherProgramUse.Possible, device.LostToOtherProgram);
         }
         finally
         {

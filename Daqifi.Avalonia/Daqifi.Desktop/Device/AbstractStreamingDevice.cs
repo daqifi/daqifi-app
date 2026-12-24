@@ -728,7 +728,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // wrapper or from the dropped wrapper of an earlier connect. If that release does not end
         // in time, fail with a reason the user can retry rather than race the closing port.
         _connectionLost = false;
-        LostToAnotherProgram = false;
+        LostToOtherProgram = OtherProgramUse.None;
         if (!PendingReleaseOfThisEndpoint().Wait(ReleaseWaitBeforeConnect))
         {
             LastConnectError = new TimeoutException(

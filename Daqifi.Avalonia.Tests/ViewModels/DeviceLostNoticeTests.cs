@@ -212,13 +212,7 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
     [Fact]
     public void A_board_that_another_program_uses_is_not_to_be_connected_or_restarted_now()
     {
-        var device = new Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice(
-            System.Net.IPAddress.Loopback, 9760, "Nq1-BUSY") { LostToAnotherProgram = true };
-        ConnectionManager.Instance.RegisterConnectedDevice(device);
-        _registered.Add(device);
-        _viewModel.ConnectedDevices.Add(device);
-
-        var notice = DropDevice(device);
+        var notice = DropWifiDevice(OtherProgramUse.Known);
 
         Assert.EndsWith(
             Environment.NewLine + Environment.NewLine +
@@ -226,6 +220,34 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
             "When it has finished, connect the device from the Devices tab.",
             notice.ErrorMessage);
         Assert.DoesNotContain("switch the device off", notice.ErrorMessage);
+    }
+
+    /// <summary>
+    /// The board gave no clear answer. The notice must warn about the other program first, and must
+    /// keep the step that brings back a board whose console stopped answering (#1262).
+    /// </summary>
+    [Fact]
+    public void A_board_with_no_clear_answer_gets_a_warning_and_then_the_way_out()
+    {
+        var notice = DropWifiDevice(OtherProgramUse.Possible);
+
+        Assert.EndsWith(
+            Environment.NewLine + Environment.NewLine +
+            "Another program can be using the device. If you connect or restart it now, that program " +
+            "gets no more data. If no other program uses the device, connect it from the Devices tab. " +
+            "If it does not connect, switch the device off and then on, wait 30 s, and connect again.",
+            notice.ErrorMessage);
+    }
+
+    private ErrorDialogViewModel DropWifiDevice(OtherProgramUse use)
+    {
+        var device = new Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice(
+            System.Net.IPAddress.Loopback, 9760, "Nq1-BUSY") { LostToOtherProgram = use };
+        ConnectionManager.Instance.RegisterConnectedDevice(device);
+        _registered.Add(device);
+        _viewModel.ConnectedDevices.Add(device);
+
+        return DropDevice(device);
     }
 
     /// <summary>

@@ -61,6 +61,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // A connect ends the stream of the other program, so this does not ask for one.
     private const string WaitForTheOtherProgram =
         "If you connect now, that program gets no more data. Wait until it has finished.";
+    private const string AnotherProgramCanUseIt =
+        "Another program can be using it. If you connect or restart it now, that program gets no more data.";
+    private const string WhenNoOtherProgramUsesIt =
+        "If no other program uses the device, tap Scan to reconnect. If it does not connect, " +
+        "switch the device off and then on, wait 30 s, and scan again.";
     // The serial of the device that dropped while it logged to its SD card, until the next connect:
     // the app then says where the log is (#1439).
     private string? _lostWhileLogging;
@@ -2794,15 +2799,19 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         var lost = _connected;
         var name = lost?.ShortLabel ?? "device";
-        var inUse = lost is { LostToAnotherProgram: true };
-        if (inUse) { reason = "is in use by another program"; }
-        _lostConnectionHint = inUse ? WaitForTheOtherProgram : _reconnectHint;
+        // The plot card has room for the steps. The status must stay short (see LostConnectionText).
+        (reason, var advice, _lostConnectionHint) = lost?.LostToOtherProgram switch
+        {
+            OtherProgramUse.Known => ("is in use by another program", WaitForTheOtherProgram, WaitForTheOtherProgram),
+            OtherProgramUse.Possible => ("gave no clear answer", AnotherProgramCanUseIt, WhenNoOtherProgramUsesIt),
+            _ => (reason, _reconnectHint, _reconnectHint)
+        };
         var what = reason is null ? $"Lost connection to {name}" : $"{name} {reason}";
         // Read before ForgetConnectedDevice. The device writes this log itself, so it can go on.
         var logged = IsLoggingToDevice;
         _lostWhileLogging = logged ? lost?.DeviceSerialNo : null;
         // Before ForgetConnectedDevice: IsFirstUse reads it when IsConnected changes.
-        _lostConnectionStatus = LostConnectionText(what, _lostConnectionHint, logged);
+        _lostConnectionStatus = LostConnectionText(what, advice, logged);
 
         EndRecording($"{what}, so the recording stopped.");
         StopCountingSamples();

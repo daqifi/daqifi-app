@@ -47,10 +47,11 @@ public abstract partial class AbstractStreamingDevice
     private static readonly TimeSpan BoardQuestionLimit = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// True when the connection ended because another program uses the board. A connect or a restart
-    /// ends the stream of that program, so the desktop and the phone then give other advice.
+    /// Whether the connection ended because another program uses the board, or can be using it. A
+    /// connect or a restart ends the stream of that program, so the desktop and the phone then give
+    /// other advice.
     /// </summary>
-    public bool LostToAnotherProgram { get; internal set; }
+    public OtherProgramUse LostToOtherProgram { get; internal set; }
 
     /// <inheritdoc cref="IStreamingDevice.IsConnectionBusy"/>
     public bool IsConnectionBusy
@@ -185,7 +186,12 @@ public abstract partial class AbstractStreamingDevice
                 coreDevice.ReconnectOptions.Enabled = false;
                 // Core lets a handler disconnect here, and its attempt then sends nothing more.
                 coreDevice.Disconnect();
-                LostToAnotherProgram = reason == UsedByAnotherProgram;
+                LostToOtherProgram = reason switch
+                {
+                    UsedByAnotherProgram => OtherProgramUse.Known,
+                    NoClearAnswer => OtherProgramUse.Possible,
+                    _ => OtherProgramUse.None
+                };
                 ReportConnectionLost(reason);
             }
 
@@ -211,6 +217,7 @@ public abstract partial class AbstractStreamingDevice
     }
 
     private const string UsedByAnotherProgram = "another program uses the board";
+    private const string NoClearAnswer = "the device gave no clear answer";
 
     /// <summary>
     /// Asks the board, on a hidden reconnect, whether it streams for another program. Returns the
@@ -242,7 +249,7 @@ public abstract partial class AbstractStreamingDevice
                 // Firmware before v3.5.0 does not know SYSTem:STReam:DATA?. All versions know this one.
                 var streams = await AskNumberAsync(coreDevice, new ScpiMessage("SYSTem:StreamData?"))
                     .ConfigureAwait(false);
-                if (streams is null) { return "connection lost"; }
+                if (streams is null) { return coreDevice.IsConnected ? NoClearAnswer : "connection lost"; }
                 if (streams == 0) { return null; }
 
                 var goesTo = await AskNumberAsync(coreDevice, ScpiMessageProducer.GetStreamInterface)
@@ -254,7 +261,7 @@ public abstract partial class AbstractStreamingDevice
         {
             AppLogger.Warning(ex, $"DAQiFi device {DisplayIdentifier} could not be asked whether it streams.");
             // With the link down, Core ends the attempt and reports it.
-            return coreDevice.IsConnected ? "connection lost" : null;
+            return coreDevice.IsConnected ? NoClearAnswer : null;
         }
     }
 
@@ -297,4 +304,17 @@ public abstract partial class AbstractStreamingDevice
         TimeSpan? responseTimeout,
         TimeSpan? completionTimeout,
         CancellationToken cancellationToken);
+}
+
+/// <summary>What a lost connection says about another program on the same board.</summary>
+public enum OtherProgramUse
+{
+    /// <summary>The loss says nothing about another program.</summary>
+    None,
+
+    /// <summary>The board took a new connection and gave no clear answer, so another program can be using it.</summary>
+    Possible,
+
+    /// <summary>The board said that it streams, and not that the stream goes to this app.</summary>
+    Known
 }
