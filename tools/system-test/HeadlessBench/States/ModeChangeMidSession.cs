@@ -199,6 +199,7 @@ internal static partial class HeadlessBench
                  bShot, sw.Elapsed.TotalSeconds);
 
             RunFormatWheelCheck(main, shell);
+            RunPlotSettingsWheelCheck(main, shell);
         }
         finally
         {
