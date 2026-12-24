@@ -37,6 +37,7 @@ public sealed class ImportedLogMarkTests : IDisposable
     private readonly HashSet<int> _before;
     private readonly List<string> _downloads = [];
     private readonly HashSet<string> _damaged = [];
+    private readonly HashSet<string> _cut = [];
     private RecordingStreamingDevice? _device;
     private DeviceLogsViewModel? _pane;
 
@@ -71,12 +72,14 @@ public sealed class ImportedLogMarkTests : IDisposable
     [InlineData("another folder", false)]
     [InlineData("another start", false)]
     [InlineData("from before the log was kept", false)]
+    [InlineData("raw counts", false)]
     public async Task Only_a_complete_session_of_the_same_log_marks_the_row(string kind, bool marked)
     {
         Store(new LoggingSession
         {
             Name = "SD Import",
             SessionStart = kind == "another start" ? StartA.AddSeconds(1) : StartA,
+            AnalogValuesAreRawCounts = kind == "raw counts",
             Status = kind switch
             {
                 "failed" => SessionStatus.ImportFailed,
@@ -222,6 +225,21 @@ public sealed class ImportedLogMarkTests : IDisposable
         Assert.True(vm.DeviceFiles[0].IsImported);
     }
 
+    /// <summary>The app tells the user to keep this log, so it must not look like one that can be deleted.</summary>
+    [Fact]
+    public async Task A_log_that_was_not_imported_completely_is_not_marked()
+    {
+        _cut.Add(FileA);
+        var vm = await Pane(FileA, FileB);
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.All(Stored(), s => Assert.Equal(SessionStatus.Complete, s.Status));
+        Assert.Equal([false, true], vm.DeviceFiles.Select(f => f.IsImported));
+        Assert.Contains("incomplete", string.Join(' ', _messages.Shown.Select(m => m.Title + m.Text)), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal([null, FileB], Stored().OrderBy(s => s.SessionStart).Select(s => s.SourceLogPath));
+    }
+
     /// <summary>A later log can have the same name, so the app cannot know that it is imported.</summary>
     [Fact]
     public async Task A_log_with_no_time_in_its_name_is_never_marked()
@@ -299,7 +317,7 @@ public sealed class ImportedLogMarkTests : IDisposable
             {
                 _downloads.Add(name);
                 var file = Path.Combine(_directory, Guid.NewGuid().ToString("N") + ".csv");
-                File.WriteAllText(file, Log(damaged: _damaged.Contains(name)), Encoding.ASCII);
+                File.WriteAllText(file, Log(damaged: _damaged.Contains(name))[..^(_cut.Contains(name) ? 6 : 0)], Encoding.ASCII);
                 return Task.FromResult(new SdCardDownloadResult
                 {
                     FileName = name, SizeInBytes = new FileInfo(file).Length, Duration = TimeSpan.Zero, FilePath = file,

@@ -530,12 +530,15 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             // Record the sample count on the session so the list view can show it without falling
             // back to the lazy backfill on the next reload — we already have the exact count
             // locally — and, in the same write, retire the Importing marker.
+            var leftOutData = truncated || skipped > 0 || writer.NotScaled > 0 || writer.OtherUnit > 0;
             sessionPersisted = _sessions.Finish(
-                session, writer.Written, SessionStatus.Complete, SessionNameFor(session, writer.AnalogSource), writer.RawCounts);
+                session, writer.Written, SessionStatus.Complete, SessionNameFor(session, writer.AnalogSource), writer.RawCounts,
+                leftOutData);
 
             if (sessionPersisted)
             {
                 replaced = _sessions.RemoveIncompleteImportsOf(session, writer.RawCounts, ct);
+                if (leftOutData) { session.SourceLogPath = null; } // as in the row
             }
 
             if (writer.RawCounts)
