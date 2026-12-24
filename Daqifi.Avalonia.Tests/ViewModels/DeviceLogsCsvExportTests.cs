@@ -273,6 +273,36 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.Equal(PreviousCsv, File.ReadAllText(destination));
     }
 
+    /// <summary>The export holds the computer awake for the download and the CSV, and not while the save
+    /// dialog or the outcome waits for the user.</summary>
+    [Fact]
+    public async Task A_CSV_export_keeps_the_computer_awake_but_not_while_a_dialog_waits()
+    {
+        var device = Usb();
+        var vm = await OpenPane();
+        var keepAwake = new RecordingKeepAwake();
+        vm.KeepAwake = keepAwake;
+        var held = new List<(string, int)>();
+        var download = device.OnDownload!;
+        device.OnDownload = (name, ct) =>
+        {
+            held.Add(("download", keepAwake.Held));
+            return download(name, ct);
+        };
+        _dialogs.OnShow = () => held.Add(("outcome", keepAwake.Held));
+        var destination = Path.Combine(_directory, "awake.csv");
+        vm.LocalPathOf = _ => destination;
+        vm.PickCsvFile = name =>
+        {
+            held.Add(("picker", keepAwake.Held));
+            return Pick(name, destination);
+        };
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+        Assert.Equal([("picker", 0), ("download", 1), ("outcome", 0)], held);
+    }
+
     /// <summary>A cancelled picker downloads nothing and says nothing.</summary>
     [Fact]
     public async Task A_cancelled_picker_downloads_nothing()
