@@ -126,7 +126,7 @@ internal sealed class ChunkedSession : IDisposable
 
     /// <summary>
     /// The first, lowest, highest and last sample of each channel in each chunk, in time order for each
-    /// channel. It decodes no chunk.
+    /// channel. It decodes no chunk, unless a summary is damaged.
     /// </summary>
     internal IEnumerable<(int Channel, SampleChunkSummary Summary)> ReadSummaries()
     {
@@ -136,12 +136,8 @@ internal sealed class ChunkedSession : IDisposable
         foreach (var chunk in _chunks)
         {
             command.Parameters[0].Value = chunk.Id;
-            var bytes = command.ExecuteScalar() as byte[] ?? throw Damaged(chunk.Id);
-            for (var at = 0; at + SampleChunkSummary.Size <= bytes.Length; at += SampleChunkSummary.Size)
-            {
-                var summary = SampleChunkSummary.Read(bytes.AsSpan(at));
-                yield return (IndexOf((int)summary.ChannelId, chunk.Id), summary);
-            }
+            var summaries = SampleChunkSummary.ReadAll(command.ExecuteScalar() as byte[]) ?? SummariesOfData(chunk.Id);
+            foreach (var summary in summaries) { yield return (IndexOf((int)summary.ChannelId, chunk.Id), summary); }
         }
     }
 
@@ -164,6 +160,19 @@ internal sealed class ChunkedSession : IDisposable
         }
 
         return count;
+    }
+
+    /// <summary>The summaries again, from the samples of a chunk whose stored ones are damaged.</summary>
+    private SampleChunkSummary[] SummariesOfData(long chunkId)
+    {
+        var decoder = new SampleChunkDecoder();
+        decoder.Decode(SampleChunkStore.ReadChunk(_connection, chunkId) ?? throw Damaged(chunkId));
+        var rows = new List<(long, int, double)>();
+        decoder.AddRowsTo(rows);
+        var encoder = new SampleChunkEncoder();
+        foreach (var (ticks, channel, value) in rows) { encoder.Add(ticks, channel, value); }
+        encoder.Encode(decoder);
+        return SampleChunkSummary.ReadAll(encoder.Summary())!;
     }
 
     private int IndexOf(int channelId, long chunkId) =>
