@@ -32,7 +32,19 @@ public sealed record CaptureTrace(SignalKey Signal, double[] Seconds, double[] V
     /// A longer time between two samples, in seconds, is a gap: some samples were lost. The stream did not stop there, so they
     /// are in one capture.
     /// </summary>
-    public double LongestInterval { get; } = Seconds.Length < 2 ? 0 : 2.5 * (Seconds[^1] - Seconds[0]) / (Seconds.Length - 1);
+    public double LongestInterval { get; } = LongestOf(Seconds);
+
+    /// <summary>
+    /// 1.5 times the usual interval, as in <see cref="SampleTiming"/>: one lost sample is a gap too. The mean is not the usual
+    /// one, because the gaps make it longer.
+    /// </summary>
+    private static double LongestOf(double[] seconds)
+    {
+        if (seconds.Length < 2) { return 0; }
+        var intervals = new double[seconds.Length - 1];
+        for (var i = 0; i < intervals.Length; i++) { intervals[i] = seconds[i + 1] - seconds[i]; }
+        return 1.5 * OrderStatistics.Median(intervals);
+    }
 
     /// <summary>The longest part without a gap.</summary>
     public Range WithoutGap()

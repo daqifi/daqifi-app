@@ -276,6 +276,46 @@ public sealed class SignalLabViewModelTests : IDisposable
         Assert.False(_lab.Capture.HasResult);
     }
 
+    /// <summary>The lab goes to another channel when the one of the picture goes away. The user did not ask for that.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SingleCapture_Stays_WhenOnlyItsChannelGoesAway(bool comesBack)
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        _lab.IsCapture = true;
+        _lab.SelectedSignal = _lab.Signals[1];
+        _lab.Capture.LevelText = "0.5";
+        _lab.Capture.Mode = CaptureViewModel.ModeChoices.First(c => c.Value == TriggerMode.Single);
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(5000, 1000, 50, 2));
+        Eventually(() => _lab.Capture.Status == "DONE");
+        var picture = _lab.Capture.Capture;
+
+        _lab.SetChannels([_channels[0], _channels[2]]);
+        _lab.Refresh();
+        Assert.Equal("AI0", _lab.SelectedSignal!.Name);
+        Assert.Same(picture, _lab.Capture.Capture);
+        Assert.Equal("HELD", _lab.Capture.Status);
+        if (comesBack)
+        {
+            _lab.SetChannels(_channels);
+            _lab.Refresh();
+            Assert.Equal("AI1", _lab.SelectedSignal!.Name);
+            Assert.Same(picture, _lab.Capture.Capture);
+            Assert.Equal(0.5, _lab.Capture.Level);
+            return;
+        }
+
+        // The user goes on with the channel that is there. The level was one of the other channel.
+        _lab.Capture.ToggleRunCommand.Execute(null);
+        Assert.False(_lab.Capture.HasResult);
+        Assert.Null(_lab.Capture.Level);
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(5000, 1000, 50, 3), from: 100_000_000);
+        Eventually(() => _lab.Capture.Status == "DONE");
+        Assert.Equal("AI0", _lab.Capture.Capture!.Source.Name);
+    }
+
     [Fact]
     public void CaptureWithNoPicture_SaysWhatItWaitsFor()
     {
