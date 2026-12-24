@@ -332,6 +332,141 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         Assert.All(stored, s => Assert.Null(s.SampleCount));
     }
 
+    /// <summary>
+    /// The user deletes a stopped recording while the writer still holds its samples for a retry. The
+    /// next recording must store its own sample, and nothing of the deleted one.
+    /// </summary>
+    /// <param name="deleted">False is the control: the same failure and recovery with no delete.</param>
+    /// <param name="idUsedAgain">True: the next recording gets the ID of the deleted one. False: a
+    /// later recording is stored already, so the ID is not given again.</param>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task A_recording_deleted_while_the_writer_holds_its_samples_does_not_harm_the_next_one(
+        bool deleted, bool idUsedAgain)
+    {
+        _manager.IsPreview = false;
+        _manager.Active = true;
+        var session = _manager.Session;
+        _writerContexts.Fail = true;
+        Sample(1);
+        Sample(2);
+        Sample(3);
+        _manager.Active = false; // STOP while the writer cannot commit
+        Assert.Null(await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(20)));
+        Assert.True(_writer.HasUnsavedSamples, "The writer was expected to still hold the samples.");
+
+        if (!idUsedAgain)
+        {
+            await using var context = _contexts.CreateDbContext();
+            context.Sessions.Add(new LoggingSession(session.ID + 1, "Imported"));
+            await context.SaveChangesAsync();
+        }
+
+        if (deleted)
+        {
+            var logger = new RecordingAppLogger();
+            new SessionDataRepository(_contexts, logger).DeleteSession(session);
+            await DeletedSamplePurge.Request(_contexts, logger).WaitAsync(TimeSpan.FromSeconds(20));
+        }
+
+        _manager.Active = true;
+        var next = _manager.Session;
+        _writerContexts.Fail = false; // the writer can write again
+        Sample(10);
+        _writer.WaitForIdle(TimeSpan.FromSeconds(10));
+
+        Assert.Equal([10.0], StoredValues(next.ID));
+        Assert.False(_writer.HasUnsavedSamples, "The writer still holds samples that it cannot store.");
+    }
+
+    /// <summary>A delete that did nothing drops no sample: the writer stores them when it can.</summary>
+    [Fact]
+    public async Task A_refused_delete_costs_no_sample()
+    {
+        _manager.IsPreview = false;
+        _manager.Active = true;
+        var session = _manager.Session;
+        _writerContexts.Fail = true;
+        Sample(1);
+        Sample(2);
+        _manager.Active = false; // STOP while the writer cannot commit
+        Assert.Null(await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(20)));
+
+        Assert.Throws<SessionReplacedException>(() =>
+            new SessionDataRepository(_contexts, new RecordingAppLogger()).DeleteSession(new LoggingSession(session.ID, "Not this one")));
+
+        _writerContexts.Fail = false;
+        Assert.True(_writer.WaitForIdle(TimeSpan.FromSeconds(10)));
+        Assert.Equal([1.0, 2.0], StoredValues(session.ID));
+    }
+
+    /// <summary>
+    /// The user starts the next recording while the save of the last one still waits for the writer.
+    /// The samples of the last recording are all stored in that time, so its save must confirm them.
+    /// </summary>
+    /// <param name="nextRecording">False is the control: the same stop with no next recording.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_recording_that_starts_during_the_save_of_the_last_one_does_not_stop_its_count(bool nextRecording)
+    {
+        _manager.SessionSaveWait = TimeSpan.FromSeconds(5);
+        _manager.IsPreview = false;
+        _manager.Active = true;
+        var session = _manager.Session;
+        _writer.SuspendConsumer(); // a slow writer: the samples are not stored at the stop
+        Sample(1);
+        Sample(2);
+        Sample(3);
+        _manager.Active = false; // STOP
+        var save = _manager.LastSessionSave;
+
+        using var stop = new CancellationTokenSource();
+        var samples = Task.CompletedTask;
+        if (nextRecording)
+        {
+            _manager.Active = true;
+            samples = Task.Factory.StartNew(() =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    Sample(10);
+                    Thread.Sleep(1);
+                }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+
+        long? saved;
+        List<double> storedDuringTheSave = [];
+        try
+        {
+            _writer.ResumeConsumer();
+            for (var i = 0; i < 40 && storedDuringTheSave.Count < 3; i++) // 2 s of the 5 s wait
+            {
+                await Task.Delay(50);
+                storedDuringTheSave = StoredValues(session.ID);
+            }
+            saved = await save.WaitAsync(TimeSpan.FromSeconds(20));
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await samples.WaitAsync(TimeSpan.FromSeconds(20));
+        }
+
+        Assert.Equal([1.0, 2.0, 3.0], storedDuringTheSave);
+        Assert.Equal(3, saved);
+        Assert.Equal(3, StoredCount(session.ID));
+    }
+
+    private List<double> StoredValues(int sessionId)
+    {
+        using var context = _contexts.CreateDbContext();
+        return context.Samples.Where(s => s.LoggingSessionID == sessionId).Select(s => s.Value).OrderBy(v => v).ToList();
+    }
+
     /// <summary>The suite's SQLite factory with a switch that makes each create fail.</summary>
     private sealed class SwitchableContexts(string databasePath) : IDbContextFactory<LoggingContext>
     {
