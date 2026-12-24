@@ -74,11 +74,18 @@ public partial class LoggedSeriesLegendItem : ObservableObject
 
     /// <summary>
     /// The unit of this channel's recorded values (<see cref="RecordedChannel.UnitOf"/>), which
-    /// <see cref="VisibleStats"/> writes after each value (issue #862). Set by
+    /// <see cref="VisibleStats"/> writes after each value (issue #862), or the row one time
+    /// (<see cref="StatsRowUnit"/>). Set by
     /// <see cref="DatabaseLogger"/> when it opens the session.
     /// </summary>
     // Downstream-only (issue #862).
     public string? Unit { get; set; }
+
+    /// <summary>
+    /// The unit that the statistics row shows before the first number, for raw ADC counts: four
+    /// numbers with "counts" after each touched (#1437). Null for any other unit.
+    /// </summary>
+    public string? StatsRowUnit => Unit == DatabaseLogger.RAW_COUNTS_STATS_UNIT ? Unit : null;
 
     private bool _isVisible;
     // @port: Daqifi.Desktop.Logger.LoggedSeriesLegendItem.IsVisible

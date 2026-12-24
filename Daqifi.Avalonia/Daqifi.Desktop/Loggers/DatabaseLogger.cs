@@ -233,8 +233,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
 
     #region Visible-range statistics
     /// <summary>
-    /// The unit the statistics write for raw ADC counts (#801). Shorter than the CSV header's
-    /// "raw counts", so "≈2048 counts" still fits the card's 80 px column.
+    /// The unit the statistics write for raw ADC counts (#801), one time in each row: after each
+    /// value it filled the columns, and the numbers touched (#1437).
     /// </summary>
     internal const string RAW_COUNTS_STATS_UNIT = "counts";
 
