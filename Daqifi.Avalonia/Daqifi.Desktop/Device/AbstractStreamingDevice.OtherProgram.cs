@@ -19,42 +19,72 @@ namespace Daqifi.Desktop.Device;
 public abstract partial class AbstractStreamingDevice
 {
     /// <summary>
-    /// How long a frame can be on its way after another program took the stream. As in
-    /// daqifi-core#1379.
+    /// A question on this connection got no clear answer. The board answers in order, so a slow
+    /// answer would be read as the answer to a later question. No question is asked again on this
+    /// connection.
     /// </summary>
-    private static readonly TimeSpan LateFrameLimit = TimeSpan.FromSeconds(1);
+    private volatile bool _missedAnswer;
 
     /// <summary>
-    /// Whether the board streams or logs now for another program. Only asks: it changes nothing on
-    /// the board.
+    /// Whether the board streams or logs now for another program. Asks the board, each question one
+    /// time.
     /// </summary>
     /// <remarks>
-    /// <see cref="IsStreaming"/> alone is no proof that the stream is ours, because another program
-    /// can have taken it, and the board does not tell us. Frames that go on to come in are a proof,
-    /// and so is a board that says that its stream goes to our link: it takes one program there.
-    /// The board is not asked while frames come in, because they can hide its answer.
+    /// <para>
+    /// <see cref="IsStreaming"/> and frames that come in are no proof that the stream is ours: another
+    /// program can have taken it, the board does not tell us, and old frames can come out late. Only
+    /// the board knows. A stream to the link of this connection is ours, because the board takes one
+    /// program there.
+    /// </para>
+    /// <para>
+    /// The frames of a preview hide the answer: Core's text exchange reads them as a part of the line,
+    /// and it does not end while they come in. The user is then asked. The preview is not stopped to
+    /// get an answer, because that stop can end the stream of another program.
+    /// </para>
+    /// <para>
+    /// A stream that an earlier program left on our link is stopped here. Nothing else would stop it
+    /// before the restart, because <see cref="IsStreaming"/> is false.
+    /// </para>
     /// </remarks>
     /// <returns><see cref="OtherProgramUse.Possible"/> when the board gave no clear answer.</returns>
     /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
     internal async Task<OtherProgramUse> AskOtherProgramUseAsync(CancellationToken cancellationToken = default)
     {
-        if ((CoreDeviceForSd ?? CoreDeviceForStreaming) is not { IsConnected: true } coreDevice
-            || (IsStreaming && await StreamFramesComeInAsync(cancellationToken).ConfigureAwait(false)))
+        if ((CoreDeviceForSd ?? CoreDeviceForStreaming) is not { IsConnected: true } coreDevice)
         {
             return OtherProgramUse.None;
         }
 
+        if (_missedAnswer) { return OtherProgramUse.Possible; }
+
         try
         {
+            _missedAnswer = true;
             var streams = await AskNumberAsync(coreDevice, new ScpiMessage("SYSTem:StreamData?"))
                 .WaitAsync(cancellationToken).ConfigureAwait(false);
             if (streams is null) { return NoClearAnswerOf(coreDevice); }
-            if (streams == 0) { return OtherProgramUse.None; }
+
+            if (streams == 0)
+            {
+                _missedAnswer = false;
+                return OtherProgramUse.None;
+            }
 
             var goesTo = await AskNumberAsync(coreDevice, ScpiMessageProducer.GetStreamInterface)
                 .WaitAsync(cancellationToken).ConfigureAwait(false);
-            var ourLink = ConnectionType == ConnectionType.Usb ? StreamInterface.Usb : StreamInterface.Wifi;
-            return IsStreaming && goesTo == (int)ourLink ? OtherProgramUse.None : OtherProgramUse.Known;
+            if (goesTo is null) { return NoClearAnswerOf(coreDevice); }
+
+            _missedAnswer = false;
+            var ownLink = ConnectionType == ConnectionType.Usb ? StreamInterface.Usb : StreamInterface.Wifi;
+            if (goesTo != (int)ownLink) { return OtherProgramUse.Known; }
+
+            if (!IsStreaming)
+            {
+                AppLogger.Warning($"DAQiFi device {DisplayIdentifier} still streamed to this connection; stopping that first.");
+                await coreDevice.StopStreamingAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            return OtherProgramUse.None;
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -65,23 +95,6 @@ public abstract partial class AbstractStreamingDevice
         // A device that has gone needs no question to the user: the callers see that it is gone.
         static OtherProgramUse NoClearAnswerOf(CoreStreamingDevice device) =>
             device.IsConnected ? OtherProgramUse.Possible : OtherProgramUse.None;
-    }
-
-    /// <summary>True when a frame comes in that cannot be a late one from before another program took the stream.</summary>
-    private async Task<bool> StreamFramesComeInAsync(CancellationToken cancellationToken)
-    {
-        await Task.Delay(LateFrameLimit, cancellationToken).ConfigureAwait(false);
-
-        // Three sample times, and not less than half a second, because WiFi sends frames in groups.
-        var before = ReceivedStreamFrameCount;
-        var waitMs = Math.Clamp(3000 / Math.Max(1, RunningStreamingFrequency), 500, 3000);
-        for (var until = Environment.TickCount64 + waitMs; Environment.TickCount64 < until;)
-        {
-            if (ReceivedStreamFrameCount != before) { return true; }
-            await Task.Delay(50, cancellationToken).ConfigureAwait(false);
-        }
-
-        return ReceivedStreamFrameCount != before;
     }
 
     /// <summary>What the user reads instead: <paramref name="outcome"/>, the reason, and what to do.</summary>
