@@ -1557,6 +1557,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         if (!ReferenceEquals(oldValue, newValue))
         {
             Firmware.CancelFirmwareUpdatePreparation();
+            // "Name saved" belongs to the device that was written, not to the one shown now.
+            CancelAndDisposeFriendlyNameAppliedCts();
+            FriendlyNameApplied = false;
         }
 
         if (oldValue is INotifyPropertyChanged oldNotifier)
