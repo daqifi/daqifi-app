@@ -206,13 +206,16 @@ public class SignalLabEngineTests
         engine.Add(task);
         var signal = Signals.Sine(20_000, 1000, 50, 2);
         for (var n = 0; n < 2000; n++) { Send(engine, "AI0", n, signal[n]); }
-        Eventually(() => EmptyColumns(task.OverTime, 1) == 0);
+        Eventually(() => EndOf(task.OverTime) > TimeOf(1870));
 
         for (var n = 5000; n < 6000; n++) { Send(engine, "AI0", n, signal[n]); }
         // The last frame before the gap has its middle at 1.872 s, and the first one after it at 5.128 s or later: 65 columns.
-        Eventually(() => EmptyColumns(task.OverTime, 80) >= 60);
+        Eventually(() => EndOf(task.OverTime) > TimeOf(5870));
+        Assert.InRange(EmptyColumns(task.OverTime, 80), 60, 79);
         Assert.Equal(0, EmptyColumns(task.OverTime, 1));
     }
+
+    private static long EndOf(Spectrogram spectrogram) => spectrogram.Copy(new float[spectrogram.Columns * Spectrogram.Rows]).EndTicks;
 
     /// <summary>How many of the newest <paramref name="count"/> columns have no frame.</summary>
     private static int EmptyColumns(Spectrogram spectrogram, int count)
