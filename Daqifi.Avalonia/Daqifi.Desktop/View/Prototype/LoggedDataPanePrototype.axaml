@@ -303,6 +303,10 @@
             <Setter Property="TextAlignment" Value="Right"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
+        <!-- The first number shares its column with a unit, so the column can be wider. -->
+        <Style Selector="DockPanel.statFirst">
+            <Setter Property="MinWidth" Value="80"/>
+        </Style>
         <!-- The legend column sizes to its chips, so the name has no
              width limit of its own: a long name made the legend wide,
              and in a narrow window cut it at the edge with no "…".
@@ -320,6 +324,9 @@
             </Style>
             <Style Selector="TextBlock.statCaption, TextBlock.statValue">
                 <Setter Property="Width" Value="74"/>
+            </Style>
+            <Style Selector="DockPanel.statFirst">
+                <Setter Property="MinWidth" Value="74"/>
             </Style>
         </ContainerQuery>
 
@@ -855,7 +862,17 @@
                                                                            VerticalAlignment="Center"/>
                                                             </views:ChannelAndDevice>
                                                         </DockPanel>
-                                                        <TextBlock Grid.Column="1" Text="{Binding VisibleStats.MinText}" Classes="statValue"/>
+                                                        <!-- The unit of ADC counts, one time, in the free space before the
+                                                             first number, so that the name keeps its width (#1437). -->
+                                                        <DockPanel Grid.Column="1" Classes="statFirst">
+                                                            <TextBlock Text="{Binding StatsRowUnit}"
+                                                                       IsVisible="{Binding StatsRowUnit, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                                                       FontSize="9"
+                                                                       Margin="0,0,6,0"
+                                                                       Foreground="{DynamicResource TextTertiary}"
+                                                                       VerticalAlignment="Center"/>
+                                                            <TextBlock Text="{Binding VisibleStats.MinText}" Classes="statValue" Width="NaN"/>
+                                                        </DockPanel>
                                                         <TextBlock Grid.Column="2" Text="{Binding VisibleStats.MaxText}" Classes="statValue"/>
                                                         <TextBlock Grid.Column="3" Text="{Binding VisibleStats.MeanText}" Classes="statValue"/>
                                                         <TextBlock Grid.Column="4" Text="{Binding VisibleStats.PeakToPeakText}" Classes="statValue"/>
