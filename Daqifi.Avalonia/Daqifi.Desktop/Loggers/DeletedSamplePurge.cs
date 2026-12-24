@@ -212,7 +212,8 @@ internal static class DeletedSamplePurge
         else if (before.CanGiveBack && before.FreeBytes > 0)
         {
             var stopwatch = Stopwatch.StartNew();
-            FreePages.GiveBack(connection, () => pass.Stopped || pass.Again);
+            // An export or a plot can start between two steps. Its snapshot would keep each later step in the WAL.
+            FreePages.GiveBack(connection, () => WaitForReaders(() => FreePages.CopyWriteAheadLog(connection), pass));
             logger.Information($"Gave back {(before.FreeBytes - FreePages.Read(connection).FreeBytes) >> 20} MB "
                                + $"of deleted sessions in {stopwatch.ElapsedMilliseconds}ms");
         }
@@ -220,16 +221,19 @@ internal static class DeletedSamplePurge
         CutWriteAheadLog(connection, pass);
     }
 
+    private static bool CutWriteAheadLog(DbConnection connection, Pass pass) =>
+        WaitForReaders(() => FreePages.CutWriteAheadLog(connection), pass);
+
     /// <summary>
-    /// Cuts the WAL, and waits for a reader that needs it. <c>false</c> when the pass must go on with
+    /// Tries <paramref name="checkpoint"/> until no reader needs the WAL. <c>false</c> when the pass must go on with
     /// something else: it was stopped, another delete came (its samples go first), or the wait was too long.
     /// </summary>
-    private static bool CutWriteAheadLog(DbConnection connection, Pass pass)
+    private static bool WaitForReaders(Func<bool> checkpoint, Pass pass)
     {
         var wait = Stopwatch.StartNew();
         while (!pass.Stopped && !pass.Again && wait.Elapsed < CutWait)
         {
-            if (FreePages.CutWriteAheadLog(connection)) { return true; }
+            if (checkpoint()) { return true; }
             Thread.Sleep(PauseBetweenBatches);
         }
 

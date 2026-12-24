@@ -44,10 +44,11 @@ internal static class FreePages
     /// <see cref="PagesPerStep"/> with a pause after each, until no page is free. Needs no more space on
     /// the disk. Does nothing without incremental auto-vacuum.
     /// </summary>
-    internal static void GiveBack(DbConnection connection, Func<bool> stopped)
+    /// <param name="mayGoOn">Asked before each step after the first. It can wait. <c>false</c> ends the work.</param>
+    internal static void GiveBack(DbConnection connection, Func<bool> mayGoOn)
     {
         var free = Pragma(connection, "freelist_count");
-        while (free > 0 && !stopped())
+        while (free > 0)
         {
             using (var command = connection.CreateCommand())
             {
@@ -60,8 +61,24 @@ internal static class FreePages
             var left = Pragma(connection, "freelist_count");
             if (left >= free) { return; }
             free = left;
-            if (free > 0) { Thread.Sleep(DeletedSamplePurge.PauseBetweenBatches); }
+            if (free > 0)
+            {
+                Thread.Sleep(DeletedSamplePurge.PauseBetweenBatches);
+                if (!mayGoOn()) { return; }
+            }
         }
+    }
+
+    /// <summary>
+    /// Copies what it can of the WAL into the main file. <c>false</c> when a reader still needs the state
+    /// before the last write: SQLite then cannot use the WAL again from its start, and each write makes it longer.
+    /// </summary>
+    internal static bool CopyWriteAheadLog(DbConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA wal_checkpoint(PASSIVE)";
+        using var reader = command.ExecuteReader();
+        return reader.Read() && reader.GetInt64(2) >= reader.GetInt64(1); // the copied pages, and all pages in the WAL
     }
 
     /// <summary>
@@ -74,7 +91,7 @@ internal static class FreePages
     /// <returns><c>false</c> while a reader or a writer still needs the WAL.</returns>
     internal static bool CutWriteAheadLog(DbConnection connection)
     {
-        Pragma(connection, "wal_checkpoint(PASSIVE)");
+        CopyWriteAheadLog(connection);
         return Pragma(connection, "wal_checkpoint(TRUNCATE)") == 0;
     }
 
