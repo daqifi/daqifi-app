@@ -591,13 +591,19 @@ internal static class Proof
             foreach (var (id, isCompact) in new[] { (1, false), (2, true) })
             {
                 Fill(contexts, id, (long)minutes * 60 * Hz, isCompact);
-                foreach (var hasList in new[] { true, false })
+                // A compact recording always has its channels in the store, so the second case is only for rows.
+                foreach (var hasList in isCompact ? new[] { true } : [true, false])
                 {
                     if (!hasList)
                     {
                         // A session of an earlier version: the export must look for the channels.
                         using var context = contexts.CreateDbContext();
                         context.SessionDeviceMetadata.Where(m => m.LoggingSessionID == id).ExecuteDelete();
+                    }
+
+                    using (var context = contexts.CreateDbContext())
+                    {
+                        Expect(context.SessionDeviceMetadata.Any(m => m.LoggingSessionID == id && m.Channels != null) == hasList, "the channel list is not as the case needs it");
                     }
 
                     var what = $"{(isCompact ? "compact" : "rows")},{(long)minutes * 60 * Hz * Frames.Channels} samples,{(hasList ? "channel list" : "no channel list")}";
