@@ -27,11 +27,12 @@ PROJ="Daqifi.Avalonia.Android/Daqifi.Avalonia.Android.csproj"
 
 # Refuse a tree that is not the commit. The last line names HEAD as the code of this bundle, and
 # tools/play/README.md records that against the versionCode. With changes in the tree that record is
-# wrong, and nothing on Play shows it. New files count only where the build compiles them. Called
+# wrong, and nothing on Play shows it. New files count only where the build reads them. Called
 # again after the build, because an unlocked restore can write the lock files.
 require_committed_tree() {
   local changes
-  changes=$(git status --porcelain --untracked-files=no; git ls-files --others --exclude-standard -- 'Daqifi.Avalonia*')
+  changes=$(git status --porcelain --untracked-files=no; git ls-files --others --exclude-standard -- \
+    'Daqifi.Avalonia*' third_party 'Directory.*' 'nuget.config')
   if [[ -n "$changes" ]]; then
     echo "REFUSING: $1" >&2
     printf '%s\n' "$changes" >&2

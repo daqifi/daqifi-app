@@ -103,6 +103,9 @@ def main() -> int:
     cases = {
         "a changed source file": {"change": str(SOURCE)},
         "a new source file": {"change": "Daqifi.Avalonia/New.cs"},
+        "a new source file of the plot project": {
+            "change": "third_party/oxyplot-avalonia/OxyPlot.Avalonia/New.cs"},
+        "a new build file for all projects": {"change": "Directory.Build.targets"},
         "a lock file that the build changed": {"build_changes": str(LOCK)},
     }
     for name, arguments in cases.items():
@@ -120,7 +123,7 @@ def main() -> int:
         print(f"::error::{failure}")
     if failures:
         return 1
-    print("build-release-aab.sh: all 5 cases passed.")
+    print("build-release-aab.sh: all 7 cases passed.")
     return 0
 
 
