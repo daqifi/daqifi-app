@@ -33,6 +33,9 @@ internal interface IFirmwareUpdateShell
     /// <summary>During a run, says so to the user and returns true.</summary>
     bool RefusedDuringRun(string title, string message);
 
+    /// <summary>While the SD card pane lists or reads files, says so to the user and returns true.</summary>
+    bool RefusedDuringSdCardTransfer(string title, string message);
+
     /// <summary>Closes the drawers of the main window.</summary>
     void CloseFlyouts();
 
@@ -306,7 +309,8 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     private Task UploadFirmware()
     {
         // The button is disabled during a run (#699); this is the backstop for any other route.
-        if (_shell.RefusedDuringRun("Cannot Update Firmware", FirmwareLockedByRunMessage))
+        if (_shell.RefusedDuringRun("Cannot Update Firmware", FirmwareLockedByRunMessage)
+            || _shell.RefusedDuringSdCardTransfer("Cannot Update Firmware", FirmwareLockedBySdCardTransferMessage))
         {
             return Task.CompletedTask;
         }
@@ -368,6 +372,13 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
 
     /// <summary>Why the firmware UPDATE and FLASH WIFI are refused during a run (#699).</summary>
     internal const string FirmwareLockedByRunMessage = "Stop streaming before you update the firmware.";
+
+    /// <summary>
+    /// Why the firmware UPDATE and FLASH WIFI are refused while files come from the SD card: the
+    /// update restarts the device, and that ends an import part way.
+    /// </summary>
+    internal const string FirmwareLockedBySdCardTransferMessage =
+        "The app is busy with the SD card. Wait until it finishes, or cancel it, before you update the firmware.";
 
     /// <summary>
     /// The serial number of the device whose last firmware update failed, or null (#1180).
@@ -503,7 +514,8 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
         }
 
         // Disabled during a run (#699); this is the backstop for any other route.
-        if (_shell.RefusedDuringRun("Cannot Update WiFi Firmware", FirmwareLockedByRunMessage))
+        if (_shell.RefusedDuringRun("Cannot Update WiFi Firmware", FirmwareLockedByRunMessage)
+            || _shell.RefusedDuringSdCardTransfer("Cannot Update WiFi Firmware", FirmwareLockedBySdCardTransferMessage))
         {
             return;
         }
