@@ -74,6 +74,12 @@ partial class LoggingContextModelSnapshot : ModelSnapshot
                 b.Property<bool>("AnalogValuesAreRawCounts")
                     .HasColumnType("INTEGER");
 
+                b.Property<long?>("GapCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<double?>("MissingSeconds")
+                    .HasColumnType("REAL");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasColumnType("TEXT");
@@ -91,6 +97,12 @@ partial class LoggingContextModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER");
 
                 b.Property<DateTime>("SessionStart")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SourceDeviceSerial")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SourceLogPath")
                     .HasColumnType("TEXT");
 
                 b.Property<int>("Status")

@@ -363,6 +363,28 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     }
 
     /// <summary>
+    /// A complete import removed <paramref name="gone"/>, an incomplete one of the same log (#1209), so it
+    /// leaves the plot and the settings drawer too. The import tells the user.
+    /// </summary>
+    internal void OnRecordingReplaced(LoggingSession gone)
+    {
+        if (gone.RecordingId is null)
+        {
+            return;
+        }
+
+        if (_host.DbLogger?.CurrentSession?.RecordingId == gone.RecordingId)
+        {
+            _host.DbLogger.ClearPlot();
+        }
+
+        if (SelectedLoggingSession?.RecordingId == gone.RecordingId)
+        {
+            IsLoggingSessionSettingsOpen = false;
+        }
+    }
+
+    /// <summary>
     /// The plot found that another window deleted the recording to show. The list shows what is stored
     /// at that ID now, and one sentence says why the plot is empty.
     /// </summary>

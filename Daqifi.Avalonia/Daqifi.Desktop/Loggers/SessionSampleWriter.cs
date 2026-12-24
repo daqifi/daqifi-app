@@ -406,7 +406,7 @@ public sealed class SessionSampleWriter : IDisposable
                         _pendingRetryCount = samples.Count;
 
                         // Perform the insert
-                        var inChunks = SampleStorage.Insert(context, samples, _newRecordingsInChunks());
+                        var inChunks = samples.Count > 0 ? SampleStorage.Insert(context, samples, _newRecordingsInChunks()) : [];
 
                         // Commit the transaction after the insert
                         transaction.Commit();

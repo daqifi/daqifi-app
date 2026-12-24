@@ -268,6 +268,9 @@ public partial class LoggingManager : ObservableObject
             {
                 channel.HoldScaling();
             }
+
+            _gaps = new RecordingGaps();
+            _gaps.Add(_recordedChannels);
         }
 
         lock (_sessionGate)
@@ -280,6 +283,9 @@ public partial class LoggingManager : ObservableObject
 
     /// <summary>The channels whose scaling the open session holds. Empty when no session is open.</summary>
     private IReadOnlyList<IChannel> _recordedChannels = [];
+
+    /// <summary>The gaps in the streams of the open session's devices (#662), or null when no session is open.</summary>
+    private RecordingGaps? _gaps;
 
     /// <summary>
     /// What to tell the user when a recording opens with scaling on for a channel whose expression
@@ -322,6 +328,8 @@ public partial class LoggingManager : ObservableObject
         }
 
         _recordedChannels = [];
+        var gaps = _gaps?.Count();
+        _gaps = null;
 
         if (hadSession && Session != null)
         {
@@ -343,7 +351,7 @@ public partial class LoggingManager : ObservableObject
                 {
                     try
                     {
-                        return PersistSessionSampleCount(sessionToFinalize);
+                        return PersistSessionSampleCount(sessionToFinalize, gaps);
                     }
                     finally
                     {
@@ -881,6 +889,7 @@ public partial class LoggingManager : ObservableObject
             {
                 channel.HoldScalingOf(recorded.FirstOrDefault(x => AbstractChannel.IsSameInput(x, channel)));
                 _recordedChannels = [.. recorded, channel];
+                _gaps?.Add([channel]);
             }
 
             // Only attach streaming handlers if in Stream mode
@@ -1521,14 +1530,29 @@ public partial class LoggingManager : ObservableObject
             .ToDictionary();
     }
 
+    /// <summary>An import removed this session, because the new session has all its samples (#1209). On the UI thread.</summary>
+    internal event Action<LoggingSession>? RecordingReplaced;
+
     /// <summary>
     /// Adds a session that an import has finished to <see cref="LoggingSessions"/>, with its
     /// duration and, when the object has none, its device metadata, as a load of the list gives
     /// them. The importer writes the metadata in a context of its own, so its object has none.
     /// Call on the UI thread. Downstream addition (#1220).
     /// </summary>
-    public void AddImportedSession(LoggingSession session)
+    /// <param name="session">The session.</param>
+    /// <param name="replaced">The incomplete imports that the import removed from the database (#1209).</param>
+    public void AddImportedSession(LoggingSession session, IReadOnlyCollection<LoggingSession>? replaced = null)
     {
+        foreach (var gone in replaced ?? [])
+        {
+            foreach (var listed in LoggingSessions.Where(s => s.RecordingId == gone.RecordingId).ToList())
+            {
+                LoggingSessions.Remove(listed);
+            }
+
+            RecordingReplaced?.Invoke(gone);
+        }
+
         try
         {
             using var context = _loggingContext.CreateDbContext();
@@ -1616,7 +1640,8 @@ public partial class LoggingManager : ObservableObject
     /// <summary>
     /// Persists <see cref="LoggingSession.SampleCount"/> for the given session
     /// by running a single COUNT against the Samples table. Called when a
-    /// session ends so the list view can surface the count without a query.
+    /// session ends so the list view can surface the count without a query. It also stores
+    /// <paramref name="gaps"/> (#662).
     /// </summary>
     // @port: Daqifi.Desktop.Logger.LoggingManager.PersistSessionSampleCount
     /// <returns>
@@ -1625,7 +1650,7 @@ public partial class LoggingManager : ObservableObject
     /// count, so <see cref="BackfillMissingSampleCounts"/> repairs it at the next start of the app
     /// (not before: it does not count a recording of this process, see #1181).
     /// </returns>
-    private long? PersistSessionSampleCount(LoggingSession session)
+    private long? PersistSessionSampleCount(LoggingSession session, (long Gaps, TimeSpan Time)? gaps)
     {
         try
         {
@@ -1645,6 +1670,8 @@ public partial class LoggingManager : ObservableObject
                 return null;
             }
 
+            long? gapCount = gaps?.Gaps;
+            var missingSeconds = gaps?.Time.TotalSeconds;
             using var context = _loggingContext.CreateDbContext();
             var count = SampleChunkStore.CountSamples(context, session.ID);
 
@@ -1656,7 +1683,10 @@ public partial class LoggingManager : ObservableObject
             var updated = session.RecordingId is { } recording
                 ? context.Sessions
                     .Where(s => s.ID == session.ID && s.RecordingId == recording)
-                    .ExecuteUpdate(setters => setters.SetProperty(s => s.SampleCount, (long?)count))
+                    .ExecuteUpdate(setters => setters
+                        .SetProperty(s => s.SampleCount, (long?)count)
+                        .SetProperty(s => s.GapCount, gapCount)
+                        .SetProperty(s => s.MissingSeconds, missingSeconds))
                 : 0;
             if (updated != 1)
             {
@@ -1700,6 +1730,8 @@ public partial class LoggingManager : ObservableObject
             {
                 session.SampleCount = count;
                 session.Duration = duration;
+                session.GapCount = gapCount;
+                session.MissingSeconds = missingSeconds;
             });
 
             return count;

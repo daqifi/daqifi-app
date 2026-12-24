@@ -1112,19 +1112,6 @@
                                                                                VerticalAlignment="Center"/>
                                                                 </StackPanel>
                                                             </Border>
-                                                            <!-- Sample rate chip -->
-                                                            <Border Background="{DynamicResource SurfaceRaised}"
-                                                                    BorderBrush="{DynamicResource BorderDim}"
-                                                                    BorderThickness="1"
-                                                                    CornerRadius="3"
-                                                                    Padding="6,1"
-                                                                    VerticalAlignment="Center"
-                                                                    IsVisible="{Binding HasFrequencyDisplay}">
-                                                                <TextBlock Text="{Binding FrequencyDisplay}"
-                                                                           FontSize="10"
-                                                                           Foreground="{DynamicResource TextTertiary}"
-                                                                           VerticalAlignment="Center"/>
-                                                            </Border>
                                                             <!-- Incomplete-import chip. The one thing on the row that says
                                                                  this session's data is a fragment: an SD import that failed
                                                                  part way keeps the samples it managed to write, and without
@@ -1141,6 +1128,35 @@
                                                                            FontSize="8"
                                                                            FontWeight="SemiBold"
                                                                            Foreground="{DynamicResource StatusAmber}"
+                                                                           VerticalAlignment="Center"/>
+                                                            </Border>
+                                                            <!-- Gaps chip (#662): the stream had gaps, so samples are missing. -->
+                                                            <Border Background="{DynamicResource SurfaceRaised}"
+                                                                    BorderBrush="{DynamicResource StatusAmber}"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="3"
+                                                                    Padding="6,1"
+                                                                    VerticalAlignment="Center"
+                                                                    ToolTip.Tip="{Binding GapsTooltip}"
+                                                                    IsVisible="{Binding HasGaps}">
+                                                                <TextBlock Text="GAPS"
+                                                                           FontSize="8"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{DynamicResource StatusAmber}"
+                                                                           VerticalAlignment="Center"/>
+                                                            </Border>
+                                                            <!-- Sample rate chip. The last one: the names of several devices can be
+                                                                 longer than the row, and what follows them would not show (#662). -->
+                                                            <Border Background="{DynamicResource SurfaceRaised}"
+                                                                    BorderBrush="{DynamicResource BorderDim}"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="3"
+                                                                    Padding="6,1"
+                                                                    VerticalAlignment="Center"
+                                                                    IsVisible="{Binding HasFrequencyDisplay}">
+                                                                <TextBlock Text="{Binding FrequencyDisplay}"
+                                                                           FontSize="10"
+                                                                           Foreground="{DynamicResource TextTertiary}"
                                                                            VerticalAlignment="Center"/>
                                                             </Border>
                                                         </StackPanel>

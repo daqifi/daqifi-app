@@ -222,7 +222,7 @@
                        as a row (no chrome) while giving a full-width, touch-friendly hit target;
                        Export/Delete live in their own row so they don't trigger the viewer. -->
                   <Button Grid.Row="0"
-                          AutomationProperties.Name="{Binding Name}"
+                          AutomationProperties.Name="{Binding AccessibilitySummary}"
                           Command="{Binding $parent[ItemsControl].DataContext.ViewSessionCommand}"
                           CommandParameter="{Binding}"
                           Background="Transparent" BorderThickness="0" Padding="0"
@@ -271,6 +271,14 @@
                                 ToolTip.Tip="{Binding IncompleteImportTooltip}"
                                 IsVisible="{Binding IsIncompleteImport}">
                           <TextBlock Text="INCOMPLETE IMPORT" Classes="chipWarn" />
+                        </Border>
+                        <!-- Says that the stream had gaps, so samples are missing (#662). -->
+                        <Border Classes="chip"
+                                BorderThickness="1"
+                                BorderBrush="{DynamicResource StatusAmber}"
+                                ToolTip.Tip="{Binding GapsTooltip}"
+                                IsVisible="{Binding HasGaps}">
+                          <TextBlock Text="GAPS" Classes="chipWarn" />
                         </Border>
                       </WrapPanel>
                     </StackPanel>
