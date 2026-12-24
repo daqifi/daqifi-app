@@ -12,6 +12,8 @@ using Daqifi.Desktop.Services;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using AnalogChannel = Daqifi.Desktop.Channel.AnalogChannel;
+using CoreAnalogChannel = Daqifi.Core.Channel.AnalogChannel;
 using IStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
@@ -253,6 +255,76 @@ public sealed class SdCardOrFirmwareUpdateTests : IDisposable
 
         Assert.False(_shell.IsLogging);
         Assert.Equal([StartCommandOf(start), StopCommandOf(start)], updated.Commands);
+    }
+
+    /// <summary>The left-out board is unplugged and plugged in again during the run, so it has a new device object.</summary>
+    [Theory]
+    [InlineData(false, "LOG TO DEVICE")]
+    [InlineData(true, "LOG TO DEVICE")]
+    [InlineData(false, "REC")]
+    public async Task The_stop_does_not_reach_a_left_out_board_that_was_plugged_in_again(bool wifi, string start)
+    {
+        Connect(_device.DeviceSerialNo, start);
+        var other = Connect("SN-OTHER", start);
+        var run = await StartUntilTheDownloadAsync(wifi);
+        Press(start);
+        _downloads.End(new OperationCanceledException());
+        await run.WaitAsync(HangGuard);
+
+        var replugged = new RecordingStreamingDevice(_device.DeviceSerialNo);
+        ConnectionManager.Instance.UnregisterConnectedDevice(_card);
+        ConnectionManager.Instance.RegisterConnectedDevice(other);
+        ConnectionManager.Instance.RegisterConnectedDevice(replugged);
+        try
+        {
+            _shell.UpdateUi(ConnectionManager.Instance, new(nameof(ConnectionManager.ConnectedDevices)));
+            await Eventually.True(() => _shell.ConnectedDevices.Contains(replugged));
+            Assert.True(_shell.IsLogging);
+            replugged.Commands.Clear();
+            other.Commands.Clear();
+
+            Press(start);
+
+            Assert.False(_shell.IsLogging);
+            Assert.Empty(replugged.Commands);
+            Assert.Equal([StopCommandOf(start)], other.Commands);
+        }
+        finally
+        {
+            ConnectionManager.Instance.UnregisterConnectedDevice(other);
+            ConnectionManager.Instance.UnregisterConnectedDevice(replugged);
+        }
+    }
+
+    /// <summary>
+    /// The update ends during a preview, and REC then starts the board too. It is in the run now, so
+    /// the stop goes to it.
+    /// </summary>
+    [Fact]
+    public async Task A_left_out_board_that_REC_starts_later_gets_the_stop()
+    {
+        var updated = Connect(_device.DeviceSerialNo, "START");
+        var channel = new AnalogChannel(updated, new CoreAnalogChannel(0, 4096)) { Name = "AI0" };
+        updated.DataChannels.Add(channel);
+        LoggingManager.Instance.Subscribe(channel);
+        try
+        {
+            Connect("SN-OTHER", "START");
+            var run = await StartUntilTheDownloadAsync(wifi: false);
+            Press("START");
+            _downloads.End(new OperationCanceledException());
+            await run.WaitAsync(HangGuard);
+
+            Press("REC");
+            Assert.Equal(["InitializeStreaming"], updated.Commands);
+            _shell.IsLogging = false;
+
+            Assert.Equal(["InitializeStreaming", "StopStreaming"], updated.Commands);
+        }
+        finally
+        {
+            LoggingManager.Instance.Unsubscribe(channel);
+        }
     }
 
     /// <summary>

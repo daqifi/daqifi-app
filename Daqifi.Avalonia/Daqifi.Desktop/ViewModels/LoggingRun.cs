@@ -168,9 +168,9 @@ internal sealed partial class LoggingRun(
         host.ReportClosedRecording(closingRecording);
 
         DiskSpace?.StopMonitoring();
-        // Before EndRunState, which clears both sets.
+        // Before EndRunState, which clears the list.
         var toStop = connectedDevices
-            .Where(device => _runDevices.Contains(device) || !_leftOutForUpdate.Contains(device))
+            .Where(device => !_leftOutForUpdate.Exists(leftOut => ConnectionManager.IsSameBoard(leftOut, device)))
             .ToList();
         EndRunState();
 
@@ -297,7 +297,9 @@ internal sealed partial class LoggingRun(
     private void FinishStart(FleetCommandResult start)
     {
         loggingDevices.TakeSdStates(start);
-        _leftOutForUpdate.UnionWith(start.Refusals
+        // A REC during a preview can start a board that the preview left out.
+        _leftOutForUpdate.RemoveAll(leftOut => start.Succeeded.Any(device => ConnectionManager.IsSameBoard(leftOut, device)));
+        _leftOutForUpdate.AddRange(start.Refusals
             .Where(refusal => refusal.Exception is FirmwareUpdateRunsException)
             .Select(refusal => refusal.Device));
 
@@ -533,9 +535,10 @@ internal sealed partial class LoggingRun(
     /// <summary>
     /// The devices that this run left out because their firmware was being updated. The stop of the
     /// run does not go to them, also when the update has ended: Core sends the stop of an SD card log
-    /// to a device that has started none, and that changes its storage and its stream routing.
+    /// to a device that has started none, and that changes its storage and its stream routing. Compare
+    /// with <see cref="ConnectionManager.IsSameBoard"/>: a board that is plugged in again has a new object.
     /// </summary>
-    private readonly HashSet<IStreamingDevice> _leftOutForUpdate = new(ReferenceComparer<IStreamingDevice>.Instance);
+    private readonly List<IStreamingDevice> _leftOutForUpdate = [];
 
     /// <summary>Clears the state of the run. Every path that ends a run calls it.</summary>
     private void EndRunState()

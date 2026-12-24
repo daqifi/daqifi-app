@@ -1542,20 +1542,17 @@ public partial class ConnectionManager : ObservableObject
     // @port: Daqifi.Desktop.ConnectionManager.IsDeviceBeingUpdated
     public bool IsDeviceBeingUpdated(IStreamingDevice device)
     {
-        var updating = DeviceBeingUpdated;
-        if (updating == null)
-        {
-            return false;
-        }
-
-        if (ReferenceEquals(updating, device))
-        {
-            return true;
-        }
-
-        return !string.IsNullOrWhiteSpace(updating.DeviceSerialNo)
-            && DeviceSerials.SameDevice(updating.DeviceSerialNo, device.DeviceSerialNo);
+        return DeviceBeingUpdated is { } updating && IsSameBoard(updating, device);
     }
+
+    /// <summary>
+    /// Whether two connected-device objects are the same board: the same object, or the same serial
+    /// number when there is one. A board that was unplugged and plugged in again has a new object.
+    /// </summary>
+    internal static bool IsSameBoard(IStreamingDevice left, IStreamingDevice right) =>
+        ReferenceEquals(left, right)
+        || (!string.IsNullOrWhiteSpace(left.DeviceSerialNo)
+            && DeviceSerials.SameDevice(left.DeviceSerialNo, right.DeviceSerialNo));
 
     /// <summary>
     /// Checks if a device is already connected by comparing serial numbers.
