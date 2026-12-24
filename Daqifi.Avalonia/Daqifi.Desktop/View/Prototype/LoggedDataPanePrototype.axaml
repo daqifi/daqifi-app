@@ -695,7 +695,7 @@
                                            IsVisible="{Binding DbLogger.Cursors.IsOn}"
                                            Line="{DynamicResource TextPrimary}"
                                            OnLine="{DynamicResource Surface}"
-                                           AutomationProperties.Name="Cursors. The arrow keys move the last one."/>
+                                           AutomationProperties.Name="Cursors. The left and right keys move one, and the up and down keys change to the other."/>
 
                         <!--
                             UIA hook for the logged-data viewer (mirrors the PlotStatsText /

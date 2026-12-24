@@ -34,6 +34,12 @@ public partial class MathChannelsView : UserControl
         FormulaBox.Focus();
     }
 
+    // The first push asks and the second one deletes. The command runs after this event.
+    private void OnDeleteClick(object? sender, RoutedEventArgs e)
+    {
+        if (Math is { IsAskingDelete: true }) { Editor.Hide(); }
+    }
+
     private void OnEditorDone(object? sender, RoutedEventArgs e) => Editor.Hide();
 
     // Where the caret is, with a space before it when a name or a number is there.

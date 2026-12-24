@@ -69,6 +69,9 @@ public sealed class CaptureTask : LabTask
     /// <summary>The newest result. Any thread can read it.</summary>
     public CaptureState State => _state;
 
+    /// <summary>Whether a sample came since the task started.</summary>
+    internal bool HasSamples => Interlocked.Read(ref _seen) > 0;
+
     internal override void Start(SignalLabEngine engine)
     {
         base.Start(engine);
@@ -88,7 +91,7 @@ public sealed class CaptureTask : LabTask
 
         if (ring.Run != _run) { BeginRun(ring); }
         var hasNewSamples = ring.Written != _seen;
-        _seen = ring.Written;
+        Interlocked.Exchange(ref _seen, ring.Written);
         if (_firedAt < 0) { Search(ring); }
         if (_firedAt >= 0)
         {

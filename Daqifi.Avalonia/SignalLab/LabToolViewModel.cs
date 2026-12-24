@@ -12,7 +12,7 @@ public abstract partial class LabToolViewModel(SignalLabEngine? engine, Func<lon
     private LabTask? _task;
     private SignalKey _key;
     private long _nextReadoutAt;
-    private object? _lastSource;
+    private SignalKey? _lastIdentity;
 
     /// <summary>The signal that the tool looks at, or null while the tool does not show.</summary>
     [ObservableProperty]
@@ -38,13 +38,37 @@ public abstract partial class LabToolViewModel(SignalLabEngine? engine, Func<lon
     /// <summary>What the message says that the stream will show.</summary>
     protected abstract string WhatItShows { get; }
 
-    /// <summary>Starts to look at <paramref name="signal"/>, or stops for null. A tool that does not show computes nothing.</summary>
+    /// <summary>The user holds the picture, so it stays when the signal goes away for a time.</summary>
+    protected virtual bool IsPictureToKeep => false;
+
+    /// <summary>
+    /// The tool does not show any more, and computes nothing. Its last result stays: the user can come back to it.
+    /// </summary>
+    public void Hide()
+    {
+        OnSignalGone();
+        Signal = null;
+        if (engine is not null && _task is not null) { engine.Remove(_task); }
+        _task = null;
+    }
+
+    /// <summary>Starts to look at <paramref name="signal"/>. Null when there is no signal.</summary>
     public void Show(LabSignal? signal)
     {
         if (signal is not null)
         {
-            if (_lastSource is not null && !_lastSource.Equals(signal.Source)) { OnOtherSignal(); }
-            _lastSource = signal.Source;
+            // Not its source: a channel that comes back, or a math channel with another formula, is the same signal.
+            if (_lastIdentity is { } last && last != signal.Identity)
+            {
+                OnOtherSignal();
+                if (!IsRecorded) { Clear(); }
+            }
+
+            _lastIdentity = signal.Identity;
+        }
+        else
+        {
+            OnSignalGone();
         }
 
         if (IsRecorded && signal != Signal)
@@ -61,6 +85,13 @@ public abstract partial class LabToolViewModel(SignalLabEngine? engine, Func<lon
     public void Refresh()
     {
         if (_task is null || Signal is null) { return; }
+        if (_task.HasFailed)
+        {
+            Clear();
+            Message = "This tool stopped because of an error. Select it again to start it.";
+            return;
+        }
+
         if (_key != Signal.Key)
         {
             Restart();
@@ -74,6 +105,11 @@ public abstract partial class LabToolViewModel(SignalLabEngine? engine, Func<lon
 
     /// <summary>The stream starts, before its first sample. The result of the last stream goes.</summary>
     public virtual void StartRun() => Restart(isNewRun: true);
+
+    /// <summary>The tool has no signal now, or does not show.</summary>
+    protected virtual void OnSignalGone()
+    {
+    }
 
     /// <summary>The user chose another signal. A setting that belongs to one signal goes here.</summary>
     protected virtual void OnOtherSignal()
@@ -107,7 +143,7 @@ public abstract partial class LabToolViewModel(SignalLabEngine? engine, Func<lon
         }
 
         var old = _task;
-        var sameSignal = old is not null && Signal is not null && _key == Signal.Key;
+        var sameSignal = Signal is not null && _key == Signal.Key;
         _task = null;
         if (Signal is not null)
         {
@@ -122,6 +158,6 @@ public abstract partial class LabToolViewModel(SignalLabEngine? engine, Func<lon
         _nextReadoutAt = 0;
         Message = Signal is null ? "Turn on an analog channel to see it here." : $"Start the stream to see {WhatItShows}.";
         // Another setting for the same signal: the old picture stays until the new one is there.
-        if (!sameSignal || isNewRun) { Clear(); }
+        if ((!sameSignal || isNewRun) && !IsPictureToKeep) { Clear(); }
     }
 }

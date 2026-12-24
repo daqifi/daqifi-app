@@ -709,7 +709,7 @@
                                    IsVisible="{Binding Plotter.Cursors.IsOn}"
                                    Line="{DynamicResource TextPrimary}"
                                    OnLine="{DynamicResource Surface}"
-                                   AutomationProperties.Name="Cursors. The arrow keys move the last one."/>
+                                   AutomationProperties.Name="Cursors. The left and right keys move one, and the up and down keys change to the other."/>
 
                 <!-- Empty state: the plot holds no point AND the device is not logging to its
                      SD card (that state has its own panel below). The app-wide

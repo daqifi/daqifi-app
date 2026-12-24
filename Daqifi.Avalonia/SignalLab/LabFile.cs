@@ -8,13 +8,19 @@ namespace Daqifi.SignalLab;
 
 /// <summary>
 /// A small JSON file in the data folder. A missing file gives the defaults. A failed save is logged and never
-/// stops the lab.
+/// stops the lab. A damaged file is moved to another name, and is not written over: the user can still read it.
 /// </summary>
 internal sealed class LabFile<T>(string path, JsonTypeInfo<T> type) where T : class, new()
 {
+    /// <summary>The file is there and another program holds it. To save the defaults now would delete what is in it.</summary>
+    private bool _isLocked;
+
     public T Load() => Read() ?? new T();
 
-    public void Save(T value) => Try(() => Write(value));
+    public void Save(T value)
+    {
+        if (!_isLocked) { Try(() => Write(value)); }
+    }
 
     /// <summary>
     /// Changes what is in the file now, which another copy of the app can have written. Without the lock, each copy
@@ -34,9 +40,16 @@ internal sealed class LabFile<T>(string path, JsonTypeInfo<T> type) where T : cl
         {
             return File.Exists(path) ? JsonSerializer.Deserialize(File.ReadAllText(path), type) ?? new T() : new T();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (JsonException ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not read '{path}'; using the defaults.");
+            var aside = AppDataFile.MoveAside(path, $"{path}.corrupt-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}");
+            AppLogger.Instance.Warning(ex, $"'{path}' is damaged; using the defaults. It is now '{aside ?? path}'.");
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _isLocked = true;
+            AppLogger.Instance.Warning(ex, $"Could not read '{path}'; using the defaults, and not saving them in this run of the app.");
             return null;
         }
     }

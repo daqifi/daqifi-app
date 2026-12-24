@@ -93,6 +93,22 @@ public sealed class MobileShellDisconnectTests : IDisposable
         Assert.Equal("", _shell.ConnectedDeviceDetail);
     }
 
+    /// <summary>The lab must not hold the channels of a board that is gone, and must not take the place of the scan.</summary>
+    [Fact]
+    public void Disconnect_takes_the_channels_out_of_the_signal_lab_and_closes_it()
+    {
+        _device.AdoptInto(_shell);
+        _shell.SignalLab.SetChannels(_device.DataChannels);
+        _shell.SignalLab.IsOpen = true;
+        Assert.NotEmpty(_shell.SignalLab.Signals);
+
+        _shell.DisconnectCommand.Execute(null);
+
+        Assert.Empty(_shell.SignalLab.Signals);
+        Assert.False(_shell.SignalLab.IsOpen);
+        Assert.False(_shell.SignalLab.Engine.IsCollecting);
+    }
+
     /// <summary>
     /// Issue #796: a connect by IP names the device "DAQiFi @ &lt;IP&gt;", and the bar showed that
     /// name over the IP, so the IP showed twice and the device's own name never showed.

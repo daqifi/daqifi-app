@@ -40,7 +40,7 @@
                               SelectedItem="{Binding SelectedSignal, Mode=TwoWay}"
                               IsVisible="{Binding HasSignal}"
                               AutomationProperties.AutomationId="RecordedLabSignal"
-                              AutomationProperties.Name="Channel to look at"
+                              AutomationProperties.Name="Channel of the signal lab"
                               FontSize="{DynamicResource FontSizeSmall}"
                               MinHeight="28" Padding="10,0,0,0"
                               MaxWidth="180"

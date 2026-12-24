@@ -63,6 +63,9 @@ public partial class MobileMainView : UserControl
         NotificationsOverlay.DataContext = _notifications;
         AboutSection.DataContext = _about;
 
+        ShowAlarmsInBell();
+        StreamView.DataContextChanged += (_, _) => ShowAlarmsInBell();
+
         _ = ReportQuarantinedDatabaseAsync();
         _navButtons = [NavStream, NavStorage, NavChannels, NavProfiles];
         _railButtons = [RailStream, RailStorage, RailChannels, RailProfiles];
@@ -96,6 +99,23 @@ public partial class MobileMainView : UserControl
         AddHandler(MobileShellView.RecordingStoppedByCloseEvent, (_, _) => ShowStream());
         // A tap on a saved recording result on Live Graph: the session is in IN THIS APP (#1194).
         AddHandler(MobileShellView.OpenLoggedDataRequestedEvent, (_, _) => ShowAppLogs());
+    }
+
+    /// <summary>Takes the alarms of the last view model out of the bell, if there was one.</summary>
+    private Action? _takeAlarmsOut;
+
+    /// <summary>
+    /// The alarms of the signal lab in the bell, so the user sees one on each tab. A new Android activity gives the
+    /// stream view a new view model, with its own alarms (#763).
+    /// </summary>
+    private void ShowAlarmsInBell()
+    {
+        _takeAlarmsOut?.Invoke();
+        _takeAlarmsOut = StreamView.DataContext is MobileShellViewModel shell
+            ? Daqifi.Desktop.ViewModels.AlarmsInBell.Show(shell.SignalLab.Alarms,
+                () => new Daqifi.Desktop.ViewModels.NotificationCenter.Slot(_notifications.NotificationList, isNewestFirst: true),
+                line => AppLogger.Instance.Information(line))
+            : null;
     }
 
     /// <summary>

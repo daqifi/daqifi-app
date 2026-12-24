@@ -21,7 +21,7 @@ flowchart LR
   MATH -- "computed samples" --> PLOT["Live graph"]
 ```
 
-Four rules hold the design together:
+Five rules hold the design together:
 
 1. **The device thread only copies.** The lab is one more `ILogger`. For a sample it writes a value
    and a time to a ring buffer. It makes no object, does no maths, and never waits for the UI thread.
@@ -128,6 +128,16 @@ Four rules hold the design together:
   starts with the last settings, without the levels of another channel.
 - `IRecording` is the only place that knows how a recording is stored. It asks
   `ChannelRangeReader`, which knows how a recording is stored, for one page of samples after the other.
+
+### What stays, and what the app says
+
+- A tool that does not show computes nothing, and its last picture stays. A capture that is held or that Single took
+  waits for the user, also when its channel goes off for a time.
+- The channel that the user chose comes back when it goes on again. A math channel with another formula is the same signal.
+- `SignalLab.json` has the settings, the alarms and the math channels. The app moves a damaged file to another name, and
+  does not write over a file that it could not read. Two copies of the app have one file: the last one that saves wins.
+- An error in one task stops that task only. The tool, the alarm or the math channel then says that it stopped.
+- On the phone the lab and the notices of the alarms are there also after the stream. A disconnect closes the lab.
 
 ### Signals that are too slow for the frame
 

@@ -100,6 +100,11 @@ public sealed class AlarmTests : IDisposable
 
         _alarms.BeginEditCommand.Execute(_alarms.Alarms[0]);
         _alarms.DeleteCommand.Execute(null);
+        Assert.Equal((1, true, "Delete it?"), (_alarms.Alarms.Count, _alarms.IsEditorOpen, _alarms.DeleteText));
+        _alarms.BeginEditCommand.Execute(_alarms.Alarms[0]);
+        Assert.Equal("Delete", _alarms.DeleteText);
+        _alarms.DeleteCommand.Execute(null);
+        _alarms.DeleteCommand.Execute(null);
         Assert.Empty(_alarms.Alarms);
         Assert.False(_engine.IsCollecting);
     }
@@ -119,6 +124,7 @@ public sealed class AlarmTests : IDisposable
             _alarms.Refresh();
             Assert.True(alarm.IsPast);
             _alarms.BeginEditCommand.Execute(alarm);
+            _alarms.DeleteCommand.Execute(null);
             _alarms.DeleteCommand.Execute(null);
         }
     }
@@ -203,7 +209,7 @@ public sealed class AlarmTests : IDisposable
     {
         var center = new NotificationCenter();
         var log = new List<string>();
-        AlarmsInBell.Show(_alarms, center, log.Add);
+        AlarmsInBell.Show(_alarms, center.NewSlot, log.Add);
         var changes = 0;
         center.Notices.CollectionChanged += (_, _) => changes++;
         var alarm = Add(0, "3");
@@ -227,6 +233,49 @@ public sealed class AlarmTests : IDisposable
         Eventually(() => alarm.State.Count == 41);
         Assert.Single(center.Notices);
         Assert.Equal(2, log.Count);
+    }
+
+    /// <summary>The phone has a list of its own, the newest first, and a new Android activity gives it a new view model.</summary>
+    [Fact]
+    public void BellOfThePhone_HasTheNewestAlarmFirst_AndLetsGoOfAnOldViewModel()
+    {
+        ObservableCollection<Daqifi.Desktop.Models.Notifications> notices = [new() { Message = "Another notice" }];
+        var stop = AlarmsInBell.Show(_alarms, () => new NotificationCenter.Slot(notices, isNewestFirst: true), _ => { });
+        var alarm = Add(0, "3");
+        Send(0, [1, 4]);
+        Eventually(() => alarm.State.Count == 1);
+        Assert.Contains("AI0 went above 3.000 V", notices[0].Message);
+        Assert.Equal(2, notices.Count);
+
+        stop();
+        Assert.Equal("Another notice", Assert.Single(notices).Message);
+        Send(0, [1, 4]);
+        Eventually(() => alarm.State.Count == 2);
+        Assert.Single(notices);
+    }
+
+    /// <summary>A screen reader has only the name of the row, and a dim icon says nothing to it.</summary>
+    [Fact]
+    public void Row_SaysWhyItLooksAtNothing()
+    {
+        var alarm = Add(0, "3");
+        Assert.Equal(("Above 3.000 V", "Alarm: AI0 above 3.000 V, on"), (alarm.Row, alarm.RowName));
+
+        _alarms.ToggleCommand.Execute(alarm);
+        Assert.Equal(("Above 3.000 V  ·  off", "Alarm: AI0 above 3.000 V, off"), (alarm.Row, alarm.RowName));
+        _alarms.ToggleCommand.Execute(alarm);
+
+        alarm.Task!.HasFailed = true;
+        _alarms.CheckTasks();
+        Assert.EndsWith("stopped by an error", alarm.Row);
+        _alarms.ToggleCommand.Execute(alarm);
+        _alarms.ToggleCommand.Execute(alarm);
+        _alarms.CheckTasks();
+        Assert.Equal("Above 3.000 V", alarm.Row);
+
+        _signals.RemoveAt(0);
+        _alarms.Sync();
+        Assert.EndsWith("channel off", alarm.RowName);
     }
 
     private AlarmViewModel Add(int signal, string level)

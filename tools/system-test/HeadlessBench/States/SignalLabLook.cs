@@ -99,12 +99,14 @@ internal static partial class HeadlessBench
         {
             lab.Alarms.BeginEditCommand.Execute(lab.Alarms.Alarms[0]);
             lab.Alarms.DeleteCommand.Execute(null);
+            lab.Alarms.DeleteCommand.Execute(null);
         }
 
         TurnSignalsOff(lab.Alarms.Signaling);
         while (lab.Math.Channels.Count > 0)
         {
             lab.Math.BeginEdit(lab.Math.Channels[0]);
+            lab.Math.DeleteCommand.Execute(null);
             lab.Math.DeleteCommand.Execute(null);
         }
 
@@ -337,8 +339,38 @@ internal static partial class HeadlessBench
             var notices = view.GetVisualDescendants().OfType<AlarmNotices>().Single();
             Step(1, "LAB-LOOK", "phone-alarm", hasAlarm && notices.IsEffectivelyVisible && notices.Bounds.Height > 40,
                 $"\"{alarms.Notices.FirstOrDefault()?.Title}\"", Capture(host, "lab-phone-alarm"), 0);
-            alarms.DismissAllCommand.Execute(null);
+            CheckPhoneWithNoStream();
+            foreach (var notice in alarms.Notices.ToList()) { alarms.DismissCommand.Execute(notice); }
             shell.SignalLab.IsOpen = true;
+
+            // The test is over, and then the board is gone: the user still sees the alarm and what the lab has.
+            void CheckPhoneWithNoStream()
+            {
+                var lab = view.GetVisualDescendants().OfType<LabPhoneView>().Single();
+                shell.IsStreaming = false;
+                PumpFor(TimeSpan.FromMilliseconds(500));
+                Step(1, "LAB-LOOK", "phone-stopped-alarm", notices.IsEffectivelyVisible && !lab.IsEffectivelyVisible && pill.IsEffectivelyVisible,
+                    "the notice of the alarm is there after the stream", Capture(host, "lab-phone-stopped"), 0);
+                phone.FindControl<Grid>("NotificationsOverlay")!.IsVisible = true;
+                PumpFor(TimeSpan.FromMilliseconds(300));
+                var inBell = ((MobileNotificationsViewModel)phone.FindControl<Grid>("NotificationsOverlay")!.DataContext!).NotificationList;
+                var closes = phone.GetVisualDescendants().OfType<Button>().Count(b => b.IsEffectivelyVisible && b.Content is "Close");
+                Step(1, "LAB-LOOK", "phone-bell", inBell.Count == 1 && closes == 1, $"{inBell.Count} notice in the bell, with {closes} button to close it", Capture(host, "lab-phone-bell"), 0);
+                phone.FindControl<Grid>("NotificationsOverlay")!.IsVisible = false;
+                foreach (var notice in alarms.Notices.ToList()) { alarms.DismissCommand.Execute(notice); }
+
+                pill.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                PumpFor(TimeSpan.FromMilliseconds(500));
+                Step(1, "LAB-LOOK", "phone-stopped-lab", inBell.Count == 0 && lab.IsEffectivelyVisible && shell.SignalLab.Capture.HasResult,
+                    "the last capture is there after the stream", Capture(host, "lab-phone-stopped-lab"), 0);
+
+                shell.IsConnected = false;
+                PumpFor(TimeSpan.FromMilliseconds(500));
+                Step(1, "LAB-LOOK", "phone-no-board-lab", lab.IsEffectivelyVisible && lab.Bounds.Height >= 200,
+                    $"with no board the lab is {lab.Bounds.Height:F0} px high", Capture(host, "lab-phone-no-board"), 0);
+                (shell.IsConnected, shell.IsStreaming) = (true, true);
+                PumpFor(TimeSpan.FromMilliseconds(300));
+            }
 
             void CheckPhoneSizes(string tool)
             {
@@ -589,6 +621,7 @@ internal static partial class HeadlessBench
         while (alarms.Alarms.Count > 1)
         {
             alarms.BeginEditCommand.Execute(alarms.Alarms[^1]);
+            alarms.DeleteCommand.Execute(null);
             alarms.DeleteCommand.Execute(null);
         }
 
