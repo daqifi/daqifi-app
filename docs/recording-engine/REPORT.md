@@ -13,7 +13,7 @@ database.** One hour of 16 channels at 3,518 Hz (202.6 million samples) needs 17
 | --- | --- | --- | --- |
 | Size of one hour | 18.1 GB (89.1 B/sample) | 175 MB (0.862 B/sample) | 103 times smaller |
 | Plot, exact picture of one hour | 107 s | 0.18 s | 600 times faster |
-| Plot, first picture of one hour | 1.8 s | 0.006 s | |
+| Plot, first picture of one hour | 1.8 s | 0.2–0.7 s from the disk, then 0.01–0.17 s | see "The criteria" |
 | Export of one hour, first percent | 83 s (busy computer) | 0.87 s | |
 | Space that a delete gives back | none | 99.8 % in 0.4 s | see "Costs", point 1 |
 
@@ -32,7 +32,7 @@ do now.
 | 2 | `random` ≤ 10 B/sample | – | 52.1 ✗ | 30.7 ✗ | **8.07 ✓** | 8.03 ✓ | 8.08 ✓ |
 | 3 | Write ≥ 10 x the load | 10.8 ✓ | 18.3 ✓ | 9.9–19.7 | **232 ✓** | 17.3 ✓ | 222 ✓ |
 | 4 | Longest commit at 1 x load ≤ 500 ms | – | 13 ✓ | 16 ✓ | **14 ✓** | 26 ✓ | 23 ✓ |
-| 5 | First picture of one hour ≤ 1 s | 1.77 ✗ | – | – | **0.006 ✓** | 0.006 ✓ | 0.006 ✓ |
+| 5 | First picture of one hour ≤ 1 s | 1.77 ✗ | – | – | **0.2–0.7 ✓** | 0.27 ✓ | 0.53 ✓ |
 | 6 | Exact picture of one hour ≤ 5 s | 107 ✗ | – | – | **0.18 ✓** | 0.22 ✓ | 0.25 ✓ |
 | 7 | Export of one hour not slower than A | 372 s | – | – | **34–38 s ✓** | ✓ | ✓ |
 | 8 | First percent and Cancel ≤ 1 s each | 83; 8.7 ✗ | – | – | **0.87; 0.04 ✓** | (1.1; 0.07) | (4.7; 0.15) |
@@ -46,8 +46,14 @@ do now.
 were measured at 30 s. Rows of any kind cost at least 30 bytes for each sample, so normalized tables alone cannot
 solve #994.
 
-Three results need an explanation:
+Four results need an explanation:
 
+- **Criterion 5 passes, but a busy disk can break it.** The first version of this report said 0.006 s. That was wrong:
+  the benchmark read one of the 16 channels. It now makes the four points of each channel for each
+  chunk (191,936 points), and compares the lowest and the highest of each channel with the exact picture. In
+  six of eight runs of C, the first read took 0.18 to 0.7 s, because the summaries are at 3,092 places
+  of the file. In the other two it took 6.3 and 7.3 s, while other work used the same disk (load averages 24 and 31).
+  A second read takes 0.01 to 0.17 s, except one of 4.8 s in the same busy run. The summaries in a table of their own were not faster.
 - **Criterion 8 has a thin margin.** Core reports progress in whole percents, and 1 % of one hour is 2
   million samples. C needed 0.87 s for them on a computer with some other work, and 4.4 s when four
   exports and a build ran at the same time. A longer recording, or a phone, needs longer than 1 s for its first
@@ -112,7 +118,7 @@ A Galaxy A16 (Android 16), a Release build with the build settings of the app's 
 | Bytes for each sample | 0.862 | 0.862 | 52.5 |
 | Write | 28 x the load | 29 x | 5.6 x |
 | Longest commit | 27 ms | 55 ms | 35 ms |
-| First picture | 5 ms | 30 ms | 140 ms |
+| First picture | 8–15 ms | 41–57 ms | 0.33 s |
 | Exact picture | 0.40 s | 2.4 s | 3.0 s |
 | Export | 68 s | – | – |
 | Delete, and all space back | 0.24 s | 2.3 s | 12.7 s |
