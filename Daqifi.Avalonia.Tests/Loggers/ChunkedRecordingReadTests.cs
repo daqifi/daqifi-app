@@ -256,18 +256,7 @@ public sealed class ChunkedRecordingReadTests : IDisposable
         Run($"UPDATE Sessions SET SampleCount = {(hasCount ? 12_000 : "NULL")} WHERE ID = {Chunks}");
         Assert.NotEmpty(Export(Chunks, false, 1));
         Run($"DELETE FROM {lost}");
-        // Without its channels, and with no list of them in the metadata, the export finds nothing and says so.
-        if (lost.StartsWith("ChunkedChannels", StringComparison.Ordinal))
-        {
-            var exporter = new OptimizedLoggingSessionExporter(_contexts);
-            Assert.False(exporter.ExportLoggingSession(
-                new LoggingSession { ID = Chunks }, Path.Combine(_directory, "2.csv"), false, null!, CancellationToken.None, 0, 1));
-        }
-        else
-        {
-            Assert.Throws<InvalidDataException>(() => Export(Chunks, false, 1));
-        }
-
+        Assert.Throws<InvalidDataException>(() => Export(Chunks, false, 1));
         Assert.Throws<InvalidDataException>(() => _repository.LoadInitialSession(Chunks));
         Assert.Empty(Directory.GetFiles(_directory, "*.csv"));
     }
