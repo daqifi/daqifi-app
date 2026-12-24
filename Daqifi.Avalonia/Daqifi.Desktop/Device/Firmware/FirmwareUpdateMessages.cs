@@ -115,6 +115,27 @@ public static class FirmwareUpdateMessages
         "connected to the internet and the device is connected, then start the update again.";
 
     /// <summary>
+    /// The paragraph after <see cref="UpdateSucceeded"/> when the user canceled the WiFi step of an
+    /// automatic update: what the WiFi module has now.
+    /// </summary>
+    /// <param name="reached">
+    /// The last step that the flash of the module reached; <c>null</c> when it had not started to write.
+    /// </param>
+    internal static string WifiModuleStepCanceled(FirmwareUpdateState? reached) => reached switch
+    {
+        FirmwareUpdateState.ReconnectingAfterFlash =>
+            "The firmware of the WiFi module was already installed when you canceled the update. If the device " +
+            "does not connect, power-cycle it (unplug and replug its USB cable).",
+        FirmwareUpdateState.Programming =>
+            "You canceled the update while the app wrote the firmware of the WiFi module, so that firmware can " +
+            "be incomplete. Power-cycle the device (unplug and replug its USB cable), connect it again, then " +
+            "start the update again.",
+        _ =>
+            "You canceled the update before the app wrote the firmware of the WiFi module, so that firmware did " +
+            "not change.",
+    };
+
+    /// <summary>
     /// What the user is told about the WiFi settings after an update when the app does not know
     /// whether they changed: the device did not report its settings before or after the update.
     /// </summary>

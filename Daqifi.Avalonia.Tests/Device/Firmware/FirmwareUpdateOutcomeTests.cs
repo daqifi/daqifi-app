@@ -6,6 +6,7 @@ using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using DeviceLabels = Daqifi.Desktop.Device.DeviceLabels;
 
 namespace Daqifi.Avalonia.Tests.Device.Firmware;
 
@@ -332,8 +333,8 @@ public class FirmwareUpdateOutcomeTests : IDisposable
     /// <summary>
     /// The guard in the other direction: a step that has yet to run keeps its cancellation. On the
     /// automatic path the WiFi module step follows the read on the same token; with a module that
-    /// has work to do, a Cancel during the read still stops it before the WiFi flash starts, and the
-    /// run ends as canceled — as a Cancel in that step did before the read existed.
+    /// has work to do, a Cancel during the read still stops it before the WiFi flash starts. The
+    /// dialog says what was installed before the Cancel.
     /// </summary>
     [Fact]
     public async Task Cancel_during_the_version_read_still_stops_the_wifi_step()
@@ -358,6 +359,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         await run.WaitAsync(Timeout);
 
         Assert.Empty(_host.SuccessMessages);
+        Assert.StartsWith("Nq1 has new firmware.", Assert.Single(_host.ErrorMessages), StringComparison.Ordinal);
         Assert.Contains("Firmware update canceled.", _host.StatusWrites);
         Assert.Equal(0, _downloads.WifiDownloads);
         Assert.Equal(0, _updates.WifiFlashes);
@@ -897,15 +899,25 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         Assert.Equal(0, _host.UploadFirmwareProgress);
     }
 
-    /// <summary>A Cancel by the user in the same download is not a failure: the run ends as canceled.</summary>
+    /// <summary>
+    /// A Cancel by the user in the same download stops the WiFi step only. The main firmware is
+    /// installed, so the dialog says so, and the run finishes what it does after a write: the version on
+    /// the device, the old-firmware notification, the WiFi settings notification. It is not a failure.
+    /// </summary>
     [Fact]
-    public async Task Cancel_during_the_wifi_download_ends_the_run_as_canceled()
+    public async Task Cancel_during_the_wifi_download_says_that_the_main_firmware_is_installed()
     {
         using var harness = ConnectedDevice(versionBeforeFlash: "3.8.0");
         harness.Device.Metadata = harness.Device.Metadata with { Capabilities = harness.Device.Metadata.Capabilities with { HasWincWifiModule = true } };
+        harness.Device.DeviceSerialNo = "SN-CANCEL";
         _host.SelectedDevice = harness.Device;
+        _host.SetConnectedDevices(harness.Device);
         _downloads.LatestFirmwarePath = FirmwareFile();
+        _updates.OnPic32Flash = () => _host.UploadFirmwareProgress = 100;
+        _postRestartVersion = "3.9.0";
         var coordinator = CreateCoordinator(canFlashWifiModule: true);
+        await coordinator.RefreshFirmwareUpdatesAsync();
+        Assert.Single(_host.Notifications, n => n.IsFirmwareUpdate);
         _downloads.OnWifiDownload = () =>
         {
             coordinator.CancelUpload();
@@ -916,9 +928,19 @@ public class FirmwareUpdateOutcomeTests : IDisposable
 
         Assert.Equal(1, _downloads.WifiDownloads);
         Assert.Contains("Firmware update canceled.", _host.StatusWrites);
-        Assert.Empty(_host.ErrorMessages);
+        var message = Assert.Single(_host.ErrorMessages);
+        var name = DeviceLabels.For(harness.Device);
+        Assert.StartsWith($"{name} now has firmware 3.9.0. The old version was 3.8.0.", message, StringComparison.Ordinal);
+        Assert.Contains("before the app wrote the firmware of the WiFi module", message, StringComparison.Ordinal);
+        Assert.Contains(FirmwareUpdateMessages.WifiSettingsMayBeErased(name), message, StringComparison.Ordinal);
         Assert.Empty(_host.SuccessMessages);
         Assert.False(_host.HasErrorOccured);
+        Assert.False(_host.IsUploadComplete);
+        Assert.Empty(_logger.Errors);
+        Assert.Equal("3.9.0", harness.Device.DeviceVersion);
+        Assert.DoesNotContain(_host.Notifications, n => n.IsFirmwareUpdate);
+        Assert.Single(_host.Notifications, n => n.ActionText == FirmwareUpdateMessages.OpenWifiSettingsActionText);
+        Assert.Equal(0, _host.UploadFirmwareProgress);
     }
     #endregion
 

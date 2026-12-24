@@ -58,6 +58,14 @@ public class FirmwareUpdateCoordinator
     private string _latestFirmwareTag = string.Empty;
 
     /// <summary>
+    /// How far the last WiFi step got: <see cref="FirmwareUpdateState.Programming"/> when the flash tool
+    /// started, <see cref="FirmwareUpdateState.ReconnectingAfterFlash"/> when the module was written and
+    /// verified, <c>null</c> before both. A canceled flash says nothing about the module in its
+    /// exception, and Core's flash condition is about the main firmware only.
+    /// </summary>
+    private FirmwareUpdateState? _wifiFlashReached;
+
+    /// <summary>
     /// The retry budget the app spends asking a WiFi module what firmware it carries. Shared with
     /// the connect-time probe in <see cref="WifiFirmwareProbe"/> — the two surfaces must never disagree
     /// about how hard to try, for the same reason they share
@@ -435,6 +443,7 @@ public class FirmwareUpdateCoordinator
             // itself keeps its own text, with Core's recovery guidance. A timeout of the download is an
             // OperationCanceledException too, so only the run's token says that the user canceled.
             var wifiStepFailed = false;
+            var wifiStepCanceled = false;
             if (!isManualUpload)
             {
                 try
@@ -448,21 +457,34 @@ public class FirmwareUpdateCoordinator
                     _appLogger.Error(ex, "The WiFi module was not updated after the main firmware was installed");
                     _appLogger.AddBreadcrumb("firmware", "WiFi firmware update failed", Common.Loggers.BreadcrumbLevel.Error);
                 }
+                // The user's Cancel stops this step only. The run goes on as after a failed step, without
+                // the error: the main firmware is installed, and the user must know that.
+                catch (OperationCanceledException)
+                {
+                    wifiStepCanceled = true;
+                    _host.FirmwareUpdateStatusText = "Firmware update canceled.";
+                    _appLogger.Warning("The WiFi module update was canceled by user after the main firmware was installed.");
+                    _appLogger.AddBreadcrumb("firmware", "WiFi firmware update cancelled", Common.Loggers.BreadcrumbLevel.Warning);
+                }
             }
 
             // Issue #642: the drawer kept WiFi settings that the update had erased. Read them again
             // now that the device has completed its start, and put what the device reports in the
             // drawer. Like the version read, a Cancel here does not cancel a run whose writes are
-            // complete: the settings are then unknown and the drawer keeps what it has.
-            _host.FirmwareUpdateStatusText = ReadingWifiSettingsStatus;
-            ReportedNetworkSettings? networkAfterUpdate;
-            try
+            // complete: the settings are then unknown and the drawer keeps what it has. A Cancel in the
+            // WiFi step leaves them unknown too: the user does not want to wait for another read.
+            ReportedNetworkSettings? networkAfterUpdate = null;
+            if (!wifiStepCanceled)
             {
-                networkAfterUpdate = await _readPostRestartNetworkSettings(coreDevice, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                networkAfterUpdate = null;
+                _host.FirmwareUpdateStatusText = ReadingWifiSettingsStatus;
+                try
+                {
+                    networkAfterUpdate = await _readPostRestartNetworkSettings(coreDevice, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Unknown.
+                }
             }
 
             if (networkAfterUpdate != null)
@@ -473,7 +495,7 @@ public class FirmwareUpdateCoordinator
             RecheckFirmwareAfterWrite(serialStreamingDevice, reportedVersion);
             refreshReleasesAfterRun = true;
 
-            _host.IsUploadComplete = !wifiStepFailed;
+            _host.IsUploadComplete = !wifiStepFailed && !wifiStepCanceled;
 
             // A full bar after the run reads as "something is still at 100 %" and invites a second
             // write of the same version (issue #570). The finished run is the dialog's to report.
@@ -496,6 +518,10 @@ public class FirmwareUpdateCoordinator
             {
                 resultText += "\n\n" + FirmwareUpdateMessages.WifiModuleStepFailed;
             }
+            else if (wifiStepCanceled)
+            {
+                resultText += "\n\n" + FirmwareUpdateMessages.WifiModuleStepCanceled(_wifiFlashReached);
+            }
 
             if (wifiText != null)
             {
@@ -505,6 +531,11 @@ public class FirmwareUpdateCoordinator
             if (wifiStepFailed)
             {
                 _host.HasErrorOccured = true;
+                _host.ShowFirmwareError(resultText);
+            }
+            else if (wifiStepCanceled)
+            {
+                // As for a canceled write below: a cancel is not a failure, so HasErrorOccured stays down.
                 _host.ShowFirmwareError(resultText);
             }
             else
@@ -1054,6 +1085,8 @@ public class FirmwareUpdateCoordinator
         CancellationToken cancellationToken,
         bool force = false)
     {
+        _wifiFlashReached = null;
+
         // Only the Nyquist family carries a separately-flashable WINC1500 module. ESP32 / unknown
         // devices integrate WiFi into the SoC and answer GETChipInfo? with non-version data, which must
         // never be read as "needs flash" — don't attempt an unsupported WiFi flash on them.
@@ -1280,6 +1313,13 @@ public class FirmwareUpdateCoordinator
         var portName = serialStreamingDevice.PortName;
 
         IFirmwareUpdateService wifiUpdateService = CreateWifiFirmwareUpdateService(portName);
+        wifiUpdateService.StateChanged += (_, e) =>
+        {
+            if (e.CurrentState is FirmwareUpdateState.Programming or FirmwareUpdateState.ReconnectingAfterFlash)
+            {
+                _wifiFlashReached = e.CurrentState;
+            }
+        };
         try
         {
             // Core verifies the flash from the WINC tool's own output (it throws if the success
