@@ -66,9 +66,12 @@ public sealed class RecordedLabStore(string path, int most = 200)
         lock (_gate)
         {
             if (States.FirstOrDefault() == state) { return; }
-            _states = [state, .. States.Where(s => s.Recording != state.Recording).Take(most - 1)];
-            _file.Save(new RecordedLabStates { Recordings = _states });
+            _states = WithNew(States);
+            _file.Update(inFile => new RecordedLabStates { Recordings = _states = WithNew(inFile is null ? _states : inFile.Recordings ?? []) });
         }
+
+        IReadOnlyList<RecordedLabState> WithNew(IReadOnlyList<RecordedLabState> states) =>
+            [state, .. states.Where(s => s.Recording != state.Recording).Take(most - 1)];
     }
 
     private IReadOnlyList<RecordedLabState> States => _states ??= _file.Load().Recordings ?? [];

@@ -33,7 +33,12 @@ public sealed record CursorSource(string Name, IBrush Color, string Unit, IReadO
 /// Reads all the samples from the first time to the second, with both ends. It can take some seconds, so it does not run
 /// on the UI thread. Null when the samples are not there any more.
 /// </param>
-public sealed record ExactRead(object Id, Func<double, double, CancellationToken, SampleStatistics?> Between);
+public sealed record ExactRead(object Id, Func<double, double, CancellationToken, ExactPart?> Between);
+
+/// <summary>All the samples of a line in one part.</summary>
+/// <param name="First">The first value of the part, or NaN when it has no samples.</param>
+/// <param name="Last">The last value of the part.</param>
+public readonly record struct ExactPart(SampleStatistics All, double First, double Last);
 
 /// <summary>The numbers of one line.</summary>
 public sealed record CursorRow(
@@ -52,7 +57,7 @@ public sealed partial class CursorsViewModel(
     private readonly Action<Action> _post = post ?? (action => Dispatcher.UIThread.Post(action));
 
     /// <summary>What was read for <see cref="_part"/>. Null for a line that could not be read.</summary>
-    private readonly Dictionary<object, SampleStatistics?> _exact = [];
+    private readonly Dictionary<object, ExactPart?> _exact = [];
     private (double From, double To) _part;
     private HashSet<object> _reading = [];
     private CancellationTokenSource? _read;
@@ -188,7 +193,7 @@ public sealed partial class CursorsViewModel(
             }
         }, CancellationToken.None);
 
-        void Take(ExactRead line, SampleStatistics? all, bool isLate = false) => _post(() =>
+        void Take(ExactRead line, ExactPart? all, bool isLate = false) => _post(() =>
         {
             if (token.IsCancellationRequested || (isLate && _exact.ContainsKey(line.Id))) { return; }
             _exact[line.Id] = all;
@@ -208,23 +213,36 @@ public sealed partial class CursorsViewModel(
 
     private CursorRow RowOf(CursorSource source)
     {
-        var measured = CursorMeasurement.Of(Span(source.Points), A, B);
-        var between = measured.Between;
+        var points = Span(source.Points);
+        var measured = CursorMeasurement.Of(points, A, B);
         var isExact = source.IsExact;
-        if (!isExact && source.Exact is { } line && _exact.GetValueOrDefault(line.Id) is { } all) { (between, isExact) = (all, true); }
-        string Text(double value, bool isEstimate = false) =>
-            between.Count == 0 && double.IsNaN(value) ? "—" : (isEstimate && !isExact ? "≈" : "") + LabFormat.Value(value, source.Unit);
-        string Statistic(double value) => between.Count == 0 ? "—" : Text(value, isEstimate: true);
+        // The cursors are at samples of the first line. The plot can have other samples of this one.
+        var (isExactA, isExactB) = (isExact || IsAt(points, A), isExact || IsAt(points, B));
+        if (!isExact && source.Exact is { } line && _exact.GetValueOrDefault(line.Id) is { } all)
+        {
+            var (first, last) = A <= B ? (all.First, all.Last) : (all.Last, all.First);
+            // Where the plot has no value, the signal had stopped. The nearest sample in the part can be far from there.
+            measured = new CursorMeasurement(double.IsNaN(measured.ValueA) ? double.NaN : first, double.IsNaN(measured.ValueB) ? double.NaN : last, all.All);
+            (isExact, isExactA, isExactB) = (true, true, true);
+        }
+
+        var between = measured.Between;
+        string Text(double value, bool isSure) =>
+            between.Count == 0 && double.IsNaN(value) ? "—" : (isSure || double.IsNaN(value) ? "" : "≈") + LabFormat.Value(value, source.Unit);
+        string Statistic(double value) => between.Count == 0 ? "—" : Text(value, isExact);
         var mean = (isExact ? null : source.MeanBetween?.Invoke(Math.Min(A, B), Math.Max(A, B))) ?? between.Mean;
         var count = between.Count.ToString("N0", CultureInfo.CurrentCulture);
         return new CursorRow(source.Name, source.Color,
-            Text(measured.ValueA), Text(measured.ValueB), Text(measured.Delta),
+            Text(measured.ValueA, isExactA), Text(measured.ValueB, isExactB), Text(measured.Delta, isExactA && isExactB),
             Statistic(mean), Statistic(between.Rms), Statistic(between.PeakToPeak),
             $"{source.Name}\n" + (isExact
                 ? $"Exact: from all {count} samples between the cursors."
                 : $"Approximate: from {count} plotted points between the cursors. "
                     + (source.Exact is { } next && _reading.Contains(next.Id) ? "The app reads all the samples now." : "Zoom in for more.")));
     }
+
+    private static bool IsAt(ReadOnlySpan<DataPoint> points, double x) =>
+        CursorMeasurement.Nearest(points, x) is >= 0 and var at && points[at].X == x;
 
     private double Snap(double x)
     {

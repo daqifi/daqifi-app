@@ -42,6 +42,7 @@ public sealed class RecordedTriggers
         var holdOff = settings.Kind is TriggerKind.Above or TriggerKind.Below ? settings.Samples : 0;
         var search = new TriggerSearch(settings.Kind, level, hysteresis, holdOff);
         if (samples.Count > 0 && !recording.ReadAll(signal, fromTicks, toTicks, block => search.Feed(block.Values, block.Ticks), cancellationToken)) { return null; }
+        search.End();
         return new RecordedTriggers(recording, signal, settings, level, hysteresis, search, samples);
     }
 
@@ -108,7 +109,7 @@ public sealed class RecordedTriggers
         var start = from;
         for (var i = from; i < to; i++)
         {
-            if (!runs.IsStart(ticks[i])) { continue; }
+            if (!runs.IsStart(ticks[i], i + 1 < ticks.Length ? ticks[i + 1] : 0)) { continue; }
             if (i > at) { return (start, i); }
             start = i;
         }
