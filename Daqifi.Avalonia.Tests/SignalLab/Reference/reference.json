@@ -38,6 +38,8 @@
 "dc":0.5,"clip":0.0,"step":0.0,"missing":[],
 "jitter":0.0,"then":[]},"sine and noise":{"count":65536,"rate":1000.0,"parts":[{"kind":"sine","a":1,"f":50.07,"phase":0.1},{"kind":"noise","a":0.01,"seed":12}],
 "dc":0.0,"clip":0.0,"step":0.0,"missing":[],
+"jitter":0.0,"then":[]},"harmonic near the noise":{"count":262144,"rate":1000.0,"parts":[{"kind":"sine","a":1,"f":50.07,"phase":0.1},{"kind":"sine","a":0.01,"f":100.14,"phase":0.1},{"kind":"noise","a":0.05,"seed":16}],
+"dc":0.0,"clip":0.0,"step":0.0,"missing":[],
 "jitter":0.0,"then":[]},"noise only":{"count":4096,"rate":1000.0,"parts":[{"kind":"noise","a":0.5,"seed":13}],
 "dc":0.0,"clip":0.0,"step":0.0,"missing":[],
 "jitter":0.0,"then":[]},"slow sine":{"count":4096,"rate":1000.0,"parts":[{"kind":"sine","a":1,"f":1.1,"phase":0.1},{"kind":"noise","a":0.001,"seed":14}],
@@ -134,6 +136,7 @@
 {"name":"square wave","signal":"square","window":"BlackmanHarris","length":4096,"averaging":"None","frames":1,"hop":4096,"samples":4096,"checks":[{"what":"thd","at":0,"expected":0.4287947683821501,"limit":0.0042879476838215014,"why":"Fourier integral: 0.43 with the harmonics to the ninth"},{"what":"sinad","at":0,"expected":6.313402652698111,"limit":0.1,"why":"all that is not the first harmonic: 0.483"},{"what":"isFound","at":2,"expected":0.0,"limit":0.0,"why":"a square wave has no even harmonic"}]},
 {"name":"no harmonic, 1 frame(s)","signal":"sine and noise","window":"BlackmanHarris","length":4096,"averaging":"None","frames":1,"hop":4096,"samples":4096,"checks":[{"what":"found","at":0,"expected":0.0,"limit":0.0,"why":"there is none"},{"what":"snr","at":0,"expected":37.02198891552689,"limit":0.5,"why":"IEEE 1057 fit of the same samples: 0.5 dB, 3 standard errors of the noise in a frame"}]},
 {"name":"no harmonic, 16 frame(s)","signal":"sine and noise","window":"BlackmanHarris","length":4096,"averaging":"Average","frames":16,"hop":4096,"samples":65536,"checks":[{"what":"found","at":0,"expected":0.0,"limit":0.0,"why":"there is none"},{"what":"snr","at":0,"expected":37.00762475106676,"limit":0.5,"why":"IEEE 1057 fit of the same samples: 0.5 dB, 3 standard errors of the noise in a frame"}]},
+{"name":"near the noise, 64 frames","signal":"harmonic near the noise","window":"Hann","length":4096,"averaging":"Average","frames":64,"hop":4096,"samples":262144,"checks":[{"what":"found","at":0,"expected":1.0,"limit":0.0,"why":"only the second one"},{"what":"harmonic","at":2,"expected":0.01,"limit":0.0003,"why":"3 %, of which the noise would take 6 %"}]},
 {"name":"no sine","signal":"noise only","window":"BlackmanHarris","length":4096,"averaging":"None","frames":1,"hop":4096,"samples":4096,"checks":[{"what":"hasHarmonics","at":0,"expected":0.0,"limit":0.0,"why":"there is no sine to compare with"}]},
 {"name":"too slow","signal":"slow sine","window":"BlackmanHarris","length":4096,"averaging":"None","frames":1,"hop":4096,"samples":4096,"checks":[{"what":"hasHarmonics","at":0,"expected":0.0,"limit":0.0,"why":"the harmonics lie over each other"}]}],
 "sweeps":[

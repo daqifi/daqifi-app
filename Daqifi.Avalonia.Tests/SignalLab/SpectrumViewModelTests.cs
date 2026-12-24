@@ -35,6 +35,22 @@ public class SpectrumViewModelTests
         Assert.Equal(("< 0.00010 %", "—"), (_spectrum.Thd, _spectrum.SignalToNoise));
     }
 
+    /// <summary>Noise that is higher at low frequencies has no harmonics, although it is far above the usual level there.</summary>
+    [Fact]
+    public void NoiseThatIsNotFlat_HasNoHarmonics()
+    {
+        var found = 0;
+        for (var seed = 1; seed <= 100; seed++)
+        {
+            var noise = Signals.Noise(Length, 0.01, seed);
+            for (var n = 1; n < Length; n++) { noise[n] += 0.95 * noise[n - 1]; }
+            found += Frame(Sum(Tone(8.07, 1), noise)).Harmonics!.Lines.Count(h => h.IsFound);
+        }
+
+        // 900 harmonics that are not there.
+        Assert.InRange(found, 0, 9);
+    }
+
     /// <summary>With no window the side lobes of the sine cover the noise everywhere.</summary>
     [Fact]
     public void Noise_IsNoNumber_WhenTheWindowHidesIt()
