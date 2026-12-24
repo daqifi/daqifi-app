@@ -71,6 +71,22 @@ public sealed class SampleChunkStoreTests : IDisposable
         }
     }
 
+    /// <summary>Three chunks with a sample at one time, after a device clock that went back two times.</summary>
+    [Fact]
+    public void A_range_that_starts_inside_chunks_keeps_the_order_of_equal_times()
+    {
+        long[] firsts = [20, 5, 10];
+        for (var i = 0; i < firsts.Length; i++)
+        {
+            Commit(1, [Sample(1, Start + firsts[i], "AI0", 0), Sample(1, Start + 30, "AI0", i + 1)]);
+        }
+
+        using var session = Open(1);
+        Assert.Equal([1.0, 2.0, 3.0], ReadRows(session).Where(row => row.Ticks == Start + 30).Select(row => row.Value));
+        Assert.Equal([1.0, 2.0, 3.0], ReadRows(session, Start + 30, Start + 30).Select(row => row.Value));
+        Assert.Equal([0.0, 1.0, 2.0, 3.0], ReadRows(session, Start + 15, Start + 40).Select(row => row.Value));
+    }
+
     [Fact]
     public void Small_chunks_become_large_ones_while_a_recording_runs()
     {

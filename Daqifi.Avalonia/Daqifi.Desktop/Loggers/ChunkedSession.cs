@@ -277,7 +277,10 @@ internal sealed class ChunkedSession : IDisposable
         internal RowReader(ChunkedSession session, long from, long to)
         {
             (_session, _from, _to) = (session, from, to);
-            _waiting = session._chunks.Where(chunk => chunk.LastTicks >= from && chunk.FirstTicks <= to).ToList();
+            // In the order in which NextFrame opens them. It looks only at the next one, and all chunks that start before
+            // the range start together at its first time.
+            _waiting = session._chunks.Where(chunk => chunk.LastTicks >= from && chunk.FirstTicks <= to)
+                .OrderBy(chunk => (Math.Max(from, chunk.FirstTicks), chunk.Id)).ToList();
         }
 
         /// <summary>The index of the channel in <see cref="ChunkedSession.Channels"/>.</summary>
