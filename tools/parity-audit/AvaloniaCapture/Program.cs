@@ -225,6 +225,7 @@ internal static partial class AvaloniaCapture
             CheckDesktopQuestions(desktop.MainWindow); // QuestionsHoldInput.cs (#1425)
             CheckDesktopToolTips(desktop.MainWindow); // ToolTipsClearOfPointer.cs (#1460)
             VerifyExpectedScreens();
+            CheckDebugConsoleCloses(desktop); // DebugConsoleCloses.cs; the last one, because the app ends
         }
         finally
         {
