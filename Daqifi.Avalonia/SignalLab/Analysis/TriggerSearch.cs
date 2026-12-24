@@ -2,9 +2,12 @@ namespace Daqifi.SignalLab.Analysis;
 
 /// <summary>A place where a recorded signal fired a trigger.</summary>
 /// <param name="Ticks">The time of the sample that fired.</param>
-/// <param name="ZeroTicks">Where the signal met the level: between the sample before and this one.</param>
+/// <param name="Early">
+/// How much before <paramref name="Ticks"/> the signal met the level, in ticks. Not the time of that place: a double that
+/// holds a date and time has steps of 128 ticks.
+/// </param>
 /// <param name="Interval">The time between the sample before and this one, or 0 when there is none.</param>
-public readonly record struct TriggerPlace(long Ticks, double ZeroTicks, long Interval);
+public readonly record struct TriggerPlace(long Ticks, double Early, long Interval);
 
 /// <summary>Finds each trigger in a recorded signal, with the rule of a live capture.</summary>
 /// <param name="holdOff">
@@ -57,6 +60,6 @@ public sealed class TriggerSearch(TriggerKind kind, double level, double hystere
         _wait = holdOff;
         var interval = _lastTick == 0 ? 0 : tick - _lastTick;
         var isEdge = kind is TriggerKind.Rising or TriggerKind.Falling && double.IsFinite(_lastValue);
-        _places.Add(new TriggerPlace(tick, isEdge ? CycleTiming.Crossing(_lastTick, _lastValue, tick, value, level) : tick, interval));
+        _places.Add(new TriggerPlace(tick, isEdge ? -CycleTiming.Crossing(_lastTick - tick, _lastValue, 0, value, level) : 0, interval));
     }
 }

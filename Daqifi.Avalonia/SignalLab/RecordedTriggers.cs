@@ -66,8 +66,7 @@ public sealed class RecordedTriggers
 
         CaptureTrace TraceOf(SignalKey key, RecordedSamples samples, int first, int end)
         {
-            var seconds = new double[end - first];
-            for (var i = 0; i < seconds.Length; i++) { seconds[i] = (samples.Ticks[first + i] - place.ZeroTicks) / TimeSpan.TicksPerSecond; }
+            var seconds = CaptureTrace.SecondsFrom(place.Ticks, place.Early, samples.Ticks.AsSpan(first..end));
             return new CaptureTrace(key, seconds, samples.Values[first..end]);
         }
     }

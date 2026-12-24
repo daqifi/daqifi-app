@@ -32,7 +32,7 @@ public sealed class RecordedTriggerTests
         var expected = Enumerable.Range(0, 100).Select(n => (n + part + 1 / (2 * Math.PI)) / frequency).TakeWhile(t => t < 9.999).ToArray();
         Assert.Equal(expected.Length, triggers.Places.Count);
         Assert.All(expected.Zip(triggers.Places), pair =>
-            Assert.Equal(pair.First, (pair.Second.ZeroTicks - T0) / TimeSpan.TicksPerSecond, 0.00002));
+            Assert.Equal(pair.First, (pair.Second.Ticks - T0 - pair.Second.Early) / TimeSpan.TicksPerSecond, 2e-6));
         Assert.Equal((10_000, 3, 7), (triggers.Samples.Count, Math.Round(triggers.Samples.Minimum, 3), Math.Round(triggers.Samples.Maximum, 3)));
     }
 
@@ -79,6 +79,8 @@ public sealed class RecordedTriggerTests
         Assert.Equal(values[(at - 25)..(at + 75)], capture.Traces[1].Values);
         Assert.InRange(capture.SourceTrace.Seconds[25], 0, 0.001);
         Assert.InRange(capture.SourceTrace.Seconds[24], -0.001, 0);
+        var steps = capture.SourceTrace.Seconds.Zip(capture.SourceTrace.Seconds.Skip(1), (a, b) => b - a);
+        Assert.All(steps, step => Assert.Equal(0.001, step, 1e-12));
         Assert.Equal((place.Ticks, true), (capture.TriggerTicks, capture.IsTriggered));
     }
 
