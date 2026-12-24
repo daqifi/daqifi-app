@@ -131,7 +131,7 @@ internal sealed partial class LoggingRun(
                 // collects the refusals rather than letting the first one decide the outcome (#214).
                 // These loops used to be bare: a device whose transport had gone threw
                 // DeviceNotConnectedException out of this setter, and because the setter is written
-                // both by the toggle's two-way binding AND by the disk-space hard stop's
+                // both by a click on the toggle AND by the disk-space hard stop's
                 // Dispatcher.UIThread.Post, the throw reached the dispatcher and ended the process
                 // mid-session. Same ground as #183, one loop further down.
                 if (CanStartOnDiskSpace(recording: !_isPreview, nameof(IsLogging), out var warningShown))
@@ -262,7 +262,7 @@ internal sealed partial class LoggingRun(
         LoggingManager.Instance.DiscardPreparedApplicationSession();
 
         // A start that could not create its session row reports it here rather than throwing,
-        // because a throw out of this setter travels through the toggle's two-way binding write
+        // because a throw out of this setter travels through the click on the toggle
         // into the dispatcher and ends the process (#183). Put the toggle back to OFF and say
         // why: without this the toggle reads ON, no device is ever told to stream, and the next
         // stop silently discards a run that never happened.

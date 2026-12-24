@@ -4,6 +4,7 @@
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:local="using:Daqifi.Desktop.View.Flyouts"
+             xmlns:view="using:Daqifi.Desktop.View"
              x:DataType="vm:DaqifiViewModel"
              x:CompileBindings="True"
              Background="{DynamicResource SurfaceRaised}"
@@ -55,11 +56,11 @@
                     <StackPanel>
                         <TextBlock Text="MODE" Classes="drawerSectionLabel"/>
 
-                        <ComboBox AutomationProperties.Name="Display mode"
-                                  HorizontalAlignment="Stretch"
-                                  FontSize="12"
-                                  ItemsSource="{Binding Plotter.DisplayChoices}"
-                                  SelectedItem="{Binding Plotter.Display, Mode=TwoWay}"/>
+                        <view:DrawerComboBox AutomationProperties.Name="Display mode"
+                                             HorizontalAlignment="Stretch"
+                                             FontSize="12"
+                                             ItemsSource="{Binding Plotter.DisplayChoices}"
+                                             SelectedItem="{Binding Plotter.Display, Mode=TwoWay}"/>
                     </StackPanel>
                 </Border>
 
@@ -69,11 +70,11 @@
                     <StackPanel>
                         <TextBlock Text="TIME WINDOW" Classes="drawerSectionLabel"/>
 
-                        <ComboBox AutomationProperties.Name="Time window"
-                                  HorizontalAlignment="Stretch"
-                                  FontSize="12"
-                                  ItemsSource="{Binding Plotter.TimeWindows}"
-                                  SelectedItem="{Binding Plotter.TimeWindow, Mode=TwoWay}"/>
+                        <view:DrawerComboBox AutomationProperties.Name="Time window"
+                                             HorizontalAlignment="Stretch"
+                                             FontSize="12"
+                                             ItemsSource="{Binding Plotter.TimeWindows}"
+                                             SelectedItem="{Binding Plotter.TimeWindow, Mode=TwoWay}"/>
                     </StackPanel>
                 </Border>
 
@@ -84,12 +85,12 @@
                     <StackPanel>
                         <TextBlock Text="TIME LABELS" Classes="drawerSectionLabel"/>
 
-                        <ComboBox AutomationProperties.Name="Time labels"
-                                  HorizontalAlignment="Stretch"
-                                  FontSize="12"
-                                  IsEnabled="{Binding !Plotter.IsSweep}"
-                                  ItemsSource="{Binding Plotter.TimeLabelChoices}"
-                                  SelectedItem="{Binding Plotter.TimeLabels, Mode=TwoWay}"/>
+                        <view:DrawerComboBox AutomationProperties.Name="Time labels"
+                                             HorizontalAlignment="Stretch"
+                                             FontSize="12"
+                                             IsEnabled="{Binding !Plotter.IsSweep}"
+                                             ItemsSource="{Binding Plotter.TimeLabelChoices}"
+                                             SelectedItem="{Binding Plotter.TimeLabels, Mode=TwoWay}"/>
                     </StackPanel>
                 </Border>
 

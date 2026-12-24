@@ -1,7 +1,10 @@
+using Daqifi.Desktop.Common.Loggers;
+
 namespace Daqifi.Desktop.UpdateVersion;
 
 /// <summary>
-/// The last step of "Restart to update": starts the updater, closes the app's logging, and exits.
+/// The last step of "Restart to update": starts the updater, does the work of a quit, closes the
+/// app's logging, and exits.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -21,19 +24,31 @@ namespace Daqifi.Desktop.UpdateVersion;
 public static class UpdaterHandOff
 {
     /// <summary>
-    /// Starts the updater, then closes logging, then exits. If the updater does not start, nothing
-    /// else occurs: the exception goes to the caller, and the app and its logging continue.
+    /// Starts the updater, then does the work of a quit, then closes logging, then exits. If the
+    /// updater does not start, nothing else occurs: the exception goes to the caller, and the app and
+    /// its logging continue.
     /// </summary>
     /// <param name="startUpdater">Starts the updater, which waits for this process to exit. Throws if it cannot start it.</param>
+    /// <param name="beforeExit">Stops and disconnects the devices. The main window does not close, so its own quit does not run.</param>
     /// <param name="closeLogging">Ends the error-reporting session and sends the pending reports.</param>
     /// <param name="exit">Exits the process.</param>
-    public static void Run(Action startUpdater, Action closeLogging, Action exit)
+    public static void Run(Action startUpdater, Action beforeExit, Action closeLogging, Action exit)
     {
         startUpdater();
 
         // The updater runs now and waits for this process, so the app must exit whatever happens
-        // here. The logging that failed is the only place to report it to, and a session that does
-        // not end only shows in Sentry as abnormal, as before.
+        // here.
+        try
+        {
+            beforeExit();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Error(ex, "Could not stop the devices before the restart to update");
+        }
+
+        // The logging that failed is the only place to report it to, and a session that does not end
+        // only shows in Sentry as abnormal, as before.
         try
         {
             closeLogging();

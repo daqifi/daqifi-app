@@ -666,11 +666,18 @@ public class DaqifiSettings
     /// </param>
     internal static string DescribeQuarantineForUser(string quarantinePath, bool replacementWritten) =>
         replacementWritten
-            ? $"Your export settings could not be read, so the damaged file was moved to {quarantinePath}. " +
+            ? $"Your settings could not be read, so the damaged file was moved to {quarantinePath}. " +
+              $"{WhatWentWithTheFile} " +
               $"The CSV delimiter has been reset to \"{DefaultCsvDelimiter}\"."
-            : $"Your export settings could not be read, so the damaged file was moved to {quarantinePath}. " +
+            : $"Your settings could not be read, so the damaged file was moved to {quarantinePath}. " +
+              $"{WhatWentWithTheFile} " +
               $"The CSV delimiter is \"{DefaultCsvDelimiter}\" for this session, but a replacement settings " +
               "file could not be written — check that DAQiFi can write to its data folder.";
+
+    /// <summary>What the damaged file held besides the CSV delimiter. A new setting in the file belongs here too.</summary>
+    private const string WhatWentWithTheFile =
+        "The channel names, scaling, colors and sample rates you set are gone. " +
+        "So are the recent WiFi devices and any choice about beta updates.";
 
     /// <summary>
     /// Renames the damaged settings file out of the way.
@@ -685,8 +692,8 @@ public class DaqifiSettings
     /// was moved aside; <c>null</c> when there is nothing to report.
     /// </summary>
     /// <remarks>
-    /// One-shot — reading it clears it. The user needs telling once why their delimiter changed
-    /// and where their old file went; repeating it every time the pane opens would be noise they
+    /// One-shot — reading it clears it. The user needs telling once why their channel settings
+    /// and delimiter changed and where their old file went; repeating it every time the pane opens would be noise they
     /// cannot dismiss. Downstream addition, so no <c>@port</c> marker.
     /// </remarks>
     internal string? TakeQuarantineNotice() => Interlocked.Exchange(ref _pendingQuarantineNotice, null);
