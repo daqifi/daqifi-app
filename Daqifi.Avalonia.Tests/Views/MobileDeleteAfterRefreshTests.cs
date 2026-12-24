@@ -1,6 +1,7 @@
 using System.Reflection;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Loggers;
 using Daqifi.Avalonia.Views.Mobile;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -174,6 +175,76 @@ public sealed class MobileDeleteAfterRefreshTests : IDisposable
                      await _ui.Get(() => appLogs.StatusMessage));
     }
 
+    /// <summary>
+    /// The user can open IN THIS APP while the SD CARD half imports, and the list shows the session
+    /// after its first batch. A delete then took the row away, and the next batch failed with a
+    /// foreign key error. Both deletes are refused, and the import goes on.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "Wait for the import to finish before deleting all sessions.")]
+    [InlineData(false, "Wait for the import to finish before deleting this session.")]
+    public async Task Delete_OfTheSessionThatAnImportWrites_IsRefusedAndTheImportGoesOn(bool deleteAll, string refusal)
+    {
+        var store = new ImportedSessionStore(TestDatabase.Contexts(DatabasePath), new RecordingAppLogger());
+        var gate = new SessionStoreGate();
+        using var claim = gate.TryBeginImport();
+        using var lease = store.HoldLease();
+        var imported = store.Create("SD Import - log_1", Start);
+        store.CommitBatch(imported, Samples(imported.ID, Start, 10), CancellationToken.None);
+        var appLogs = await OpenAsync(gate);
+        var row = await _ui.Get(() => appLogs.Sessions.Single());
+
+        var asked = await DeleteAndAcceptAsync(appLogs, deleteAll ? null : row);
+
+        Assert.Null(Record.Exception(() =>
+            store.CommitBatch(imported, Samples(imported.ID, Start.AddMinutes(1), 10), CancellationToken.None)));
+        Assert.False(asked, "the app asked before it refused");
+        Assert.Equal([imported.ID], StoredIds());
+        Assert.Equal(refusal, await _ui.Get(() => appLogs.StatusMessage));
+    }
+
+    /// <summary>
+    /// A delete of one session waits only for the import that writes that session: an import of
+    /// another file does not stop it. A row that an app that stopped left as "importing" can go too.
+    /// </summary>
+    [Theory]
+    [InlineData(true, SessionStatus.Complete)]
+    [InlineData(false, SessionStatus.Importing)]
+    public async Task Delete_OfASessionThatNoImportWrites_StillDeletesIt(bool importRuns, SessionStatus status)
+    {
+        Store(1, "Session_1", Start, samples: 10);
+        Execute($"UPDATE Sessions SET Status = {(int)status};");
+        var gate = new SessionStoreGate();
+        using var claim = importRuns ? gate.TryBeginImport() : null;
+        var appLogs = await OpenAsync(gate);
+        var row = await _ui.Get(() => appLogs.Sessions.Single());
+        Assert.Equal(status, row.Status);
+
+        Assert.True(await DeleteAndAcceptAsync(appLogs, row));
+
+        Assert.Empty(StoredIds());
+        Assert.Equal("Session deleted.", await _ui.Get(() => appLogs.StatusMessage));
+    }
+
+    /// <summary>An import that starts while DELETE ALL asks stops it too, as a recording does.</summary>
+    [Fact]
+    public async Task DeleteAll_WhenAnImportStartsWhileTheConfirmIsOpen_IsRefusedAndDeletesNothing()
+    {
+        Store(1, "Session_1", Start, samples: 10);
+        var gate = new SessionStoreGate();
+        var appLogs = await OpenAsync(gate);
+
+        var deleteAll = await _ui.Get(() => appLogs.DeleteAllCommand.ExecuteAsync(null));
+        await WaitUntilAsync(() => appLogs.ConfirmOverlay.IsOpen, "the confirm never opened");
+        using var claim = gate.TryBeginImport();
+        await _ui.Run(() => appLogs.ConfirmOverlay.AffirmativeCommand.Execute(null));
+        await deleteAll.WaitAsync(Timeout);
+
+        Assert.Equal([1], StoredIds());
+        Assert.Equal("Wait for the import to finish before deleting all sessions.",
+                     await _ui.Get(() => appLogs.StatusMessage));
+    }
+
     [Fact]
     public async Task Delete_WhenAnotherWriterReplacesTheRecordingWhileTheConfirmIsOpen_KeepsAndListsTheReplacement()
     {
@@ -225,6 +296,22 @@ public sealed class MobileDeleteAfterRefreshTests : IDisposable
     }
 
     /// <summary>
+    /// Runs the delete of <paramref name="row"/>, or DELETE ALL for null, and accepts the confirm if it opens.
+    /// </summary>
+    /// <returns>Whether the confirm opened.</returns>
+    private async Task<bool> DeleteAndAcceptAsync(LoggedSessionsMobileViewModel appLogs, LoggingSession? row)
+    {
+        var delete = await _ui.Get(() => row is null
+            ? appLogs.DeleteAllCommand.ExecuteAsync(null)
+            : appLogs.DeleteSessionCommand.ExecuteAsync(row));
+        await WaitUntilAsync(() => delete.IsCompleted || appLogs.ConfirmOverlay.IsOpen, "the delete did not start");
+        var asked = !delete.IsCompleted;
+        if (asked) { await _ui.Run(() => appLogs.ConfirmOverlay.AffirmativeCommand.Execute(null)); }
+        await delete.WaitAsync(Timeout);
+        return asked;
+    }
+
+    /// <summary>
     /// The viewer as <c>ViewSession</c> leaves it before its first await. The load itself is not run:
     /// it ends in <c>Dispatcher.UIThread.InvokeAsync</c>, which this test host never pumps.
     /// </summary>
@@ -253,9 +340,9 @@ public sealed class MobileDeleteAfterRefreshTests : IDisposable
     }
 
     /// <summary>The real APP LOGS view model over the test's SQLite file, with its first load finished.</summary>
-    private async Task<LoggedSessionsMobileViewModel> OpenAsync()
+    private async Task<LoggedSessionsMobileViewModel> OpenAsync(SessionStoreGate? gate = null)
     {
-        var appLogs = await _ui.Get(() => new LoggedSessionsMobileViewModel(ReadStored, _ui.Run));
+        var appLogs = await _ui.Get(() => new LoggedSessionsMobileViewModel(ReadStored, _ui.Run, sessionStore: gate));
         typeof(LoggedSessionsMobileViewModel)
             .GetField("_repository", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(appLogs, new SessionDataRepository(TestDatabase.Contexts(DatabasePath), new RecordingAppLogger()));
@@ -290,22 +377,22 @@ public sealed class MobileDeleteAfterRefreshTests : IDisposable
     {
         using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
         context.Sessions.Add(new LoggingSession(id, name) { SessionStart = start, SampleCount = samples });
-        for (var i = 0; i < samples; i++)
-        {
-            context.Samples.Add(new DataSample
-            {
-                LoggingSessionID = id,
-                DeviceName = "Nq1",
-                DeviceSerialNo = "SERIAL-A",
-                ChannelName = "AI0",
-                Color = "#FFD32F2F",
-                Type = Daqifi.Core.Channel.ChannelType.Analog,
-                Value = i,
-                TimestampTicks = start.Ticks + i * TimeSpan.TicksPerSecond,
-            });
-        }
+        context.Samples.AddRange(Samples(id, start, samples));
         context.SaveChanges();
     }
+
+    private static List<DataSample> Samples(int sessionId, DateTime start, int count) =>
+        Enumerable.Range(0, count).Select(i => new DataSample
+        {
+            LoggingSessionID = sessionId,
+            DeviceName = "Nq1",
+            DeviceSerialNo = "SERIAL-A",
+            ChannelName = "AI0",
+            Color = "#FFD32F2F",
+            Type = Daqifi.Core.Channel.ChannelType.Analog,
+            Value = i,
+            TimestampTicks = start.Ticks + i * TimeSpan.TicksPerSecond,
+        }).ToList();
 
     private void Execute(string sql)
     {
