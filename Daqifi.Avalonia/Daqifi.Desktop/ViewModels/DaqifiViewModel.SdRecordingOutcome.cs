@@ -64,7 +64,7 @@ public partial class DaqifiViewModel
         // The next run, or the notice's close button, ends the question: see DismissRecordingOutcome.
         _sdRecordingConfirmation?.Cancel();
         var cancellation = _sdRecordingConfirmation = new CancellationTokenSource();
-        _ = FollowSdRecordingAsync(closed.Devices, cancellation.Token, confirmed =>
+        _ = FollowSdRecordingAsync(closed.Devices, cancellation.Token, (confirmed, endedEarly) =>
         {
             if (generation != _recordingOutcomeGeneration)
             {
@@ -72,10 +72,12 @@ public partial class DaqifiViewModel
             }
 
             SetRecordingOutcome(
-                confirmed ? SdCardLogStoppedNotice(closed.Devices.Count, closed.Duration) : SdCardNotConfirmedNotice,
-                warning: !confirmed,
+                !confirmed ? SdCardNotConfirmedNotice
+                : endedEarly is { } early ? SdCardLogEndedEarlyNotice(early.Length, closed.Devices.Count > 1 ? early.Device.DeviceDisplayName : null)
+                : SdCardLogStoppedNotice(closed.Devices.Count, closed.Duration),
+                warning: !confirmed || endedEarly is not null,
                 session: null);
-            RecordingOutcomeDevice = closed.Devices[0];
+            RecordingOutcomeDevice = endedEarly?.Device ?? closed.Devices[0];
         });
     }
 
@@ -94,25 +96,47 @@ public partial class DaqifiViewModel
     }
 
     /// <summary>
-    /// Hands <paramref name="onAnswer"/> whether every device confirmed the end of its log. Never
+    /// What the desktop's notice and the phone's status line say when the device ended the log by
+    /// itself before the stop. The time is at most what the log holds: the device waits 60 s for a
+    /// card that it can write to, and counts that time too.
+    /// </summary>
+    /// <param name="device">Its name, when more than one device logged.</param>
+    internal static string SdCardLogEndedEarlyNotice(TimeSpan recorded, string? device = null) =>
+        $"{device ?? "The device"} ended the log on its SD card by itself, before the stop. " +
+        $"The log holds at most the first {LoggingSession.FormatDuration(recorded)}. " +
+        "Check that the card is in the device and has free space. To get the log, open Logged Data, DAQiFi SD CARD.";
+
+    /// <summary>
+    /// Hands <paramref name="onAnswer"/> whether every device confirmed the end of its log, and the
+    /// device whose log ended the earliest by itself, if one did. Never
     /// throws: it runs unawaited. As in <see cref="FollowRecordingSaveAsync"/>, the continuation
     /// comes back to the caller's thread.
     /// </summary>
     private static async Task FollowSdRecordingAsync(
-        IReadOnlyList<IStreamingDevice> devices, CancellationToken cancellationToken, Action<bool> onAnswer)
+        IReadOnlyList<IStreamingDevice> devices, CancellationToken cancellationToken,
+        Action<bool, (IStreamingDevice Device, TimeSpan Length)?> onAnswer)
     {
         bool confirmed;
+        (IStreamingDevice Device, TimeSpan Length)? endedEarly = null;
         try
         {
             var answers = await Task.WhenAll(devices.Select(d => d.ConfirmSdCardLoggingStoppedAsync(cancellationToken)));
             confirmed = answers.All(answer => answer);
+            if (confirmed)
+            {
+                var lengths = await Task.WhenAll(devices.Select(d => d.FindEarlySdLogEndAsync(cancellationToken)));
+                endedEarly = devices.Zip(lengths)
+                    .Where(log => log.Second is not null)
+                    .Select(log => ((IStreamingDevice Device, TimeSpan Length)?)(log.First, log.Second!.Value))
+                    .MinBy(log => log!.Value.Length);
+            }
         }
         catch (Exception)
         {
             confirmed = false;
         }
 
-        onAnswer(confirmed);
+        onAnswer(confirmed, endedEarly);
     }
 
     /// <summary>
