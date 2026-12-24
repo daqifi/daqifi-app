@@ -788,7 +788,8 @@
                                              AutomationProperties.Name="Sampling frequency in hertz"
                                              Classes="drawerTextBox"
                                              TextAlignment="Center"
-                                             FontSize="16"/>
+                                             FontSize="16"
+                                             views:KeptNumber.ShowOnLeave="True"/>
                                 </Border>
                                 <Slider AutomationProperties.Name="Sampling frequency" Grid.Column="1"
                                         x:Name="FrequencySlider"

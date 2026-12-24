@@ -929,7 +929,8 @@
                                                  FontSize="14"
                                                  Height="32"
                                                  VerticalContentAlignment="Center"
-                                                 CaretBrush="{DynamicResource TextPrimary}"/>
+                                                 CaretBrush="{DynamicResource TextPrimary}"
+                                                 views:KeptNumber.ShowOnLeave="True"/>
                                     </DockPanel>
                                 </Border>
                                 <TextBlock FontSize="10"

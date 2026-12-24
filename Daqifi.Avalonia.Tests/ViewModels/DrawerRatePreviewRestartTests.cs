@@ -86,6 +86,18 @@ public sealed class DrawerRatePreviewRestartTests : IDisposable
         Assert.Empty(_commands);
     }
 
+    /// <summary>The device would hold the number to the rate it has, so that is not a change either.</summary>
+    [Fact]
+    public void A_rate_past_the_limit_of_a_device_at_its_limit_does_not_restart_the_preview()
+    {
+        var (_, pane) = PreviewWithDrawerOpen();
+        _device.StreamingFrequency = _device.MaxStreamingFrequency;
+
+        pane.FrequencyHz = 60000;
+
+        Assert.Empty(_commands);
+    }
+
     /// <summary>
     /// The issue's second check: the control is open in a preview, and locked with the recording
     /// hint while REC is on. Each move is announced, so the bound control follows it.

@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:Daqifi.Avalonia.Views"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:conv="using:Daqifi.Desktop.Converters"
@@ -378,7 +379,8 @@
                                    Text="{Binding SamplingFrequencyInput}"
                                    Width="88"
                                    TextAlignment="Right"
-                                   VerticalContentAlignment="Center"/>
+                                   VerticalContentAlignment="Center"
+                                   views:KeptNumber.ShowOnLeave="True"/>
                           <TextBlock Grid.Column="3"
                                      Text="Hz"
                                      Foreground="{DynamicResource TextTertiary}"
@@ -544,7 +546,8 @@
                          Width="88"
                          TextAlignment="Right"
                          VerticalContentAlignment="Center"
-                         Margin="12,0,0,0"/>
+                         Margin="12,0,0,0"
+                         views:KeptNumber.ShowOnLeave="True"/>
                 <TextBlock Grid.Column="2"
                            Text="Hz"
                            Foreground="{DynamicResource TextTertiary}"

@@ -111,8 +111,9 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
     /// <summary>
     /// Sampling frequency (Hz) of the new-profile form: its FREQ box, and the slider at the nearest
-    /// stop. Held to 1 Hz .. <see cref="NewProfileMaxFrequency"/>; a held value is announced, so
-    /// the box shows the rate the form keeps, not the number that was typed (issue #798).
+    /// stop. Held to 1 Hz .. <see cref="NewProfileMaxFrequency"/>. When the
+    /// user leaves the box, it shows the rate the form keeps, not the number that was typed (issue
+    /// #798, <see cref="Daqifi.Avalonia.Views.KeptNumber"/>).
     /// </summary>
     public int NewProfileFrequency
     {

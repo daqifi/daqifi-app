@@ -173,8 +173,9 @@ public partial class ProfileDevice : ObservableObject
     /// </summary>
     /// <remarks>
     /// The box does not raise the ceiling; a matched connected board does, see
-    /// <see cref="MaxSamplingFrequency"/>. A held value is announced, so the box shows the rate
-    /// the profile keeps, not the number that was typed.
+    /// <see cref="MaxSamplingFrequency"/>. When the user leaves the box, it shows the rate
+    /// the profile keeps, not the number that was typed
+    /// (<see cref="Daqifi.Avalonia.Views.KeptNumber"/>).
     /// </remarks>
     // Downstream-only: no upstream counterpart.
     public int SamplingFrequencyInput
