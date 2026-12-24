@@ -55,6 +55,9 @@ Four rules hold the design together:
 - The time zero is the place where the signal meets the level, interpolated between two samples.
 - A capture never joins two runs, and it has only the channels of one device: two devices have two clocks.
 - When the signal fires faster than the user can see, some triggers are left out, but no picture is old.
+- The user can keep a capture, or write it to a CSV file. A kept capture is one file in the folder `Captures` of
+  the app data, with the names, colours and units that it had. It opens also when its channels are off, says
+  KEPT, and the play button goes back to the stream.
 
 ### The cursors
 

@@ -153,6 +153,7 @@ internal static partial class HeadlessBench
             PumpFor(TimeSpan.FromMilliseconds(300));
             Capture(settingsHost, "lab-9-capture-settings");
             settingsHost.Close();
+            CheckKeptCaptures(main, lab.Capture);
             CheckLongestCapture();
 
             lab.IsOpen = false;
@@ -191,6 +192,32 @@ internal static partial class HeadlessBench
             CheckLoggedCursors(main, shell);
             CheckRecordedLabOnPhone(shell.LoggedData.LoggingSessions);
         }
+    }
+
+    /// <summary>Keeps the capture that shows, and opens it again as one that is not of the stream.</summary>
+    private static void CheckKeptCaptures(Window main, CaptureViewModel capture)
+    {
+        var list = new Window { Width = 300, Height = 300, Content = new KeptCapturesView { DataContext = capture.Kept, Width = 270 } };
+        list.Show();
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        Capture(list, "lab-kept-none");
+        for (var i = 1; i <= 2; i++)
+        {
+            capture.Kept.KeepCommand.Execute(null);
+            PumpUntil(() => capture.Kept.Items.Count == i, TimeSpan.FromSeconds(5));
+            PumpFor(TimeSpan.FromSeconds(1));
+        }
+
+        capture.Kept.DeleteCommand.Execute(capture.Kept.Items[1]);
+        capture.Kept.OpenCommand.Execute(capture.Kept.Items[0]);
+        PumpUntil(() => capture.IsKept, TimeSpan.FromSeconds(5));
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        Capture(list, "lab-kept-list");
+        list.Close();
+        var shot = Capture(main, "lab-kept-open");
+        Step(1, "LAB-LOOK", "kept", FitsInWindow(main, out var where) && capture is { Status: "KEPT", Kept.Items.Count: 2 }, $"{capture.Status}; {where}", shot, 0);
+        capture.ToggleRunCommand.Execute(null);
+        PumpUntil(() => capture.HasResult, TimeSpan.FromSeconds(5));
     }
 
     /// <summary>The phone view of the spectrum: upright, on its side, and beside a trace. No device: the
