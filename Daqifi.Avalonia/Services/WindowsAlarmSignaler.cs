@@ -57,6 +57,10 @@ internal sealed class WindowsAlarmSignaler : DesktopAlarmSignaler
         Queue(() =>
         {
             var data = NewData();
+            // The empty text takes the notification away. If only the icon goes, it stays on the screen and in the
+            // notification center, and a click on it does nothing.
+            data.uFlags = NativeMethods.NIF_INFO;
+            NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_MODIFY, ref data);
             NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_DELETE, ref data);
         });
     }
@@ -99,8 +103,18 @@ internal sealed class WindowsAlarmSignaler : DesktopAlarmSignaler
         cbSize = (uint)Marshal.SizeOf<NotifyIconData>(), hWnd = _handle, uID = 1, szTip = "", szInfo = "", szInfoTitle = "",
     };
 
-    /// <summary>The fields have a fixed size, with a zero at the end.</summary>
-    private static string Cut(string text, int size) => text.Length < size ? text : string.Concat(text.AsSpan(0, size - 2), "…");
+    /// <summary>
+    /// The fields have a fixed size, with a zero at the end. Never cuts between the two halves of an emoji: Windows
+    /// shows no notification at all for a title with one half.
+    /// </summary>
+    internal static string Cut(string text, int size)
+    {
+        if (text.Length < size) { return text; }
+
+        var length = size - 2;
+        if (char.IsHighSurrogate(text[length - 1])) { length--; }
+        return string.Concat(text.AsSpan(0, length), "…");
+    }
 
     /// <summary>NOTIFYICONDATAW of shellapi.h.</summary>
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
