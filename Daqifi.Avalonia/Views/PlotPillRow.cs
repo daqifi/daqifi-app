@@ -22,7 +22,24 @@ public sealed class PlotPillRow : Panel
     public static readonly AttachedProperty<bool> IsKeptProperty =
         AvaloniaProperty.RegisterAttached<PlotPillRow, Control, bool>("IsKept");
 
-    static PlotPillRow() => AffectsParentMeasure<PlotPillRow>(IsKeptProperty);
+    /// <summary>
+    /// What the last child shows now. A change makes the row look at the room again. The child cannot tell the
+    /// row: in a narrow window it has more in it and the same width, so its parent is not measured again.
+    /// </summary>
+    public static readonly StyledProperty<string?> ContentsProperty =
+        AvaloniaProperty.Register<PlotPillRow, string?>(nameof(Contents));
+
+    static PlotPillRow()
+    {
+        AffectsParentMeasure<PlotPillRow>(IsKeptProperty);
+        AffectsMeasure<PlotPillRow>(ContentsProperty);
+    }
+
+    public string? Contents
+    {
+        get => GetValue(ContentsProperty);
+        set => SetValue(ContentsProperty, value);
+    }
 
     public static bool GetIsKept(Control control) => control.GetValue(IsKeptProperty);
 

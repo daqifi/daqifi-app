@@ -53,6 +53,23 @@ public class PlotPillRowTests
         Assert.False(_near.IsVisible);
     }
 
+    /// <summary>LIVE comes into a row that is full: the rest cannot get wider, and the tool must still go.</summary>
+    [Fact]
+    public void Tool_goes_when_the_rest_gets_more_in_the_same_width()
+    {
+        var live = new Border { Width = 50, Height = 44, IsVisible = false };
+        var rest = new DockPanel { Children = { live, new Border { Width = 66, Height = 44 } } };
+        var row = new PlotPillRow { Children = { _near, rest }, Contents = "REC" };
+        Lay(row, 116);
+        Assert.True(_near.IsVisible);
+
+        live.IsVisible = true;
+        row.Contents = "LIVE REC";
+        Lay(row, 116);
+        Assert.False(_near.IsVisible);
+        Assert.Equal(116, rest.Bounds.Width);
+    }
+
     private PlotPillRow Row() => new() { Children = { _far, _near, _rest } };
 
     private static void Lay(PlotPillRow row, double available)

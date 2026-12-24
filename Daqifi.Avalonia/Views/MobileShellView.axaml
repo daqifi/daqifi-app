@@ -910,6 +910,16 @@
 				     ellipsis in a small window and does not move REC off the screen (#1302). -->
 				<!-- PlotPillRow: the tools before REC show only when there is room for them too. -->
 				<views:PlotPillRow x:Name="RecRow" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,0">
+				<views:PlotPillRow.Contents>
+					<!-- LIVE, REC with its time, the result, and the text size. -->
+					<MultiBinding StringFormat="{}{0} {1} {2} {3} {4}">
+						<Binding Path="#Plot.IsFrozen" />
+						<Binding Path="ShowRecordToggle" />
+						<Binding Path="ShowRecordingIndicator" />
+						<Binding Path="RecordingOutcome" />
+						<Binding Path="$parent[views:MobileShellView].BodyFontSize" />
+					</MultiBinding>
+				</views:PlotPillRow.Contents>
 				<Panel views:PlotPillRow.IsKept="{Binding SignalLab.IsOpen}">
 				<Panel Classes="labPillHost" Classes.on="{Binding SignalLab.IsOpen}"
 				       Classes.noData="{Binding StallWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
