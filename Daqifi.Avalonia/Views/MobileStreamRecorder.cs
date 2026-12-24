@@ -209,7 +209,7 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
             }
 
             using var context = _contexts().CreateDbContext();
-            var committed = context.Samples.LongCount(s => s.LoggingSessionID == session.ID);
+            var committed = SampleChunkStore.CountSamples(context, session.ID);
             return new RecordingResult(session.Name, committed, null);
         }
         catch (Exception ex)

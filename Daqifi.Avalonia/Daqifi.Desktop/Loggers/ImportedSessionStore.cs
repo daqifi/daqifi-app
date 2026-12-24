@@ -291,6 +291,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
             using var context = loggingContext.CreateDbContext();
             using var transaction = context.Database.BeginTransaction();
 
+            SampleChunkStore.Delete(context.Database.GetDbConnection(), session.ID);
             context.Samples.Where(s => s.LoggingSessionID == session.ID).ExecuteDelete();
             context.SessionDeviceMetadata.Where(m => m.LoggingSessionID == session.ID).ExecuteDelete();
             context.Sessions.Where(s => s.ID == session.ID).ExecuteDelete();
