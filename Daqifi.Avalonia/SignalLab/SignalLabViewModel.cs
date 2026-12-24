@@ -118,6 +118,9 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     private SignalKey? _chosen;
     private bool _isSyncing;
 
+    /// <summary>False when the lab selected the signal: the one of the user went away, or came back.</summary>
+    private bool _isSelectedByUser;
+
     /// <param name="engine">The engine that gets the samples of the app.</param>
     /// <param name="traces">The live graph, for the math channels.</param>
     /// <param name="store">Where the settings are kept, or null to keep nothing.</param>
@@ -341,7 +344,8 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
 
     partial void OnSelectedSignalChanged(LabSignal? value)
     {
-        if (!_isSyncing && value is not null) { _chosen = value.Identity; }
+        _isSelectedByUser = !_isSyncing;
+        if (_isSelectedByUser && value is not null) { _chosen = value.Identity; }
         ShowCurrent();
     }
 
@@ -353,7 +357,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     private void ShowCurrent()
     {
         // The new one first: the engine forgets its samples when it has no task.
-        if (IsOpen) { Current.Show(SelectedSignal, isChosen: SelectedSignal?.Identity == _chosen); }
+        if (IsOpen) { Current.Show(SelectedSignal, _isSelectedByUser); }
         foreach (var tool in Tools)
         {
             if (!IsOpen || tool != Current) { tool.Hide(); }

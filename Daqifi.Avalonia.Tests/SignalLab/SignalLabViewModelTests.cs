@@ -313,7 +313,15 @@ public sealed class SignalLabViewModelTests : IDisposable
         Assert.Null(_lab.Capture.Level);
         Send(_lab.SelectedSignal!.Key, Signals.Sine(5000, 1000, 50, 3), from: 100_000_000);
         Eventually(() => _lab.Capture.Status == "DONE");
-        Assert.Equal("AI0", _lab.Capture.Capture!.Source.Name);
+        picture = _lab.Capture.Capture;
+        Assert.Equal("AI0", picture!.Source.Name);
+
+        // The first channel comes back. That must not take the new picture away.
+        _lab.SetChannels(_channels);
+        _lab.Refresh();
+        Assert.Equal("AI1", _lab.SelectedSignal!.Name);
+        Assert.Same(picture, _lab.Capture.Capture);
+        Assert.Equal("HELD", _lab.Capture.Status);
     }
 
     [Fact]
