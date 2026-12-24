@@ -288,7 +288,7 @@ public sealed class ChunkedRecordingReadTests : IDisposable
 
         Assert.Equal([Rows], context.Sessions.AsNoTracking().Select(s => s.ID));
         Assert.Equal(0, context.SessionDeviceMetadata.Count(m => m.LoggingSessionID == Chunks));
-        Assert.Equal(12_000, context.Samples.Count());
+        Assert.Equal(12_000, context.Samples.Count(s => s.LoggingSessionID == Rows)); // the marker of the other one goes later
         Assert.Empty(SampleChunkStore.ReadSessionIds(context));
         Assert.Empty(SampleChunkStore.ReadTotals(context.Database.GetDbConnection()));
     }
