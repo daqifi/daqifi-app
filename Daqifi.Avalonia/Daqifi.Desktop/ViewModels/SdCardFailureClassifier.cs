@@ -182,9 +182,8 @@ public static class SdCardFailureClassifier
     /// exception does not carry one, and Import All prints each distinct guidance sentence once.
     /// </remarks>
     internal const string LOCAL_DISK_FULL_GUIDANCE =
-        "The disk on this computer is full, so the import could not finish. Samples saved " +
-        "before that may remain in a session marked as an incomplete import. Make space on the " +
-        "disk, then import the file again.";
+        "The disk on this computer is full, so the import could not finish. " + SAMPLES_MAY_REMAIN +
+        "Make space on the disk, then import the file again.";
 
     /// <summary>
     /// Guidance for an import that failed because the app's database on this computer refused the
@@ -194,9 +193,15 @@ public static class SdCardFailureClassifier
     /// </summary>
     internal const string LOCAL_DATABASE_GUIDANCE =
         "The app could not write to its database on this computer, so the import could not " +
-        "finish. Samples saved before that may remain in a session marked as an incomplete " +
-        "import. Make sure that the disk has free space and that the app's data folder is not " +
-        "read-only, then import the file again.";
+        "finish. " + SAMPLES_MAY_REMAIN + "Make sure that the disk has free space and that the " +
+        "app's data folder is not read-only, then import the file again.";
+
+    /// <summary>
+    /// The part of the two texts above that <see cref="SdCardImportReport"/> takes out when it says
+    /// which part of the log is saved (#1478).
+    /// </summary>
+    internal const string SAMPLES_MAY_REMAIN =
+        "Samples saved before that may remain in a session marked as an incomplete import. ";
 
     /// <summary>SQLite's primary result code for "database or disk is full".</summary>
     private const int SQLITE_FULL = 13;

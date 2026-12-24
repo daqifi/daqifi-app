@@ -812,7 +812,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// <remarks>
     /// Batches commit as they go, and what they committed stays: the source log is usually damaged in a
     /// way a re-import cannot get past, and destroying the prefix would be the one outcome the user
-    /// cannot undo. What must not survive is the session pretending to be finished.
+    /// cannot undo. What must not survive is the session pretending to be finished. The caller gets the
+    /// session that stays with the exception (<see cref="KeptImport"/>).
     /// </remarks>
     private void EndUnfinished(
         Exception ex, SdCardSampleWriter writer, SdCardLogSession logSession, LoggingSession session,
@@ -848,8 +849,11 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             $"SD card import of '{logSession.FileName}' failed after {writer.Written} samples; " +
             $"session {session.ID} keeps them and is flagged as an incomplete import");
         writer.ListChannels(RateOf(logSession, rate));
-        _sessions.Finish(
-            session, writer.Written, SessionStatus.ImportFailed, SessionNameFor(session, writer.AnalogSource), writer.RawCounts);
+        if (_sessions.Finish(
+                session, writer.Written, SessionStatus.ImportFailed, SessionNameFor(session, writer.AnalogSource), writer.RawCounts))
+        {
+            KeptImport.Record(ex, session, writer.Written);
+        }
     }
 
     /// <summary>The bits of the digital port that a channel can sit on, for a port of <paramref name="portCount"/> lines.</summary>
