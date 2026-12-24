@@ -140,12 +140,15 @@ public class ConnectionDialogFirmwarePauseTests
         // once the in-flight pass returns. Stands in for the wedged port that made this ordering
         // matter in the first place.
         var passCanFinish = new TaskCompletionSource();
+        var passStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         SetPrivateField(
             viewModelUnderTest,
             "_createWifiFinder",
-            (Func<Daqifi.Core.Device.Discovery.WifiDeviceFinder>)(() => new BlockingWiFiFinder(passCanFinish.Task)));
+            (Func<Daqifi.Core.Device.Discovery.WifiDeviceFinder>)(() => new BlockingWiFiFinder(passCanFinish.Task, passStarted)));
         SetPrivateField(viewModelUnderTest, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
         viewModelUnderTest.StartWiFiDiscovery();
+        // A scan that is stopped before its first pass ends by itself, and then nothing blocks the stop.
+        await passStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
         // The call returns only once the window has suspended on that drain — an async method runs
         // synchronously up to its first real suspension point — so control is back here at a moment
@@ -286,10 +289,11 @@ public class ConnectionDialogFirmwarePauseTests
     /// token while it waits — the wedged-transport case, where cancelling the scan is not enough to
     /// make the stop instant.
     /// </summary>
-    private sealed class BlockingWiFiFinder(Task passCanFinish) : Daqifi.Core.Device.Discovery.WifiDeviceFinder
+    private sealed class BlockingWiFiFinder(Task passCanFinish, TaskCompletionSource? passStarted = null) : Daqifi.Core.Device.Discovery.WifiDeviceFinder
     {
         protected override async Task<IReadOnlyList<Daqifi.Core.Device.Discovery.IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
         {
+            passStarted?.TrySetResult();
             await passCanFinish.ConfigureAwait(false);
             return [];
         }
