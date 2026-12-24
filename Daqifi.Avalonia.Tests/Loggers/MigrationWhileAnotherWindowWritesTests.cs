@@ -329,7 +329,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     {
         StartUpWithSamples();
         Execute("PRAGMA journal_mode = DELETE;");
-        using var other = new SqliteConnection($"Data Source={DatabasePath};Pooling=False");
+        using var other = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
         other.Open();
         using var command = other.CreateCommand();
         command.CommandText = "BEGIN EXCLUSIVE;";
