@@ -310,10 +310,11 @@ with no Windows MSI on purpose must first go on the host's ignore list (see
 Then the two rows of `RUNBOOK-updates.md` that only a published release can exercise (rows 2
 and 10). Start them from an installed version that is **eligible** for the new release:
 
-- A published **prerelease**: start from an older prerelease, for example `4.0.1-beta.1` for
-  `4.0.1-beta.2`, and make sure that "Receive beta updates" is on (Settings → UPDATES). With the
+- A published **prerelease**: start from an older prerelease, for example `4.0.2-beta.1` for
+  `4.1.0-beta.1`, and make sure that "Receive beta updates" is on (Settings → UPDATES). With the
   switch off, as it is in a stable copy until the user turns it on, the app never offers a
-  prerelease, and the rows would fail although the release is good.
+  prerelease, and the rows would fail although the release is good. Versions before 4.0.2-beta.1
+  do not have the switch: there, only a prerelease copy reads prereleases.
 - A published **stable** release: start from the previous stable release, or from a prerelease
   of it.
 

@@ -460,8 +460,9 @@ Do these only after N is published.
    return nothing). Otherwise the app tests the local feed again.
 3. Stop the local feed process, so that a missed variable fails instead of passing.
 4. Start N-1. If N is a pre-release, make sure that "Receive beta updates" is on (Settings →
-   UPDATES): the data folder keeps the choice of an earlier run. Then wait until the update
-   notification shows.
+   UPDATES): the data folder keeps the choice of an earlier run. An N-1 before 4.0.2-beta.1 does
+   not have this switch, and must be a pre-release itself. Then wait until the update notification
+   shows.
 5. Row 2: `uia.ps1 -Press Settings`. Settings → UPDATES must show the release notes of N.
 6. Row 10: `uia.ps1 -Press 'Download update'`, wait for "is ready" (from GitHub this takes
    longer than from the local feed), and `uia.ps1 -Press 'Restart to update'`. Then do the
@@ -474,7 +475,8 @@ Do this if a row after publication fails, or if users report that N breaks the u
 
 - **Do not use the pre-release flag for this.** The app reads GitHub pre-releases when "Receive
   beta updates" is on in Settings. Until the user changes that switch, it is on in a copy whose
-  own version is a pre-release, and off in a stable copy (`UpdateChannel.ReceivesBetas`). A beta
+  own version is a pre-release, and off in a stable copy (`UpdateChannel.ReceivesBetas`). Copies
+  before 4.0.2-beta.1 have no switch: only their own version counts. A beta
   release is a pre-release already, so the flag changes nothing for these users. On a stable
   release, the flag hides N only from copies with the switch off; the others still find it.
 - **Do not make the release a draft again.** Releases in this repository are immutable after
