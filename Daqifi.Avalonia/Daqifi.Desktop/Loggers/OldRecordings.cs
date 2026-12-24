@@ -2,7 +2,9 @@
 
 using System.Diagnostics;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Models;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Daqifi.Desktop.Logger;
@@ -17,6 +19,7 @@ namespace Daqifi.Desktop.Logger;
 /// gone before the next one starts, and SQLite uses their space again.</para>
 /// <para>It waits while the app records, saves or imports, and while another window of the app is open. It pauses in the
 /// middle of a recording too, and goes on from there later, also after the app was closed.</para>
+/// <para>It does nothing in a damaged database (<see cref="IsSound"/>).</para>
 /// </remarks>
 internal static class OldRecordings
 {
@@ -119,7 +122,21 @@ internal static class OldRecordings
     {
         var converter = new RecordingConverter(contexts, logger);
         var (converted, failed) = (0, 0);
-        foreach (var id in ToConvert(contexts))
+        var toConvert = ToConvert(contexts);
+        bool? isSound = null;
+        while (toConvert.Count > 0 && isSound is null)
+        {
+            while (mustWait()) { await Task.Delay(LookInterval, cancellationToken); }
+            isSound = IsSound(contexts, mustWait, cancellationToken);
+        }
+
+        if (isSound == false)
+        {
+            logger.Warning("The database is damaged, so the old recordings are not converted.");
+            return 0;
+        }
+
+        foreach (var id in toConvert)
         {
             ConversionResult result;
             try
@@ -161,6 +178,30 @@ internal static class OldRecordings
             .Where(s => s.PreviousFirstSampleId == null && s.RecordingId != null && s.SampleCount > 0 && s.Status != SessionStatus.Importing)
             .OrderBy(s => s.SampleCount).ThenBy(s => s.ID).Select(s => s.ID).AsEnumerable()
             .Where(id => !compact.Contains(id)).ToList();
+    }
+
+    /// <summary>
+    /// Whether SQLite can follow each table and index. A write in a damaged database can damage more of it, and the user did not
+    /// ask for these writes. Null when the app needed the database before the end.
+    /// </summary>
+    internal static bool? IsSound(IDbContextFactory<LoggingContext> contexts, Func<bool> mustWait, CancellationToken cancellationToken)
+    {
+        using var context = contexts.CreateDbContext();
+        using var stop = new LoggingSessionSampleSource.StopQueryOnCancel(context, () => cancellationToken.IsCancellationRequested || mustWait());
+        using var command = SampleChunkStore.Command(context.Database.GetDbConnection(), "PRAGMA quick_check(1)");
+        try
+        {
+            return command.ExecuteScalar() is "ok";
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == SQLitePCL.raw.SQLITE_INTERRUPT)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return null;
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is SQLitePCL.raw.SQLITE_CORRUPT or SQLitePCL.raw.SQLITE_NOTADB)
+        {
+            return false;
+        }
     }
 
     private static bool AppNeedsDatabase(string path)
