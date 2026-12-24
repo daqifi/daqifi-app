@@ -32,8 +32,8 @@ internal static partial class HeadlessBench
                 NewSample(1, start.AddSeconds(i), i * 0.01, LegendLongName, color: "#FFE53935"),
                 NewSample(1, start.AddSeconds(i), i * 0.02),
             }));
-        return (3 + LaneNameSessions.Length, LegendSeedSamples * 2 + SeedStatsCardFit(db, start)
-            + SeedLaneNames(db, start) + SeedStatsNameFit(db, start));
+        return (4 + LaneNameSessions.Length, LegendSeedSamples * 2 + SeedStatsCardFit(db, start)
+            + SeedLaneNames(db, start) + SeedStatsNameFit(db, start) + SeedStatsCounts(db, start));
     }
 
     /// <summary>
@@ -103,6 +103,7 @@ internal static partial class HeadlessBench
         RunLaneNamesCheck(main, shell);
         RunStatsCardFitCheck(main, shell);
         RunStatsNameFitCheck(main, shell);
+        RunStatsCountsCheck(main, shell);
     }
 
     private static (bool Pass, string Evidence, string? Shot) ReadLegendChip(Window main, string shotName)

@@ -586,6 +586,37 @@ public class LivePlotTouchTests
         else { Assert.DoesNotContain("V", reading); }
     }
 
+    /// <summary>
+    /// Review of PR #1591: after a change of the expression, the cursor read a small value of the
+    /// earlier expression as 0.000. Three expressions scale the samples of one block here.
+    /// </summary>
+    [Theory]
+    [InlineData(0, "0.000200")]
+    [InlineData(4, "0.000200")]
+    [InlineData(5, "0.000")]
+    [InlineData(9, "0.000")]
+    [InlineData(10, "0.0002")]
+    [InlineData(1999, "0.0002")]
+    public void Each_sample_in_a_block_keeps_the_decimals_of_its_expression(int held, string reading)
+    {
+        var hold = new FakeHold();
+        var series = new ChannelSeries("AI0", 0xFF00FF00, 3000);
+        for (var i = 0; i < 2000; i++)
+        {
+            series.ScaledDecimals = i < 5 ? 6 : i < 10 ? 3 : 4;
+            series.Append(0.0002, i * 0.01, isScaled: true);
+        }
+        var plot = new LivePlot { Series = [series], PointPeriod = 0.01, ScheduleHold = hold.Schedule };
+        plot.RefreshCopies(plot.Series!);
+        plot.SetTraceArea(0, 1999);
+
+        Press(plot, Touch(), held);
+        hold.Elapse();
+
+        Assert.Equal(held, plot.CursorIndex(0));
+        Assert.Equal(" " + reading, plot.LegendReading(0).Replace(',', '.'));
+    }
+
     /// <summary>The unit bits follow the samples when the oldest leave a full buffer.</summary>
     [Fact]
     public void The_unit_of_each_sample_holds_in_a_rolling_buffer()
