@@ -57,6 +57,10 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
         "The app records from this device now. A reboot ends that recording. If another program records with the device, " +
         "its recording ends too. Reboot it anyway?";
 
+    private const string UpdateQuestion =
+        "This device streams to the app now. The update ends that stream. If another program records with the device, " +
+        "that recording ends too. Update it anyway?";
+
     private const string StreamStateQuestion = "SYSTem:StreamData?";
     private static readonly string s_destinationQuestion = ScpiMessageProducer.GetStreamInterface.Data.Trim();
 
@@ -68,6 +72,12 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
 
     /// <summary>Runs when the app asks the board.</summary>
     private Action? _onQuestion;
+
+    /// <summary>Runs when the app asks the user, before the answer.</summary>
+    private Func<Task>? _onUserQuestion;
+
+    /// <summary>The numbered samples that came to the app.</summary>
+    private readonly ConcurrentQueue<int> _numbers = [];
 
     public BoardInUseByAnotherProgramTests()
     {
@@ -134,13 +144,14 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
 
     /// <summary>
     /// The app has its own preview on, and no frame comes. The board does not tell this app when another
-    /// program takes its stream, so only the board knows where the stream goes now.
+    /// program takes its stream. So after the user gave up the preview, the board is asked where the
+    /// stream goes now. A refusal keeps no one from the next start.
     /// </summary>
     [Theory]
     [InlineData(0, false)]
     [InlineData(1, true)]
     [InlineData(2, true)]
-    public async Task When_no_frame_of_our_preview_comes_the_board_says_whose_stream_runs(int goesTo, bool taken)
+    public async Task When_no_frame_comes_the_board_is_asked_after_the_yes(int goesTo, bool taken)
     {
         _goesTo = goesTo;
         var device = await OwnPreviewAsync();
@@ -148,11 +159,36 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
         var (left, messages, sent) = await RebootOnTheComputerAsync(device, MessageBoxResult.Yes);
 
         Assert.Equal(!taken, left);
-        Assert.Equal([taken ? $"The device did not reboot. {InUse}" : PreviewQuestion], messages);
+        Assert.Equal(taken ? [PreviewQuestion, $"The device did not reboot. {InUse}"] : [PreviewQuestion], messages);
         Assert.Equal(!taken, sent.Contains(StopStream));
         Assert.Equal(!taken, sent.Contains(Reboot));
         Assert.Equal([StreamStateQuestion, s_destinationQuestion], sent.Take(2));
-        if (taken) { Assert.Equal(2, sent.Count); }
+        if (!taken) { return; }
+
+        Assert.Equal(2, sent.Count);
+        device.StopStreaming();
+        await Eventually.True(() => _transport.Commands.Contains(StopStream));
+        _streams = 0;
+        Assert.Null(Record.Exception(device.InitializeStreaming));
+    }
+
+    /// <summary>The same for UPDATE.</summary>
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    public async Task When_no_frame_comes_an_update_asks_the_board_after_the_yes(int goesTo, bool taken)
+    {
+        _goesTo = goesTo;
+        var (coordinator, host, updates) = await NewUpdateAsync(await OwnPreviewAsync(), yes: true);
+        var before = _transport.Commands.Count;
+
+        await coordinator.UploadFirmwareAsync().WaitAsync(Patience);
+
+        Assert.Equal([UpdateQuestion], host.Questions);
+        Assert.Equal(taken ? [$"The firmware update did not start. {InUse}"] : [], host.ErrorMessages);
+        Assert.Equal(taken ? 0 : 1, updates.Pic32FlashCount);
+        Assert.Equal([StreamStateQuestion, s_destinationQuestion], _transport.Commands.Skip(before));
     }
 
     /// <summary>The board says that it writes to its card. This app started that, so the user can stop it here.</summary>
@@ -206,7 +242,7 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
         var device = await PreviewWithFramesAsync(core, link);
         ConnectionManager.Instance.RegisterConnectedDevice(device);
         LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
-        var question = new MessageBoxes(yes ? MessageBoxResult.Yes : MessageBoxResult.No);
+        var question = new MessageBoxes(yes ? MessageBoxResult.Yes : MessageBoxResult.No, OnUserQuestion);
         using var shell = new DaqifiViewModel(new NullDialogService()) { MessageBox = question };
         try
         {
@@ -253,49 +289,64 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
         var sent = await WhileNumberedSamplesComeInAsync(
             device, link, () => coordinator.UploadFirmwareAsync().WaitAsync(Patience), streamGoesOn: true);
 
-        Assert.Equal([PreviewQuestion.Replace("A reboot", "The update").Replace("Reboot", "Update")], host.Questions);
+        Assert.Equal([UpdateQuestion], host.Questions);
         Assert.Equal(yes ? 1 : 0, updates.Pic32FlashCount);
         if (!yes) { Assert.Empty(sent); }
     }
 
     /// <summary>
-    /// Frames say nothing about whose stream runs: another program can have taken it, and old frames can
-    /// wait behind a slow subscriber. So the app never goes on without a yes, and it does not refuse either.
+    /// The frames pause, and come again during a question. A question to the board would hide them from the
+    /// app, so it goes out only after the user gave up the stream.
     /// </summary>
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    public async Task While_frames_come_in_the_user_is_asked_and_not_the_board(int goesTo)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task When_paused_frames_come_again_a_no_loses_no_sample_and_the_next_start_works(bool update)
     {
-        _goesTo = goesTo;
+        _goesTo = 0;
         using var link = NewLink();
         using var core = new CoreDecodingHarness.FrameFeedingCoreDevice(link);
         var device = await PreviewWithFramesAsync(core, link);
-        var before = link.Commands.Count;
-        core.Feed(Frame(0));
+        var pause = new TaskCompletionSource();
+        // The first question of the app, to the user or to the board, ends the pause.
+        _onQuestion = () => pause.TrySetResult();
+        _onUserQuestion = () => ResumeAsync(pause);
 
-        Assert.Equal(OtherProgramUse.OwnStream, await device.AskOtherProgramUseAsync().WaitAsync(Patience));
+        var sent = await WhileNumberedSamplesComeInAsync(
+            device, link, await PressAsync(device, update, yes: false), streamGoesOn: true, pause);
 
-        Assert.Empty(link.Commands.Skip(before));
+        Assert.Empty(sent);
+        device.StopStreaming();
+        await Eventually.True(() => link.Commands.Last() == StopStream);
+        _streams = 0;
+        Assert.Null(Record.Exception(device.InitializeStreaming));
+        Assert.True(device.IsStreaming);
     }
 
-    /// <summary>When the frames of our stream stop, another program can have taken it. The board knows.</summary>
+    /// <summary>
+    /// The same, with YES. When the frames come again before the YES, the board is not asked. When they
+    /// hide its answer, the reboot or the update goes on, because the user was told about other programs.
+    /// </summary>
     [Theory]
-    [InlineData(0, OtherProgramUse.OwnStream)]
-    [InlineData(1, OtherProgramUse.Known)]
-    public async Task When_the_frames_have_stopped_the_board_is_asked(int goesTo, OtherProgramUse expected)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task When_paused_frames_come_again_a_yes_goes_on(bool update, bool duringTheQuestionToTheBoard)
     {
-        _goesTo = goesTo;
+        _goesTo = 0;
         using var link = NewLink();
         using var core = new CoreDecodingHarness.FrameFeedingCoreDevice(link);
         var device = await PreviewWithFramesAsync(core, link);
-        core.Feed(Frame(0));
-        var before = link.Commands.Count;
-        await Task.Delay(1100);
+        var pause = new TaskCompletionSource();
+        if (duringTheQuestionToTheBoard) { _onQuestion = () => pause.TrySetResult(); }
+        else { _onUserQuestion = () => ResumeAsync(pause); }
 
-        Assert.Equal(expected, await device.AskOtherProgramUseAsync().WaitAsync(Patience));
+        var sent = await WhileNumberedSamplesComeInAsync(
+            device, link, await PressAsync(device, update, yes: true), streamGoesOn: false, pause);
 
-        Assert.Equal([StreamStateQuestion, s_destinationQuestion], link.Commands.Skip(before));
+        Assert.Equal(duringTheQuestionToTheBoard ? [StreamStateQuestion] : [], sent.Where(command => command.EndsWith('?')));
+        if (!update) { Assert.InRange(sent.IndexOf(StopStream), 0, sent.IndexOf(Reboot) - 1); }
     }
 
     /// <summary>At 1 Hz a frame that is 1.9 s old is the last one, and not a sign of a stop.</summary>
@@ -305,31 +356,6 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
     [InlineData(1000, 1000)]
     public void A_stream_runs_now_when_a_frame_came_in_the_last_two_periods(int rateHz, long milliseconds) =>
         Assert.Equal(milliseconds, AbstractStreamingDevice.OwnStreamLimitMilliseconds(rateHz));
-
-    /// <summary>
-    /// The frames paused, so the board is asked, and then they come again and hide the answer. The
-    /// preview is not stopped to get one, because that can be the stream of another program now.
-    /// </summary>
-    [Fact]
-    public async Task When_the_frames_hide_the_answer_the_user_is_asked_and_nothing_is_stopped()
-    {
-        _goesTo = 0;
-        using var link = NewLink();
-        using var core = new CoreDecodingHarness.FrameFeedingCoreDevice(link);
-        var device = await PreviewWithFramesAsync(core, link);
-        await Task.Delay(1100);
-        using var end = new CancellationTokenSource();
-        Task? frames = null;
-        _onQuestion = () => frames = SendFramesAsync(link, end.Token);
-        var before = link.Commands.Count;
-
-        var use = await device.AskOtherProgramUseAsync().WaitAsync(Patience);
-        await end.CancelAsync();
-        await frames!.WaitAsync(Patience);
-
-        Assert.Equal(OtherProgramUse.Possible, use);
-        Assert.Equal([StreamStateQuestion], link.Commands.Skip(before));
-    }
 
     /// <summary>The late "0" answers the first REBOOT. By the second one, another program can stream.</summary>
     [Fact]
@@ -494,6 +520,9 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
         Assert.True(_core.IsConnected);
     }
 
+    /// <summary>The number of the last sample before a pause.</summary>
+    private const int PauseAfter = 30;
+
     private static string Reboot => ScpiMessageProducer.RebootDevice.Data.Trim();
 
     private static string StopStream => ScpiMessageProducer.StopStreaming.Data.Trim();
@@ -504,7 +533,7 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
     {
         var file = Path.Combine(_directory, "firmware.hex");
         await File.WriteAllTextAsync(file, ":00000001FF");
-        var host = new AskedHost(yes) { SelectedDevice = device, FirmwareFilePath = file };
+        var host = new AskedHost(yes, OnUserQuestion) { SelectedDevice = device, FirmwareFilePath = file };
         var updates = new FakeFirmwareUpdateService();
         var coordinator = new FirmwareUpdateCoordinator(
             host, updates, new FakeFirmwareDownloadService(), NullLogger<FirmwareUpdateService>.Instance,
@@ -518,36 +547,79 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
     /// Sends numbered samples on the link, as a board does, and runs <paramref name="press"/> among them.
     /// When the stream goes on, each number up to the last one must have come, in order.
     /// </summary>
+    /// <param name="pause">No sample comes after number 30 until this ends. The press comes 1,150 ms after it.</param>
     /// <returns>What went to the board since the press.</returns>
-    private static async Task<List<string>> WhileNumberedSamplesComeInAsync(
-        SerialStreamingDevice device, ScriptedReplyTransport link, Func<Task> press, bool streamGoesOn)
+    private async Task<List<string>> WhileNumberedSamplesComeInAsync(
+        SerialStreamingDevice device, ScriptedReplyTransport link, Func<Task> press, bool streamGoesOn,
+        TaskCompletionSource? pause = null)
     {
-        var numbers = new ConcurrentQueue<int>();
-        device.DataChannels.Single().OnChannelUpdated += (_, sample) => numbers.Enqueue((int)sample.Value);
+        device.DataChannels.Single().OnChannelUpdated += (_, sample) => _numbers.Enqueue((int)sample.Value);
         using var end = new CancellationTokenSource();
-        var frames = SendFramesAsync(link, end.Token);
-        await Eventually.True(() => numbers.Count >= 10);
+        var frames = SendFramesAsync(link, end.Token, pause?.Task);
+        await Eventually.True(() => pause is null ? _numbers.Count >= 10 : _numbers.LastOrDefault() == PauseAfter);
+        if (pause is not null) { await Task.Delay(1150); }
         var before = link.Commands.Count;
 
         await press();
 
         if (streamGoesOn)
         {
-            var atTheEnd = numbers.Count;
-            await Eventually.True(() => numbers.Count >= atTheEnd + 10);
+            var atTheEnd = _numbers.Count;
+            await Eventually.True(() => _numbers.Count >= atTheEnd + 10);
         }
 
         await end.CancelAsync();
         var last = await frames.WaitAsync(Patience);
         if (streamGoesOn)
         {
-            await Eventually.True(() => numbers.LastOrDefault() == last);
-            Assert.Equal(Enumerable.Range(numbers.First(), last - numbers.First() + 1), numbers);
+            await Eventually.True(() => _numbers.LastOrDefault() == last);
+            Assert.Equal(Enumerable.Range(_numbers.First(), last - _numbers.First() + 1), _numbers);
             Assert.Equal(0, device.StreamGapCount);
             Assert.True(device.IsStreaming);
         }
 
         return link.Commands.Skip(before).ToList();
+    }
+
+    /// <summary>The frames come again, and the app gets one before the user answers.</summary>
+    private async Task ResumeAsync(TaskCompletionSource pause)
+    {
+        pause.TrySetResult();
+        await Eventually.True(() => _numbers.LastOrDefault() > PauseAfter);
+    }
+
+    private Task OnUserQuestion() => _onUserQuestion?.Invoke() ?? Task.CompletedTask;
+
+    /// <summary>REBOOT in the desktop drawer, or UPDATE, and the answer of the user.</summary>
+    private async Task<Func<Task>> PressAsync(SerialStreamingDevice device, bool update, bool yes)
+    {
+        if (update)
+        {
+            var (coordinator, _, updates) = await NewUpdateAsync(device, yes);
+            return async () =>
+            {
+                await coordinator.UploadFirmwareAsync().WaitAsync(Patience);
+                Assert.Equal(yes ? 1 : 0, updates.Pic32FlashCount);
+            };
+        }
+
+        return async () =>
+        {
+            var shell = new DaqifiViewModel(new NullDialogService())
+            {
+                MessageBox = new MessageBoxes(yes ? MessageBoxResult.Yes : MessageBoxResult.No, OnUserQuestion),
+            };
+            ConnectionManager.Instance.RegisterConnectedDevice(device);
+            try
+            {
+                await RunAsync(shell.RebootDeviceCommand, device);
+                Assert.Equal(!yes, ConnectionManager.Instance.ConnectedDevices.Contains(device));
+            }
+            finally
+            {
+                ConnectionManager.Instance.UnregisterConnectedDevice(device);
+            }
+        };
     }
 
     /// <summary>A device whose preview the user started, and that gets no frame now.</summary>
@@ -581,7 +653,7 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
     /// Sends the frames of a stream at 100 Hz on the link. The value of each is its number.
     /// </summary>
     /// <returns>The number of the last frame.</returns>
-    private static Task<int> SendFramesAsync(ScriptedReplyTransport link, CancellationToken end) => Task.Run(async () =>
+    private static Task<int> SendFramesAsync(ScriptedReplyTransport link, CancellationToken end, Task? pause = null) => Task.Run(async () =>
     {
         for (var i = 1; ; i++)
         {
@@ -589,6 +661,7 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
             Frame((uint)i).WriteDelimitedTo(bytes);
             link.Answer(bytes.ToArray());
             if (end.IsCancellationRequested) { return i; }
+            if (i == PauseAfter && pause is not null) { await pause; }
             await Task.Delay(10);
         }
     });
@@ -660,33 +733,36 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
         }
     }
 
-    private sealed class MessageBoxes(MessageBoxResult answer) : IMessageBoxService
+    private sealed class MessageBoxes(MessageBoxResult answer, Func<Task>? beforeTheAnswer = null) : IMessageBoxService
     {
         internal List<string> Shown { get; } = [];
 
-        public Task<MessageBoxResult> ShowAsync(string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
+        public async Task<MessageBoxResult> ShowAsync(string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
         {
             Shown.Add(messageBoxText);
-            return Task.FromResult(answer);
+            if (beforeTheAnswer is not null) { await beforeTheAnswer(); }
+            return answer;
         }
     }
+
     /// <summary>Says yes to the usual question before an update, and answers the ones after it.</summary>
-    private sealed class AskedHost(bool yes) : FakeFirmwareUpdateHost
+    private sealed class AskedHost(bool yes, Func<Task> beforeTheAnswer) : FakeFirmwareUpdateHost
     {
         private bool _started;
 
         internal List<string> Questions { get; } = [];
 
-        public override Task<bool> ConfirmFirmwareUpdateAsync(string title, string message, CancellationToken cancellationToken)
+        public override async Task<bool> ConfirmFirmwareUpdateAsync(string title, string message, CancellationToken cancellationToken)
         {
             if (!_started)
             {
                 _started = true;
-                return Task.FromResult(true);
+                return true;
             }
 
             Questions.Add(message);
-            return Task.FromResult(yes);
+            await beforeTheAnswer();
+            return yes;
         }
     }
 }

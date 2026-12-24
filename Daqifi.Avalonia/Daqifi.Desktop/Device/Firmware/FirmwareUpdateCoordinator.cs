@@ -396,7 +396,9 @@ public class FirmwareUpdateCoordinator
                 return;
             }
 
-            if (otherProgram == OtherProgramUse.Known)
+            if (otherProgram == OtherProgramUse.Known
+                || (otherProgram == OtherProgramUse.OwnStream
+                    && await serialStreamingDevice.IsTakenByAnotherProgramAsync(cancellationToken)))
             {
                 _appLogger.Warning($"No firmware update of {serialStreamingDevice.Name}: it streams or logs for another program.");
                 _host.HasErrorOccured = true;
