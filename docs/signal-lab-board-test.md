@@ -15,8 +15,17 @@ Write down each result. A step that does not do what it says is a finding.
 dotnet run --project tools/system-test/HeadlessBench/HeadlessBench.csproj -- --board 9760
 ```
 
-Its AI0 has peaks at 29.5, 59, 88.5 and 180 Hz, and its AI4 goes from 1 V to 3 V for 1 second in each 10 seconds.
-Steps 2 and 3 need a real board.
+Nobody can touch its inputs, so do the steps with these changes:
+
+| Step | With the simulated board |
+| --- | --- |
+| 1 | Turn on AI0, AI1, AI2 and AI4. The rest is the same. |
+| 2 | Leave it out. |
+| 3 | Do not use the table. AI0 has peaks at 29.5, 59, 88.5 and 180 Hz, each at most 0.1 Hz away. The largest is 0.9 V, at most 2 % away. DC is 2.5 V. |
+| 4 | Do not touch anything. AI4 goes from 1 V to 3 V for 1 second in each 10 seconds. Select AI4, and give the level 2 V. The picture comes in 10 seconds or less. Its edge has no bounce. |
+| 5, cursors | Put them on two tops of AI2 that are next to each other. It has 120 Hz, which is 8.33 ms, and a sample is there each 1 ms. So the time is 8 or 9 ms. |
+| 5, alarm | AI4 above 2 V. The notice comes in 10 seconds or less, and says 3.000 V. |
+| 6 | Record 30 seconds. In **LIMITS** and **CAPTURE** use AI4 with 2 V. There are 3 times. When the recording starts while AI4 is at 3 V, **LIMITS** has 4. |
 
 ## 1. Connect (1 minute)
 
@@ -61,7 +70,7 @@ generator, and not from the lab. Write down both numbers.
 
 ## 5. Cursors, math and alarm (3 minutes)
 
-1. Put the two cursors on two tops of the sine that are next to each other.
+1. *With a generator only:* put the two cursors on two tops of the sine that are next to each other.
    - [ ] The time between them is 10 ms, and the rate 100 Hz.
 2. Add the math channel `AI0 - AI1`.
    - [ ] Its value is the difference of the two values in the list.
