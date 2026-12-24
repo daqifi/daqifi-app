@@ -2707,9 +2707,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 break;
 
             case nameof(AbstractStreamingDevice.IsConnected):
-                if (IsConnected && _connected is { IsConnected: false })
+                if (IsConnected && _connected is { IsConnected: false } gone)
                 {
-                    HandleConnectionLost();
+                    HandleConnectionLost(gone.LostToAnotherProgram ? "is in use by another program" : null);
                 }
                 break;
 

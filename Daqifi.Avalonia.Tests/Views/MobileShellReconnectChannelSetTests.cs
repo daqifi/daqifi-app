@@ -97,6 +97,19 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         Assert.Equal([0], SelectedInPicker());
     }
 
+    [Fact]
+    public void After_a_drop_with_the_board_in_use_the_phone_says_so()
+    {
+        var first = NewDevice(out _);
+        Connect(first);
+
+        first.LostToAnotherProgram = true;
+        first.DetachCore();
+        first.RaisePropertyChanged(nameof(AbstractStreamingDevice.IsConnected));
+
+        Assert.Equal($"{first.ShortLabel} is in use by another program. Tap Scan to reconnect.", _shell.Status);
+    }
+
     /// <summary>
     /// #1439: a device with its own power goes on with the log on its SD card without the cable. The
     /// phone said nothing about the log, at the loss and at the next connect.

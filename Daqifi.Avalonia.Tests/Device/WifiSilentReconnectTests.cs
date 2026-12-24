@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Communication.Transport;
@@ -24,6 +25,9 @@ public class WifiSilentReconnectTests
 {
     private static readonly string StatusQuery = ScpiMessageProducer.GetDeviceInfo.Data.Trim();
     private static readonly string IdentityQuery = ScpiMessageProducer.GetDeviceIdentity.Data.Trim();
+    private static readonly string InterfaceQuery = ScpiMessageProducer.GetStreamInterface.Data.Trim();
+    private static readonly string StopCommand = ScpiMessageProducer.StopStreaming.Data.Trim();
+    private const string StreamQuery = "SYSTem:StreamData?";
 
     /// <summary>The board's console idle timeout (firmware #663).</summary>
     private static readonly TimeSpan BoardIdleTimeout = TimeSpan.FromSeconds(300);
@@ -98,14 +102,134 @@ public class WifiSilentReconnectTests
             await lost.Task.WaitAsync(HangCeiling);
             var replacementCommands = transport.Commands.Skip(initialCommands).ToArray();
             Assert.NotEmpty(replacementCommands);
-            // Core also asks *IDN? when the status does not come (daqifi-core#1233). Both only read.
-            Assert.All(replacementCommands, command => Assert.Contains(command, new[] { StatusQuery, IdentityQuery }));
+            // Core also asks *IDN? when the status does not come (daqifi-core#1233). All three only read.
+            Assert.All(
+                replacementCommands,
+                command => Assert.Contains(command, new[] { StreamQuery, StatusQuery, IdentityQuery }));
         }
         finally
         {
             device.Disconnect();
         }
     }
+
+    /// <summary>
+    /// While this app was away, another program started a recording. The board obeys a stop from any
+    /// connection, so the hidden reconnect must only read, and then end as a lost connection.
+    /// </summary>
+    /// <param name="streamsTo">
+    /// The board's answer to where the stream goes: 0 USB, 2 SD card, 3 both, none (old firmware).
+    /// </param>
+    [Theory]
+    [InlineData("0")]
+    [InlineData("2")]
+    [InlineData("3")]
+    [InlineData(null)]
+    public async Task A_hidden_reconnect_leaves_the_stream_of_another_program_alone(string? streamsTo)
+    {
+        var board = ScriptedReplyTransport.Board(BoardStatus());
+        var streams = false;
+        var transport = new ScriptedReplyTransport(command =>
+            !streams ? board.ReplyFor(command)
+            : command == StreamQuery ? Line("1")
+            : command == InterfaceQuery ? streamsTo is null ? Line("**ERROR: -113, \"Undefined header\"") : Line(streamsTo)
+            : board.ReplyFor(command));
+        var device = new ScriptedWifiDevice(transport);
+        var reasons = new List<string>();
+        device.ConnectionLost += (_, e) => { lock (reasons) { reasons.Add(e.Reason); } };
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var before = transport.Commands.Count;
+            var core = device.Core;
+            // Ends when Core's attempt has ended, so that no command can come after the checks.
+            var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            core.ReconnectFailed += (_, _) => ended.TrySetResult();
+            core.Reconnected += (_, _) => ended.TrySetResult();
+
+            streams = true;
+            transport.Disconnect();
+            await ended.Task.WaitAsync(HangCeiling);
+
+            Assert.Equal(
+                [],
+                transport.Commands.Skip(before)
+                    .Where(c => c is not StreamQuery && c != InterfaceQuery && c != StatusQuery && c != IdentityQuery));
+            lock (reasons) { Assert.Equal(["another program uses the board"], reasons); }
+            Assert.False(device.IsConnected);
+            Assert.False(core.IsConnected);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>
+    /// A stop that went into the dead connection leaves the board streaming to WiFi. Only this app
+    /// can receive that stream, so the reconnect stops it and works as before.
+    /// </summary>
+    /// <param name="framesWithoutPause">True when the frames never let a question end.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_hidden_reconnect_stops_a_stream_that_this_app_left_behind(bool framesWithoutPause)
+    {
+        var board = ScriptedReplyTransport.Board(BoardStatus());
+        var streams = false;
+        var transport = new ScriptedReplyTransport(command =>
+        {
+            if (command == StopCommand) { Volatile.Write(ref streams, false); }
+            return !Volatile.Read(ref streams) ? board.ReplyFor(command)
+                : command == StreamQuery ? Line("1")
+                : command == InterfaceQuery ? Line("1")
+                : board.ReplyFor(command);
+        });
+        var device = new ScriptedWifiDevice(transport);
+        var lost = 0;
+        device.ConnectionLost += (_, _) => Interlocked.Increment(ref lost);
+        using var stopFrames = new CancellationTokenSource();
+        var frames = Task.CompletedTask;
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var before = transport.Commands.Count;
+            var core = device.Core;
+            var ended = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            core.ReconnectFailed += (_, _) => ended.TrySetResult(false);
+            core.Reconnected += (_, _) => ended.TrySetResult(true);
+
+            Volatile.Write(ref streams, true);
+            if (framesWithoutPause)
+            {
+                frames = Task.Run(async () =>
+                {
+                    // A frame with only the time stamp 10, which is also a line break.
+                    byte[] frame = [0x02, 0x08, 0x0A];
+                    while (Volatile.Read(ref streams) && !stopFrames.IsCancellationRequested)
+                    {
+                        transport.Answer(frame);
+                        await Task.Delay(20);
+                    }
+                });
+            }
+
+            transport.Disconnect();
+
+            Assert.True(await ended.Task.WaitAsync(HangCeiling));
+            Assert.Contains(StopCommand, transport.Commands.Skip(before));
+            Assert.Equal(0, Volatile.Read(ref lost));
+            Assert.True(device.IsConnected);
+        }
+        finally
+        {
+            stopFrames.Cancel();
+            await frames.WaitAsync(HangCeiling);
+            device.Disconnect();
+        }
+    }
+
+    private static byte[] Line(string text) => Encoding.ASCII.GetBytes(text + "\r\n");
 
     [Fact]
     public void A_drop_while_idle_is_hidden_until_the_reconnect_fails()

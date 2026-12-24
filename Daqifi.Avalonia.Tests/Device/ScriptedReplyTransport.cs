@@ -30,7 +30,7 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     private volatile Task<int>? _asyncRead;
 
     /// <summary>
-    /// A board that has an empty error queue and answers a status request with
+    /// A board that does not stream, has an empty error queue, and answers a status request with
     /// <paramref name="status"/>, or does not answer it when <paramref name="status"/> is null.
     /// </summary>
     public static ScriptedReplyTransport Board(DaqifiOutMessage? status)
@@ -40,6 +40,7 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
         var statusQuery = ScpiMessageProducer.GetDeviceInfo.Data.Trim();
         return new ScriptedReplyTransport(command =>
             command == errorQuery ? Encoding.ASCII.GetBytes("0,\"No error\"\r\n")
+            : command == "SYSTem:StreamData?" ? Encoding.ASCII.GetBytes("0\r\n")
             : command == errorCountQuery ? Encoding.ASCII.GetBytes("0\r\n")
             : command == statusQuery && status != null ? Delimited(status)
             : null);

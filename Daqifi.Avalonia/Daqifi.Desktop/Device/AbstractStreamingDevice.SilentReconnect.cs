@@ -1,3 +1,8 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using Daqifi.Core.Communication;
+using Daqifi.Core.Communication.Messages;
+using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Device;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 
@@ -31,6 +36,15 @@ public abstract partial class AbstractStreamingDevice
     private DeviceMode? _startingCapture;
     private int _sdOperationsInFlight;
     private int _silentReconnectPending;
+
+    /// <summary>How long one question to the board can take. See <see cref="WhyNotToTakeControl"/>.</summary>
+    private static readonly TimeSpan BoardQuestionLimit = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// True when the connection ended because another program uses the board. The phone names that
+    /// as the reason; the desktop gets it in <see cref="ConnectionLostEventArgs.Reason"/>.
+    /// </summary>
+    public bool LostToAnotherProgram { get; internal set; }
 
     /// <inheritdoc cref="IStreamingDevice.IsConnectionBusy"/>
     public bool IsConnectionBusy
@@ -117,6 +131,11 @@ public abstract partial class AbstractStreamingDevice
     /// <see cref="ReconnectOptions.Enabled"/> off here stops Core from reconnecting a device that
     /// the app is about to tear down.
     /// </para>
+    /// <para>
+    /// Core reports <see cref="DeviceState.Connected"/> before it sends anything on the new
+    /// connection. This is the last moment to end the attempt, because Core then stops any stream
+    /// and sets the channels. See <see cref="WhyNotToTakeControl"/>.
+    /// </para>
     /// </remarks>
     private bool IsPartOfSilentReconnect(CoreStreamingDevice? coreDevice, DeviceState state)
     {
@@ -150,6 +169,23 @@ public abstract partial class AbstractStreamingDevice
             return false;
         }
 
+        if (state == DeviceState.Connected
+            && coreDevice != null
+            && WhyNotToTakeControl(coreDevice) is { } reason)
+        {
+            // Not pending any more: the user disconnected during the question and needs no report.
+            if (Interlocked.Exchange(ref _silentReconnectPending, 0) == 1)
+            {
+                coreDevice.ReconnectOptions.Enabled = false;
+                // Core lets a handler disconnect here, and its attempt then sends nothing more.
+                coreDevice.Disconnect();
+                LostToAnotherProgram = reason == UsedByAnotherProgram;
+                ReportConnectionLost(reason);
+            }
+
+            return true;
+        }
+
         if (state == DeviceState.Ready)
         {
             Volatile.Write(ref _silentReconnectPending, 0);
@@ -167,4 +203,97 @@ public abstract partial class AbstractStreamingDevice
         // still running.
         return true;
     }
+
+    private const string UsedByAnotherProgram = "another program uses the board";
+
+    /// <summary>
+    /// Asks the board, on a hidden reconnect, whether it streams for another program. Returns the
+    /// reason to end the attempt, or null to let Core go on.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The board has one stream, and it obeys a stop from any connection. While this app was away,
+    /// another program can have started a recording over USB. No user asked for this reconnect, so
+    /// it must not end that recording. The questions only read, and the board answers them while
+    /// it streams.
+    /// </para>
+    /// <para>
+    /// A stream that goes to WiFi is our own, left from before the drop: the board takes one WiFi
+    /// client, and that is this app. Core then stops it, as before. At a high rate its frames
+    /// arrive here without a pause, so the question runs into <see cref="BoardQuestionLimit"/>.
+    /// </para>
+    /// </remarks>
+    private string? WhyNotToTakeControl(CoreStreamingDevice coreDevice)
+    {
+        try
+        {
+            // Core waits for this handler, so the questions run to their end here.
+            return Task.Run(async () =>
+            {
+                // Firmware before v3.5.0 does not know SYSTem:STReam:DATA?. All versions know this one.
+                var streams = await AskNumberAsync(coreDevice, new ScpiMessage("SYSTem:StreamData?"))
+                    .ConfigureAwait(false);
+                if (streams is null) { return "connection lost"; }
+                if (streams == 0) { return null; }
+
+                var goesTo = await AskNumberAsync(coreDevice, ScpiMessageProducer.GetStreamInterface)
+                    .ConfigureAwait(false);
+                return goesTo == (int)StreamInterface.Wifi ? null : UsedByAnotherProgram;
+            }).GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warning(ex, $"DAQiFi device {DisplayIdentifier} could not be asked whether it streams.");
+            // With the link down, Core ends the attempt and reports it.
+            return coreDevice.IsConnected ? "connection lost" : null;
+        }
+    }
+
+    /// <summary>The number that the board answers, or null when it gave none in two tries.</summary>
+    /// <exception cref="OperationCanceledException">The answer did not end in time.</exception>
+    private static async Task<int?> AskNumberAsync(CoreStreamingDevice coreDevice, IOutboundMessage<string> question)
+    {
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            using var limit = new CancellationTokenSource(BoardQuestionLimit);
+            var lines = await ExecuteTextCommandAsync(
+                coreDevice,
+                _ =>
+                {
+                    coreDevice.Send(question);
+                    return Task.CompletedTask;
+                },
+                responseTimeout: null,
+                completionTimeout: null,
+                limit.Token).ConfigureAwait(false);
+
+            // The last one: a late answer to an earlier question can only come before it.
+            foreach (var line in lines.Reverse())
+            {
+                if (int.TryParse(line.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var number))
+                {
+                    return number;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Core's text exchange. It is part of Core's public surface, but for subclasses only, and
+    /// Core's factory makes the device here. Remove this when Core has a public question for the
+    /// stream state.
+    /// </summary>
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = nameof(ExecuteTextCommandAsync))]
+    private static extern Task<IReadOnlyList<string>> ExecuteTextCommandAsync(
+        DaqifiDevice device,
+        Func<CancellationToken, Task> setupActionAsync,
+        TimeSpan? responseTimeout,
+        TimeSpan? completionTimeout,
+        CancellationToken cancellationToken);
 }
