@@ -121,6 +121,7 @@ call returns. `ParkedCommandFollower` tells the app when the command has gone ou
 4. `SdCardSessionImporter` parses the file with Core. `SdCardSampleWriter` gives each reading its name,
    colour, scale and unit, and `ImportedSessionStore` writes the session to the database. On the
    desktop the importer also imports a file from the disk (`SdCardLogFileImport`).
+   When an import fails after its first batch, the part stays. `KeptImport` puts it in the session list.
 5. `SdCardCsvExporter` does the same import into a private database, and then the usual export. There
    is only one set of import rules and one set of export rules.
 6. `SdCardFailureClassifier` and `SdCardImportReport.cs` make the text that the user reads.
