@@ -333,6 +333,11 @@ def purity():
         run(f"no harmonic, {frames} frame(s)", "sine and noise", [
             check("found", 0, 0, "there is none"),
             check("snr", 20 * math.log10(heights1[0] / math.sqrt(2) / rest), 0.5, fitted)], averaging=averaging, frames=frames)
+    # Near the noise, the noise in the bins of the harmonic is 12 % of its power. 64 frames make the error small.
+    SIGNALS["harmonic near the noise"] = signal(length * 64, sine(1, f), sine(0.01, 2 * f), noise(0.05, 16))
+    run("near the noise, 64 frames", "harmonic near the noise", [
+        check("found", 1, 0, "only the second one"), check("harmonic", 0.01, 0.0003, "3 %, of which the noise would take 6 %", 2)],
+        "Hann", averaging="Average", frames=64)
     SIGNALS["noise only"] = signal(length, noise(0.5, 13))
     run("no sine", "noise only", [check("hasHarmonics", 0, 0, "there is no sine to compare with")])
     SIGNALS["slow sine"] = signal(length, sine(1, 1.1), noise(0.001, 14))

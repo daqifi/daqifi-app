@@ -26,6 +26,10 @@ public sealed record Harmonics(double FundamentalHz, double FundamentalRms, IRea
     /// <summary>A harmonic must have this many times the power of what is there without it.</summary>
     private const double OverBackground = 4;
 
+    /// <summary>The bins on each side of a harmonic that tell the noise there, and the fewest that do.</summary>
+    private const int NoiseBins = 12;
+    private const int LeastNoiseBinsAtHarmonic = 8;
+
     /// <summary>The side lobes of a sine must be this far below the noise before a bin counts as noise.</summary>
     private const double LobesInNoise = 0.1;
 
@@ -65,8 +69,7 @@ public sealed record Harmonics(double FundamentalHz, double FundamentalRms, IRea
         var place = sine.FrequencyHz / binWidthHz;
         if (place < 2 * half + 2) { return null; }
 
-        // The mean of noise is this much above its median in one frame. In a mean of many frames the two are nearer.
-        var noise = floor / Math.Log(2);
+        var meanOfMedian = MeanOfMedian(power, floor);
         var isTaken = new bool[power.Length];
         isTaken[0] = true;
         Take(isTaken, window, place, sine.Rms * sine.Rms, floor);
@@ -82,7 +85,9 @@ public sealed record Harmonics(double FundamentalHz, double FundamentalRms, IRea
             }
 
             var distance = Math.Max(0, bin - half - (int)Math.Round(place));
-            var background = (2 * half + 1) * (noise + Square(window.SideLobeLimit(distance) * sine.Rms));
+            // Noise is often higher at low frequencies. The level of only some bins can be too low by chance, so the usual one is the least.
+            var noise = MedianBeside(power, bin, half, Math.Min(NoiseBins, (int)(place / 2) - half), floor) * meanOfMedian;
+            var background = (2 * half + 1) * (Math.Max(noise, floor * meanOfMedian) + Square(window.SideLobeLimit(distance) * sine.Rms));
             var isFound = sum > OverBackground * background;
             var rms = Math.Sqrt((isFound ? sum - (2 * half + 1) * noise : OverBackground * background) / share);
             lines.Add(new Harmonic(order, order * sine.FrequencyHz, rms, isFound));
@@ -90,6 +95,39 @@ public sealed record Harmonics(double FundamentalHz, double FundamentalRms, IRea
         }
 
         return new Harmonics(sine.FrequencyHz, sine.Rms, lines, NoiseOf(power, isTaken, window));
+    }
+
+    /// <summary>
+    /// The mean of noise as a part of its median: 1 / ln 2 in one frame, and nearer to 1 in a mean of many frames.
+    /// </summary>
+    private static double MeanOfMedian(double[] power, double median)
+    {
+        if (!(median > 0)) { return 1; }
+        // The bins of the sines are far above this, and those of noise are not.
+        var (sum, count) = (0.0, 0);
+        for (var k = 1; k < power.Length; k++)
+        {
+            if (power[k] > 12 * median) { continue; }
+            sum += power[k];
+            count++;
+        }
+
+        return Math.Clamp(sum / count / median, 1, 1 / Math.Log(2));
+    }
+
+    /// <summary>The median of the bins on both sides of the lobe at <paramref name="bin"/>, or <paramref name="usual"/> when there are too few.</summary>
+    /// <param name="reach">How many bins on each side: not as far as the lobe of the next harmonic.</param>
+    private static double MedianBeside(double[] power, int bin, int half, int reach, double usual)
+    {
+        Span<double> beside = stackalloc double[2 * NoiseBins];
+        var count = 0;
+        for (var distance = half + 1; distance <= half + reach; distance++)
+        {
+            if (bin - distance > 0) { beside[count++] = power[bin - distance]; }
+            if (bin + distance < power.Length) { beside[count++] = power[bin + distance]; }
+        }
+
+        return count < LeastNoiseBinsAtHarmonic ? usual : OrderStatistics.Median(beside[..count]);
     }
 
     /// <summary>Takes the bins that a sine reaches out of the noise.</summary>
