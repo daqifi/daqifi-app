@@ -132,7 +132,7 @@ public static class LoggingFleet
         {
             if (ConnectionManager.Instance.IsDeviceBeingUpdated(device))
             {
-                throw new CaptureStartBlockedException(FirmwareUpdateRunsMessage);
+                throw new FirmwareUpdateRunsException();
             }
 
             if (device.Mode != mode)
@@ -171,7 +171,8 @@ public static class LoggingFleet
 
     /// <summary>
     /// Stops logging on every device, each in whichever mode it is currently in. Not on the device
-    /// whose firmware is updated: it is in no run (see <see cref="Start"/>), and the update owns its connection.
+    /// whose firmware is updated now: the update owns its connection. The caller leaves out a device
+    /// that <see cref="Start"/> refused for an update that has ended since.
     /// </summary>
     /// <remarks>
     /// A refusal here is reported but changes nothing: the app's own session ends either way. A

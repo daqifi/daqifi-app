@@ -221,6 +221,41 @@ public sealed class SdCardOrFirmwareUpdateTests : IDisposable
     }
 
     /// <summary>
+    /// The update ends before the run does. The board was in no run, so the stop does not go to it:
+    /// Core would send the stop of an SD card log also to a board that logs nothing. The next run has
+    /// both boards again.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "START")]
+    [InlineData(false, "REC")]
+    [InlineData(false, "LOG TO DEVICE")]
+    [InlineData(true, "START")]
+    [InlineData(true, "REC")]
+    [InlineData(true, "LOG TO DEVICE")]
+    public async Task The_stop_does_not_reach_a_board_whose_update_ended_during_the_run(bool wifi, string start)
+    {
+        var updated = Connect(_device.DeviceSerialNo, start);
+        var other = Connect("SN-OTHER", start);
+        var run = await StartUntilTheDownloadAsync(wifi);
+        Press(start);
+
+        _downloads.End(new OperationCanceledException());
+        await run.WaitAsync(HangGuard);
+        Assert.False(ConnectionManager.Instance.IsDeviceBeingUpdated(updated));
+        Press(start);
+
+        Assert.False(_shell.IsLogging);
+        Assert.Empty(updated.Commands);
+        Assert.Equal([StartCommandOf(start), StopCommandOf(start)], other.Commands);
+
+        Press(start);
+        Press(start);
+
+        Assert.False(_shell.IsLogging);
+        Assert.Equal([StartCommandOf(start), StopCommandOf(start)], updated.Commands);
+    }
+
+    /// <summary>
     /// A connected board that keeps the commands it gets. With the serial number of the board that is
     /// updated, the app takes it for that board.
     /// </summary>
@@ -239,6 +274,9 @@ public sealed class SdCardOrFirmwareUpdateTests : IDisposable
 
     private static string StartCommandOf(string start) =>
         start == "LOG TO DEVICE" ? "StartSdCardLogging" : "InitializeStreaming";
+
+    private static string StopCommandOf(string start) =>
+        start == "LOG TO DEVICE" ? "StopSdCardLogging" : "StopStreaming";
 
     private async Task ListTheCardAsync()
     {
