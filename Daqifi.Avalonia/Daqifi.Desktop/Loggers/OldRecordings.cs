@@ -23,6 +23,8 @@ namespace Daqifi.Desktop.Logger;
 /// </remarks>
 internal static class OldRecordings
 {
+    private const string IsDamaged = "The database is damaged, so the old recordings are not converted.";
+
     /// <summary>The start of the app comes first.</summary>
     private static readonly TimeSpan WaitAfterStart = TimeSpan.FromSeconds(30);
 
@@ -70,6 +72,11 @@ internal static class OldRecordings
                 }
                 catch (OperationCanceledException)
                 {
+                    return 0;
+                }
+                catch (SqliteException ex) when (ex.SqliteErrorCode is SQLitePCL.raw.SQLITE_CORRUPT or SQLitePCL.raw.SQLITE_NOTADB)
+                {
+                    logger.Warning(ex, IsDamaged);
                     return 0;
                 }
                 catch (Exception ex)
@@ -132,7 +139,7 @@ internal static class OldRecordings
 
         if (isSound == false)
         {
-            logger.Warning("The database is damaged, so the old recordings are not converted.");
+            logger.Warning(IsDamaged);
             return 0;
         }
 

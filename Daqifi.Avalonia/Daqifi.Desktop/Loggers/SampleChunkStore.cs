@@ -94,14 +94,20 @@ internal static class SampleChunkStore
         return command.ExecuteScalar() is long and not 0;
     }
 
-    /// <summary>Whether a recording that this store does not hold has a count of samples, but no samples as rows: only the marker, or nothing.</summary>
+    /// <summary>
+    /// Whether samples of a recording that <see cref="Holds"/> does not find are missing. Either its chunks are there and their
+    /// channels are not, and then rows of it are only what a purge has not removed yet. Or it has a count of samples and no rows but the marker.
+    /// </summary>
     internal static bool IsLost(DbConnection connection, int sessionId)
     {
         if (!Exists(connection)) { return false; }
         using var command = Command(
             connection,
-            "SELECT EXISTS (SELECT 1 FROM Sessions WHERE ID = @session AND SampleCount > 0) " +
-            "AND NOT EXISTS (SELECT 1 FROM Samples WHERE LoggingSessionID = @session AND ChannelName <> @marker)",
+            // The channels again: a conversion can have ended since Holds.
+            $"SELECT NOT EXISTS (SELECT 1 FROM {ChannelTable} WHERE LoggingSessionID = @session) " +
+            $"AND (EXISTS (SELECT 1 FROM {ChunkTable} WHERE LoggingSessionID = @session) " +
+            "OR (EXISTS (SELECT 1 FROM Sessions WHERE ID = @session AND SampleCount > 0) " +
+            "AND NOT EXISTS (SELECT 1 FROM Samples WHERE LoggingSessionID = @session AND ChannelName <> @marker)))",
             ("@session", sessionId), ("@marker", MarkerChannel));
         return command.ExecuteScalar() is long and not 0;
     }
@@ -140,7 +146,7 @@ internal static class SampleChunkStore
         }
     }
 
-    /// <summary>The IDs of the recordings in this store.</summary>
+    /// <summary>The IDs of the recordings in this store, also of one whose channels are lost: the start of the app deletes an empty recording.</summary>
     internal static List<int> ReadSessionIds(LoggingContext context)
     {
         context.Database.OpenConnection();
@@ -149,7 +155,10 @@ internal static class SampleChunkStore
             var connection = context.Database.GetDbConnection();
             var ids = new List<int>();
             if (!Exists(connection)) { return ids; }
-            using var command = Command(connection, $"SELECT DISTINCT LoggingSessionID FROM {ChannelTable} WHERE LoggingSessionID >= 0");
+            using var command = Command(
+                connection,
+                $"SELECT LoggingSessionID FROM {ChannelTable} WHERE LoggingSessionID >= 0 " +
+                $"UNION SELECT LoggingSessionID FROM {ChunkTable} WHERE LoggingSessionID >= 0");
             using var reader = command.ExecuteReader();
             while (reader.Read()) { ids.Add(reader.GetInt32(0)); }
             return ids;
