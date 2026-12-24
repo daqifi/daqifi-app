@@ -353,7 +353,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     private void ShowCurrent()
     {
         // The new one first: the engine forgets its samples when it has no task.
-        if (IsOpen) { Current.Show(SelectedSignal); }
+        if (IsOpen) { Current.Show(SelectedSignal, isChosen: SelectedSignal?.Identity == _chosen); }
         foreach (var tool in Tools)
         {
             if (!IsOpen || tool != Current) { tool.Hide(); }
