@@ -144,6 +144,9 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                        <TextBlock Text="{Binding SlowHint}" TextWrapping="Wrap"
+                                   IsVisible="{Binding SlowHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                   FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}"/>
                     </StackPanel>
                 </Border>
                 </Panel>
