@@ -114,7 +114,7 @@ internal static class RecordingMarker
     }
 
     internal static string Describe(string session, long samples) =>
-        $"The recording \"{session}\" stopped when the app closed. {samples:N0} samples are saved in Logged Data.";
+        $"The recording \"{session}\" stopped when the app closed. {(samples == 1 ? "1 sample is" : $"{samples:N0} samples are")} saved in Logged Data.";
 
     /// <summary>Takes a marker for this start. Null while its recording runs, or when it is done.</summary>
     private static FileStream? TryTake(string path)
