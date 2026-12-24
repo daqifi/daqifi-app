@@ -17,7 +17,7 @@ internal enum ConversionResult
     /// <summary>It is in the compact format.</summary>
     AlreadyCompact,
 
-    /// <summary>It is not there, it has no saved end, or something writes to it.</summary>
+    /// <summary>It is not there, it has no saved end, or something writes to it or converts it.</summary>
     NotFinished,
 
     /// <summary>The disk does not have space for a second copy of it.</summary>
@@ -93,6 +93,7 @@ internal sealed class RecordingConverter(IDbContextFactory<LoggingContext> conte
             {
                 if (Copy(readConnection, connection, session, copyId, out compared, cancellationToken) is { } problem)
                 {
+                    if (!IsSame(connection, session)) { return ConversionResult.NotFinished; }
                     logger.Warning($"Recording {sessionId} was not converted: {problem}");
                     return ConversionResult.NotPossible;
                 }
@@ -171,8 +172,10 @@ internal sealed class RecordingConverter(IDbContextFactory<LoggingContext> conte
         }
     }
 
+    /// <summary>Whether it is still the recording that the conversion started with, and still in rows: another window can convert it too.</summary>
     private static bool IsSame(SqliteConnection connection, LoggingSession session)
     {
+        if (SampleChunkStore.Holds(connection, session.ID)) { return false; }
         using var command = SampleChunkStore.Command(
             connection, SameRecording, ("@session", session.ID), ("@recording", session.RecordingId!.Value),
             ("@count", session.SampleCount!.Value), ("@status", (int)session.Status));

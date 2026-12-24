@@ -180,6 +180,35 @@ public sealed class RecordingConverterTests : IDisposable
     }
 
     /// <summary>
+    /// Review of PR #1499: another window converts the recording after this one found it in rows. The rows are still there, and a second
+    /// copy of them must not be added to the chunks.
+    /// </summary>
+    [Fact]
+    public async Task Two_windows_that_convert_one_recording_give_each_sample_one_time()
+    {
+        Store(1, 2000);
+        var before = ReadRows(1);
+        Execute("CREATE TRIGGER KeepRows BEFORE DELETE ON Samples BEGIN SELECT RAISE(ABORT, 'the purge waits'); END");
+        var converter = new RecordingConverter(_contexts, _logger)
+        {
+            FreeSpace = _ =>
+            {
+                Assert.Equal(ConversionResult.Converted, Convert(1));
+                return long.MaxValue;
+            },
+        };
+
+        Assert.Equal(ConversionResult.NotFinished, converter.Convert(1, default));
+        Assert.Equal(before, ReadChunks(1));
+        await PurgeEnds();
+        Assert.Equal(2000, ReadRows(1).Count); // the purge did not come before the second conversion
+
+        Execute("DROP TRIGGER KeepRows");
+        await PurgeEnds();
+        AssertCompact(1, before);
+    }
+
+    /// <summary>
     /// The user deletes the recording while its rows still wait for the purge, and also while a conversion that a
     /// crash stopped has left a copy.
     /// </summary>
