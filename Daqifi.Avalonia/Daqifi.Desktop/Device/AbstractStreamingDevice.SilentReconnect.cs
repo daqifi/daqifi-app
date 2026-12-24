@@ -67,6 +67,13 @@ public abstract partial class AbstractStreamingDevice
         };
     }
 
+    /// <summary>
+    /// Core switches the user's inputs on again after <see cref="DeviceState.Ready"/>, with no event of
+    /// its own for it, and raises this event at the end. If the board restarted, its status came first
+    /// and switched the inputs off, so the screen must read them again now.
+    /// </summary>
+    private void OnCoreReconnected(object? sender, EventArgs e) => RaiseIsActiveChangedOnUiThread([.. DataChannels]);
+
     /// <summary>Forgets a silent reconnect that is still running. Safe to call when none is.</summary>
     private void ResetSilentReconnect() => Volatile.Write(ref _silentReconnectPending, 0);
 

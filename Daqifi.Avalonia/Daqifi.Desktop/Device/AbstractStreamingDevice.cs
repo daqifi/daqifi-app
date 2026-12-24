@@ -1159,6 +1159,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         coreDevice.ChannelsPopulated += OnCoreChannelsPopulated;
         coreDevice.MessageReceived += OnCoreMessageReceived;
         coreDevice.StateChanged += OnCoreStatusChanged;
+        coreDevice.Reconnected += OnCoreReconnected;
         coreDevice.GapDetected += OnCoreGapDetected;
         coreDevice.StreamFrameDiscarded += OnCoreStreamFrameDiscarded;
         coreDevice.StreamFrameDecoded += OnCoreStreamFrameDecoded;
@@ -1170,6 +1171,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         coreDevice.ChannelsPopulated -= OnCoreChannelsPopulated;
         coreDevice.MessageReceived -= OnCoreMessageReceived;
         coreDevice.StateChanged -= OnCoreStatusChanged;
+        coreDevice.Reconnected -= OnCoreReconnected;
         coreDevice.GapDetected -= OnCoreGapDetected;
         coreDevice.StreamFrameDiscarded -= OnCoreStreamFrameDiscarded;
         coreDevice.StreamFrameDecoded -= OnCoreStreamFrameDecoded;
