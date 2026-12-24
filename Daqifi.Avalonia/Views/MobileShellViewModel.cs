@@ -1492,18 +1492,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         AppLogger.Instance.AddBreadcrumb(
             "ui", $"Tapped Start streaming — {inputs.Count} channel(s) at {rate} Hz");
 
-        // Power the acquisition subsystem before streaming — the documented DAQiFi handshake
-        // (power on + channel enable + start). Our Core connect uses InitializeDevice=false,
-        // which can skip the power-on step, so a device that associated but never powered its
-        // ADC front-end streams NO data (matching the bench "streaming yields no data"
-        // symptom). Idempotent to re-send.
-        try { device.TurnDeviceOn(); }
-        catch (Exception ex)
-        {
-            // InitializeStreaming still gates on IsStreaming.
-            AppLogger.Instance.Warning(ex, "Mobile: the power-on before the stream start failed");
-        }
-
         // One series per selected input, keyed by its type and INDEX, not by instance: enabling
         // channels makes the device re-sync DataChannels with fresh instances, and the render tick
         // re-subscribes the CURRENT ones (see CountSamplesFrom). Not by name either: the user can
@@ -1797,13 +1785,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         var rate = _requestedRate;
         AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Start logging to device — {inputs} channel(s) at {rate} Hz");
-        // The power-on that a stream start sends too, for a device connected without it.
-        try { device.TurnDeviceOn(); }
-        catch (Exception ex)
-        {
-            // The start reports a device that cannot log.
-            AppLogger.Instance.Warning(ex, "Mobile: the power-on before the log start failed");
-        }
         _ = StartDeviceLogAsync(device, rate, inputs);
     }
 

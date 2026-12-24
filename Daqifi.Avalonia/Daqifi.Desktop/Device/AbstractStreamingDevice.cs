@@ -1853,6 +1853,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             SettleParkedCommands(coreDevice, busyDeadline);
 
             Rate.PrepareStart(coreDevice, busyDeadline);
+            TurnDeviceOn();
 
             // The board writes raw counts and does not know the scaling, so the record of the log
             // keeps the expressions that are on now (#1345). An expression that is refused is not
@@ -2250,6 +2251,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             Rate.PrepareStart(coreStreamingDevice, busyDeadline);
         }
+        TurnDeviceOn();
 
         // A session must never anchor its time axis on prior-session data (issue #573). Core owns
         // that now: StartStreaming below re-anchors its timestamp reconstruction and re-arms its
@@ -3139,18 +3141,18 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     }
 
     /// <summary>
-    /// Powers the device's acquisition subsystem on. Idempotent: the device accepts it in any
-    /// state, and Core sends the same command during a connect that initializes the device.
+    /// Powers the device's acquisition subsystem on. Each start sends it, on the desktop and on the
+    /// phone. A device that is on already ignores it.
     /// </summary>
     /// <remarks>
-    /// Callers need this when the device was connected with Core's <c>InitializeDevice=false</c>,
-    /// which skips the power-on step — a board that associated but never powered its analog
-    /// front-end reports itself streaming and delivers no samples.
     /// <para>
-    /// Goes through <see cref="SendMessage"/> like every other command this class sends, so the
-    /// command text and its line terminator stay inside the device layer with the rest of the
-    /// SCPI. A caller that only knows it wants the device powered on does not have to know
-    /// either.
+    /// The button of the board puts it in standby. Over USB it stays connected then, so the app does
+    /// not notice, and the board refuses each start until something powers it on. A device that was
+    /// connected with Core's <c>InitializeDevice=false</c> can be off too: that skips the power-on.
+    /// </para>
+    /// <para>
+    /// The board needs up to about 1.3 s to wake up (firmware 3.5.0 to 3.10.0), and the start does not
+    /// wait for it. So the first start after a standby can still be refused, and the next one works.
     /// </para>
     /// </remarks>
     public void TurnDeviceOn()
