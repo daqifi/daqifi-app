@@ -277,7 +277,7 @@ one-time state that lives outside the repository and the refusals that are delib
 - `third_party/oxyplot-avalonia/` — a vendored build of OxyPlot's Avalonia bindings
   (MIT; see `third_party/oxyplot-avalonia/LICENSE` and `VENDORED.md` for why it is
   vendored rather than referenced)
-- `docs/` — runbooks and design notes. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the map of
+- `docs/` — runbooks and design notes. [docs/signal-lab-guide.md](docs/signal-lab-guide.md) is the user guide of the signal lab. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the map of
   the code: what runs where, on which thread, and where to start a change
 - `tools/` — build and release tooling, including the parity-audit harness used to
   compare this app's UI against the upstream WPF app
