@@ -128,6 +128,13 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
                 manager.CurrentMode = LoggingMode.Stream;
             }
 
+            // The channel picker turns a channel off at the board only, so it can still be
+            // subscribed from the last recording. The new session would list it with no samples.
+            foreach (var old in manager.SubscribedChannels)
+            {
+                if (!old.IsActive && !channels.Contains(old)) { manager.Unsubscribe(old); }
+            }
+
             // Replacing, not plain Subscribe: after a disconnect and a reconnect to the same board,
             // the old connection's channel instances are still subscribed under the same serial
             // number and name, and Subscribe would then skip the new ones.
