@@ -392,13 +392,17 @@ internal static class SampleChunkStore
     /// <remarks>
     /// SQLite writes only the first page of a row whose size stays the same. The numbers 0 and 1 have no byte in a row, and
     /// their copies, -1 and -2, have one. All bytes of the recording would then be written again, with the write lock:
-    /// 7 s for 0.5 GB. So the stream of these two recordings gets the byte: 2 and 3 in place of 0 and 1.
+    /// 7 s for 0.5 GB. So the stream of these two recordings gets the byte: 0 and 1 (no byte) become 2 and 3 (one byte), and
+    /// 2, 3 and so on (one byte) become 128, 129 and so on (two bytes).
     /// </remarks>
-    internal static void UseCopy(DbConnection connection, int sessionId) =>
+    internal static void UseCopy(DbConnection connection, int sessionId)
+    {
+        var more = sessionId > 1 ? "0" : "CASE WHEN Stream <= 1 THEN 2 ELSE 126 END";
         Run(connection,
-            $"UPDATE {ChannelTable} SET LoggingSessionID = @session, Stream = Stream + @more WHERE LoggingSessionID = @copy; " +
-            $"UPDATE {ChunkTable} SET LoggingSessionID = @session, Stream = Stream + @more WHERE LoggingSessionID = @copy; " + InsertMarker("@session"),
-            ("@session", sessionId), ("@copy", CopyId(sessionId)), ("@more", sessionId <= 1 ? 2 : 0));
+            $"UPDATE {ChannelTable} SET LoggingSessionID = @session, Stream = Stream + {more} WHERE LoggingSessionID = @copy; " +
+            $"UPDATE {ChunkTable} SET LoggingSessionID = @session, Stream = Stream + {more} WHERE LoggingSessionID = @copy; " + InsertMarker("@session"),
+            ("@session", sessionId), ("@copy", CopyId(sessionId)));
+    }
 
     internal static DbCommand Command(DbConnection connection, string sql, params ReadOnlySpan<(string Name, object Value)> parameters)
     {

@@ -233,15 +233,19 @@ public sealed class RecordingConverterTests : IDisposable
     /// recording waits for the switch, so it must not write the samples again.
     /// </summary>
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(127)]
-    [InlineData(128)]
-    [InlineData(300)]
-    public void The_switch_does_not_write_the_samples_again(int id)
+    [InlineData(0, 2)]
+    [InlineData(1, 2)]
+    [InlineData(0, 4)]
+    [InlineData(1, 4)]
+    [InlineData(2, 2)]
+    [InlineData(127, 2)]
+    [InlineData(128, 2)]
+    [InlineData(300, 2)]
+    public void The_switch_does_not_write_the_samples_again(int id, int devices)
     {
         Store(id, 300_000);
+        // The others have nearly all samples.
+        if (devices > 2) { Execute($"UPDATE Samples SET DeviceSerialNo = 'S' || (3 + ID % {devices - 2}) WHERE ID > 10000"); }
         using var keepsTheLog = Open(); // the last connection that read it removes it
         Assert.Equal(id, SampleChunkStore.Command(keepsTheLog, "SELECT ID FROM Sessions").ExecuteScalar() as long?);
         var log = -1L;
@@ -255,8 +259,11 @@ public sealed class RecordingConverterTests : IDisposable
             },
         };
 
+        var before = ReadRows(id);
         Assert.Equal(ConversionResult.Converted, converter.Convert(id, default));
 
+        Assert.Equal(before, ReadChunks(id));
+        Assert.Equal(devices, Scalar("SELECT COUNT(DISTINCT Stream) FROM SampleChunks"));
         var bytes = Scalar("SELECT SUM(LENGTH(Data)) FROM SampleChunks");
         Assert.Equal(0, log);
         Assert.InRange(new FileInfo(_path + "-wal").Length, 1, bytes / 4);
