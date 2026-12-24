@@ -100,40 +100,18 @@ public partial class SdCardSessionImporter
                     continue;
                 }
 
-                var cells = CsvExportFile.Split(line, file.Delimiter);
-                if (cells?.Count != file.Columns.Count + 1 || !file.TryParseTime(cells[0], out var ticks, out var offset))
+                if (ReadRow(file, line, row) is not { } read)
                 {
                     rowsSkipped++;
                     continue;
                 }
 
-                // Read the whole row before any of it is kept, so a row with one bad cell is left
-                // out whole rather than in part.
-                var count = 0;
-                var readable = true;
-                for (var c = 0; c < file.Columns.Count && readable; c++)
-                {
-                    var cell = cells[c + 1];
-                    if (cell.Length == 0)
-                    {
-                        continue;
-                    }
-
-                    readable = double.TryParse(cell, NumberStyles.Float, CultureInfo.InvariantCulture, out var value);
-                    row[count++] = (c, value);
-                }
-
-                if (!readable)
-                {
-                    rowsSkipped++;
-                    continue;
-                }
-
+                var (time, ticks, offset, count) = read;
                 if (offset is { } rowOffset)
                 {
                     ticks = timeline.Stored(ticks, rowOffset);
                 }
-                else if (relativeStart is { } start && !cells[0].StartsWith("INVALID(", StringComparison.Ordinal))
+                else if (relativeStart is { } start && !time.StartsWith("INVALID(", StringComparison.Ordinal))
                 {
                     ticks += start.Ticks;
                 }
@@ -307,6 +285,32 @@ public partial class SdCardSessionImporter
         return clocks;
     }
 
+    /// <summary>
+    /// The time cell of <paramref name="line"/>, what it says, and how many values the line put in
+    /// <paramref name="row"/>. <c>null</c> when one cell does not read: such a row is left out whole.
+    /// </summary>
+    private static (string Time, long Ticks, TimeSpan? Offset, int Count)? ReadRow(
+        CsvExportFile file, string line, (int Column, double Value)[] row)
+    {
+        var cells = CsvExportFile.Split(line, file.Delimiter);
+        if (cells?.Count != file.Columns.Count + 1 || !file.TryParseTime(cells[0], out var ticks, out var offset))
+        {
+            return null;
+        }
+
+        var count = 0;
+        for (var c = 0; c < file.Columns.Count; c++)
+        {
+            var cell = cells[c + 1];
+            if (cell.Length == 0) { continue; }
+
+            if (!double.TryParse(cell, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)) { return null; }
+            row[count++] = (c, value);
+        }
+
+        return (cells[0], ticks, offset, count);
+    }
+
     private void StoreRates(LoggingSession session, string fileName, DeviceClock?[] clocks)
     {
         var rates = clocks.OfType<DeviceClock>().Distinct().ToDictionary(clock => clock.Serial, clock => clock.Hz, StringComparer.Ordinal);
@@ -349,18 +353,15 @@ public partial class SdCardSessionImporter
     }
 
     /// <summary>
-    /// The time of the first row of an absolute export, and how much it is ahead of UTC when the row says it.
-    /// <c>null</c> when no row has a time that reads.
+    /// The time of the first row that the import takes from an absolute export, and how much it is ahead of UTC
+    /// when the row says it. A bad row before it can be from before a clock change. <c>null</c> without such a row.
     /// </summary>
     private (DateTime Clock, TimeSpan? UtcOffset)? FirstTime(string filePath, CsvExportFile file)
     {
+        var row = new (int Column, double Value)[file.Columns.Count];
         foreach (var line in File.ReadLines(filePath).Skip(1))
         {
-            var cells = CsvExportFile.Split(line, file.Delimiter);
-            if (cells is not { Count: > 0 } || !file.TryParseTime(cells[0], out var ticks, out var offset))
-            {
-                continue;
-            }
+            if (line.Length == 0 || ReadRow(file, line, row) is not var (_, ticks, offset, _)) { continue; }
 
             var utc = ticks - offset?.Ticks;
             ticks = offset is { } rowOffset ? new CsvExportFile.Timeline(LocalZone).Stored(ticks, rowOffset) : ticks;
