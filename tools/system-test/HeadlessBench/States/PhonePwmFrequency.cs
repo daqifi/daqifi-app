@@ -29,19 +29,22 @@ internal static partial class HeadlessBench
             var ok = true;
             Action<Window, ChannelsPaneViewModel> done = (host, _) => host.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, "\r");
             Action<Window, ChannelsPaneViewModel> otherControl = (host, _) => ByAutomationId(host, "PwmDutyCycleSlider")!.Focus();
-            foreach (var (name, text, leave) in new (string, string, Action<Window, ChannelsPaneViewModel>)[]
+            foreach (var (name, before, text, leave) in new (string, int, string, Action<Window, ChannelsPaneViewModel>)[]
             {
-                ("Done", "2000", done),
-                ("other control", "2000", otherControl),
-                ("back", "2000", (_, pane) => MobileBack(pane)),
-                ("other tab", "2000", (host, _) => host.Content = null),
+                ("Done", 1000, "2000", done),
+                ("other control", 1000, "2000", otherControl),
+                ("back", 1000, "2000", (_, pane) => MobileBack(pane)),
+                ("other tab", 1000, "2000", (host, _) => host.Content = null),
                 // Not whole hertz: the board gets nothing, and the box shows what still applies.
-                ("Done", "50,000", done),
-                ("other control", "50,000", otherControl),
-                ("Done", "", done),
+                ("Done", 1000, "50,000", done),
+                ("other control", 1000, "50,000", otherControl),
+                ("Done", 1000, "", done),
+                // Past the limit, at the limit: nothing changes, and the box must not keep the number.
+                ("Done", 50000, "60000", done),
+                ("other control", 50000, "60000", otherControl),
             })
             {
-                device.PwmFrequencyHz = 1000;
+                device.PwmFrequencyHz = before;
                 device.PwmFrequencyWrites.Clear();
                 var pane = new ChannelsPaneViewModel();
                 var host = new Window { Width = 360, Height = 760, Content = new ChannelsMobileView { DataContext = pane } };
@@ -63,11 +66,11 @@ internal static partial class HeadlessBench
                     leave(host, pane);
                     PumpFor(TimeSpan.FromMilliseconds(100));
                     int[] expected = text == "2000" ? [2000] : [];
-                    var shows = text == "2000" || (box.Text == "1000" && !DataValidationErrors.GetHasErrors(box));
+                    var shows = text == "2000" || (box.Text == $"{before}" && !DataValidationErrors.GetHasErrors(box));
                     ok &= typed && whileTyping.Count == 0 && device.PwmFrequencyWrites.SequenceEqual(expected) && shows;
                     evidence.Add($"{name} after \"{text}\": typed={typed}, sent while typing=[{string.Join(", ", whileTyping)}], " +
                                  $"sent in all=[{string.Join(", ", device.PwmFrequencyWrites)}] (expected [{string.Join(", ", expected)}])" +
-                                 (text == "2000" ? "" : $", then the box shows \"{box.Text}\" (must be 1000), error={DataValidationErrors.GetHasErrors(box)}"));
+                                 (text == "2000" ? "" : $", then the box shows \"{box.Text}\" (must be {before}), error={DataValidationErrors.GetHasErrors(box)}"));
                 }
                 finally
                 {

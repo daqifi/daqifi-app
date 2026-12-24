@@ -68,15 +68,15 @@ public partial class ChannelsMobileView : UserControl
     private void OnPwmFrequencyLostFocus(object? sender, RoutedEventArgs e) => EndPwmFrequencyEdit();
 
     /// <summary>
-    /// Writes the frequency that the user typed. A text that is not a number of whole hertz, for
-    /// example "50,000", goes back to the frequency that still applies. Without this, the box kept the
-    /// text and showed the words of an exception.
+    /// Writes the frequency that the user typed, and shows the one that applies. The box goes back from
+    /// a text that is not a number of whole hertz, for example "50,000", and from a number past the
+    /// limit. It must be told: a binding ignores an announcement of the value that it already had.
     /// </summary>
     private void EndPwmFrequencyEdit()
     {
         if (BindingOperations.GetBindingExpressionBase(PwmFrequencyBox, TextBox.TextProperty) is not { } binding) { return; }
         binding.UpdateSource();
-        if (DataValidationErrors.GetHasErrors(PwmFrequencyBox)) { binding.UpdateTarget(); }
+        binding.UpdateTarget();
     }
 
     /// <summary>
