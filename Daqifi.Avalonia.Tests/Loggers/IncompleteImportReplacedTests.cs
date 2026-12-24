@@ -151,7 +151,7 @@ public sealed class IncompleteImportReplacedTests : IDisposable
         var fragment = await ImportThatStops(Path1);
         DatabaseMigrator.EnableWriteAheadLog(Path.Combine(_directory, "DAQiFiDatabase.db"));
         Assert.Equal(ConversionResult.Converted, new RecordingConverter(_contexts, new RecordingAppLogger()).Convert(fragment.ID, default));
-        await WaitFor(() => SamplesOf(fragment.ID) == 0);
+        await WaitFor(() => SamplesOf(fragment.ID) == 1); // the marker
 
         var result = await Import(Path1, change: (i, entry) => hasAnotherReading && i == 42 ? entry with { AnalogValues = [100] } : entry);
 
