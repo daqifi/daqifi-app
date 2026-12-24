@@ -106,12 +106,24 @@ public sealed class SampleChunkCodecTests
         var encoder = new SampleChunkEncoder();
         Encode(encoder, new SampleChunkDecoder(), [(10, 5, 2), (10, 6, -1), (20, 5, 9), (30, 6, -7), (30, 5, 1), (40, 5, 3)]);
         var bytes = encoder.Summary();
-        Assert.Equal(2 * SampleChunkSummary.Size, bytes.Length);
+        var all = SampleChunkSummary.ReadAll(bytes)!;
+        Assert.Equal(2, all.Length);
 
-        var five = SampleChunkSummary.Read(bytes);
+        var five = all[0];
         Assert.Equal((5L, (10L, 2.0), (30L, 1.0), (20L, 9.0), (40L, 3.0)), (five.ChannelId, five.First, five.Min, five.Max, five.Last));
-        var six = SampleChunkSummary.Read(bytes.AsSpan(SampleChunkSummary.Size));
+        var six = all[1];
         Assert.Equal((6L, (10L, -1.0), (30L, -7.0), (10L, -1.0), (30L, -7.0)), (six.ChannelId, six.First, six.Min, six.Max, six.Last));
+
+        // The bytes are on the disks of users, so they must stay as they are.
+        Assert.Equal("1726ED02", Convert.ToHexString(bytes.AsSpan(^4..)));
+        for (var bit = 0; bit < bytes.Length * 8; bit++)
+        {
+            bytes[bit / 8] ^= (byte)(1 << bit % 8);
+            Assert.Null(SampleChunkSummary.ReadAll(bytes));
+            bytes[bit / 8] ^= (byte)(1 << bit % 8);
+        }
+
+        for (var length = 0; length < bytes.Length; length++) { Assert.Null(SampleChunkSummary.ReadAll(bytes.AsSpan(0, length))); }
     }
 
     private static (long, int, long) Bits((long Ticks, int Channel, double Value) row) =>

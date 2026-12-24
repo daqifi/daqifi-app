@@ -211,6 +211,25 @@ public sealed class SampleChunkStoreTests : IDisposable
         Assert.False(SampleChunkStore.Exists(_connection));
     }
 
+    /// <summary>A summary is a copy of some samples, so the chunk gives it again.</summary>
+    [Theory]
+    [InlineData("zeroblob(length(Summary))")]
+    [InlineData("zeroblob(0)")]
+    public void A_damaged_summary_is_made_again_from_the_samples(string damaged)
+    {
+        Commit(1, [.. Enumerable.Range(0, 3000).Select(i => Sample(1, Start + i * 10, $"AI{i % 3}", i * 7 % 1000))]);
+        using (var session = Open(1)) { _summaries = [.. session.ReadSummaries()]; }
+        Assert.Equal(3, _summaries.Count);
+
+        Run($"UPDATE SampleChunks SET Summary = {damaged}");
+        using (var session = Open(1)) { Assert.Equal(_summaries, session.ReadSummaries()); }
+
+        Run("UPDATE SampleChunks SET Data = zeroblob(length(Data))");
+        using (var session = Open(1)) { Assert.Throws<InvalidDataException>(() => session.ReadSummaries().Count()); }
+    }
+
+    private List<(int Channel, SampleChunkSummary Summary)> _summaries = [];
+
     [Fact]
     public void A_damaged_chunk_is_an_error_and_not_a_shorter_recording()
     {

@@ -41,10 +41,13 @@ internal static class Measure
             Report(id, set, minutes, "commit-p99-ms", commits[(int)(commits.Count * 0.99)]);
             Report(id, set, minutes, "commit-max-ms", commits[^1]);
 
-            for (var i = 0; i < 3; i++) { Report(id, set, minutes, "first-picture-ms", Time(() => store.FirstPicture(2))); }
+            List<(long Ticks, double Value)>[] picture = [];
+            for (var i = 0; i < 3; i++) { Report(id, set, minutes, "first-picture-ms", Time(() => picture = store.FirstPicture(2))); }
             Bucket[][] envelope = [];
             for (var i = 0; i < 3; i++) { Report(id, set, minutes, "exact-picture-ms", Time(() => envelope = store.Envelope(2, Parts))); }
             Report(id, set, minutes, "exact-picture-hash", Hash(envelope));
+            CheckFirstPicture(picture, envelope, store.FirstPictureHasPeaks);
+            Report(id, set, minutes, "first-picture-points", picture.Sum(points => points.Count));
 
             if (export) { Export(store.Source(2), id, set, minutes, folder + ".csv"); }
 
@@ -59,6 +62,22 @@ internal static class Measure
         finally
         {
             Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>Each channel must have points, inside of the range of the exact picture, and in time order.</summary>
+    private static void CheckFirstPicture(List<(long Ticks, double Value)>[] picture, Bucket[][] exact, bool hasPeaks)
+    {
+        for (var c = 0; c < Generator.Channels; c++)
+        {
+            var parts = exact[c].Where(part => part.Count > 0).ToList();
+            double low = parts.Min(part => part.Min), high = parts.Max(part => part.Max);
+            double pictureLow = picture[c].Min(point => point.Value), pictureHigh = picture[c].Max(point => point.Value);
+            var isInOrder = picture[c].Zip(picture[c].Skip(1)).All(pair => pair.First.Ticks <= pair.Second.Ticks);
+            if (!isInOrder || pictureLow < low || pictureHigh > high || (hasPeaks && (pictureLow != low || pictureHigh != high)))
+            {
+                throw new InvalidOperationException($"The first picture of channel {c} is wrong: {pictureLow} to {pictureHigh}, and not {low} to {high}.");
+            }
         }
     }
 

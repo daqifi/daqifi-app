@@ -188,7 +188,10 @@ internal sealed class SampleChunkEncoder
         return wrong is null ? bytes : EncodeUnchecked(wrong);
     }
 
-    /// <summary>The <see cref="SampleChunkSummary"/> of each channel. Call it after <see cref="Encode(SampleChunkDecoder)"/>.</summary>
+    /// <summary>
+    /// The <see cref="SampleChunkSummary"/> of each channel, and then their CRC-32C. Call it after
+    /// <see cref="Encode(SampleChunkDecoder)"/>.
+    /// </summary>
     public byte[] Summary()
     {
         // The time of each value: the frames that have the channel.
@@ -216,8 +219,9 @@ internal sealed class SampleChunkEncoder
             frame += frames;
         }
 
-        var bytes = new byte[summaries.Length * SampleChunkSummary.Size];
+        var bytes = new byte[summaries.Length * SampleChunkSummary.Size + 4];
         for (var i = 0; i < summaries.Length; i++) { summaries[i].Write(bytes.AsSpan(i * SampleChunkSummary.Size)); }
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(^4..), Crc(bytes.AsSpan(..^4)));
         return bytes;
     }
 
@@ -575,7 +579,16 @@ internal struct SampleChunkSummary
         }
     }
 
-    public static SampleChunkSummary Read(ReadOnlySpan<byte> from)
+    /// <summary>The summaries of a chunk, one for each channel, or null when the bytes are damaged.</summary>
+    public static SampleChunkSummary[]? ReadAll(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length < Size || bytes.Length % Size != 4 || BinaryPrimitives.ReadUInt32LittleEndian(bytes[^4..]) != SampleChunkEncoder.Crc(bytes[..^4])) { return null; }
+        var summaries = new SampleChunkSummary[bytes.Length / Size];
+        for (var i = 0; i < summaries.Length; i++) { summaries[i] = Read(bytes[(i * Size)..]); }
+        return summaries;
+    }
+
+    private static SampleChunkSummary Read(ReadOnlySpan<byte> from)
     {
         return new() { ChannelId = BinaryPrimitives.ReadInt64LittleEndian(from), First = At(from[8..]), Min = At(from[24..]), Max = At(from[40..]), Last = At(from[56..]) };
 

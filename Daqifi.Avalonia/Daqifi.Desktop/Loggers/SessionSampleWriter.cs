@@ -101,12 +101,17 @@ public sealed class SessionSampleWriter : IDisposable
     /// </summary>
     /// <param name="loggingContext">Factory for the logging database context used by the insert.</param>
     /// <param name="appLogger">Application logger used to report consumer-thread failures.</param>
-    /// <param name="newRecordingsInChunks">Whether a new recording is stored in chunks (<see cref="SampleStorage"/>).
-    /// By default the setting <see cref="Models.DaqifiSettings.CompactRecordings"/>, read at each commit.</param>
-    internal SessionSampleWriter(
-        IDbContextFactory<LoggingContext> loggingContext, IAppLogger appLogger, Func<bool>? newRecordingsInChunks = null)
+    public SessionSampleWriter(IDbContextFactory<LoggingContext> loggingContext, IAppLogger appLogger)
+        : this(loggingContext, appLogger, () => Models.DaqifiSettings.Instance.CompactRecordings)
     {
-        _newRecordingsInChunks = newRecordingsInChunks ?? (() => Models.DaqifiSettings.Instance.CompactRecordings);
+    }
+
+    /// <summary>The same, for a test that has its own answer to whether a new recording is stored in chunks
+    /// (<see cref="SampleStorage"/>). The writer asks at each commit.</summary>
+    internal SessionSampleWriter(
+        IDbContextFactory<LoggingContext> loggingContext, IAppLogger appLogger, Func<bool> newRecordingsInChunks)
+    {
+        _newRecordingsInChunks = newRecordingsInChunks;
         _loggingContext = loggingContext ?? throw new ArgumentNullException(nameof(loggingContext));
         _appLogger = appLogger ?? throw new ArgumentNullException(nameof(appLogger));
 

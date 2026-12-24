@@ -859,16 +859,16 @@ public sealed class SessionDataRepository
         }
         else
         {
-            var ofChannel = chunked.Channels.Select(channel => localPoints.GetValueOrDefault(KeyOf(channel))).ToArray();
-            foreach (var (channel, summary) in chunked.ReadSummaries())
+            // Two samples can have one time, and two chunks one range of time, so the order is known only when all are here.
+            // One sample can be more than one of the four.
+            foreach (var channel in chunked.ReadSummaries().GroupBy(part => KeyOf(chunked.Channels[part.Channel]), part => part.Summary))
             {
-                if (ofChannel[channel] is not { } points) { continue; }
-                var (low, high) = summary.Min.Ticks <= summary.Max.Ticks ? (summary.Min, summary.Max) : (summary.Max, summary.Min);
-                foreach (var (ticks, value) in (ReadOnlySpan<(long, double)>)[summary.First, low, high, summary.Last])
-                {
-                    var x = (ticks - first) / 10000.0;
-                    if (points.Count == 0 || x > points[^1].X) { points.Add(new DataPoint(x, value)); }
-                }
+                if (!localPoints.TryGetValue(channel.Key, out var points)) { continue; }
+                points.AddRange(channel
+                    .SelectMany(summary => new[] { summary.First, summary.Min, summary.Max, summary.Last })
+                    .Distinct()
+                    .OrderBy(sample => sample.Ticks)
+                    .Select(sample => new DataPoint((sample.Ticks - first) / 10000.0, sample.Value)));
             }
         }
 

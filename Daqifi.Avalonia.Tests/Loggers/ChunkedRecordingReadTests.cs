@@ -53,6 +53,8 @@ public sealed class ChunkedRecordingReadTests : IDisposable
         ["a gap"] = () => Device("S1", 10_000, 3000, 2).Select((s, i) => i > 2500 ? Copy(s, later: 30_000_000) : s),
         ["a new color"] = () => Device("S1", 10_000, 3000, 2).Select((s, i) => i > 2500 ? Copy(s, color: "#FF00FF00") : s),
         ["a clock that goes back"] = () => Device("S1", 10_000, 3000, 2).Select((s, i) => i > 2500 ? Copy(s, later: -9_000_000) : s),
+        // The first sample of each chunk and the peak have one time.
+        ["a peak at a time that comes two times"] = () => Device("S1", 10_000, 3000, 1).SelectMany((s, i) => i == 0 ? new[] { s, Copy(s, higher: 50), Copy(s, higher: -50) } : [s]),
         ["one time two times"] = () => Device("S1", 10_000, 3000, 2).SelectMany((s, i) => i % 700 < 2 ? new[] { s, Copy(s, higher: 0.25) } : [s]),
     };
 
@@ -109,6 +111,8 @@ public sealed class ChunkedRecordingReadTests : IDisposable
     [InlineData("a new color", 0)]
     [InlineData("a clock that goes back", long.MaxValue)]
     [InlineData("a clock that goes back", 0)]
+    [InlineData("a peak at a time that comes two times", 0)]
+    [InlineData("a peak at a time that comes two times", long.MaxValue)]
     public void The_first_picture_of_a_long_recording_has_its_extremes(string recording, long maxDecoded)
     {
         var samples = Store(Makers[recording]());
@@ -129,7 +133,6 @@ public sealed class ChunkedRecordingReadTests : IDisposable
             Assert.All(drawn, point => Assert.Contains(point, real));
             Assert.True(drawn.Zip(drawn.Skip(1)).All(pair => pair.First.X <= pair.Second.X));
             Assert.Equal(real.Min(p => p.X), drawn[0].X);
-            if (recording == "a clock that goes back" && maxDecoded == 0) { continue; }
             Assert.Equal(real.Max(p => p.X), drawn[^1].X);
             Assert.Equal(real.Min(p => p.Y), drawn.Min(p => p.Y));
             Assert.Equal(real.Max(p => p.Y), drawn.Max(p => p.Y));
