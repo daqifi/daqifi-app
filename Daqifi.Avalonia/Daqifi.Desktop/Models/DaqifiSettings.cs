@@ -631,12 +631,17 @@ public class DaqifiSettings
     internal static string DescribeQuarantineForUser(string quarantinePath, bool replacementWritten) =>
         replacementWritten
             ? $"Your settings could not be read, so the damaged file was moved to {quarantinePath}. " +
-              "The channel names, scaling, colors and sample rates you set are gone. " +
+              $"{WhatWentWithTheFile} " +
               $"The CSV delimiter has been reset to \"{DefaultCsvDelimiter}\"."
             : $"Your settings could not be read, so the damaged file was moved to {quarantinePath}. " +
-              "The channel names, scaling, colors and sample rates you set are gone. " +
+              $"{WhatWentWithTheFile} " +
               $"The CSV delimiter is \"{DefaultCsvDelimiter}\" for this session, but a replacement settings " +
               "file could not be written — check that DAQiFi can write to its data folder.";
+
+    /// <summary>What the damaged file held besides the CSV delimiter. A new setting in the file belongs here too.</summary>
+    private const string WhatWentWithTheFile =
+        "The channel names, scaling, colors and sample rates you set are gone. " +
+        "So are the recent WiFi devices and any choice about beta updates.";
 
     /// <summary>
     /// Renames the damaged settings file out of the way.

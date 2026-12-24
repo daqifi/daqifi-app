@@ -220,21 +220,28 @@ public sealed class DaqifiSettingsTests : IDisposable
     }
 
     /// <summary>
-    /// The file also holds what the user set for each channel and the sample rate of each device.
-    /// The notice named only the delimiter, so nothing said why a scaled channel showed raw volts.
+    /// The file also holds what the user set for each channel, the sample rate of each device, the
+    /// recent WiFi devices and the choice about beta updates. The notice named only the delimiter, so
+    /// nothing said why a scaled channel showed raw volts or why beta updates stopped.
     /// </summary>
     [Fact]
     public void The_recovery_notice_names_every_setting_that_is_gone()
     {
         var saved = new ChannelUserSettings("Temp probe", "x * 100", IsScalingActive: true, Color: "#ff7b1fa2");
-        NewSettings().RememberChannelSettings("SN-1", Daqifi.Core.Channel.ChannelType.Analog, 0, saved);
+        var before = NewSettings();
+        before.RememberChannelSettings("SN-1", Daqifi.Core.Channel.ChannelType.Analog, 0, saved);
+        before.RememberRecentWifiDevice(new RecentWifiDevice("SN-1", "Lab", "192.0.2.10", 9760, DateTime.UtcNow));
+        before.ReceiveBetaUpdates = true;
         Assert.Equal(saved, NewSettings().RememberedChannelSettings("SN-1", Daqifi.Core.Channel.ChannelType.Analog, 0));
         File.WriteAllText(SettingsPath, File.ReadAllText(SettingsPath)[..^5]);
 
         var settings = NewSettings();
 
         Assert.Null(settings.RememberedChannelSettings("SN-1", Daqifi.Core.Channel.ChannelType.Analog, 0));
-        const string gone = "The channel names, scaling, colors and sample rates you set are gone. The CSV delimiter ";
+        Assert.Empty(settings.RecentWifiDevices);
+        Assert.Null(settings.ReceiveBetaUpdates);
+        const string gone = "The channel names, scaling, colors and sample rates you set are gone. " +
+            "So are the recent WiFi devices and any choice about beta updates. The CSV delimiter ";
         Assert.Contains(gone, settings.TakeQuarantineNotice());
         Assert.Contains(gone, DaqifiSettings.DescribeQuarantineForUser("/data/x", replacementWritten: false));
     }
