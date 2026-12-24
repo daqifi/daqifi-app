@@ -392,6 +392,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// </summary>
     public bool CanUseUsb { get; init; } = true;
 
+    /// <summary>True in the mobile pane: a text about the storage then names the phone, not a computer.</summary>
+    public bool IsOnPhone { get; init; }
+
     /// <summary>The mobile pane's no-device text: how the user can connect a device here.</summary>
     public string NoDeviceHint => CanUseUsb ? NoDeviceUsbHint : NoDeviceWifiOnlyHint;
 
@@ -846,7 +849,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 var reason = SelectedDevice.IsLoggingToSdCard
                     ? SdOperationBlockedReason.SdCardLogging
                     : SdOperationBlockedReason.Streaming;
-                ApplyFailureState(SdCardFailureClassifier.Classify(new SdOperationBlockedException(reason), CanUseUsb));
+                ApplyFailureState(SdCardFailureClassifier.Classify(new SdOperationBlockedException(reason), CanUseUsb, IsOnPhone));
             }
 
             return;
@@ -984,7 +987,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // Route every failure through the classifier: typed Core SD conditions (no card, wedged
             // subsystem, filesystem error) become expected device conditions (Warning, no Sentry) with
             // actionable guidance; anything else keeps the Error path.
-            var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb);
+            var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb, IsOnPhone);
             // Only paint the SD surface if this refresh's device is still the selected one AND is
             // still connected. The selection half mirrors the success path's post-await check and
             // HandleImportFailure, so a stale failure can't overwrite the current device's panel.
@@ -1477,7 +1480,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
                 // The full path where there is one (the desktop), so the user can find the file (#1318).
                 savedPath = written ? LocalPathOf(destination) : null;
-                report = SdCardImportReport.DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost);
+                report = SdCardImportReport.DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost, IsOnPhone);
             }
             catch (OperationCanceledException)
             {
@@ -1491,8 +1494,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 // As ImportFile: a device that went away was announced already (#890).
                 showDialog = device.IsConnected || !IsConnectionLoss(ex);
                 // The guidance of a storage fault speaks of an import and of the session it leaves.
-                var reason = SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { } storageFault
-                    ? $"{storageFault.StatusMessage} Make sure that the disk has free space, and export the file again."
+                var reason = SdCardFailureClassifier.ClassifyLocalStorageFault(ex, IsOnPhone) is { } storageFault
+                    ? $"{storageFault.StatusMessage} Make sure that the {(IsOnPhone ? "phone" : "disk")} has free space, and export the file again."
                     : classified.Guidance;
                 report = new SdCardOutcome(
                     "Export Failed", $"Could not export {file.DisplayName}.\n\n{reason}", IsFailure: true);
@@ -1593,7 +1596,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb);
+            var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb, IsOnPhone);
             LogFailure(ex, failure, $"Error deleting {file.RelativePath} from device {device.DeviceSerialNo}");
 
             // The app did not send the delete.
@@ -1662,7 +1665,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            LogFailure(ex, SdCardFailureClassifier.Classify(ex, CanUseUsb),
+            LogFailure(ex, SdCardFailureClassifier.Classify(ex, CanUseUsb, IsOnPhone),
                 $"Failed to list the SD card after a delete that failed on device {device.DeviceSerialNo}");
             return null;
         }
@@ -1758,7 +1761,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.HandleImportFailure
     private SdCardFailure HandleImportFailure(Exception ex, string fileName, IStreamingDevice device)
     {
-        var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb);
+        var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb, IsOnPhone);
         // Only paint the card-wide SD panel for a DEVICE-WIDE failure (IsCardUnavailable) that is still
         // the selected device. A per-file failure (empty file, one corrupt file, a momentary stall) is
         // surfaced by the import summary dialog instead — painting the card-wide Error panel for it

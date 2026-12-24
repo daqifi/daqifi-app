@@ -78,6 +78,17 @@ public sealed class DefaultSessionNameTests : IDisposable
             StoredNames());
     }
 
+    /// <summary>The clock of a recording is the one of this computer, so its offset is known (0 where that is UTC).</summary>
+    [Fact]
+    public void A_recording_stores_how_much_its_clock_is_ahead_of_utc()
+    {
+        var manager = new LoggingManager(Factory()) { CurrentMode = LoggingMode.Stream };
+        manager.Active = true;
+
+        using var context = Factory().CreateDbContext();
+        Assert.Equal((int)TimeZoneInfo.Local.GetUtcOffset(DateTimeOffset.UtcNow).TotalMinutes, context.Sessions.Single().UtcOffsetMinutes);
+    }
+
     private List<string> StoredNames()
     {
         using var context = Factory().CreateDbContext();

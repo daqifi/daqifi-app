@@ -1481,7 +1481,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// </summary>
     private static string ProfileWriteFailureMessage(string attempt) =>
         $"Could not {attempt} — the profiles file could not be written. " +
-        "Check that you have permission to write it and that the disk is not full, then try again.";
+        "Check that you have permission to write it and that the storage is not full, then try again.";
 
     /// <summary>
     /// What the app notification says when the pane closed on an edit it could not write. The

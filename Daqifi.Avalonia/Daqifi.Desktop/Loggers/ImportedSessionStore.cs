@@ -54,7 +54,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
     /// </remarks>
     // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.CreateSession
     internal LoggingSession Create(string name, DateTime start, IReadOnlyCollection<SessionDeviceMetadata>? devices = null,
-        SdCardLogSource? source = null)
+        SdCardLogSource? source = null, TimeSpan? utcOffset = null)
     {
         using var context = loggingContext.CreateDbContext();
         var session = new LoggingSession(SessionIdAllocator.NextSessionId(context), name)
@@ -62,6 +62,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
             SessionStart = start,
             SourceDeviceSerial = source?.DeviceSerial,
             SourceLogPath = source?.Path,
+            UtcOffsetMinutes = LoggingSession.ToOffsetMinutes(utcOffset),
 
             // Committed before a single sample is parsed, so from this moment until the import
             // finishes the row must not read as a finished session. The startup purge leaves the row

@@ -217,6 +217,11 @@ public partial class ConnectionManager : ObservableObject
 
             if (device.IsConnected)
             {
+                foreach (var pin in device.DataChannels.OfType<DigitalChannel>())
+                {
+                    pin.ShowPinStateAfterRestart();
+                }
+
                 TurnOnSelectedChannelsAgain(device);
                 return;
             }
