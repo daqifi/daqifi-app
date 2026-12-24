@@ -2,7 +2,7 @@ namespace Daqifi.Avalonia.Services;
 
 /// <summary>
 /// Static registration point: a platform head sets <see cref="Current"/> at startup to keep its
-/// device awake while a DAQiFi device streams. Only the iOS head does. Windows needs no
+/// device awake while a DAQiFi device streams. Only the iOS head does. Windows and macOS need no
 /// registration, and on Android the foreground service keeps a stream alive with the screen off.
 /// </summary>
 public static class PlatformKeepAwake

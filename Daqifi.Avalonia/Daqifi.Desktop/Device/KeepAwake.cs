@@ -65,12 +65,17 @@ internal sealed class KeepAwakeOwner : IKeepAwake, IDisposable
     }
 
     /// <summary>
-    /// The one the app uses. On Windows it sets the execution state. On the other systems it calls
-    /// what the head registered in <see cref="PlatformKeepAwake"/>: on iOS the automatic screen lock,
-    /// on the others nothing (on Android the foreground service keeps a stream alive).
+    /// The one the app uses. On Windows it sets the execution state, and on macOS it makes a request
+    /// against idle sleep. On the other systems it calls what the head registered in
+    /// <see cref="PlatformKeepAwake"/>: on iOS the automatic screen lock, on Android and Linux nothing
+    /// (on Android the foreground service keeps a stream alive).
     /// </summary>
-    public static IKeepAwake ForThisProcess { get; } =
-        Create(OperatingSystem.IsWindows(), static () => PlatformKeepAwake.Current);
+    public static IKeepAwake ForThisProcess { get; } = OperatingSystem.IsMacOS()
+        ? new KeepAwakeOwner(new MacIdleSleep(MacReason).Set)
+        : Create(OperatingSystem.IsWindows(), static () => PlatformKeepAwake.Current);
+
+    /// <summary>The reason that macOS shows for the request.</summary>
+    internal const string MacReason = "DAQiFi: a device streams";
 
     /// <param name="isWindows">Whether to use the Windows execution state.</param>
     /// <param name="registered">
