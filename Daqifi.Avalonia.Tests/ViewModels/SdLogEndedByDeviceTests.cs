@@ -30,6 +30,9 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
 
     private readonly DaqifiViewModel _viewModel;
     private readonly ManualClock _clock = new();
+
+    /// <summary>The usual clock, which stands still while the computer sleeps.</summary>
+    private readonly ManualClock _awakeClock = new();
     private readonly ScriptedReplyTransport _transport;
     private readonly TestCoreDevice _core;
     private readonly SdDevice _device;
@@ -41,7 +44,7 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
     {
         Daqifi.Desktop.App.InitializeMobile();
         LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
-        _viewModel = new DaqifiViewModel(new NullDialogService()) { LoggingClock = _clock };
+        _viewModel = new DaqifiViewModel(new NullDialogService()) { LoggingClock = _awakeClock, SdLogClock = _clock };
 
         var board = ScriptedReplyTransport.Board(null);
         var statsQuery = ScpiMessageProducer.GetStreamStats.Data.Trim();
@@ -67,12 +70,14 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
         _transport.Dispose();
     }
 
-    private void RecordFor(TimeSpan time)
+    /// <param name="asleep">The part of <paramref name="time"/> in which the computer sleeps.</param>
+    private void RecordFor(TimeSpan time, TimeSpan asleep = default)
     {
         _viewModel.SelectedLoggingMode = "Log to Device";
         _viewModel.IsRecording = true;
         Assert.True(_device.IsLoggingToSdCard);
         _clock.Advance(time);
+        _awakeClock.Advance(time - asleep);
         _viewModel.IsRecording = false;
     }
 
@@ -113,6 +118,23 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
 
         Assert.StartsWith("Logging to the SD card stopped (8:00:00).", await AnswerAsync(), StringComparison.Ordinal);
         Assert.False(_viewModel.IsRecordingOutcomeWarning);
+    }
+
+    /// <summary>
+    /// The usual clock says 10 minutes for the 8 hours, because the computer slept. The time after a
+    /// good log must not be shorter than the time of a log that ended early.
+    /// </summary>
+    [Theory]
+    [InlineData(8, "Logging to the SD card stopped (8:00:00).", false)]
+    [InlineData(2, "The log on the SD card of the device ended before the stop. If no other program used the device, the log holds at most the first 2:00:00:", true)]
+    public async Task Both_notices_count_the_time_that_the_computer_slept(int recordedHours, string notice, bool warns)
+    {
+        _stats = StatsAfter(TimeSpan.FromHours(recordedHours));
+
+        RecordFor(TimeSpan.FromHours(8), asleep: new TimeSpan(7, 50, 0));
+
+        Assert.StartsWith(notice, await AnswerAsync(), StringComparison.Ordinal);
+        Assert.Equal(warns, _viewModel.IsRecordingOutcomeWarning);
     }
 
     /// <summary>
@@ -218,6 +240,9 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
     public void The_clock_of_a_run_counts_the_time_that_the_computer_sleeps()
     {
         var clock = new SdDevice(_core).SdLogClock;
+        using var viewModel = new DaqifiViewModel(new NullDialogService());
+        Assert.Same(clock, viewModel.SdLogClock);
+        Assert.Same(TimeProvider.System, viewModel.LoggingClock);
         if (OperatingSystem.IsWindows())
         {
             Assert.Same(TimeProvider.System, clock);

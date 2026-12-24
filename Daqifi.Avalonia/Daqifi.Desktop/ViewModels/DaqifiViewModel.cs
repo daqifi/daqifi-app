@@ -162,11 +162,18 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     internal const int LEGEND_VALUE_INTERVAL_MS = 250;
 
     /// <summary>
-    /// The clock <see cref="LoggingElapsed"/> is measured with. Monotonic, so a wall-clock change
-    /// during a run cannot move it. A seam only so the tests can drive time; nothing in the app
-    /// assigns it.
+    /// The clock <see cref="LoggingElapsed"/> is measured with during a stream. Monotonic, so a
+    /// wall-clock change during a run cannot move it. A seam only so the tests can drive time;
+    /// nothing in the app assigns it.
     /// </summary>
     internal TimeProvider LoggingClock = TimeProvider.System;
+
+    /// <summary>
+    /// The same for a log to the SD card. The device logs on while the computer sleeps, so this
+    /// clock counts the sleep too, as the one that finds a log that ended early
+    /// (<see cref="AbstractStreamingDevice.SdLogClock"/>).
+    /// </summary>
+    internal TimeProvider SdLogClock = ClockThroughSleep.Default;
     #endregion
 
     #region Properties
@@ -2406,7 +2413,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             _elapsedCountsStream = Run.IsOn && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
             // The plot can still hold the last run's trace here, so the wait ends on the plot's next
             // change to "has data" and not on what it holds now.
-            _runClock = new RunClock(LoggingClock, waitForSample: _elapsedCountsStream);
+            _runClock = new RunClock(_elapsedCountsStream ? LoggingClock : SdLogClock, waitForSample: _elapsedCountsStream);
             _elapsedCountsRecording = IsRecording;
             // Here, before the start commands the devices (ShowRunOn announces IsLogging first).
             _stallWatch = _elapsedCountsStream ? new StreamStallWatch(LoggingClock, ConnectedDevices) : null;
