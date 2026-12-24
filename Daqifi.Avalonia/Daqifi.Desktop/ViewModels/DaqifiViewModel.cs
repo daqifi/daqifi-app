@@ -1746,13 +1746,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         if (deviceToReboot is AbstractStreamingDevice board)
         {
             var otherProgram = await board.AskOtherProgramUseAsync();
-            if (otherProgram == OtherProgramUse.Known)
-            {
-                _appLogger.Warning($"No reboot of {deviceToReboot.Name}: it streams or logs for another program.");
-                await ShowMessage("Reboot", board.WhyInUse("The device did not reboot."), MessageBoxButton.OK);
-                return;
-            }
-
             var question = otherProgram switch
             {
                 OtherProgramUse.OwnStream => AbstractStreamingDevice.RebootEndsOwnStreamQuestion(IsRecording),
@@ -1760,8 +1753,17 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                 _ => null
             };
             if (question is not null
-                && await ShowMessage("Reboot", question, MessageBoxButton.YesNo) != MessageBoxResult.Yes)
+                && (await ShowMessage("Reboot", question, MessageBoxButton.YesNo) != MessageBoxResult.Yes
+                    || IsRebootRefusedByUpdate(deviceToReboot)))
             {
+                return;
+            }
+
+            if (otherProgram == OtherProgramUse.Known
+                || (otherProgram == OtherProgramUse.OwnStream && await board.IsTakenByAnotherProgramAsync()))
+            {
+                _appLogger.Warning($"No reboot of {deviceToReboot.Name}: it streams or logs for another program.");
+                await ShowMessage("Reboot", board.WhyInUse("The device did not reboot."), MessageBoxButton.OK);
                 return;
             }
         }

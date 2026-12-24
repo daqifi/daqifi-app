@@ -13,8 +13,8 @@ namespace Daqifi.Desktop.Device;
 // Downstream-only: no upstream counterpart.
 public abstract partial class AbstractStreamingDevice
 {
-    /// <summary>When the last frame of a live stream came, or that stream started, in milliseconds of the system.</summary>
-    private long _ownStreamSeenAt;
+    /// <summary>When the last frame of a live stream came, in milliseconds of the system.</summary>
+    private long _ownFrameSeenAt;
 
     /// <summary>
     /// How long after a frame the stream of this app still counts as running now: two sample periods,
@@ -22,44 +22,51 @@ public abstract partial class AbstractStreamingDevice
     /// </summary>
     internal static long OwnStreamLimitMilliseconds(int rateHz) => Math.Max(1000, 2000 / Math.Max(1, rateHz));
 
-    /// <summary>The live stream of this app runs, and its frames come in now.</summary>
-    private bool OwnStreamArrives =>
-        IsStreaming && Mode == DeviceMode.StreamToApp
-        && Environment.TickCount64 - Interlocked.Read(ref _ownStreamSeenAt) <= OwnStreamLimitMilliseconds(RunningStreamingFrequency);
-
-    /// <summary>
-    /// Whether the board streams or logs now for another program. Asks the board with
-    /// <see cref="AskWhoStreams"/>, as a start does.
-    /// </summary>
+    /// <summary>Whether the board can be in use by another program, before a reboot or an update.</summary>
     /// <remarks>
-    /// <para>
-    /// While the stream of this app arrives, the board is not asked, and the user decides. Core's text
-    /// exchange reads the frames as a part of the answer, so no answer comes through, and the samples of
-    /// those 5 s are lost: a REBOOT that the user answered with NO left a gap in the recording.
-    /// </para>
-    /// <para>
-    /// The frames are no proof that nobody else uses the board: another program can have taken the
-    /// stream, the board does not tell us, and old frames can come out late. So the user is always asked.
-    /// When the stream should run and no frame comes, the board is asked.
-    /// </para>
-    /// <para>
-    /// A stream that an earlier program left on our link is stopped here. Nothing else would stop it
-    /// before the restart, because <see cref="IsStreaming"/> is false.
-    /// </para>
+    /// During a preview or a recording of this app the board is not asked, and the user decides first.
+    /// Core's text exchange reads the frames as a part of the answer, so their samples are lost, and no
+    /// answer comes through. That is so for frames that only paused too: they can come again during the
+    /// question. After a yes, <see cref="IsTakenByAnotherProgramAsync"/> does the rest.
     /// </remarks>
     /// <returns>
-    /// <see cref="OtherProgramUse.OwnStream"/> when the stream of this app runs, and
+    /// <see cref="OtherProgramUse.OwnStream"/> during a preview or a recording of this app, and
     /// <see cref="OtherProgramUse.Possible"/> when the board gave no clear answer. The user decides then.
     /// </returns>
     /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
-    internal async Task<OtherProgramUse> AskOtherProgramUseAsync(CancellationToken cancellationToken = default)
+    internal Task<OtherProgramUse> AskOtherProgramUseAsync(CancellationToken cancellationToken = default) =>
+        IsStreaming && Mode == DeviceMode.StreamToApp
+            ? Task.FromResult(OtherProgramUse.OwnStream)
+            : AskTheBoardAsync(cancellationToken);
+
+    /// <summary>
+    /// After the user gave up the stream of this app (<see cref="OtherProgramUse.OwnStream"/>): whether
+    /// the board says that another program has it now.
+    /// </summary>
+    /// <remarks>
+    /// The board does not tell this app that another program took its stream: the frames only stop. So
+    /// the board is asked when no frame comes. With no clear answer this is false, because the question
+    /// to the user names the other programs already.
+    /// </remarks>
+    /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
+    internal async Task<bool> IsTakenByAnotherProgramAsync(CancellationToken cancellationToken = default)
+    {
+        var framesArrive = IsStreaming && Environment.TickCount64 - Interlocked.Read(ref _ownFrameSeenAt)
+            <= OwnStreamLimitMilliseconds(RunningStreamingFrequency);
+        return !framesArrive && await AskTheBoardAsync(cancellationToken).ConfigureAwait(false) == OtherProgramUse.Known;
+    }
+
+    /// <summary>Asks the board with <see cref="AskWhoStreams"/>, as a start does.</summary>
+    /// <remarks>
+    /// A stream that an earlier program left on our link is stopped here. Nothing else would stop it
+    /// before the restart, because <see cref="IsStreaming"/> is false.
+    /// </remarks>
+    private async Task<OtherProgramUse> AskTheBoardAsync(CancellationToken cancellationToken)
     {
         if ((CoreDeviceForSd ?? CoreDeviceForStreaming) is not { IsConnected: true } coreDevice)
         {
             return OtherProgramUse.None;
         }
-
-        if (OwnStreamArrives) { return OtherProgramUse.OwnStream; }
 
         BoardStream stream;
         try
@@ -79,7 +86,7 @@ public abstract partial class AbstractStreamingDevice
                 AppLogger.Warning($"DAQiFi device {DisplayIdentifier} still streamed to this connection; stopping that first.");
                 await coreDevice.StopStreamingAsync(cancellationToken).ConfigureAwait(false);
                 return OtherProgramUse.None;
-            // Its frames only paused.
+            // Our own stream, whose frames paused, or a run that started during the question.
             case BoardStream.ThisConnection:
                 return OtherProgramUse.OwnStream;
             // It streams, but it did not say where: here the user can decide.
