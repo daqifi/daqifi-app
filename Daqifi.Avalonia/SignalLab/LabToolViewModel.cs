@@ -53,7 +53,7 @@ public abstract partial class LabToolViewModel(SignalLabEngine? engine, Func<lon
     }
 
     /// <summary>Starts to look at <paramref name="signal"/>. Null when there is no signal.</summary>
-    /// <param name="isChosen">False when the lab took this signal because the one of the user went away.</param>
+    /// <param name="isChosen">False when the lab took this signal because the one of the user went away or came back.</param>
     public void Show(LabSignal? signal, bool isChosen = true)
     {
         var isInPlaceOfAnother = !isChosen && signal is not null && _lastIdentity is { } gone && gone != signal.Identity;
