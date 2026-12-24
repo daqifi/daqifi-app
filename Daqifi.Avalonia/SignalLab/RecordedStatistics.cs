@@ -6,8 +6,9 @@ namespace Daqifi.SignalLab;
 public readonly record struct RecordedStatistics(long Count, double Minimum, double Maximum, long FirstTicks, long LastTicks)
 {
     /// <summary>Null when the recording is not there any more.</summary>
+    /// <param name="also">Gets each block too, so that one read is enough for both.</param>
     public static RecordedStatistics? Read(
-        IRecording recording, SignalKey signal, long fromTicks, long toTicks, CancellationToken cancellationToken)
+        IRecording recording, SignalKey signal, long fromTicks, long toTicks, CancellationToken cancellationToken, Action<RecordedSamples>? also = null)
     {
         var result = new RecordedStatistics(0, double.PositiveInfinity, double.NegativeInfinity, 0, 0);
         var isThere = recording.ReadAll(signal, fromTicks, toTicks, Add, cancellationToken);
@@ -24,6 +25,7 @@ public readonly record struct RecordedStatistics(long Count, double Minimum, dou
 
             result = new RecordedStatistics(
                 result.Count + block.Values.Length, lowest, highest, result.Count == 0 ? block.Ticks[0] : result.FirstTicks, block.Ticks[^1]);
+            also?.Invoke(block);
         }
     }
 }

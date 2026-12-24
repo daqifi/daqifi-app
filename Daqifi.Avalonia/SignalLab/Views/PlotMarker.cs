@@ -13,13 +13,14 @@ public sealed class PlotMarker : Control
 {
     public static readonly StyledProperty<PlotView?> PlotProperty = AvaloniaProperty.Register<PlotMarker, PlotView?>(nameof(Plot));
     public static readonly StyledProperty<double> AtProperty = AvaloniaProperty.Register<PlotMarker, double>(nameof(At), double.NaN);
+    public static readonly StyledProperty<double> ToProperty = AvaloniaProperty.Register<PlotMarker, double>(nameof(To), double.NaN);
     public static readonly StyledProperty<IBrush?> LineProperty = AvaloniaProperty.Register<PlotMarker, IBrush?>(nameof(Line), Brushes.White);
 
     private OxyCursorSurface? _surface;
 
     static PlotMarker()
     {
-        AffectsRender<PlotMarker>(AtProperty, LineProperty);
+        AffectsRender<PlotMarker>(AtProperty, ToProperty, LineProperty);
         IsHitTestVisibleProperty.OverrideDefaultValue<PlotMarker>(false);
         ClipToBoundsProperty.OverrideDefaultValue<PlotMarker>(true);
     }
@@ -29,12 +30,24 @@ public sealed class PlotMarker : Control
     /// <summary>The place on the time axis of the plot. NaN draws nothing.</summary>
     public double At { get => GetValue(AtProperty); set => SetValue(AtProperty, value); }
 
+    /// <summary>Where a time ends that starts at <see cref="At"/>. NaN for a moment.</summary>
+    public double To { get => GetValue(ToProperty); set => SetValue(ToProperty, value); }
+
     public IBrush? Line { get => GetValue(LineProperty); set => SetValue(LineProperty, value); }
 
     public override void Render(DrawingContext context)
     {
-        if (_surface is not { Area: { Width: > 0 } area, Range: var (from, to) } || !(At >= from && At <= to) || to <= from) { return; }
-        var x = Math.Round(area.Left + area.Width * (At - from) / (to - from)) + 0.5;
+        if (_surface is not { Area: { Width: > 0 } area, Range: var (from, to) } || to <= from || !double.IsFinite(At)) { return; }
+        var end = area.Left + area.Width * (Math.Clamp(To, from, to) - from) / (to - from);
+        var start = area.Left + area.Width * (Math.Clamp(At, from, to) - from) / (to - from);
+        if (end > start)
+        {
+            using var faint = context.PushOpacity(0.25);
+            context.FillRectangle(Line ?? Brushes.White, new Rect(start, area.Top, end - start, area.Height));
+        }
+
+        if (At < from || At > to) { return; }
+        var x = Math.Round(start) + 0.5;
         context.DrawLine(new Pen(Line, 1, new DashStyle([4, 3], 0)), new Point(x, area.Top), new Point(x, area.Bottom));
         // The line alone is hard to find in a dense signal.
         var tip = new StreamGeometry();

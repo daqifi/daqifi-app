@@ -535,6 +535,7 @@ internal static partial class HeadlessBench
         Step(1, "LAB-LOOK", $"recorded-histogram-{id}", isDone && lab.Histogram.Count == expected.ToString("N0"),
             $"{lab.Histogram.Count} samples, mean {lab.Histogram.Mean}, RMS {lab.Histogram.Rms}", shot, 0);
         CheckRecordedTriggers(main, lab, id, expected);
+        CheckRecordedLimits(main, lab, id, expected);
         lab.IsSpectrum = true;
         PumpFor(TimeSpan.FromMilliseconds(300));
         if (id != 1) { return; }
@@ -546,6 +547,11 @@ internal static partial class HeadlessBench
         PumpFor(TimeSpan.FromMilliseconds(400));
         Step(1, "LAB-LOOK", "recorded-triggers-smallest", FitsInWindow<RecordedLabPanel>(main, out var triggerFit), triggerFit,
             Capture(main, "lab-14-recorded-triggers-smallest"), 0);
+        lab.IsLimits = true;
+        PumpUntil(() => !lab.IsBusy, TimeSpan.FromSeconds(30));
+        PumpFor(TimeSpan.FromMilliseconds(400));
+        Step(1, "LAB-LOOK", "recorded-limits-smallest", FitsInWindow<RecordedLabPanel>(main, out var limitFit), limitFit,
+            Capture(main, "lab-16-recorded-limits-smallest"), 0);
         lab.IsSpectrum = true;
         PumpUntil(() => !lab.IsBusy, TimeSpan.FromSeconds(30));
         PumpFor(TimeSpan.FromMilliseconds(400));
@@ -583,6 +589,27 @@ internal static partial class HeadlessBench
             $"{lab.TriggerPosition} of about {expected:F0}; the search took {search} ms and a step {step} ms", shot, 0);
     }
 
+    /// <summary>Each cycle of the pump goes past a limit near its top. The plot shows the time of the row that the user selects.</summary>
+    private static void CheckRecordedLimits(Window main, RecordedLabViewModel lab, int id, long samples)
+    {
+        lab.IsLimits = true;
+        PumpUntil(() => !lab.IsBusy, TimeSpan.FromSeconds(30));
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        Capture(main, $"lab-16-recorded-limits-empty-{id}");
+        var clock = Stopwatch.StartNew();
+        lab.Limits.LevelText = "3.3";
+        lab.Limits.HysteresisText = "0.2";
+        var isDone = PumpUntil(() => lab.Limits.HasRows && !lab.IsBusy, TimeSpan.FromSeconds(30));
+        var search = clock.ElapsedMilliseconds;
+        lab.Limits.Selected = lab.Limits.Rows.ElementAtOrDefault(3);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        var shot = Capture(main, $"lab-16-recorded-limits-{id}");
+        var expected = samples / (double)LabRateHz * 29.5;
+        var count = lab.Limits.HasRows ? double.Parse(lab.Limits.Count, System.Globalization.NumberStyles.Number) : 0;
+        Step(1, "LAB-LOOK", $"recorded-limits-{id}", isDone && Math.Abs(count - expected) <= 2 && lab.MarkerTo > lab.MarkerAt,
+            $"{lab.Limits.Count} of about {expected:F0}, {lab.Limits.Total} in all, {lab.Limits.Farthest}; the search took {search} ms", shot, 0);
+    }
+
     /// <summary>The same in the session viewer of the phone. The lab takes the place of the plot.</summary>
     private static void CheckRecordedLabOnPhone(IEnumerable<LoggingSession> sessions)
     {
@@ -612,6 +639,13 @@ internal static partial class HeadlessBench
             isDone &= PumpUntil(() => viewer.Lab.Capture.HasResult && !viewer.Lab.IsBusy, TimeSpan.FromSeconds(30));
             PumpFor(TimeSpan.FromMilliseconds(300));
             Capture(host, $"lab-phone-recorded-triggers-{session.ID}");
+            viewer.Lab.IsLimits = true;
+            viewer.Lab.Limits.LevelText = "3.3";
+            isDone &= PumpUntil(() => viewer.Lab.Limits.HasRows && !viewer.Lab.IsBusy, TimeSpan.FromSeconds(30));
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            Capture(host, $"lab-phone-recorded-limits-{session.ID}");
+            var row = host.GetVisualDescendants().OfType<ListBoxItem>().First(i => i.DataContext is LimitRow).Bounds.Height;
+            Step(1, "LAB-LOOK", $"phone-recorded-limits-{session.ID}", isDone && row >= 44, $"a row is {row:F0} high", null, 0);
             viewer.Lab.IsSpectrum = true;
             Step(1, "LAB-LOOK", $"phone-recorded-{session.ID}", isDone && isWhole && peak.StartsWith("29.5", StringComparison.Ordinal),
                 $"{range}; the largest peak is at {peak}", shot, 0);
@@ -633,7 +667,10 @@ internal static partial class HeadlessBench
                 PumpFor(TimeSpan.FromMilliseconds(400));
                 var text = host.GetVisualDescendants().OfType<TextBlock>().Single(t => AutomationProperties.GetAutomationId(t) == "RecordedLabWarning");
                 var place = new Rect(text.Bounds.Size).TransformToAABB(text.TransformToVisual(host)!.Value);
-                var plot = host.GetVisualDescendants().OfType<LabPlot>().First(p => p.IsEffectivelyVisible);
+                // The limits have a table in place of a plot.
+                Control plot = tool == RecordedTool.Limits
+                    ? host.GetVisualDescendants().OfType<ListBox>().First(l => AutomationProperties.GetAutomationId(l) == "LimitRows")
+                    : host.GetVisualDescendants().OfType<LabPlot>().First(p => p.IsEffectivelyVisible);
                 Step(1, "LAB-LOOK", $"phone-recorded-warning-{width}x{height}-{tool}",
                     text.IsEffectivelyVisible && new Rect(host.Bounds.Size).Contains(place) && plot.Bounds.Height >= 80,
                     $"the text is {place.Width:F0} x {place.Height:F0}, the plot is {plot.Bounds.Height:F0} high",
