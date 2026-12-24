@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The candidates on a real phone, with the runtime and the build settings of the Android head.
+    No screen: an instrumentation, so it does not come in front of what the phone shows.
+      dotnet build -c Release -p:AndroidSdkDirectory=<sdk>
+      adb install <apk>
+      adb shell am instrument -w -e args "all C typical 5" com.daqifi.recordingbench/recordingbench.Bench
+      adb uninstall com.daqifi.recordingbench
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-android36.0</TargetFramework>
+    <SupportedOSPlatformVersion>29</SupportedOSPlatformVersion>
+    <RuntimeIdentifier>android-arm64</RuntimeIdentifier>
+    <ApplicationId>com.daqifi.recordingbench</ApplicationId>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1</ApplicationDisplayVersion>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../RecordingBench/*.cs" Exclude="../RecordingBench/Program.cs" />
+    <PackageReference Include="Daqifi.Core" Version="2.4.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+  </ItemGroup>
+</Project>
