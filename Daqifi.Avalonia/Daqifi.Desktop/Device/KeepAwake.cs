@@ -6,19 +6,42 @@ using Daqifi.Desktop.Common.Loggers;
 namespace Daqifi.Desktop.Device;
 
 /// <summary>
-/// Keeps the computer awake while a device streams to the app.
+/// Keeps the computer awake while a device streams to the app, and while the app reads an SD card or
+/// writes a recording or an export.
 /// </summary>
 /// <remarks>
 /// A device calls <see cref="Acquire"/> one time when its stream starts and <see cref="Release"/>
-/// one time when that stream ends. The implementation counts the streams.
+/// one time when that stream ends. Work that ends in the method that started it uses
+/// <see cref="KeepAwakeHold.Hold"/>. The implementation counts them all.
 /// </remarks>
 internal interface IKeepAwake
 {
-    /// <summary>One more stream needs the computer awake.</summary>
+    /// <summary>One more stream or operation needs the computer awake.</summary>
     void Acquire();
 
-    /// <summary>One stream no longer needs the computer awake.</summary>
+    /// <summary>One stream or operation no longer needs the computer awake.</summary>
     void Release();
+}
+
+internal static class KeepAwakeHold
+{
+    /// <summary>
+    /// Keeps the computer awake until the result is disposed. Do not hold it while a dialog waits for
+    /// the user: nothing is lost there when the computer goes to sleep.
+    /// </summary>
+    public static IDisposable Hold(this IKeepAwake keepAwake)
+    {
+        keepAwake.Acquire();
+        return new Held(keepAwake);
+    }
+
+    private sealed class Held(IKeepAwake keepAwake) : IDisposable
+    {
+        private IKeepAwake? _keepAwake = keepAwake;
+
+        // One release, also after a second Dispose: another one would end the request of a stream.
+        public void Dispose() => Interlocked.Exchange(ref _keepAwake, null)?.Release();
+    }
 }
 
 /// <summary>
@@ -75,7 +98,7 @@ internal sealed class KeepAwakeOwner : IKeepAwake, IDisposable
         : Create(OperatingSystem.IsWindows(), static () => PlatformKeepAwake.Current);
 
     /// <summary>The reason that macOS shows for the request.</summary>
-    internal const string MacReason = "DAQiFi: a device streams";
+    internal const string MacReason = "DAQiFi: a device streams, or the app reads or writes data";
 
     /// <param name="isWindows">Whether to use the Windows execution state.</param>
     /// <param name="registered">
@@ -144,8 +167,8 @@ internal sealed class KeepAwakeOwner : IKeepAwake, IDisposable
         {
             // An exception that leaves this thread ends the process.
             AppLogger.Instance.Warning(ex, keepAwake
-                ? "Could not keep the computer awake while streaming."
-                : "Could not let the computer sleep after streaming.");
+                ? "Could not keep the computer awake."
+                : "Could not let the computer sleep again.");
         }
     }
 
@@ -158,14 +181,14 @@ internal sealed class KeepAwakeOwner : IKeepAwake, IDisposable
         if (NativeMethods.SetThreadExecutionState(flags) == 0)
         {
             AppLogger.Instance.Warning(keepAwake
-                ? "Failed to set computer from sleeping while streaming."
+                ? "Failed to keep the computer from sleeping."
                 : "Failed to reset thread execution state to allow sleep.");
             return;
         }
 
         AppLogger.Instance.Information(keepAwake
-            ? "Preventing computer sleep during streaming."
-            : "Allowing computer sleep after streaming.");
+            ? "Preventing computer sleep: a device streams, or the app reads or writes data."
+            : "Allowing computer sleep again.");
     }
 }
 

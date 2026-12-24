@@ -127,9 +127,13 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // app update waits on IsBusy (#503).
     private int _busyOperations;
 
+    /// <summary>Keeps the computer or the phone awake during an operation with the SD card. Settable for the tests.</summary>
+    internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
+
     internal void BeginBusy()
     {
         _busyOperations++;
+        KeepAwake.Acquire();
         IsBusy = true;
     }
 
@@ -198,7 +202,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     internal void EndBusy()
     {
-        if (_busyOperations > 0) { _busyOperations--; }
+        if (_busyOperations > 0)
+        {
+            _busyOperations--;
+            KeepAwake.Release();
+        }
+
         if (_busyOperations > 0) { return; }
 
         IsBusy = false;

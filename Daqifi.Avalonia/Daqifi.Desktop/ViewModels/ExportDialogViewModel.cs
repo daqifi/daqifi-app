@@ -4,6 +4,7 @@
 // the correspondence map.
 
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
@@ -531,12 +532,16 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         _cts?.Cancel();
     }
 
+    /// <summary>Keeps the computer or the phone awake during an export. Settable for the tests.</summary>
+    internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
+
     [RelayCommand(CanExecute = nameof(CanExport))]
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.ExportLoggingSessions
     private async Task ExportLoggingSessions()
     {
         if (string.IsNullOrWhiteSpace(ExportFilePath) || ExportLocationError is not null) { return; }
 
+        using var awake = KeepAwake.Hold();
         IsPreparingExport = true;
         IsExporting = true;
         IsExportComplete = false;
