@@ -662,6 +662,45 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     }
 
     /// <summary>
+    /// Firmware 3.9.1 and older leave the digital value out of an analog message when more than one
+    /// waits. The log does not say what the lines were then, so the entry gets no digital row, with a
+    /// record and without one. A 0 there showed a line that stays high as if it went low.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_entry_with_no_digital_data_gets_no_digital_row(bool recorded)
+    {
+        var session = new SdCardLogSession(FileName, SampleBase, DigitalPorts(16), Backlog());
+        var hints = recorded
+            ? new SdCardSessionImporter.ImportChannelHints(Digital: [0])
+            : new SdCardSessionImporter.ImportChannelHints();
+
+        var result = await Importer().ImportSessionAsync(session, null, CancellationToken.None, hints);
+
+        Assert.Equal([1, 1], ValuesOf(result.Session.ID, "DI0"));
+        Assert.Equal([0, 1, 2, 3], ValuesOf(result.Session.ID, "AI0"));
+
+        static async IAsyncEnumerable<SdCardLogEntry> Backlog()
+        {
+            for (var i = 0; i < 4; i++)
+            {
+                var hasDigital = i is 0 or 3;
+                yield return new SdCardLogEntry
+                {
+                    Timestamp = SampleBase.AddMilliseconds(i * 10),
+                    AnalogValues = [i],
+                    DigitalData = hasDigital ? 1u : 0u,
+                    HasDigitalData = hasDigital,
+                    AnalogTimestamps = null,
+                    SourceAnalogValueUnit = SdCardAnalogValueUnit.Volts,
+                };
+                await Task.Yield();
+            }
+        }
+    }
+
+    /// <summary>
     /// A digital-only log has no analog values in any entry, so every entry is a time point and
     /// gets its digital row, with a record and without one.
     /// </summary>
@@ -1127,7 +1166,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         {
             ct.ThrowIfCancellationRequested();
             var values = Enumerable.Range(0, entries[i].Analog).Select(k => i + 0.25 * k).ToArray();
-            yield return new SdCardLogEntry { Timestamp = SampleBase.AddMilliseconds(i * 10), AnalogValues = values, DigitalData = entries[i].Digital, AnalogTimestamps = null, SourceAnalogValueUnit = SdCardAnalogValueUnit.Volts };
+            yield return new SdCardLogEntry { Timestamp = SampleBase.AddMilliseconds(i * 10), AnalogValues = values, DigitalData = entries[i].Digital, HasDigitalData = true, AnalogTimestamps = null, SourceAnalogValueUnit = SdCardAnalogValueUnit.Volts };
             await Task.Yield();
         }
     }
@@ -1149,6 +1188,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
                 AnalogValues = values,
                 AnalogChannelNumbers = named,
                 DigitalData = digital(i),
+                HasDigitalData = true,
                 AnalogTimestamps = null,
                 SourceAnalogValueUnit = SdCardAnalogValueUnit.Volts,
             };

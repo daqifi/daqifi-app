@@ -185,9 +185,17 @@ internal sealed class SdCardSampleWriter(
         AddSample(channel, ChannelType.Analog, number, value, entry);
     }
 
-    /// <summary>Adds a sample for each of <paramref name="bits"/> of the digital port in <paramref name="entry"/>.</summary>
+    /// <summary>
+    /// Adds a sample for each of <paramref name="bits"/> of the digital port in <paramref name="entry"/>,
+    /// or none when the entry has no digital data: its port reads as 0 then, and that is not a reading.
+    /// </summary>
     internal void AddDigital(SdCardLogEntry entry, IReadOnlyList<int> bits)
     {
+        if (!entry.HasDigitalData)
+        {
+            return;
+        }
+
         foreach (var bit in bits)
         {
             AddSample(
