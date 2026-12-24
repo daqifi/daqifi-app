@@ -115,6 +115,7 @@ public sealed class BootloaderWatcher : IBootloaderWatcher, IDisposable
 
         _started = true;
         _discovery.BootloaderDiscovered += OnBootloaderDiscovered;
+        _discovery.BootloaderLost += OnBootloaderLost;
         _discovery.Start();
         _logger.Information("Bootloader watcher started; holding every detected HID bootloader app-wide.");
     }
@@ -346,6 +347,8 @@ public sealed class BootloaderWatcher : IBootloaderWatcher, IDisposable
         // pass but never held). Harmless upstream/in production, where Start() always runs first.
         if (_started && !_disposed && _outstandingFlashes == 0 && !_grabSuppressed)
         {
+            // Nothing reported a device that was unplugged during the pause.
+            _passesWithoutHold.Clear();
             _discovery.Start();
         }
     }
@@ -359,6 +362,23 @@ public sealed class BootloaderWatcher : IBootloaderWatcher, IDisposable
         RunDetached(
             HandleDiscoveredAsync(e.DevicePath, e.DeviceName, e.LocationKey),
             "handling a discovered bootloader");
+    }
+
+    private void OnBootloaderLost(object? sender, string devicePath) =>
+        RunDetached(HandleLostAsync(devicePath), "handling a lost bootloader");
+
+    /// <summary>A device that comes back at the same path is a new attempt, so it is opened at once.</summary>
+    private async Task HandleLostAsync(string devicePath)
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            _passesWithoutHold.Remove(devicePath);
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     // @port: Daqifi.Desktop.Device.Firmware.BootloaderWatcher.HandleDiscoveredAsync
@@ -535,6 +555,7 @@ public sealed class BootloaderWatcher : IBootloaderWatcher, IDisposable
 
         _disposed = true;
         _discovery.BootloaderDiscovered -= OnBootloaderDiscovered;
+        _discovery.BootloaderLost -= OnBootloaderLost;
         _discovery.Stop();
         (_discovery as IDisposable)?.Dispose();
 

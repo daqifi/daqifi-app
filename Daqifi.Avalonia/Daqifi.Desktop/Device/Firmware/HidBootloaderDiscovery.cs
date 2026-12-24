@@ -47,6 +47,9 @@ public sealed class HidBootloaderDiscovery : IBootloaderDiscovery, IDisposable
     /// <inheritdoc />
     public event EventHandler<BootloaderDiscoveredEventArgs>? BootloaderDiscovered;
 
+    /// <inheritdoc />
+    public event EventHandler<string>? BootloaderLost;
+
     /// <summary>Creates the discovery source.</summary>
     /// <param name="logger">Application logger for diagnostics.</param>
     public HidBootloaderDiscovery(IAppLogger logger)
@@ -73,6 +76,7 @@ public sealed class HidBootloaderDiscovery : IBootloaderDiscovery, IDisposable
             var finder = new ContinuousDeviceFinder(
                 passFinder,
                 new ContinuousDiscoveryOptions { Interval = PollInterval });
+            finder.DeviceLost += OnDeviceLost;
             finder.ScanError += OnScanError;
             _finder = finder;
             _passFinder = passFinder;
@@ -100,6 +104,7 @@ public sealed class HidBootloaderDiscovery : IBootloaderDiscovery, IDisposable
         }
 
         passFinder.DeviceDiscovered -= OnDeviceDiscovered;
+        finder.DeviceLost -= OnDeviceLost;
         finder.ScanError -= OnScanError;
 
         // Block (bounded by the finder's own pass timeout) until the scan loop has actually exited — not
@@ -140,6 +145,14 @@ public sealed class HidBootloaderDiscovery : IBootloaderDiscovery, IDisposable
         catch (Exception ex)
         {
             _logger.Error(ex, "Error handling bootloader discovery");
+        }
+    }
+
+    private void OnDeviceLost(object? sender, DeviceLostEventArgs e)
+    {
+        if (e.DeviceInfo.DevicePath is { Length: > 0 } path)
+        {
+            BootloaderLost?.Invoke(this, path);
         }
     }
 
