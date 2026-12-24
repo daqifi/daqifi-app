@@ -41,7 +41,7 @@ public sealed partial class RecordedLabViewModel
         _unsaved = new RecordedLabState
         {
             Recording = id, Tool = Tool, Signal = signal.Identity,
-            Window = Spectrum.Window.Value, IsPeakHold = Spectrum.IsPeakHold, IsDecibels = Spectrum.IsDecibels, IsLogFrequency = Spectrum.IsLogFrequency,
+            Window = Spectrum.Window.Value, Length = Spectrum.Length.Value, IsPeakHold = Spectrum.IsPeakHold, IsDecibels = Spectrum.IsDecibels, IsLogFrequency = Spectrum.IsLogFrequency,
             TriggerKind = Capture.Kind.Value, TriggerLevel = Capture.Level, TriggerHysteresis = Capture.Hysteresis,
             CaptureSamples = Capture.Samples.Value, PercentBefore = Capture.Before.Value,
             LimitKind = Limits.Kind.Value, LimitLevel = Limits.Level, LimitHysteresis = Limits.Hysteresis,

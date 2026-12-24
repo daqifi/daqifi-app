@@ -105,6 +105,9 @@ public sealed class CaptureTask : LabTask
         WaitForNext(now);
     }
 
+    /// <summary>The level or the hysteresis comes from the signal.</summary>
+    private bool IsAutomatic => _settings.Level is null || _settings.Hysteresis is null;
+
     /// <summary>The first sample that belongs to this run and is still in the ring.</summary>
     private long Oldest(SampleRing ring) => Math.Max(_firstUsable, ring.First);
 
@@ -123,13 +126,13 @@ public sealed class CaptureTask : LabTask
         _quietSince = Stopwatch.GetTimestamp();
         _state = new CaptureState(CaptureStatus.Filling, null, 0);
         if (_detector is not null) { Forget(); }
-        if (_settings.Level is null || _settings.Hysteresis is null) { _detector = null; }
+        if (IsAutomatic) { _detector = null; }
     }
 
     private void Search(SampleRing ring)
     {
-        // One spike can put an automatic level where the signal never comes again.
-        if (_settings.Level is null && ring.Written - _measuredAt > 8L * _settings.Samples) { _detector = null; }
+        // One spike can put an automatic level where the signal never comes again, or make the hysteresis larger than the signal.
+        if (IsAutomatic && ring.Written - _measuredAt > 8L * _settings.Samples) { _detector = null; }
         if (_detector is null && !SetLevel(ring)) { return; }
         // After a capture: when the signal fires faster than the user can see, the search leaves out what
         // came in the meantime. Without this the picture would get older and older.
@@ -240,7 +243,7 @@ public sealed class CaptureTask : LabTask
         _quietSince = now;
         var points = (long)_settings.Samples * (1 + _others.Length);
         NextAt = now + LeastInterval + points * Stopwatch.Frequency / 2_000_000;
-        if (_settings.Level is null) { _detector = null; }
+        if (IsAutomatic) { _detector = null; }
     }
 
     private bool SetLevel(SampleRing ring)
@@ -248,12 +251,11 @@ public sealed class CaptureTask : LabTask
         var values = new double[Math.Clamp(_settings.Samples, LeastSamplesForLevel, 1 << 14)];
         var copied = ring.CopyNewest(values, new long[values.Length]);
         var count = (int)Math.Min(copied, ring.Written - _firstUsable);
-        var isKnown = _settings is { Level: not null, Hysteresis: not null };
-        if (!isKnown && count < LeastSamplesForLevel) { return false; }
+        if (IsAutomatic && count < LeastSamplesForLevel) { return false; }
         (_lowest, _highest) = (double.PositiveInfinity, double.NegativeInfinity);
         _measuredAt = ring.Written;
-        if (isKnown) { UseLevel(_settings.Level!.Value, _settings.Hysteresis!.Value, double.NaN); }
-        else { Follow(values.AsSpan(copied - count, count), _lastValue); }
+        if (IsAutomatic) { Follow(values.AsSpan(copied - count, count), _lastValue); }
+        else { UseLevel(_settings.Level!.Value, _settings.Hysteresis!.Value, double.NaN); }
         return true;
     }
 
@@ -264,7 +266,7 @@ public sealed class CaptureTask : LabTask
     /// <param name="before">The value before <paramref name="values"/>. The new detector starts from it.</param>
     private void Follow(ReadOnlySpan<double> values, double before)
     {
-        if (_settings is { Level: not null, Hysteresis: not null }) { return; }
+        if (!IsAutomatic) { return; }
         foreach (var value in values)
         {
             _lowest = Math.Min(_lowest, value);

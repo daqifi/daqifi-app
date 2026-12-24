@@ -20,6 +20,8 @@ public sealed class LabSignal
     private readonly Func<SignalKey> _key;
     private readonly Func<string> _name;
     private readonly Func<string> _unit;
+    private readonly Func<string?> _scale = static () => null;
+    private string? _knownScale;
 
     public LabSignal(IChannel channel)
     {
@@ -29,6 +31,8 @@ public sealed class LabSignal
         _name = () => channel.Name;
         // Volts, or nothing when a scale expression makes something else of them.
         _unit = () => channel.AppliesScaling ? string.Empty : "V";
+        _scale = () => channel.AppliesScaling ? channel.ScaleExpression : null;
+        _knownScale = _scale();
         Color = channel.ChannelColorBrush;
     }
 
@@ -72,6 +76,18 @@ public sealed class LabSignal
     public IBrush Color { get; }
 
     public string Unit => _unit();
+
+    /// <summary>
+    /// True one time after the user changed the scale expression, or turned it on or off. The samples from before that are
+    /// other numbers, possibly in another unit.
+    /// </summary>
+    internal bool TakeScaleChange()
+    {
+        var scale = _scale();
+        if (scale == _knownScale) { return false; }
+        _knownScale = scale;
+        return true;
+    }
 }
 
 /// <summary>The tools of the lab. The settings file has these names.</summary>
@@ -238,13 +254,32 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     });
 
     /// <summary>Takes the newest result of the worker thread. On the UI thread, while the panel shows.</summary>
-    public void Refresh() => Current.Refresh();
+    public void Refresh()
+    {
+        ForgetOldScales();
+        Current.Refresh();
+    }
 
     /// <summary>What needs a look some times in a second during a stream, also while the panel is closed.</summary>
     public void RefreshAlways()
     {
+        ForgetOldScales();
         Math.Refresh();
         Alarms.CheckKeys();
+    }
+
+    /// <summary>
+    /// Volts and scaled values of one channel must not be in one result, and a result must not get the unit of the other
+    /// ones. So a new scale is a new start for the tools. An alarm and a formula go on: each looks at one value at a time.
+    /// </summary>
+    private void ForgetOldScales()
+    {
+        List<LabSignal> changed = [.. Signals.Where(s => s.TakeScaleChange())];
+        if (changed.Count == 0) { return; }
+        // The user can have used the channel in a formula.
+        changed.AddRange(Signals.Where(s => s.Source is MathTask && changed.Exists(c => c.Key.DeviceSerial == s.Key.DeviceSerial)));
+        foreach (var signal in changed) { Engine.Forget(signal.Key); }
+        foreach (var tool in Tools) { tool.StartRun(); }
     }
 
     /// <summary>The stream stopped.</summary>

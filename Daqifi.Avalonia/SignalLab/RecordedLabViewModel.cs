@@ -187,7 +187,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         var most = (DateTime.MaxValue - first).TotalMilliseconds;
         SetRange(TicksAt(from), TicksAt(to));
 
-        long TicksAt(double x) => first.Ticks + (long)(Math.Clamp(x, 0, most) * TimeSpan.TicksPerMillisecond);
+        long TicksAt(double x) => first.Ticks + (long)Math.Round(Math.Clamp(x, 0, most) * TimeSpan.TicksPerMillisecond);
     }
 
     /// <summary>The part of the recording to look at.</summary>
@@ -261,7 +261,13 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     private void Compute()
     {
         Stop();
-        if (!IsOpen || SelectedSignal is not { } signal || _recording is not { } recording || _part.To <= _part.From) { return; }
+        if (!IsOpen || SelectedSignal is not { } signal || _recording is not { } recording || _part.To == 0) { return; }
+        if (_part.To <= _part.From)
+        {
+            ShowNothing("The two cursors are at the same sample. Move them apart.");
+            return;
+        }
+
         Keep(recording, signal);
         var part = new Part(recording, signal.Identity, _part.From, _part.To);
         if (Tool == RecordedTool.Capture)
@@ -350,6 +356,13 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         if (spectrum is { AtOtherRates: > 0 and var others })
         {
             warnings.Add($"Without {others.ToString("N0", CultureInfo.CurrentCulture)} samples that are at another sample rate. Zoom in on them to see their spectrum.");
+        }
+
+        // The end of a part between two gaps is always left out when it is short. That is worth no word when it is little.
+        var leftOut = spectrum is null ? 0 : samples.Values.Length - spectrum.Used - spectrum.AtOtherRates;
+        if (leftOut > samples.Values.Length / 100)
+        {
+            warnings.Add($"Without {leftOut.ToString("N0", CultureInfo.CurrentCulture)} samples between gaps that are too near to each other for a frame.");
         }
 
         Warning = string.Join(' ', warnings);

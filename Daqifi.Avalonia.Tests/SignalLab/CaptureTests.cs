@@ -232,6 +232,38 @@ public sealed class CaptureTests : IDisposable
         Assert.InRange(Eventually(task, s => s.Newest is not null).Newest!.Level, -0.5, 0.5);
     }
 
+    /// <summary>The user drags the level and leaves the hysteresis empty. One spike made that 0.25 V, and nothing fired any more.</summary>
+    [Fact]
+    public void Level_WithAutomaticHysteresis_ForgetsASpike()
+    {
+        var task = Add(new CaptureSettings(TriggerKind.Rising, TriggerMode.Normal, 1, null, 50, 50));
+        Send(5, count: 500);
+        var before = Eventually(task, s => s.Triggers > 0).Triggers;
+        SendFrame(6, 0);
+        for (var i = 0; i < 100 && task.State.Triggers < before + 3; i++) { Send(5, count: 100); }
+        Assert.True(task.State.Triggers >= before + 3);
+        Assert.InRange(task.State.Newest!.Hysteresis, 0.005, 0.05);
+
+        void Send(double hertz, int count)
+        {
+            foreach (var value in Signals.Sine(count, 1000, hertz * 10, 0.1, dc: 1)) { SendFrame(value, 0); }
+            Thread.Sleep(5);
+        }
+    }
+
+    /// <summary>19 of 1000 samples are lost, which gave 49 Hz.</summary>
+    [Fact]
+    public void Trace_WithLostSamples_HasALongestPartWithoutThem()
+    {
+        int[] at = [.. Enumerable.Range(0, 1020).Where(n => n is < 400 or >= 419)];
+        var trace = new CaptureTrace(Source, [.. at.Select(n => n / 1000.0)], [.. at.Select(n => Math.Sin(2 * Math.PI * 50 * n / 1000))]);
+        var whole = trace.WithoutGap();
+        Assert.Equal(400..1001, whole);
+        Assert.Equal(50, CycleTiming.Frequency(trace.Seconds.AsSpan(whole), trace.Values.AsSpan(whole), 0, 0.2), 0.01);
+        Assert.Equal(0..3, new CaptureTrace(Source, [0, 1, 2], [0, 0, 0]).WithoutGap());
+        Assert.Equal(0..1, new CaptureTrace(Source, [0], [0]).WithoutGap());
+    }
+
     [Fact]
     public void Auto_KeepsTheLastTriggeredCapture_AfterAStop_AndTheWorkerSleeps()
     {

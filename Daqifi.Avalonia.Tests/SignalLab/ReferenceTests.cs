@@ -86,7 +86,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
                 Keep("peaks", frame.Peaks.Count);
                 Keep("bins", frame.Peaks[0].FrequencyHz - at);
                 Keep("amplitude", frame.Peaks[0].Amplitude - 1);
-                Keep("acRms", frame.BandRms(frame.BinWidthHz, frame.MaximumHz) * Math.Sqrt(2) - 1);
+                Keep("acRms", frame.AcRms * Math.Sqrt(2) - 1);
             }
         }
 
@@ -378,7 +378,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
         var frame = RecordedSpectrum.Of(values, ticks, new SpectrumSettings())!.Frame;
         spectrum.ShowRecorded(frame);
         AssertShows(frame.Dc, spectrum.Dc, 0.0006);
-        AssertShows(frame.BandRms(frame.BinWidthHz, frame.MaximumHz), spectrum.AcRms, 0.0006);
+        AssertShows(frame.AcRms, spectrum.AcRms, 0.0006);
         AssertShows(frame.Peaks[1].Amplitude, spectrum.Peaks[1].Amplitude, 0.0006);
         Assert.Equal(frame.Peaks[1].FrequencyHz, Shown(spectrum.Peaks[1].Frequency), frame.BinWidthHz / 10);
 
@@ -449,7 +449,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     private static double Read(SpectrumFrame frame, Check check) => check.What switch
     {
         "bin" => Math.Sqrt(frame.Power[check.At]),
-        "acRms" => frame.BandRms(frame.BinWidthHz, frame.MaximumHz),
+        "acRms" => frame.AcRms,
         "dc" => frame.Dc,
         "binWidth" => frame.BinWidthHz,
         "peaks" => frame.Peaks.Count,

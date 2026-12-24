@@ -168,7 +168,7 @@ public sealed class SignalLabViewModelTests : IDisposable
         _lab.Capture.ToggleRunCommand.Execute(null);
         _lab.Refresh();
         Assert.True(_lab.Capture.IsRunning);
-        Assert.Equal(!isHeld, _lab.Capture.HasResult);
+        Assert.False(_lab.Capture.HasResult);
         Send(_lab.SelectedSignal!.Key, Signals.Sine(5000, 1000, 10, 3), from: 100_000_000);
         Eventually(() => _lab.Capture is { HasResult: true, Capture.IsTriggered: true } && _lab.Capture.Maximum.StartsWith('3'));
     }
@@ -340,6 +340,61 @@ public sealed class SignalLabViewModelTests : IDisposable
         Send(key, Signals.Sine(600, 1000, 120, 2), from: 100_000_000 + 25 * TimeSpan.TicksPerMillisecond);
         Eventually(() => _lab.Spectrum.Peaks.Count > 0);
         Assert.StartsWith("120.", Assert.Single(_lab.Spectrum.Peaks).Frequency);
+    }
+
+    /// <summary>A mean of volts and scaled values is no value of the signal, and the picture of the one must not get the unit of the other.</summary>
+    [Fact]
+    public void NewScale_ForgetsTheSamplesOfTheOldOne()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        _lab.IsHistogram = true;
+        var key = _lab.SelectedSignal!.Key;
+        _channels[0].ScaleExpression = "x * 100";
+        _channels[0].IsScalingActive = true;
+        _lab.Refresh();
+        Send(key, [.. Enumerable.Repeat(200.0, 5000)]);
+        Eventually(() => _lab.Histogram.Mean == "200.0");
+
+        _channels[0].IsScalingActive = false;
+        _lab.Refresh();
+        Assert.False(_lab.Histogram.HasResult);
+        Send(key, [.. Enumerable.Repeat(2.0, 3000)], from: 1_000_000 + 5000 * TimeSpan.TicksPerMillisecond);
+        Eventually(() => _lab.Histogram.Count == "3,000");
+        Assert.Equal(("2.000 V", "2.000 V"), (_lab.Histogram.Mean, _lab.Histogram.Maximum));
+    }
+
+    [Fact]
+    public void NewScale_LeavesACaptureThatIsHeld_InItsOwnUnit()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        _lab.IsCapture = true;
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(5000, 1000, 50, 2));
+        Eventually(() => _lab.Capture.Frequency.Length > 0);
+        _lab.Capture.ToggleRunCommand.Execute(null);
+        _channels[0].ScaleExpression = "x * 100";
+        _channels[0].IsScalingActive = true;
+        _lab.Refresh();
+        Assert.Equal(("HELD", "V", "4.000 V"), (_lab.Capture.Status, _lab.Capture.SourceUnit, _lab.Capture.PeakToPeak));
+        _lab.Capture.ToggleRunCommand.Execute(null);
+        Assert.False(_lab.Capture.HasResult);
+    }
+
+    /// <summary>A single capture of the last stream says DONE. When the user starts it again, it must not look like one of this stream.</summary>
+    [Fact]
+    public void SingleCaptureOfTheLastRun_GoesWhenTheUserStartsItAgain()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        _lab.IsCapture = true;
+        _lab.Capture.Mode = CaptureViewModel.ModeChoices.First(c => c.Value == TriggerMode.Single);
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(5000, 1000, 50, 2));
+        Eventually(() => _lab.Capture.Status == "DONE");
+        _lab.StartRun();
+        Assert.True(_lab.Capture.HasResult);
+        _lab.Capture.ToggleRunCommand.Execute(null);
+        Assert.False(_lab.Capture.HasResult);
     }
 
     [Fact]

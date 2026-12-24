@@ -29,6 +29,26 @@ public sealed record CaptureSettings(
 public sealed record CaptureTrace(SignalKey Signal, double[] Seconds, double[] Values)
 {
     /// <summary>
+    /// A longer time between two samples, in seconds, is a gap: some samples were lost. The stream did not stop there, so they
+    /// are in one capture.
+    /// </summary>
+    public double LongestInterval { get; } = Seconds.Length < 2 ? 0 : 2.5 * (Seconds[^1] - Seconds[0]) / (Seconds.Length - 1);
+
+    /// <summary>The longest part without a gap.</summary>
+    public Range WithoutGap()
+    {
+        var (longest, start) = (0..0, 0);
+        for (var i = 1; i <= Seconds.Length; i++)
+        {
+            if (i < Seconds.Length && Seconds[i] - Seconds[i - 1] <= LongestInterval) { continue; }
+            if (i - start > longest.End.Value - longest.Start.Value) { longest = start..i; }
+            start = i;
+        }
+
+        return longest;
+    }
+
+    /// <summary>
     /// The seconds from a trigger that was <paramref name="early"/> ticks before the sample at <paramref name="trigger"/>.
     /// The two whole numbers go first: a double that holds a date and time has steps of 12.8 µs.
     /// </summary>

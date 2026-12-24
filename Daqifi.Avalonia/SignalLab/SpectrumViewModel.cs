@@ -127,6 +127,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     internal void Restore(RecordedLabState state)
     {
         Window = WindowChoices.FirstOrDefault(c => c.Value == state.Window, Window);
+        Length = LengthChoices.FirstOrDefault(c => c.Value == state.Length, Length);
         IsPeakHold = state.IsPeakHold;
         IsDecibels = state.IsDecibels;
         IsLogFrequency = state.IsLogFrequency;
@@ -194,7 +195,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
         _readFrame = frame;
         var seconds = 2 * (frame.Power.Count - 1) / frame.SampleRateHz;
         Resolution = $"{LabFormat.Frequency(frame.BinWidthHz, frame.BinWidthHz)} · {LabFormat.Seconds(seconds)}";
-        var acRms = frame.BandRms(frame.BinWidthHz, frame.MaximumHz);
+        var acRms = frame.AcRms;
         var slowRms = frame.Peaks.Where(p => p.IsTooSlow).Select(p => p.Rms).DefaultIfEmpty().Max();
         var fastRms = frame.Peaks.Where(p => p.IsTooFast).Select(p => p.Rms).DefaultIfEmpty().Max();
         AcRms = LabFormat.Value(acRms, Unit, doubt: (slowRms * slowRms + fastRms * fastRms) / acRms);

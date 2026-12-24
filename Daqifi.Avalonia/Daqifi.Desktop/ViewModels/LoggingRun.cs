@@ -35,6 +35,9 @@ internal interface ILoggingRunHost : ILoggingDevicesHost
     /// <summary>Tells the user that the session could not be created.</summary>
     void ReportLoggingCouldNotStart(string message);
 
+    /// <summary>The run is open, and no device is commanded yet: the channels have the names that their samples get.</summary>
+    void OnRunOpened();
+
     /// <summary>START and REC can be on or off now.</summary>
     void RefreshCanToggleLogging();
 
@@ -281,6 +284,7 @@ internal sealed partial class LoggingRun(
             host.ReportRefusedScaling();
         }
 
+        host.OnRunOpened();
         return true;
     }
 
