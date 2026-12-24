@@ -334,6 +334,7 @@ public sealed class AndroidUsbStreamTransport : IStreamTransport
     private void SafeTeardown()
     {
         _connected = false;
+        _stream?.Dispose(); // ends an SD card read that still waits
         _stream = null;
 
         var connection = _connection;
