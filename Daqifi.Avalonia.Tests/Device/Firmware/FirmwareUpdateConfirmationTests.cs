@@ -79,7 +79,7 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
             readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null))
         {
             // The devices here answer nothing, so the real question would wait.
-            StreamsForAnotherProgram = (_, _) => Task.FromResult(false),
+            AskOtherProgramUse = (_, _) => Task.FromResult(Daqifi.Desktop.Device.OtherProgramUse.None),
         };
 
     #region The write starts only after the user confirms

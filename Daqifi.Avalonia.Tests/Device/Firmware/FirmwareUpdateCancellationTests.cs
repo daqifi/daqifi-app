@@ -56,7 +56,7 @@ public class FirmwareUpdateCancellationTests : IDisposable
             canFlashWifiModule: true)
         {
             // The devices here answer nothing, so the real question would wait.
-            StreamsForAnotherProgram = (_, _) => Task.FromResult(false),
+            AskOtherProgramUse = (_, _) => Task.FromResult(Daqifi.Desktop.Device.OtherProgramUse.None),
         };
 
     public void Dispose()
@@ -201,7 +201,7 @@ public class FirmwareUpdateCancellationTests : IDisposable
             readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null))
         {
             // The devices here answer nothing, so the real question would wait.
-            StreamsForAnotherProgram = (_, _) => Task.FromResult(false),
+            AskOtherProgramUse = (_, _) => Task.FromResult(Daqifi.Desktop.Device.OtherProgramUse.None),
         };
         using var harness = ConnectedWincDevice();
         _host.SelectedDevice = harness.Device;

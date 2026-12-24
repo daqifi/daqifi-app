@@ -1,3 +1,8 @@
+using Daqifi.Core.Communication;
+using Daqifi.Core.Communication.Messages;
+using Daqifi.Core.Communication.Producers;
+using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
+
 namespace Daqifi.Desktop.Device;
 
 /// <summary>
@@ -13,46 +18,88 @@ namespace Daqifi.Desktop.Device;
 // Downstream-only: no upstream counterpart.
 public abstract partial class AbstractStreamingDevice
 {
-    /// <summary>A little more than one sample time at the lowest rate, 1 Hz.</summary>
-    private static readonly TimeSpan OneSampleTime = TimeSpan.FromSeconds(1.5);
+    /// <summary>
+    /// How long a frame can be on its way after another program took the stream. As in
+    /// daqifi-core#1379.
+    /// </summary>
+    private static readonly TimeSpan LateFrameLimit = TimeSpan.FromSeconds(1);
 
     /// <summary>
-    /// True when the board streams or logs now and this device object did not start that. False also
-    /// when the board does not say: a board that does not answer can need the restart.
+    /// Whether the board streams or logs now for another program. Only asks: it changes nothing on
+    /// the board.
     /// </summary>
     /// <remarks>
-    /// The board counts each sample time, and the count stands still after a stop. Core has no public
-    /// question for the stream state yet.
+    /// <see cref="IsStreaming"/> alone is no proof that the stream is ours, because another program
+    /// can have taken it, and the board does not tell us. Frames that go on to come in are a proof,
+    /// and so is a board that says that its stream goes to our link: it takes one program there.
+    /// The board is not asked while frames come in, because they can hide its answer.
     /// </remarks>
+    /// <returns><see cref="OtherProgramUse.Possible"/> when the board gave no clear answer.</returns>
     /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
-    internal async Task<bool> StreamsForAnotherProgramAsync(CancellationToken cancellationToken = default)
+    internal async Task<OtherProgramUse> AskOtherProgramUseAsync(CancellationToken cancellationToken = default)
     {
-        if (IsStreaming || IsLoggingToSdCard || (CoreDeviceForSd ?? CoreDeviceForStreaming) is not { IsConnected: true } coreDevice)
+        if ((CoreDeviceForSd ?? CoreDeviceForStreaming) is not { IsConnected: true } coreDevice
+            || (IsStreaming && await StreamFramesComeInAsync(cancellationToken).ConfigureAwait(false)))
         {
-            return false;
+            return OtherProgramUse.None;
         }
 
         try
         {
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            limit.CancelAfter(TimeSpan.FromSeconds(4.5));
-            var before = (await coreDevice.GetStreamStatsAsync(limit.Token).ConfigureAwait(false)).TimerIsrCalls;
-            if (before is null or 0) { return false; }
+            var streams = await AskNumberAsync(coreDevice, new ScpiMessage("SYSTem:StreamData?"))
+                .WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (streams is null) { return NoClearAnswerOf(coreDevice); }
+            if (streams == 0) { return OtherProgramUse.None; }
 
-            await Task.Delay(OneSampleTime, limit.Token).ConfigureAwait(false);
-            // Not "more": a new start sets the count to zero.
-            return (await coreDevice.GetStreamStatsAsync(limit.Token).ConfigureAwait(false)).TimerIsrCalls is { } now
-                   && now != before;
+            var goesTo = await AskNumberAsync(coreDevice, ScpiMessageProducer.GetStreamInterface)
+                .WaitAsync(cancellationToken).ConfigureAwait(false);
+            var ourLink = ConnectionType == ConnectionType.Usb ? StreamInterface.Usb : StreamInterface.Wifi;
+            return IsStreaming && goesTo == (int)ourLink ? OtherProgramUse.None : OtherProgramUse.Known;
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             AppLogger.Information($"Device {DeviceSerialNo} did not say if it streams: {ex.Message}");
-            return false;
+            return NoClearAnswerOf(coreDevice);
         }
+
+        // A device that has gone needs no question to the user: the callers see that it is gone.
+        static OtherProgramUse NoClearAnswerOf(CoreStreamingDevice device) =>
+            device.IsConnected ? OtherProgramUse.Possible : OtherProgramUse.None;
+    }
+
+    /// <summary>True when a frame comes in that cannot be a late one from before another program took the stream.</summary>
+    private async Task<bool> StreamFramesComeInAsync(CancellationToken cancellationToken)
+    {
+        await Task.Delay(LateFrameLimit, cancellationToken).ConfigureAwait(false);
+
+        // Three sample times, and not less than half a second, because WiFi sends frames in groups.
+        var before = ReceivedStreamFrameCount;
+        var waitMs = Math.Clamp(3000 / Math.Max(1, RunningStreamingFrequency), 500, 3000);
+        for (var until = Environment.TickCount64 + waitMs; Environment.TickCount64 < until;)
+        {
+            if (ReceivedStreamFrameCount != before) { return true; }
+            await Task.Delay(50, cancellationToken).ConfigureAwait(false);
+        }
+
+        return ReceivedStreamFrameCount != before;
     }
 
     /// <summary>What the user reads instead: <paramref name="outcome"/>, the reason, and what to do.</summary>
-    internal static string InUseByAnotherProgram(string outcome) =>
-        $"{outcome} It streams or logs data now, probably for another program. Stop that first, then try again. " +
-        "If no other program uses the device, disconnect it here and connect it again.";
+    internal string WhyInUse(string outcome) => IsLoggingToSdCard
+        ? $"{outcome} It logs data to its SD card now. Stop that recording first, then try again."
+        : $"{outcome} It streams or logs data now, probably for another program. Stop that first, then try again. " +
+          "If no other program uses the device, disconnect it here and connect it again.";
+
+    /// <summary>
+    /// The question to the user when the board gave no clear answer. A board that hangs gives none,
+    /// and it can need the restart, so the user decides.
+    /// </summary>
+    internal const string RebootWithoutAnswerQuestion =
+        "The device did not say whether it streams or logs data. If another program records with it, " +
+        "a reboot ends that recording. Reboot it anyway?";
+
+    /// <summary><see cref="RebootWithoutAnswerQuestion"/> for a firmware update.</summary>
+    internal const string UpdateWithoutAnswerQuestion =
+        "The device did not say whether it streams or logs data. If another program records with it, " +
+        "the update ends that recording. Update it anyway?";
 }

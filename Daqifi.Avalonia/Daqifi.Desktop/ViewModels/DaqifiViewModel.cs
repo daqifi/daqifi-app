@@ -1743,11 +1743,22 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         }
 
         var wasConnected = ConnectionManager.Instance.ConnectedDevices.Contains(deviceToReboot);
-        if (deviceToReboot is AbstractStreamingDevice board && await board.StreamsForAnotherProgramAsync())
+        if (deviceToReboot is AbstractStreamingDevice board)
         {
-            _appLogger.Warning($"No reboot of {deviceToReboot.Name}: it streams or logs for another program.");
-            await ShowMessage("Reboot", AbstractStreamingDevice.InUseByAnotherProgram("The device did not reboot."), MessageBoxButton.OK);
-            return;
+            var otherProgram = await board.AskOtherProgramUseAsync();
+            if (otherProgram == OtherProgramUse.Known)
+            {
+                _appLogger.Warning($"No reboot of {deviceToReboot.Name}: it streams or logs for another program.");
+                await ShowMessage("Reboot", board.WhyInUse("The device did not reboot."), MessageBoxButton.OK);
+                return;
+            }
+
+            if (otherProgram == OtherProgramUse.Possible
+                && await ShowMessage("Reboot", AbstractStreamingDevice.RebootWithoutAnswerQuestion, MessageBoxButton.YesNo)
+                    != MessageBoxResult.Yes)
+            {
+                return;
+            }
         }
 
         // During the question an update can have started, and the device can have gone.

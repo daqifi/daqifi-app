@@ -8,8 +8,10 @@ using Daqifi.Avalonia.Tests.Views;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Communication.Producers;
+using Daqifi.Core.Device.SdCard;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.ViewModels;
@@ -24,8 +26,8 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// failed with the advice to pull the cable.
 /// </summary>
 /// <remarks>
-/// The app's real commands, over a scripted board that counts sample times as the real one does. In
-/// the <c>ConnectionManager</c> collection, because the commands use that singleton.
+/// The app's real commands, over a scripted board that answers the two questions as the real one
+/// does. In the <c>ConnectionManager</c> collection, because the commands use that singleton.
 /// </remarks>
 [Collection(ConnectionManagerSingletonCollection.Name)]
 public sealed class BoardInUseByAnotherProgramTests : IDisposable
@@ -40,11 +42,17 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
     private readonly TestCoreDevice _core;
     private readonly string _directory = Directory.CreateTempSubdirectory("daqifi-board-in-use-").FullName;
 
-    /// <summary>How many sample times the board counted since its last start.</summary>
-    private long _ticks = 5000;
+    private const string NoAnswer =
+        "The device did not say whether it streams or logs data. If another program records with it, ";
 
-    /// <summary>The count goes on between two questions: the board streams.</summary>
-    private bool _streams;
+    private const string StreamStateQuestion = "SYSTem:StreamData?";
+    private static readonly string s_destinationQuestion = ScpiMessageProducer.GetStreamInterface.Data.Trim();
+
+    /// <summary>1 while the board streams or logs, 0 when not. Null: it does not answer.</summary>
+    private int? _streams = 1;
+
+    /// <summary>Where its stream goes: 0 is USB, 1 is WiFi and 2 is the SD card.</summary>
+    private int _goesTo = 1;
 
     /// <summary>Runs when the app asks the board.</summary>
     private Action? _onQuestion;
@@ -53,13 +61,20 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
     {
         Daqifi.Desktop.App.InitializeMobile();
         var board = ScriptedReplyTransport.Board(null);
-        var statsQuery = ScpiMessageProducer.GetStreamStats.Data.Trim();
         _transport = new ScriptedReplyTransport(command =>
         {
-            if (command != statsQuery) { return board.ReplyFor(command); }
-            _onQuestion?.Invoke();
-            if (_streams) { _ticks += 150; }
-            return Encoding.ASCII.GetBytes($"TotalSamplesStreamed=1\r\nTimerISRCalls={_ticks}\r\nSampleLossPercent=0\r\n");
+            if (command == StreamStateQuestion)
+            {
+                _onQuestion?.Invoke();
+                return _streams is { } streams ? Encoding.ASCII.GetBytes($"{streams}\r\n") : null;
+            }
+
+            return command == "SYSTem:STORage:SD:ENAble?" ? Encoding.ASCII.GetBytes("0\r\n")
+                : command == s_destinationQuestion ? Encoding.ASCII.GetBytes($"{_goesTo}\r\n")
+                // A stream at 1 Hz whose first sample time did not come yet.
+                : command == ScpiMessageProducer.GetStreamStats.Data.Trim()
+                    ? Encoding.ASCII.GetBytes("TotalSamplesStreamed=0\r\nTimerISRCalls=0\r\nSampleLossPercent=0\r\n")
+                : board.ReplyFor(command);
         })
         {
             IsUsbConnection = true,
@@ -76,30 +91,108 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
         Directory.Delete(_directory, recursive: true);
     }
 
+    /// <summary>A stream over WiFi, or a log to the SD card, that this app did not start.</summary>
+    [Theory]
+    [InlineData(0, 0, false)]
+    [InlineData(1, 1, true)]
+    [InlineData(1, 2, true)]
+    public async Task Reboot_on_the_computer_is_refused_only_while_the_board_streams(int streams, int goesTo, bool refused)
+    {
+        (_streams, _goesTo) = (streams, goesTo);
+
+        var (left, messages, sent) = await RebootOnTheComputerAsync(new SerialStreamingDevice("COM-TEST-IN-USE", _core));
+
+        Assert.Equal(!refused, left);
+        Assert.Equal(refused ? [$"The device did not reboot. {InUse}"] : [], messages);
+        Assert.Equal(!refused, sent.Contains(Reboot));
+        if (refused) { Assert.Equal([StreamStateQuestion, s_destinationQuestion], sent); }
+    }
+
+    /// <summary>
+    /// The board does not tell this app when another program takes its stream, so the app still has
+    /// its own preview on. Only the board knows where the stream goes now.
+    /// </summary>
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    public async Task Our_own_preview_is_no_reason_to_refuse_until_another_program_takes_the_stream(int goesTo, bool taken)
+    {
+        _goesTo = goesTo;
+        var device = await OwnPreviewAsync();
+
+        var (left, messages, sent) = await RebootOnTheComputerAsync(device);
+
+        Assert.Equal(!taken, left);
+        Assert.Equal(taken ? [$"The device did not reboot. {InUse}"] : [], messages);
+        Assert.Equal(!taken, sent.Contains(StopStream));
+        Assert.Equal(!taken, sent.Contains(Reboot));
+        if (taken) { Assert.Equal([StreamStateQuestion, s_destinationQuestion], sent); }
+    }
+
+    /// <summary>The board says that it writes to its card. This app started that, so the user can stop it here.</summary>
+    [Fact]
+    public async Task Our_own_log_to_the_card_must_be_stopped_before_a_reboot()
+    {
+        _goesTo = 2;
+        var device = new SerialStreamingDevice("COM-TEST-IN-USE", _core);
+        device.SwitchMode(DeviceMode.LogToDevice);
+        device.StartSdCardLogging();
+        Assert.True(device.IsLoggingToSdCard);
+
+        var (left, messages, sent) = await RebootOnTheComputerAsync(device);
+
+        Assert.False(left);
+        Assert.Equal(["The device did not reboot. It logs data to its SD card now. Stop that recording first, then try again."], messages);
+        Assert.Equal([StreamStateQuestion, s_destinationQuestion], sent);
+    }
+
+    /// <summary>A board that hangs gives no answer, and it can need the restart.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Reboot_on_the_computer_is_refused_only_while_the_board_streams(bool streams)
+    public async Task A_board_that_does_not_answer_gets_a_reboot_only_when_the_user_says_yes(bool yes)
     {
-        _streams = streams;
-        var device = new SerialStreamingDevice("COM-TEST-IN-USE", _core) { DeviceSerialNo = "" };
-        ConnectionManager.Instance.RegisterConnectedDevice(device);
-        try
-        {
-            var messages = new MessageBoxes();
-            var shell = new DaqifiViewModel(new NullDialogService()) { MessageBox = messages, SelectedDevice = device };
+        _streams = null;
 
-            await RunAsync(shell.RebootDeviceCommand, device);
+        var (left, messages, sent) = await RebootOnTheComputerAsync(
+            new SerialStreamingDevice("COM-TEST-IN-USE", _core), yes ? MessageBoxResult.Yes : MessageBoxResult.No);
 
-            Assert.Equal(streams, ConnectionManager.Instance.ConnectedDevices.Contains(device));
-            Assert.Equal(streams, ReferenceEquals(device, shell.SelectedDevice));
-            Assert.Equal(!streams, RebootSent());
-            Assert.Equal(streams ? [$"The device did not reboot. {InUse}"] : [], messages.Shown);
-        }
-        finally
+        Assert.Equal([$"{NoAnswer}a reboot ends that recording. Reboot it anyway?"], messages);
+        Assert.Equal(yes, left);
+        Assert.Equal(yes, sent.Contains(Reboot));
+        if (!yes) { Assert.Equal([StreamStateQuestion], sent); }
+    }
+
+    /// <summary>
+    /// Frames that go on to come in show that the stream is ours, and they can hide the answer of the
+    /// board, so it is not asked. The last frames of a stream that another program took show nothing.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Frames_that_go_on_to_come_in_show_that_the_stream_is_ours(bool goOn)
+    {
+        using var harness = CoreDecodingHarness.Create();
+        harness.EnableAnalog(0);
+        harness.Device.InitializeStreaming();
+        harness.Transport.ClearSent();
+        using var end = new CancellationTokenSource();
+        var frames = Task.Run(async () =>
         {
-            ConnectionManager.Instance.UnregisterConnectedDevice(device);
-        }
+            for (uint i = 0; !end.IsCancellationRequested && (goOn || i < 10); i++)
+            {
+                harness.Core.Feed(CoreDecodingHarness.FloatFrame(CoreDecodingHarness.FirstCounter + i * harness.TicksPerSample, 1f));
+                await Task.Delay(10);
+            }
+        });
+
+        var use = await harness.Device.AskOtherProgramUseAsync().WaitAsync(Patience);
+        await end.CancelAsync();
+        await frames;
+
+        Assert.Equal(!goOn, harness.Transport.SentText.Contains(StreamStateQuestion, StringComparison.Ordinal));
+        Assert.Equal(goOn ? OtherProgramUse.None : OtherProgramUse.Possible, use);
     }
 
     /// <summary>The user presses DISCONNECT while the app waits for the answer of the board.</summary>
@@ -109,23 +202,26 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
         var device = new SerialStreamingDevice("COM-TEST-IN-USE", _core) { DeviceSerialNo = "" };
         ConnectionManager.Instance.RegisterConnectedDevice(device);
         _onQuestion = () => ConnectionManager.Instance.UnregisterConnectedDevice(device);
-        var shell = new DaqifiViewModel(new NullDialogService()) { MessageBox = new MessageBoxes() };
+        var shell = new DaqifiViewModel(new NullDialogService()) { MessageBox = new MessageBoxes(MessageBoxResult.OK) };
 
         await RunAsync(shell.RebootDeviceCommand, device);
 
         Assert.DoesNotContain(device, ConnectionManager.Instance.ConnectedDevices);
-        Assert.False(RebootSent());
+        Assert.DoesNotContain(Reboot, _transport.Commands);
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Reboot_on_the_phone_is_refused_only_while_the_board_streams(bool streams)
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(null, false)]
+    public async Task Reboot_on_the_phone_is_refused_only_while_the_board_streams(int? streams, bool refused)
     {
-        _streams = streams;
-        var device = new ShellTestDevice("DAQiFi-TEST") { IpAddress = "192.168.4.1" };
+        // Not over WiFi, where the phone would be the program that gets the stream.
+        (_streams, _goesTo) = (streams, 0);
+        var device = new ShellTestDevice("DAQiFi-TEST");
         device.AttachCore(_core);
         device.SyncFromCore(_core);
+        device.IpAddress = "192.168.4.1"; // After the sync, which replaces it: the release is filed under it.
         using var shell = new MobileShellViewModel { ChannelSets = new(), PostToUiThread = action => action() };
         device.AdoptInto(shell);
         shell.OpenDeviceSheetCommand.Execute(null);
@@ -133,22 +229,32 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
 
         sheet.RebootCommand.Execute(null);
         await RunAsync(sheet.ConfirmRebootCommand, null);
+        if (streams is null)
+        {
+            Assert.True(shell.IsConnected);
+            Assert.True(sheet.IsRebootConfirmationShown);
+            Assert.Equal($"{NoAnswer}a reboot ends that recording. Reboot it anyway?", sheet.RebootQuestion);
+            Assert.DoesNotContain(Reboot, device.Sent.Select(command => command.Trim()));
+            await RunAsync(sheet.ConfirmRebootCommand, null);
+        }
 
-        Assert.Equal(streams, shell.IsConnected);
-        Assert.Equal(streams ? $"The device did not reboot. {InUse}" : null, sheet.RebootError);
+        Assert.Equal(refused, shell.IsConnected);
+        Assert.Equal(refused ? $"The device did not reboot. {InUse}" : null, sheet.RebootError);
         await shell.PendingRelease("192.168.4.1").WaitAsync(Patience);
-        Assert.Equal(!streams, device.Sent.Contains(ScpiMessageProducer.RebootDevice.Data));
+        Assert.Equal(!refused, device.Sent.Select(command => command.Trim()).Contains(Reboot));
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_firmware_update_does_not_start_while_the_board_streams(bool streams)
+    [InlineData(0, true, true)]
+    [InlineData(1, true, false)]
+    [InlineData(null, true, true)]
+    [InlineData(null, false, false)]
+    public async Task A_firmware_update_does_not_start_while_the_board_streams(int? streams, bool yes, bool starts)
     {
         _streams = streams;
         var file = Path.Combine(_directory, "firmware.hex");
         await File.WriteAllTextAsync(file, ":00000001FF");
-        var host = new FakeFirmwareUpdateHost
+        var host = new AskedHost(yes)
         {
             SelectedDevice = new SerialStreamingDevice("COM-TEST-IN-USE", _core),
             FirmwareFilePath = file,
@@ -162,15 +268,64 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
 
         await coordinator.UploadFirmwareAsync().WaitAsync(Patience);
 
-        Assert.Equal(streams ? 0 : 1, updates.Pic32FlashCount);
-        Assert.Equal(streams ? [$"The firmware update did not start. {InUse}"] : [], host.ErrorMessages);
-        Assert.Equal(streams, host.HasErrorOccured);
+        Assert.Equal(starts ? 1 : 0, updates.Pic32FlashCount);
+        Assert.Equal(streams == 1 ? [$"The firmware update did not start. {InUse}"] : [], host.ErrorMessages);
+        Assert.Equal(streams == 1, host.HasErrorOccured);
+        Assert.Equal(streams is null ? [$"{NoAnswer}the update ends that recording. Update it anyway?"] : [], host.Questions);
         Assert.False(host.IsFirmwareUploading);
         Assert.Null(host.DeviceBeingUpdated);
         Assert.True(_core.IsConnected);
     }
 
-    private bool RebootSent() => _transport.Commands.Contains(ScpiMessageProducer.RebootDevice.Data.Trim());
+    private static string Reboot => ScpiMessageProducer.RebootDevice.Data.Trim();
+
+    private static string StopStream => ScpiMessageProducer.StopStreaming.Data.Trim();
+
+    /// <summary>A device whose preview the user started, and that gets no frame now.</summary>
+    private async Task<SerialStreamingDevice> OwnPreviewAsync()
+    {
+        await Eventually.True(() =>
+        {
+            try
+            {
+                _core.StartStreaming();
+                return true;
+            }
+            catch (SdCardBusyException)
+            {
+                // Core asks the board first whether its card is off.
+                return false;
+            }
+        });
+        // Core writes from a queue of its own.
+        await Eventually.True(() => _transport.Commands.Any(c => c.StartsWith("SYSTem:StartStreamData", StringComparison.Ordinal)));
+        return new SerialStreamingDevice("COM-TEST-IN-USE", _core) { IsStreaming = true };
+    }
+
+    /// <summary>REBOOT in the desktop drawer.</summary>
+    /// <returns>Whether the device left the list, what the user read, and what went to the board.</returns>
+    private async Task<(bool Left, List<string> Messages, List<string> Sent)> RebootOnTheComputerAsync(
+        SerialStreamingDevice device, MessageBoxResult answer = MessageBoxResult.OK)
+    {
+        device.DeviceSerialNo = "";
+        ConnectionManager.Instance.RegisterConnectedDevice(device);
+        try
+        {
+            var messages = new MessageBoxes(answer);
+            var shell = new DaqifiViewModel(new NullDialogService()) { MessageBox = messages, SelectedDevice = device };
+            var before = _transport.Commands.Count;
+
+            await RunAsync(shell.RebootDeviceCommand, device);
+
+            var left = !ConnectionManager.Instance.ConnectedDevices.Contains(device);
+            Assert.Equal(left, !ReferenceEquals(device, shell.SelectedDevice));
+            return (left, messages.Shown, _transport.Commands.Skip(before).ToList());
+        }
+        finally
+        {
+            ConnectionManager.Instance.UnregisterConnectedDevice(device);
+        }
+    }
 
     private static async Task RunAsync(ICommand command, object? parameter)
     {
@@ -181,14 +336,33 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
         }
     }
 
-    private sealed class MessageBoxes : IMessageBoxService
+    private sealed class MessageBoxes(MessageBoxResult answer) : IMessageBoxService
     {
         internal List<string> Shown { get; } = [];
 
         public Task<MessageBoxResult> ShowAsync(string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
         {
             Shown.Add(messageBoxText);
-            return Task.FromResult(MessageBoxResult.OK);
+            return Task.FromResult(answer);
+        }
+    }
+    /// <summary>Says yes to the usual question before an update, and answers the ones after it.</summary>
+    private sealed class AskedHost(bool yes) : FakeFirmwareUpdateHost
+    {
+        private bool _started;
+
+        internal List<string> Questions { get; } = [];
+
+        public override Task<bool> ConfirmFirmwareUpdateAsync(string title, string message, CancellationToken cancellationToken)
+        {
+            if (!_started)
+            {
+                _started = true;
+                return Task.FromResult(true);
+            }
+
+            Questions.Add(message);
+            return Task.FromResult(yes);
         }
     }
 }

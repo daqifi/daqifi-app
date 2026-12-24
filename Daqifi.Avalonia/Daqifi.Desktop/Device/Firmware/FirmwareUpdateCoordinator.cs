@@ -105,8 +105,8 @@ public class FirmwareUpdateCoordinator
     /// Whether the device streams or logs for another program. A test whose device answers nothing
     /// replaces it, so that it does not wait for the answer.
     /// </summary>
-    internal Func<SerialStreamingDevice, CancellationToken, Task<bool>> StreamsForAnotherProgram { get; init; } =
-        (device, cancellationToken) => device.StreamsForAnotherProgramAsync(cancellationToken);
+    internal Func<SerialStreamingDevice, CancellationToken, Task<OtherProgramUse>> AskOtherProgramUse { get; init; } =
+        (device, cancellationToken) => device.AskOtherProgramUseAsync(cancellationToken);
 
     // A test override of Core's PostWifiBridgeEntryDelay, the pace of the WiFi bridge
     // confirmation. Null in production: Core's default applies. Since Core 2.1.0 the update reads
@@ -383,11 +383,19 @@ public class FirmwareUpdateCoordinator
             }
 
             // The last step before the write, because a download can take long.
-            if (await StreamsForAnotherProgram(serialStreamingDevice, cancellationToken))
+            var otherProgram = await AskOtherProgramUse(serialStreamingDevice, cancellationToken);
+            if (otherProgram == OtherProgramUse.Possible
+                && !await _host.ConfirmFirmwareUpdateAsync(
+                    FirmwareUpdateConfirmTitle, AbstractStreamingDevice.UpdateWithoutAnswerQuestion, cancellationToken))
+            {
+                return;
+            }
+
+            if (otherProgram == OtherProgramUse.Known)
             {
                 _appLogger.Warning($"No firmware update of {serialStreamingDevice.Name}: it streams or logs for another program.");
                 _host.HasErrorOccured = true;
-                _host.ShowFirmwareError(AbstractStreamingDevice.InUseByAnotherProgram("The firmware update did not start."));
+                _host.ShowFirmwareError(serialStreamingDevice.WhyInUse("The firmware update did not start."));
                 return;
             }
 

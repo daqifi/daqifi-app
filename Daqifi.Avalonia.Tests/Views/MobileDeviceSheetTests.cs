@@ -570,6 +570,8 @@ public sealed class MobileDeviceSheetTests : IDisposable
 
         sheet.RebootCommand.Execute(null);
         await ((IAsyncRelayCommand)sheet.ConfirmRebootCommand).ExecuteAsync(null);
+        // This device does not say whether it streams, so the sheet asks once more.
+        await ((IAsyncRelayCommand)sheet.ConfirmRebootCommand).ExecuteAsync(null);
 
         Assert.False(_shell.IsConnected);
         Assert.False(_shell.IsDeviceSheetOpen);
