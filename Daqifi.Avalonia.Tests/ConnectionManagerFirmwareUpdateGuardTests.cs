@@ -60,6 +60,30 @@ public class ConnectionManagerFirmwareUpdateGuardTests
         Assert.Same(channel, Assert.Single(released));
     }
 
+    /// <summary>
+    /// The cleanup releases the channels from the logger, so it must record the selection first.
+    /// Otherwise the next connect of the board finds an empty selection (#878).
+    /// </summary>
+    [Fact]
+    public void A_device_that_did_not_come_back_keeps_its_channel_selection_for_the_next_connect()
+    {
+        const string serial = "SN-538-H";
+        var ui = new TestUiThread();
+        var channel = new FakeChannel("AI0", serial);
+        var subscribed = new List<IChannel> { channel };
+        var manager = new ConnectionManager(() => subscribed.ToList(), c => subscribed.Remove(c)) { UiThread = ui };
+        var device = Connected(manager, serial);
+        device.DataChannels.Add(channel);
+        manager.DeviceBeingUpdated = device;
+
+        manager.DeviceBeingUpdated = null;
+        ui.RunPosted();
+
+        Assert.DoesNotContain(device, manager.ConnectedDevices);
+        Assert.Empty(subscribed);
+        Assert.Equal([(channel.Type, channel.Index)], manager.ChannelSets.Recall(serial));
+    }
+
     [Fact]
     public void A_second_update_that_starts_before_the_cleanup_keeps_its_device()
     {
