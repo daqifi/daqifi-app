@@ -54,7 +54,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
     /// </remarks>
     // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.CreateSession
     internal LoggingSession Create(string name, DateTime start, IReadOnlyCollection<SessionDeviceMetadata>? devices = null,
-        SdCardLogSource? source = null, TimeSpan? utcOffset = null)
+        TimeSpan? utcOffset = null, SdCardLogSource? source = null)
     {
         using var context = loggingContext.CreateDbContext();
         var session = new LoggingSession(SessionIdAllocator.NextSessionId(context), name)
