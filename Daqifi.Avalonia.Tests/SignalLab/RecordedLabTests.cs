@@ -3,6 +3,7 @@ using Daqifi.Desktop.Logger;
 using Daqifi.SignalLab;
 using Daqifi.SignalLab.Analysis;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.SignalLab;
@@ -198,6 +199,44 @@ public sealed class RecordedLabTests : IDisposable
         cut = recording.Read(Key, from, to, 8, CancellationToken.None)!;
         Assert.Equal([10, 11, 12, 13, 14, 16, 17, 18], cut.Values);
         Assert.True(cut.IsCut);
+    }
+
+    /// <summary>A capture at the first sample asks for two samples to know the interval. A gap there must not cost a query for each few values.</summary>
+    [Fact]
+    public void Database_ReadsFewSamplesAcrossALongGap_WithFewQueries()
+    {
+        var path = Path.Combine(_folder, "DAQiFiDatabase.db");
+        Seed(path);
+        Add(path, 30_003, $"{T0} + i * 10");
+        using (var connection = new SqliteConnection(TestDatabase.ConnectionString(path)))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE Samples SET Value = 9e999 WHERE ChannelName = 'AI5' AND Value BETWEEN 1 AND 30000";
+            command.ExecuteNonQuery();
+        }
+
+        var contexts = new CountedContexts(TestDatabase.Contexts(path));
+        var recording = new DatabaseRecording(new LoggingSession(1, "Session").AsStored(path), contexts);
+        var key = new SignalKey("SN1", "AI5");
+        var samples = recording.Read(key, T0, long.MaxValue, 2, CancellationToken.None)!;
+        Assert.Equal([0, 30_001], samples.Values);
+        Assert.True(samples.IsCut);
+        Assert.Equal(2, contexts.Count);
+        samples = recording.Read(key, T0, long.MaxValue, int.MaxValue, CancellationToken.None)!;
+        Assert.Equal([0, 30_001, 30_002], samples.Values);
+        Assert.False(samples.IsCut);
+    }
+
+    private sealed class CountedContexts(IDbContextFactory<LoggingContext> contexts) : IDbContextFactory<LoggingContext>
+    {
+        public int Count { get; private set; }
+
+        public LoggingContext CreateDbContext()
+        {
+            Count++;
+            return contexts.CreateDbContext();
+        }
     }
 
     /// <summary>Two pages meet inside samples that have the same time. None may be lost or come twice.</summary>

@@ -39,7 +39,7 @@ public sealed class DatabaseRecording(LoggingSession session, IDbContextFactory<
         var values = new List<double>();
         var ticks = new List<long>();
         // One more than the caller wants tells whether there are more.
-        var isThere = ReadPages(signal, fromTicks, toTicks, most + 1, page =>
+        var isThere = ReadPages(signal, fromTicks, toTicks, Math.Min(most, BlockSize - 1) + 1, page =>
         {
             values.AddRange(page.Values);
             ticks.AddRange(page.Ticks);
@@ -59,22 +59,24 @@ public sealed class DatabaseRecording(LoggingSession session, IDbContextFactory<
         }, cancellationToken);
 
     /// <summary>
-    /// Gives the samples of the part to <paramref name="take"/>, at most <paramref name="size"/> at a time, until it gives false.
+    /// Gives the samples of the part to <paramref name="take"/> in pages, until it gives false. The first page has at most
+    /// <paramref name="first"/> samples. The next ones are large: a small read can start at a long gap, and each page costs a query.
     /// A reading that is not a finite number is a gap: there is no value to count, so it is in no page. False when the
     /// recording is not there.
     /// </summary>
     private bool ReadPages(
-        SignalKey signal, long fromTicks, long toTicks, int size, Func<RecordedSamples, bool> take, CancellationToken cancellationToken)
+        SignalKey signal, long fromTicks, long toTicks, int first, Func<RecordedSamples, bool> take, CancellationToken cancellationToken)
     {
         var reader = new ChannelRangeReader(contexts);
         // The next page starts at the time of the last sample, because more samples can have that time. It leaves out the ones that it had.
-        var known = 0;
+        var (size, known) = (first, 0);
         while (true)
         {
             if (reader.Read(session, signal.DeviceSerial, signal.Name, fromTicks, toTicks, size + known, cancellationToken) is not { } page) { return false; }
             if (!take(Finite(page, known)) || !page.IsCut) { return true; }
             fromTicks = page.Ticks[^1];
             known = page.Ticks.Length - Array.IndexOf(page.Ticks, fromTicks);
+            size = BlockSize;
         }
     }
 
