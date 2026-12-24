@@ -171,20 +171,16 @@ public sealed class CapturePlot : LabPlot, ICursorSurface
         var line = new StreamGeometry();
         using (var path = line.Open())
         {
-            path.BeginFigure(new Point(x(trace.Seconds[0]), YOf(trace.Values[0])), isFilled: false);
+            path.BeginFigure(At(0), isFilled: false);
+            // A long capture has many samples in one column, and 16 traces. To look for the end of the column is
+            // much faster than to place each sample.
+            var columnsPerSecond = x(1) - x(0);
             var i = 1;
             while (i < trace.Values.Length)
             {
                 var column = Math.Floor(x(trace.Seconds[i]));
-                var (lowest, highest) = (i, i);
-                var end = i + 1;
-                while (end < trace.Values.Length && Math.Floor(x(trace.Seconds[end])) == column)
-                {
-                    if (trace.Values[end] < trace.Values[lowest]) { lowest = end; }
-                    if (trace.Values[end] > trace.Values[highest]) { highest = end; }
-                    end++;
-                }
-
+                var end = Columns.EndOf(trace.Seconds, i, trace.Seconds[i] + (column + 1 - x(trace.Seconds[i])) / columnsPerSecond);
+                var (lowest, highest) = Columns.Extremes(trace.Values, i, end);
                 path.LineTo(At(Math.Min(lowest, highest)));
                 if (lowest != highest) { path.LineTo(At(Math.Max(lowest, highest))); }
                 i = end;

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.ViewModels;
 using Daqifi.SignalLab;
 using Daqifi.SignalLab.Analysis;
 using Xunit;
@@ -194,6 +195,38 @@ public sealed class AlarmTests : IDisposable
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    /// <summary>A signal with noise at its limit must not fill the log, and must not change the bell at each picture.</summary>
+    [Fact]
+    public void AlarmThatComesAgainAndAgain_IsOneNoticeInTheBell_AndOneLineInTheLog()
+    {
+        var center = new NotificationCenter();
+        var log = new List<string>();
+        AlarmsInBell.Show(_alarms, center, log.Add);
+        var changes = 0;
+        center.Notices.CollectionChanged += (_, _) => changes++;
+        var alarm = Add(0, "3");
+        var from = DateTime.Now;
+        for (var i = 1; i <= 40; i++)
+        {
+            Send(0, [1, 4]);
+            Eventually(() => alarm.State.Count == i);
+        }
+
+        Assert.Equal(40, _raised.Count);
+        Assert.Equal(["Alarm: Above 3.000 V."], log);
+        Assert.Contains("AI0 went above 3.000 V", Assert.Single(center.Notices).Message);
+        // One for each second of the clock at most.
+        Assert.InRange(changes, 1, (int)(DateTime.Now - from).TotalSeconds + 2);
+
+        center.Notices[0].Dismiss!.Execute(null);
+        Assert.Empty(center.Notices);
+        Assert.False(_alarms.HasNotices);
+        Send(0, [1, 4]);
+        Eventually(() => alarm.State.Count == 41);
+        Assert.Single(center.Notices);
+        Assert.Equal(2, log.Count);
     }
 
     private AlarmViewModel Add(int signal, string level)

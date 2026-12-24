@@ -174,7 +174,7 @@ Measured on 2026-12-23 with synthetic signals. **All the criteria pass.**
 | T1 | 100 % of 1,127,424 samples; 0.08 µs for a sample; 0 bytes in the steady state (8 kB one time, at the start); longest call for 1024 samples 9 ms |
 | T2 | median 0.3 ms for a redraw, 0.6 % of the time; the live graph redraws 8.1 times a second with the lab closed and 16.5 with it open |
 | T3 | 0.6 % of one core (3.2 % in an earlier run) |
-| T4 | the T1 numbers are at 16 channels x 3518 Hz |
+| T4 | the T1 numbers are at 16 channels x 3518 Hz. The UI thread with 4 math channels, 4 alarms, a recording and each tool at its largest setting: 95 % of its turns ≤ 11 ms, 20 to 25 % of the time, 28 redraws of the graph in a second. That is without the drawing itself |
 | R1 | 128,032 rows equal; the session has the 16 channels of the device only |
 | L1 | 15 spectra a second |
 | L2 | pass at 1440 x 900, 720 x 480, and on the phone at 384 x 800, 820 x 360 and 360 x 640; lowest contrast of a text token 4.57:1 |
@@ -182,7 +182,8 @@ Measured on 2026-12-23 with synthetic signals. **All the criteria pass.**
 Each number was also compared with a second calculation in numpy: [signal-lab-accuracy.md](signal-lab-accuracy.md)
 has the errors and the known limits.
 
-To measure again: the states `signal-lab` and `signal-lab-look` of `tools/system-test/HeadlessBench`.
+To measure again: the states `signal-lab` and `signal-lab-look` of `tools/system-test/HeadlessBench`. For the time of
+the UI thread, `signal-lab` with `--draw-nothing`; for a screen, `--window maximum`.
 
 What these numbers do not show:
 
