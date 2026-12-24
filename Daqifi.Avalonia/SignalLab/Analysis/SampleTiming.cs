@@ -20,24 +20,37 @@ public readonly record struct SampleTiming(int UniformCount, double RateHz)
     {
         if (ticks.Length < 2) { return new SampleTiming(ticks.Length, 0); }
 
-        Span<long> intervals = stackalloc long[Math.Min(IntervalsRead, ticks.Length - 1)];
-        for (var i = 0; i < intervals.Length; i++) { intervals[i] = ticks[^(i + 1)] - ticks[^(i + 2)]; }
-        intervals.Sort();
-        var usual = intervals[intervals.Length / 2];
+        var usual = UsualInterval(ticks);
         if (usual <= 0) { return new SampleTiming(1, 0); }
 
         var first = ticks.Length - 1;
-        while (first > 0)
-        {
-            var interval = ticks[first] - ticks[first - 1];
-            if (interval * 2 > usual * 3 || interval * 2 <= usual) { break; }
-            first--;
-        }
+        while (first > 0 && !IsGap(ticks[first] - ticks[first - 1], usual)) { first--; }
 
         var count = ticks.Length - first;
         // The mean interval, not the usual one: the clock has steps of 100 ns, and 3518 Hz is not a whole
         // number of them.
         var rate = count < 2 ? 0 : (count - 1) * (double)TimeSpan.TicksPerSecond / (ticks[^1] - ticks[first]);
         return new SampleTiming(count, rate);
+    }
+
+    /// <summary>How many gaps there are in all of <paramref name="ticks"/>, and not only the newest one.</summary>
+    public static int CountGaps(ReadOnlySpan<long> ticks)
+    {
+        if (ticks.Length < 3) { return 0; }
+        var usual = UsualInterval(ticks);
+        if (usual <= 0) { return 0; }
+        var gaps = 0;
+        for (var i = 1; i < ticks.Length; i++) { gaps += IsGap(ticks[i] - ticks[i - 1], usual) ? 1 : 0; }
+        return gaps;
+    }
+
+    private static bool IsGap(long interval, long usual) => interval * 2 > usual * 3 || interval * 2 <= usual;
+
+    private static long UsualInterval(ReadOnlySpan<long> ticks)
+    {
+        Span<long> intervals = stackalloc long[Math.Min(IntervalsRead, ticks.Length - 1)];
+        for (var i = 0; i < intervals.Length; i++) { intervals[i] = ticks[^(i + 1)] - ticks[^(i + 2)]; }
+        intervals.Sort();
+        return intervals[intervals.Length / 2];
     }
 }

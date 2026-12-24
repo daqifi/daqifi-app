@@ -8,7 +8,8 @@ namespace Daqifi.SignalLab;
 /// <param name="Frame">The newest spectrum, or null when there is none yet.</param>
 /// <param name="Collected">How many samples without a gap there are, up to <paramref name="Needed"/>.</param>
 /// <param name="Needed">The samples that a frame of the chosen length needs.</param>
-public sealed record SpectrumState(SpectrumFrame? Frame, int Collected, int Needed)
+/// <param name="LostOneIn">Again and again a sample is missing, about one in this many, so the frame cannot fill. 0 when that is not so.</param>
+public sealed record SpectrumState(SpectrumFrame? Frame, int Collected, int Needed, int LostOneIn = 0)
 {
     /// <summary>True while the spectrum has fewer samples than the user asked for, so its bins are wider.</summary>
     public bool IsFilling => Collected < Needed;
@@ -71,6 +72,9 @@ public sealed class SpectrumTask : LabTask
         var count = ring.CopyNewest(_values, _ticks);
         var timing = SampleTiming.Read(_ticks.AsSpan(0, count));
         var usable = Math.Min(timing.UniformCount, Settings.Length);
+        // After one gap the frame fills. With two in the time of one frame, the next one is on its way.
+        var gaps = usable < count ? SampleTiming.CountGaps(_ticks.AsSpan(0, count)) : 0;
+        var lostOneIn = gaps > 1 ? count / gaps : 0;
         var came = written - _seen;
         var newSamples = (int)Math.Min(came, usable);
         _seen = written;
@@ -78,7 +82,7 @@ public sealed class SpectrumTask : LabTask
         {
             // A gap, or a new run: the average must not mix what was before it with what comes now.
             _analyzer = null;
-            _state = new SpectrumState(_state.Frame, usable, Settings.Length);
+            _state = new SpectrumState(_state.Frame, usable, Settings.Length, lostOneIn);
             return;
         }
 
@@ -92,7 +96,7 @@ public sealed class SpectrumTask : LabTask
         if (_analyzer?.Settings.Length != length) { _analyzer = new SpectrumAnalyzer(Settings with { Length = length }); }
         var frame = _analyzer.Add(_values.AsSpan(count - length, length), timing.RateHz, newSamples);
         OverTime.Add(_ticks[count - length / 2], _analyzer.NewestPower, timing.RateHz, isContinuous);
-        _state = new SpectrumState(frame, usable, Settings.Length);
+        _state = new SpectrumState(frame, usable, Settings.Length, lostOneIn);
         NextAt = now + Math.Max(Interval, (Stopwatch.GetTimestamp() - now) * CostFactor);
     }
 }

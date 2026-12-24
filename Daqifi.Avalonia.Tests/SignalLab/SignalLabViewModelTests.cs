@@ -197,6 +197,37 @@ public sealed class SignalLabViewModelTests : IDisposable
         Eventually(() => _lab.Spectrum.Peaks is [{ Frequency: ['1', '0', '.', ..] }, ..]);
     }
 
+    /// <summary>On a weak link the frame never fills. The user must see why, and that the picture is an old one.</summary>
+    [Fact]
+    public void Spectrum_SaysThatSamplesAreMissing()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        var (key, second) = (_lab.SelectedSignal!.Key, TimeSpan.TicksPerSecond);
+        Send(key, Signals.Sine(3000, 1000, 50, 1), loseEach: 100);
+        Eventually(() => _lab.Spectrum.IsLosingSamples);
+        Assert.False(_lab.Spectrum.HasResult);
+        Assert.StartsWith("About 1 in 10", _lab.Spectrum.Message);
+        Assert.Contains("needs 256 in a row", _lab.Spectrum.Message);
+
+        // The link gets good: there is a picture, and after a full frame nothing more to say.
+        Send(key, Signals.Sine(5000, 1000, 50, 1), from: 3 * second + 1_000_000);
+        Eventually(() => _lab.Spectrum is { HasResult: true, IsFilling: false, IsLosingSamples: false });
+
+        // One gap alone: the frame fills again.
+        Send(key, Signals.Sine(300, 1000, 50, 1), from: 9 * second);
+        Eventually(() => _lab.Spectrum.IsFilling);
+        Assert.Equal(("Collecting samples", false), (_lab.Spectrum.FillText, _lab.Spectrum.IsLosingSamples));
+
+        // And bad again: the last picture stays, and says how old it is.
+        Send(key, Signals.Sine(3000, 1000, 50, 1), from: 10 * second, loseEach: 100);
+        Eventually(() => _lab.Spectrum.FillText.StartsWith("Samples are missing · this picture is ", StringComparison.Ordinal));
+        Assert.True(_lab.Spectrum.HasResult);
+
+        _lab.StartRun();
+        Assert.False(_lab.Spectrum.IsLosingSamples);
+    }
+
     [Fact]
     public void Selection_StaysOnItsChannel_WhenAnotherOneIsTurnedOff()
     {
@@ -601,10 +632,12 @@ public sealed class SignalLabViewModelTests : IDisposable
         _lab.Math.SaveCommand.Execute(null);
     }
 
-    private void Send(SignalKey key, double[] values, long from = 1_000_000, int rate = 1000)
+    /// <param name="loseEach">One in this many samples does not come. 0: all of them come.</param>
+    private void Send(SignalKey key, double[] values, long from = 1_000_000, int rate = 1000, int loseEach = 0)
     {
         for (var n = 0; n < values.Length; n++)
         {
+            if (loseEach > 0 && n % loseEach == loseEach - 1) { continue; }
             _engine.Log(new DataSample
             {
                 DeviceSerialNo = key.DeviceSerial, ChannelName = key.Name, Value = values[n],

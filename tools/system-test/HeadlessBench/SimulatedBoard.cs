@@ -23,7 +23,8 @@ internal static class SimulatedBoard
     /// <summary>What the board does. The next start of the stream uses it.</summary>
     /// <param name="IsScanLate">The scanned inputs have the value of the scan before, as the firmware reads them.</param>
     /// <param name="SameHz">All the inputs have one sine of this frequency, 1 V high around 2.5 V. Null: each has its own signal.</param>
-    internal sealed record Behaviour(bool IsScanLate = false, double? SameHz = null);
+    /// <param name="LostPercent">How many frames never come, each one by chance and alone, as on a weak WiFi link.</param>
+    internal sealed record Behaviour(bool IsScanLate = false, double? SameHz = null, double LostPercent = 0);
 
     private const uint ClockHz = 50_000_000;
     private const int Channels = 16;
@@ -90,8 +91,9 @@ internal static class SimulatedBoard
             {
                 case "--scan-late": behaviour = behaviour with { IsScanLate = true }; break;
                 case "--same" when TryNumber(options, ++i, out var hz) && hz > 0: behaviour = behaviour with { SameHz = hz }; break;
+                case "--lose" when TryNumber(options, ++i, out var percent) && percent is >= 0 and <= 100: behaviour = behaviour with { LostPercent = percent }; break;
                 default:
-                    Console.WriteLine("after the port, --board knows: --scan-late, --same <Hz>");
+                    Console.WriteLine("after the port, --board knows: --scan-late, --same <Hz>, --lose <percent>");
                     return null;
             }
         }
@@ -175,6 +177,8 @@ internal static class SimulatedBoard
             var clock = Stopwatch.StartNew();
             var sent = 0L;
             var how = behaviour();
+            // The same frames go in each run.
+            var chance = new Random(1);
             try
             {
                 while (!stop.IsCancellationRequested)
@@ -182,6 +186,7 @@ internal static class SimulatedBoard
                     using var frames = new MemoryStream();
                     for (var due = (long)(clock.Elapsed.TotalSeconds * rate); sent < due; sent++)
                     {
+                        if (chance.NextDouble() * 100 < how.LostPercent) { continue; }
                         var frame = new DaqifiOutMessage { MsgTimeStamp = (uint)(ClockHz + sent * ClockHz / rate) };
                         var enabled = _enabled;
                         for (var channel = 0; channel < Channels; channel++)

@@ -104,6 +104,19 @@ public class SampleRingTests
         Assert.Equal(0, SampleTiming.Read([5, 5, 5]).RateHz);
     }
 
+    [Theory]
+    [InlineData(1000, 0, 0)]
+    [InlineData(1000, 500, 1)]
+    [InlineData(1000, 100, 9)]
+    [InlineData(2, 0, 0)]
+    public void Timing_CountsEachGap(int count, int loseEach, int gaps)
+    {
+        // The last sample of all is lost too when loseEach fits, and that is no gap.
+        long[] ticks = [.. Enumerable.Range(0, count).Where(n => loseEach == 0 || n % loseEach != loseEach - 1).Select(n => n * 10_000L)];
+        Assert.Equal(gaps, SampleTiming.CountGaps(ticks));
+        Assert.Equal(0, SampleTiming.CountGaps([5, 5, 5, 5]));
+    }
+
     private static SampleRing Filled(int capacity, int count)
     {
         var ring = new SampleRing(capacity);

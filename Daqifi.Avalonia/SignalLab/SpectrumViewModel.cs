@@ -28,10 +28,13 @@ public sealed record PeakLine(string Frequency, string Amplitude, string Order =
 /// <summary>The spectrum of one signal: how it is transformed, and the newest result.</summary>
 public sealed partial class SpectrumViewModel : LabToolViewModel
 {
+    private readonly Func<long> _nowMs;
     private SpectrumFrame? _readFrame;
+    private long _frameAt;
 
     public SpectrumViewModel(SignalLabEngine? engine, SignalLabSettings settings, Func<long> nowMs) : base(engine, nowMs)
     {
+        _nowMs = nowMs;
         _window = WindowChoices.FirstOrDefault(c => c.Value == settings.Window, WindowChoices[0]);
         _length = LengthChoices.FirstOrDefault(c => c.Value == settings.Length, LengthChoices.First(c => c.Value == new SpectrumSettings().Length));
         _averaging = AveragingChoices.FirstOrDefault(c => c.Value == (settings.Averaging, settings.AverageFrames), AveragingChoices[0]);
@@ -106,6 +109,14 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
 
     [ObservableProperty]
     private bool _isFilling;
+
+    /// <summary>Samples are missing again and again, so the frame does not fill.</summary>
+    [ObservableProperty]
+    private bool _isLosingSamples;
+
+    /// <summary>What the picture waits for, while <see cref="IsFilling"/>.</summary>
+    [ObservableProperty]
+    private string _fillText = string.Empty;
 
     /// <summary>The width of a bin and the time of a frame: what the length means at this sample rate.</summary>
     [ObservableProperty]
@@ -207,13 +218,21 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
         var state = ((SpectrumTask)task).State;
         IsFilling = state.IsFilling && state.Collected > 0;
         Progress = state.Needed == 0 ? 1 : (double)state.Collected / state.Needed;
+        IsLosingSamples = state.LostOneIn > 0;
+        if (!ReferenceEquals(state.Frame, Frame)) { _frameAt = _nowMs(); }
+        var age = (_nowMs() - _frameAt) / 1000;
+        FillText = !IsLosingSamples ? "Collecting samples"
+            : age > 0 && state.Frame is not null ? $"Samples are missing · this picture is {age} s old"
+            : "Samples are missing";
         // A task that has no frame yet must not take away the picture that the last one left.
         if (state.Frame is null)
         {
             // At a low rate the first picture takes minutes.
             if (state.Collected > 0)
             {
-                Message = $"The spectrum needs {SpectrumTask.ShortestFrame} samples. It has {state.Collected.ToString("N0", CultureInfo.CurrentCulture)}.";
+                Message = IsLosingSamples
+                    ? $"About 1 in {state.LostOneIn} samples is missing, and the spectrum needs {SpectrumTask.ShortestFrame} in a row. Try USB, a lower rate or fewer channels."
+                    : $"The spectrum needs {SpectrumTask.ShortestFrame} samples. It has {state.Collected.ToString("N0", CultureInfo.CurrentCulture)}.";
             }
 
             return false;
@@ -230,7 +249,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     {
         Frame = _readFrame = null;
         OverTime = null;
-        IsFilling = false;
+        IsFilling = IsLosingSamples = false;
         Peaks.Clear();
         Resolution = AcRms = Dc = SlowHint = Thd = ThdAndNoise = SignalToNoise = string.Empty;
     }

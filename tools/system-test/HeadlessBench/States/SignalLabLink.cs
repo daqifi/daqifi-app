@@ -1,3 +1,6 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using Avalonia.Automation;
@@ -50,6 +53,16 @@ internal static partial class HeadlessBench
 
             lab.IsOpen = true;
             CheckSampleMoments(main, shell, lab, late => behaviour = behaviour with { IsScanLate = late });
+            behaviour = new SimulatedBoard.Behaviour();
+            foreach (var rate in (int[])[LabRateHz, 100])
+            {
+                device.StreamingFrequency = rate;
+                foreach (var lost in (double[])[0, 0.1, 1, 5])
+                {
+                    behaviour = behaviour with { LostPercent = lost };
+                    MeasureLostFrames(main, shell, lab, rate, lost);
+                }
+            }
         }
         finally
         {
@@ -95,6 +108,42 @@ internal static partial class HeadlessBench
         Step(1, "LAB-LINK", "settings", view.IsEffectivelyVisible && view.Bounds.Height < screen, $"the settings are {view.Bounds.Height:F0} px high in a window of {screen:F0} px",
             CaptureVisual(view, "link-settings"), 0);
         flyout.Hide();
+    }
+
+    /// <summary>How often the spectrum gets a new picture while a part of the frames is lost. At 100 Hz it takes six times as long.</summary>
+    private static void MeasureLostFrames(Window main, DaqifiViewModel shell, SignalLabViewModel lab, int rate, double lost)
+    {
+        lab.SelectedSignal = lab.Signals.First(s => s.Name == "AI0");
+        StartSimulated(shell);
+        var lengths = new List<int>();
+        var (clock, last, longest, fresh) = (Stopwatch.StartNew(), 0.0, 0.0, 0.0);
+        void Count(object? _, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName != nameof(SpectrumViewModel.Frame) || lab.Spectrum.Frame is not { } frame) { return; }
+            lengths.Add(2 * (frame.Power.Count - 1));
+            Close(clock.Elapsed.TotalSeconds);
+        }
+
+        void Close(double now)
+        {
+            longest = Math.Max(longest, now - last);
+            fresh += Math.Min(1, now - last);
+            last = now;
+        }
+
+        lab.Spectrum.PropertyChanged += Count;
+        PumpFor(TimeSpan.FromSeconds(rate < LabRateHz ? 6 * _seconds : _seconds));
+        lab.Spectrum.PropertyChanged -= Count;
+        var seconds = clock.Elapsed.TotalSeconds;
+        Close(seconds);
+        lengths.Sort();
+        var shot = Capture(main, $"link-lost-{lost.ToString(CultureInfo.InvariantCulture)}-{rate}");
+        Step(1, "LAB-LINK", $"lost-{lost.ToString(CultureInfo.InvariantCulture)}-at-{rate}", lost > 0 || lengths.Count > 0,
+            $"{lost} % of the frames lost at {rate} Hz for {seconds:F0} s: {lengths.Count / seconds:F2} pictures/s, a picture of the last second in {fresh / seconds:P0} of the time, " +
+            $"the longest wait {longest:F1} s, samples in a frame: median {(lengths.Count == 0 ? 0 : lengths[lengths.Count / 2])}, largest {lengths.LastOrDefault()}, " +
+            $"full {(lengths.Count == 0 ? 0 : lengths.Count(n => n == 4096) / (double)lengths.Count):P0}; message '{lab.Spectrum.Message}'",
+            shot, seconds);
+        StopSimulated(shell);
     }
 
     private static IStreamingDevice ConnectSimulated(DaqifiViewModel shell)
