@@ -197,6 +197,33 @@ public sealed class CursorTests
         }
     }
 
+    /// <summary>The plot can have other samples of each line. After the read, A and B must be of the part that the other numbers are of.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LineWithNoPointAtACursor_GetsItsSampleThere(bool isBBeforeA)
+    {
+        var posted = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+        var recording = new ArrayRecording([0, 1, 2, 3], [.. Enumerable.Range(0, 4).Select(n => ArrayRecording.T0 + n * 10 * TimeSpan.TicksPerMillisecond)]);
+        CursorSource Source(string name, params DataPoint[] points) => new(name, Brushes.Red, "V", points, IsExact: false)
+        {
+            Exact = new ExactRead(name, (from, to, token) =>
+                RecordedStatistics.Between(recording, new SignalKey("1", name), ArrayRecording.T0 + (long)(from * 10_000), ArrayRecording.T0 + (long)(to * 10_000), token)),
+        };
+        CursorSource[] lines = [Source("AI0", new(0, 0), new(10, 1), new(20, 2), new(30, 3)), Source("AI1", new(0, 0), new(30, 3))];
+        var cursors = new CursorsViewModel(() => lines, secondsPerUnit: 0.001, posted.Enqueue) { IsOn = true };
+        cursors.Place(0, 30);
+        (cursors.A, cursors.B) = isBBeforeA ? (20, 10) : (10, 20);
+        cursors.Measure();
+        Assert.Equal("1.000 V", isBBeforeA ? cursors.Rows[0].B : cursors.Rows[0].A);
+        Assert.All([cursors.Rows[1].A, cursors.Rows[1].B, cursors.Rows[1].Delta], text => Assert.StartsWith("≈", text));
+
+        await cursors.Work.WaitAsync(TimeSpan.FromSeconds(10));
+        while (posted.TryDequeue(out var action)) { action(); }
+        Assert.All(cursors.Rows, row => Assert.Equal(
+            isBBeforeA ? ("2.000 V", "1.000 V", "-1.000 V", "1.000 V") : ("1.000 V", "2.000 V", "1.000 V", "1.000 V"), (row.A, row.B, row.Delta, row.PeakToPeak)));
+    }
+
     [Fact]
     public async Task ReadThatFails_LeavesTheNumbersOfThePlot()
     {

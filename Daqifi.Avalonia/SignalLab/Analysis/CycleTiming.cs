@@ -9,23 +9,40 @@ public static class CycleTiming
     /// </summary>
     /// <remarks>
     /// With fewer than three samples in a cycle, some cycles have no sample past the hysteresis. The result
-    /// would leave them out: 368 Hz for a sine of 450 Hz at 1 kHz. So that is NaN too.
+    /// would leave them out: 368 Hz for a sine of 450 Hz at 1 kHz. So that is NaN too. Near 2/5 of the sample rate it
+    /// is always the same cycle that has none: 200 Hz for a sine of 400 Hz at 1 kHz. There the signal goes up through the
+    /// level more often than the detector counts. Noise does that too, but not when a cycle has few samples: the
+    /// signal is then too steep.
     /// </remarks>
     public static double Frequency(ReadOnlySpan<double> seconds, ReadOnlySpan<double> values, double level, double hysteresis)
     {
         var detector = new TriggerDetector(TriggerKind.Rising, level, hysteresis);
         double first = double.NaN, last = double.NaN;
-        var (edges, lastAt) = (0, 0);
+        var (edges, firstAt, lastAt) = (0, 0, 0);
         for (var at = detector.Find(values, 0); at >= 0; at = detector.Find(values, at + 1))
         {
             last = at == 0 ? seconds[0] : Crossing(seconds[at - 1], values[at - 1], seconds[at], values[at], level);
-            if (edges == 0) { first = last; }
+            if (edges == 0) { (first, firstAt) = (last, at); }
             else if (at - lastAt < 3) { return double.NaN; }
             lastAt = at;
             edges++;
         }
 
-        return edges < 2 || last <= first ? double.NaN : (edges - 1) / (last - first);
+        if (edges < 2 || last <= first) { return double.NaN; }
+        var cycles = edges - 1;
+        var isShort = lastAt - firstAt < 10 * cycles;
+        return isShort && CrossingsUp(values[firstAt..(lastAt + 1)], level) > cycles ? double.NaN : cycles / (last - first);
+    }
+
+    private static int CrossingsUp(ReadOnlySpan<double> values, double level)
+    {
+        var crossings = 0;
+        for (var i = 1; i < values.Length; i++)
+        {
+            if (values[i - 1] < level && values[i] >= level) { crossings++; }
+        }
+
+        return crossings;
     }
 
     /// <summary>When a straight line between two samples reaches <paramref name="level"/>.</summary>

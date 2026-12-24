@@ -105,6 +105,8 @@ The standard deviation divides by n − 1. For one sample the app shows 0.
 **Capture**
 
 - The frequency needs three samples in each cycle. With fewer the app shows `—`. Use the spectrum there.
+- A signal that goes up two times or more in each cycle, with fewer than 10 samples in a cycle, also shows `—`: its
+  samples can be those of a faster sine.
 - The time zero is on a straight line between two samples. With 20 samples in a cycle the error is below
   0.04 of a sample.
 
