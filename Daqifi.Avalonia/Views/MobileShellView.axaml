@@ -492,7 +492,7 @@
 		<Style Selector="Button.plotPill:focus-visible /template/ Border#Pill">
 			<Setter Property="BorderBrush" Value="{DynamicResource TextPrimary}"/>
 		</Style>
-		<!-- The spectrum in place of the trace. A small window has room for REC and the result only. -->
+		<!-- The spectrum in place of the trace. -->
 		<Style Selector="Button.labPill.on">
 			<Setter Property="Foreground" Value="{DynamicResource Accent}"/>
 		</Style>
