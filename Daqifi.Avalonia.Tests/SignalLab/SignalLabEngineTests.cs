@@ -8,6 +8,7 @@ using Xunit;
 namespace Daqifi.Avalonia.Tests.SignalLab;
 
 /// <summary>The lab from <c>ILogger.Log</c> to its results, with its real worker thread (docs/signal-lab.md, N6).</summary>
+[Collection(Signals.SignalLabWorker)]
 public class SignalLabEngineTests
 {
     private const string Serial = "SN1";

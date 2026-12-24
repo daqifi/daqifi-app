@@ -8,6 +8,7 @@ using CoreAnalogChannel = Daqifi.Core.Channel.AnalogChannel;
 
 namespace Daqifi.Avalonia.Tests.SignalLab;
 
+[Collection(Signals.SignalLabWorker)]
 public sealed class MathChannelsViewModelTests : IDisposable
 {
     private readonly RecordingStreamingDevice _device = new();
