@@ -275,6 +275,71 @@ def spectra():
     OUTPUT["spectra"] = runs
 
 
+def purity():
+    """The harmonics of the largest sine, and the noise."""
+    runs = []
+    rate, length, f = 1000.0, 4096, 50.07
+
+    def run(name, sig, checks, kind="BlackmanHarris", length=length, averaging="None", frames=1):
+        runs.append(dict(name=name, signal=sig, window=kind, length=length, averaging=averaging, frames=frames,
+                         hop=length, samples=length * frames, checks=checks))
+
+    def fit(x, f, orders):
+        """IEEE 1057, the fit of a sine with a known frequency: the least squares of a sine, its harmonics and a constant.
+        What the fit leaves is the noise. This has no window and no Fourier transform."""
+        t = np.arange(len(x)) / rate
+        columns = [np.ones(len(x))] + [g(2 * np.pi * h * f * t) for h in orders for g in (np.cos, np.sin)]
+        a = np.stack(columns, axis=1)
+        c = np.linalg.lstsq(a, x, rcond=None)[0]
+        heights = np.hypot(c[1::2], c[2::2])
+        noise = math.sqrt(np.sum((x - a @ c) ** 2) / (len(x) - a.shape[1]))
+        return heights, noise
+
+    made = "the harmonics that the signal was made with: 1 %, as for the height of a sine"
+    fitted = "IEEE 1057 fit of the same samples: 0.5 dB, 3 standard errors of the noise in a frame"
+    heights = {2: 0.01, 3: 0.003, 5: 0.001}
+    SIGNALS["known harmonics"] = signal(length, sine(1, f), *[sine(a, h * f, 0.1 * h) for h, a in heights.items()], noise(0.0005, 11), dc=0.5)
+    x, _ = make("known harmonics")
+    found, rest = fit(x, f, [1, 2, 3, 5])
+    thd = math.sqrt(sum(a * a for a in heights.values()))
+    for kind in ["BlackmanHarris", "Hann", "FlatTop"]:
+        run("known harmonics", "known harmonics", [
+            check("thd", thd, 0.01 * thd, made), check("snr", 20 * math.log10(found[0] / math.sqrt(2) / rest), 0.5, fitted),
+            check("harmonic", 0.01, 0.0001, made, 2), check("harmonic", 0.003, 0.00006, made + ", and the noise", 3),
+            check("isFound", 1, 0, "it is 30 dB above the noise in one bin", 5), check("isFound", 0, 0, "there is none", 4),
+            check("sinad", 20 * math.log10(found[0] / math.sqrt(2) / math.hypot(rest, thd / math.sqrt(2))), 0.1, made)], kind)
+
+    # Bennett (1948): a converter of N bits has 6.02 N + 1.76 dB for a sine of the full height. This one is smaller.
+    for bits, step in [(12, LSB12), (16, LSB16)]:
+        name = f"{bits}-bit sine"
+        run("converter", name, [check("snr", 20 * math.log10(math.sqrt(0.5) / (step / math.sqrt(12))), 0.5,
+                                      "Bennett: a step has the noise of step / sqrt(12)")])
+
+    # 3, 5, 7 and 9 are the harmonics to the tenth one. The others are "noise" by the definition.
+    square = lambda t: np.where(t < 0.5, 1.0, -1.0)
+    first = fourier(square, 1) / math.sqrt(2)
+    odd = math.sqrt(sum(fourier(square, h) ** 2 / 2 for h in (3, 5, 7, 9)))
+    whole = math.sqrt(wave_rms(square) ** 2 - first**2)
+    run("square wave", "square", [
+        check("thd", odd / first, 0.01 * odd / first, "Fourier integral: 0.43 with the harmonics to the ninth"),
+        check("sinad", 20 * math.log10(first / whole), 0.1, "all that is not the first harmonic: 0.483"),
+        check("isFound", 0, 0, "a square wave has no even harmonic", 2)], "BlackmanHarris")
+
+    # No harmonic: the app can only say what the largest one could be.
+    SIGNALS["sine and noise"] = signal(length * 16, sine(1, f), noise(0.01, 12))
+    x, _ = make("sine and noise")
+    for frames, averaging in [(1, "None"), (16, "Average")]:
+        heights1, rest = fit(x[:length * frames], f, [1])
+        run(f"no harmonic, {frames} frame(s)", "sine and noise", [
+            check("found", 0, 0, "there is none"),
+            check("snr", 20 * math.log10(heights1[0] / math.sqrt(2) / rest), 0.5, fitted)], averaging=averaging, frames=frames)
+    SIGNALS["noise only"] = signal(length, noise(0.5, 13))
+    run("no sine", "noise only", [check("hasHarmonics", 0, 0, "there is no sine to compare with")])
+    SIGNALS["slow sine"] = signal(length, sine(1, 1.1), noise(0.001, 14))
+    run("too slow", "slow sine", [check("hasHarmonics", 0, 0, "the harmonics lie over each other")])
+    OUTPUT["purity"] = runs
+
+
 def sweeps():
     """The worst error of a sine of 1 V at any place between the bins and at any phase."""
     runs = []
@@ -575,7 +640,7 @@ def formulas():
 
 def main():
     with np.errstate(all="ignore"):
-        for group in [spectra, sweeps, recorded, timings, statistics, histograms, cycles, triggers, limits, cursors, captures, formulas]:
+        for group in [spectra, purity, sweeps, recorded, timings, statistics, histograms, cycles, triggers, limits, cursors, captures, formulas]:
             group()
     text = json.dumps(dict(signals=SIGNALS, **OUTPUT), indent=None, separators=(",", ":"), allow_nan=False)
     # One run on a line, so that a change shows in a diff.

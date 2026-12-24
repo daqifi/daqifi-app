@@ -19,7 +19,7 @@ public readonly record struct SpectrumPeak(double FrequencyHz, double Rms, bool 
 /// <summary>One finished spectrum. It does not change, so any thread can read it.</summary>
 public sealed class SpectrumFrame
 {
-    internal SpectrumFrame(double[] power, double sampleRateHz, WindowFunction window, double dc, double acRms, SpectrumPeak[] peaks, double noiseFloor)
+    internal SpectrumFrame(double[] power, double sampleRateHz, WindowFunction window, double dc, double acRms, SpectrumPeak[] peaks, double noiseFloor, Harmonics? harmonics)
     {
         Power = power;
         SampleRateHz = sampleRateHz;
@@ -30,6 +30,7 @@ public sealed class SpectrumFrame
         AcRms = acRms;
         Peaks = peaks;
         NoiseFloor = noiseFloor;
+        Harmonics = harmonics;
     }
 
     /// <summary>The square of the RMS value in each bin, from 0 Hz to half of the sample rate.</summary>
@@ -70,6 +71,12 @@ public sealed class SpectrumFrame
 
     /// <summary>The usual level between the sines: the median of the bins, as an RMS value.</summary>
     public double NoiseFloor { get; }
+
+    /// <summary>
+    /// The harmonics of the highest sine and the noise. Null when the frame cannot tell them, and with
+    /// <see cref="SpectrumAveraging.PeakHold"/>, which has no noise of one time.
+    /// </summary>
+    public Harmonics? Harmonics { get; }
 
     /// <summary>The RMS value of the part of the signal between two frequencies, without <see cref="Dc"/>.</summary>
     public double BandRms(double fromHz, double toHz)

@@ -106,7 +106,8 @@ public sealed class SpectrumAnalyzer
         Merge(mean, Math.Clamp(newSamples, 1, length));
 
         var peaks = FindPeaks(out var floor);
-        return new SpectrumFrame([.. _power], sampleRateHz, _window, _dc, Math.Sqrt(_acPower / _window.NoiseBandwidthBins), peaks, Math.Sqrt(floor));
+        var harmonics = Settings.Averaging == SpectrumAveraging.PeakHold ? null : Harmonics.Of(_power, _window, sampleRateHz / length, peaks, floor);
+        return new SpectrumFrame([.. _power], sampleRateHz, _window, _dc, Math.Sqrt(_acPower / _window.NoiseBandwidthBins), peaks, Math.Sqrt(floor), harmonics);
     }
 
     private void Merge(double mean, int newSamples)

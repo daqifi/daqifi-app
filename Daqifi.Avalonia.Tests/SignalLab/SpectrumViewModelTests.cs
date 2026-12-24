@@ -1,0 +1,80 @@
+using Daqifi.SignalLab;
+using Daqifi.SignalLab.Analysis;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.SignalLab;
+
+/// <summary>What the numbers of the spectrum say about the largest peak. ReferenceTests has their values.</summary>
+public class SpectrumViewModelTests
+{
+    private const int Length = 4096;
+    private readonly SpectrumViewModel _spectrum = new(null, new SignalLabSettings(), () => 0);
+
+    [Fact]
+    public void Harmonics_AreMarkedInTheList_AndAreTheThd()
+    {
+        _spectrum.ShowRecorded(Frame(Sum(Tone(50.07, 1), Tone(100.14, 0.01), Tone(333, 0.05), Signals.Noise(Length, 0.0005, 1))));
+
+        Assert.Equal(["", "", "×2"], _spectrum.Peaks.Take(3).Select(p => p.Order));
+        // The noise adds to the harmonic or takes from it.
+        Assert.Equal("0.997 %", _spectrum.Thd);
+        // The tone that is no harmonic counts as noise: 1 / 0.05 is 26 dB.
+        Assert.Equal("26.0 dB", _spectrum.SignalToNoise);
+        Assert.Equal("5.10 %", _spectrum.ThdAndNoise);
+        Assert.True(_spectrum.HasPurity);
+    }
+
+    [Fact]
+    public void SineWithNoHarmonic_HasAnUpperLimit()
+    {
+        _spectrum.ShowRecorded(Frame(Sum(Tone(50.07, 1), Signals.Noise(Length, 0.0005, 1))));
+        Assert.StartsWith("< 0.0", _spectrum.Thd);
+
+        // A computed sine has no noise at all. That is no reason to say 0.
+        _spectrum.ShowRecorded(Frame(Tone(50.07, 1)));
+        Assert.Equal(("< 0.00010 %", "—"), (_spectrum.Thd, _spectrum.SignalToNoise));
+    }
+
+    /// <summary>With no window the side lobes of the sine cover the noise everywhere.</summary>
+    [Fact]
+    public void Noise_IsNoNumber_WhenTheWindowHidesIt()
+    {
+        _spectrum.ShowRecorded(Frame(Sum(Tone(50.07, 1), Signals.Noise(Length, 0.0005, 1)), WindowKind.Rectangular));
+        Assert.Equal(("—", "—"), (_spectrum.SignalToNoise, _spectrum.ThdAndNoise));
+    }
+
+    [Fact]
+    public void Purity_IsNotThere_WhenTheFrameCannotTell()
+    {
+        double[][] signals = [Tone(1.1, 1), Signals.Noise(Length, 1, 1)];
+        foreach (var signal in signals)
+        {
+            _spectrum.ShowRecorded(Frame(signal));
+            Assert.False(_spectrum.HasPurity);
+        }
+
+        _spectrum.ShowRecorded(Frame(Tone(50.07, 1), averaging: SpectrumAveraging.PeakHold));
+        Assert.False(_spectrum.HasPurity);
+        _spectrum.ShowRecorded(Frame(Tone(50.07, 1)));
+        Assert.True(_spectrum.HasPurity);
+        _spectrum.ShowRecorded(null);
+        Assert.False(_spectrum.HasPurity);
+    }
+
+    /// <summary>No harmonic is below half of the rate then, so there is no THD. The noise has a value.</summary>
+    [Fact]
+    public void FastSine_HasNoThd()
+    {
+        _spectrum.ShowRecorded(Frame(Sum(Tone(300.07, 1), Signals.Noise(Length, 0.001, 1))));
+        Assert.Equal("—", _spectrum.Thd);
+        Assert.EndsWith(" dB", _spectrum.SignalToNoise);
+    }
+
+    private static SpectrumFrame Frame(double[] signal, WindowKind window = WindowKind.Hann, SpectrumAveraging averaging = SpectrumAveraging.None) =>
+        new SpectrumAnalyzer(new SpectrumSettings(Length, window, averaging)).Add(signal, 1000, Length);
+
+    private static double[] Tone(double hz, double height) => Signals.Sine(Length, 1000, hz, height);
+
+    private static double[] Sum(params double[][] signals) =>
+        [.. Enumerable.Range(0, Length).Select(n => signals.Sum(s => s[n]))];
+}

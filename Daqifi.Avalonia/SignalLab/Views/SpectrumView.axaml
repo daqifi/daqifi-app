@@ -42,8 +42,20 @@
                    Classes="emptyBody" Margin="16,0"
                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
 
-        <!-- With no list of peaks, the hint is below the curve. -->
+        <!-- With no list of peaks, the hint is below the curve. With no hint, how pure the largest peak is. -->
         <Panel x:Name="HintBelow" Grid.Row="1">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="12,0,12,8">
+                <StackPanel.IsVisible>
+                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                        <Binding Path="HasPurity"/>
+                        <Binding Path="SlowHint" Converter="{x:Static StringConverters.IsNullOrEmpty}"/>
+                    </MultiBinding>
+                </StackPanel.IsVisible>
+                <TextBlock Text="THD" Classes="readoutLabel"/>
+                <TextBlock Text="{Binding Thd}" Classes="readoutValue"/>
+                <TextBlock Text="SNR" Classes="readoutLabel" Margin="8,0,0,0"/>
+                <TextBlock Text="{Binding SignalToNoise}" Classes="readoutValue"/>
+            </StackPanel>
             <TextBlock Text="{Binding SlowHint}" TextWrapping="Wrap" TextAlignment="Center" Margin="12,0,12,8"
                        IsVisible="{Binding SlowHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                        FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}"/>
@@ -53,23 +65,43 @@
             <Border BorderBrush="{DynamicResource BorderDim}" BorderThickness="1,0,0,0"
                     Width="190" Padding="14,10"
                     IsVisible="{Binding HasResult}">
-                <StackPanel Spacing="6">
-                    <TextBlock Text="PEAKS" Classes="readoutLabel"/>
-                    <ItemsControl ItemsSource="{Binding Peaks}" AutomationProperties.Name="Largest peaks">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="lab:PeakLine">
-                                <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,4">
-                                    <TextBlock Text="{Binding Frequency}" Classes="readoutValue"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding Amplitude}" Classes="readoutValue"
-                                               Foreground="{DynamicResource TextSecondary}"/>
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    <TextBlock Text="{Binding SlowHint}" TextWrapping="Wrap"
-                               IsVisible="{Binding SlowHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                               FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}"/>
-                </StackPanel>
+                <DockPanel>
+                    <!-- How pure the largest peak is. With little height, this stays and the end of the list goes. -->
+                    <Border DockPanel.Dock="Bottom" IsVisible="{Binding HasPurity}" Padding="0,8,0,0" Margin="0,4,0,0"
+                            BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,1,0,0">
+                        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="4" Background="Transparent">
+                            <TextBlock Text="THD" Classes="readoutLabel"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Thd}" Classes="readoutValue" AutomationProperties.AutomationId="SpectrumThd"/>
+                            <TextBlock Grid.Row="1" Text="THD + NOISE" Classes="readoutLabel"/>
+                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding ThdAndNoise}" Classes="readoutValue"/>
+                            <TextBlock Grid.Row="2" Text="SNR" Classes="readoutLabel"/>
+                            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding SignalToNoise}" Classes="readoutValue" AutomationProperties.AutomationId="SpectrumSnr"/>
+                            <ToolTip.Tip>
+                                <TextBlock TextWrapping="Wrap" MaxWidth="280"
+                                           Text="THD: the harmonics of the largest peak, from the second to the tenth, as a part of that peak. SNR: that peak against all that is no harmonic of it, other tones too."/>
+                            </ToolTip.Tip>
+                        </Grid>
+                    </Border>
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="PEAKS" Classes="readoutLabel"/>
+                        <ItemsControl ItemsSource="{Binding Peaks}" AutomationProperties.Name="Largest peaks">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="lab:PeakLine">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,4">
+                                        <TextBlock Text="{Binding Frequency}" Classes="readoutValue"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Order}" Classes="readoutLabel" Margin="5,0,0,0"
+                                                   ToolTip.Tip="This many times the frequency of the largest peak"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding Amplitude}" Classes="readoutValue"
+                                                   Foreground="{DynamicResource TextSecondary}"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="{Binding SlowHint}" TextWrapping="Wrap"
+                                   IsVisible="{Binding SlowHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                   FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}"/>
+                    </StackPanel>
+                </DockPanel>
             </Border>
         </Panel>
     </Grid>
