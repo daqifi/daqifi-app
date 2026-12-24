@@ -72,6 +72,12 @@ partial class AddSessionUtcOffset
                 b.Property<int>("ID")
                     .HasColumnType("INTEGER");
 
+                b.Property<long?>("GapCount")
+                    .HasColumnType("INTEGER");
+
+                b.Property<double?>("MissingSeconds")
+                    .HasColumnType("REAL");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasColumnType("TEXT");
