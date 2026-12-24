@@ -851,6 +851,15 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     [RelayCommand(CanExecute = nameof(CanUseShortcut))]
     private void OpenAppSettings() => IsAppSettingsOpen = true;
 
+    /// <summary>A click on the REC switch.</summary>
+    /// <remarks>
+    /// The switch moves itself on a click and binds <see cref="IsRecording"/> one way, so each
+    /// announcement of it puts the switch right. A two-way binding ignores an announcement of the
+    /// value that it already had, so a refused start left the switch on with nothing recording.
+    /// </remarks>
+    [RelayCommand]
+    private void ToggleRecording() => IsRecording = !IsRecording;
+
     /// <summary>Ctrl/Cmd+L: what a click on the REC switch does, and only when it is enabled.</summary>
     /// <remarks>
     /// Once per press. A held key repeats its key-down, and each repeat would flip the run again: a
@@ -1890,7 +1899,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         AddAppNotification(message);
 
         // Fire-and-forget for the same reason the disk-space gate in this same setter does it: the
-        // toggle's two-way binding is mid-write, so there is nothing here that can await a modal.
+        // caller is a property setter, so there is nothing here that can await a modal.
         // The dialog's own failures are caught rather than left as an unobserved task fault.
         _ = ShowLoggingProblem(title, message);
     }
