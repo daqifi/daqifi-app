@@ -71,6 +71,48 @@ public sealed class SharedPageExporter(IDbContextFactory<LoggingContext> context
         }
     }
 
+    /// <summary>The size that the page will have; see <see cref="SharedPageWriter.EstimateBytesAsync"/>.</summary>
+    private async Task<long?> EstimateBytesAsync(LoggingSessionSampleSource source, LoggingSession session, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await Writer(source, session, includeBoard: false).EstimateBytesAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (UnlistedChannelException)
+        {
+            source.ScanChannelsAgain(cancellationToken);
+            return await Writer(source, session, includeBoard: false).EstimateBytesAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>What the page of <paramref name="session"/> will say, for the export dialog. Null when it has no samples.</summary>
+    public async Task<SharedPageContents?> DescribeAsync(LoggingSession session, CancellationToken cancellationToken = default)
+    {
+        var source = Source(session, cancellationToken);
+        if (source.Channels.Count == 0 || source.FirstTimestampTicks() is not { } first) { return null; }
+
+        var start = new DateTime(first);
+        var stored = source.LoadDeviceMetadata();
+        var boards = source.Channels
+            .Select(c => (Name: c.DeviceName, Serial: c.DeviceSerialNumber ?? string.Empty))
+            .Distinct()
+            .Select(b => new SharedPageBoard(
+                stored.FirstOrDefault(m => string.Equals(m.DeviceSerialNo ?? string.Empty, b.Serial, StringComparison.Ordinal))?.ShownLabel
+                    ?? Device.DeviceLabels.ForStored(b.Name, b.Serial),
+                b.Name, b.Serial))
+            .ToList();
+
+        return new SharedPageContents(
+            session.Name,
+            start,
+            source.UtcOffsetAtStart(LocalZone) ?? TimeSpan.Zero,
+            source.Channels.Select(c => c.ChannelName).Distinct(StringComparer.Ordinal).ToList(),
+            source.Channels.Count,
+            boards,
+            await EstimateBytesAsync(source, session, cancellationToken).ConfigureAwait(false),
+            MaxBytes);
+    }
+
     private LoggingSessionSampleSource Source(LoggingSession session, CancellationToken cancellationToken)
     {
         var source = new LoggingSessionSampleSource(session, contexts);

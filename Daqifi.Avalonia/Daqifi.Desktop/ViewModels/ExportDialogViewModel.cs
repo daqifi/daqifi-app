@@ -143,7 +143,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         {
             _exportFilePath = value ?? string.Empty;
             ExportLocationError = ExportFileNamer.DestinationNameError(
-                _writesIntoFolder ? ExportFileNamer.TypedFolder(_exportFilePath) : ExportFileNamer.CompleteCsvPath(_exportFilePath));
+                _writesIntoFolder ? ExportFileNamer.TypedFolder(_exportFilePath) : CompleteFilePath(_exportFilePath));
             OnPropertyChanged();
             OnPropertyChanged(nameof(ExportLocationError));
             // WPF CommandManager.InvalidateRequerySuggested() has no Avalonia analog;
@@ -193,7 +193,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// <c>AVLN2000</c> at build time rather than a silently blank warning line at run time. Which
     /// <i>attribute</i> the binding feeds is still nobody's business but the binding facts test's.
     /// </summary>
-    public bool IsAverageQuantityValid => !ExportAverageSelected || AverageWindow >= MINIMUM_AVERAGE_WINDOW;
+    public bool IsAverageQuantityValid => ExportAsPage || !ExportAverageSelected || AverageWindow >= MINIMUM_AVERAGE_WINDOW;
     #endregion
 
     #region Commands
@@ -364,7 +364,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         }
 
         var typed = ExportFileNamer.TypedPath(text);
-        var file = ExportFileNamer.CompleteCsvPath(text);
+        var file = CompleteFilePath(text);
         if (!Path.IsPathFullyQualified(typed)) { return Path.GetFullPath(file, _baseFolder ?? Environment.CurrentDirectory); }
 
         // Not on the UI thread: a network share can take seconds to answer.
@@ -475,6 +475,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// <param name="destination">The full path the box stands for; see <see cref="DestinationAsync"/>.</param>
     internal FilePickerSaveOptions ExportFilePickerOptions(string destination)
     {
+        if (ExportAsPage) { return PagePickerOptions(destination); }
+
         var sessionId = _sessionsIds[0];
         return new FilePickerSaveOptions
         {
@@ -676,7 +678,9 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
 
                     try
                     {
-                        var wroteFile = ExportAllSelected
+                        var wroteFile = ExportAsPage
+                            ? await ExportPageAsync(session, filepath, progress, cancellationToken)
+                            : ExportAllSelected
                             ? ExportAllSamples(session, filepath, progress, cancellationToken, i, live.Count)
                             : ExportAverageSelected
                               && ExportAverageSamples(session, filepath, progress, cancellationToken, i, live.Count);
@@ -695,8 +699,13 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                         // A file that appeared at the destination after the checks above, which the
                         // final move refused to replace. Said plainly, and not an error to report.
                         var appeared = ex is IOException && !ReplaceConfirmed(filepath) && Path.Exists(filepath);
-                        failures.Add(new ExportFailure(filepath, ex, appeared ? AlreadyExistsMessage(filepath) : null));
-                        if (appeared)
+                        var pageMessage = DescribePageFailure(ex);
+                        failures.Add(new ExportFailure(filepath, ex, appeared ? AlreadyExistsMessage(filepath) : pageMessage));
+                        if (pageMessage != null)
+                        {
+                            AppLogger.Instance.Warning(ex, $"Session {session.ID} was not exported as a web page: {pageMessage}");
+                        }
+                        else if (appeared)
                         {
                             AppLogger.Instance.Warning(ex, $"Export of session {session.ID} did not replace '{filepath}', which appeared during the export.");
                         }
@@ -783,7 +792,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                 ExportSucceeded = !failed;
                 ExportResultMessage = failed
                     ? failureReason ?? "Export failed. Please try again."
-                    : "Export complete";
+                    : PageResultMessage() ?? "Export complete";
                 IsExportComplete = true;
             }
 
@@ -806,7 +815,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
 
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.CanExport
     private bool CanExport =>
-        !string.IsNullOrWhiteSpace(ExportFilePath) && ExportLocationError is null && IsAverageQuantityValid;
+        !string.IsNullOrWhiteSpace(ExportFilePath) && ExportLocationError is null && IsAverageQuantityValid
+        && !(ExportAsPage && IsPageTooLong);
 
     /// <summary>
     /// Opens the export destination in the platform's file manager: the folder itself for a
@@ -1076,6 +1086,9 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                 AnalogValuesAreRawCounts = s.AnalogValuesAreRawCounts,
                 // SessionSaveState reads it.
                 SampleCount = s.SampleCount,
+                // Only the web page shows these two.
+                Name = s.Name,
+                Status = s.Status,
             }).FirstOrDefaultAsync();
         return loggingSession;
     }
@@ -1106,6 +1119,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         ExportAllSelected = true;
         ExportAverageSelected = false;
         ExportRelativeTime = false;
+        ExportAsPage = false;
         return ExportLoggingSessionsCommand.ExecuteAsync(null);
     }
     #endregion
@@ -1119,6 +1133,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.Dispose
     public void Dispose()
     {
+        StopReadingPageContents();
+
         var cts = _cts;
         _cts = null;
         if (cts != null)

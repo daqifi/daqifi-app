@@ -39,6 +39,9 @@ public sealed record SharedPageOptions
     /// list of received pieces for each new piece: 3 s for 112 MB, 12 s for 224 MB and 34 s for 373 MB.
     /// </summary>
     public const long DEFAULT_MAX_BYTES = 120_000_000;
+
+    /// <summary>Many mail services refuse a message with more than this attached.</summary>
+    public const long MAIL_BYTES = 18_000_000;
 }
 
 /// <summary>The recording does not fit in one page of <see cref="SharedPageOptions.MaxBytes"/>.</summary>

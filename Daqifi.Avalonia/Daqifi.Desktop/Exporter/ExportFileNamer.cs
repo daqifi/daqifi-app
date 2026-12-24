@@ -253,6 +253,11 @@ internal sealed class ExportFileNamer
     /// <summary>The extensions a typed name keeps. Any other text after a dot is part of the name.</summary>
     private static readonly string[] TextExtensions = ["." + CsvExtension, ".txt", ".tsv"];
 
+    /// <summary>The extension of an export as a web page.</summary>
+    internal const string PageExtension = "html";
+
+    private static readonly string[] PageExtensions = ["." + PageExtension, ".htm"];
+
     /// <summary>
     /// <paramref name="text"/> as a path: without the quotation marks that Windows "Copy as path"
     /// adds, and with <c>~/</c> as the home folder on macOS and Linux. It can be a relative path.
@@ -283,13 +288,18 @@ internal sealed class ExportFileNamer
     /// ends in a separator names no file and stays as it is. This reads the text only: it runs for
     /// each change in the path box, and a folder on a network share can take seconds to answer.
     /// </remarks>
-    internal static string CompleteCsvPath(string text)
+    internal static string CompleteCsvPath(string text) => CompletePath(text, TextExtensions, CsvExtension);
+
+    /// <summary>As <see cref="CompleteCsvPath"/>, for an export as a web page.</summary>
+    internal static string CompletePagePath(string text) => CompletePath(text, PageExtensions, PageExtension);
+
+    private static string CompletePath(string text, string[] extensions, string extension)
     {
         var path = TypedPath(text);
         return Path.GetFileName(path).Trim(' ', '.').Length == 0
-            || TextExtensions.Any(e => path.EndsWith(e, StringComparison.OrdinalIgnoreCase))
+            || extensions.Any(e => path.EndsWith(e, StringComparison.OrdinalIgnoreCase))
             ? path
-            : $"{path.TrimEnd(' ', '.')}.{CsvExtension}";
+            : $"{path.TrimEnd(' ', '.')}.{extension}";
     }
 
     /// <summary>
