@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
@@ -17,6 +19,25 @@ using Daqifi.SignalLab.Views;
 
 internal static partial class HeadlessBench
 {
+    /// <summary>Two recordings of the signals: one that the plot holds in full, and one that is too long for that.</summary>
+    private static (int Sessions, long Samples) SeedSignalLabLook(LoggingContext db, DateTime start)
+    {
+        const int Channels = 3;
+        string[] colors = ["#FFEF5350", "#FF1E88E5", "#FF43A047"];
+        var samples = 0L;
+        foreach (var (id, name, frames) in new[] { (1, "Pump at idle", 10_000), (2, "Pump under load", 120_000) })
+        {
+            db.Sessions.Add(NewSession(id, start.AddHours(id), name, (long)frames * Channels));
+            db.SessionDeviceMetadata.Add(NewMetadata(id, LabRateHz));
+            db.SaveChanges();
+            SeedSamples(Enumerable.Range(0, frames).SelectMany(n => Enumerable.Range(0, Channels).Select(c =>
+                NewSample(id, start.AddHours(id).AddTicks(n * TimeSpan.TicksPerSecond / LabRateHz), LookValue(c, n), $"AI{c}", color: colors[c]))));
+            samples += (long)frames * Channels;
+        }
+
+        return (2, samples);
+    }
+
     private static double LookValue(int channel, long frame)
     {
         var t = frame / (double)LabRateHz;
@@ -116,6 +137,8 @@ internal static partial class HeadlessBench
             var capture = Capture(main, "lab-8-capture");
             Step(1, "LAB-LOOK", "capture", FitsInWindow(main, out where) && lab.Capture is { Status: "TRIGGERED", Frequency: ['2', '9', '.', '4' or '5', ..] },
                 $"{lab.Capture.Status}, {lab.Capture.Frequency}; {where}", capture, 0);
+            CheckCursors(main, "CaptureCursors", lab.Capture.Cursors, "capture-cursors");
+            lab.Capture.Cursors.IsOn = false;
             var settings = new CaptureSettingsView { DataContext = lab.Capture, Width = 260 };
             var settingsHost = new Window { Width = 300, Height = 420, Content = settings };
             settingsHost.Show();
@@ -123,6 +146,18 @@ internal static partial class HeadlessBench
             Capture(settingsHost, "lab-9-capture-settings");
             settingsHost.Close();
             CheckLongestCapture();
+
+            lab.IsOpen = false;
+            CheckCursors(main, "LiveCursorsButton", shell.Plotter.Cursors, "live-cursors");
+            main.Width = main.MinWidth;
+            main.Height = main.MinHeight;
+            PumpFor(TimeSpan.FromSeconds(1));
+            Capture(main, "lab-10-live-cursors-smallest");
+            var isHeld = shell.Plotter.IsPaused;
+            shell.Plotter.FollowLiveCommand.Execute(null);
+            Pump();
+            Step(1, "LAB-LOOK", "live-cursors-hold", isHeld && !shell.Plotter.Cursors.IsOn, $"held {isHeld}, cursors after Follow live: {shell.Plotter.Cursors.IsOn}", null, 0);
+            lab.IsOpen = true;
 
             main.Width = main.MinWidth;
             main.Height = main.MinHeight;
@@ -144,6 +179,7 @@ internal static partial class HeadlessBench
             sender?.Stop();
             lab.IsOpen = false;
             EndScriptedRow(shell, "LAB-LOOK", device);
+            CheckLoggedCursors(main, shell);
         }
     }
 
@@ -207,6 +243,9 @@ internal static partial class HeadlessBench
             Feed(7000, 9000);
             shown = PumpUntil(() => shell.SignalLab.Capture is { HasResult: true, Frequency.Length: > 0 }, TimeSpan.FromSeconds(10));
             CheckPhoneSizes("capture-");
+            shell.SignalLab.Capture.Cursors.IsOn = true;
+            CheckPhoneSizes("cursors-");
+            shell.SignalLab.Capture.Cursors.IsOn = false;
 
             void CheckPhoneSizes(string tool)
             {
@@ -266,6 +305,62 @@ internal static partial class HeadlessBench
             .Select(c => c is TextBlock text ? $"\"{text.Text}\"" : c.GetType().Name).ToList();
         message = $"panel {panel.Bounds.Width:F0} x {panel.Bounds.Height:F0} in a window of {room.Width:F0} x {room.Height:F0}; outside: {(outside.Count == 0 ? "nothing" : string.Join(", ", outside))}";
         return outside.Count == 0;
+    }
+
+    /// <summary>
+    /// Turns the cursors on, drags the second one with the mouse, and reads the numbers. Beside a cursor the
+    /// pointer must still reach the plot below.
+    /// </summary>
+    private static void CheckCursors(Window main, string button, CursorsViewModel cursors, string name)
+    {
+        Press(main, button);
+        PumpUntil(() => cursors.Rows.Count > 0, TimeSpan.FromSeconds(5));
+        var overlay = main.GetVisualDescendants().OfType<CursorOverlay>().First(o => o.IsEffectivelyVisible);
+        var toWindow = overlay.TransformToVisual(main)!.Value;
+        var middle = overlay.Bounds.Height / 2;
+        double? placeOfB = null;
+        var takes = 0;
+        for (var x = 0.0; x < overlay.Bounds.Width; x++)
+        {
+            if (!overlay.HitTest(new Point(x, middle))) { continue; }
+            takes++;
+            placeOfB = x;
+        }
+
+        var before = cursors.B;
+        if (placeOfB is { } edge)
+        {
+            var from = new Point(edge - 11, middle).Transform(toWindow);
+            main.MouseDown(from, MouseButton.Left);
+            main.MouseMove(from + new Point(60, 0));
+            main.MouseUp(from + new Point(60, 0), MouseButton.Left);
+        }
+
+        PumpFor(TimeSpan.FromMilliseconds(400));
+        var shot = Capture(main, $"lab-10-{name}");
+        Step(1, "LAB-LOOK", name, cursors.B > before && cursors.First is { A: not "—", Mean: not "—" } && takes is > 10 and < 60,
+            $"B went from {before:F3} to {cursors.B:F3}; {cursors.DeltaTime}, {cursors.Rate}; {cursors.Rows.Count} lines; the cursors take {takes} px of {overlay.Bounds.Width:F0}", shot, 0);
+    }
+
+    /// <summary>The cursors on a recording: exact numbers for the short one, and estimates that say so for the long one.</summary>
+    private static void CheckLoggedCursors(Window main, DaqifiViewModel shell)
+    {
+        main.Width = 1440;
+        main.Height = 900;
+        shell.SelectedIndex = LoggedDataTabIndex;
+        foreach (var (id, isExact) in new[] { (1, true), (2, false) })
+        {
+            var opening = shell.LoggedData.DisplayLoggingSessionCommand.ExecuteAsync(shell.LoggedData.LoggingSessions.First(s => s.ID == id));
+            PumpUntil(() => opening.IsCompleted && !shell.DbLogger.IsRefiningData, TimeSpan.FromSeconds(60));
+            PumpFor(TimeSpan.FromMilliseconds(500));
+            CheckCursors(main, "LoggedCursorsButton", shell.DbLogger.Cursors, isExact ? "logged-cursors" : "logged-cursors-long");
+            var mean = shell.DbLogger.Cursors.First?.Mean ?? "";
+            Step(1, "LAB-LOOK", $"session-{id}-exact", mean.StartsWith('≈') != isExact, $"the mean is {mean}", null, 0);
+            shell.DbLogger.Cursors.IsOn = false;
+        }
+
+        shell.SelectedIndex = LiveGraphTabIndex;
+        Pump();
     }
 
     /// <summary>The longest capture of 16 channels: the most that one picture has to draw.</summary>

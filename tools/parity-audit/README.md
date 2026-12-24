@@ -570,6 +570,12 @@ same five `desktop-min-*`) were re-recorded 2026-12-23 (macOS 26.5, Apple silico
 the signal lab. The toolbar of the graph has a button for the spectrum. Three local `--determinism`
 runs agreed on all forty-one screens, and the hashes are from run 1. The other thirty-one hashes are `main`'s.
 
+The ten screens that show the Live Graph (`desktop-1-livegraph`, `desktop-6-settings-drawer`,
+`desktop-7-notifications-flyout`, `desktop-8-livegraph-settings-flyout`, `desktop-9-summary-flyout` and the
+same five `desktop-min-*`) were re-recorded 2026-12-23 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for
+the cursors of the signal lab. The toolbar has a button with a ruler, which is grey while the graph is empty. Three local `--determinism`
+runs agreed on all forty-one screens, and the hashes are from run 1. The other thirty-one hashes are `main`'s.
+
 `devicelogs-5-sd-card-error` was re-recorded 2026-12-22 (macOS 26.5, Apple silicon, .NET SDK 10.0.303)
 for #1439. The panel says "An unexpected error occurred. Details: …" in place of only the text of the
 exception. Three local `--determinism` runs agreed on all forty-one screens, and the hash is from run 1.
