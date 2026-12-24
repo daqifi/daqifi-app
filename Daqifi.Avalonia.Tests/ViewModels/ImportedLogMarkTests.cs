@@ -265,6 +265,23 @@ public sealed class ImportedLogMarkTests : IDisposable
         Assert.Empty(_log.Errors);
     }
 
+    /// <summary>The session is deleted, and the mark on the screen is old. Its log on the card is the only copy.</summary>
+    [Fact]
+    public async Task Import_all_imports_a_marked_log_when_the_marks_cannot_be_read()
+    {
+        var database = new DatabaseThatCanFail();
+        var vm = await Pane(database, FileA);
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        Assert.True(vm.DeviceFiles[0].IsImported);
+        Delete(Assert.Single(Stored()));
+
+        database.Fails = 1;
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([FileA, FileA], _downloads);
+        Assert.Single(Stored());
+    }
+
     private static IDbContextFactory<LoggingContext> Contexts =>
         Daqifi.Desktop.App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
 
@@ -351,6 +368,15 @@ public sealed class ImportedLogMarkTests : IDisposable
     private sealed class BrokenDatabase : IDbContextFactory<LoggingContext>
     {
         public LoggingContext CreateDbContext() => throw new InvalidOperationException("The database cannot be opened.");
+    }
+
+    private sealed class DatabaseThatCanFail : IDbContextFactory<LoggingContext>
+    {
+        /// <summary>How many of the next reads fail.</summary>
+        internal int Fails { get; set; }
+
+        public LoggingContext CreateDbContext() =>
+            Fails-- > 0 ? throw new InvalidOperationException("The database is busy.") : Contexts.CreateDbContext();
     }
 
     /// <summary>Records each message box instead of a window.</summary>
