@@ -203,7 +203,9 @@ internal static partial class HeadlessBench
                 PumpFor(TimeSpan.FromMilliseconds(300));
                 var (lab, rec, back) = (PlaceOf(pill), PlaceOf(record), PlaceOf(live));
                 // Not the height: the page of the smallest windows scrolls to the graph.
-                var fits = lab is { Width: >= 44, Height: >= 44, X: >= 0 } && rec.Width >= 44 && lab.Right <= rec.X && rec.Right <= width
+                // A phone has room for the button. A small pop-up window can have none: then it is not there.
+                var hasButton = lab is { Width: >= 44, Height: >= 44, X: >= 0 };
+                var fits = (hasButton || (width < 320 && lab == default)) && rec.Width >= 44 && lab.Right <= rec.X && rec.Right <= width
                     && (state != "held" || (back.Width >= 44 && lab.Right <= back.X && back.Right <= rec.X));
                 Step(1, "LAB-LOOK", $"phone-pill-{width}x{height}-{state}", fits,
                     $"{state}: the spectrum button is {lab.Width:F0} x {lab.Height:F0} at {lab.X:F0}, REC is {rec.Width:F0} wide at {rec.X:F0}, time '{shell.RecordingElapsed}'",

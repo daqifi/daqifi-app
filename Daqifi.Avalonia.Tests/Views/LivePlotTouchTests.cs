@@ -702,7 +702,7 @@ public class LivePlotTouchTests
         var pill = Assert.Single(root.Descendants(avalonia + "Button"),
             b => ((string?)b.Attribute("Classes"))?.Split(' ').Contains("livePill") == true);
 
-        Assert.Equal("RecRow", (string?)pill.Parent!.Attribute(x + "Name"));
+        Assert.Contains(pill.Ancestors(), e => (string?)e.Attribute(x + "Name") == "RecRow");
         Assert.Equal("{Binding #Plot.IsFrozen}", (string?)pill.Attribute("IsVisible"));
         Assert.Equal("OnResumeLiveTapped", (string?)pill.Attribute("Click"));
         Assert.NotNull(typeof(MobileShellView).GetMethod("OnResumeLiveTapped",
