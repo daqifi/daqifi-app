@@ -1510,7 +1510,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // #670). The map is built before counting is armed, so the receive thread only ever reads a
         // finished map; each series is shown (added to Series) below.
         Series.Clear();
-        var capacity = Math.Clamp(SampleRate * PlotWindowSeconds, 600, MaximumPlotPoints);
+        // From the rate of this start, not the picker: after a profile the picker changes later.
+        var capacity = Math.Clamp(rate * PlotWindowSeconds, 600, MaximumPlotPoints);
         var seriesByInput = inputs.ToDictionary(
             channel => (channel.Type, channel.Index),
             channel => new ChannelSeries(channel.Name, SeriesColorArgb(channel), capacity,
