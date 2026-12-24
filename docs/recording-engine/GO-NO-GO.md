@@ -20,7 +20,7 @@ removes data that a user has today. Turn it on one release after the format, and
 | Does it hold for a long recording? | @@SOAK@@ | @@SOAKR@@ |
 | Is it small and fast? | [REPORT.md](REPORT.md): 16 channels at 3.5 kHz | 0.862 bytes for each sample, and 89.1 in the app of today. One hour is 175 MB, and not 18.1 GB |
 | What does an older version do? | The storage code of 4.0.2 on a database with compact recordings: list, open, export, delete, record | It lists them and shows "Update DAQiFi to see this recording". No sample was lost, also after a delete there |
-| Does an export start and stop fast? (#1248) | @@EXP@@ | @@EXPR@@ |
+| Does an export start and stop fast? (#1248) | 57 million samples. The time to more than 0 %, and to the end after a cancel at four moments | Compact: 0.1 s, cancel in 40 ms or less. Rows: 1.4 s, cancel in 86 ms or less. Rows from a version that stored no channel list: 17 s (the app says "Preparing"), cancel in 2 ms or less |
 
 A cut journal is what a loss of power can leave: the last writes are not on the disk. The app then loses
 the last commits, and nothing before them. That is the same in both formats.
@@ -31,6 +31,7 @@ the last commits, and nothing before them. That is the same in both formats.
 2. Two devices came in another order in the plot, and a value of -0 was "-0" in a CSV of one format only.
 3. A converted copy of a recording from the old Windows data folder would be offered for import again. Such recordings are not converted.
 4. A copy that a crash left damaged stopped the conversion. It now starts again.
+5. An interrupted conversion could be offered for import as a recording with a part of its samples (found in review). It is now left out.
 
 ## Known differences
 
