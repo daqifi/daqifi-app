@@ -1143,6 +1143,21 @@
                                                                            Foreground="{DynamicResource StatusAmber}"
                                                                            VerticalAlignment="Center"/>
                                                             </Border>
+                                                            <!-- Gaps chip (#662): the stream had gaps, so samples are missing. -->
+                                                            <Border Background="{DynamicResource SurfaceRaised}"
+                                                                    BorderBrush="{DynamicResource StatusAmber}"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="3"
+                                                                    Padding="6,1"
+                                                                    VerticalAlignment="Center"
+                                                                    ToolTip.Tip="{Binding GapsTooltip}"
+                                                                    IsVisible="{Binding HasGaps}">
+                                                                <TextBlock Text="GAPS"
+                                                                           FontSize="8"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{DynamicResource StatusAmber}"
+                                                                           VerticalAlignment="Center"/>
+                                                            </Border>
                                                         </StackPanel>
                                                     </StackPanel>
                                                 </Button>

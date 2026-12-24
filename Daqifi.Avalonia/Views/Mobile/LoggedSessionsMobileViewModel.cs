@@ -495,6 +495,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         && listed.Status == loaded.Status
         && listed.IsRecording == loaded.IsRecording
         && listed.AnalogValuesAreRawCounts == loaded.AnalogValuesAreRawCounts
+        && listed.GapCount == loaded.GapCount
+        && listed.MissingSeconds == loaded.MissingSeconds
         && listed.PreviousFirstSampleId == loaded.PreviousFirstSampleId
         && listed.PreviousLastSampleId == loaded.PreviousLastSampleId
         && DevicesOf(listed).SequenceEqual(DevicesOf(loaded));

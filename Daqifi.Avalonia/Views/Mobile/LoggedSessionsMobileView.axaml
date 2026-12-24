@@ -272,6 +272,14 @@
                                 IsVisible="{Binding IsIncompleteImport}">
                           <TextBlock Text="INCOMPLETE IMPORT" Classes="chipWarn" />
                         </Border>
+                        <!-- Says that the stream had gaps, so samples are missing (#662). -->
+                        <Border Classes="chip"
+                                BorderThickness="1"
+                                BorderBrush="{DynamicResource StatusAmber}"
+                                ToolTip.Tip="{Binding GapsTooltip}"
+                                IsVisible="{Binding HasGaps}">
+                          <TextBlock Text="GAPS" Classes="chipWarn" />
+                        </Border>
                       </WrapPanel>
                     </StackPanel>
                   </Button>

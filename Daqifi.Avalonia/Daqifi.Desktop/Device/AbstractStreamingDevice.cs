@@ -1237,6 +1237,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// </summary>
     public TimeSpan StreamGapTime => _losses.GapTime;
 
+    /// <summary>The gaps since this object was made. A new stream does not reset them (<see cref="Logger.RecordingGaps"/>).</summary>
+    internal (long Gaps, TimeSpan Time) TotalGaps => _losses.Total;
+
     /// <summary>
     /// Ends the gap mark of the frame before, when Core holds back a frame (second review of PR
     /// #651).

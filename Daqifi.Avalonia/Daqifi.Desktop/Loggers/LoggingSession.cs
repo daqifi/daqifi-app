@@ -17,6 +17,8 @@ public class LoggingSession : ObservableObject
     private long? _sampleCount;
     private TimeSpan? _duration;
     private SessionStatus _status = SessionStatus.Complete;
+    private long? _gapCount;
+    private double? _missingSeconds;
     #endregion
 
     #region Properties
@@ -104,6 +106,67 @@ public class LoggingSession : ObservableObject
     /// False for every other session. Downstream addition.
     /// </summary>
     public bool AnalogValuesAreRawCounts { get; set; }
+
+    /// <summary>
+    /// How many times a device's stream had a gap during this recording: a time with no frame, so its samples are
+    /// missing (#662). Null when nobody counted them: an SD card import, a recording of an earlier version, or one
+    /// whose app ended before it was saved. Downstream addition.
+    /// </summary>
+    public long? GapCount
+    {
+        get => _gapCount;
+        set
+        {
+            if (SetProperty(ref _gapCount, value)) { OnGapsChanged(); }
+        }
+    }
+
+    /// <summary>The length of the gaps of <see cref="GapCount"/> together, of all devices. Downstream addition (#662).</summary>
+    public double? MissingSeconds
+    {
+        get => _missingSeconds;
+        set
+        {
+            if (SetProperty(ref _missingSeconds, value)) { OnGapsChanged(); }
+        }
+    }
+
+    private void OnGapsChanged()
+    {
+        OnPropertyChanged(nameof(HasGaps));
+        OnPropertyChanged(nameof(GapsTooltip));
+        OnPropertyChanged(nameof(AccessibilitySummary));
+    }
+
+    /// <summary>True when the row shows the GAPS chip. Downstream addition (#662).</summary>
+    [NotMapped]
+    public bool HasGaps => GapCount > 0;
+
+    /// <summary>What the GAPS chip says on hover. Empty when no gap is known. Downstream addition (#662).</summary>
+    [NotMapped]
+    public string GapsTooltip => HasGaps
+        ? $"Samples are missing from this recording: {DescribeGaps(GapCount!.Value, MissingSeconds)}."
+        : string.Empty;
+
+    /// <summary><c>1 gap of approximately 13 ms</c>, <c>356 gaps, approximately 21 s in all</c>.</summary>
+    internal static string DescribeGaps(long gaps, double? seconds)
+    {
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        var length = seconds switch
+        {
+            null or <= 0 => null,
+            < 1 => Math.Max(1, Math.Round(seconds.Value * 1000)).ToString("N0", culture) + " ms",
+            < 10 => seconds.Value.ToString("0.0", culture) + " s",
+            _ => seconds.Value.ToString("N0", culture) + " s",
+        };
+        return (gaps == 1, length) switch
+        {
+            (true, null) => "1 gap",
+            (true, _) => $"1 gap of approximately {length}",
+            (false, null) => gaps.ToString("N0", culture) + " gaps",
+            (false, _) => $"{gaps.ToString("N0", culture)} gaps, approximately {length} in all",
+        };
+    }
 
     /// <summary>
     /// True when this row came from an import that did not finish, so what it holds is a prefix of
@@ -386,6 +449,12 @@ public class LoggingSession : ObservableObject
             if (IsIncompleteImport)
             {
                 parts.Add("incomplete import");
+            }
+
+            // The same for the GAPS chip (#662).
+            if (HasGaps)
+            {
+                parts.Add(DescribeGaps(GapCount!.Value, MissingSeconds));
             }
 
             return string.Join(", ", parts);

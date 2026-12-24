@@ -187,6 +187,7 @@ internal static partial class AvaloniaCapture
             ];
             if (chips.FirstOrDefault(text => text is not null && !HasText(row, text)) is { } missing) { return $"session {session.ID} does not show '{missing}'"; }
             if (HasText(row, "INCOMPLETE IMPORT") != session.IsIncompleteImport) { return $"session {session.ID} is wrong about INCOMPLETE IMPORT"; }
+            if (HasText(row, "GAPS") != session.HasGaps) { return $"session {session.ID} is wrong about GAPS"; }
             if (HasText(row, "RECORDING") != session.IsRecording) { return $"session {session.ID} is wrong about RECORDING"; }
             if (i > 0 && Math.Abs(top - (rows[i - 1].Top + rows[i - 1].Row.Bounds.Height)) > 1.5) // the layout rounds to pixels
             {
@@ -242,6 +243,8 @@ internal static partial class AvaloniaCapture
         SampleCount = 1_000 + 100 * id,
         Duration = TimeSpan.FromSeconds(10 + id),
         Status = id % 7 == 0 ? SessionStatus.ImportFailed : SessionStatus.Complete,
+        GapCount = id % 4 == 0 ? id : null,
+        MissingSeconds = id % 4 == 0 ? 0.1 * id : null,
         DeviceMetadata = Enumerable.Range(1, id % 3 == 0 ? 2 : 1).Select(device => new SessionDeviceMetadata
         {
             LoggingSessionID = id,
@@ -259,6 +262,8 @@ internal static partial class AvaloniaCapture
         SampleCount = session.SampleCount,
         Duration = session.Duration,
         Status = session.Status,
+        GapCount = session.GapCount,
+        MissingSeconds = session.MissingSeconds,
         IsRecording = session.IsRecording,
         DeviceMetadata = session.DeviceMetadata.ToList(),
     };
