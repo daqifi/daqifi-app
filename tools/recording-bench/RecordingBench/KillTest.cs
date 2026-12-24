@@ -23,6 +23,10 @@ internal static class KillTest
         }
     }
 
+    /// <summary>With <c>dotnet RecordingBench.dll</c>, this process is <c>dotnet</c>, and it needs the path of the assembly.</summary>
+    private static string[] OwnAssembly() =>
+        Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet" ? [Environment.GetCommandLineArgs()[0]] : [];
+
     public static void Parent(string id, string set, int kills, string root)
     {
         var random = new Random(1234);
@@ -34,7 +38,7 @@ internal static class KillTest
             var folder = Path.Combine(root, $"kill-{id}-{Environment.ProcessId}-{i}");
             try
             {
-                using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, ["child", id, folder, set]) { RedirectStandardOutput = true })!;
+                using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, [.. OwnAssembly(), "child", id, folder, set]) { RedirectStandardOutput = true })!;
                 var buffer = new byte[8];
                 long safe = 0;
                 var reader = Task.Run(() =>
@@ -44,8 +48,17 @@ internal static class KillTest
                         Volatile.Write(ref safe, BitConverter.ToInt64(buffer));
                     }
                 });
-                while (Volatile.Read(ref safe) == 0) { Thread.Sleep(1); }
+                var start = Stopwatch.StartNew();
+                while (Volatile.Read(ref safe) == 0 && !reader.IsCompleted && start.Elapsed < TimeSpan.FromSeconds(30)) { Thread.Sleep(1); }
+                if (Volatile.Read(ref safe) == 0)
+                {
+                    if (!child.HasExited) { child.Kill(); }
+                    child.WaitForExit();
+                    throw new InvalidOperationException($"The writer did not start. It ended with code {child.ExitCode} before its first commit.");
+                }
+
                 Thread.Sleep(delays[i]);
+                if (child.HasExited) { throw new InvalidOperationException($"The writer ended with code {child.ExitCode} before the kill."); }
                 child.Kill();
                 child.WaitForExit();
                 reader.Wait();
@@ -68,7 +81,7 @@ internal static class KillTest
             }
             finally
             {
-                Directory.Delete(folder, recursive: true);
+                if (Directory.Exists(folder)) { Directory.Delete(folder, recursive: true); }
             }
         });
         Console.WriteLine($"{id},{set},kills,{kills},failed,{failed},last-commit-not-reported,{unsaid},frames-checked,{total}");
