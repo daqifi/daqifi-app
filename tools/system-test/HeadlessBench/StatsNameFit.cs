@@ -81,6 +81,7 @@ internal static partial class HeadlessBench
             var shot = Capture(main, $"t1-logged-stats-names-{width}x{height}");
             firstShot ??= shot;
             var (ok, text) = ReadStatsNames(main);
+            StatsNameWidthWithVolts[(width, height)] = LeastLongNameWidth(main);
             pass &= ok;
             evidence.Add($"{width}x{height}: {text}");
         }
@@ -91,6 +92,12 @@ internal static partial class HeadlessBench
     }
 
     private const int StatsCountsSessionId = 6;
+
+    /// <summary>
+    /// The width of the narrowest long name at each size with volts, from
+    /// <see cref="RunStatsNameFitCheck"/>. It depends on the fonts of the machine, so it is measured.
+    /// </summary>
+    private static readonly Dictionary<(int Width, int Height), double> StatsNameWidthWithVolts = [];
 
     /// <summary>The least space between two numbers. Less reads as one number.</summary>
     private const double StatsNumberSpace = 6;
@@ -111,7 +118,7 @@ internal static partial class HeadlessBench
     /// <summary>
     /// LOGGED-LEGEND/stats-counts: for a session of ADC counts, the four numbers of each row have a space
     /// between them at each size in <see cref="StatsNameSizes"/>, the row says "counts", and a long name
-    /// keeps the 30 px that it has with volts (#1437).
+    /// keeps the width that it has with volts (#1437).
     /// </summary>
     private static void RunStatsCountsCheck(Window main, DaqifiViewModel shell)
     {
@@ -148,14 +155,14 @@ internal static partial class HeadlessBench
             var numbers = rows.Select(r => r.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("statValue")).ToList()).ToList();
             // The numbers end at the right of their columns, so the space is before each of them.
             var space = numbers.Min(row => row.Skip(1).Min(t => t.Bounds.Width - t.TextLayout.WidthIncludingTrailingWhitespace));
-            var leastName = scroll.GetVisualDescendants().OfType<TextBlock>()
-                .Where(t => t.DataContext is LoggedSeriesLegendItem item && t.Text == item.ChannelName && t.Text.Length > 3).Min(t => t.Bounds.Width);
+            var leastName = LeastLongNameWidth(main);
+            var leastNameWithVolts = StatsNameWidthWithVolts.GetValueOrDefault((width, height), double.NaN);
             // A text that is cut has no room for its last letters.
             var units = rows.Count(r => r.GetVisualDescendants().OfType<TextBlock>().Any(t =>
                 t.IsEffectivelyVisible && t.Text?.Contains("counts", StringComparison.Ordinal) == true
                 && t.TextLayout.WidthIncludingTrailingWhitespace <= t.Bounds.Width + 0.5));
-            pass &= rows.Count == StatsNames.Length && numbers.All(row => row.Count == 4) && space >= StatsNumberSpace && leastName >= 30 && units == rows.Count;
-            evidence.Add($"{width}x{height}: [{string.Join(" | ", numbers[0].Select(t => t.Text))}], least space {space:F0} px, {units} of {rows.Count} rows say counts, a long name has {leastName:F0} px");
+            pass &= rows.Count == StatsNames.Length && numbers.All(row => row.Count == 4) && space >= StatsNumberSpace && leastName >= leastNameWithVolts - 1 && units == rows.Count;
+            evidence.Add($"{width}x{height}: [{string.Join(" | ", numbers[0].Select(t => t.Text))}], least space {space:F0} px, {units} of {rows.Count} rows say counts, a long name has {leastName:F0} px, with volts {leastNameWithVolts:F0} px");
         }
         main.Resources.Remove("MonoFontFamily");
         main.Width = 1440; main.Height = 900;
@@ -163,6 +170,12 @@ internal static partial class HeadlessBench
 
         Step(1, "LOGGED-LEGEND", "stats-counts", pass, string.Join(" || ", evidence), firstShot);
     }
+
+    private static double LeastLongNameWidth(Window main) =>
+        main.GetVisualDescendants().OfType<ScrollViewer>().First(v => v.Name == "StatsScroll")
+            .GetVisualDescendants().OfType<TextBlock>()
+            .Where(t => t.DataContext is LoggedSeriesLegendItem item && t.Text == item.ChannelName && t.Text.Length > 3)
+            .Min(t => t.Bounds.Width);
 
     private static (bool Pass, string Evidence) ReadStatsNames(Window main)
     {
