@@ -60,7 +60,7 @@ Check a change against each entry.
 | REC off stops the stream on the computer when REC started it. The phone goes on with the live view | Yes, the code says so on both sides. |
 | The phone stops the board first and then closes the recording. The computer does it in the other order | The phone says why. The computer gives no reason. A stop on the computer leaves out the samples that are on their way. |
 | The computer looks at the free disk space. The phone does not | An accident: no text gives a reason. It breaks INV-REC-10. |
-| The computer reports a refused stop. The phone writes it only to its log and shows "Streaming stopped." | An accident. It breaks INV-REC-7. |
+| The computer reports a stop that it could not send. The phone writes it only to its log and shows "Streaming stopped." | An accident. It breaks INV-REC-7. |
 | At the start, the computer deletes empty recordings after a crash. The phone hides them | No harm for the person. Leave it. |
 
 ## Open Questions

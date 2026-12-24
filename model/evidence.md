@@ -8,7 +8,7 @@ fix changes this file only, and never the text that a person approved.
 
 | Rule | Kept on `main`? | Tests, and what is missing |
 | --- | --- | --- |
-| INV-CON-1 | No | A connect sends a stop first and asks nobody. The app cannot ask yet: Core does not tell it who uses the board ([daqifi-core#1379](https://github.com/daqifi/daqifi-core/pull/1379), open). |
+| INV-CON-1 | No | A connect sends a stop first and asks nobody. [#1609](https://github.com/daqifi/daqifi-app/pull/1609) (open) asks the board at a start, and not at a connect. [daqifi-core#1379](https://github.com/daqifi/daqifi-core/pull/1379) (open) lets Core answer who uses it. |
 | INV-CON-2 | No | WiFi: [#1604](https://github.com/daqifi/daqifi-app/pull/1604) (open) corrects the hidden reconnect. USB: a cable that comes back ends a log that still runs, see question 2 of the slice. |
 | INV-CON-3 | Partly | Kept when the serial number is known before the connect. Finding 1 is the other case. `ConnectionManagerConnectResultTests.A_duplicate_only_visible_after_connecting_is_reported_as_already_connected` looks at the answer to the person, and not at what the board got. |
 | INV-CON-4 | Partly | The phone keeps the old connection (no test). The computer does not: finding 2. |
@@ -17,12 +17,12 @@ fix changes this file only, and never the text that a person approved.
 | INV-CON-7 | Partly | `ConnectionManagerTeardownTests.A_device_whose_transport_died_before_it_was_accepted_is_not_added`, `ConnectionManagerTeardownTests.A_second_report_for_the_same_drop_does_nothing`, `LostDuringDisconnectTests.A_drop_while_the_manager_disconnects_the_device_is_not_reported_as_an_unplug`. Phone: [#1546](https://github.com/daqifi/daqifi-app/pull/1546) and [#1520](https://github.com/daqifi/daqifi-app/pull/1520) (open). |
 | INV-CON-8 | Partly | `ReconnectChannelSetTests.A_board_that_dropped_gets_its_active_channels_back`, `ReconnectChannelSetTests.A_different_board_starts_with_no_active_channel`. Not after a failed update: [#1511](https://github.com/daqifi/daqifi-app/pull/1511) (open). No test says that it never starts a stream. |
 | INV-REC-1 | Yes | `StartOffUiThreadTests.Record_from_idle_saves_its_session_on_another_thread_before_any_device_starts`, `MobileShellRecordTests.A_recording_opens_before_the_device_streams_and_covers_every_streamed_channel`, `LoggingRunTests.ARecordingWithNoSessionRow_DoesNotStart`, `MobileShellRecordTests.REC_that_cannot_open_a_session_keeps_the_stream_and_says_so` |
-| INV-REC-2 | Yes | `DeviceRefusalCrashTests.StartingLogging_WhenEveryDeviceRefuses_PutsTheToggleBackAndSaysSo`, `DeviceRefusalCrashTests.StartingLogging_WhenEveryDeviceRefuses_LeavesNoRecording` (new), `MobileShellStartOffUiThreadTests.A_start_the_busy_device_refuses_is_reported_and_the_button_comes_back` |
+| INV-REC-2 | Partly | `DeviceRefusalCrashTests.StartingLogging_WhenEveryDeviceRefuses_PutsTheToggleBackAndSaysSo`, `DeviceRefusalCrashTests.StartingLogging_WhenEveryDeviceRefuses_LeavesNoRecording` (new), `MobileShellStartOffUiThreadTests.A_start_the_busy_device_refuses_is_reported_and_the_button_comes_back`. A start that the firmware itself refuses is seen only as a silent board: finding 3. |
 | INV-REC-3 | Yes | `LoggingModeOnConnectTests.REC_during_a_preview_starts_a_board_that_came_back_during_the_preview`, `LoggingManagerStreamRecorderTests.A_channel_that_was_turned_off_is_not_in_the_next_recording`, `ConnectionManagerFirmwareUpdateGuardTests.A_device_that_came_back_gets_its_selected_channels_back` |
 | INV-REC-4 | Partly | Silent board: `StreamStallWarningTests.A_stream_silent_for_the_lost_time_is_declared_lost_with_a_reason_that_names_the_device`, `MobileShellSilentStreamWatchdogTests.A_stream_that_delivers_nothing_is_declared_dead_once_the_window_elapses`. Samples that cannot be stored: finding 5. |
 | INV-REC-5 | Yes | `DeviceRefusalCrashTests.StartingLogging_WhenOneDeviceRefuses_KeepsTheSessionForTheRest`, `DroppedDeviceSessionStopTests.WhenOneOfSeveralDevicesDrops_TheSessionKeepsRunning`, `DroppedDeviceSessionStopTests.WhenTheLastDeviceDrops_TheSessionIsClosed`, `LoggingModeOnConnectTests.A_run_ends_when_only_a_board_that_connected_after_the_start_is_left` |
 | INV-REC-6 | Partly | `WholeFrameSessionTests.A_stop_between_two_channels_of_a_frame_saves_whole_frames_only`, `SessionSampleWriterDurabilityTests.A_batch_whose_commit_fails_is_retried_and_lands_exactly_once`, `QuitDuringRunTests.Shutdown_waits_for_the_samples_of_the_recording_that_it_ends`. No test for a phone that suspends the app, or for a quit that waits longer than its limit. |
-| INV-REC-7 | Partly | `StartOffUiThreadTests.A_stop_during_the_start_is_carried_out_after_the_device_has_started`, `MobileShellStartOffUiThreadTests.A_disconnect_during_the_start_stops_the_device_after_the_start`, `DeviceRefusalCrashTests.StoppingLogging_WhenTheDeviceRefuses_DoesNotEndTheApp`. The phone hides a refused stop: finding 3. |
+| INV-REC-7 | Partly | `StartOffUiThreadTests.A_stop_during_the_start_is_carried_out_after_the_device_has_started`, `MobileShellStartOffUiThreadTests.A_disconnect_during_the_start_stops_the_device_after_the_start`, `DeviceRefusalCrashTests.StoppingLogging_WhenTheDeviceRefuses_DoesNotEndTheApp`. No live stop is confirmed: finding 3. |
 | INV-REC-8 | Partly | `LoggingManagerStreamRecorderTests.Stop_is_not_confirmed_until_the_paused_writer_commits_the_samples`, `MobileShellRecordTests.A_save_that_cannot_be_confirmed_is_never_reported_as_saved`, `DeviceLostNoticeShellTests.A_recording_is_reported_saved_only_with_its_committed_count`. The phone can say the opposite by mistake: finding 11. |
 | INV-REC-9 | Partly | `MobileShellRecordTests.A_recording_that_a_lost_connection_ended_says_so_and_is_not_a_success`, `MobileShellRecordTests.The_next_shell_says_that_closing_the_app_stopped_the_recording`. After a crash: [#1548](https://github.com/daqifi/daqifi-app/pull/1548) (open). |
 | INV-REC-10 | Partly | Computer: `LoggingRunTests.AFullDisk_StopsARecordingBeforeItStarts_ButNoPreview`, `DiskSpaceMonitorCoordinatorTests.A_critical_reading_while_logging_stops_logging_before_showing_the_dialog`. Phone: finding 4. |
@@ -47,7 +47,9 @@ pull request had them on 2026-12-24. They come from the source, so confirm each 
    "already connected" (`ConnectionManager.RunConnectAttempt`).
 2. **A change to another connection can leave no connection.** The computer closes the old connection before it opens the new one. If the new one
    fails, the person has neither (`RunConnectAttempt`, `SwitchToNew`). The phone opens the new one first.
-3. **The phone says "Streaming stopped." when the board refused the stop** (`MobileShellViewModel.StopStream`). The refusal is only in the app log.
+3. **The app does not know if the board started or stopped.** It uses the calls of Core that send the command and do not ask the board
+   (`AbstractStreamingDevice`). Core has `StartStreamingAsync` and `StopStreamingAsync`, which ask. If a stop cannot be sent, the computer says so. The
+   phone writes that to the app log only and shows "Streaming stopped." (`MobileShellViewModel.StopStream`).
 4. **The phone does not look at the free disk space.** The monitor is used only by the desktop view model.
 5. **Samples that cannot be stored are not reported while the recording runs.** The writer keeps them in memory and tries again, and the app
    log has one line (`SessionSampleWriter`). The person learns it after the stop, perhaps hours later.
@@ -55,8 +57,8 @@ pull request had them on 2026-12-24. They come from the source, so confirm each 
    and an IMPORT ALL that skipped each file (`SdCardImportReport`). The text below the title is right. `SdCardImportReportTests` holds the title in place.
 7. **A session with left-out rows looks complete later.** The person reads it one time, after the import. The session has no mark.
 8. **A quit does not ask while an import runs** (`DaqifiViewModel.QuitNeedsConfirmation`). It asks for a recording and for a firmware update.
-9. **IMPORT ALL goes on when the app cannot store anything.** Only a fault of the card stops it. With a full disk, it downloads each
-   remaining log and then fails (`DeviceLogsViewModel.ImportAllFiles`).
+9. **IMPORT ALL goes on when the app cannot store anything.** Only a fault of the board or the card stops it. With a full disk, it
+   tries each remaining log too (`SdCardFailureClassifier.ClassifyLocalStorageFault`).
 10. **A cancelled import that cannot be removed says nothing.** `ImportedSessionStore.Remove` returns false for this case, and `EndUnfinished` does not look at it.
 11. **The phone can say "not written yet" about a saved recording.** It asks the writer a second time after the wait, and a new recording
     can have samples there already (`MobileStreamRecorder.ConfirmCommitted`).
