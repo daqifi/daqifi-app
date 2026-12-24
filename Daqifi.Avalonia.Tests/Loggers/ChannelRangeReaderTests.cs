@@ -1,6 +1,9 @@
+using System.Data.Common;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Xunit;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
@@ -126,18 +129,29 @@ public sealed class ChannelRangeReaderTests : IDisposable
         using (var context = _contexts.CreateDbContext())
         {
             context.Database.ExecuteSqlRaw(
-                "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 2999999) INSERT INTO Samples " +
+                "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 49999) INSERT INTO Samples " +
                 "(LoggingSessionID, Value, TimestampTicks, Type, DeviceName, ChannelName, DeviceSerialNo, Color) " +
                 "SELECT 1, 0.0, i, 0, '', 'AI0', 'A', '' FROM n");
         }
 
-        var whole = System.Diagnostics.Stopwatch.StartNew();
         Assert.Empty(_reader.Read(_session, "A", "AI1", long.MinValue, long.MaxValue, 10, default)!.Ticks);
-        whole.Stop();
-        using var cancel = new CancellationTokenSource(whole.Elapsed / 10);
-        var cut = System.Diagnostics.Stopwatch.StartNew();
-        Assert.Throws<OperationCanceledException>(() => _reader.Read(_session, "A", "AI1", long.MinValue, long.MaxValue, 10, cancel.Token));
-        Assert.True(cut.Elapsed < whole.Elapsed * 0.7, $"The cancel took {cut.Elapsed}, the whole search {whole.Elapsed}.");
+        using var cancel = new CancellationTokenSource();
+        var reader = new ChannelRangeReader(new CancelAtTheSearch(_path, cancel));
+        Assert.Throws<OperationCanceledException>(() => reader.Read(_session, "A", "AI1", long.MinValue, long.MaxValue, 10, cancel.Token));
+        Assert.True(cancel.IsCancellationRequested);
+    }
+
+    /// <summary>Its connections cancel when SQLite starts to look for the samples, after the last look at the token before that.</summary>
+    private sealed class CancelAtTheSearch(string path, CancellationTokenSource cancel) : DbConnectionInterceptor, IDbContextFactory<LoggingContext>
+    {
+        public LoggingContext CreateDbContext() =>
+            new(new DbContextOptionsBuilder<LoggingContext>(TestDatabase.Options(path)).AddInterceptors(this).Options);
+
+        public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData) =>
+            SQLitePCL.raw.sqlite3_trace(
+                ((SqliteConnection)connection).Handle!,
+                (_, sql) => { if (sql.Contains("SELECT TimestampTicks, Value", StringComparison.Ordinal)) { cancel.Cancel(); } },
+                null);
     }
 
     [Theory]
