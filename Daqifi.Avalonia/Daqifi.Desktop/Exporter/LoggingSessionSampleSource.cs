@@ -121,17 +121,17 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         using var context = _contextFactory.CreateDbContext();
         context.ChangeTracker.AutoDetectChangesEnabled = false;
 
-        if (ReadChunkedChannels(context) is { } chunked)
-        {
-            _channelsCache = InCsvColumnOrder(chunked, metadata);
-            return _channelsCache;
-        }
-
+        context.Database.OpenConnection();
+        using var snapshot = SessionDataRepository.BeginSnapshot(context.Database.GetDbConnection());
         var listed = fromChannelLists ? ListedChannelsFromFirstRows(context, metadata, cancellationToken) : null;
-        _channelsCache = InCsvColumnOrder(listed ?? ScanChannels(context, cancellationToken), metadata);
+        _channelsCache = InCsvColumnOrder(listed ?? ReadAllChannels(context, cancellationToken), metadata);
         _listedKeys = listed?.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
         return _channelsCache;
     }
+
+    /// <summary>Each channel that has a sample, in the store that has the recording in this snapshot.</summary>
+    private List<ChannelDescriptor> ReadAllChannels(LoggingContext context, CancellationToken cancellationToken) =>
+        ReadChunkedChannels(context) ?? ScanChannels(context, cancellationToken);
 
     /// <summary>
     /// The channels of a recording of <see cref="SampleChunkStore"/>, which lists each channel that has a sample,
@@ -139,7 +139,6 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     /// </summary>
     private List<ChannelDescriptor>? ReadChunkedChannels(LoggingContext context)
     {
-        context.Database.OpenConnection();
         var connection = context.Database.GetDbConnection();
         if (!SampleChunkStore.Holds(connection, _session.ID)) { return null; }
         return ChunkedChannel.ReadAll(connection, _session.ID)
@@ -156,7 +155,9 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     {
         using var context = _contextFactory.CreateDbContext();
         context.ChangeTracker.AutoDetectChangesEnabled = false;
-        _channelsCache = InCsvColumnOrder(ScanChannels(context, cancellationToken), LoadDeviceMetadata());
+        context.Database.OpenConnection();
+        using var snapshot = SessionDataRepository.BeginSnapshot(context.Database.GetDbConnection());
+        _channelsCache = InCsvColumnOrder(ReadAllChannels(context, cancellationToken), LoadDeviceMetadata());
         _listedKeys = null;
     }
 
@@ -209,7 +210,7 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     private List<ChannelDescriptor>? ListedChannelsFromFirstRows(
         LoggingContext context, IReadOnlyList<SessionDeviceMetadata> metadata, CancellationToken cancellationToken)
     {
-        if (metadata.Count == 0 ||
+        if (metadata.Count == 0 || SampleChunkStore.Holds(context.Database.GetDbConnection(), _session.ID) ||
             !metadata.All(m => !string.IsNullOrEmpty(m.DeviceSerialNo) && m.ListsEveryDevice()))
         {
             return null;
@@ -380,6 +381,7 @@ public sealed class LoggingSessionSampleSource : ISampleSource
 
         using var context = _contextFactory.CreateDbContext();
         context.Database.OpenConnection();
+        using var snapshot = SessionDataRepository.BeginSnapshot(context.Database.GetDbConnection());
         if (SampleChunkStore.ReadTotals(context.Database.GetDbConnection(), _session.ID).TryGetValue(_session.ID, out var chunked))
         {
             return chunked.FirstTicks; // The store refuses a sample whose time is not a clock reading.
@@ -565,6 +567,9 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         // as a complete file. A session that is gone fails the export of its file instead.
         using var snapshot = SessionDataRepository.TryBeginSessionSnapshot(connection, _session.ID, _session.RecordingId)
             ?? throw new InvalidOperationException($"Session {_session.ID} was deleted, so it was not exported.");
+
+        // Read once: ScanChannelsAgain, from the catch of an export, cannot change it mid-read.
+        var listedKeys = _listedKeys;
         using (var chunked = ChunkedSession.TryOpen(connection, _session.ID))
         {
             if (chunked is not null)
@@ -572,6 +577,12 @@ public sealed class LoggingSessionSampleSource : ISampleSource
                 var keys = chunked.Channels
                     .Select(c => $"{c.Label.DeviceName}:{c.Label.DeviceSerialNo}:{c.Label.ChannelName}")
                     .ToArray();
+                // The channels came from the rows, and the recording is in chunks since then.
+                if (listedKeys != null && keys.FirstOrDefault(key => !listedKeys.Contains(key)) is { } unlisted)
+                {
+                    throw new UnlistedChannelException(unlisted);
+                }
+
                 for (var rows = chunked.ReadRows(); rows.Read();)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -591,8 +602,6 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         session.Value = _session.ID;
         command.Parameters.Add(session);
 
-        // Read once: ScanChannelsAgain, from the catch of an export, cannot change it mid-read.
-        var listedKeys = _listedKeys;
         await using var reader = command.ExecuteReader();
         while (reader.Read())
         {

@@ -50,6 +50,7 @@ public sealed class ChunkedRecordingReadTests : IDisposable
         ["one time for all"] = () => Device("S1", 0, 50, 2),
         ["no serial"] = () => Device("", 10_000, 500, 2, "Nq1"),
         ["two devices"] = () => Device("S1", 10_000, 3000, 3).Zip(Device("S2", 7_000, 3000, 3)).SelectMany(p => new[] { p.First, p.Second }),
+        ["two devices, the second with an earlier clock"] = () => Device("S1", 10_000, 3000, 3).Zip(Device("S2", 10_000, 3000, 3)).SelectMany(p => new[] { p.First, Copy(p.Second, later: -5000) }),
         ["a gap"] = () => Device("S1", 10_000, 3000, 2).Select((s, i) => i > 2500 ? Copy(s, later: 30_000_000) : s),
         ["a new color"] = () => Device("S1", 10_000, 3000, 2).Select((s, i) => i > 2500 ? Copy(s, color: "#FF00FF00") : s),
         ["a clock that goes back"] = () => Device("S1", 10_000, 3000, 2).Select((s, i) => i > 2500 ? Copy(s, later: -9_000_000) : s),
@@ -57,6 +58,19 @@ public sealed class ChunkedRecordingReadTests : IDisposable
         ["a peak at a time that comes two times"] = () => Device("S1", 10_000, 3000, 1).SelectMany((s, i) => i == 0 ? new[] { s, Copy(s, higher: 50), Copy(s, higher: -50) } : [s]),
         ["one time two times"] = () => Device("S1", 10_000, 3000, 2).SelectMany((s, i) => i % 700 < 2 ? new[] { s, Copy(s, higher: 0.25) } : [s]),
     };
+
+    /// <summary>SQLite stores -0 as 0 in a row. An export of a chunk must not say "-0".</summary>
+    [Fact]
+    public void Minus_zero_is_zero_in_the_two_formats()
+    {
+        Store([new() { TimestampTicks = Start, ChannelName = "AI0", DeviceSerialNo = "S1", DeviceName = "", Color = "#FF000000", Value = -0.0 }]);
+
+        foreach (var id in new[] { Rows, Chunks })
+        {
+            var point = Assert.Single(Assert.Single(_repository.LoadInitialSession(id).Points).Value);
+            Assert.False(double.IsNegative(point.Y));
+        }
+    }
 
     [Theory]
     [MemberData(nameof(Recordings))]

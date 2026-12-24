@@ -250,6 +250,7 @@ public static class App
         // Goes on with the removal of deleted sessions' samples that a quit stopped (#1138). In the
         // background; never throws.
         DeletedSamplePurge.Request(ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>(), AppLogger.Instance);
+        OldRecordings.StartIfTurnedOn(ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>(), AppLogger.Instance);
 
         // The MainWindow ctor constructs DaqifiViewModel, whose one-time init is gated on the
         // host having started (upstream: Application.Current as App != null).
@@ -494,6 +495,7 @@ public static class App
             DatabaseMigrator.EnableWriteAheadLog(databasePath);
             DeletedSamplePurge.Request(contexts, AppLogger.Instance,
                 new DeletedSamplePurge.IdleStore(SessionStoreGate.Phone, () => LoggingManager.IsAppWritingSession));
+            OldRecordings.StartIfTurnedOn(contexts, AppLogger.Instance);
             StartupTimeline.Mark("database migrated");
         }
         catch (Exception ex)
