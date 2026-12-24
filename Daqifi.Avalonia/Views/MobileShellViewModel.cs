@@ -2034,9 +2034,17 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// own <see cref="AbstractStreamingDevice.Reboot"/> sends the command and closes the link.
     /// Returns null, or why the reboot was refused.
     /// </summary>
-    internal string? RebootConnectedDevice()
+    internal async Task<string?> RebootConnectedDeviceAsync()
     {
         if (_connected is not { } device) { return null; }
+        if (IsDeviceSetupLockedByRun) { return RebootLockedByRunMessage; }
+        if (await device.StreamsForAnotherProgramAsync())
+        {
+            return AbstractStreamingDevice.InUseByAnotherProgram("The device did not reboot.");
+        }
+
+        // During the question the device can have gone, and a run can have started.
+        if (!ReferenceEquals(_connected, device)) { return null; }
         if (IsDeviceSetupLockedByRun) { return RebootLockedByRunMessage; }
 
         var name = device.ShortLabel;

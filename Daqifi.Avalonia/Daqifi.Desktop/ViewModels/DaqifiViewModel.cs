@@ -1735,18 +1735,25 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.RebootDevice
-    private void RebootDevice(IStreamingDevice? deviceToReboot)
+    private async Task RebootDevice(IStreamingDevice? deviceToReboot)
     {
-        if (deviceToReboot == null)
+        if (deviceToReboot == null || IsRebootRefusedByUpdate(deviceToReboot))
         {
             return;
         }
 
-        // Issue #538: leave a device in a firmware update untouched — its channels, the
-        // selection the update reads after the write, and its connection.
-        if (ConnectionManager.Instance.IsDeviceBeingUpdated(deviceToReboot))
+        var wasConnected = ConnectionManager.Instance.ConnectedDevices.Contains(deviceToReboot);
+        if (deviceToReboot is AbstractStreamingDevice board && await board.StreamsForAnotherProgramAsync())
         {
-            _appLogger.Warning($"Ignoring reboot of {deviceToReboot.Name}: a firmware update is in progress on it.");
+            _appLogger.Warning($"No reboot of {deviceToReboot.Name}: it streams or logs for another program.");
+            await ShowMessage("Reboot", AbstractStreamingDevice.InUseByAnotherProgram("The device did not reboot."), MessageBoxButton.OK);
+            return;
+        }
+
+        // During the question an update can have started, and the device can have gone.
+        if (IsRebootRefusedByUpdate(deviceToReboot)
+            || (wasConnected && !ConnectionManager.Instance.ConnectedDevices.Contains(deviceToReboot)))
+        {
             return;
         }
 
@@ -1760,6 +1767,18 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         {
             SelectedDevice = null;
         }
+    }
+
+    /// <summary>
+    /// Issue #538: leave a device in a firmware update untouched — its channels, the selection the
+    /// update reads after the write, and its connection.
+    /// </summary>
+    private bool IsRebootRefusedByUpdate(IStreamingDevice device)
+    {
+        if (!ConnectionManager.Instance.IsDeviceBeingUpdated(device)) { return false; }
+
+        _appLogger.Warning($"Ignoring reboot of {device.Name}: a firmware update is in progress on it.");
+        return true;
     }
 
     [RelayCommand]

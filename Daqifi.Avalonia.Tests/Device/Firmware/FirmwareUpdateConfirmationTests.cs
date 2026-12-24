@@ -76,7 +76,11 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
             // run that writes. These facts are about the prompt and the write, not that read.
             readPostRestartVersion: (_, _) => Task.FromResult<string?>(null),
             // The WiFi-settings read after the write (issue #642) waits and asks for a reply too.
-            readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null));
+            readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null))
+        {
+            // The devices here answer nothing, so the real question would wait.
+            StreamsForAnotherProgram = (_, _) => Task.FromResult(false),
+        };
 
     #region The write starts only after the user confirms
     /// <summary>

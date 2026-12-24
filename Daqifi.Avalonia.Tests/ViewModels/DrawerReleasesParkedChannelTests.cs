@@ -78,7 +78,7 @@ public sealed class DrawerReleasesParkedChannelTests
 
             if (command == "reboot")
             {
-                viewModel.RebootDeviceCommand.Execute(device);
+                await viewModel.RebootDeviceCommand.ExecuteAsync(device);
             }
             else
             {

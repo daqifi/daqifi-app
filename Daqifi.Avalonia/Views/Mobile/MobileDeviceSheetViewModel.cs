@@ -187,10 +187,10 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
 
     /// <summary>The confirmed reboot. The shell lets go of the device, which closes this sheet.</summary>
     [RelayCommand(CanExecute = nameof(CanReboot))]
-    private void ConfirmReboot()
+    private async Task ConfirmReboot()
     {
         IsRebootConfirmationShown = false;
-        RebootError = _shell.RebootConnectedDevice();
+        RebootError = await _shell.RebootConnectedDeviceAsync();
     }
 
     private bool CanReboot() => DeviceCommandAvailability.IsAvailable(Device) && !IsLockedByRun;

@@ -91,6 +91,8 @@ public class FirmwareUpdateOutcomeTests : IDisposable
                 return _postRestartNetwork;
             })
         {
+            // The devices here answer nothing, so the real question would wait.
+            StreamsForAnotherProgram = (_, _) => Task.FromResult(false),
             // One short attempt: no test here has a WiFi module that answers.
             ChipInfoRetry = FirmwareUpdateCoordinator.WifiChipInfoRetryOptions with
             {
