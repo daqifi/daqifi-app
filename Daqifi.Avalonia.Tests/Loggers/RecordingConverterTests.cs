@@ -183,6 +183,97 @@ public sealed class RecordingConverterTests : IDisposable
     }
 
     /// <summary>
+    /// The conversion ends at the worst moment of an export: before the first command with the text. The channel lists do not
+    /// name each channel (#1003), or name one with no samples. The file must have the column of each channel.
+    /// </summary>
+    [Theory]
+    [InlineData("AI0", "SELECT RecordingId FROM Sessions")] // the columns are from the lists, and the samples from the chunks
+    [InlineData("AI0", "SELECT DISTINCT")] // the columns of the second try
+    [InlineData("AI0 AI1 AI5", "SELECT DISTINCT")]
+    [InlineData("AI0 AI1 AI5", "SELECT EXISTS (SELECT 1 FROM sqlite_master")]
+    public async Task An_export_during_a_conversion_has_each_channel(string listed, string before)
+    {
+        Store(1, 8000, oneDevice: true);
+        LoggingSession session;
+        await using (var context = _contexts.CreateDbContext())
+        {
+            context.SessionDeviceMetadata.Add(new SessionDeviceMetadata
+            {
+                LoggingSessionID = 1, DeviceSerialNo = "S1", DeviceName = "Nyquist", SamplingFrequencyHz = 1000,
+                Channels = SessionDeviceMetadata.SerializeChannels([.. listed.Split(' ').Select(name => new RecordedChannel(name, name, false))]),
+            });
+            await context.SaveChangesAsync();
+            session = await context.Sessions.AsNoTracking().SingleAsync();
+        }
+
+        var whole = Csv(_contexts);
+        Assert.Contains("AI1", whole.Split('\n')[0], StringComparison.Ordinal);
+        var during = new Before(TestDatabase.Options(_path), before, () =>
+        {
+            Assert.Equal(ConversionResult.Converted, Convert(1));
+            for (var i = 0; i < 600 && ReadRows(1).Count > 0; i++) { Thread.Sleep(100); }
+        });
+
+        Assert.Equal(whole, Csv(during));
+        Assert.True(during.IsDone);
+        await PurgeEnds();
+        Assert.Equal(whole, Csv(_contexts));
+
+        string Csv(IDbContextFactory<LoggingContext> contexts)
+        {
+            var file = Path.Combine(_directory, $"{Guid.NewGuid():N}.csv");
+            Assert.True(new OptimizedLoggingSessionExporter(contexts).ExportLoggingSession(session, file, true, null!, CancellationToken.None, 0, 1));
+            return File.ReadAllText(file);
+        }
+    }
+
+    /// <summary>
+    /// SQLite writes all bytes of a row again when its size changes, and a number in it can change the size. The start of a
+    /// recording waits for the switch, so it must not write the samples again.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(127)]
+    [InlineData(128)]
+    [InlineData(300)]
+    public void The_switch_does_not_write_the_samples_again(int id)
+    {
+        Store(id, 300_000);
+        using var keepsTheLog = Open(); // the last connection that read it removes it
+        Assert.Equal(id, SampleChunkStore.Command(keepsTheLog, "SELECT ID FROM Sessions").ExecuteScalar() as long?);
+        var log = -1L;
+        var converter = new RecordingConverter(_contexts, _logger)
+        {
+            BeforeSwitch = () =>
+            {
+                Execute("CREATE TRIGGER KeepRows BEFORE DELETE ON Samples BEGIN SELECT RAISE(ABORT, 'the purge waits'); END");
+                Execute("PRAGMA wal_checkpoint(TRUNCATE)");
+                log = new FileInfo(_path + "-wal").Length;
+            },
+        };
+
+        Assert.Equal(ConversionResult.Converted, converter.Convert(id, default));
+
+        var bytes = Scalar("SELECT SUM(LENGTH(Data)) FROM SampleChunks");
+        Assert.Equal(0, log);
+        Assert.InRange(new FileInfo(_path + "-wal").Length, 1, bytes / 4);
+    }
+
+    /// <summary>A copy of an earlier recording can get the ID of a deleted one after <see cref="OldRecordings"/> read the IDs.</summary>
+    [Fact]
+    public void An_imported_earlier_recording_stays_in_rows()
+    {
+        Store(1, 100);
+        Execute("UPDATE Sessions SET PreviousFirstSampleId = 5");
+        var before = ReadRows(1);
+
+        Assert.Equal(ConversionResult.NotFinished, Convert(1));
+        AssertNotChanged(before);
+    }
+
+    /// <summary>
     /// Review of PR #1499: another window converts the recording after this one found it in rows. The rows are still there, and a second
     /// copy of them must not be added to the chunks.
     /// </summary>
@@ -443,6 +534,25 @@ public sealed class RecordingConverterTests : IDisposable
         DeletedSamplePurge.Request(contexts, new RecordingAppLogger());
         new RecordingConverter(contexts, new RecordingAppLogger()).Convert(id, default);
         Thread.Sleep(Timeout.Infinite);
+    }
+
+    /// <summary>Runs the action one time, before the first command that has the text.</summary>
+    private sealed class Before(DbContextOptions<LoggingContext> options, string text, Action action) : IDbContextFactory<LoggingContext>
+    {
+        public bool IsDone { get; private set; }
+
+        public LoggingContext CreateDbContext()
+        {
+            var context = new LoggingContext(options);
+            context.Database.OpenConnection();
+            SQLitePCL.raw.sqlite3_trace(((SqliteConnection)context.Database.GetDbConnection()).Handle, (_, sql) =>
+            {
+                if (IsDone || !sql.Contains(text, StringComparison.Ordinal)) { return; }
+                IsDone = true;
+                action();
+            }, null);
+            return context;
+        }
     }
 
     private ConversionResult Convert(int id) => new RecordingConverter(_contexts, _logger).Convert(id, default);

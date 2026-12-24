@@ -28,7 +28,8 @@ namespace Daqifi.Desktop.Logger;
 /// there, its start-up deletes the <c>Sessions</c> row, as of a recording that a crash left empty. So each recording has
 /// one row there, the marker, whose channel has the name <see cref="MarkerChannel"/>: the older build lists the
 /// recording, and its plot shows that name. No reader of this build looks at it. When the user deletes the recording
-/// in the older build, the trigger <see cref="KeepTrigger"/> keeps it and puts the marker back, so nothing is lost.
+/// in the older build, the trigger <see cref="KeepTrigger"/> keeps it and puts the marker back, and a second one keeps the
+/// names of its devices, so nothing is lost.
 /// <see cref="Delete"/> removes the channels first, which lets the row go.</para>
 /// </remarks>
 internal static class SampleChunkStore
@@ -51,7 +52,7 @@ internal static class SampleChunkStore
     /// <summary>How many small chunks one device can have before some of them become one.</summary>
     internal const int MaxSmallChunks = 16;
 
-    // Stream: the number of the device in the recording, from 0. A chunk has the rows of one device, whose
+    // Stream: the number of the device in the recording. A chunk has the rows of one device, whose
     // times have one step, and not a mix of two clocks.
     // AUTOINCREMENT: the ID gives the order of rows with one time, so a deleted one must not come again.
     private static readonly string Schema =
@@ -72,6 +73,9 @@ internal static class SampleChunkStore
                 {InsertMarker("OLD.ID")} WHERE NOT EXISTS (SELECT 1 FROM Samples WHERE LoggingSessionID = OLD.ID AND ChannelName = '{MarkerChannel}');
                 SELECT RAISE(IGNORE);
             END;
+        CREATE TRIGGER IF NOT EXISTS {KeepTrigger}Metadata BEFORE DELETE ON SessionDeviceMetadata
+            WHEN EXISTS (SELECT 1 FROM {ChannelTable} WHERE LoggingSessionID = OLD.LoggingSessionID)
+            BEGIN SELECT RAISE(IGNORE); END;
         """;
 
     /// <summary>Whether the database has the tables, so whether it ever had a recording in this format.</summary>
@@ -385,11 +389,16 @@ internal static class SampleChunkStore
     }
 
     /// <summary>Makes the copy the recording, in the caller's transaction.</summary>
+    /// <remarks>
+    /// SQLite writes only the first page of a row whose size stays the same. The numbers 0 and 1 have no byte in a row, and
+    /// their copies, -1 and -2, have one. All bytes of the recording would then be written again, with the write lock:
+    /// 7 s for 0.5 GB. So the stream of these two recordings gets the byte: 2 and 3 in place of 0 and 1.
+    /// </remarks>
     internal static void UseCopy(DbConnection connection, int sessionId) =>
         Run(connection,
-            $"UPDATE {ChannelTable} SET LoggingSessionID = @session WHERE LoggingSessionID = @copy; " +
-            $"UPDATE {ChunkTable} SET LoggingSessionID = @session WHERE LoggingSessionID = @copy; " + InsertMarker("@session"),
-            ("@session", sessionId), ("@copy", CopyId(sessionId)));
+            $"UPDATE {ChannelTable} SET LoggingSessionID = @session, Stream = Stream + @more WHERE LoggingSessionID = @copy; " +
+            $"UPDATE {ChunkTable} SET LoggingSessionID = @session, Stream = Stream + @more WHERE LoggingSessionID = @copy; " + InsertMarker("@session"),
+            ("@session", sessionId), ("@copy", CopyId(sessionId)), ("@more", sessionId <= 1 ? 2 : 0));
 
     internal static DbCommand Command(DbConnection connection, string sql, params ReadOnlySpan<(string Name, object Value)> parameters)
     {
@@ -452,7 +461,7 @@ internal static class SampleChunkStore
         {
             if (!_streams.TryGetValue((label.DeviceSerialNo, label.DeviceName), out var stream))
             {
-                _streams[(label.DeviceSerialNo, label.DeviceName)] = stream = _streams.Count;
+                _streams[(label.DeviceSerialNo, label.DeviceName)] = stream = _streams.Values.DefaultIfEmpty(-1).Max() + 1;
             }
 
             using var command = Command(

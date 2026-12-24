@@ -186,6 +186,13 @@ public sealed class SampleChunkStoreTests : IDisposable
     {
         Commit(1, [Sample(1, Start, "AI0", 5)]);
         Commit(1, [Sample(1, Start + 1, "AI0", 6)]);
+        foreach (var id in new[] { 1, 2 })
+        {
+            _context.SessionDeviceMetadata.Add(new SessionDeviceMetadata { LoggingSessionID = id, DeviceSerialNo = "S1", DeviceName = "Nyquist" });
+        }
+
+        _context.SaveChanges();
+        _context.ChangeTracker.Clear();
         Run($"PRAGMA foreign_keys = {(foreignKeys ? "ON" : "OFF")}");
 
         for (var i = 0; i < 2; i++)
@@ -202,8 +209,10 @@ public sealed class SampleChunkStoreTests : IDisposable
 
             // Its user deletes the recording.
             using var transaction = _connection.BeginTransaction();
+            Run("DELETE FROM SessionDeviceMetadata WHERE LoggingSessionID IN (1, 2)");
             Run("DELETE FROM Samples WHERE LoggingSessionID = 1; DELETE FROM Sessions WHERE ID = 1");
             transaction.Commit();
+            Assert.Equal(1, Assert.Single(_context.SessionDeviceMetadata.AsNoTracking()).LoggingSessionID);
         }
     }
 
