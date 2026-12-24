@@ -115,6 +115,11 @@ public static class LoggingFleet
     /// A device in the other mode is moved first, and one that cannot move is refused. It never
     /// starts in its own mode: a device that streams while the app is in Log to Device mode records
     /// nowhere, because the app drops its samples and nothing goes to the SD card (#1352).
+    /// <para>
+    /// The device whose firmware is updated is refused, and the others start. The update can still
+    /// download its package then, and Core stops a stream of the device before it writes: the
+    /// recording ended with no word, and the app went on to show it.
+    /// </para>
     /// </remarks>
     /// <param name="devices">The connected fleet. Enumerated once, up front.</param>
     /// <param name="mode">The mode of the app.</param>
@@ -125,6 +130,11 @@ public static class LoggingFleet
         IAppLogger appLogger)
         => Issue(devices, appLogger, "start logging on", device =>
         {
+            if (ConnectionManager.Instance.IsDeviceBeingUpdated(device))
+            {
+                throw new CaptureStartBlockedException(FirmwareUpdateRunsMessage);
+            }
+
             if (device.Mode != mode)
             {
                 device.SwitchMode(mode);
@@ -139,6 +149,10 @@ public static class LoggingFleet
                 device.StartSdCardLogging();
             }
         });
+
+    /// <summary>Why the device whose firmware is updated does not start.</summary>
+    internal const string FirmwareUpdateRunsMessage =
+        "Its firmware is being updated. Wait until the update finishes, and then start again.";
 
     /// <summary>
     /// Moves each device that is not in <paramref name="mode"/> to it, and leaves the others alone.
@@ -156,7 +170,8 @@ public static class LoggingFleet
             device => device.SwitchMode(mode));
 
     /// <summary>
-    /// Stops logging on every device, each in whichever mode it is currently in.
+    /// Stops logging on every device, each in whichever mode it is currently in. Not on the device
+    /// whose firmware is updated: it is in no run (see <see cref="Start"/>), and the update owns its connection.
     /// </summary>
     /// <remarks>
     /// A refusal here is reported but changes nothing: the app's own session ends either way. A
@@ -166,7 +181,7 @@ public static class LoggingFleet
     /// <param name="devices">The connected fleet. Enumerated once, up front.</param>
     /// <param name="appLogger">Logger for the per-device diagnostics.</param>
     public static FleetCommandResult Stop(IEnumerable<IStreamingDevice> devices, IAppLogger appLogger)
-        => Issue(devices, appLogger, "stop logging on", device =>
+        => Issue(devices.Where(device => !ConnectionManager.Instance.IsDeviceBeingUpdated(device)), appLogger, "stop logging on", device =>
         {
             if (device.Mode == DeviceMode.StreamToApp)
             {
