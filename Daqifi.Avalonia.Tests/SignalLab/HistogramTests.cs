@@ -4,6 +4,7 @@ using Xunit;
 
 namespace Daqifi.Avalonia.Tests.SignalLab;
 
+[Collection(Signals.SignalLabWorker)]
 public class HistogramTests
 {
     /// <summary>A step of the 12-bit converter of the Nyquist 1 on its 5 V range.</summary>
