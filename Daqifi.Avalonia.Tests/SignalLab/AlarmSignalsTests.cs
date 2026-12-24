@@ -248,6 +248,16 @@ public sealed class AlarmSignalsTests : IDisposable
         Assert.Equal((nint)820, Marshal.OffsetOf<WindowsAlarmSignaler.NotifyIconData>(nameof(WindowsAlarmSignaler.NotifyIconData.szInfoTitle)));
     }
 
+    [Fact]
+    public void Windows_ALongTitle_IsCutBetweenCharacters()
+    {
+        Assert.Equal("AI7", WindowsAlarmSignaler.Cut("AI7", 8));
+        Assert.Equal("1234567", WindowsAlarmSignaler.Cut("1234567", 8));
+        Assert.Equal("123456…", WindowsAlarmSignaler.Cut("12345678", 8));
+        // The sixth place has the first half of the emoji.
+        Assert.Equal("12345…", WindowsAlarmSignaler.Cut("12345\U0001F6008", 8));
+    }
+
     private string SettingsPath => Path.Combine(_folder, "lab.json");
 
     private AlarmSignals New(bool isSoundOn, bool isNotificationOn) =>
