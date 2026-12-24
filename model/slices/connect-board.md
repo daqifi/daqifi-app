@@ -19,7 +19,7 @@ and RECON-5 (a reconnect does not configure another board).
 
 ## Invariants
 
-- INV-CON-1 — If another client uses the board, a connect changes nothing until the person takes over. The question says what will end, and offers "Take over" and "Cancel". No answer is a Cancel.
+- INV-CON-1 — If another client uses the board, or the board records to its SD card, a connect changes nothing until the person takes over. The question says what will end, and offers "Take over" and "Cancel". No answer is a Cancel.
 - INV-CON-2 — A connect that no person asked for (a hidden reconnect, a cable that comes back) never asks and never takes over. It gives up and says why.
 - INV-CON-3 — A connect to a board that this app has already sends no command that changes the board.
 - INV-CON-4 — A connect that fails or is refused leaves the connections that the app had before.
@@ -42,7 +42,7 @@ Check a change against each entry.
 | --- | --- | --- |
 | The board is idle | The person connects | Connect. Ask nothing. |
 | The board streams to another client over WiFi | The person connects by USB | Send no stop. Ask: "Another program gets data from this board now. If you take over, its stream or recording ends." |
-| The board records to its SD card | The person connects | Send no stop. Ask: "This board is recording to its SD card. If you take over, that recording ends." |
+| The board records to its SD card, with or without a connected program | The person connects | Send no stop. Ask: "This board is recording to its SD card. If you take over, that recording ends." |
 | Board B is in use by another program | The person starts a profile that connects B | Ask for B, as for a CONNECT. |
 | Boards A and B are in use by another program | The person connects both | Ask one time for each board. Cancel leaves out only that board. |
 | The person was asked | The answer is Cancel, or the question closes | The board goes on. The app holds no connection to it, and shows no error. |
@@ -70,7 +70,7 @@ Check a change against each entry.
 
 ## Open Questions
 
-- [x] What does CONNECT do when another program records on the board already? Decided by the maintainer on 2026-12-24: it asks "Take over / Cancel". Taking over does what CONNECT does today. An automatic reconnect never asks and never takes over (INV-CON-1, INV-CON-2). The decision names another program. "Connect and only watch" is not possible today: firmware 3.10.0 refuses the status query of a connect while it streams.
-- [ ] Must CONNECT ask the same question when the board records to its SD card? The decision above does not name this case, and the board does not say who started that recording. Recommended: yes, and the scenario above says so.
+- [x] What does CONNECT do when another program records on the board already? Decided by the maintainer on 2026-12-24: it asks "Take over / Cancel". Taking over does what CONNECT does today. An automatic reconnect never asks and never takes over (INV-CON-1, INV-CON-2). "Connect and only watch" is not possible today: firmware 3.10.0 refuses the status query of a connect while it streams.
+- [x] Must CONNECT ask the same question when the board records to its SD card? Decided by the maintainer on 2026-12-24: yes, also when no program is connected (INV-CON-1).
 - [ ] When the cable of a board that logs to its card comes back (INV-CON-2): leave it alone and show it as busy? Recommended: yes. Today the reconnect ends the log, and the notice says so afterwards.
 - [ ] Must a phone connect a USB board again when its cable comes back? Recommended: no, until a user asks for it. Write down that it is intended.
