@@ -42,6 +42,8 @@ internal static class Program
 
         LeaveInstallFolder();
 
+        if (OperatingSystem.IsMacOS()) { MacDisplay.WaitUntilOn(); }
+
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

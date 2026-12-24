@@ -294,6 +294,24 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.False(next.IsSavingRecording);
     }
 
+    /// <summary>
+    /// #1181: the process ended during the last recording. The banner says so in its amber state, and
+    /// its tap opens Logged Data. It does not take the banner of a stream that started before it.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_recording_that_a_crash_cut_shows_on_the_next_start(bool streamStarted)
+    {
+        if (streamStarted) { StartStream(); }
+
+        _shell.ShowCutRecording("The recording stopped when the app closed.");
+
+        Assert.Equal(streamStarted ? "" : "The recording stopped when the app closed.", _shell.RecordingOutcome);
+        Assert.Equal(!streamStarted, _shell.RecordingSaved);
+        Assert.False(_shell.ShowRecordingSuccess);
+    }
+
     [Fact]
     public async Task A_recording_that_kept_no_samples_says_so()
     {

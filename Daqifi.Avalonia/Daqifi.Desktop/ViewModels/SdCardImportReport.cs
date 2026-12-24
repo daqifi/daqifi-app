@@ -58,12 +58,14 @@ internal static class SdCardImportReport
     /// <param name="result">What the import of the log said, or <c>null</c> when it did not run.</param>
     /// <param name="earlierContentLost">The copy into a file that had content failed, and the
     /// content could not be put back (#943).</param>
+    /// <param name="onPhone">True on a phone: a text then names the phone, not a computer.</param>
     internal static SdCardOutcome DescribeCsvExport(
-        string fileName, string destinationName, bool written, SdCardImportResult? result, bool earlierContentLost = false)
+        string fileName, string destinationName, bool written, SdCardImportResult? result, bool earlierContentLost = false,
+        bool onPhone = false)
     {
         if (result is not { SessionPersisted: true })
         {
-            return DescribeExportOfNothing(fileName, result);
+            return DescribeExportOfNothing(fileName, result, onPhone);
         }
 
         if (earlierContentLost)
@@ -93,14 +95,14 @@ internal static class SdCardImportReport
     /// The import's own guidance names the session list, which an export does not touch, so these
     /// cases have their own words.
     /// </summary>
-    private static SdCardOutcome DescribeExportOfNothing(string fileName, SdCardImportResult? result) => result switch
+    private static SdCardOutcome DescribeExportOfNothing(string fileName, SdCardImportResult? result, bool onPhone) => result switch
     {
         // The samples were read, but the private session could not be finished: a fault on this
         // computer, not on the board or the log.
         { SamplesImported: > 0 } => new SdCardOutcome(
             "Export Failed",
-            $"Could not export {fileName}. Its samples were read, but this computer could not finish processing them, so no CSV was written. " +
-            "Make sure that the computer has free disk space, then try again.",
+            $"Could not export {fileName}. Its samples were read, but this {(onPhone ? "phone" : "computer")} could not finish processing them, so no CSV was written. " +
+            $"Make sure that the {(onPhone ? "phone has free storage" : "computer has free disk")} space, then try again.",
             IsFailure: true),
         { HasIncompleteData: true } => new SdCardOutcome(
             "Incomplete Recording",
