@@ -728,11 +728,21 @@
                             <StackPanel x:Name="NoSessionOpenState"
                                         Margin="0,20"
                                         IsVisible="{Binding !DbLogger.IsSessionOpen}">
-                                <TextBlock Text="NO SESSION SELECTED"
-                                           Classes="emptyTitle"
-                                           Margin="0,0,0,10"/>
-                                <TextBlock Text="Choose a session from the list below."
-                                           Classes="emptyBody"/>
+                                <StackPanel IsVisible="{Binding !DbLogger.SessionOpenFailed}">
+                                    <TextBlock Text="NO SESSION SELECTED"
+                                               Classes="emptyTitle"
+                                               Margin="0,0,0,10"/>
+                                    <TextBlock Text="Choose a session from the list below."
+                                               Classes="emptyBody"/>
+                                </StackPanel>
+                                <!-- The user chose a session, and the read of it failed. -->
+                                <StackPanel IsVisible="{Binding DbLogger.SessionOpenFailed}">
+                                    <TextBlock Text="SESSION NOT LOADED"
+                                               Classes="emptyTitle"
+                                               Margin="0,0,0,10"/>
+                                    <TextBlock Text="Couldn't load this session's data. Open it again from the list below."
+                                               Classes="emptyBody"/>
+                                </StackPanel>
                             </StackPanel>
                         </StackPanel>
 
