@@ -259,6 +259,18 @@ public sealed class CaptureTests : IDisposable
         }
     }
 
+    /// <summary>25 single samples are lost, one at a time, which gave 226 Hz.</summary>
+    [Fact]
+    public void Trace_WithSingleLostSamples_HasALongestPartWithoutThem()
+    {
+        int[] at = [.. Enumerable.Range(0, 1000).Where(n => n >= 400 || n % 16 != 1)];
+        var trace = new CaptureTrace(Source, [.. at.Select(n => n / 1000.0)], [.. at.Select(n => n % 4 == 0 ? 1.0 : 0)]);
+        var whole = trace.WithoutGap();
+        Assert.Equal(250, CycleTiming.Frequency(trace.Seconds.AsSpan(whole), trace.Values.AsSpan(whole), 0.5, 0.2), 0.01);
+        // The last lost sample is number 385, so the part has 386 to 999.
+        Assert.Equal((at.Length - 614)..at.Length, whole);
+    }
+
     /// <summary>19 of 1000 samples are lost, which gave 49 Hz.</summary>
     [Fact]
     public void Trace_WithLostSamples_HasALongestPartWithoutThem()
