@@ -216,6 +216,8 @@ public sealed class CsvColumnHeadersTests : IDisposable
     [InlineData("@Rig", "'@Rig", "@Rig (E898)", "@Rig (1234)")]
     [InlineData("=1+1", "'=1+1", "=1+1 (E898)", "=1+1 (1234)")]
     [InlineData("@Rig", "@Oven", "@Rig", "@Oven")]
+    [InlineData("Lab · Kiln", "Lab · Pump", "Lab · Kiln", "Lab · Pump")]
+    [InlineData("Lab · Kiln", "Pump", "Lab · Kiln", "Pump")]
     public async Task Two_devices_stay_two_devices_through_the_file(string first, string second, string firstRead, string secondRead)
     {
         var channels = new List<ChannelDescriptor> { Analog("", SerialE898, "AI0"), Analog("", Serial1234, "AI0") };

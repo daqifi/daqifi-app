@@ -306,6 +306,41 @@ public sealed class CsvExportImportTests : IDisposable
         Assert.Equal("Partial Import", SdCardImportReport.DescribeImport("edited.csv", result).Title);
     }
 
+    /// <summary>One device whose channels have " · " in their names is still one device.</summary>
+    [Fact]
+    public async Task An_export_of_one_device_with_a_dot_in_each_channel_name_imports_as_one_device()
+    {
+        const string serial = "9090539562006014104";
+        string[] names = ["Tank A · Temp", "Tank B · Temp"];
+        using (var context = Contexts().CreateDbContext())
+        {
+            context.Sessions.Add(new LoggingSession { ID = SourceId, Name = "Source", SessionStart = Start });
+            context.SessionDeviceMetadata.Add(new SessionDeviceMetadata
+            {
+                LoggingSessionID = SourceId,
+                DeviceSerialNo = serial,
+                DeviceName = "Nq1",
+                SamplingFrequencyHz = 100,
+                Channels = SessionDeviceMetadata.SerializeChannels(
+                    names.Select((name, i) => new RecordedChannel(name, $"AI{i}", false))),
+            });
+            for (var r = 0; r < 5; r++)
+            {
+                foreach (var name in names) { context.Samples.Add(Sample(serial, name, ChannelType.Analog, r * TenMs, r)); }
+            }
+
+            context.SaveChanges();
+        }
+
+        var result = await Importer().ImportFromFileAsync(Export(SourceId, "dots.csv", Time.Absolute, 1));
+
+        using var stored = Contexts().CreateDbContext();
+        var imported = stored.Samples.Where(s => s.LoggingSessionID == result.Session.ID)
+            .Select(s => new { s.DeviceName, s.DeviceSerialNo, s.ChannelName }).Distinct().ToList();
+        Assert.Equal(names, imported.Select(s => s.ChannelName).Order());
+        Assert.Single(imported.Select(s => (s.DeviceName, s.DeviceSerialNo)).Distinct());
+    }
+
     /// <summary>A header with no data rows makes no session, and says so without "rows could not be read".</summary>
     [Fact]
     public async Task An_export_with_no_rows_makes_no_session()

@@ -30,6 +30,19 @@ internal static class CsvColumnHeaders
     internal const string DeviceSeparator = " · ";
 
     /// <summary>
+    /// A <see cref="DeviceSeparator"/> that is part of a name, where the import would take it for the
+    /// one after a device label. It has no-break spaces, so it looks the same in a spreadsheet.
+    /// </summary>
+    private const string SeparatorInName = "\u00A0·\u00A0";
+
+    /// <summary>Undoes <see cref="SeparatorInName"/> in a name that the import read.</summary>
+    internal static string ReadSeparatorInName(string name) =>
+        name.Replace(SeparatorInName, DeviceSeparator, StringComparison.Ordinal);
+
+    private static string WriteSeparatorInName(string name) =>
+        name.Replace(DeviceSeparator, SeparatorInName, StringComparison.Ordinal);
+
+    /// <summary>
     /// The <see cref="CsvExportOptions.ColumnHeader"/> function: the header of each of
     /// <paramref name="channels"/>, found by its <see cref="ChannelDescriptor.Key"/>.
     /// <paramref name="analogUnit"/> is the source's <see cref="ISampleSource.ValueUnit"/>.
@@ -78,7 +91,10 @@ internal static class CsvColumnHeaders
             headers.Add(Channel(channel, record, device, analogUnit, deviceListsChannels: list is { Count: > 0 }));
         }
 
-        return headers;
+        // One device with the channels "Tank A · Temp" and "Tank B · Temp" is not two devices.
+        return deviceLabels.Count == 0 && CsvExportFile.NameSeveralDevices(headers)
+            ? headers.ConvertAll(WriteSeparatorInName)
+            : headers;
     }
 
     /// <summary>
@@ -111,7 +127,7 @@ internal static class CsvColumnHeaders
             text = $"{text} ({unit})";
         }
 
-        return deviceLabel == null ? text : deviceLabel + DeviceSeparator + text;
+        return deviceLabel == null ? text : WriteSeparatorInName(deviceLabel) + DeviceSeparator + text;
     }
 
     /// <summary>
