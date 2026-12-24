@@ -356,7 +356,8 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         logger.RefreshVisibleRangeStats();
 
         Assert.Equal(DatabaseLogger.RAW_COUNTS_STATS_UNIT, Item(logger, "AI0").VisibleStats.Unit);
-        Assert.EndsWith(" counts", Item(logger, "AI0").VisibleStats.MaxText);
+        Assert.Equal("2009", Item(logger, "AI0").VisibleStats.MaxText);
+        Assert.Equal("counts", Item(logger, "AI0").StatsRowUnit);
         Assert.Equal("Analog (raw counts)", AnalogTitle(logger));
     }
 

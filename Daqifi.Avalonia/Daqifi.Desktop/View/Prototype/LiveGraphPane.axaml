@@ -603,7 +603,9 @@
                                Classes="loggingStatus"
                                Classes.on="{Binding IsRecording}"
                                Classes.waiting="{Binding IsWaitingForFirstSample}"/>
-                    <ToggleButton IsChecked="{Binding IsRecording, Mode=TwoWay}"
+                    <!-- One way, with a command: a two-way switch stays on after a start that was refused. -->
+                    <ToggleButton IsChecked="{Binding IsRecording, Mode=OneWay}"
+                                  Command="{Binding ToggleRecordingCommand}"
                                   AutomationProperties.AutomationId="StartLoggingToggle"
                                   IsEnabled="{Binding CanToggleRecording, Mode=OneWay}"
                                   Theme="{StaticResource LoggingToggle}"

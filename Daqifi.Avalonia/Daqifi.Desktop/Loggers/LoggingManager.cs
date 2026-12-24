@@ -325,6 +325,8 @@ public partial class LoggingManager : ObservableObject
 
         if (hadSession && Session != null)
         {
+            // First: a crash after the stop did not cut the recording (#1181).
+            RecordingMarker.Release(Session.RecordingId);
             if (hadSamples)
             {
                 ListNewRecording(Session);
@@ -630,7 +632,8 @@ public partial class LoggingManager : ObservableObject
             {
                 // Shared with SdCardSessionImporter — see SessionIdAllocator for why the ID has to
                 // clear all three related tables and not just Sessions.
-                var newId = SessionIdAllocator.NextSessionId(context);
+                var newId = DeletedRecordings.NextRecordingId(
+                    context.Database.GetDbConnection(), SessionIdAllocator.NextSessionId(context));
                 // "Session 1", "Session 2" …, not the ID: the first ID is 0 and an SD import takes
                 // IDs too (issue #836).
                 var name = DefaultSessionName.Next(context);
@@ -678,6 +681,7 @@ public partial class LoggingManager : ObservableObject
                 }
 
                 context.SaveChanges();
+                RecordingMarker.Hold(context.Database.GetDbConnection().DataSource, session.RecordingId.Value);
 
                 return new SessionRow(session, null, channels);
             }
@@ -1629,8 +1633,9 @@ public partial class LoggingManager : ObservableObject
             // disk before counting. Without this, the COUNT can race the
             // background consumer and persist a permanent undercount, since
             // BackfillMissingSampleCounts only repairs null values.
+            // Only for this session: the next recording can have started, and its samples come all the time.
             var dbLogger = Loggers?.OfType<DatabaseLogger>().FirstOrDefault();
-            if (dbLogger?.WaitForIdle(SessionSaveWait) == false)
+            if (dbLogger?.WaitForIdle(SessionSaveWait, session.ID) == false)
             {
                 // The writer did not drain within the wait (slow or failing writes). A count now would be an
                 // undercount, and the backfill only repairs a null count. So the count stays null:
@@ -1810,6 +1815,7 @@ public partial class LoggingManager : ObservableObject
     // @port: Daqifi.Desktop.Logger.LoggingManager.DeleteLoggingSessionIfPresent
     private void DeleteLoggingSessionIfPresent(LoggingSession session)
     {
+        RecordingMarker.Release(session.RecordingId);
         var listed = LoggingSessions.FirstOrDefault(s => s.RecordingId == session.RecordingId);
         if (listed != null)
         {
