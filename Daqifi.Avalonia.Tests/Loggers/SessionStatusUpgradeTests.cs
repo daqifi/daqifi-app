@@ -206,7 +206,8 @@ public sealed class SessionStatusUpgradeTests : IDisposable
     #endregion
 
     /// <summary>
-    /// The chip promises a replacement only when the app can do it (#1209): it must know the log on the SD card.
+    /// The chip promises a replacement only when the app can do it (#1209): it must know the log on the SD card, and the
+    /// new import must have every reading. It never tells the user to delete a session that can hold the only copy of one.
     /// A16 check on PR #1189: the chip promised it and nothing replaced the session.
     /// </summary>
     [Theory]
@@ -221,7 +222,9 @@ public sealed class SessionStatusUpgradeTests : IDisposable
         };
 
         Assert.True(session.IsIncompleteImport);
-        Assert.Equal(replaces, session.IncompleteImportTooltip.Contains("it replaces this session", StringComparison.Ordinal));
+        Assert.Equal(replaces, session.IncompleteImportTooltip.Contains(
+            "replaces this session only when it has every reading of this one", StringComparison.Ordinal));
         Assert.Equal(!replaces, session.IncompleteImportTooltip.Contains("does not remove this one", StringComparison.Ordinal));
+        Assert.EndsWith("If both sessions stay, compare them before you delete one.", session.IncompleteImportTooltip, StringComparison.Ordinal);
     }
 }
