@@ -272,6 +272,53 @@ public sealed class ChunkedRecordingReadTests : IDisposable
         Assert.Empty(Directory.GetFiles(_directory, "*.csv"));
     }
 
+    /// <summary>
+    /// A conversion leaves the rows to a purge, which goes in batches. When the list of the channels is damaged meanwhile,
+    /// the rows that are left are not the recording.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_rows_that_a_purge_did_not_remove_yet_are_not_the_recording(bool hasCount)
+    {
+        var samples = Store(Device("S1", 10_000, 12_800, 4));
+        Run($"UPDATE Sessions SET SampleCount = {(hasCount ? samples.Count : "NULL")} WHERE ID = {Chunks}");
+        using (var context = _contexts.CreateDbContext())
+        {
+            context.Database.OpenConnection();
+            using (var transaction = context.Database.BeginTransaction())
+            {
+                context.InsertSamples(samples);
+                transaction.Commit();
+            }
+
+            Assert.Equal(DeletedSamplePurge.BatchSize, DeletedSamplePurge.DeleteBatch(context.Database.GetDbConnection(), Chunks));
+        }
+
+        var rows = Export(Rows, false, 1);
+        Assert.Equal(rows, Export(Chunks, false, 1));
+
+        Run($"DELETE FROM ChunkedChannels WHERE LoggingSessionID = {Chunks}");
+
+        Assert.Throws<InvalidDataException>(() => Export(Chunks, false, 1));
+        Assert.Empty(Directory.GetFiles(_directory, "*.csv"));
+        Assert.Throws<InvalidDataException>(() => _repository.LoadInitialSession(Chunks));
+        Assert.Equal(rows, Export(Rows, false, 1));
+    }
+
+    /// <summary>The start of the app deletes empty recordings. One whose list of channels is damaged is not empty.</summary>
+    [Fact]
+    public void A_recording_without_its_channels_stays_in_the_list()
+    {
+        Store(Makers["one device"]());
+        Run($"UPDATE Sessions SET SampleCount = 12000 WHERE ID = {Chunks}");
+        Run($"DELETE FROM ChunkedChannels WHERE LoggingSessionID = {Chunks}");
+
+        var manager = new LoggingManager(_contexts, Path.Combine(_directory, "profiles.xml"));
+        Assert.Equal([Rows, Chunks], manager.LoadPersistedLoggingSessions().Select(s => s.ID));
+        Assert.Equal([Rows, Chunks], manager.GetLoggingSessionsSnapshot().Select(s => s.ID));
+    }
+
     [Fact]
     public void An_export_of_a_damaged_recording_fails_and_leaves_no_file()
     {
