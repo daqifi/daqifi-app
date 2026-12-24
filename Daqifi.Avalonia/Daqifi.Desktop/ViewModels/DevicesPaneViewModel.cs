@@ -114,9 +114,9 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
             }
             // A Slider writes its Value back when a falling Maximum coerces it, so this setter can
             // be reached carrying the rate the device already holds. That is not a change the user
-            // asked for. Nor is a rate past the limit when the device is at the limit: it must not
-            // restart a preview.
-            if (Math.Min(value, MaxFrequencyHz) == SelectedDevice.StreamingFrequency) return;
+            // asked for. Nor is a rate past the limit when the device is at the limit, or a rate below
+            // 1 Hz, which the shell refuses: they must not restart a preview.
+            if (value < 1 || Math.Min(value, MaxFrequencyHz) == SelectedDevice.StreamingFrequency) return;
             // The device takes the rate when its stream starts, so in a live preview the shell
             // stops the stream, writes the rate and starts the preview again (#876).
             if (_shell.IsPreviewing)

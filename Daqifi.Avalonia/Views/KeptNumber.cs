@@ -55,8 +55,8 @@ public static class KeptNumber
 
         // First the number that a binding with a delay did not write yet, or the next line drops it.
         binding.UpdateSource();
-
-        // A text that is not a number stays, with the error that the box shows for it.
-        if (!DataValidationErrors.GetHasErrors(box)) { binding.UpdateTarget(); }
+        // Also for a text that is not a number, for example "50,000" or an empty box: it goes back too,
+        // and with it the words of the exception that the box shows for it.
+        binding.UpdateTarget();
     }
 }

@@ -1,6 +1,7 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Models;
@@ -104,10 +105,17 @@ internal static partial class HeadlessBench
             var keptOver = kept();
             var overOk = keptOver == limit && over == $"{limit}";
             var inRange = TypeAndLeave("150");
-            var inRangeOk = kept() == 150 && inRange == "150";
-            ok &= atStart == limit && startText == $"{limit}" && overOk && inRangeOk;
+            var keptInRange = kept();
+            var inRangeOk = keptInRange == 150 && inRange == "150";
+            // A box that writes at each key has written the 1 of "1,000" already, and must show that.
+            var grouped = TypeAndLeave("1,000");
+            var keptGrouped = kept();
+            var empty = TypeAndLeave("");
+            var notANumberOk = grouped == $"{keptGrouped}" && empty == $"{kept()}" && !DataValidationErrors.GetHasErrors(box);
+            ok &= atStart == limit && startText == $"{limit}" && overOk && inRangeOk && notANumberOk;
             evidence.Add($"{name}: at {atStart}, typed 60000 -> the app keeps {keptOver}, the box shows {over} (OK={overOk}), " +
-                         $"typed 150 -> {kept()}, the box shows {inRange}");
+                         $"typed 150 -> {keptInRange}, the box shows {inRange}, " +
+                         $"typed 1,000 -> {keptGrouped}, the box shows {grouped}, cleared -> {kept()}, the box shows {empty} (OK={notANumberOk})");
 
             string? TypeAndLeave(string text)
             {
@@ -115,6 +123,7 @@ internal static partial class HeadlessBench
                 Pump();
                 box.Focus();
                 box.SelectAll();
+                if (text.Length == 0) { host.KeyPress(Key.Back, RawInputModifiers.None, PhysicalKey.Backspace, null); }
                 foreach (var digit in text) { host.KeyTextInput(digit.ToString()); }
                 PumpFor(wait ?? TimeSpan.Zero);
                 host.GetVisualDescendants().OfType<Slider>().First(s => s.IsEffectivelyVisible && s.IsEffectivelyEnabled).Focus();

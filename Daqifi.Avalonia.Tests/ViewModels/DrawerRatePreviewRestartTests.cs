@@ -86,6 +86,20 @@ public sealed class DrawerRatePreviewRestartTests : IDisposable
         Assert.Empty(_commands);
     }
 
+    /// <summary>The shell refuses these, so the preview must not stop for them.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void A_rate_below_1_Hz_does_not_restart_the_preview(int rateHz)
+    {
+        var (_, pane) = PreviewWithDrawerOpen();
+
+        pane.FrequencyHz = rateHz;
+
+        Assert.Empty(_commands);
+        Assert.Equal(10, pane.FrequencyHz);
+    }
+
     /// <summary>The device would hold the number to the rate it has, so that is not a change either.</summary>
     [Fact]
     public void A_rate_past_the_limit_of_a_device_at_its_limit_does_not_restart_the_preview()
