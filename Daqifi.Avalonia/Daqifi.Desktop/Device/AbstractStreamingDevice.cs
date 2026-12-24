@@ -842,15 +842,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.Disconnect
     public virtual bool Disconnect()
     {
-        try
-        {
-            StopStreaming();
-        }
-        catch (Exception ex)
-        {
-            // A dead transport (e.g., USB unplugged mid-stream) must not abort teardown.
-            AppLogger.Warning(ex, $"Error stopping streaming while disconnecting DAQiFi device {DisplayIdentifier}");
-        }
+        StopStreamingBeforeTeardown();
 
         try
         {
@@ -872,6 +864,19 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             AppLogger.Error(ex, $"Error disconnecting from DAQiFi device {DisplayIdentifier}");
             return false;
+        }
+    }
+
+    private void StopStreamingBeforeTeardown()
+    {
+        try
+        {
+            StopStreaming();
+        }
+        catch (Exception ex)
+        {
+            // A dead transport (e.g., USB unplugged mid-stream) must not abort teardown.
+            AppLogger.Warning(ex, $"Error stopping streaming while disconnecting DAQiFi device {DisplayIdentifier}");
         }
     }
 
@@ -3130,6 +3135,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.Reboot
     public void Reboot()
     {
+        // Firmware 3.10.0 and later refuse a reboot while the device streams.
+        StopStreamingBeforeTeardown();
         SendMessage(ScpiMessageProducer.RebootDevice);
         Disconnect();
     }

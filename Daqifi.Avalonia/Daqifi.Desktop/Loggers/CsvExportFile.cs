@@ -326,11 +326,12 @@ internal sealed class CsvExportFile
     /// <param name="zone">The zone the app stores clock times in: the zone the export wrote them from.</param>
     /// <remarks>
     /// <para>The app stores a sample's time as a clock reading of this computer, and the export writes
-    /// that reading with the UTC offset its zone has at that reading. The first time of the file is
+    /// that reading with one UTC offset, the one its zone has at the start of the session. App 4.0.2
+    /// and earlier wrote each reading with the offset of that reading. The first time of the file is
     /// converted to a clock reading in <paramref name="zone"/>. Each later row keeps the distance of
     /// its clock reading from the first, and its offset is not used.</para>
     /// <para>So an export read back on the computer that wrote it gives the stored ticks again, also
-    /// where summer time starts or ends: there the export writes increasing clock readings with an
+    /// where summer time starts or ends: there the older export wrote increasing clock readings with an
     /// offset that changes by an hour, and a distance in UTC would add or remove that hour. A file with
     /// one offset (UTC, say) has the same distance in UTC and in clock readings, so its rows keep their
     /// distance in any zone. A file from another computer keeps the distances of the computer that

@@ -166,7 +166,7 @@ internal static partial class AvaloniaCapture
         Func<Action, Task> onUi = action => Dispatcher.UIThread.InvokeAsync(action).GetTask();
         return (LoggedSessionsMobileViewModel)typeof(LoggedSessionsMobileViewModel)
             .GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single()
-            .Invoke([read, onUi, null]);
+            .Invoke([read, onUi, null, null]);
     }
 
     /// <summary>The first difference between the rows on the screen and the sessions, or null.</summary>

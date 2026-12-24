@@ -1458,6 +1458,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             return;
         }
 
+        EndDeviceLogStopConfirmation();
         // A tap right after the connect must not stream a set the connect default has not
         // finished turning on. Start once it lands instead.
         if (_connectDefault.TryQueueStart())
@@ -1510,7 +1511,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // #670). The map is built before counting is armed, so the receive thread only ever reads a
         // finished map; each series is shown (added to Series) below.
         Series.Clear();
-        var capacity = Math.Clamp(SampleRate * PlotWindowSeconds, 600, MaximumPlotPoints);
+        // From the rate of this start, not the picker: after a profile the picker changes later.
+        var capacity = Math.Clamp(rate * PlotWindowSeconds, 600, MaximumPlotPoints);
         var seriesByInput = inputs.ToDictionary(
             channel => (channel.Type, channel.Index),
             channel => new ChannelSeries(channel.Name, SeriesColorArgb(channel), capacity,
@@ -1890,11 +1892,49 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // Put the requested rate back, as the end of a stream does, in case something wrote the
         // device rate during the log.
         WriteDeviceRate(device, _requestedRate);
+        if (failure == null)
+        {
+            Status = DaqifiViewModel.StoppingSdCardLogNotice;
+            EndDeviceLogStopConfirmation();
+            var confirmation = _deviceLogStopConfirmation = new CancellationTokenSource();
+            DeviceLogStopConfirmation = ReportDeviceLogStopAsync(device, confirmation.Token);
+        }
+        else
+        {
+            Status = "Logging stopped, but the device reported an error. To get the log, open Logged Data, DAQiFi SD CARD.";
+        }
         // DEVICE LOGS lists the card again, so the new log shows (#780).
         StreamingStopped?.Invoke();
-        Status = failure == null
-            ? "Logging stopped. To get the log, open Logged Data, DAQiFi SD CARD."
-            : "Logging stopped, but the device reported an error. To get the log, open Logged Data, DAQiFi SD CARD.";
+    }
+
+    /// <summary>Ends the question to the device when its answer has no status line to go to.</summary>
+    private CancellationTokenSource? _deviceLogStopConfirmation;
+
+    /// <summary>The question about the last stop of a log to the device. Tests wait for its end.</summary>
+    internal Task DeviceLogStopConfirmation { get; private set; } = Task.CompletedTask;
+
+    private void EndDeviceLogStopConfirmation()
+    {
+        _deviceLogStopConfirmation?.Cancel();
+        _deviceLogStopConfirmation = null;
+    }
+
+    /// <summary>
+    /// Says how a stop of the log to the device ended. Core only queues the stop, so a stop that did
+    /// not throw proves nothing: with the cable out, a board with its own supply logs on. The status
+    /// says "stopped" only after the device confirms it, as on the desktop (#1318).
+    /// </summary>
+    private async Task ReportDeviceLogStopAsync(AbstractStreamingDevice device, CancellationToken cancellationToken)
+    {
+        // Never throws: a device that is gone does not confirm.
+        var confirmed = await device.ConfirmSdCardLoggingStoppedAsync(cancellationToken).ConfigureAwait(false);
+        PostToUiThread(() =>
+        {
+            if (cancellationToken.IsCancellationRequested || !ReferenceEquals(_connected, device)) { return; }
+            Status = confirmed
+                ? "Logging stopped. To get the log, open Logged Data, DAQiFi SD CARD."
+                : DaqifiViewModel.SdCardNotConfirmedNotice;
+        });
     }
 
     /// <summary>
@@ -2888,6 +2928,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         if (_connected is { } device) { RememberChannelSet(device); }
         _connectDefault.Cancel();
         CancelChannelChangeWait();
+        EndDeviceLogStopConfirmation();
         _connected = null;
         IsStreaming = false;
         IsLoggingToDevice = false;

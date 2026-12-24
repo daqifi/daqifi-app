@@ -1,4 +1,6 @@
+using System.Globalization;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.EntityFrameworkCore;
@@ -99,6 +101,57 @@ public sealed class ExportDialogUtcOffsetTests : IDisposable
         Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
         AssertOffset("-06:00", Path.Combine(destination, july.Name + ".csv"));
         AssertOffset("-07:00", Path.Combine(destination, december.Name + ".csv"));
+    }
+
+    /// <summary>
+    /// A recording's samples are the clock reading of its start plus the time since then, so after a
+    /// daylight-saving change they are still readings at the offset of the start. The file must name
+    /// the instants the samples were taken at: each row an hour after the row before it. The clocks go
+    /// back on 2026-11-01 at 02:00 and forward on 2026-03-08 at 02:00.
+    /// </summary>
+    [Theory]
+    [InlineData("2026-10-31T22:00:00", -6, true, 1)]
+    [InlineData("2026-10-31T22:00:00", -6, false, 1)]
+    [InlineData("2026-10-31T22:00:00", -6, false, 2)]
+    [InlineData("2026-03-07T22:00:00", -7, true, 1)]
+    [InlineData("2026-03-07T22:00:00", -7, false, 1)]
+    public void A_recording_across_a_daylight_saving_change_keeps_the_offset_of_its_start(
+        string startClock, int startOffset, bool inMemory, int averageWindow)
+    {
+        var start = DateTime.Parse(startClock, CultureInfo.InvariantCulture);
+        var samples = Enumerable.Range(0, 8).Select(hour => new DataSample
+        {
+            LoggingSessionID = 1,
+            DeviceName = "Nq1",
+            DeviceSerialNo = "59544",
+            ChannelName = "AI0",
+            Color = "#FF0288D1",
+            Type = ChannelType.Analog,
+            TimestampTicks = start.AddHours(hour).Ticks,
+            Value = hour,
+        }).ToList();
+        using (var context = _contexts.CreateDbContext())
+        {
+            context.Sessions.Add(new LoggingSession { ID = 1, Name = "Overnight", SessionStart = start });
+            context.Samples.AddRange(samples);
+            context.SaveChanges();
+        }
+
+        var session = inMemory
+            ? new LoggingSession { ID = 1, Name = "Overnight", DataSamples = samples }
+            : new LoggingSession { ID = 1, Name = "Overnight" };
+        var path = Path.Combine(_root, "overnight.csv");
+        Assert.True(new OptimizedLoggingSessionExporter(_contexts) { LocalZone = Denver }.ExportAverageSamples(
+            session, path, averageWindow, false, null!, CancellationToken.None, 0, 1));
+
+        var times = File.ReadLines(path).Skip(1)
+            .Select(l => DateTimeOffset.Parse(l[..l.IndexOfAny([',', ';'])], CultureInfo.InvariantCulture))
+            .ToList();
+        var first = new DateTimeOffset(start, TimeSpan.FromHours(startOffset));
+        Assert.Equal(
+            Enumerable.Range(0, 8).Where(hour => hour % averageWindow == averageWindow - 1).Select(hour => first.AddHours(hour)),
+            times);
+        Assert.All(times, t => Assert.Equal(first.Offset, t.Offset));
     }
 
     /// <summary>
