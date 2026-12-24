@@ -197,6 +197,8 @@ internal static partial class HeadlessBench
                  $"STREAM TO APP clicked while locked ({bLockedClick}): mode and SD session unchanged={bHeld}. " +
                  $"After the stop (SD logging off={bStopped}): {bAfterButtons}",
                  bShot, sw.Elapsed.TotalSeconds);
+
+            RunFormatWheelCheck(main, shell);
         }
         finally
         {
