@@ -94,6 +94,18 @@ internal static class SampleChunkStore
         return command.ExecuteScalar() is long and not 0;
     }
 
+    /// <summary>Whether a recording that this store does not hold has a count of samples, but no samples as rows: only the marker, or nothing.</summary>
+    internal static bool IsLost(DbConnection connection, int sessionId)
+    {
+        if (!Exists(connection)) { return false; }
+        using var command = Command(
+            connection,
+            "SELECT EXISTS (SELECT 1 FROM Sessions WHERE ID = @session AND SampleCount > 0) " +
+            "AND NOT EXISTS (SELECT 1 FROM Samples WHERE LoggingSessionID = @session AND ChannelName <> @marker)",
+            ("@session", sessionId), ("@marker", MarkerChannel));
+        return command.ExecuteScalar() is long and not 0;
+    }
+
     /// <summary>The number of samples of a recording and its first and last time.</summary>
     internal readonly record struct Totals(long Rows, long FirstTicks, long LastTicks);
 

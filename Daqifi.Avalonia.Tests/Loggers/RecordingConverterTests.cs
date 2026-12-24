@@ -282,6 +282,41 @@ public sealed class RecordingConverterTests : IDisposable
         AssertNotChanged(before);
     }
 
+    /// <summary>A write in a damaged database can damage more of it. The damage is in another place than the recording.</summary>
+    [Fact]
+    public async Task Nothing_is_converted_in_a_damaged_database()
+    {
+        Store(1, 20_000);
+        Store(2, 20_000);
+        Assert.Equal(ConversionResult.Converted, Convert(2));
+        await PurgeEnds();
+        Execute("PRAGMA wal_checkpoint(TRUNCATE)");
+        var root = Scalar("SELECT rootpage FROM sqlite_master WHERE name = 'IX_SampleChunks_Session'");
+        await using (var file = File.OpenWrite(_path))
+        {
+            file.Seek((root - 1) * 4096, SeekOrigin.Begin);
+            file.Write(new byte[4096]);
+        }
+
+        var before = ReadRows(1);
+        Assert.Equal(0, await OldRecordings.Start(_contexts, _logger, () => false, TimeSpan.Zero).WaitAsync(TimeSpan.FromMinutes(1)));
+
+        Assert.Contains(_logger.Warnings, line => line.Contains("is damaged", StringComparison.Ordinal));
+        Assert.Equal(before, ReadRows(1));
+    }
+
+    /// <summary>The look for damage reads the whole file, so it gives way to the app, and to the end of the app.</summary>
+    [Fact]
+    public void The_look_for_damage_stops_when_the_app_needs_the_database()
+    {
+        Store(1, 100_000);
+        using var cancel = new CancellationTokenSource();
+        Assert.Null(OldRecordings.IsSound(_contexts, () => true, cancel.Token));
+        Assert.True(OldRecordings.IsSound(_contexts, () => false, cancel.Token));
+        cancel.Cancel();
+        Assert.Throws<OperationCanceledException>(() => OldRecordings.IsSound(_contexts, () => false, cancel.Token));
+    }
+
     /// <summary>
     /// Review of PR #1499: another window converts the recording after this one found it in rows. The rows are still there, and a second
     /// copy of them must not be added to the chunks.
