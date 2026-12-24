@@ -215,7 +215,7 @@ public class WifiSilentReconnectTests
             pin.IsPwmEnabled = true;
             pin.PwmDutyCyclePercent = 30;
 
-            var after = await DropAndReconnect(device, transport, "PWM:CHannel:DUTY 0,30");
+            var after = await DropAndReconnect(device, transport);
 
             Assert.True(pin.IsPwmEnabled);
             Assert.Equal(30, pin.PwmDutyCyclePercent);
@@ -248,7 +248,7 @@ public class WifiSilentReconnectTests
             var pin = Pin(device, 0);
             pin.IsPwmEnabled = true;
 
-            var after = await DropAndReconnect(device, transport, "PWM:CHannel:ENable 0,1", () =>
+            var after = await DropAndReconnect(device, transport, () =>
             {
                 pin.IsPwmEnabled = false;
                 Assert.True(pin.IsPwmEnabled);
@@ -288,8 +288,7 @@ public class WifiSilentReconnectTests
             pin.IsDigitalOn = !level;
             status.DigitalPortDir = Outputs(1);
 
-            var after = await DropAndReconnect(
-                device, transport, $"DIO:PORt:STATe 1,{(level ? 0 : 1)}", () => pin.IsDigitalOn = level);
+            var after = await DropAndReconnect(device, transport, () => pin.IsDigitalOn = level);
 
             Assert.Equal(level, pin.IsDigitalOn);
             Assert.True(pin.IsOutput);
@@ -319,7 +318,7 @@ public class WifiSilentReconnectTests
             var pin = Pin(device, 1);
             pin.IsOutput = true;
 
-            var after = await DropAndReconnect(device, transport, "DIO:PORt:DIRection 1,1");
+            var after = await DropAndReconnect(device, transport);
 
             Assert.Equal(ChannelDirection.Input, pin.Direction);
             Assert.False(pin.IsOutput);
@@ -347,7 +346,7 @@ public class WifiSilentReconnectTests
             pin.IsPwmEnabled = true;
             pin.IsPwmEnabled = false;
 
-            var after = await DropAndReconnect(device, transport, "PWM:CHannel:ENable 0,0");
+            var after = await DropAndReconnect(device, transport);
 
             Assert.False(pin.IsPwmEnabled);
             await Sent(after, "PWM:CHannel:ENable 0,0");
@@ -362,14 +361,18 @@ public class WifiSilentReconnectTests
         device.DataChannels.OfType<DigitalChannel>().Single(pin => pin.Index == index);
 
     /// <summary>
-    /// The board closes the console once it has <paramref name="lastCommand"/>, and Core reconnects.
+    /// The board closes the console once it has every command sent so far, and Core reconnects.
     /// <paramref name="meanwhile"/> runs before the attempt, which Core starts one second after the
     /// drop. Returns the commands sent since the drop.
     /// </summary>
     private static async Task<Func<IReadOnlyList<string>>> DropAndReconnect(
-        ScriptedWifiDevice device, ScriptedReplyTransport transport, string lastCommand, Action? meanwhile = null)
+        ScriptedWifiDevice device, ScriptedReplyTransport transport, Action? meanwhile = null)
     {
-        await Sent(() => transport.Commands, lastCommand);
+        // Core writes in order, so the board has the test's commands once it has this one. The last of
+        // them is no such sign: the same command can be in the list two times.
+        const string marker = "TEST:MARKer";
+        device.Core.Send(new ScpiMessage(marker));
+        await Sent(() => transport.Commands, marker);
         var reconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         device.Core.Reconnected += (_, _) => reconnected.TrySetResult();
         var before = transport.Commands.Count;
