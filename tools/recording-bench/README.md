@@ -23,5 +23,6 @@ Each line of output is `candidate,set,minutes,measure,value`.
 
 - **Today's store (A)** runs through the app's own code: `RecordingBench.Today typical 60 long`. Set
   `DAQIFI_DATA_DIR` to an empty folder first, so that it cannot open real recordings.
+  With `RECORDING_BENCH_COMPACT=1` it measures the compact format in the app itself.
 - **On a phone:** `RecordingBench.Android` is the same code with no screen. The commands are in its project file.
 - **Ahead of time**, as on iOS: `dotnet publish RecordingBench -c Release -r osx-arm64 -p:PublishAot=true`.

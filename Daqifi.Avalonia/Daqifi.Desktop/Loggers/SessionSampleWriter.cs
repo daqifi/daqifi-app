@@ -47,6 +47,7 @@ public sealed class SessionSampleWriter : IDisposable
     private readonly CancellationTokenSource _consumerCts = new();
     private readonly IDbContextFactory<LoggingContext> _loggingContext;
     private readonly IAppLogger _appLogger;
+    private readonly Func<bool> _newRecordingsInChunks;
     private readonly Thread _consumerThread;
     private volatile bool _disposed;
     private volatile bool _consumerBusy;
@@ -100,8 +101,12 @@ public sealed class SessionSampleWriter : IDisposable
     /// </summary>
     /// <param name="loggingContext">Factory for the logging database context used by the insert.</param>
     /// <param name="appLogger">Application logger used to report consumer-thread failures.</param>
-    public SessionSampleWriter(IDbContextFactory<LoggingContext> loggingContext, IAppLogger appLogger)
+    /// <param name="newRecordingsInChunks">Whether a new recording is stored in chunks (<see cref="SampleStorage"/>).
+    /// By default the setting <see cref="Models.DaqifiSettings.CompactRecordings"/>, read at each commit.</param>
+    internal SessionSampleWriter(
+        IDbContextFactory<LoggingContext> loggingContext, IAppLogger appLogger, Func<bool>? newRecordingsInChunks = null)
     {
+        _newRecordingsInChunks = newRecordingsInChunks ?? (() => Models.DaqifiSettings.Instance.CompactRecordings);
         _loggingContext = loggingContext ?? throw new ArgumentNullException(nameof(loggingContext));
         _appLogger = appLogger ?? throw new ArgumentNullException(nameof(appLogger));
 
@@ -382,7 +387,7 @@ public sealed class SessionSampleWriter : IDisposable
                         // Start a new transaction for the insert
                         using var transaction = context.Database.BeginTransaction();
                         // Perform the insert
-                        context.InsertSamples(samples);
+                        var inChunks = SampleStorage.Insert(context, samples, _newRecordingsInChunks());
 
                         // Commit the transaction after the insert
                         transaction.Commit();
@@ -408,6 +413,8 @@ public sealed class SessionSampleWriter : IDisposable
                         }
                         consecutiveFailures = 0;
                         _pollsUntilRetry = 0;
+
+                        SampleStorage.AfterCommit(context, inChunks, _appLogger);
                     }
                 }
                 finally
