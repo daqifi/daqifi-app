@@ -73,11 +73,12 @@ public interface IStreamingDevice : IDevice
     Task<bool> ConfirmSdCardLoggingStoppedAsync(CancellationToken cancellationToken) => Task.FromResult(false);
 
     /// <summary>
-    /// After <see cref="ConfirmSdCardLoggingStoppedAsync"/>: how long the device recorded, when it
-    /// ended the log by itself before the stop (a full card, or a card that failed or was taken out).
-    /// Null when it did not, or when the device does not say. Never throws. Downstream addition.
+    /// After <see cref="ConfirmSdCardLoggingStoppedAsync"/>: asks the device if the log is, or can be,
+    /// shorter than the recording. The device ends a log by itself (a full card, or a card that failed
+    /// or was taken out), and another program that connects ends it too. Null when nothing shows that,
+    /// or when the device does not say. Never throws. Downstream addition.
     /// </summary>
-    Task<TimeSpan?> FindEarlySdLogEndAsync(CancellationToken cancellationToken) => Task.FromResult<TimeSpan?>(null);
+    Task<ShortSdLog?> FindShortSdLogAsync(CancellationToken cancellationToken) => Task.FromResult<ShortSdLog?>(null);
 
     // @port: Daqifi.Desktop.Device.IStreamingDevice.RefreshSdCardFiles
     void RefreshSdCardFiles();

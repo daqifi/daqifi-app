@@ -64,7 +64,7 @@ public partial class DaqifiViewModel
         // The next run, or the notice's close button, ends the question: see DismissRecordingOutcome.
         _sdRecordingConfirmation?.Cancel();
         var cancellation = _sdRecordingConfirmation = new CancellationTokenSource();
-        _ = FollowSdRecordingAsync(closed.Devices, cancellation.Token, (confirmed, endedEarly) =>
+        _ = FollowSdRecordingAsync(closed.Devices, cancellation.Token, (confirmed, shortLog) =>
         {
             if (generation != _recordingOutcomeGeneration)
             {
@@ -73,11 +73,11 @@ public partial class DaqifiViewModel
 
             SetRecordingOutcome(
                 !confirmed ? SdCardNotConfirmedNotice
-                : endedEarly is { } early ? SdCardLogEndedEarlyNotice(early.Length, closed.Devices.Count > 1 ? early.Device.DeviceDisplayName : null)
+                : shortLog is { } log ? ShortSdCardLogNotice(log.Log, closed.Devices.Count > 1 ? log.Device.DeviceDisplayName : null)
                 : SdCardLogStoppedNotice(closed.Devices.Count, closed.Duration),
-                warning: !confirmed || endedEarly is not null,
+                warning: !confirmed || shortLog is not null,
                 session: null);
-            RecordingOutcomeDevice = endedEarly?.Device ?? closed.Devices[0];
+            RecordingOutcomeDevice = shortLog?.Device ?? closed.Devices[0];
         });
     }
 
@@ -96,39 +96,46 @@ public partial class DaqifiViewModel
     }
 
     /// <summary>
-    /// What the desktop's notice and the phone's status line say when the device ended the log by
-    /// itself before the stop. The time is at most what the log holds: the device waits 60 s for a
-    /// card that it can write to, and counts that time too.
+    /// What the desktop's notice and the phone's status line say when the log on the card is, or can
+    /// be, shorter than the recording. The time is at most what the log holds: the device waits 60 s
+    /// for a card that it can write to, and counts that time too. It has an "if", because the device
+    /// does not say whose log it counted. See <see cref="SdLogRun"/>.
     /// </summary>
     /// <param name="device">Its name, when more than one device logged.</param>
-    internal static string SdCardLogEndedEarlyNotice(TimeSpan recorded, string? device = null) =>
-        $"{device ?? "The device"} ended the log on its SD card by itself, before the stop. " +
-        $"The log holds at most the first {LoggingSession.FormatDuration(recorded)}. " +
-        "Check that the card is in the device and has free space. To get the log, open Logged Data, DAQiFi SD CARD.";
+    internal static string ShortSdCardLogNotice(ShortSdLog log, string? device = null)
+    {
+        const string where = "open Logged Data, DAQiFi SD CARD.";
+        return log.AtMost is { } atMost
+            ? $"The log on the SD card of {device ?? "the device"} ended before the stop. If no other program used the device, " +
+              $"the log holds at most the first {LoggingSession.FormatDuration(atMost)}: check that the card is in the device and has " +
+              $"free space. To get the log, {where}"
+            : $"The log on the SD card{(device is null ? "" : $" of {device}")} can be shorter than the recording: another program used the " +
+              $"device during that time, or the device could not write to the card. To check it, {where}";
+    }
 
     /// <summary>
     /// Hands <paramref name="onAnswer"/> whether every device confirmed the end of its log, and the
-    /// device whose log ended the earliest by itself, if one did. Never
+    /// device whose log can be the shortest, if one can be shorter than the recording. Never
     /// throws: it runs unawaited. As in <see cref="FollowRecordingSaveAsync"/>, the continuation
     /// comes back to the caller's thread.
     /// </summary>
     private static async Task FollowSdRecordingAsync(
         IReadOnlyList<IStreamingDevice> devices, CancellationToken cancellationToken,
-        Action<bool, (IStreamingDevice Device, TimeSpan Length)?> onAnswer)
+        Action<bool, (IStreamingDevice Device, ShortSdLog Log)?> onAnswer)
     {
         bool confirmed;
-        (IStreamingDevice Device, TimeSpan Length)? endedEarly = null;
+        (IStreamingDevice Device, ShortSdLog Log)? shortest = null;
         try
         {
             var answers = await Task.WhenAll(devices.Select(d => d.ConfirmSdCardLoggingStoppedAsync(cancellationToken)));
             confirmed = answers.All(answer => answer);
             if (confirmed)
             {
-                var lengths = await Task.WhenAll(devices.Select(d => d.FindEarlySdLogEndAsync(cancellationToken)));
-                endedEarly = devices.Zip(lengths)
-                    .Where(log => log.Second is not null)
-                    .Select(log => ((IStreamingDevice Device, TimeSpan Length)?)(log.First, log.Second!.Value))
-                    .MinBy(log => log!.Value.Length);
+                var logs = await Task.WhenAll(devices.Select(d => d.FindShortSdLogAsync(cancellationToken)));
+                shortest = devices.Zip(logs)
+                    .Where(pair => pair.Second is not null)
+                    .Select(pair => ((IStreamingDevice Device, ShortSdLog Log)?)(pair.First, pair.Second!.Value))
+                    .MinBy(pair => pair!.Value.Log.AtMost ?? TimeSpan.Zero);
             }
         }
         catch (Exception)
@@ -136,7 +143,7 @@ public partial class DaqifiViewModel
             confirmed = false;
         }
 
-        onAnswer(confirmed, endedEarly);
+        onAnswer(confirmed, shortest);
     }
 
     /// <summary>
