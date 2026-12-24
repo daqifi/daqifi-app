@@ -68,6 +68,30 @@ public sealed class LoggingManagerStreamRecorderTests : IDisposable
         _manager.HandleDeviceMessage(_channel, new DeviceMessage { DeviceName = "Nq1", DeviceSerialNo = Serial });
     }
 
+    /// <summary>
+    /// #1039, Codex review of #1042: the session row is saved on the UI thread, so a start must not wait
+    /// there for a rewrite that does not stop. It refuses and says why. A later start works, and it
+    /// holds the store only while its session opens.
+    /// </summary>
+    [Fact]
+    public async Task A_start_beside_a_rewrite_that_does_not_stop_is_refused_and_a_later_start_works()
+    {
+        var gate = new SessionStoreGate();
+        var recorder = new LoggingManagerStreamRecorder(() => _manager, () => _contexts, _ => _writer, TimeSpan.FromSeconds(5), gate);
+
+        using (var rewrite = gate.TryBeginRewrite())
+        {
+            Assert.NotNull(rewrite);
+            Assert.Equal(LoggingManagerStreamRecorder.WaitsForDeleteMessage, recorder.Start([_channel]));
+            Assert.False(_manager.Active);
+        }
+
+        Assert.Null(recorder.Start([_channel]));
+        Assert.True(_manager.Active);
+        Assert.False(gate.IsImportRunning, "The open recording must not keep the store claimed.");
+        await recorder.StopAsync().WaitAsync(TimeSpan.FromSeconds(20));
+    }
+
     [Fact]
     public async Task Stop_is_not_confirmed_until_the_paused_writer_commits_the_samples()
     {
