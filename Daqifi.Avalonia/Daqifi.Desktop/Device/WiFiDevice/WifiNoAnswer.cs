@@ -2,6 +2,7 @@ using System.Net.Sockets;
 using Daqifi.Core.Communication.Transport;
 using ChannelPopulationTimeoutException = Daqifi.Core.Device.ChannelPopulationTimeoutException;
 using DeviceNotConnectedException = Daqifi.Core.Device.DeviceNotConnectedException;
+using ScpiInitializationErrorException = Daqifi.Core.Device.ScpiInitializationErrorException;
 
 namespace Daqifi.Desktop.Device.WiFiDevice;
 
@@ -41,6 +42,25 @@ public static class WifiNoAnswer
         "wait 30 s, and connect again.";
 
     /// <summary>
+    /// The steps for a board that answered but did not complete the setup (<see cref="AnsweredProblem"/>).
+    /// </summary>
+    public const string AnsweredRecovery =
+        "Connect again. If this occurs again, switch the device off and then on, wait 30 s, and connect again.";
+
+    /// <summary>
+    /// What happened, when <paramref name="error"/> says that the board answered and the setup failed
+    /// after that; null for any other error. The network is good then, so no network advice.
+    /// </summary>
+    internal static string? AnsweredProblem(Exception? error) => error switch
+    {
+        ChannelPopulationTimeoutException { IsDeviceResponding: true } or
+        ChannelPopulationTimeoutException { UnreadableResponseLines: > 0 } =>
+            "The device answered but did not send a status that the app can read.",
+        ScpiInitializationErrorException => "The device returned an error during setup.",
+        _ => null,
+    };
+
+    /// <summary>
     /// Whether the last connect of <paramref name="device"/> ended because the board closed the
     /// connection during setup.
     /// </summary>
@@ -74,10 +94,10 @@ public static class WifiNoAnswer
     /// </summary>
     /// <remarks>
     /// A timeout that Core raises with what the board sent (it answered <c>*IDN?</c>, or it sent
-    /// lines that could not be read) is not this case: that board is not silent.
+    /// lines that could not be read) is not this case: that board is not silent. See
+    /// <see cref="AnsweredProblem"/>.
     /// </remarks>
     public static bool IsConnectFailure(IStreamingDevice? device) =>
         device is DaqifiStreamingDevice { LastConnectOpenedLink: true, LastConnectError: TimeoutException error }
-        && error is not ChannelPopulationTimeoutException { IsDeviceResponding: true }
-        && error is not ChannelPopulationTimeoutException { UnreadableResponseLines: > 0 };
+        && AnsweredProblem(error) is null;
 }
