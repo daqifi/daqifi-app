@@ -217,7 +217,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     {
         var state = ((SpectrumTask)task).State;
         Progress = state.Needed == 0 ? 1 : (double)state.Collected / state.Needed;
-        IsLosingSamples = state.LostOneIn > 0;
+        IsLosingSamples = state.Loss.IsRepeated;
         // With no picture, the message in its place says that samples are missing.
         IsFilling = state.IsFilling && state.Collected > 0 && !(IsLosingSamples && !HasResult);
         if (state.Frame is not null && !ReferenceEquals(state.Frame, Frame)) { _frameAt = _nowMs(); }
@@ -232,7 +232,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
             if (state.Collected > 0)
             {
                 Message = IsLosingSamples
-                    ? $"About 1 in {state.LostOneIn} samples is missing, and the spectrum needs {SpectrumTask.ShortestFrame} in a row. Try USB, a lower rate or fewer channels."
+                    ? $"{LossText(state.Loss.Share)}, and the spectrum needs {SpectrumTask.ShortestFrame} in a row. Try USB, a lower rate or fewer channels."
                     : $"The spectrum needs {SpectrumTask.ShortestFrame} samples. It has {state.Collected.ToString("N0", CultureInfo.CurrentCulture)}.";
             }
 
@@ -245,6 +245,13 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
         ShowNumbers(state.Frame);
         return true;
     }
+
+    private static string LossText(double? share) => share switch
+    {
+        null => "Samples are missing again and again",
+        < 0.1 => $"About 1 in {(1 / share.Value).ToString("N0", CultureInfo.CurrentCulture)} samples is missing",
+        _ => $"About {Math.Min(99, Math.Round(share.Value * 100))} % of the samples are missing",
+    };
 
     protected override void Clear()
     {

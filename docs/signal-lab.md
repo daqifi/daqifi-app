@@ -41,6 +41,7 @@ Five rules hold the design together:
 - An FFT needs samples at equal intervals. The device time of each sample gives the rate and shows a
   gap. A frame that contains a gap is not transformed: the view says how many samples it waits for. When gaps come
   again and again, it says that samples are missing and how old the picture is. The measurement below shows why.
+  The length of the gaps gives the share of the samples that is missing. When the clock jumps or the rate changes, it gives no number.
 - A peak is interpolated between bins, so the readout is finer than the bin width.
 - `Harmonics` tells how pure the largest peak is. THD has the harmonics to the tenth one or to half of the sample rate.
   A harmonic counts when it has 4 times the power of the noise beside it and of the side lobes at its place, and is less than

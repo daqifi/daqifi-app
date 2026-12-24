@@ -234,6 +234,22 @@ public sealed class SignalLabViewModelTests : IDisposable
         Assert.False(_lab.Spectrum.IsLosingSamples);
     }
 
+    /// <summary>A block of 100 samples comes, and the next 100 do not: that is half of them, and not one in a hundred.</summary>
+    [Fact]
+    public void Spectrum_CountsEachMissingSampleOfABurst()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        var key = _lab.SelectedSignal!.Key;
+        for (var block = 0; block < 30; block++) { Send(key, Signals.Sine(100, 1000, 50, 1), from: 1_000_000 + block * TimeSpan.TicksPerSecond / 5); }
+        Eventually(() => _lab.Spectrum.Message.StartsWith("About 49 % of the samples are missing, and", StringComparison.Ordinal));
+
+        // The clock goes back again and again: there is no number for that.
+        _lab.StartRun();
+        for (var block = 0; block < 3; block++) { Send(key, Signals.Sine(200, 1000, 50, 1), from: 900_000_000 - block * 100_000_000); }
+        Eventually(() => _lab.Spectrum.Message.StartsWith("Samples are missing again and again, and", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Selection_StaysOnItsChannel_WhenAnotherOneIsTurnedOff()
     {
