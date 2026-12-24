@@ -15,13 +15,42 @@
         </Flyout>
     </UserControl.Resources>
 
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+    </UserControl.Styles>
+
     <Border BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,1,0,0">
         <DockPanel>
-            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="14,4,6,4">
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" Margin="14,4,6,4">
                 <TextBlock Text="ALARMS"
                            FontSize="{DynamicResource FontSizeMicro}" FontWeight="SemiBold"
                            Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
-                <Button x:Name="AddButton" Grid.Column="1"
+                <!-- What an alarm does outside of the app. Only what this computer can do, and only with an alarm. -->
+                <Panel Grid.Column="1" IsVisible="{Binding !!Alarms.Count}">
+                    <StackPanel Orientation="Horizontal" DataContext="{Binding Signaling}">
+                        <Button Theme="{DynamicResource PlotIconButton}" IsVisible="{Binding CanPlaySound}"
+                                Command="{Binding ToggleSoundCommand}"
+                                AutomationProperties.AutomationId="AlarmSound"
+                                AutomationProperties.Name="{Binding SoundToolTip}"
+                                ToolTip.Tip="{Binding SoundToolTip}">
+                            <Panel>
+                                <i:Icon Value="mdi-volume-off" FontSize="16" Classes="tool" IsVisible="{Binding !IsSoundOn}"/>
+                                <i:Icon Value="mdi-volume-high" FontSize="16" Classes="tool on" IsVisible="{Binding IsSoundOn}"/>
+                            </Panel>
+                        </Button>
+                        <Button Theme="{DynamicResource PlotIconButton}" IsVisible="{Binding CanNotify}"
+                                Command="{Binding ToggleNotificationCommand}"
+                                AutomationProperties.AutomationId="AlarmNotification"
+                                AutomationProperties.Name="{Binding NotificationToolTip}"
+                                ToolTip.Tip="{Binding NotificationToolTip}">
+                            <Panel>
+                                <i:Icon Value="mdi-message-off-outline" FontSize="15" Classes="tool" IsVisible="{Binding !IsNotificationOn}"/>
+                                <i:Icon Value="mdi-message-alert-outline" FontSize="15" Classes="tool on" IsVisible="{Binding IsNotificationOn}"/>
+                            </Panel>
+                        </Button>
+                    </StackPanel>
+                </Panel>
+                <Button x:Name="AddButton" Grid.Column="2"
                         Theme="{DynamicResource PlotIconButton}"
                         Command="{Binding AddNewCommand}"
                         AutomationProperties.AutomationId="AddAlarm"
@@ -30,6 +59,9 @@
                     <i:Icon Value="mdi-plus" FontSize="16" Foreground="{DynamicResource TextSecondary}"/>
                 </Button>
             </Grid>
+            <TextBlock DockPanel.Dock="Top" Text="{Binding Signaling.Problem}" IsVisible="{Binding Signaling.HasProblem}"
+                       AutomationProperties.LiveSetting="Polite" Margin="14,0,14,6"
+                       FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource StatusAmber}" TextWrapping="Wrap"/>
             <labviews:AlarmList MaxHeight="150"/>
         </DockPanel>
     </Border>

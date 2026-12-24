@@ -42,6 +42,8 @@ internal static class Program
 
         LeaveInstallFolder();
 
+        // Before the views: the alarms of the signal lab show a switch only for what is here.
+        AlarmSignaler.Current = DesktopAlarmSignaler.Create();
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 
