@@ -24,6 +24,7 @@ public sealed record SignalLabSettings
     public int CaptureSamples { get; init; } = 1000;
     public int PercentBefore { get; init; } = 25;
     public IReadOnlyList<MathDefinition> Math { get; init; } = [];
+    public IReadOnlyList<AlarmDefinition> Alarms { get; init; } = [];
 }
 
 /// <summary>

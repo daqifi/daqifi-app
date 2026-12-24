@@ -64,6 +64,12 @@ internal static partial class HeadlessBench
         var channels = Enumerable.Range(0, 4).Select(IChannel (i) => device.AddAnalogInput(i)).ToArray();
         LabSender? sender = null;
         // An earlier run with the same output folder left its math channels.
+        while (lab.Alarms.Alarms.Count > 0)
+        {
+            lab.Alarms.BeginEditCommand.Execute(lab.Alarms.Alarms[0]);
+            lab.Alarms.DeleteCommand.Execute(null);
+        }
+
         while (lab.Math.Channels.Count > 0)
         {
             lab.Math.BeginEdit(lab.Math.Channels[0]);
@@ -148,6 +154,7 @@ internal static partial class HeadlessBench
             CheckLongestCapture();
 
             lab.IsOpen = false;
+            CheckAlarms(main, shell);
             CheckCursors(main, "LiveCursorsButton", shell.Plotter.Cursors, "live-cursors");
             main.Width = main.MinWidth;
             main.Height = main.MinHeight;
@@ -246,6 +253,28 @@ internal static partial class HeadlessBench
             shell.SignalLab.Capture.Cursors.IsOn = true;
             CheckPhoneSizes("cursors-");
             shell.SignalLab.Capture.Cursors.IsOn = false;
+            var alarms = shell.SignalLab.Alarms;
+            alarms.BeginAdd(shell.SignalLab.Signals[0]);
+            alarms.EditLevel = "3.4";
+            var form = new Window { Width = 300, Height = 330, Content = new AlarmsPhoneView { DataContext = alarms, Margin = new Thickness(15) } };
+            form.Show();
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            Capture(form, "lab-phone-alarm-editor");
+            alarms.SaveCommand.Execute(null);
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            Capture(form, "lab-phone-alarm-list");
+            form.Close();
+            Feed(9000, 9600);
+            var hasAlarm = PumpUntil(() => alarms.HasNotices, TimeSpan.FromSeconds(5));
+            host.Width = 384;
+            host.Height = 800;
+            shell.SignalLab.IsOpen = false;
+            PumpFor(TimeSpan.FromMilliseconds(500));
+            var notices = view.GetVisualDescendants().OfType<AlarmNotices>().Single();
+            Step(1, "LAB-LOOK", "phone-alarm", hasAlarm && notices.IsEffectivelyVisible && notices.Bounds.Height > 40,
+                $"\"{alarms.Notices.FirstOrDefault()?.Title}\"", Capture(host, "lab-phone-alarm"), 0);
+            alarms.DismissAllCommand.Execute(null);
+            shell.SignalLab.IsOpen = true;
 
             void CheckPhoneSizes(string tool)
             {
@@ -340,6 +369,45 @@ internal static partial class HeadlessBench
         var shot = Capture(main, $"lab-10-{name}");
         Step(1, "LAB-LOOK", name, cursors.B > before && cursors.First is { A: not "—", Mean: not "—" } && takes is > 10 and < 60,
             $"B went from {before:F3} to {cursors.B:F3}; {cursors.DeltaTime}, {cursors.Rate}; {cursors.Rows.Count} lines; the cursors take {takes} px of {overlay.Bounds.Width:F0}", shot, 0);
+    }
+
+    /// <summary>
+    /// Adds an alarm in the editor, sees its notice on the graph and in the notifications, and closes it.
+    /// The third signal goes past its limit 50 times in a second.
+    /// </summary>
+    private static void CheckAlarms(Window main, DaqifiViewModel shell)
+    {
+        var alarms = shell.SignalLab!.Alarms;
+        var before = shell.NotificationCount;
+        Press(main, "AddAlarm");
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        var view = main.GetVisualDescendants().OfType<AlarmsView>().First();
+        alarms.EditSignal = alarms.Signals[1];
+        alarms.EditLevel = "high";
+        alarms.SaveCommand.Execute(null);
+        PumpFor(TimeSpan.FromMilliseconds(200));
+        var hasRefused = alarms.IsEditorOpen && alarms.HasEditError;
+        alarms.EditLevel = "1.95";
+        alarms.EditHysteresis = "0.05";
+        PumpFor(TimeSpan.FromMilliseconds(200));
+        var form = view.OpenEditor is { } editor ? CaptureVisual(editor, "lab-11-alarm-editor") : null;
+        alarms.SaveCommand.Execute(null);
+        alarms.BeginAdd(alarms.Signals[3]);
+        alarms.EditLevel = "0.6";
+        alarms.EditKind = AlarmsViewModel.KindChoices[1];
+        alarms.SaveCommand.Execute(null);
+        var isActive = PumpUntil(() => alarms.IsAnyActive, TimeSpan.FromSeconds(5));
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        var shot = Capture(main, "lab-11-alarm");
+        var title = alarms.Notices.FirstOrDefault()?.Title;
+        var isPast = PumpUntil(() => !alarms.IsAnyActive, TimeSpan.FromSeconds(5));
+        PumpFor(TimeSpan.FromMilliseconds(200));
+        Capture(main, "lab-11-alarm-past");
+        Step(1, "LAB-LOOK", "alarm", hasRefused && isActive && isPast && alarms.Notices.Count == 1 && shell.NotificationCount == before + 1,
+            $"refused a text as the level: {hasRefused}; \"{title}\", then \"{alarms.Notices.FirstOrDefault()?.Title}\"; {alarms.Notices.Count} notice, {shell.NotificationCount - before} in the bell", shot ?? form, 0);
+        shell.NotificationList[^1].Dismiss?.Execute(null);
+        Pump();
+        Step(1, "LAB-LOOK", "alarm-dismiss", !alarms.HasNotices && shell.NotificationCount == before, "closed in the bell: it is gone from the graph too", null, 0);
     }
 
     /// <summary>The cursors on a recording: exact numbers for the short one, and estimates that say so for the long one.</summary>

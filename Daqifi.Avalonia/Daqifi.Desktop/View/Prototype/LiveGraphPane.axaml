@@ -834,6 +834,9 @@
                             VerticalAlignment="Top"
                             Margin="16,12"
                             Spacing="8">
+                <lab:AlarmNotices DataContext="{Binding SignalLab.Alarms}" HorizontalAlignment="Center"
+                                  MinWidth="300" MaxWidth="560"/>
+
                 <!-- No data from a streaming device (#1152). Over the top of the plot: the trace
                      stays, because the "time ago" axis counts back from the newest sample and so a
                      stopped stream still fills the window. -->
@@ -1036,8 +1039,11 @@
                     BorderThickness="1,0,0,0"
                     MinWidth="180"
                     MaxWidth="220">
-                <Grid RowDefinitions="Auto,*,Auto">
+                <Grid RowDefinitions="Auto,*,Auto,Auto">
 
+                    <lab:AlarmsView Grid.Row="3"
+                                    DataContext="{Binding SignalLab.Alarms}"
+                                    IsVisible="{Binding CanShow, FallbackValue=False}"/>
                     <lab:MathChannelsView Grid.Row="2"
                                           DataContext="{Binding SignalLab.Math}"
                                           IsVisible="{Binding CanShow, FallbackValue=False}"/>

@@ -57,5 +57,10 @@ public partial class DaqifiViewModel
 
     void ILoggingRunHost.RefreshCanToggleLogging() => RefreshCanToggleLogging();
 
-    void ILoggingRunHost.NotifyStreamingStopped() => DeviceLogsViewModel?.NotifyStreamingStopped();
+    void ILoggingRunHost.NotifyStreamingStopped()
+    {
+        DeviceLogsViewModel?.NotifyStreamingStopped();
+        // Here, not when IsLogging changes: after that one more sample can come and raise an alarm that never ends.
+        SignalLab?.EndRun();
+    }
 }

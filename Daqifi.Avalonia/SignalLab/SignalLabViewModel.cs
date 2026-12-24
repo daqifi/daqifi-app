@@ -22,6 +22,7 @@ public sealed class LabSignal
     public LabSignal(IChannel channel)
     {
         Source = channel;
+        Identity = new SignalKey(channel.DeviceSerialNo, channel.PhysicalName);
         _key = () => SignalKey.Of(channel);
         _name = () => channel.Name;
         // Volts, or nothing when a scale expression makes something else of them.
@@ -32,6 +33,7 @@ public sealed class LabSignal
     internal LabSignal(MathChannelViewModel channel, MathTask task)
     {
         Source = task;
+        Identity = task.Output;
         _key = () => task.Output;
         _name = () => channel.Name;
         _unit = () => string.Empty;
@@ -40,6 +42,9 @@ public sealed class LabSignal
 
     /// <summary>What the signal is made from. The same source is the same signal.</summary>
     public object Source { get; }
+
+    /// <summary>Its name between two runs of the app. It stays when the user gives the channel a new name.</summary>
+    public SignalKey Identity { get; }
 
     /// <summary>The key of its samples. It can change at the start of a run, after the user gave the channel a new name.</summary>
     public SignalKey Key => _key();
@@ -89,9 +94,11 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         Spectrum = new SpectrumViewModel(engine, settings, nowMs);
         Histogram = new HistogramViewModel(engine, settings, nowMs);
         Capture = new CaptureViewModel(engine, settings, nowMs, () => Signals);
+        Alarms = new AlarmsViewModel(engine, Signals);
         Tool = settings.Tool;
         IsOpen = settings.IsOpen;
         Math.Load(settings.Math);
+        Alarms.Load(settings.Alarms);
 
         // After the load, which must not write the file again.
         _store = store;
@@ -101,6 +108,8 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
             SyncSignals();
             Save();
         };
+        Math.Renamed += Alarms.Rename;
+        Alarms.Changed += Save;
     }
 
     public static IReadOnlyList<LabToolChoice> ToolChoices { get; } =
@@ -119,6 +128,9 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     public HistogramViewModel Histogram { get; }
 
     public CaptureViewModel Capture { get; }
+
+    /// <summary>The alarms work also while the panel is closed.</summary>
+    public AlarmsViewModel Alarms { get; }
 
     /// <summary>The analog channels that are on, and the math channels.</summary>
     public ObservableCollection<LabSignal> Signals { get; } = [];
@@ -184,6 +196,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         }
 
         if (SelectedSignal is null || !Signals.Contains(SelectedSignal)) { SelectedSignal = Signals.FirstOrDefault(); }
+        Alarms.Sync();
     }
 
     private void Save() => _store?.Save(new SignalLabSettings
@@ -196,10 +209,21 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         TriggerKind = Capture.Kind.Value, TriggerMode = Capture.Mode.Value,
         CaptureSamples = Capture.Samples.Value, PercentBefore = Capture.Before.Value,
         Math = [.. Math.Channels.Select(c => c.Definition)],
+        Alarms = [.. Alarms.Alarms.Select(a => a.Definition)],
     });
 
     /// <summary>Takes the newest result of the worker thread. On the UI thread, while the panel shows.</summary>
     public void Refresh() => Current.Refresh();
+
+    /// <summary>What needs a look some times in a second during a stream, also while the panel is closed.</summary>
+    public void RefreshAlways()
+    {
+        Math.Refresh();
+        Alarms.CheckKeys();
+    }
+
+    /// <summary>The stream stopped.</summary>
+    public void EndRun() => Alarms.EndRun();
 
     [RelayCommand]
     private void ToggleOpen() => IsOpen = !IsOpen;

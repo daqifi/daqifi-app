@@ -64,6 +64,16 @@ Four rules hold the design together:
 - On the live graph the cursors hold the picture, as Pause does. Follow live takes them away.
 - A long recording is not held in full. Its numbers have a `≈`, as the statistics of the visible range do.
 
+### The alarms
+
+- An alarm has a level, a side (above or below) and a hysteresis. It looks at each sample, so a pulse of
+  one sample raises it. It ends when the value came back past the level by the hysteresis.
+- The alarms work in each stream, also while the panel is closed and while another tab shows.
+- The notice is over the live graph and in the notifications. It is red while the signal is past the level
+  and amber after that. It stays until the user closes it, with the farthest value, the time and the count.
+- An alarm uses one entry in the notifications, however many times it comes.
+- An alarm on a channel that is off waits for the channel. The alarms are kept between runs of the app.
+
 ### Math channels
 
 - The text of a math channel uses the same reader as the SCALING box (`ScaleExpressionReader`), so

@@ -544,7 +544,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     public ObservableCollection<ChannelSeries> Series { get; } = [];
 
     /// <summary>The spectrum, which can show in place of the live trace (docs/signal-lab.md).</summary>
-    public SignalLabViewModel SignalLab { get; } = new(new SignalLabEngine());
+    public SignalLabViewModel SignalLab { get; } =
+        new(new SignalLabEngine(), store: SignalLabSettingsStore.CreateDefault()) { IsOpen = false };
 
     /// <summary>
     /// The time between two samples of the stream, in seconds: the sample period of the plot's
@@ -1651,6 +1652,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         ClearRecordingOutcome();
         _recordingStartedDuringStream = true;
+        // The recording gave a channel that was renamed during the stream its new name.
+        SignalLab.RefreshAlways();
         // A stream that has delivered nothing yet makes the recording wait for its first sample,
         // as a recording that starts with the stream does (#1069).
         IsWaitingForFirstSample = _hasPublishedSample?.Invoke() != true;
@@ -2075,6 +2078,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         IsWaitingForFirstSample = value && IsRecording && _hasPublishedSample?.Invoke() != true;
         if (!value)
         {
+            SignalLab.EndRun();
             // Put the requested rate back, in case something wrote the device rate during the
             // stream, so the device and the request agree again until the next start.
             if (_connected is { } device)

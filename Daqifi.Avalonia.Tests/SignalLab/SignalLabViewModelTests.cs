@@ -42,6 +42,25 @@ public sealed class SignalLabViewModelTests : IDisposable
         Assert.False(_engine.IsCollecting);
     }
 
+    [Fact]
+    public void Alarm_GoesWithItsMathChannel_WhenThatGetsAnotherName()
+    {
+        _lab.SetChannels(_channels);
+        _lab.Math.BeginAdd();
+        _lab.Math.EditFormula = "AI0 - AI1";
+        _lab.Math.SaveCommand.Execute(null);
+        _lab.Alarms.BeginAdd(_lab.Signals.Single(s => s.Name == "M1"));
+        _lab.Alarms.EditLevel = "3";
+        _lab.Alarms.SaveCommand.Execute(null);
+
+        _lab.Math.BeginEdit(_lab.Math.Channels[0]);
+        _lab.Math.EditName = "Power";
+        _lab.Math.SaveCommand.Execute(null);
+        var alarm = Assert.Single(_lab.Alarms.Alarms);
+        Assert.Equal(("Power", false), (alarm.Name, alarm.IsWaiting));
+        Assert.NotNull(alarm.Task);
+    }
+
     /// <summary>The capture has all the channels of the device, so it starts again when one goes on or off.</summary>
     [Fact]
     public void Capture_FollowsTheChannels()

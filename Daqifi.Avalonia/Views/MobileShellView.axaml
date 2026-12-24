@@ -493,6 +493,9 @@
 			<Setter Property="BorderBrush" Value="{DynamicResource TextPrimary}"/>
 		</Style>
 		<!-- The spectrum in place of the trace. A small window has room for REC and the result only. -->
+		<Style Selector="Button.alarmPill.active">
+			<Setter Property="Foreground" Value="{DynamicResource StatusRed}"/>
+		</Style>
 		<Style Selector="Button.labPill.on">
 			<Setter Property="Foreground" Value="{DynamicResource Accent}"/>
 		</Style>
@@ -902,6 +905,10 @@
 						</Border>
 					</Panel>
 				</Panel>
+				<!-- The alarms, over the trace or the lab and above the REC row. -->
+				<Panel IsVisible="{Binding IsStreaming}">
+					<lab:AlarmNotices DataContext="{Binding SignalLab.Alarms}" VerticalAlignment="Bottom" Margin="8,8,8,46" />
+				</Panel>
 				<!-- REC (#597), at the right of the plot's bottom strip, beside the sample count. The
 				     legend strip is along the top, and nothing covers the traces (#796). During a stream
 				     it is a button (#1144): a tap records the running stream from that moment, and a tap
@@ -917,12 +924,24 @@
 				     row, so the sample count in the strip ends before it too. -->
 				<Panel Classes="labPillHost" Classes.on="{Binding SignalLab.IsOpen}"
 				       Classes.noData="{Binding StallWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+					<StackPanel Orientation="Horizontal" IsVisible="{Binding IsStreaming}">
+					<Button x:Name="AlarmsPill" Classes="plotPill alarmPill" Margin="0,0,6,0"
+					        Classes.active="{Binding SignalLab.Alarms.IsAnyActive}"
+					        AutomationProperties.Name="Alarms">
+						<i:Icon Value="mdi-bell-outline" FontSize="16" />
+						<Button.Flyout>
+							<Flyout Placement="TopEdgeAlignedRight">
+								<lab:AlarmsPhoneView DataContext="{Binding SignalLab.Alarms}" Width="270" />
+							</Flyout>
+						</Button.Flyout>
+					</Button>
 					<Button Classes="plotPill labPill" Classes.on="{Binding SignalLab.IsOpen}"
 					        IsVisible="{Binding IsStreaming}" Margin="0,0,6,0"
 					        Click="OnSpectrumTapped"
 					        AutomationProperties.Name="Spectrum">
 						<i:Icon Value="mdi-chart-bell-curve" FontSize="16" />
 					</Button>
+					</StackPanel>
 				</Panel>
 				<Button Classes="plotPill livePill" IsVisible="{Binding #Plot.IsFrozen}" Margin="0,0,6,0"
 				        Click="OnResumeLiveTapped"
