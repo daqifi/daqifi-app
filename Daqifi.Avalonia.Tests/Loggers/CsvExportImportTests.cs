@@ -258,11 +258,12 @@ public sealed class CsvExportImportTests : IDisposable
     [InlineData("2026-11-01T01:30:00.0000000-06:00", -360)]
     [InlineData("2026-11-01T01:30:00.0000000-07:00", -420)]
     [InlineData("2026-07-01T12:00:00.0000000-06:00", -360)]
-    public async Task An_import_keeps_the_instant_of_the_file_for_the_next_export(string time, int minutes)
+    [InlineData("2026-11-01T01:00:00.0000000-07:00", -420, "2026-11-01T01:59:59.0000000-06:00,bad")] // not imported, before the change
+    public async Task An_import_keeps_the_instant_of_the_file_for_the_next_export(string time, int minutes, string badRow = "")
     {
         var denver = TimeZoneInfo.FindSystemTimeZoneById("America/Denver");
         var path = Path.Combine(_root, "autumn.csv");
-        File.WriteAllLines(path, ["Time,AI0 (V)", $"{time},1"]);
+        File.WriteAllLines(path, ["Time,AI0 (V)", badRow, $"{time},1"]);
 
         var result = await new SdCardSessionImporter(Contexts(), SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT, _log)
         {
