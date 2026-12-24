@@ -325,6 +325,8 @@ public partial class LoggingManager : ObservableObject
 
         if (hadSession && Session != null)
         {
+            // First: a crash after the stop did not cut the recording (#1181).
+            RecordingMarker.Release(Session.RecordingId);
             if (hadSamples)
             {
                 ListNewRecording(Session);
@@ -678,6 +680,7 @@ public partial class LoggingManager : ObservableObject
                 }
 
                 context.SaveChanges();
+                RecordingMarker.Hold(context.Database.GetDbConnection().DataSource, session.RecordingId.Value);
 
                 return new SessionRow(session, null, channels);
             }
@@ -1800,6 +1803,7 @@ public partial class LoggingManager : ObservableObject
     // @port: Daqifi.Desktop.Logger.LoggingManager.DeleteLoggingSessionIfPresent
     private void DeleteLoggingSessionIfPresent(LoggingSession session)
     {
+        RecordingMarker.Release(session.RecordingId);
         var listed = LoggingSessions.FirstOrDefault(s => s.RecordingId == session.RecordingId);
         if (listed != null)
         {
