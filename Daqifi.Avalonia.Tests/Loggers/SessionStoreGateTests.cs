@@ -41,6 +41,23 @@ public class SessionStoreGateTests
         Assert.NotNull(import);
     }
 
+    /// <summary>The phone reads its session list again at this event, so the import must be over then.</summary>
+    [Fact]
+    public void AnImport_SaysWhenItEnds_Once()
+    {
+        var gate = new SessionStoreGate();
+        var running = new List<bool>();
+        gate.ImportEnded += () => running.Add(gate.IsImportRunning);
+        var import = gate.TryBeginImport();
+        Assert.NotNull(import);
+        Assert.Empty(running);
+
+        import.Dispose();
+        import.Dispose();
+
+        Assert.Equal([false], running);
+    }
+
     [Fact]
     public void Imports_MayOverlap_AndTheStoreIsFreeOnlyWhenTheLastEnds()
     {
