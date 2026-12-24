@@ -181,6 +181,14 @@ internal sealed class LoggingDevices(
         {
             if (_selectedSdCardLogFormat != value)
             {
+                // A device reads the format when its log starts, and the Logging to Device panel shows
+                // this value. The box is disabled during a log, so this is the backstop.
+                if (host.IsLogging)
+                {
+                    OnPropertyChanged();
+                    return;
+                }
+
                 _selectedSdCardLogFormat = value;
                 foreach (var device in connectedDevices.ToList())
                 {

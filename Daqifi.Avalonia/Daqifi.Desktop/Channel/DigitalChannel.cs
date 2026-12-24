@@ -299,6 +299,19 @@ public class DigitalChannel : AbstractChannel
         OnPropertyChanged(nameof(IsPwmEnabled));
         OnPropertyChanged(nameof(PwmDutyCyclePercent));
     }
+
+    /// <summary>
+    /// Shows an output that the board now reports as an input as INPUT and LOW, which is what a
+    /// restarted board has. Sends nothing: an output must not come on again without the user.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    internal void ShowPinStateAfterRestart()
+    {
+        if (!IsOutput || Direction == ChannelDirection.Output) { return; }
+
+        HydrateIsDigitalOn(false);
+        RefreshCommandedState();
+    }
     #endregion
 
     #region Object Overrides

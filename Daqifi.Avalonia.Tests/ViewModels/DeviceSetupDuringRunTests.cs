@@ -141,6 +141,32 @@ public class DeviceSetupDuringRunTests : IDisposable
     }
 
     /// <summary>
+    /// Firmware 3.10.0 refuses a new name while the device streams, and the app does not read that
+    /// answer, so SAVE NAME said "Name saved" for a name that the device did not take.
+    /// </summary>
+    [Fact]
+    public async Task Save_name_is_disabled_and_refused_during_a_run()
+    {
+        _viewModel.PendingFriendlyName = "Rig A";
+        Assert.True(_viewModel.SetFriendlyNameCommand.CanExecute(null)); // Arrangement: no run.
+        _viewModel.IsLogging = true;
+
+        Assert.False(_viewModel.SetFriendlyNameCommand.CanExecute(null));
+        await _viewModel.SetFriendlyNameCommand.ExecuteAsync(null);
+
+        Assert.False(_viewModel.FriendlyNameApplied);
+        Assert.Equal("Stop streaming before you save the name.", _viewModel.FriendlyNameError);
+        Assert.NotEqual("Rig A", _device.FriendlyName);
+
+        _viewModel.IsLogging = false;
+
+        Assert.True(_viewModel.SetFriendlyNameCommand.CanExecute(null));
+        await _viewModel.SetFriendlyNameCommand.ExecuteAsync(null);
+        Assert.True(_viewModel.FriendlyNameApplied);
+        Assert.Null(_viewModel.FriendlyNameError);
+    }
+
+    /// <summary>
     /// The issue's second check, at the shell: UPDATE is disabled during a run, and executed anyway
     /// it says why. (The prompt that must not open is pinned on a real USB device in
     /// <c>FirmwareUpdateConfirmationTests</c>.)
@@ -184,10 +210,11 @@ public class DeviceSetupDuringRunTests : IDisposable
     [Fact]
     public void The_lock_is_announced_when_a_run_starts_and_ends()
     {
-        var raised = new Dictionary<string, int> { ["apply"] = 0, ["update"] = 0, ["wifi"] = 0 };
+        var raised = new Dictionary<string, int> { ["apply"] = 0, ["update"] = 0, ["wifi"] = 0, ["name"] = 0 };
         _viewModel.NetworkSettings.ApplyCommand.CanExecuteChanged += (_, _) => raised["apply"]++;
         _viewModel.Firmware.UploadFirmwareCommand.CanExecuteChanged += (_, _) => raised["update"]++;
         _viewModel.Firmware.UpdateWifiFirmwareOnlyCommand.CanExecuteChanged += (_, _) => raised["wifi"]++;
+        _viewModel.SetFriendlyNameCommand.CanExecuteChanged += (_, _) => raised["name"]++;
         var announced = new List<string?>();
         _viewModel.PropertyChanged += (_, e) => announced.Add(e.PropertyName);
 

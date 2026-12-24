@@ -128,6 +128,24 @@ public class LoggedDataPanePrototypeBindingTests
     }
 
     /// <summary>
+    /// A session that could not be read leaves none open, so the user clicked a session and read "NO
+    /// SESSION SELECTED". The same panel must say what occurred instead, with one text or the other.
+    /// </summary>
+    [Fact]
+    public void A_session_that_cannot_be_read_does_not_say_that_none_is_selected()
+    {
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var noSession = XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants()
+            .Single(element => element.Attribute(x + "Name")?.Value == "NoSessionOpenState");
+        string? ShownWith(string title) => noSession.Descendants()
+            .SingleOrDefault(element => element.Attribute("Text")?.Value == title)?
+            .Parent!.Attribute("IsVisible")?.Value;
+
+        Assert.Equal("{Binding DbLogger.SessionOpenFailed}", ShownWith("SESSION NOT LOADED"));
+        Assert.Equal("{Binding !DbLogger.SessionOpenFailed}", ShownWith("NO SESSION SELECTED"));
+    }
+
+    /// <summary>
     /// Issue #986: the segments said APP LOGS and DEVICE LOGS, which a new user reads as the app's
     /// diagnostic log. The empty state said "Start logging", but since #845 START records nothing;
     /// it must name the Live Graph's REC switch. The AutomationIds stay, so tests and tools still

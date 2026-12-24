@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Xml.Linq;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Core.Device.SdCard;
@@ -92,6 +93,42 @@ public sealed class LoggingDevicesTests : IDisposable
         Assert.All(new[] { first, second, later }, device => Assert.Equal(SdCardLogFormat.Csv, device.SdCardLogFormat));
         Assert.StartsWith("SelectedSdCardLogFormat", Assert.Single(seen), StringComparison.Ordinal);
         Assert.Empty(Announced(() => _shell.SelectedSdCardLogFormat = SdCardLogFormat.Csv));
+    }
+
+    /// <summary>
+    /// The Logging to Device panel shows <see cref="DaqifiViewModel.SelectedSdCardLogFormat"/>, and a
+    /// device reads the format only when its log starts. So a change during the log made the panel name
+    /// a format that the file does not have. After the stop the format can change again.
+    /// </summary>
+    [Fact]
+    public void DuringALog_TheFormatStaysTheFormatOfTheFile()
+    {
+        var device = Connect("Nq1-A");
+        _shell.SelectedLoggingMode = "Log to Device";
+        SdCardLogFormat? file = null;
+        device.OnCommand = command => { if (command == "StartSdCardLogging") { file = device.SdCardLogFormat; } };
+        _shell.IsRecording = true;
+        Assert.True(_shell.IsSdCardLoggingActive);
+        Assert.Equal(SdCardLogFormat.Protobuf, file);
+
+        var seen = Announced(() => _shell.SelectedSdCardLogFormat = SdCardLogFormat.Csv);
+
+        Assert.Equal(file, _shell.SelectedSdCardLogFormat);
+        Assert.StartsWith("SelectedSdCardLogFormat", Assert.Single(seen), StringComparison.Ordinal);
+
+        _shell.IsRecording = false;
+        _shell.SelectedSdCardLogFormat = SdCardLogFormat.Csv;
+        Assert.Equal(SdCardLogFormat.Csv, _shell.SelectedSdCardLogFormat);
+        Assert.Equal(SdCardLogFormat.Csv, device.SdCardLogFormat);
+    }
+
+    [Fact]
+    public void TheFormatBox_IsLockedDuringALog()
+    {
+        var box = XDocument.Parse(BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/DevicesPanePrototype.axaml"))
+            .Descendants().Single(e => e.Attributes().Any(a => a.Value == "SdCardFormatSelector"));
+
+        Assert.Equal("{Binding !Shell.IsLogging}", (string?)box.Attribute("IsEnabled"));
     }
 
     private RecordingStreamingDevice Connect(string serial)

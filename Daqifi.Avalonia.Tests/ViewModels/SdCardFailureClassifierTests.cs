@@ -534,6 +534,30 @@ public class SdCardFailureClassifierTests
         Assert.Contains("import could not finish", guidance, StringComparison.Ordinal);
     }
 
+    /// <summary>The phone has no "this computer", and it does not show the data folder of the app.</summary>
+    [Fact]
+    public void On_the_phone_a_storage_fault_names_the_phone()
+    {
+        foreach (var fault in new Exception[] { RealSqliteFull(), new SqliteException("disk I/O error", 10), DiskFullIOException() })
+        {
+            var failure = SdCardFailureClassifier.Classify(fault, onPhone: true);
+
+            Assert.Equal(failure, SdCardFailureClassifier.ClassifyLocalStorageFault(fault, onPhone: true));
+            foreach (var text in new[] { failure.StatusMessage, failure.Guidance })
+            {
+                Assert.Contains("this phone", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("computer", text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("disk", text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("folder", text, StringComparison.OrdinalIgnoreCase);
+            }
+
+            // Only the words differ, not what the failure is.
+            var onComputer = SdCardFailureClassifier.Classify(fault);
+            Assert.Equal(onComputer, failure with { StatusMessage = onComputer.StatusMessage, Guidance = onComputer.Guidance });
+            Storage_guidance_says_a_partial_session_may_remain(failure.Guidance);
+        }
+    }
+
     [Fact]
     public void A_device_fault_is_not_a_local_storage_fault()
     {
