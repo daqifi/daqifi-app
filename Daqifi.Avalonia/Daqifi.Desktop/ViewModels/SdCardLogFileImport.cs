@@ -86,7 +86,7 @@ internal sealed class SdCardLogFileImport(
             // SdCardSessionImporter — the parse is lazy, so the refusal surfaces mid-write — and
             // this line is the one that says what the user was told about it.
             logger.Warning(ex, $"SD card log file import refused: {parseFailure.Details}");
-            return Failed(parseFailure.BuildUserMessage());
+            return Failed(ex, parseFailure.BuildUserMessage());
         }
         catch (Exception ex) when (SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { } storageFault)
         {
@@ -104,7 +104,7 @@ internal sealed class SdCardLogFileImport(
                 logger.Error(ex, "Error importing SD card log file");
             }
 
-            return Failed(storageFault.Guidance);
+            return Failed(ex, storageFault.Guidance);
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException and not EndOfStreamException)
         {
@@ -112,12 +112,13 @@ internal sealed class SdCardLogFileImport(
             // reports its faults as above. So this is the picked file, at the first open or at a
             // later one, and it says nothing about what is in the file.
             logger.Warning(ex, "SD card log file import could not read the file");
-            return Failed(CannotReadFile);
+            return Failed(ex, CannotReadFile);
         }
         catch (Exception ex)
         {
             logger.Error(ex, "Error importing SD card log file");
             return Failed(
+                ex,
                 "Failed to import the selected file. Please verify the file is a valid SD card log file and try again.");
         }
         finally
@@ -132,5 +133,7 @@ internal sealed class SdCardLogFileImport(
         "The app could not read the file. If another program uses it, close that program and try again. " +
         "If not, make sure that the file is still there and that you have permission to open it.";
 
-    private static SdCardOutcome Failed(string message) => new("Import Failed", message, IsFailure: true);
+    /// <summary>Lists the part of the log that is saved, if any (#1478), and says so before why the import failed.</summary>
+    private SdCardOutcome Failed(Exception ex, string message) => new(
+        "Import Failed", SdCardImportReport.WithKeptPart(message, KeptImport.AddToList(ex, UiThread.App, logger)), IsFailure: true);
 }
