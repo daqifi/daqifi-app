@@ -352,6 +352,34 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     }
 
     /// <summary>
+    /// The first time of the session that is a valid clock reading, or null when it has none. The
+    /// session's time index, or the times of its chunks, give it without a scan.
+    /// </summary>
+    internal long? FirstTimestampTicks()
+    {
+        var last = DateTime.MaxValue.Ticks;
+        if (_inMemorySamples != null)
+        {
+            return _inMemorySamples.Where(s => s.TimestampTicks >= 0 && s.TimestampTicks <= last)
+                .Min(s => (long?)s.TimestampTicks);
+        }
+
+        using var context = _contextFactory.CreateDbContext();
+        context.Database.OpenConnection();
+        if (SampleChunkStore.ReadTotals(context.Database.GetDbConnection(), _session.ID).TryGetValue(_session.ID, out var chunked))
+        {
+            return chunked.FirstTicks; // The store refuses a sample whose time is not a clock reading.
+        }
+
+        return context.Samples
+            .AsNoTracking()
+            .Where(s => s.LoggingSessionID == _session.ID && s.TimestampTicks >= 0 && s.TimestampTicks <= last)
+            .OrderBy(s => s.TimestampTicks)
+            .Select(s => (long?)s.TimestampTicks)
+            .FirstOrDefault();
+    }
+
+    /// <summary>
     /// The column order <see cref="CsvExporter"/> writes (Core writes the columns in the order of
     /// <see cref="ISampleSource.Channels"/>): device name, then serial number, then the hardware
     /// place of the channel (<see cref="ChannelOrder.ByRecordedPlace"/>): analog before digital,

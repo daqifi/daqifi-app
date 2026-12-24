@@ -153,6 +153,23 @@ public sealed class ChunkedRecordingReadTests : IDisposable
         }
     }
 
+    /// <summary>A file has the UTC offset of the start of its recording, also after a daylight-saving change (#1488).</summary>
+    [Theory]
+    [InlineData(3, 8)]
+    [InlineData(11, 1)]
+    public void An_exported_file_across_a_change_of_the_clock_is_the_same(int month, int day)
+    {
+        var midnight = new DateTime(2026, month, day).Ticks;
+        Store(Device("S1", 0, 8, 2).Select((s, i) => Copy(s, later: midnight + i / 2 * TimeSpan.TicksPerHour - s.TimestampTicks)));
+        var denver = TimeZoneInfo.FindSystemTimeZoneById("America/Denver");
+        foreach (var average in new[] { 1, 2 })
+        {
+            var rows = Export(Rows, false, average, denver);
+            Assert.Equal(rows, Export(Chunks, false, average, denver));
+            Assert.NotEqual(rows, Export(Rows, false, average));
+        }
+    }
+
     [Fact]
     public async Task The_export_counts_and_cancels()
     {
@@ -282,9 +299,9 @@ public sealed class ChunkedRecordingReadTests : IDisposable
         context.Database.ExecuteSqlRaw(sql);
     }
 
-    private byte[] Export(int sessionId, bool relative, int average)
+    private byte[] Export(int sessionId, bool relative, int average, TimeZoneInfo? zone = null)
     {
-        var exporter = new OptimizedLoggingSessionExporter(_contexts) { LocalZone = TimeZoneInfo.Utc };
+        var exporter = new OptimizedLoggingSessionExporter(_contexts) { LocalZone = zone ?? TimeZoneInfo.Utc };
         var session = new LoggingSession { ID = sessionId };
         var file = Path.Combine(_directory, $"{sessionId}.csv");
         Assert.True(average == 1
