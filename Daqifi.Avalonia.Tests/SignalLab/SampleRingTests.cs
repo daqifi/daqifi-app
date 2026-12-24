@@ -82,4 +82,22 @@ public class SampleRingTests
         for (var n = 0; n < count; n++) { ring.Append(n * 10, n); }
         return ring;
     }
+
+    [Fact]
+    public void CopyBetween_FindsATimeInThePast_OfTheNewestRunOnly()
+    {
+        var ring = new SampleRing(64);
+        for (var n = 0; n < 40; n++) { ring.Append(1000 + n * 10, -1); }
+        for (var n = 0; n < 50; n++) { ring.Append(n * 10, n); }
+        var values = new double[20];
+        var ticks = new long[20];
+
+        Assert.Equal(6, ring.CopyBetween(100, 155, values, ticks));
+        Assert.Equal([10, 11, 12, 13, 14, 15], values[..6]);
+        Assert.Equal(100, ticks[0]);
+        // The run before it has these times, but it is another run.
+        Assert.Equal(0, ring.CopyBetween(1000, 1300, values, ticks));
+        Assert.Equal(490, ring.NewestTicks);
+        Assert.Null(new SampleRing(8).NewestTicks);
+    }
 }

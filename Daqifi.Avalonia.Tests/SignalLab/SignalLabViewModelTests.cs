@@ -42,6 +42,35 @@ public sealed class SignalLabViewModelTests : IDisposable
         Assert.False(_engine.IsCollecting);
     }
 
+    /// <summary>The capture has all the channels of the device, so it starts again when one goes on or off.</summary>
+    [Fact]
+    public void Capture_FollowsTheChannels()
+    {
+        _lab.SetChannels(_channels[..1]);
+        _lab.IsCapture = true;
+        _lab.IsOpen = true;
+        _lab.SetChannels(_channels);
+        _lab.Refresh();
+        for (var n = 0; n < 5000; n++)
+        {
+            foreach (var channel in _channels)
+            {
+                _engine.Log(new DataSample
+                {
+                    DeviceSerialNo = channel.DeviceSerialNo, ChannelName = channel.RecordedName, Value = System.Math.Sin(n / 50.0), TimestampTicks = 1_000_000 + n * 10_000L,
+                });
+            }
+        }
+
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            _now += 1000;
+            _lab.Refresh();
+            return _lab.Capture.Capture is not null;
+        }, TimeSpan.FromSeconds(10)));
+        Assert.Equal(3, _lab.Capture.Capture!.Traces.Count);
+    }
+
     [Fact]
     public void Selection_StaysOnItsChannel_WhenAnotherOneIsTurnedOff()
     {
@@ -111,6 +140,56 @@ public sealed class SignalLabViewModelTests : IDisposable
         Assert.False(_lab.Spectrum.HasResult);
     }
 
+    [Fact]
+    public void Capture_MeasuresTheSignal_AndHoldKeepsIt()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        _lab.IsCapture = true;
+        var wave = Signals.Sine(5000, 1000, 50, 2, dc: 1);
+        Send(_lab.SelectedSignal!.Key, wave);
+        Eventually(() => _lab.Capture.Frequency.Length > 0);
+        Assert.Equal("50.00 Hz", _lab.Capture.Frequency);
+        Assert.Equal("4.000 V", _lab.Capture.PeakToPeak);
+        Assert.Equal("TRIGGERED", _lab.Capture.Status);
+        Assert.Equal("Auto level", _lab.Capture.Summary);
+
+        _lab.Capture.ToggleRunCommand.Execute(null);
+        Assert.False(_lab.Capture.IsRunning);
+        Assert.Equal("HELD", _lab.Capture.Status);
+        var held = _lab.Capture.Capture;
+        Send(_lab.SelectedSignal!.Key, wave, 20_000_000 + 5000 * 10_000L);
+        for (var i = 0; i < 20; i++)
+        {
+            Thread.Sleep(10);
+            _lab.Refresh();
+        }
+
+        Assert.Same(held, _lab.Capture.Capture);
+    }
+
+    [Fact]
+    public void TriggerLevel_IsForgottenForAnotherSignal_AndAWrongNumberChangesNothing()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        _lab.IsCapture = true;
+        _lab.Capture.LevelText = "1.25";
+        Assert.Equal((1.25, "1.250 V"), (_lab.Capture.Level, _lab.Capture.Summary));
+        _lab.Capture.LevelText = "abc";
+        Assert.Equal(1.25, _lab.Capture.Level);
+
+        // Another tool and back is still the same signal.
+        _lab.IsSpectrum = true;
+        _lab.IsCapture = true;
+        Assert.Equal(1.25, _lab.Capture.Level);
+
+        _lab.SelectedSignal = _lab.Signals[1];
+        Assert.Null(_lab.Capture.Level);
+        _lab.Capture.LevelText = "";
+        Assert.Null(_lab.Capture.Level);
+    }
+
     /// <summary>A tool that does not show must cost nothing, and a button that goes off must not choose a tool.</summary>
     [Fact]
     public void OnlyTheToolThatShows_LooksAtTheSignal()
@@ -139,14 +218,14 @@ public sealed class SignalLabViewModelTests : IDisposable
         Eventually(() => _lab.Spectrum.HasResult);
     }
 
-    private void Send(SignalKey key, double[] values)
+    private void Send(SignalKey key, double[] values, long from = 1_000_000)
     {
         for (var n = 0; n < values.Length; n++)
         {
             _engine.Log(new DataSample
             {
                 DeviceSerialNo = key.DeviceSerial, ChannelName = key.Name, Value = values[n],
-                TimestampTicks = 1_000_000 + n * TimeSpan.TicksPerSecond / 1000,
+                TimestampTicks = from + n * TimeSpan.TicksPerSecond / 1000,
             });
         }
     }

@@ -19,6 +19,10 @@ public sealed record SignalLabSettings
     public bool IsDecibels { get; init; } = true;
     public bool IsLogFrequency { get; init; }
     public int HistogramSeconds { get; init; } = 10;
+    public TriggerKind TriggerKind { get; init; }
+    public TriggerMode TriggerMode { get; init; }
+    public int CaptureSamples { get; init; } = 1000;
+    public int PercentBefore { get; init; } = 25;
     public IReadOnlyList<MathDefinition> Math { get; init; } = [];
 }
 

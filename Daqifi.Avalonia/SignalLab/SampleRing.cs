@@ -27,6 +27,12 @@ public sealed class SampleRing
     /// <summary>How many samples were written since the start.</summary>
     public long Written => Volatile.Read(ref _written);
 
+    /// <summary>How many samples it can hold.</summary>
+    public int Capacity
+    {
+        get { lock (_gate) { return _values.Length; } }
+    }
+
     public void Append(long ticks, double value)
     {
         lock (_gate)
@@ -84,6 +90,46 @@ public sealed class SampleRing
             position += count;
             return count;
         }
+    }
+
+    /// <summary>Copies the samples from number <paramref name="position"/> on. False when some of them are gone or not there yet.</summary>
+    public bool TryCopyAt(long position, Span<double> values, Span<long> ticks)
+    {
+        lock (_gate)
+        {
+            if (position < 0 || position < _written - _values.Length || position + values.Length > _written) { return false; }
+            Copy(position, values.Length, values, ticks);
+            return true;
+        }
+    }
+
+    /// <summary>The time of the newest sample, or null for an empty ring.</summary>
+    public long? NewestTicks
+    {
+        get { lock (_gate) { return _written == 0 ? null : _ticks[(int)((_written - 1) & (_ticks.Length - 1))]; } }
+    }
+
+    /// <summary>
+    /// Copies the samples from <paramref name="fromTicks"/> to <paramref name="toTicks"/> of the newest run,
+    /// the oldest first. Returns how many there were.
+    /// </summary>
+    public int CopyBetween(long fromTicks, long toTicks, Span<double> values, Span<long> ticks)
+    {
+        lock (_gate)
+        {
+            var oldest = Math.Max(0, _written - _values.Length);
+            var end = _written;
+            while (end > oldest && TickAt(end - 1) > toTicks && (end == _written || TickAt(end - 1) < TickAt(end))) { end--; }
+            if (end == oldest || TickAt(end - 1) > toTicks) { return 0; }
+            var start = end;
+            while (start > oldest && end - start < values.Length && TickAt(start - 1) >= fromTicks
+                && (start == end || TickAt(start - 1) < TickAt(start))) { start--; }
+            var count = (int)(end - start);
+            Copy(start, count, values, ticks);
+            return count;
+        }
+
+        long TickAt(long position) => _ticks[(int)(position & (_ticks.Length - 1))];
     }
 
     private void Copy(long from, int count, Span<double> values, Span<long> ticks)

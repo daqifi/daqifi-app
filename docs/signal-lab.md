@@ -45,6 +45,17 @@ Four rules hold the design together:
 - The white curve is the normal distribution with the same mean and deviation. Bars that leave the curve
   show that the variation is more than noise.
 
+### The triggered capture
+
+- The detector looks at each sample, so an edge is not lost. The rings hold the past, so the samples from
+  before the trigger are there when it fires.
+- After an edge the signal must go back past the level by the hysteresis before the next one counts.
+  Without a level the trigger uses the middle of the signal, and 5 % of its height as the hysteresis. It
+  follows the signal while it waits, so it also finds a pulse after a flat line.
+- The time zero is the place where the signal meets the level, interpolated between two samples.
+- A capture never joins two runs, and it has only the channels of one device: two devices have two clocks.
+- When the signal fires faster than the user can see, some triggers are left out, but no picture is old.
+
 ### Math channels
 
 - The text of a math channel uses the same reader as the SCALING box (`ScaleExpressionReader`), so
