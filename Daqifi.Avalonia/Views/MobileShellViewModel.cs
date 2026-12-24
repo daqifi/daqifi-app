@@ -2352,6 +2352,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 if (!Volatile.Read(ref published)) { Volatile.Write(ref published, true); }
                 if (sender is not IChannel { IsOutput: false } channel
                     || !seriesByInput.TryGetValue((channel.Type, channel.Index), out var series)) { return; }
+                if (sample.IsScaled) { series.ScaledDecimals = sample.ScaledDecimals; }
                 var ticks = sample.TimestampTicks;
                 var start = Interlocked.CompareExchange(ref origin, ticks, long.MinValue);
                 if (start == long.MinValue) { start = ticks; }
