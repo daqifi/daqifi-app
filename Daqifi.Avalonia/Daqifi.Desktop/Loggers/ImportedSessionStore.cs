@@ -95,6 +95,29 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
             .FirstOrDefault();
     }
 
+    /// <summary>
+    /// The logs on the SD card of the device <paramref name="serial"/> that a complete session holds (#1286):
+    /// the path on the card, and the time in the name, which is the start of the session. A session from before
+    /// the app kept the log of a session, and one of a log with no time in its name, is not in it.
+    /// </summary>
+    internal IReadOnlySet<(string Path, DateTime Start)> CompleteImportsFrom(string serial)
+    {
+        // Two devices that state no serial are not known to be one device.
+        if (!DeviceSerials.NamesADevice(serial))
+        {
+            return new HashSet<(string Path, DateTime Start)>();
+        }
+
+        using var context = loggingContext.CreateDbContext();
+        return context.Sessions
+            .Where(s => s.Status == SessionStatus.Complete && s.SourceLogPath != null)
+            .Select(s => new { s.SourceDeviceSerial, s.SourceLogPath, s.SessionStart })
+            .AsEnumerable()
+            .Where(s => DeviceSerials.SameDevice(s.SourceDeviceSerial, serial))
+            .Select(s => (s.SourceLogPath!, s.SessionStart))
+            .ToHashSet();
+    }
+
     /// <summary>Commits <paramref name="batch"/> and what it changes in the session, in one transaction.</summary>
     /// <param name="session">The session the import created.</param>
     /// <param name="batch">The samples.</param>

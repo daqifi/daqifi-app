@@ -28,6 +28,32 @@ public class ImportAllSummaryTests
         Assert.Equal("Imported 4 of 4 files.", summary);
     }
 
+    /// <summary>The count of the logs that are already imported (#1286) comes before the reason for a stop.</summary>
+    [Theory]
+    [InlineData(1, "Imported 0 of 4 files. Skipped 1 file that is already imported.")]
+    [InlineData(82, "Imported 0 of 4 files. Skipped 82 files that are already imported.")]
+    public void The_files_that_are_already_imported_are_counted(int count, string expected)
+    {
+        var outcome = new ImportAllOutcome { TotalCount = 4, AlreadyImportedCount = count, DisconnectedMidBatch = true };
+
+        var report = SdCardImportReport.DescribeImportAll(outcome);
+
+        Assert.StartsWith(expected + "\n\nImport stopped early", report.Message, StringComparison.Ordinal);
+        Assert.Equal("Import Stopped", report.Title);
+    }
+
+    [Theory]
+    [InlineData(1, "The file is already imported.")]
+    [InlineData(82, "All 82 files are already imported.")]
+    public void With_nothing_left_to_import_the_report_says_so(int count, string expected)
+    {
+        var report = SdCardImportReport.DescribeImportAll(new ImportAllOutcome { TotalCount = 0, AlreadyImportedCount = count });
+
+        Assert.Equal("Nothing to Import", report.Title);
+        Assert.Equal(expected + " To import a file again, use the Import button on its row.", report.Message);
+        Assert.False(report.IsFailure || report.IsWarning);
+    }
+
     /// <summary>
     /// A file can import successfully and still owe the user a word — readings that were NaN and
     /// had to be left out (#412). That is not a skip: the file imported and is counted, so it gets
