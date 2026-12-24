@@ -20,7 +20,7 @@ internal enum ConversionResult
     /// <summary>The app needed the database. The recording did not change, and the next call goes on with its copy.</summary>
     Paused,
 
-    /// <summary>It is not there, it has no saved end, or something writes to it or converts it.</summary>
+    /// <summary>It is not there, it has no saved end, something writes to it or converts it, or <see cref="PreviousSessionImport"/> needs its rows.</summary>
     NotFinished,
 
     /// <summary>The disk does not have space for a second copy of it.</summary>
@@ -73,7 +73,8 @@ internal sealed class RecordingConverter(IDbContextFactory<LoggingContext> conte
     {
         using var context = contexts.CreateDbContext();
         var session = context.Sessions.AsNoTracking().FirstOrDefault(s => s.ID == sessionId);
-        if (session is not { RecordingId: not null, SampleCount: > 0 } || session.Status == SessionStatus.Importing)
+        if (session is not { RecordingId: not null, SampleCount: > 0 } || session.Status == SessionStatus.Importing
+            || session.PreviousFirstSampleId is not null)
         {
             return ConversionResult.NotFinished;
         }
