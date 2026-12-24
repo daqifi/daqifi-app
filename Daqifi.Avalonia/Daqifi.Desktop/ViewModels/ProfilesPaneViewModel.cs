@@ -1236,7 +1236,16 @@ public partial class ProfilesPaneViewModel : ObservableObject
         SelectedProfile = null;
         CloseDrawer();
 
-        if (!LoggingManager.Instance.UnsubscribeProfile(profile))
+        // The delete also empties the channel list, but the channels that the user turned on by hand
+        // stay on at the board. Put them back, or the next recording does not have them.
+        var turnedOn = LoggingManager.Instance.SubscribedChannels;
+        var deleted = LoggingManager.Instance.UnsubscribeProfile(profile);
+        foreach (var channel in turnedOn)
+        {
+            LoggingManager.Instance.Subscribe(channel);
+        }
+
+        if (!deleted)
         {
             ShowError(profile, ProfileWriteFailureMessage("delete this profile"));
         }
@@ -1472,7 +1481,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// </summary>
     private static string ProfileWriteFailureMessage(string attempt) =>
         $"Could not {attempt} — the profiles file could not be written. " +
-        "Check that you have permission to write it and that the disk is not full, then try again.";
+        "Check that you have permission to write it and that the storage is not full, then try again.";
 
     /// <summary>
     /// What the app notification says when the pane closed on an edit it could not write. The

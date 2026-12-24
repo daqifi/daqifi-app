@@ -1,7 +1,9 @@
 using System.Reflection;
+using System.Text;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Messages;
+using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Device;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
@@ -24,7 +26,7 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// </summary>
 /// <remarks>
 /// The real shell, sheet and Channels tab (with the shell as its host, as on the phone) over the
-/// app's device wrapper and a real Core device on a transport that never answers. The app
+/// app's device wrapper and a real Core device on a transport that answers only the error count. The app
 /// services are set up, because the run state is the process-wide <see cref="LoggingManager"/>.
 /// The device half of the start is replaced through <see cref="MobileShellViewModel.RunDeviceStart"/>,
 /// because a real start waits for the device to answer.
@@ -34,7 +36,11 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
 {
     private const int AnalogPorts = 4;
 
-    private readonly CapturingTransport _transport = new();
+    private readonly ScriptedReplyTransport _transport;
+
+    /// <summary>What the board answers to the question after a stop: how many errors it has.</summary>
+    private volatile string _errorCount = "0";
+
     private readonly CoreStreamingDevice _core;
     private readonly ShellTestDevice _device;
     private readonly MobileShellViewModel _shell = new() { ChannelSets = new() };
@@ -43,6 +49,12 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
     public MobileDeviceLogChannelLockTests()
     {
         Daqifi.Desktop.App.InitializeMobile();
+        var countQuery = ScpiMessageProducer.GetSystemErrorCount.Data.Trim();
+        _transport = new ScriptedReplyTransport(command =>
+            command == countQuery ? Encoding.ASCII.GetBytes(_errorCount + "\r\n") : null)
+        {
+            IsUsbConnection = true,
+        };
         _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
         _core.Connect();
         _core.PopulateChannelsFromStatus(new DaqifiOutMessage
@@ -70,7 +82,6 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
         }
         try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
         try { LoggingManager.Instance.CurrentMode = LoggingMode.Stream; } catch { /* best-effort cleanup */ }
-        _transport.CloseStream();
         _core.Dispose();
         _transport.Dispose();
     }
@@ -266,6 +277,64 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
 
         Assert.False(_shell.IsLoggingToDevice, _shell.Status);
         AssertUnlocked();
+    }
+
+    /// <summary>
+    /// Core only queues the stop. With the cable out it never reaches the board, which can log on
+    /// with its own supply, so the shell must not say that the log stopped.
+    /// </summary>
+    [Fact]
+    public async Task A_stop_that_the_device_did_not_get_does_not_say_that_the_log_stopped()
+    {
+        StartLogFromTheSheet();
+        var failedSends = 0;
+        _core.SendFailed += (_, _) => Interlocked.Increment(ref failedSends);
+        _transport.FailsWrites = true;
+
+        _shell.StreamToggleCommand.Execute(null);
+        await Eventually.True(() => Volatile.Read(ref failedSends) > 0);
+
+        Assert.DoesNotContain("Logging stopped", _shell.Status, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stop_says_that_the_log_stopped_when_the_device_confirms_it()
+    {
+        StartLogFromTheSheet();
+
+        _shell.StreamToggleCommand.Execute(null);
+
+        await Eventually.True(() => _shell.Status.StartsWith("Logging stopped. ", StringComparison.Ordinal), saw: () => _shell.Status);
+    }
+
+    /// <summary>For example "SD off" refused, because the card was still busy.</summary>
+    [Fact]
+    public async Task A_stop_that_the_device_does_not_confirm_says_so()
+    {
+        StartLogFromTheSheet();
+        _errorCount = "1";
+
+        _shell.StreamToggleCommand.Execute(null);
+
+        await Eventually.True(() => _shell.Status == DaqifiViewModel.SdCardNotConfirmedNotice, saw: () => _shell.Status);
+    }
+
+    /// <summary>The answer about the last log must not replace what the next start says.</summary>
+    [Fact]
+    public async Task A_start_during_the_question_ends_it()
+    {
+        StartLogFromTheSheet();
+        _errorCount = "";
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.Equal(DaqifiViewModel.StoppingSdCardLogNotice, _shell.Status);
+        var question = _shell.DeviceLogStopConfirmation;
+
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.True(_shell.IsLoggingToDevice, _shell.Status);
+        var running = _shell.Status;
+        await question.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(running, _shell.Status);
     }
 
     /// <summary>A disconnect during the log ends the run state too, so the tab does not stay locked.</summary>

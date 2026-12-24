@@ -92,6 +92,10 @@ public class LivePlotAxesTests
     [InlineData(75.0, 0.5, 76.0, "1:15.0")]
     [InlineData(119.999, 0.01, 121.0, "2:00.00")]
     [InlineData(3725.5, 0.5, 3726.0, "1:02:05.5")]
+    // After a day the hours go on, as in the REC timer.
+    [InlineData(86399.0, 60.0, 86410.0, "23:59:59")]
+    [InlineData(90123.0, 60.0, 90130.0, "25:02:03")]
+    [InlineData(90123.5, 0.5, 90130.0, "25:02:03.5")]
     public void A_time_label_is_seconds_in_the_first_minute_then_minutes_and_seconds(
         double seconds, double step, double windowEnd, string expected) =>
         Assert.Equal(expected, LivePlot.FormatElapsed(seconds, step, windowEnd, CultureInfo.InvariantCulture));

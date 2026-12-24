@@ -36,6 +36,8 @@ internal static partial class HeadlessBench
             RunDisconnectMidStreamRow),
         new("mode-change-mid-session", "LOG-MODE", "the LOGGING MODE buttons work, and are locked during a session",
             RunModeChangeMidSessionRow),
+        new("rec-refused", "REC-REFUSED", "the REC switch goes back to off when the app refuses to record",
+            RunRecRefusedRow),
         new("name-refused", "DEV-NAME", "a bad device name is refused, and nothing goes to the device",
             RunNameRefusedRow),
         new("plot-ingest", "GRAPH-INGEST", "the thread of the device never waits for the plot",
