@@ -293,8 +293,8 @@ public sealed class CaptureTask : LabTask
         if (!ring.TryCopyAt(at - _settings.SamplesBefore, values, ticks) || !IsOneRun(ticks)) { return null; }
         var trigger = ticks[_settings.SamplesBefore];
         var before = _settings.SamplesBefore > 0 ? trigger - ticks[_settings.SamplesBefore - 1] : 0;
-        var zero = trigger - fraction * before;
-        var traces = new List<CaptureTrace> { new(Signal, SecondsFrom(zero, ticks), values) };
+        var early = fraction * before;
+        var traces = new List<CaptureTrace> { new(Signal, CaptureTrace.SecondsFrom(trigger, early, ticks), values) };
         foreach (var other in _others)
         {
             var itsRing = engine.RingOf(other);
@@ -305,7 +305,7 @@ public sealed class CaptureTask : LabTask
             var itsTicks = new long[values.Length];
             var count = itsRing.CopyBetween(ticks[0], ticks[^1], itsValues, itsTicks);
             if (count < 2) { continue; }
-            traces.Add(new CaptureTrace(other, SecondsFrom(zero, itsTicks.AsSpan(0, count)), count == itsValues.Length ? itsValues : itsValues[..count]));
+            traces.Add(new CaptureTrace(other, CaptureTrace.SecondsFrom(trigger, early, itsTicks.AsSpan(0, count)), count == itsValues.Length ? itsValues : itsValues[..count]));
         }
 
         return new Capture(Signal, trigger, isTriggered, _detector?.Level ?? double.NaN, _hysteresis, traces);
@@ -323,13 +323,6 @@ public sealed class CaptureTask : LabTask
 
         var rest = ticks.Length < 3 ? longest : (ticks[^1] - ticks[0] - longest) / (ticks.Length - 2);
         return longest <= 20 * rest;
-    }
-
-    private static double[] SecondsFrom(double zero, ReadOnlySpan<long> ticks)
-    {
-        var seconds = new double[ticks.Length];
-        for (var i = 0; i < seconds.Length; i++) { seconds[i] = (ticks[i] - zero) / TimeSpan.TicksPerSecond; }
-        return seconds;
     }
 
     private void SetStatus(CaptureStatus status)

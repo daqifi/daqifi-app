@@ -67,6 +67,16 @@ public sealed class CaptureTests : IDisposable
         Assert.Equal(isKnown ? hertz : double.NaN, frequency, 0.5);
     }
 
+    /// <summary>At this phase each second cycle has no sample past the hysteresis. This gave 200 Hz.</summary>
+    [Fact]
+    public void Frequency_WhenEachSecondCycleIsMissed_IsNotKnown()
+    {
+        double[] seconds = [.. Enumerable.Range(0, 1000).Select(n => n / 1000.0)];
+        double[] values = [.. seconds.Select(t => Math.Sin(2 * Math.PI * 400 * t - Math.PI / 10))];
+        var (lowest, highest) = (values.Min(), values.Max());
+        Assert.True(double.IsNaN(CycleTiming.Frequency(seconds, values, (lowest + highest) / 2, (highest - lowest) / 5)));
+    }
+
     [Fact]
     public void Detector_DoesNotFireOnASampleThatIsNotANumber() =>
         Assert.Equal([3], All(new TriggerDetector(TriggerKind.Rising, 1, 0), [0, double.NaN, 0, 2]));

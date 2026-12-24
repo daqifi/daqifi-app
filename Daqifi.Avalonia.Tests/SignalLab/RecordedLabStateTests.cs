@@ -12,7 +12,11 @@ public sealed class RecordedLabStateTests : IDisposable
     private static readonly SignalKey Second = new("SN1", "AI1");
     private readonly string _path = Path.Combine(Path.GetTempPath(), $"recorded-lab-{Guid.NewGuid():N}.json");
 
-    public void Dispose() => File.Delete(_path);
+    public void Dispose()
+    {
+        File.Delete(_path);
+        File.Delete(_path + ".lock");
+    }
 
     [Fact]
     public async Task EachRecording_HasItsOwnSettings_AlsoAfterANewStart()
@@ -113,6 +117,21 @@ public sealed class RecordedLabStateTests : IDisposable
         Assert.Null(read.Of(ids[0]));
         Assert.All(ids[1..], id => Assert.NotNull(read.Of(id)));
         Assert.Equal((ids[2], RecordedTool.Limits), (read.Newest!.Recording, read.Newest.Tool));
+    }
+
+    /// <summary>Two copies of the app are open. Each one saves another recording, and none may lose that of the other.</summary>
+    [Fact]
+    public void TwoCopiesOfTheApp_KeepTheRecordingsOfEachOther()
+    {
+        var (one, two) = (new RecordedLabStore(_path), new RecordedLabStore(_path));
+        var (a, b) = (new RecordedLabState { Recording = Guid.NewGuid(), LimitLevel = 1.25 }, new RecordedLabState { Recording = Guid.NewGuid(), LimitLevel = 2.25 });
+        Assert.Null(one.Newest);
+        Assert.Null(two.Newest);
+        one.Save(a);
+        two.Save(b);
+        one.Save(a with { LimitLevel = 1.5 });
+        var read = new RecordedLabStore(_path);
+        Assert.Equal((1.5, 2.25), (read.Of(a.Recording)?.LimitLevel, read.Of(b.Recording)?.LimitLevel));
     }
 
     [Theory]

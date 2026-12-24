@@ -110,9 +110,8 @@ public sealed partial class LimitsViewModel(Func<SignalKey, AlarmDefinition?> al
             return;
         }
 
-        // The times have as many digits as the samples are apart.
-        var samples = limits.Samples;
-        var interval = (samples.LastTicks - samples.FirstTicks) / (samples.Count - 1.0) / TimeSpan.TicksPerMillisecond;
+        // The digits tell the two nearest samples from each other. The mean interval has the gaps in it, so it is too long.
+        var interval = search.ShortestInterval / (double)TimeSpan.TicksPerMillisecond;
         var last = Selected?.Event.FromTicks;
         Rows = [.. search.Events.Select(RowOf)];
         // The user moved the level a little: the same event is still the one to look at.
