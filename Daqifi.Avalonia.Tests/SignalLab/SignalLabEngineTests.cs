@@ -110,6 +110,37 @@ public class SignalLabEngineTests
         }
     }
 
+    /// <summary>
+    /// The stream stopped between the two samples of a frame. The clock of the next one starts at zero, so
+    /// that sample must not hold back the new ones. All values of the old run are there when EndRun returns.
+    /// </summary>
+    [Fact]
+    public void MathChannel_IsDoneWithTheLastRun_BeforeTheNextOne()
+    {
+        for (var run = 0; run < 20; run++)
+        {
+            using var engine = new SignalLabEngine();
+            var results = new ConcurrentQueue<DataSample>();
+            engine.MathSampleReady = results.Enqueue;
+            engine.Add(Math2("AI0 + AI1"));
+            for (var n = 1000; n < 3000; n++)
+            {
+                Send(engine, "AI0", n, 1);
+                Send(engine, "AI1", n, 1);
+            }
+
+            Send(engine, "AI0", 9000, 1);
+            engine.EndRun();
+            Assert.Equal(2000, results.Count);
+
+            engine.StartRun();
+            Send(engine, "AI0", 0, 5);
+            Send(engine, "AI1", 0, 5);
+            Eventually(() => results.Count == 2001);
+            Assert.Equal(10, results.Last().Value);
+        }
+    }
+
     [Fact]
     public void RemovedMathChannel_GivesNoMoreValues()
     {

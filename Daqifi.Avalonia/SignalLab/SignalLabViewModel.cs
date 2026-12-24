@@ -191,6 +191,13 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     /// <summary>Takes the newest result of the worker thread. On the UI thread, while the panel shows.</summary>
     public void Refresh() => Current.Refresh();
 
+    /// <summary>The stream starts, before its first sample. What the last stream left must not look like this one.</summary>
+    public void StartRun()
+    {
+        Engine.StartRun();
+        foreach (var tool in Tools) { tool.StartRun(); }
+    }
+
     [RelayCommand]
     private void ToggleOpen() => IsOpen = !IsOpen;
 

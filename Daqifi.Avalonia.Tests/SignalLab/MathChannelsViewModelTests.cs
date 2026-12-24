@@ -76,6 +76,17 @@ public sealed class MathChannelsViewModelTests : IDisposable
         Assert.NotEqual(first.Definition.Color, second.Definition.Color);
     }
 
+    /// <summary>The names of the inputs are taken too, and there can be more of them than math channels.</summary>
+    [Fact]
+    public void NewChannel_GetsAFreeName_WhenTheInputsHaveTheFirstOnes()
+    {
+        _channels[0].Name = "M1";
+        _channels[1].Name = "m2";
+        _math.SetChannels(_channels);
+        _math.BeginAdd();
+        Assert.Equal(("M3", false), (_math.EditName, _math.HasEditError));
+    }
+
     [Fact]
     public void ChangedFormula_StartsTheTraceAgain()
     {

@@ -78,6 +78,26 @@ public sealed class MathTask : LabTask
         }
     }
 
+    /// <summary>Gives the values that are still to come. The rest is a frame that did not arrive whole.</summary>
+    internal override void EndRun(SignalLabEngine engine)
+    {
+        Run(engine);
+        lock (_gate)
+        {
+            // Without this, a rest with a late time would hold back a new run whose clock starts at zero.
+            foreach (var input in _inputs) { input.GoToEnd(engine); }
+            _lastTicks = 0;
+            _shortestInterval = long.MaxValue;
+        }
+    }
+
+    internal override void StartRun()
+    {
+        Volatile.Write(ref _latest, null);
+        Interlocked.Exchange(ref _computed, 0);
+        Interlocked.Exchange(ref _rejected, 0);
+    }
+
     // One block for each lock, so Stop() on the UI thread waits for less than a millisecond.
     private bool ComputeBlock(SignalLabEngine engine)
     {
@@ -153,7 +173,11 @@ public sealed class MathTask : LabTask
 
         public double Value => _values[_at];
 
-        public void GoToEnd(SignalLabEngine engine) => _position = engine.RingOf(key).Written;
+        public void GoToEnd(SignalLabEngine engine)
+        {
+            _position = engine.RingOf(key).Written;
+            _at = _count = 0;
+        }
 
         public bool Fill(SignalLabEngine engine)
         {

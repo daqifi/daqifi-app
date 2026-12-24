@@ -140,14 +140,49 @@ public sealed class SignalLabViewModelTests : IDisposable
         Eventually(() => _lab.Spectrum.HasResult);
     }
 
-    private void Send(SignalKey key, double[] values)
+    /// <summary>The same channels, some seconds later on the same clock. Nothing of the last stream may look live.</summary>
+    [Fact]
+    public void NewRun_ForgetsThePictureAndTheSamplesOfTheLastOne()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        var key = _lab.SelectedSignal!.Key;
+        Send(key, Signals.Sine(5000, 1000, 50, 2));
+        Eventually(() => _lab.Spectrum.Peaks.Count > 0);
+
+        _lab.StartRun();
+        Assert.False(_lab.Spectrum.HasResult);
+        Assert.Empty(_lab.Spectrum.Peaks);
+        Send(key, Signals.Sine(25, 1000, 120, 2), from: 100_000_000);
+        Eventually(() => _lab.Spectrum.Message.Contains("It has 25."));
+        Assert.False(_lab.Spectrum.HasResult);
+
+        Send(key, Signals.Sine(600, 1000, 120, 2), from: 100_000_000 + 25 * TimeSpan.TicksPerMillisecond);
+        Eventually(() => _lab.Spectrum.Peaks.Count > 0);
+        Assert.StartsWith("120.", Assert.Single(_lab.Spectrum.Peaks).Frequency);
+    }
+
+    [Fact]
+    public void SignalThatIsTooSlow_HasALimit_AndNoNumbers()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(4096, 1000, 1000.0 / 4096, 1, phase: Math.PI / 2, dc: 1.2));
+        Eventually(() => _lab.Spectrum.Frame?.Power.Count == 2049 && _lab.Spectrum.Peaks.Count > 0);
+        Assert.Equal(new PeakLine("< 0.73 Hz", "—"), Assert.Single(_lab.Spectrum.Peaks));
+        Assert.StartsWith("≈", _lab.Spectrum.Dc);
+        Assert.StartsWith("≈", _lab.Spectrum.AcRms);
+        Assert.Contains("longer length", _lab.Spectrum.SlowHint);
+    }
+
+    private void Send(SignalKey key, double[] values, long from = 1_000_000)
     {
         for (var n = 0; n < values.Length; n++)
         {
             _engine.Log(new DataSample
             {
                 DeviceSerialNo = key.DeviceSerial, ChannelName = key.Name, Value = values[n],
-                TimestampTicks = 1_000_000 + n * TimeSpan.TicksPerSecond / 1000,
+                TimestampTicks = from + n * TimeSpan.TicksPerSecond / 1000,
             });
         }
     }
