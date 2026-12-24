@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Daqifi.Avalonia.Views;
 using Daqifi.Desktop.Device;
 
 namespace Daqifi.Avalonia.Services;
@@ -7,7 +8,23 @@ namespace Daqifi.Avalonia.Services;
 /// <summary>Outcome of a USB connect attempt: the connected device (null on
 /// failure) plus a human-readable status message. The device, when non-null, is
 /// already connected and registered with ConnectionManager by the connector.</summary>
-public sealed record UsbConnectResult(AbstractStreamingDevice? Device, string Message);
+public sealed record UsbConnectResult(AbstractStreamingDevice? Device, string Message)
+{
+    /// <summary>The user did not let the app use the USB device.</summary>
+    public static UsbConnectResult PermissionRefused { get; } = new(null,
+        "Could not connect by USB: the app is not allowed to use the device. " +
+        "Tap Connect via USB again, and allow it when the phone asks.");
+
+    /// <summary>
+    /// The connect to the device failed. The text gives the reason in plain words and does not point
+    /// to a log: the phone shows none, and DEVICE LOGS lists the SD card (#593).
+    /// </summary>
+    /// <param name="error">Why it failed, or <c>null</c> when nothing threw.</param>
+    public static UsbConnectResult Failed(Exception? error) => new(null,
+        $"Could not connect by USB — {MobileFailureText.DescribeConnectFailure(error)}. " +
+        "Make sure that the device is switched on, unplug the USB cable and plug it in again, " +
+        "then tap Connect via USB.");
+}
 
 /// <summary>
 /// Platform hook for connecting to a DAQiFi over a USB (OTG) host link. The

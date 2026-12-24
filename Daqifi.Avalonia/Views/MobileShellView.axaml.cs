@@ -218,6 +218,9 @@ public partial class MobileShellView : UserControl
     /// <summary>The LIVE pill (#1230): the plot goes back to the moving trace.</summary>
     private void OnResumeLiveTapped(object? sender, RoutedEventArgs e) => Plot.ResumeLive();
 
+    /// <summary>Shows on Live Graph that the end of the process cut a recording (#1181).</summary>
+    internal void ShowCutRecording(string notice) => ViewModel.ShowCutRecording(notice);
+
     private void OnViewModelReplaced(MobileShellViewModel previous, MobileShellViewModel next)
     {
         if (!previous.RecordingStoppedByDispose) { return; }

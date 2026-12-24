@@ -403,8 +403,8 @@ public sealed partial class LivePlot : Control
         RenderCount++;
     }
 
-    internal static string FormatReading(double value, bool scaled, CultureInfo culture) =>
-        scaled ? $" {value.ToString("F3", culture)}" : $" {value.ToString("F3", culture)} {VoltsUnit}";
+    internal static string FormatReading(double value, bool scaled, CultureInfo culture, int scaledDecimals = 0) =>
+        scaled ? $" {value.ToString(ChannelValueFormatter.ScaledFormat(scaledDecimals), culture)}" : $" {value.ToString("F3", culture)} {VoltsUnit}";
 
     private void RenderPlot(DrawingContext ctx)
     {
@@ -1332,8 +1332,9 @@ public sealed partial class LivePlot : Control
         var unit = Math.Pow(10, decimals);
         var units = Math.Round(seconds * unit);
         var time = TimeSpan.FromSeconds(Math.Floor(units / unit));
+        // TotalHours, not the h part, which starts again at 0 after each day.
         var clock = time.TotalHours >= 1
-            ? time.ToString(@"h\:mm\:ss", CultureInfo.InvariantCulture)
+            ? ((int)time.TotalHours).ToString(CultureInfo.InvariantCulture) + time.ToString(@"\:mm\:ss", CultureInfo.InvariantCulture)
             : time.ToString(@"m\:ss", CultureInfo.InvariantCulture);
         if (decimals == 0) { return clock; }
         var fraction = (long)(units - Math.Floor(units / unit) * unit);

@@ -297,7 +297,7 @@ public partial class MainWindow : Window
         || (reason == WindowCloseReason.ApplicationShutdown && !isCancellableShutdown);
 
     /// <summary>
-    /// Asks while a recording runs, ends the run, and then closes again (#1218). A quit of the
+    /// Asks while a recording or a firmware update runs, ends it, and then closes again (#1218). A quit of the
     /// whole app (Cmd+Q, the app menu's Quit) quits the app again; a close of the window closes it.
     /// </summary>
     private async Task QuitAfterRunEndsAsync(DaqifiViewModel viewModel, WindowCloseReason reason)
@@ -306,7 +306,7 @@ public partial class MainWindow : Window
         {
             if (!await viewModel.PrepareToQuitAsync(ConfirmQuitAsync))
             {
-                // Cancel: the recording continues, and nothing changed.
+                // Cancel: the recording or the update continues, and nothing changed.
                 return;
             }
         }
