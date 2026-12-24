@@ -3024,7 +3024,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         // while an update is on offer, and never awaited by the update itself.
         fetchReleasePage: GitHubReleaseNotes.FetchPageAsync,
         // Names the window that holds the restart, so the user knows what to close (#769).
-        holdingWindow: UpdateHoldingWindowTitle);
+        holdingWindow: UpdateHoldingWindowTitle,
+        // A live preview does not hold the restart, and the updater exits with no window close.
+        beforeExit: Shutdown);
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CloseFlyouts
     public void CloseFlyouts()
