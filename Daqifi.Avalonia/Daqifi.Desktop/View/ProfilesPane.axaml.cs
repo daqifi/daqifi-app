@@ -9,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Daqifi.Avalonia.Views;
 using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Desktop.View;
@@ -85,6 +86,8 @@ public partial class ProfilesPane : UserControl
         (AddProfileButton.IsEffectivelyVisible ? AddProfileButton : AddProfileButtonEmpty).Focus(method);
     }
 
+    private void WriteTypedRate() => KeptNumber.Write(this);
+
     // On attach, not on Loaded as upstream does: Loaded runs below Render, so the pane was
     // presented for a frame with the host's DaqifiViewModel or null as its DataContext (#397).
     // @port: Daqifi.Desktop.View.ProfilesPane.OnLoaded
@@ -92,6 +95,7 @@ public partial class ProfilesPane : UserControl
     {
         if (DataContext is not ProfilesPaneViewModel)
             DataContext = new ProfilesPaneViewModel();
+        ((ProfilesPaneViewModel)DataContext).DrawerValuesNeeded += WriteTypedRate;
         base.OnAttachedToVisualTree(e);
     }
 
@@ -108,6 +112,7 @@ public partial class ProfilesPane : UserControl
         {
             shell.AddAppNotification(unsaved);
         }
+        if (DataContext is ProfilesPaneViewModel gone) { gone.DrawerValuesNeeded -= WriteTypedRate; }
         DataContext = null;
     }
 }

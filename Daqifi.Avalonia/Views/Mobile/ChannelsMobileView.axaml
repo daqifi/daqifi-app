@@ -714,8 +714,7 @@
                          FontSize="{DynamicResource FontSizeLabel}"
                          MinHeight="40"
                          VerticalContentAlignment="Center"
-                         CaretBrush="{DynamicResource TextPrimary}"
-                         views:KeptNumber.ShowOnLeave="True"/>
+                         CaretBrush="{DynamicResource TextPrimary}" />
               </DockPanel>
             </Border>
             <TextBlock Classes="caption"

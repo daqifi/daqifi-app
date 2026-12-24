@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 
 namespace Daqifi.Avalonia.Views;
 
@@ -37,6 +38,18 @@ public static class KeptNumber
 
     public static void SetShowOnLeave(TextBox box, bool value) => box.SetValue(ShowOnLeaveProperty, value);
 
+    /// <summary>
+    /// Writes the number in the box of <paramref name="view"/> that has the focus, for a way out that
+    /// does not take the focus away first.
+    /// </summary>
+    internal static void Write(Visual view)
+    {
+        if (view.GetVisualDescendants().OfType<TextBox>().FirstOrDefault(b => b.IsFocused && GetShowOnLeave(b)) is { } box)
+        {
+            WriteAndShow(box);
+        }
+    }
+
     private static void OnLostFocus(object? sender, RoutedEventArgs e) => Show((TextBox)sender!);
 
     private static void OnKeyDown(object? sender, KeyEventArgs e)
@@ -47,13 +60,14 @@ public static class KeptNumber
     private static void Show(TextBox box)
     {
         // A drawer that closes hides its box, and the device of the drawer can be gone then.
-        if (!box.IsEffectivelyVisible
-            || BindingOperations.GetBindingExpressionBase(box, TextBox.TextProperty) is not { } binding)
-        {
-            return;
-        }
+        if (box.IsEffectivelyVisible) { WriteAndShow(box); }
+    }
 
-        // First the number that a binding with a delay did not write yet, or the next line drops it.
+    private static void WriteAndShow(TextBox box)
+    {
+        if (BindingOperations.GetBindingExpressionBase(box, TextBox.TextProperty) is not { } binding) { return; }
+
+        // First the number that the binding did not write yet, or the next line drops it.
         binding.UpdateSource();
         // Also for a text that is not a number, for example "50,000" or an empty box: it goes back too,
         // and with it the words of the exception that the box shows for it.

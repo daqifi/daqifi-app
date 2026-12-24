@@ -169,7 +169,8 @@ public partial class ProfileDevice : ObservableObject
 
     /// <summary>
     /// The FREQ box in the profile editor (issue #798): <see cref="SamplingFrequency"/>, held to
-    /// 1 Hz .. <see cref="MaxSamplingFrequency"/>, so it takes any exact rate the slider range holds.
+    /// <see cref="MaxSamplingFrequency"/>, so it takes any exact rate the slider range holds. A number
+    /// below 1 Hz is refused.
     /// </summary>
     /// <remarks>
     /// The box does not raise the ceiling; a matched connected board does, see
@@ -183,7 +184,7 @@ public partial class ProfileDevice : ObservableObject
         get => SamplingFrequency;
         set
         {
-            var held = Math.Clamp(value, 1, MaxSamplingFrequency);
+            var held = value < 1 ? SamplingFrequency : Math.Min(value, MaxSamplingFrequency);
             if (held == SamplingFrequency)
             {
                 OnPropertyChanged();
