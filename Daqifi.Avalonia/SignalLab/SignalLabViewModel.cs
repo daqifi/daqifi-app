@@ -120,7 +120,6 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         IsOpen = settings.IsOpen;
         Math.Load(settings.Math);
         Alarms.Load(settings.Alarms);
-        Alarms.Signaling.Load(settings.AlarmSound, settings.AlarmNotification);
 
         // After the load, which must not write the file again.
         _store = store;
@@ -133,6 +132,8 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         Math.Renamed += Alarms.Rename;
         Alarms.Changed += Save;
         Alarms.Signaling.Changed += Save;
+        // This one can write it: the user took the permission for notifications away, and the system can say so at once.
+        Alarms.Signaling.Load(settings.AlarmSound, settings.AlarmNotification);
     }
 
     public static IReadOnlyList<LabToolChoice> ToolChoices { get; } =
