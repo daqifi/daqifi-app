@@ -1825,6 +1825,7 @@ internal static partial class AvaloniaCapture
         CheckPhoneControlsAligned();
         CheckPhoneHeadersFit();
         CheckProfileAnswerInView(); // ProfileAnswerInView.cs
+        CheckDesktopProfileAnswerInView(); // ProfileAnswerInView.cs
         CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
         CheckSdCardBusyCardInView(mobile, host); // SdCardBusyCardInView.cs (#1347)
