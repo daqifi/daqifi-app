@@ -18,7 +18,7 @@ namespace RecordingBench.Today;
 /// <c>compare [n] [seed]</c> stores n random recordings in both formats and compares what each reader and each export gives.
 /// <c>export-start [minutes]</c> measures how long the export of a long recording shows nothing, and how long Cancel takes (#1248).
 /// <c>soak [minutes] [realtime]</c> records in the compact format while others read it, and then checks each sample.
-/// <c>make [folder]</c> makes a database for ../OlderBuild, and <c>check [folder]</c> tells what is left in it.
+/// <c>make [folder]</c> makes a database for ../OlderBuild, and <c>check [folder] [after]</c> checks what is in it before and after that.
 /// </summary>
 internal static class Proof
 {
@@ -34,7 +34,7 @@ internal static class Proof
             case "compare": Compare(Number(args, 1, 100), Number(args, 2, 1), root); return true;
             case "export-start": ExportStart(Number(args, 1, 17), root); return true;
             case "make": Make(args[1]); return true;
-            case "check": Check(args[1]); return true;
+            case "check": Check(args[1], args.Contains("after")); return true;
             case "soak": Soak(Number(args, 1, 60), args.Contains("realtime"), root); return true;
             default: return false;
         }
@@ -228,7 +228,7 @@ internal static class Proof
             return samples / Frames.Channels;
         }
 
-        private static IEnumerable<(long, string, long)> Rows(SqliteConnection connection, int id)
+        public static IEnumerable<(long, string, long)> Rows(SqliteConnection connection, int id)
         {
             using var command = SampleChunkStore.Command(
                 connection, "SELECT TimestampTicks, ChannelName, Value FROM Samples WHERE LoggingSessionID = @id ORDER BY TimestampTicks, ID", ("@id", id));
@@ -236,7 +236,7 @@ internal static class Proof
             while (reader.Read()) { yield return (reader.GetInt64(0), reader.GetString(1), BitConverter.DoubleToInt64Bits(reader.GetDouble(2))); }
         }
 
-        private static IEnumerable<(long, string, long)> Chunks(ChunkedSession session)
+        public static IEnumerable<(long, string, long)> Chunks(ChunkedSession session)
         {
             for (var rows = session.ReadRows(); rows.Read();)
             {
@@ -250,17 +250,15 @@ internal static class Proof
             using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, [.. host, "child", work, path, format])
                 { RedirectStandardOutput = true, RedirectStandardError = true })!;
             var error = child.StandardError.ReadToEndAsync();
-            var lines = new List<string>();
             if (child.StandardOutput.ReadLine() is null) { throw new InvalidOperationException($"The child did not start: {error.Result}"); }
-            var reader = Task.Run(() => { while (child.StandardOutput.ReadLine() is { } line) { lines.Add(line); } });
+            var reader = child.StandardOutput.ReadToEndAsync();
             Thread.Sleep(delay);
             if (child.HasExited) { throw new InvalidOperationException($"The child ended before the kill: {error.Result}"); }
             child.Kill();
             child.WaitForExit();
-            reader.Wait();
-            // The kill can cut the last line of a recording.
-            var isDone = lines.Contains("done");
-            return (work == "record" && lines.Count > 1 ? long.Parse(lines[^2], CultureInfo.InvariantCulture) : 0, isDone);
+            // A line that the kill cut has no end, and it is not a report. Each complete one is: its commit had ended.
+            var lines = reader.Result.Split('\n')[..^1];
+            return (work == "record" && lines.Length > 0 ? long.Parse(lines[^1], CultureInfo.InvariantCulture) : 0, lines.Contains("done"));
         }
 
         /// <summary>
@@ -694,32 +692,50 @@ internal static class Proof
         context.Samples.Where(s => s.LoggingSessionID == 4 && s.ID % 2 == 0 && s.ChannelName != SampleChunkStore.MarkerChannel).ExecuteDelete();
     }
 
-    private static void Check(string folder)
+    private static void Check(string folder, bool isAfter)
     {
+        const string byOlder = "By the older version";
         var path = Path.Combine(folder, "DAQiFiDatabase.db");
         var contexts = new Factory(path);
         DeletedSamplePurge.Request(contexts, new Silent()).Wait();
-        foreach (var session in new LoggingManager(contexts, Path.Combine(folder, "profiles.xml")).LoadPersistedLoggingSessions())
+        var listed = new LoggingManager(contexts, Path.Combine(folder, "profiles.xml")).LoadPersistedLoggingSessions().ToList();
+        foreach (var session in listed)
         {
             using var context = contexts.CreateDbContext();
             context.Database.OpenConnection();
             using var chunked = ChunkedSession.TryOpen((SqliteConnection)context.Database.GetDbConnection(), session.ID);
-            var (recording, samples, isSame) = (new Frames(session.ID), 0L, true);
-            for (var rows = chunked?.ReadRows(); rows is not null;)
-            {
-                if (!rows.Read()) { break; }
-                foreach (var want in recording.Next())
-                {
-                    isSame &= rows.Ticks == want.TimestampTicks && BitConverter.DoubleToInt64Bits(rows.Value) == BitConverter.DoubleToInt64Bits(want.Value);
-                    if (++samples % Frames.Channels != 0) { isSame &= rows.Read(); }
-                }
-            }
+            Console.WriteLine($"session {session.ID} '{session.Name}': count {session.SampleCount}, {session.Duration}, {chunked?.Rows ?? 0} samples in chunks, "
+                              + $"{context.Samples.Count(s => s.LoggingSessionID == session.ID)} in rows");
+        }
 
-            Console.WriteLine($"session {session.ID} '{session.Name}': count {session.SampleCount}, {session.Duration}, " +
-                              $"{samples} samples in chunks{(samples > 0 ? isSame ? ", all as stored" : ", NOT AS STORED" : "")}, {context.Samples.Count(s => s.LoggingSessionID == session.ID)} in rows");
+        // The older version deletes 1, which is in rows, and makes a recording. It must not take the compact ones away.
+        for (var id = isAfter ? 2 : 1; id <= 4; id++)
+        {
+            var session = listed.SingleOrDefault(s => s.ID == id);
+            Expect(session?.SampleCount == 2000 * Frames.Channels, $"recording {id} is not in the list with its samples");
+            var expected = new Frames(id);
+            var want = Enumerable.Range(0, 2000).SelectMany(_ => expected.Next()).Select(s => (s.TimestampTicks, s.ChannelName, BitConverter.DoubleToInt64Bits(s.Value)));
+            Expect(ReadAll(contexts, id).SequenceEqual(want), $"the samples of recording {id} are not the stored ones");
+        }
+
+        Expect(listed.Any(s => s.ID == 1) == !isAfter, "recording 1 is there after its delete, or it is not there before");
+        if (isAfter)
+        {
+            var made = ReadAll(contexts, listed.Single(s => s.Name == byOlder).ID);
+            Expect(made.Select(s => BitConverter.Int64BitsToDouble(s.Bits)).SequenceEqual(Enumerable.Range(0, 1000).Select(i => (double)i)), "the recording of the older version is not complete");
         }
 
         SqliteConnection.ClearAllPools();
+        Console.WriteLine("check,ok");
+    }
+
+    private static List<(long Ticks, string Channel, long Bits)> ReadAll(Factory contexts, int id)
+    {
+        using var context = contexts.CreateDbContext();
+        context.Database.OpenConnection();
+        var connection = (SqliteConnection)context.Database.GetDbConnection();
+        using var chunked = ChunkedSession.TryOpen(connection, id);
+        return [.. chunked is null ? Trial.Rows(connection, id) : Trial.Chunks(chunked)];
     }
 
     // ---------------------------------------------------------------- soak

@@ -11,7 +11,18 @@ if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DAQIFI_DATA_DIR")))
     throw new InvalidOperationException("Set DAQIFI_DATA_DIR to a temporary folder. The app code must not open the real one.");
 }
 
-var path = Path.GetFullPath(args[0]);
+// This deletes each recording that it finds. So it works only in a copy, in a folder that it makes.
+if (args.Length != 2 || Directory.Exists(args[1]))
+{
+    throw new ArgumentException("Give the database, and a folder that does not exist for the copy of it.");
+}
+
+var path = Path.Combine(Directory.CreateDirectory(args[1]).FullName, "DAQiFiDatabase.db");
+foreach (var suffix in new[] { "", "-wal" })
+{
+    if (File.Exists(args[0] + suffix)) { File.Copy(args[0] + suffix, path + suffix); }
+}
+
 var contexts = new Factory(path);
 var logger = new Printer();
 var ids = Start();

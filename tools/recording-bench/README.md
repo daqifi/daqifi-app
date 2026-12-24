@@ -30,6 +30,6 @@ Each line of output is `candidate,set,minutes,measure,value`.
   - `compare 400 2`: 400 random recordings in both formats, through each reader and export.
   - `soak 480`, `soak 90 realtime`: a recording of that many minutes with readers at the same time, then a check of each sample.
   - `export-start 17`: the time to the first progress of an export, and to its end after a cancel (#1248). It needs 6 GB.
-  - `make <folder>`, then `OlderBuild` with the code of an older version, then `check <folder>`. The commands are in its project file.
+  - `make <folder>`, then `OlderBuild` with the code of an older version, which works in a copy, then `check <copy> after`. The commands are in its project file.
 - **On a phone:** `RecordingBench.Android` is the same code with no screen. The commands are in its project file.
 - **Ahead of time**, as on iOS: `dotnet publish RecordingBench -c Release -r osx-arm64 -p:PublishAot=true`.

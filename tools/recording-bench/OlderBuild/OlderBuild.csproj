@@ -2,8 +2,9 @@
   <!--
     The code of an older version of the app, on a database that a newer one made (docs/recording-engine/GO-NO-GO.md).
     git worktree add <folder> v4.0.2
-    dotnet run (this folder) -p:OlderApp=<folder> -c Release <database>
-    It changes the database, so give it one of ../RecordingBench.Today: "make <folder>" before and "check <folder>" after.
+    dotnet run (this folder) -p:OlderApp=<folder> -c Release <database> <new folder>
+    It works in a copy of the database, in the new folder. Make the database with ../RecordingBench.Today: "make <folder>"
+    before, and "check <new folder> after" at the end.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
