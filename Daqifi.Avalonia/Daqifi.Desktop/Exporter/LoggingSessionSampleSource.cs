@@ -345,6 +345,13 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     }
 
     /// <summary>
+    /// The one UTC offset that an export gives each time of the session: the one that the session stores, or, when that
+    /// is not known, the one <paramref name="localZone"/> has at the first time. Null for a session with no valid time.
+    /// </summary>
+    internal TimeSpan? UtcOffsetAtStart(TimeZoneInfo localZone) =>
+        RecordedUtcOffset() ?? (FirstTimestampTicks() is { } ticks ? localZone.GetUtcOffset(new DateTime(ticks)) : null);
+
+    /// <summary>
     /// The first time of the session that is a valid clock reading, or null when it has none. The
     /// session's time index gives it without a scan.
     /// </summary>
