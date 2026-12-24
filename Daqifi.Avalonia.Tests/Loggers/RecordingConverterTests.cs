@@ -211,7 +211,8 @@ public sealed class RecordingConverterTests : IDisposable
         var during = new Before(TestDatabase.Options(_path), before, () =>
         {
             Assert.Equal(ConversionResult.Converted, Convert(1));
-            for (var i = 0; i < 600 && ReadRows(1).Count > 0; i++) { Thread.Sleep(100); }
+            for (var i = 0; i < 600 && ReadRows(1).Count > 1; i++) { Thread.Sleep(100); }
+            Assert.Single(ReadRows(1)); // the marker
         });
 
         Assert.Equal(whole, Csv(during));
