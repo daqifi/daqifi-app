@@ -1,0 +1,72 @@
+namespace Daqifi.SignalLab;
+
+/// <summary>The lab shows a recording again as the user left it.</summary>
+public sealed partial class RecordedLabViewModel
+{
+    /// <summary>The wait before a write, so that a drag of a level makes one and not one for each step.</summary>
+    private static readonly TimeSpan SaveDelay = TimeSpan.FromMilliseconds(500);
+
+    private readonly RecordedLabStore _store;
+    private CancellationTokenSource? _save;
+    private RecordedLabState? _unsaved;
+
+    /// <summary>The recording has no settings of its own yet, and the lab has shown none in this run of the app.</summary>
+    private bool _isNew = true;
+
+    /// <summary>Puts back what the lab showed for this recording. A new one starts with the settings of the last one, but not with its levels.</summary>
+    private void Restore(IRecording recording)
+    {
+        var own = recording.Id is { } id ? _store.Of(id) : null;
+        var state = own ?? (_isNew ? _store.Newest : null);
+        _isNew = false;
+        if (state is null) { return; }
+        Tool = state.Tool;
+        Spectrum.Restore(state);
+        Capture.Restore(state, withLevel: own is not null);
+        if (own is null) { return; }
+        if (Signals.FirstOrDefault(s => s.Identity == own.Signal) is { } signal && signal != SelectedSignal)
+        {
+            // This takes the levels away, which are of another channel.
+            SelectedSignal = signal;
+            Capture.Restore(own, withLevel: true);
+        }
+
+        if (SelectedSignal?.Identity == own.Signal) { Limits.Restore(own); }
+    }
+
+    /// <summary>Writes what the lab shows now, a moment later.</summary>
+    private void Keep(IRecording recording, LabSignal signal)
+    {
+        if (recording.Id is not { } id) { return; }
+        _unsaved = new RecordedLabState
+        {
+            Recording = id, Tool = Tool, Signal = signal.Identity,
+            Window = Spectrum.Window.Value, IsPeakHold = Spectrum.IsPeakHold, IsDecibels = Spectrum.IsDecibels, IsLogFrequency = Spectrum.IsLogFrequency,
+            TriggerKind = Capture.Kind.Value, TriggerLevel = Capture.Level, TriggerHysteresis = Capture.Hysteresis,
+            CaptureSamples = Capture.Samples.Value, PercentBefore = Capture.Before.Value,
+            LimitKind = Limits.Kind.Value, LimitLevel = Limits.Level, LimitHysteresis = Limits.Hysteresis,
+        };
+        _save?.Cancel();
+        _save = new CancellationTokenSource();
+        var token = _save.Token;
+        var state = _unsaved;
+        Saving = Task.Run(async () =>
+        {
+            try { await Task.Delay(SaveDelay, token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+            _store.Save(state);
+        }, CancellationToken.None);
+    }
+
+    /// <summary>Writes now what waits: the lab closes, or shows another recording.</summary>
+    private void KeepNow()
+    {
+        _save?.Cancel();
+        if (_unsaved is not { } state) { return; }
+        _unsaved = null;
+        _store.Save(state);
+    }
+
+    /// <summary>The write that waits, for tests.</summary>
+    internal Task Saving { get; private set; } = Task.CompletedTask;
+}

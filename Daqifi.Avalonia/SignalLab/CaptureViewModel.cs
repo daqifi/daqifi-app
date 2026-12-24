@@ -212,6 +212,16 @@ public sealed partial class CaptureViewModel : LabToolViewModel
 
     protected override LabTask CreateTask(SignalKey key) => new CaptureTask(key, _signals().Select(s => s.Key), Settings);
 
+    /// <summary>Goes back to the settings that the user had for a recording.</summary>
+    /// <param name="withLevel">Also to the level, which is of one signal.</param>
+    internal void Restore(RecordedLabState state, bool withLevel)
+    {
+        Kind = KindChoices.FirstOrDefault(c => c.Value == state.TriggerKind, Kind);
+        Samples = SamplesChoices.FirstOrDefault(c => c.Value == state.CaptureSamples, Samples);
+        Before = BeforeChoices.FirstOrDefault(c => c.Value == state.PercentBefore, Before);
+        if (withLevel) { (Level, Hysteresis) = (state.TriggerLevel, state.TriggerHysteresis); }
+    }
+
     /// <summary>Shows a capture of a recording, or <paramref name="message"/> when there is none.</summary>
     internal void ShowRecorded(Capture? capture, string message = "")
     {

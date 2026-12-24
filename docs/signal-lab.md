@@ -102,6 +102,10 @@ Four rules hold the design together:
 - A bin has the same frequency in each frame. So when the sample rate changes in the part, the spectrum is of
   the rate that most of the samples have, and the lab says how many samples are left out.
 - When a part has more samples than the lab reads, a line in the lab says which ones are in the result.
+- The lab shows a recording again as the user left it: the tool, the channel, the trigger, the limit and the
+  settings of the spectrum. `SignalLabRecordings.json` has the last 200 recordings. It is not in the database:
+  to look at a recording does not change it. The part of the plot and the cursors are not kept. A new recording
+  starts with the last settings, without the levels of another channel.
 - `IRecording` is the only place that knows how a recording is stored. It reads the rows of the range. A
   recording with no rows is read as the export reads it, which knows each format but starts at the first
   sample.

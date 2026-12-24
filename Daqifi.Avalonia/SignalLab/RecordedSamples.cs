@@ -15,6 +15,9 @@ public sealed record RecordedSamples(double[] Values, long[] Ticks, bool IsCut);
 /// <summary>A recording that the lab can read.</summary>
 public interface IRecording
 {
+    /// <summary>What makes the recording different from all others, or null when it has nothing.</summary>
+    Guid? Id { get; }
+
     /// <summary>
     /// Reads at most <paramref name="most"/> samples from <paramref name="fromTicks"/> to <paramref name="toTicks"/>.
     /// Not on the UI thread. Null when the recording is not there any more.
@@ -32,6 +35,8 @@ public interface IRecording
 public sealed class DatabaseRecording(LoggingSession session, IDbContextFactory<LoggingContext> contexts) : IRecording
 {
     internal const int BlockSize = 1 << 16;
+
+    public Guid? Id => session.RecordingId;
 
     /// <inheritdoc />
     public RecordedSamples? Read(SignalKey signal, long fromTicks, long toTicks, int most, CancellationToken cancellationToken)

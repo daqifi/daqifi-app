@@ -86,6 +86,15 @@ public sealed partial class LimitsViewModel(Func<SignalKey, AlarmDefinition?> al
         _isFilling = false;
     }
 
+    /// <summary>Goes back to the limit that the user had for a recording.</summary>
+    internal void Restore(RecordedLabState state)
+    {
+        _isFilling = true;
+        Kind = KindChoices.FirstOrDefault(c => c.Value == state.LimitKind, Kind);
+        (Level, Hysteresis) = (state.LimitLevel, state.LimitHysteresis);
+        _isFilling = false;
+    }
+
     /// <summary>Shows what was found.</summary>
     /// <param name="origin">The time of 0 on the axis of the plot.</param>
     internal void Show(RecordedLimits limits, long origin)
