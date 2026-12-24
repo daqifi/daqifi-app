@@ -62,6 +62,11 @@ The window is in the settings of the spectrum:
 | Flat top | The most exact height |
 | Rectangular | A signal that is 0 at both ends of the frame |
 
+**Samples are missing.** The spectrum needs samples in a row, and a weak WiFi link loses some. When 1 in 1,000 is missing, the frame
+stays short, so the picture is less fine. When 1 in 100 is missing, a new picture comes only now and then, and the lab says how
+old the one on the screen is. When 5 in 100 are missing, there is no spectrum. Use USB, bring the board nearer to the access point, or use a
+lower rate or fewer channels.
+
 **False peaks.** A frequency above half of the sample rate shows at a wrong, lower place, and nothing in the samples tells
 you. The Nyquist 1 does not take such a frequency away: its inputs have only a small filter against radio noise, which lets
 signals of some thousand Hz pass. So at 1,000 Hz, a signal of 1,050 Hz looks like one of 50 Hz. When you are not sure, change the

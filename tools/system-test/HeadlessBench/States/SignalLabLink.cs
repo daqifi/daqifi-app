@@ -138,10 +138,13 @@ internal static partial class HeadlessBench
         Close(seconds);
         lengths.Sort();
         var shot = Capture(main, $"link-lost-{lost.ToString(CultureInfo.InvariantCulture)}-{rate}");
-        Step(1, "LAB-LINK", $"lost-{lost.ToString(CultureInfo.InvariantCulture)}-at-{rate}", lost > 0 || lengths.Count > 0,
+        // The user must see why the frame does not fill, also when there are pictures of short frames.
+        var says = lab.Spectrum.IsFilling ? lab.Spectrum.FillText : lab.Spectrum.HasResult ? "" : lab.Spectrum.Message;
+        var isRight = lost == 0 ? lengths.Count > 0 && !lab.Spectrum.IsLosingSamples : lab.Spectrum.IsLosingSamples && says.Contains("missing", StringComparison.Ordinal);
+        Step(1, "LAB-LINK", $"lost-{lost.ToString(CultureInfo.InvariantCulture)}-at-{rate}", isRight,
             $"{lost} % of the frames lost at {rate} Hz for {seconds:F0} s: {lengths.Count / seconds:F2} pictures/s, a picture of the last second in {fresh / seconds:P0} of the time, " +
             $"the longest wait {longest:F1} s, samples in a frame: median {(lengths.Count == 0 ? 0 : lengths[lengths.Count / 2])}, largest {lengths.LastOrDefault()}, " +
-            $"full {(lengths.Count == 0 ? 0 : lengths.Count(n => n == 4096) / (double)lengths.Count):P0}; message '{lab.Spectrum.Message}'",
+            $"full {(lengths.Count == 0 ? 0 : lengths.Count(n => n == 4096) / (double)lengths.Count):P0}; on screen '{says}'",
             shot, seconds);
         StopSimulated(shell);
     }

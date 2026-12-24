@@ -39,7 +39,8 @@ Five rules hold the design together:
 - Real FFT of 256 to 65,536 points. Windows: Hann (default), Blackman-Harris, flat top, rectangular.
 - Averaging: none, exponential (power), and peak hold. With peak hold, AC RMS is that of the newest frame.
 - An FFT needs samples at equal intervals. The device time of each sample gives the rate and shows a
-  gap. A frame that contains a gap is not transformed: the view says how many samples it waits for.
+  gap. A frame that contains a gap is not transformed: the view says how many samples it waits for. When gaps come
+  again and again, it says that samples are missing and how old the picture is. The measurement below shows why.
 - A peak is interpolated between bins, so the readout is finer than the bin width.
 - `Harmonics` tells how pure the largest peak is. THD has the harmonics to the tenth one or to half of the sample rate.
   A harmonic counts when it has 4 times the power of the noise beside it and of the side lobes at its place, and is less than
@@ -51,6 +52,23 @@ Five rules hold the design together:
   the average. A frame is at the time of its middle, so with 4,096 samples at 1 kHz the newest column is 2 s old. A live signal
   gets at most 20 frames in a second: at a high rate with a short frame, what is between two frames does not show. A recording
   has no such holes.
+
+**Lost samples.** On a weak WiFi link, some frames of the stream do not come. The simulated board lost a part of the frames, each
+one by chance, and the bench counted the pictures (state `signal-lab-link`, 4,096 samples in a frame, 40 s at 1,000 Hz and 240 s at 100 Hz):
+
+| Lost | Rate | Pictures in a second | Time with a picture of the last second | Longest wait | Samples in a frame |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 1,000 Hz | 15 | 100 % | 0.4 s | 4,096 |
+| 0.1 % | 1,000 Hz | 12 | 100 % | 0.7 s | 512 (largest 2,048) |
+| 1 % | 1,000 Hz | 1.5 | 54 % | 9 s | 256 (largest 512) |
+| 5 % | 1,000 Hz | 0 | 2 % | all of it | none |
+| 0 | 100 Hz | 15 | 99 % | 2.6 s | 4,096 |
+| 0.1 % | 100 Hz | 11 | 80 % | 5 s | 512 (largest 2,048) |
+| 1 % | 100 Hz | 1.2 | 14 % | 34 s | 256 (largest 512) |
+| 5 % | 100 Hz | 0 | 0 % | all of it | none |
+
+So at 1 % the spectrum hardly works, and at 5 % there is none. This is not measured with a real board. If its link loses frames in
+groups, the spectrum works better than this at the same percentage.
 
 ### The histogram and the statistics
 
