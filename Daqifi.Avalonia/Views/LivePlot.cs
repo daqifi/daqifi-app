@@ -188,6 +188,7 @@ public sealed partial class LivePlot : Control
     private double[][] _times = [];
     private int[] _sampleCounts = [];
     private bool[] _latestIsScaled = [];
+    private int[] _scaledDecimals = [];
     // The block summaries of each series' samples, and where its first block starts (see
     // ChannelSeries.CopyTo).
     private ChannelSeries.Block[][] _blocks = [];
@@ -403,8 +404,8 @@ public sealed partial class LivePlot : Control
         RenderCount++;
     }
 
-    internal static string FormatReading(double value, bool scaled, CultureInfo culture) =>
-        scaled ? $" {value.ToString("F3", culture)}" : $" {value.ToString("F3", culture)} {VoltsUnit}";
+    internal static string FormatReading(double value, bool scaled, CultureInfo culture, int scaledDecimals = 0) =>
+        scaled ? $" {value.ToString(ChannelValueFormatter.ScaledFormat(scaledDecimals), culture)}" : $" {value.ToString("F3", culture)} {VoltsUnit}";
 
     private void RenderPlot(DrawingContext ctx)
     {
@@ -690,6 +691,7 @@ public sealed partial class LivePlot : Control
             Array.Resize(ref _times, series.Count);
             Array.Resize(ref _sampleCounts, series.Count);
             Array.Resize(ref _latestIsScaled, series.Count);
+            Array.Resize(ref _scaledDecimals, series.Count);
             Array.Resize(ref _blocks, series.Count);
             Array.Resize(ref _firstBlockStarts, series.Count);
         }
@@ -717,6 +719,7 @@ public sealed partial class LivePlot : Control
             showVolts &= s.IsDigital || !units.HasScaledData;
             unitsChanged |= _latestIsScaled[si] != units.LatestIsScaled;
             _latestIsScaled[si] = units.LatestIsScaled;
+            _scaledDecimals[si] = s.ScaledDecimals;
             _sampleCounts[si] = n;
             _firstBlockStarts[si] = firstBlockStart;
             if (n == 0) { continue; }

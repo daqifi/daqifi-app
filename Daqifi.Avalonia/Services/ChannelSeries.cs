@@ -71,6 +71,8 @@ public sealed class ChannelSeries
     public bool IsDigital { get; }
     /// <summary>0xAARRGGBB.</summary>
     public uint ColorArgb { get; }
+    /// <summary>The decimals of a scaled value (<c>DataSample.ScaledDecimals</c>), set with each scaled sample.</summary>
+    internal int ScaledDecimals { get; set; }
     public double Latest { get; private set; }
     public bool HasData => _count > 0;
     /// <summary>Largest number of samples this series can hold — the size a
