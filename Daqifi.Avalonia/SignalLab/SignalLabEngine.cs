@@ -70,6 +70,15 @@ public sealed class SignalLabEngine : ILogger, IDisposable
     public SampleRing RingOf(SignalKey key) =>
         _rings.TryGetValue(key, out var ring) ? ring : _rings.GetOrAdd(key, static _ => new SampleRing(MinimumCapacity));
 
+    /// <summary>
+    /// The stream starts again, before its first sample. Nothing of the lab may join two runs: the time between
+    /// them can look like one interval when the rate is low. So all the samples from before this are forgotten.
+    /// </summary>
+    public void StartRun()
+    {
+        foreach (var ring in _rings.Values) { ring.StartRun(); }
+    }
+
     /// <summary>Starts a task. The first one starts the worker thread.</summary>
     public void Add(LabTask task)
     {

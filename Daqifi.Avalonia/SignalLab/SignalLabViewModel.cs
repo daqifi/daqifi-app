@@ -31,7 +31,17 @@ public sealed class LabSignal(IChannel channel)
 }
 
 /// <summary>One line of the list of peaks.</summary>
-public sealed record PeakLine(string Frequency, string Amplitude);
+public sealed record PeakLine(string Frequency, string Amplitude)
+{
+    /// <summary>The line of <paramref name="peak"/>. One that is too slow for the frame has a limit and no numbers.</summary>
+    public static PeakLine Of(SpectrumPeak peak, SpectrumFrame frame, string unit) => peak.IsTooSlow
+        ? new PeakLine(FrequencyOf(peak, frame), "—")
+        : new PeakLine(FrequencyOf(peak, frame), LabFormat.Value(peak.Amplitude, unit));
+
+    public static string FrequencyOf(SpectrumPeak peak, SpectrumFrame frame) => peak.IsTooSlow
+        ? $"< {LabFormat.Frequency(frame.LowestHz, frame.BinWidthHz)}"
+        : LabFormat.Frequency(peak.FrequencyHz, frame.BinWidthHz);
+}
 
 /// <summary>
 /// The spectrum panel: which signal, how it is transformed, and the newest result. The view calls
@@ -134,6 +144,10 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _dc = string.Empty;
 
+    /// <summary>What to do when a part of the signal is too slow for the frame, or an empty text.</summary>
+    [ObservableProperty]
+    private string _slowHint = string.Empty;
+
     public bool HasSignal => SelectedSignal is not null;
 
     public bool HasFrame => Frame is not null;
@@ -166,10 +180,23 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         IsFilling = state.IsFilling && state.Collected > 0;
         Progress = state.Needed == 0 ? 1 : (double)state.Collected / state.Needed;
         Frame = state.Frame;
+        // At a low rate the first picture takes minutes.
+        if (Frame is null && state.Collected > 0)
+        {
+            Message = $"The spectrum needs {SpectrumTask.ShortestFrame} samples. It has {state.Collected.ToString("N0", CultureInfo.CurrentCulture)}.";
+        }
+
         var now = _nowMs();
         if (now < _nextReadoutAt || ReferenceEquals(Frame, _readFrame)) { return; }
         _nextReadoutAt = now + ReadoutIntervalMs;
         ShowNumbers(state.Frame);
+    }
+
+    /// <summary>The stream starts, before its first sample. What the last stream left must not look like this one.</summary>
+    public void StartRun()
+    {
+        Engine.StartRun();
+        Restart(isNewRun: true);
     }
 
     [RelayCommand]
@@ -191,7 +218,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
 
     partial void OnAveragingChanged(LabChoice<(SpectrumAveraging Mode, int Frames)> value) => Restart();
 
-    private void Restart()
+    private void Restart(bool isNewRun = false)
     {
         var old = _spectrum;
         _spectrum = null;
@@ -208,7 +235,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         _nextReadoutAt = 0;
         Message = SelectedSignal is null ? "Turn on an analog channel to see its spectrum." : "Start the stream to see the spectrum.";
         // Another window or length of the same signal: the old picture stays until the new one is there.
-        if (sameSignal && _spectrum is not null) { return; }
+        if (sameSignal && _spectrum is not null && !isNewRun) { return; }
         Frame = null;
         IsFilling = false;
         ShowNumbers(null);
@@ -221,18 +248,20 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         if (frame is null)
         {
             Peaks.Clear();
-            Resolution = AcRms = Dc = string.Empty;
+            Resolution = AcRms = Dc = SlowHint = string.Empty;
             return;
         }
 
         var seconds = 2 * (frame.Power.Count - 1) / frame.SampleRateHz;
         Resolution = $"{LabFormat.Frequency(frame.BinWidthHz, frame.BinWidthHz)} · {LabFormat.Seconds(seconds)}";
-        AcRms = LabFormat.Value(frame.BandRms(frame.BinWidthHz, frame.MaximumHz), unit);
-        Dc = LabFormat.Value(frame.Dc, unit);
+        var acRms = frame.BandRms(frame.BinWidthHz, frame.MaximumHz);
+        var slowRms = frame.Peaks.Where(p => p.IsTooSlow).Select(p => p.Rms).DefaultIfEmpty().Max();
+        AcRms = LabFormat.Value(acRms, unit, doubt: slowRms * slowRms / acRms);
+        Dc = LabFormat.Value(frame.Dc, unit, doubt: slowRms);
+        SlowHint = slowRms > 0 ? $"Use a longer length to measure what is below {LabFormat.Frequency(frame.LowestHz, frame.BinWidthHz)}." : string.Empty;
         for (var i = 0; i < frame.Peaks.Count; i++)
         {
-            var peak = frame.Peaks[i];
-            var line = new PeakLine(LabFormat.Frequency(peak.FrequencyHz, frame.BinWidthHz), LabFormat.Value(peak.Amplitude, unit));
+            var line = PeakLine.Of(frame.Peaks[i], frame, unit);
             if (i == Peaks.Count) { Peaks.Add(line); }
             else if (Peaks[i] != line) { Peaks[i] = line; }
         }

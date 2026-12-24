@@ -36,6 +36,10 @@ public static class LabFormat
         return unit.Length == 0 ? text : $"{text} {prefix}{unit}";
     }
 
+    /// <summary>A value that can be wrong by <paramref name="doubt"/>. It gets a sign when that is more than the digits hide.</summary>
+    public static string Value(double value, string unit, double doubt) =>
+        (doubt > 0.001 * Math.Abs(value) ? "≈" : string.Empty) + Value(value, unit);
+
     public static string Seconds(double seconds) => seconds < 1
         ? $"{(seconds * 1000).ToString("F0", CultureInfo.CurrentCulture)} ms"
         : $"{seconds.ToString(seconds < 10 ? "F1" : "F0", CultureInfo.CurrentCulture)} s";
