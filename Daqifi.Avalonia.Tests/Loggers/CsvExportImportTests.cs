@@ -162,6 +162,26 @@ public sealed class CsvExportImportTests : IDisposable
         Assert.Contains("earlier time than the row before", result.OutcomeGuidance);
     }
 
+    /// <summary>
+    /// Two joined files have each time twice. A CSV has one row for each time, so two readings at one
+    /// time would be one reading in the next export. The long file is more than one batch.
+    /// </summary>
+    [Theory]
+    [InlineData(2)]
+    [InlineData(SdCardSessionImporter.BatchSize + 200)]
+    public async Task A_time_that_comes_again_later_in_the_file_keeps_both_rows(int rows)
+    {
+        var path = Path.Combine(_root, "joined.csv");
+        File.WriteAllLines(path, Enumerable.Range(0, 2 * rows).Select(i => string.Create(CultureInfo.InvariantCulture,
+            $"{new DateTimeOffset(Start, TimeSpan.Zero).AddSeconds(i % rows):O},{i}")).Prepend("Time,AI0 (V)"));
+
+        var result = await Importer().ImportFromFileAsync(path);
+
+        var again = Cells(Export(result.Session.ID, "again.csv", Time.Absolute, 1)).Skip(1).ToList();
+        Assert.Equal(Enumerable.Range(0, rows).SelectMany(i => new[] { i, i + rows }),
+            again.Select(r => int.Parse(r[1], CultureInfo.InvariantCulture)));
+    }
+
     /// <summary>With two devices each header starts with the device; each device gets its own channels.</summary>
     [Fact]
     public async Task An_export_of_two_devices_keeps_the_channels_of_each_device_apart()

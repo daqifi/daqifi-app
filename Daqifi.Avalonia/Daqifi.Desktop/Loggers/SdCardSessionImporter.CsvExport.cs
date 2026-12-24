@@ -45,7 +45,8 @@ public partial class SdCardSessionImporter
     /// Rows, values and their order stay as the file has them.</para>
     /// <para>A row that is earlier than the row before it keeps its time, and the user is told: the file
     /// was sorted, edited or joined. To move it after the latest time would press the rest of the file
-    /// together, 100 ns apart.</para>
+    /// together, 100 ns apart. If its time is taken, it gets the next free tick, so no reading is lost in
+    /// the next export.</para>
     /// <para>A row with the wrong number of cells, or a time or value that does not read as a number,
     /// is left out and counted in <see cref="SdCardImportResult.RowsSkipped"/>: the file was edited
     /// after the export. A NaN cell is left out as in an SD import (#412).</para>
@@ -80,6 +81,7 @@ public partial class SdCardSessionImporter
         var rowsSkipped = 0;
         long? lastTicks = null;
         long? lastStatedTicks = null;
+        UsedTimes? usedTimes = null;
         var rowsEarlier = 0;
         var timeline = new CsvExportFile.Timeline(LocalZone);
         var clocks = DeviceClocks(file, SerialOf);
@@ -155,6 +157,17 @@ public partial class SdCardSessionImporter
                 if (stated < lastStatedTicks)
                 {
                     rowsEarlier++;
+                    if (usedTimes == null)
+                    {
+                        // Only now, so that a file in order of time needs no memory for its times.
+                        Flush();
+                        usedTimes = ReadUsedTimes(session.ID);
+                    }
+                }
+
+                if (usedTimes != null)
+                {
+                    ticks = usedTimes.Take(ticks);
                 }
                 else if (lastTicks is { } last && ticks <= last)
                 {
@@ -279,6 +292,39 @@ public partial class SdCardSessionImporter
             SessionPersisted = persisted,
             OutcomeGuidance = guidance,
         };
+    }
+
+    private UsedTimes ReadUsedTimes(int sessionId)
+    {
+        using var context = _loggingContext.CreateDbContext();
+        return new UsedTimes(context.Samples
+            .Where(s => s.LoggingSessionID == sessionId).Select(s => s.TimestampTicks).Distinct());
+    }
+
+    /// <summary>The times that the rows of a CSV have, for a file whose times go back.</summary>
+    private sealed class UsedTimes(IEnumerable<long> ticks)
+    {
+        private readonly HashSet<long> _used = [.. ticks];
+
+        /// <summary>Where to look next for a time that was taken, so many equal times do not each search from the start.</summary>
+        private readonly Dictionary<long, long> _next = [];
+
+        /// <summary>Gives <paramref name="stated"/>, or the first free tick after it.</summary>
+        public long Take(long stated)
+        {
+            var ticks = _next.GetValueOrDefault(stated, stated);
+            while (!_used.Add(ticks))
+            {
+                ticks++;
+            }
+
+            if (ticks != stated)
+            {
+                _next[stated] = ticks + 1;
+            }
+
+            return ticks;
+        }
     }
 
     /// <summary>The time points of one device of a CSV export, for its rate (#1450).</summary>
