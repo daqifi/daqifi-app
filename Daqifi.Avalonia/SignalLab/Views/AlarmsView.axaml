@@ -61,6 +61,7 @@
             </Grid>
             <TextBlock DockPanel.Dock="Top" Text="{Binding Signaling.Problem}" IsVisible="{Binding Signaling.HasProblem}"
                        AutomationProperties.LiveSetting="Polite" Margin="14,0,14,6"
+                       MaxWidth="150" HorizontalAlignment="Left"
                        FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource StatusAmber}" TextWrapping="Wrap"/>
             <labviews:AlarmList MaxHeight="150"/>
         </DockPanel>
