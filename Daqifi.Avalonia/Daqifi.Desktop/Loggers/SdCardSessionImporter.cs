@@ -356,7 +356,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 new ImportChannelHints(
                     recordedChannels?.Digital, deviceConfig.AnalogPortCount, sameNameElsewhere,
                     fits ? recordedChannels?.Scales : null, deviceHasScaling, fits ? recordedChannels?.Names : null,
-                    fits ? recordedChannels?.Colors : null, deviceLabel),
+                    fits ? recordedChannels?.Colors : null, deviceLabel, new SdCardLogSource(device.DeviceSerialNo, fileName)),
                 feedback);
 
             _logger.Information(
@@ -426,7 +426,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 
         using var lease = _sessions.HoldLease();
         var session = _sessions.Create(
-            $"SD Import - {Path.GetFileNameWithoutExtension(logSession.FileName)}", logSession.CreatedDate ?? DateTime.Now);
+            $"SD Import - {Path.GetFileNameWithoutExtension(logSession.FileName)}", logSession.CreatedDate ?? DateTime.Now,
+            source: logSession.CreatedDate is null ? null : hints.Source);
 
         // Only Fallback is worth a warning, and only Fallback is actually a problem: it is the
         // one outcome where the frequency is a guess rather than something the file or the
@@ -493,6 +494,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         bool sessionPersisted;
         string outcomeGuidance;
         var guidanceNamesFile = false;
+        IReadOnlyList<LoggingSession> replaced = [];
 
         if (writer.Written == 0)
         {
@@ -525,6 +527,11 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             sessionPersisted = _sessions.Finish(
                 session, writer.Written, SessionStatus.Complete, SessionNameFor(session, writer.AnalogSource), writer.RawCounts);
 
+            if (sessionPersisted)
+            {
+                replaced = _sessions.RemoveIncompleteImportsOf(session, writer.Written, writer.RawCounts);
+            }
+
             if (writer.RawCounts)
             {
                 _logger.Warning(
@@ -544,6 +551,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 writer.OtherUnit > 0 ? SdCardImportGuidance.OtherUnitLeftOut : null,
                 writer.AnalogSource == AnalogChannelSource.Position ? SdCardImportGuidance.AnalogNamesByPosition : null,
                 writer.NaNDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
+                replaced.Count > 0 ? SdCardImportGuidance.IncompleteImportReplaced : null,
                 sessionPersisted ? null : SdCardImportGuidance.SessionNotFinished);
         }
 
@@ -558,6 +566,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             ReadingsDropped = writer.NaNDropped,
             ReadingsNotScaled = writer.NotScaled,
             SessionPersisted = sessionPersisted,
+            ReplacedSessions = replaced,
             OutcomeGuidance = outcomeGuidance,
             GuidanceNamesFile = guidanceNamesFile
         };
@@ -589,6 +598,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// The name of the device for <see cref="SessionDeviceMetadata.DeviceLabel"/>, or <c>null</c> when it
     /// is not known (#1424).
     /// </param>
+    /// <param name="Source">The log on the SD card, or <c>null</c> for a file on this computer (#1209).</param>
     internal sealed record ImportChannelHints(
         IReadOnlyList<int>? Digital = null,
         int DeviceAnalogPortCount = 0,
@@ -597,7 +607,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         bool DeviceHasScaling = false,
         IReadOnlyDictionary<string, string>? Names = null,
         IReadOnlyDictionary<string, string>? Colors = null,
-        string? DeviceLabel = null);
+        string? DeviceLabel = null,
+        SdCardLogSource? Source = null);
 
     /// <summary>
     /// The analog channels of <paramref name="recorded"/> to give the parse, or <c>null</c> when
@@ -909,6 +920,9 @@ public sealed class SdCardImportResult
     /// </summary>
     // @port: Daqifi.Desktop.Loggers.SdCardImportResult.Session
     public required LoggingSession Session { get; init; }
+
+    /// <summary>The incomplete imports of the same log that this import removed from the database (#1209).</summary>
+    public IReadOnlyList<LoggingSession> ReplacedSessions { get; init; } = [];
 
     /// <summary>
     /// How many samples the import wrote. Downstream addition.

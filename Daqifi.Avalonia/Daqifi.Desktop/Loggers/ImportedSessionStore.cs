@@ -1,10 +1,16 @@
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Microsoft.EntityFrameworkCore;
 
 namespace Daqifi.Desktop.Loggers;
+
+/// <summary>A log on the SD card of a device (#1209).</summary>
+/// <param name="DeviceSerial">The serial number of the device.</param>
+/// <param name="Path">The path on the card, <see cref="Models.SdCardFile.RelativePath"/>: two folders can hold logs of one name (#1085).</param>
+internal sealed record SdCardLogSource(string DeviceSerial, string Path);
 
 /// <summary>
 /// The database side of an import, of an SD card log or of a CSV export: it makes the session row,
@@ -41,18 +47,20 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
     /// <paramref name="devices"/>, whose session ID it sets.
     /// </summary>
     /// <remarks>
-    /// Two imports of one file produce the same session name, and nothing here deduplicates them:
-    /// re-importing a file adds a second session rather than replacing the first. That is the
-    /// behaviour the app has always shipped — the UI offers no overwrite — and the session a given
-    /// import owns is the only row it ever touches.
+    /// Two imports of one file produce the same session name, and nothing selects a session by name:
+    /// re-importing a file adds a second session. The one session that goes is an incomplete import of the
+    /// same log, after the new import completed (<see cref="RemoveIncompleteImportsOf"/>).
     /// </remarks>
     // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.CreateSession
-    internal LoggingSession Create(string name, DateTime start, IReadOnlyCollection<SessionDeviceMetadata>? devices = null)
+    internal LoggingSession Create(string name, DateTime start, IReadOnlyCollection<SessionDeviceMetadata>? devices = null,
+        SdCardLogSource? source = null)
     {
         using var context = loggingContext.CreateDbContext();
         var session = new LoggingSession(SessionIdAllocator.NextSessionId(context), name)
         {
             SessionStart = start,
+            SourceDeviceSerial = source?.DeviceSerial,
+            SourceLogPath = source?.Path,
 
             // Committed before a single sample is parsed, so from this moment until the import
             // finishes the row must not read as a finished session. The startup purge leaves the row
@@ -273,6 +281,55 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Removes the incomplete imports of the log that <paramref name="complete"/> holds completely (#1209).
+    /// </summary>
+    /// <remarks>
+    /// An incomplete import is a part of the log that the new session has, so no data goes. It stays when that is
+    /// not sure: it has more samples than the new session, or it is in volts and the new session is in raw counts.
+    /// A session that still says <see cref="SessionStatus.Importing"/> stays too: another window can write to it.
+    /// A failure here is a warning: the new session is good.
+    /// </remarks>
+    /// <returns>The sessions that were removed.</returns>
+    internal IReadOnlyList<LoggingSession> RemoveIncompleteImportsOf(LoggingSession complete, long samples, bool rawCounts)
+    {
+        var removed = new List<LoggingSession>();
+        if (complete.SourceLogPath is null)
+        {
+            return removed;
+        }
+
+        try
+        {
+            List<LoggingSession> incomplete;
+            using (var context = loggingContext.CreateDbContext())
+            {
+                // The time in the name of the log is the start of each import of it.
+                incomplete = [.. context.Sessions.AsNoTracking()
+                    .Where(s => s.ID != complete.ID && s.Status == SessionStatus.ImportFailed
+                        && s.SourceLogPath == complete.SourceLogPath && s.SessionStart == complete.SessionStart)
+                    .AsEnumerable()
+                    .Where(s => DeviceSerials.SameDevice(s.SourceDeviceSerial, complete.SourceDeviceSerial)
+                        && (s.AnalogValuesAreRawCounts || !rawCounts)
+                        && (s.SampleCount ?? context.Samples.LongCount(row => row.LoggingSessionID == s.ID)) <= samples)];
+            }
+
+            var repository = new SessionDataRepository(loggingContext, logger);
+            foreach (var session in incomplete)
+            {
+                repository.DeleteSession(session);
+                removed.Add(session);
+                logger.Information($"Removed session {session.ID}, an incomplete import of the log that session {complete.ID} has completely.");
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.Warning($"Could not remove an incomplete import of the log of session {complete.ID}: {ex.Message}");
+        }
+
+        return removed;
     }
 
     /// <summary>Deletes the session this import created, for an import that the user cancelled or that stored no sample.</summary>

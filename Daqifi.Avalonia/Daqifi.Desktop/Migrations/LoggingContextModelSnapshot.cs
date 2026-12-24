@@ -99,6 +99,12 @@ partial class LoggingContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime>("SessionStart")
                     .HasColumnType("TEXT");
 
+                b.Property<string>("SourceDeviceSerial")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SourceLogPath")
+                    .HasColumnType("TEXT");
+
                 b.Property<int>("Status")
                     .HasColumnType("INTEGER");
 

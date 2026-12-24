@@ -1516,14 +1516,29 @@ public partial class LoggingManager : ObservableObject
             .ToDictionary(b => b.ID, b => TimeSpan.FromTicks(b.Last!.Value - b.First!.Value));
     }
 
+    /// <summary>An import removed this session, because the new session has all its samples (#1209). On the UI thread.</summary>
+    internal event Action<LoggingSession>? RecordingReplaced;
+
     /// <summary>
     /// Adds a session that an import has finished to <see cref="LoggingSessions"/>, with its
     /// duration and, when the object has none, its device metadata, as a load of the list gives
     /// them. The importer writes the metadata in a context of its own, so its object has none.
     /// Call on the UI thread. Downstream addition (#1220).
     /// </summary>
-    public void AddImportedSession(LoggingSession session)
+    /// <param name="session">The session.</param>
+    /// <param name="replaced">The incomplete imports that the import removed from the database (#1209).</param>
+    public void AddImportedSession(LoggingSession session, IReadOnlyCollection<LoggingSession>? replaced = null)
     {
+        foreach (var gone in replaced ?? [])
+        {
+            foreach (var listed in LoggingSessions.Where(s => s.RecordingId == gone.RecordingId).ToList())
+            {
+                LoggingSessions.Remove(listed);
+            }
+
+            RecordingReplaced?.Invoke(gone);
+        }
+
         try
         {
             using var context = _loggingContext.CreateDbContext();

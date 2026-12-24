@@ -246,7 +246,7 @@ public sealed class SdCardImportAtomicityTests : IDisposable
     }
 
     /// <summary>
-    /// Re-importing a file adds a second session rather than replacing the first. That is what the
+    /// Re-importing a file adds a second session rather than replacing the first complete one. That is what the
     /// app has always done — the UI offers no overwrite, and the option that could have asked for
     /// one was never set by any caller — and it is stated here so a future change to
     /// <c>ImportedSessionStore.Create</c> cannot make it silently destructive.

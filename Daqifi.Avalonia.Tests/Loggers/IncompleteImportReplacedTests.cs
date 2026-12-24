@@ -1,0 +1,207 @@
+using Daqifi.Core.Device.SdCard;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Loggers;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.Loggers;
+
+/// <summary>
+/// A complete import of a log from the SD card removes the incomplete imports of the same log (#1209), and
+/// no other session: a session that goes by mistake is lost.
+/// </summary>
+public sealed class IncompleteImportReplacedTests : IDisposable
+{
+    private const string Serial = "4615";
+    private const string Path1 = "P001/log_20261218_073052.bin";
+    private static readonly DateTime Start = new(2026, 12, 18, 7, 30, 52);
+
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "replace-" + Guid.NewGuid().ToString("N"));
+    private readonly IDbContextFactory<LoggingContext> _contexts;
+
+    public IncompleteImportReplacedTests()
+    {
+        Directory.CreateDirectory(_directory);
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        _contexts = TestDatabase.Contexts(path);
+        DatabaseMigrator.ApplyMigrations(_contexts, path);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
+    }
+
+    [Fact]
+    public async Task A_complete_import_removes_the_incomplete_import_of_the_same_log()
+    {
+        var fragment = await ImportThatStops(Path1);
+        Assert.Equal(SessionStatus.ImportFailed, fragment.Status);
+        Assert.Equal((Serial, Path1), (fragment.SourceDeviceSerial, fragment.SourceLogPath));
+
+        var result = await Import(Path1);
+
+        var left = Assert.Single(Sessions());
+        Assert.Equal((result.Session.ID, SessionStatus.Complete), (left.ID, left.Status));
+        Assert.Equal([fragment.ID], result.ReplacedSessions.Select(s => s.ID));
+        Assert.Contains(SdCardImportGuidance.IncompleteImportReplaced, result.OutcomeGuidance, StringComparison.Ordinal);
+
+        // The samples go in the background.
+        await WaitFor(() => SamplesOf(fragment.ID) == 0);
+        Assert.Equal(result.SamplesImported, SamplesOf(result.Session.ID));
+    }
+
+    /// <summary>The app ended during the import, so the row has no sample count.</summary>
+    [Fact]
+    public async Task A_fragment_with_no_stored_count_is_removed_too()
+    {
+        var fragment = await ImportThatStops(Path1);
+        Change(fragment.ID, s => s.SampleCount = null);
+
+        await Import(Path1);
+
+        Assert.DoesNotContain(Sessions(), s => s.ID == fragment.ID);
+    }
+
+    /// <summary>Two folders can hold logs of one name (#1085), and two boards can have logs of one path.</summary>
+    [Theory]
+    [InlineData("P002/log_20261218_073052.bin", Serial)]
+    [InlineData(Path1, "335")]
+    public async Task The_fragment_of_another_log_stays(string path, string serial)
+    {
+        var fragment = await ImportThatStops(Path1);
+
+        var result = await Import(path, serial);
+
+        Assert.Equal([fragment.ID, result.Session.ID], Sessions().Select(s => s.ID));
+        Assert.Empty(result.ReplacedSessions);
+        Assert.DoesNotContain(SdCardImportGuidance.IncompleteImportReplaced, result.OutcomeGuidance, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("complete")]
+    [InlineData("importing")] // Another window can write to it.
+    [InlineData("old")] // From before the app kept the log of a session.
+    [InlineData("larger")] // The new import can not have all its samples.
+    [InlineData("other start")]
+    [InlineData("volts")] // The new import has raw counts only.
+    public async Task A_session_that_the_new_import_may_not_contain_stays(string kind)
+    {
+        var fragment = await ImportThatStops(Path1);
+        Change(fragment.ID, s =>
+        {
+            switch (kind)
+            {
+                case "complete": s.Status = SessionStatus.Complete; break;
+                case "importing": s.Status = SessionStatus.Importing; break;
+                case "old": s.SourceDeviceSerial = s.SourceLogPath = null; break;
+                case "larger": s.SampleCount = 1_000_000; break;
+                case "other start": s.SessionStart = Start.AddSeconds(1); break;
+            }
+        });
+
+        var result = await Import(Path1, unit: kind == "volts" ? SdCardAnalogValueUnit.RawAdcCodes : SdCardAnalogValueUnit.Volts);
+
+        Assert.True(result.SessionPersisted);
+        Assert.Contains(Sessions(), s => s.ID == fragment.ID);
+        Assert.Empty(result.ReplacedSessions);
+        Assert.Equal(SdCardSessionImporter.BatchSize, SamplesOf(fragment.ID));
+    }
+
+    /// <summary>An import that also stops has not the complete log, so it replaces nothing.</summary>
+    [Fact]
+    public async Task A_second_import_that_stops_too_removes_nothing()
+    {
+        await ImportThatStops(Path1);
+        await ImportThatStops(Path1);
+
+        Assert.Equal(2, Sessions().Count);
+    }
+
+    /// <summary>With no time in its name, a later log can have the same name, so the app can not know that it is the same.</summary>
+    [Fact]
+    public async Task A_log_with_no_time_in_its_name_is_not_a_known_log()
+    {
+        var fragment = await ImportThatStops("data.bin", created: null);
+        Assert.Null(fragment.SourceLogPath);
+
+        await Import("data.bin", created: null);
+
+        Assert.Equal(2, Sessions().Count);
+    }
+
+    [Fact]
+    public async Task The_replaced_session_leaves_the_list()
+    {
+        var fragment = await ImportThatStops(Path1);
+        var manager = new LoggingManager(_contexts, Path.Combine(_directory, "profiles.xml"));
+        manager.ReloadPersistedLoggingSessions();
+        Assert.Equal(fragment.ID, Assert.Single(manager.LoggingSessions).ID);
+        var replaced = new List<int>();
+        manager.RecordingReplaced += s => replaced.Add(s.ID);
+
+        var result = await Import(Path1);
+        manager.AddImportedSession(result.Session, result.ReplacedSessions);
+
+        Assert.Equal(result.Session.ID, Assert.Single(manager.LoggingSessions).ID);
+        Assert.Equal([fragment.ID], replaced);
+    }
+
+    private Task<SdCardImportResult> Import(string path, string serial = Serial, SdCardAnalogValueUnit unit = SdCardAnalogValueUnit.Volts) =>
+        Import(path, Start, serial, stops: false, unit);
+
+    private Task<SdCardImportResult> Import(string path, DateTime? created) =>
+        Import(path, created, Serial, stops: false, SdCardAnalogValueUnit.Volts);
+
+    /// <summary>The stored row of an import that ends after its first batch.</summary>
+    private Task<LoggingSession> ImportThatStops(string path) => ImportThatStops(path, Start);
+
+    private async Task<LoggingSession> ImportThatStops(string path, DateTime? created)
+    {
+        await Assert.ThrowsAsync<InvalidDataException>(() => Import(path, created, Serial, stops: true, SdCardAnalogValueUnit.Volts));
+        return Sessions()[^1];
+    }
+
+    private Task<SdCardImportResult> Import(string path, DateTime? created, string serial, bool stops, SdCardAnalogValueUnit unit) =>
+        new SdCardSessionImporter(_contexts).ImportSessionAsync(
+            new SdCardLogSession(Path.GetFileName(path), created, deviceConfig: null, Entries(stops, unit)), progress: null, CancellationToken.None,
+            new SdCardSessionImporter.ImportChannelHints(Source: new SdCardLogSource(serial, path)));
+
+    private static async IAsyncEnumerable<SdCardLogEntry> Entries(bool stops, SdCardAnalogValueUnit unit)
+    {
+        await Task.Yield();
+        for (var i = 0; i < SdCardSessionImporter.BatchSize + 10; i++)
+        {
+            if (stops && i == SdCardSessionImporter.BatchSize) { throw new InvalidDataException("The device went away."); }
+            yield return new SdCardLogEntry
+            {
+                Timestamp = Start.AddMilliseconds(i), AnalogValues = [i], DigitalData = 0u, AnalogTimestamps = null, SourceAnalogValueUnit = unit,
+            };
+        }
+    }
+
+    private List<LoggingSession> Sessions()
+    {
+        using var context = _contexts.CreateDbContext();
+        return [.. context.Sessions.AsNoTracking().OrderBy(s => s.ID)];
+    }
+
+    private void Change(int id, Action<LoggingSession> change)
+    {
+        using var context = _contexts.CreateDbContext();
+        change(context.Sessions.Single(s => s.ID == id));
+        context.SaveChanges();
+    }
+
+    private long SamplesOf(int id)
+    {
+        using var context = _contexts.CreateDbContext();
+        return context.Samples.LongCount(s => s.LoggingSessionID == id);
+    }
+
+    private static async Task WaitFor(Func<bool> done)
+    {
+        for (var i = 0; i < 600 && !done(); i++) { await Task.Delay(50); }
+        Assert.True(done());
+    }
+}

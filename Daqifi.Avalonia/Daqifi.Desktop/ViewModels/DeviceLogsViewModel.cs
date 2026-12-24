@@ -1182,7 +1182,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
             if (result.SessionPersisted)
             {
-                AddImportedSession(result.Session);
+                AddImportedSession(result);
                 importedSession = result.Session;
             }
 
@@ -1292,7 +1292,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                         continue;
                     }
 
-                    AddImportedSession(result.Session);
+                    AddImportedSession(result);
 
                     // Imported, and still with something to say — readings that were NaN and had
                     // to be left out (#412). Not a skip (the file did import), so it gets its own
@@ -1745,9 +1745,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     }
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.AddImportedSession
-    private void AddImportedSession(LoggingSession session) =>
+    private void AddImportedSession(SdCardImportResult result) =>
         // Waits: the report that follows offers the user this session, so the list must have it.
-        UiThread.Invoke(() => LoggingManager.Instance.AddImportedSession(session));
+        UiThread.Invoke(() => LoggingManager.Instance.AddImportedSession(result.Session, result.ReplacedSessions));
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.HandleImportFailure
     private SdCardFailure HandleImportFailure(Exception ex, string fileName, IStreamingDevice device)

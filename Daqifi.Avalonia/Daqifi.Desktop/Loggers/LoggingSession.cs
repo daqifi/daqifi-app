@@ -121,6 +121,16 @@ public class LoggingSession : ObservableObject
         }
     }
 
+    /// <summary>
+    /// The path on the SD card of the log that this session was imported from. Null for a recording, for an
+    /// import of a file on this computer, for a log whose name does not say when it was made (a later log can
+    /// have the same name), and for an import by an earlier version. Downstream addition (#1209).
+    /// </summary>
+    public string? SourceLogPath { get; set; }
+
+    /// <summary>The serial number of the device whose SD card <see cref="SourceLogPath"/> is on. Downstream addition (#1209).</summary>
+    public string? SourceDeviceSerial { get; set; }
+
     /// <summary>The length of the gaps of <see cref="GapCount"/> together, of all devices. Downstream addition (#662).</summary>
     public double? MissingSeconds
     {
@@ -184,8 +194,10 @@ public class LoggingSession : ObservableObject
     [NotMapped]
     public string IncompleteImportTooltip => IsIncompleteImport
         ? "This session came from an SD card import that did not finish, so it holds only the part "
-          + "of the log that had been read when the import stopped. A new import of the file "
-          + "adds a complete session and does not remove this one, so delete this one after it."
+          + "of the log that had been read when the import stopped. "
+          + (SourceLogPath is null
+              ? "A new import of the file adds a complete session and does not remove this one, so delete this one after it."
+              : "When you import the same log from the SD card again and that import completes, it replaces this session.")
         : string.Empty;
 
     // @port: Daqifi.Desktop.Logger.LoggingSession.DataSamples

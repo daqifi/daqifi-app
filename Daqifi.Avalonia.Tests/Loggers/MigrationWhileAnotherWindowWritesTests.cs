@@ -83,15 +83,15 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     public void A_real_failed_migration_leaves_a_consistent_database_with_all_rows()
     {
         StartUpWithSamples();
-        string lastMigration;
+        string failing;
         using (var context = TestDatabase.Contexts(DatabasePath).CreateDbContext())
         {
             var all = context.Database.GetMigrations().ToList();
-            lastMigration = all[^1];
-            context.GetInfrastructure().GetRequiredService<IMigrator>().Migrate(all[^3]);
+            failing = Assert.Single(all, m => m.EndsWith("_AddSessionDeviceLabel", StringComparison.Ordinal));
+            context.GetInfrastructure().GetRequiredService<IMigrator>().Migrate(all[all.IndexOf(failing) - 1]);
         }
 
-        // The last migration adds SessionDeviceMetadata.DeviceLabel: a column that exists makes it fail.
+        // The migration adds SessionDeviceMetadata.DeviceLabel: a column that exists makes it fail.
         Execute("ALTER TABLE SessionDeviceMetadata ADD COLUMN DeviceLabel TEXT;");
         Assert.True(DatabaseMigrator.PrepareMigration(TestDatabase.Contexts(DatabasePath), DatabasePath));
 
@@ -99,7 +99,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
             TestDatabase.Contexts(DatabasePath), DatabasePath, otherDesktopAppIsRunning: NoOtherApp));
 
         Assert.Equal(SamplesInTheBackup, SampleCount());
-        Assert.Equal(0L, Scalar($"SELECT COUNT(*) FROM __EFMigrationsHistory WHERE MigrationId = '{lastMigration}';"));
+        Assert.Equal(0L, Scalar($"SELECT COUNT(*) FROM __EFMigrationsHistory WHERE MigrationId = '{failing}';"));
         Assert.True(DatabaseMigrator.PrepareMigration(TestDatabase.Contexts(DatabasePath), DatabasePath));
         Assert.Single(Backups());
     }
