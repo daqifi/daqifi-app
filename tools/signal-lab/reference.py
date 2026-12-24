@@ -403,8 +403,8 @@ def cycles():
     """The frequency from the edges of 1000 samples, at 16 phases: the worst error."""
     runs = []
 
-    def run(name, kind, f, limit, why, known="yes", rms=0.0):
-        runs.append(dict(name=name, kind=kind, f=f, noise=rms, count=1000, rate=1000.0, phases=16, known=known, checks=[check("hz", f, limit, why)]))
+    def run(name, kind, f, limit, why, known="yes", rms=0.0, phases=16):
+        runs.append(dict(name=name, kind=kind, f=f, noise=rms, count=1000, rate=1000.0, phases=phases, known=known, checks=[check("hz", f, limit, why)]))
 
     # A straight line between two samples misses the middle of a sine by at most this part of an interval
     # (0.0074 at 6 samples in a cycle). Both ends of the time can have it.
@@ -422,9 +422,13 @@ def cycles():
     run("sine, near a third of the rate", "sine", 320.7, 2 * 320.7 / 1000, "1 sample at both ends")
     for f in [360.3, 450.3, 499.9]:
         run("sine, near half of the rate", "sine", f, 0, "fewer than three samples in a cycle: no answer", known="no")
+    # At some phases of these, each second or third cycle has no sample past the hysteresis, and it is always the same one.
+    for f in [375, 400, 3000 / 7]:
+        run("sine, a simple part of the rate", "sine", f, 0, "fewer than three samples in a cycle: no answer", known="no", phases=40)
     run("square", "square", 10.37, 10.37 * 1 / (1000 - 2000 / 10.37), "an edge is between two samples: half an interval at each end")
     run("less than one cycle", "sine", 0.6, 0, "no two edges: no answer", known="no")
     run("noisy sine", "sine", 10.37, 10.37 * 2 * (4 * 0.05 / (2 * math.pi * 10.37 / 1000)) / (1000 - 2000 / 10.37), "4 deviations of the noise on the slope, at both ends", rms=0.05)
+    run("noisy sine, 8 samples in a cycle", "sine", 123.4567, bound(123.4567) + 123.4567 * 2 * (4 * 0.05 / (2 * math.pi * 123.4567 / 1000)) / (1000 - 2000 / 123.4567), "the line, and 4 deviations of the noise on the slope, at both ends", rms=0.05)
     OUTPUT["cycles"] = runs
 
 
