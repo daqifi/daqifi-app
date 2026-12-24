@@ -37,6 +37,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
         _averaging = AveragingChoices.FirstOrDefault(c => c.Value == (settings.Averaging, settings.AverageFrames), AveragingChoices[0]);
         _isDecibels = settings.IsDecibels;
         _isLogFrequency = settings.IsLogFrequency;
+        _isOverTime = settings.IsOverTime;
     }
 
     public static IReadOnlyList<LabChoice<WindowKind>> WindowChoices { get; } =
@@ -75,11 +76,24 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
 
     /// <summary>Decibels, or volts from zero up.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ValueScale))]
+    [NotifyPropertyChangedFor(nameof(ViewName), nameof(IsDecibelCurve), nameof(IsLinearCurve))]
     private bool _isDecibels;
 
     [ObservableProperty]
     private bool _isLogFrequency;
+
+    /// <summary>Shows how the spectrum changes with time, in place of the curve.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ViewName), nameof(IsDecibelCurve), nameof(IsLinearCurve))]
+    private bool _isOverTime;
+
+    /// <summary>The spectra of the last time, or of the part of a recording. The same object gets new columns with each <see cref="Frame"/>.</summary>
+    [ObservableProperty]
+    private Spectrogram? _overTime;
+
+    /// <summary>The time that is 0 in <see cref="OverTime"/> of a recording. Null for live samples, where it is the newest one.</summary>
+    [ObservableProperty]
+    private long? _origin;
 
     /// <summary>The newest spectrum, or null.</summary>
     [ObservableProperty]
@@ -121,8 +135,21 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     [ObservableProperty]
     private string _slowHint = string.Empty;
 
-    /// <summary>The name of the scale that shows now, for the phone's one button.</summary>
-    public string ValueScale => IsDecibels ? "dB" : "LINEAR";
+    /// <summary>One of the three ways to show it, for the buttons of a computer.</summary>
+    public bool IsDecibelCurve
+    {
+        get => !IsOverTime && IsDecibels;
+        set { if (value) { (IsOverTime, IsDecibels) = (false, true); } }
+    }
+
+    public bool IsLinearCurve
+    {
+        get => !IsOverTime && !IsDecibels;
+        set { if (value) { (IsOverTime, IsDecibels) = (false, false); } }
+    }
+
+    /// <summary>The name of the way that shows now, for the phone's one button.</summary>
+    public string ViewName => IsOverTime ? "TIME" : IsDecibels ? "dB" : "LINEAR";
 
     public override bool HasResult => Frame is not null;
 
@@ -131,7 +158,12 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     protected override string WhatItShows => "the spectrum";
 
     [RelayCommand]
-    private void ToggleDecibels() => IsDecibels = !IsDecibels;
+    private void NextView()
+    {
+        if (IsDecibelCurve) { IsLinearCurve = true; }
+        else if (IsLinearCurve) { IsOverTime = true; }
+        else { IsDecibelCurve = true; }
+    }
 
     /// <summary>For a recording, which has all its frames at once: their highest values, and not their mean.</summary>
     public bool IsPeakHold
@@ -150,10 +182,11 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
         IsPeakHold = state.IsPeakHold;
         IsDecibels = state.IsDecibels;
         IsLogFrequency = state.IsLogFrequency;
+        IsOverTime = state.IsOverTime;
     }
 
     /// <summary>Shows the spectrum of a recording, or <paramref name="message"/> when there is none.</summary>
-    internal void ShowRecorded(SpectrumFrame? frame, string message = "")
+    internal void ShowRecorded(SpectrumFrame? frame, string message = "", Spectrogram? overTime = null, long? origin = null)
     {
         Message = message;
         if (frame is null)
@@ -162,6 +195,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
             return;
         }
 
+        (OverTime, Origin) = (overTime, origin);
         Frame = frame;
         ShowNumbers(frame);
     }
@@ -185,6 +219,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
             return false;
         }
 
+        OverTime = ((SpectrumTask)task).OverTime;
         Frame = state.Frame;
         if (!withNumbers || ReferenceEquals(Frame, _readFrame)) { return false; }
         ShowNumbers(state.Frame);
@@ -194,6 +229,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     protected override void Clear()
     {
         Frame = _readFrame = null;
+        OverTime = null;
         IsFilling = false;
         Peaks.Clear();
         Resolution = AcRms = Dc = SlowHint = Thd = ThdAndNoise = SignalToNoise = string.Empty;
@@ -208,6 +244,8 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     partial void OnIsDecibelsChanged(bool value) => Save();
 
     partial void OnIsLogFrequencyChanged(bool value) => Save();
+
+    partial void OnIsOverTimeChanged(bool value) => Save();
 
     private void ShowNumbers(SpectrumFrame frame)
     {

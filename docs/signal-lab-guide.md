@@ -23,6 +23,7 @@ device, the button is there when you have kept captures. The button with the bel
 | --- | --- |
 | Which frequencies are in the signal? Is there hum of 50 or 60 Hz? | Spectrum |
 | How pure is this sine? | Spectrum: THD and SNR |
+| When did this frequency come, and does it move? | Spectrum: TIME |
 | How much noise is there? What is the mean and the RMS value? | Histogram |
 | What did the signal do when it went through a level? | Capture |
 | How long is it from here to there? What is the difference? | Cursors |
@@ -41,7 +42,10 @@ device, the button is there when you have kept captures. The button with the bel
   `×3` and so on mark in the list. **SNR** compares the peak with all that is no harmonic of it, another tone too.
   `< 0.1 %` means: no harmonic stands out, and all of them together are less than that. `—` means that the
   window hides the noise: use Hann or Blackman-Harris. Averaging makes both numbers steadier.
-- `dB` shows small and large peaks together. Press it for a linear scale.
+- `dB` shows small and large peaks together. `LINEAR` is for the heights of the large ones.
+- `TIME` shows how the spectrum changes: the time to the right, the frequency up, and a bright colour for a high level. It has the
+  last 30 seconds of a live signal, or the part of a recording that the plot above shows. An empty strip means that samples are
+  missing. On a phone, press `dB` two times.
 - Point at the curve to read one place. For the height of a peak use the list: it is more exact than the pointer.
 
 The window is in the settings of the spectrum:

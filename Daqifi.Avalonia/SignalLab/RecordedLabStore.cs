@@ -17,6 +17,7 @@ public sealed record RecordedLabState
     public bool IsPeakHold { get; init; }
     public bool IsDecibels { get; init; } = true;
     public bool IsLogFrequency { get; init; }
+    public bool IsOverTime { get; init; }
     public TriggerKind TriggerKind { get; init; }
     public double? TriggerLevel { get; init; }
     public double? TriggerHysteresis { get; init; }

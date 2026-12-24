@@ -42,6 +42,10 @@
                   SelectedItem="{Binding Averaging, Mode=TwoWay}"
                   AutomationProperties.Name="Averaging"
                   FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>
+        <CheckBox Content="Show how it changes with time"
+                  IsChecked="{Binding IsOverTime, Mode=TwoWay}"
+                  AutomationProperties.AutomationId="SpectrumOverTime"
+                  FontSize="{DynamicResource FontSizeSmall}" Margin="0,8,0,0"/>
         <CheckBox Content="Logarithmic frequency"
                   IsChecked="{Binding IsLogFrequency, Mode=TwoWay}"
                   FontSize="{DynamicResource FontSizeSmall}" Margin="0,8,0,0"/>

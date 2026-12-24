@@ -70,6 +70,26 @@ public class SpectrumViewModelTests
         Assert.EndsWith(" dB", _spectrum.SignalToNoise);
     }
 
+    /// <summary>The phone has one button for the three views, and a computer has one button for each.</summary>
+    [Fact]
+    public void Views_AreOneAtATime()
+    {
+        List<string> names = [];
+        for (var n = 0; n < 4; n++)
+        {
+            names.Add(_spectrum.ViewName);
+            Assert.Single(new[] { _spectrum.IsDecibelCurve, _spectrum.IsLinearCurve, _spectrum.IsOverTime }, isOn => isOn);
+            _spectrum.NextViewCommand.Execute(null);
+        }
+
+        Assert.Equal(["dB", "LINEAR", "TIME", "dB"], names);
+
+        // A group of buttons turns the old one off, and that must change nothing.
+        _spectrum.IsOverTime = true;
+        _spectrum.IsLinearCurve = false;
+        Assert.True(_spectrum.IsOverTime);
+    }
+
     private static SpectrumFrame Frame(double[] signal, WindowKind window = WindowKind.Hann, SpectrumAveraging averaging = SpectrumAveraging.None) =>
         new SpectrumAnalyzer(new SpectrumSettings(Length, window, averaging)).Add(signal, 1000, Length);
 

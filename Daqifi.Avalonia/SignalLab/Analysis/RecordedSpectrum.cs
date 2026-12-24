@@ -7,7 +7,8 @@ namespace Daqifi.SignalLab.Analysis;
 /// <param name="Frames">How many frames there are. Each one has half of the samples of the one before it, or more at the end of a part.</param>
 /// <param name="Used">The samples that are in a frame.</param>
 /// <param name="AtOtherRates">The samples that no frame can have, because they are at another sample rate.</param>
-public sealed record RecordedSpectrum(SpectrumFrame Frame, int Frames, int Used, int AtOtherRates)
+/// <param name="OverTime">How the spectrum changes in the part, when that was asked for.</param>
+public sealed record RecordedSpectrum(SpectrumFrame Frame, int Frames, int Used, int AtOtherRates, Spectrogram? OverTime = null)
 {
     /// <summary>The shortest frame that is worth a look.</summary>
     public const int ShortestFrame = 256;
@@ -25,7 +26,7 @@ public sealed record RecordedSpectrum(SpectrumFrame Frame, int Frames, int Used,
     /// Null when the shortest frame does not fit.
     /// </summary>
     public static RecordedSpectrum? Of(
-        ReadOnlySpan<double> values, ReadOnlySpan<long> ticks, SpectrumSettings settings, CancellationToken cancellationToken = default)
+        ReadOnlySpan<double> values, ReadOnlySpan<long> ticks, SpectrumSettings settings, CancellationToken cancellationToken = default, int columns = 0)
     {
         var parts = new List<(int First, int Count, double RateHz)>();
         for (var end = ticks.Length; end >= ShortestFrame;)
@@ -77,7 +78,35 @@ public sealed record RecordedSpectrum(SpectrumFrame Frame, int Frames, int Used,
             used += count;
         }
 
-        return new RecordedSpectrum(newest!, frames, used, measured - parts.Sum(p => p.Count));
+        return new RecordedSpectrum(newest!, frames, used, measured - parts.Sum(p => p.Count),
+            columns > 0 ? OverTimeOf(values, ticks, parts, settings with { Length = length }, rate, columns, cancellationToken) : null);
+    }
+
+    /// <summary>
+    /// The columns have all of the time from the first sample to the last one. A frame is at the time of its middle, so half
+    /// of a frame at each end of a part is empty.
+    /// </summary>
+    private static Spectrogram OverTimeOf(ReadOnlySpan<double> values, ReadOnlySpan<long> ticks, List<(int First, int Count, double RateHz)> parts,
+        SpectrumSettings settings, double rate, int columns, CancellationToken cancellationToken)
+    {
+        var length = settings.Length;
+        var overTime = new Spectrogram(columns, Math.Max(1, (ticks[^1] - ticks[0]) / Math.Max(1, columns - 1) + 1));
+        // Each column has a frame, and each sample is in two frames or more.
+        var hop = Math.Clamp((int)(overTime.SecondsPerColumn * rate), 1, length / 2);
+        var analyzer = new SpectrumAnalyzer(settings with { Averaging = SpectrumAveraging.None });
+        for (var p = parts.Count - 1; p >= 0; p--)
+        {
+            var (first, count, _) = parts[p];
+            for (var start = first; start + length <= first + count; start += hop)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                analyzer.Transform(values.Slice(start, length));
+                overTime.Add(ticks[start + length / 2], analyzer.NewestPower, rate, isContinuous: start > first);
+            }
+        }
+
+        overTime.EndAt(ticks[^1]);
+        return overTime;
     }
 
     private static List<(int First, int Count, double RateHz)> AtTheUsualRate(List<(int First, int Count, double RateHz)> parts)
