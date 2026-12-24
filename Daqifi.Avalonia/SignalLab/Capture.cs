@@ -26,7 +26,19 @@ public sealed record CaptureSettings(
 }
 
 /// <summary>The samples of one signal in a capture. The time is in seconds from the trigger.</summary>
-public sealed record CaptureTrace(SignalKey Signal, double[] Seconds, double[] Values);
+public sealed record CaptureTrace(SignalKey Signal, double[] Seconds, double[] Values)
+{
+    /// <summary>
+    /// The seconds from a trigger that was <paramref name="early"/> ticks before the sample at <paramref name="trigger"/>.
+    /// The two whole numbers go first: a double that holds a date and time has steps of 12.8 µs.
+    /// </summary>
+    public static double[] SecondsFrom(long trigger, double early, ReadOnlySpan<long> ticks)
+    {
+        var seconds = new double[ticks.Length];
+        for (var i = 0; i < seconds.Length; i++) { seconds[i] = (ticks[i] - trigger + early) / TimeSpan.TicksPerSecond; }
+        return seconds;
+    }
+}
 
 /// <summary>A piece of the signal around a trigger. It does not change after it is made.</summary>
 /// <param name="Source">The signal that the trigger looked at. Its samples are in <paramref name="Traces"/> first.</param>
