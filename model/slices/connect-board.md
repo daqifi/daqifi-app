@@ -12,9 +12,10 @@ covers: show-connection, notice-lost-connection, show-boards-to-get-back, get-bo
 A person chooses a board, and the app prepares it for use. Later the connection can be lost.
 The board has one stream and one set of channels for all programs. A stop from any of them ends the work of all.
 
-These rules say what the person sees and what the app may do. The rules about the board belong to daqifi-core:
-`INV-STREAM-1` (never end the work of another client unless the user asked), `INV-RECON-1` (the person wins over the automatic reconnect),
-`INV-RECON-2` (what a reconnect restores) and `INV-RECON-3` (a reconnect does not end a log).
+These rules say what the person sees and what the app may do. The rules about the board belong to [daqifi-core](https://github.com/daqifi/daqifi-core)
+and are not repeated here: STREAM-1 (never end the work of another client unless the user asked), RECON-1 (the person wins over the automatic
+reconnect), RECON-2 (what a reconnect restores), RECON-3 (a reconnect does not end a log)
+and RECON-5 (a reconnect does not configure another board).
 
 ## Invariants
 
@@ -26,6 +27,14 @@ These rules say what the person sees and what the app may do. The rules about th
 - INV-CON-6 — The app sends settings only to the board that the person chose. The serial number decides, when it is known.
 - INV-CON-7 — The app shows a board as connected only while the link exists. It reports a loss one time, with the cause. A disconnect that the person asked for is not a loss.
 - INV-CON-8 — A board that comes back gets its channels, rate and names again. It never starts a stream or a recording by itself.
+
+## Each way that it can happen
+
+Check a change against each entry.
+
+- **A board comes back:** the person connects, the hidden WiFi reconnect, a USB cable that comes back, the end of a firmware update, a restart.
+- **A connection ends:** DISCONNECT, a pulled cable, lost WiFi, a stream that goes silent, a board that restarts or loses its power, a firmware update, a change to another connection, the close of the app.
+- **A command changes a board that another client can use:** connect, reconnect, REBOOT, UPDATE, a start, an SD card action.
 
 ## Scenarios
 

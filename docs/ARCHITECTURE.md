@@ -4,6 +4,9 @@ This document is a map for a person who must change the code. It tells you where
 on which thread, and where to start. If you change something that this document describes, change
 the document in the same pull request.
 
+It says where a thing is. What must be true for the person when they connect, record or import is in
+[model/](../model/README.md), and this document does not repeat it.
+
 ## The parts
 
 The app is one shared library and three heads. A head is the program for one group of platforms.

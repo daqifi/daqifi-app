@@ -12,7 +12,8 @@ covers: start-recording, store-samples, show-recording, show-recordings-to-end, 
 A person starts a recording into the app, leaves the bench and trusts the result. One or more boards take part.
 A recording is what the app keeps in its database. A **log** on the SD card of the board is not a recording. Both words come from daqifi-core.
 
-`INV-STREAM-2` of daqifi-core refuses a start on a board that works for another client. `INV-STREAM-3` makes the channels of the board and the app agree at each start.
+Rules of [daqifi-core](https://github.com/daqifi/daqifi-core) that apply: STREAM-2 refuses a start on a board that works for another client,
+STREAM-3 makes the channels of the board and the app agree at each start, STREAM-4 makes "started" and "stopped" facts, and STREAM-5 reports a silent stream.
 
 ## Invariants
 
@@ -27,6 +28,13 @@ A recording is what the app keeps in its database. A **log** on the SD card of t
 - INV-REC-9 — A recording that something other than the person ended says so: at that time, or at the next start of the app.
 - INV-REC-10 — A recording into the app does not start on a disk that is almost full. It ends, with its samples saved, before the disk is full.
 - INV-REC-11 — Nothing deletes or changes a recording while it is written: not DELETE ALL, an update, or a second window.
+
+## Each way that it can happen
+
+Check a change against each entry.
+
+- **A recording starts:** REC when nothing runs, REC during a live view, Start on the phone.
+- **A recording ends:** REC off, STOP, the Stop in the Android notification, DISCONNECT, a restart of the board, a lost board, a silent board, a full disk, the last channel off on the phone, the close of the app, the shutdown of the computer, an update of the app, a crash, a phone that suspends the app.
 
 ## Scenarios
 

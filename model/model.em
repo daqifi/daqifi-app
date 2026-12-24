@@ -1,5 +1,5 @@
 # The workflows of the app where a missing rule loses data or misleads the person.
-# What is not here, and why: docs/workflow-map.md. Rules about the board itself: daqifi-core.
+# What is not here, and why: README.md. Rules about the board itself: daqifi-core.
 model "DAQiFi app"
 
 persona Experimenter

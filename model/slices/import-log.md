@@ -12,7 +12,7 @@ covers: show-import-result
 The board recorded alone, often for days. The log on its card can be the only copy. The person brings it into the app, and then may erase the card.
 So a wrong "complete" is the worst answer that this workflow can give.
 
-Rules of daqifi-core: `INV-LOG-2` (a file operation never ends a log that runs) and `INV-LOG-3` (a download is complete, or it fails).
+Two rules of [daqifi-core](https://github.com/daqifi/daqifi-core) apply: LOG-2 (a file operation never ends a log that runs) and LOG-3 (a download is complete, or it fails).
 
 ## Invariants
 
@@ -26,6 +26,14 @@ Rules of daqifi-core: `INV-LOG-2` (a file operation never ends a log that runs) 
 - INV-IMP-8 — IMPORT ALL goes on after a fault of one log. It stops when the board, the card or the storage of the app is the cause. It names each log that is not in the app.
 - INV-IMP-9 — Before the app deletes a log from the card, it says if that log is in the app: complete, in part, or not.
 
+## Each way that it can happen
+
+Check a change against each entry.
+
+- **An import starts:** one log, IMPORT ALL, a log file from the disk, a CSV export of this app from the disk.
+- **An import ends:** each reading stored, rows left out, no readings, a cancel, a lost board, a damaged file, a file of another board, a full disk or a database fault, the close or the end of the app.
+- **A session goes away while an import writes it:** DELETE ALL, the delete of one session, a second window.
+
 ## Scenarios
 
 | Given | When | Then |
@@ -33,14 +41,14 @@ Rules of daqifi-core: `INV-LOG-2` (a file operation never ends a log that runs) 
 | The log is whole | The person imports it | Say complete, with the number of samples and channels. The log stays on the card. |
 | The last row is cut | The person imports it | Import the rest. Say that a part is missing. Mark the session. |
 | The log has no readings | The person imports it | Add nothing. Say that the log is empty. Do not say complete. |
-| The parser stops in the middle | One part is stored | Say that the import failed, and how much is saved. Show the marked part at once. |
-| The database cannot close the import | The samples are stored | Say that the import is not finished. Do not say complete. |
-| The person cancels at the second of three logs | | Keep the first. Leave nothing of the second. |
+| A part of the log is stored | The parser stops at a damaged row | Say that the import failed, and how much is saved. Show the marked part at once. |
+| The samples are stored | The database cannot close the import | Say that the import is not finished. Do not say complete. |
+| IMPORT ALL has three logs | The person cancels at the second | Keep the first. Leave nothing of the second. |
 | The channel AI5 had the name "Pump" at the start of the log, and has the name "Fan" now | The person imports it | The session has "Pump". |
 | Another computer started the log, so its names are not known | The person imports it | Use the plain channel names. Say that names and scales are not known. |
 | The log has no date in its name | The person imports it | Say that the start time is the time of the import. |
 | The disk of the computer gets full at log 3 of 40 | IMPORT ALL runs | Stop. Say why, and that 38 logs are not in the app. |
-| An import runs | The person quits | Ask. After a yes, the part that stays has its mark at the next start. |
+| An import runs | The person quits the app | Ask. After a yes, the part that stays has its mark at the next start. |
 | The app has a part of the log only | The person deletes the log from the card | Say that the app has only a part. |
 
 ## The computer and the phone
