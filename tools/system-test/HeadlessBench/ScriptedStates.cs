@@ -30,6 +30,8 @@ internal static partial class HeadlessBench
             RunExportFailureRow, SeedExportReadonly),
         new("sd-empty", "SD-LIST", "an empty SD card shows NO FILES, not an error",
             RunSdEmptyRow),
+        new("phone-pwm-frequency", "PHONE-PWM", "the phone sends a new PWM frequency once, when the user finishes it",
+            RunPhonePwmFrequencyRow),
         new("drop-mid-stream", "CONN-LOST", "a lost link closes the session and tells the user once",
             RunDropMidStreamRow),
         new("disconnect-mid-stream", "CONN-DISC", "DISCONNECT and REBOOT of the last device close the session",

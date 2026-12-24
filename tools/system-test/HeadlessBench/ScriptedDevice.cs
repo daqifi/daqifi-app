@@ -160,6 +160,14 @@ internal sealed class ScriptedDevice : IStreamingDevice
         return channel;
     }
 
+    /// <summary>Adds a digital pin that can do PWM, built the way the app builds one.</summary>
+    public DigitalChannel AddPwmPin(int index)
+    {
+        var channel = new DigitalChannel(this, new Daqifi.Core.Channel.DigitalChannel(index, isPwmCapable: true)) { Name = $"DIO{index}" };
+        DataChannels.Add(channel);
+        return channel;
+    }
+
     /// <summary>The Core channel behind each input this device built.</summary>
     private readonly Dictionary<IChannel, CoreAnalogChannel> _coreChannels = [];
 
@@ -285,7 +293,26 @@ internal sealed class ScriptedDevice : IStreamingDevice
     /// <c>name-refused</c> asserts this stays empty.</summary>
     public List<string> FriendlyNameWrites { get; } = [];
 
-    public int PwmFrequencyHz { get; set; }
+    /// <summary>Holds what it is given to the real range, and announces it, as <c>DigitalOutputs</c> does.</summary>
+    public int PwmFrequencyHz
+    {
+        get => _pwmFrequencyHz;
+        set
+        {
+            var held = Math.Clamp(value, PwmFrequencyFloorHz, Daqifi.Core.Device.DaqifiStreamingDevice.MaximumPwmFrequencyHz);
+            if (_pwmFrequencyHz != held)
+            {
+                _pwmFrequencyHz = held;
+                PwmFrequencyWrites.Add(held);
+            }
+            OnPropertyChanged();
+        }
+    }
+
+    private int _pwmFrequencyHz = Daqifi.Core.Device.DaqifiStreamingDevice.DefaultPwmFrequencyHz;
+
+    /// <summary>Every PWM frequency that a real device would have sent to the board.</summary>
+    public List<int> PwmFrequencyWrites { get; } = [];
 
     public int PwmFrequencyFloorHz => Daqifi.Core.Device.DaqifiStreamingDevice.MinimumPwmFrequencyHz;
 
