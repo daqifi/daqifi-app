@@ -40,6 +40,7 @@ last commits then. This was made on a file, and not with a computer that lost it
 7. The same review: the last step of a conversion held up the start of a recording for some seconds, for the first two recordings of a user. An older version could delete the names of the devices.
 8. A damaged index could hide a part of a compact recording, or all of it, and the app showed a shorter one with no error. It now compares the number of samples with the stored count, and gives an error.
 9. The conversion also ran in a damaged database, and in 2 of 1,500 tests a recording could not be read after it. It now asks SQLite for damage first, and then converts nothing.
+10. A review found one more case of number 8. After a conversion, the old rows go in batches. When the list of the channels was damaged before the last batch, the app took the rows that were left for the whole recording. Also, the start of the app deleted a recording without its list of channels as an empty one. Now it stays in the list, and each read gives an error.
 
 ## Known differences
 
