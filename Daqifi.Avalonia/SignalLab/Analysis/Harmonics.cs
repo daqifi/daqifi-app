@@ -88,13 +88,31 @@ public sealed record Harmonics(double FundamentalHz, double FundamentalRms, IRea
             // Noise is often higher at low frequencies. The level of only some bins can be too low by chance, so the usual one is the least.
             var noise = MedianBeside(power, bin, half, Math.Min(NoiseBins, (int)(place / 2) - half), floor) * meanOfMedian;
             var background = (2 * half + 1) * (Math.Max(noise, floor * meanOfMedian) + Square(window.SideLobeLimit(distance) * sine.Rms));
-            var isFound = sum > OverBackground * background;
-            var rms = Math.Sqrt((isFound ? sum - (2 * half + 1) * noise : OverBackground * background) / share);
+            var isFound = sum > OverBackground * background && IsAt(order * place, power, window, bin);
+            // With another sine beside it, a harmonic can be as high as all that is there.
+            var rms = Math.Sqrt((isFound ? sum - (2 * half + 1) * noise : Math.Max(sum, OverBackground * background)) / share);
             lines.Add(new Harmonic(order, order * sine.FrequencyHz, rms, isFound));
             if (isFound) { Take(isTaken, window, order * place, rms * rms, floor); }
         }
 
-        return new Harmonics(sine.FrequencyHz, sine.Rms, lines, NoiseOf(power, isTaken, window));
+        return new Harmonics(sine.FrequencyHz, sine.Rms, lines, NoiseOf(power, isTaken, window, meanOfMedian));
+    }
+
+    /// <summary>
+    /// Whether the highest bin of a lobe at <paramref name="bin"/> is of a sine at <paramref name="place"/>, less than one bin
+    /// away. The list of peaks uses the same limit. Another sine beside it is no harmonic: it is part of the noise.
+    /// </summary>
+    private static bool IsAt(double place, double[] power, WindowFunction window, int bin)
+    {
+        var highest = bin;
+        for (var k = bin - window.HalfLobeBins; k <= bin + window.HalfLobeBins; k++)
+        {
+            if (power[k] > power[highest]) { highest = k; }
+        }
+
+        // Else it is the side of a sine that is farther away.
+        if (highest + 1 >= power.Length || power[highest - 1] > power[highest] || power[highest + 1] > power[highest]) { return false; }
+        return Math.Abs(highest + SpectrumAnalyzer.OffsetOf(power, window, highest) - place) < 1;
     }
 
     /// <summary>
@@ -144,7 +162,7 @@ public sealed record Harmonics(double FundamentalHz, double FundamentalRms, IRea
     }
 
     /// <summary>The bins that are taken have noise too: as much as the bins on both sides of them.</summary>
-    private static double NoiseOf(double[] power, bool[] isTaken, WindowFunction window)
+    private static double NoiseOf(double[] power, bool[] isTaken, WindowFunction window, double meanOfMedian)
     {
         var sum = 0.0;
         var free = 0;
@@ -156,21 +174,22 @@ public sealed record Harmonics(double FundamentalHz, double FundamentalRms, IRea
         }
 
         if (free < LeastNoiseBins * power.Length) { return double.NaN; }
+        var beside = new double[power.Length];
         for (var first = 1; first < power.Length; first++)
         {
             if (!isTaken[first]) { continue; }
             var end = first;
             while (end < power.Length && isTaken[end]) { end++; }
-            var (near, count) = (0.0, 0);
+            var count = 0;
             var width = Math.Max(16, end - first);
             for (var k = Math.Max(1, first - width); k < Math.Min(power.Length, end + width); k++)
             {
                 if (isTaken[k]) { continue; }
-                near += power[k];
-                count++;
+                beside[count++] = power[k];
             }
 
-            if (count > 0) { sum += near / count * (end - first); }
+            // Not the mean: a tone in these bins is counted already, where it is.
+            if (count > 0) { sum += OrderStatistics.Median(beside.AsSpan(0, count)) * meanOfMedian * (end - first); }
             first = end;
         }
 
