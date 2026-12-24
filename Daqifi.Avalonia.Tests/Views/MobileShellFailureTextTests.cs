@@ -101,6 +101,7 @@ public sealed class MobileShellFailureTextTests
             [
                 "Status = result.Message;",                                       // MobileUsbConnector's own text
                 "Status = $\"{mismatch.Message} Scan again and select your device.\";", // WifiIdentityException
+                "Status = $\"Could not connect to {label}. {notTaken.Message}\";",  // BoardNotTakenException
                 "return ex.Message;",                                             // DeviceBusyException, SdOperationBlockedException, CaptureStartBlockedException
                 "return text == Unexpected ? WithDetails(text, error.GetBaseException().Message) : text;", // the desktop's message boxes, #1439
             ],

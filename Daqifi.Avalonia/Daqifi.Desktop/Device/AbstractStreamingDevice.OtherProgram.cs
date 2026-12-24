@@ -89,6 +89,7 @@ public abstract partial class AbstractStreamingDevice
             // Our own stream, whose frames paused, or a run that started during the question.
             case BoardStream.ThisConnection:
                 return OtherProgramUse.OwnStream;
+            case BoardStream.SdCard:
             // It streams, but it did not say where: here the user can decide.
             case BoardStream.AnotherProgram when !_missedAnswer:
                 return OtherProgramUse.Known;

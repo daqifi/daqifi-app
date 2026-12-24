@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Daqifi.Avalonia.Views;
 using Daqifi.Desktop.Device;
@@ -15,13 +16,17 @@ public sealed record UsbConnectResult(AbstractStreamingDevice? Device, string Me
         "Could not connect by USB: the app is not allowed to use the device. " +
         "Tap Connect via USB again, and allow it when the phone asks.");
 
+    /// <summary>The user answered CANCEL in the question before the connect took the board over.</summary>
+    public static UsbConnectResult Declined { get; } = new(null, "Connection cancelled.");
+
     /// <summary>
     /// The connect to the device failed. The text gives the reason in plain words and does not point
     /// to a log: the phone shows none, and DEVICE LOGS lists the SD card (#593).
     /// </summary>
     /// <param name="error">Why it failed, or <c>null</c> when nothing threw.</param>
-    public static UsbConnectResult Failed(Exception? error) => new(null,
-        $"Could not connect by USB — {MobileFailureText.DescribeConnectFailure(error)}. " +
+    public static UsbConnectResult Failed(Exception? error) => new(null, error is BoardNotTakenException notTaken
+        ? $"Could not connect by USB. {notTaken.Message}"
+        : $"Could not connect by USB — {MobileFailureText.DescribeConnectFailure(error)}. " +
         "Make sure that the device is switched on, unplug the USB cable and plug it in again, " +
         "then tap Connect via USB.");
 }
@@ -67,7 +72,8 @@ public interface IMobileUsbConnector
     /// ConnectionManager. Returns the connected device (null on failure) plus a
     /// status message for the caller to surface — never throws.
     /// </summary>
-    Task<UsbConnectResult> ConnectAsync();
+    /// <param name="askToTakeOver">See <see cref="AbstractStreamingDevice.AskToTakeOver"/>.</param>
+    Task<UsbConnectResult> ConnectAsync(Func<OtherProgramUse, CancellationToken, Task<bool>> askToTakeOver);
 }
 
 /// <summary>
@@ -117,7 +123,9 @@ public static class MobileUsbConnector
     /// <remarks>Deliberately unbound — see <see cref="IMobileUsbConnector.IsDeviceAttached"/>.</remarks>
     public static bool IsDeviceAttached => Current?.IsDeviceAttached == true;
 
-    public static Task<UsbConnectResult> ConnectAsync() =>
-        Current?.ConnectAsync()
+    /// <inheritdoc cref="IMobileUsbConnector.ConnectAsync"/>
+    public static Task<UsbConnectResult> ConnectAsync(
+        Func<OtherProgramUse, CancellationToken, Task<bool>> askToTakeOver) =>
+        Current?.ConnectAsync(askToTakeOver)
         ?? Task.FromResult(new UsbConnectResult(null, "USB is not available on this platform."));
 }

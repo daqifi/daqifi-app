@@ -60,9 +60,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private string _lostConnectionHint = ScanToReconnect;
     // A connect ends the stream of the other program, so this does not ask for one.
     private const string WaitForTheOtherProgram =
-        "If you connect now, that program gets no more data. Wait until it has finished.";
+        "Wait until it has finished, then connect again.";
+    private const string WaitForTheRecording =
+        "Wait until that has ended, then connect again.";
     private const string AnotherProgramCanUseIt =
-        "Another program can be using it. If you connect or restart it now, that program gets no more data.";
+        "Another program can be using it. If you restart it now, that program gets no more data.";
     private const string WhenNoOtherProgramUsesIt =
         "If no other program uses the device, tap Scan to reconnect. If it does not connect, " +
         "switch the device off and then on, wait 30 s, and scan again.";
@@ -1200,7 +1202,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         await WaitForPendingReleaseAsync(UsbEndpoint);
         // The view went away during the wait (#763): open nothing for a shell nobody can see.
         if (_disposed) { return; }
-        var result = await MobileUsbConnector.ConnectAsync();
+        var result = await MobileUsbConnector.ConnectAsync(AskToTakeOverAsync);
         if (result.Device != null)
         {
             // The connector already connected + registered the USB device; adopt it
@@ -1214,6 +1216,22 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             Status = result.Message;
         }
     }
+
+    /// <summary>
+    /// The question before a connect takes over a board that is in use. The main view shows it over
+    /// each tab, because the user can change the tab while a connect runs.
+    /// </summary>
+    public ConfirmOverlayViewModel TakeOverQuestionOverlay { get; } = new();
+
+    private Task<bool> AskToTakeOverAsync(OtherProgramUse use, CancellationToken linkLost) =>
+        TakeOverQuestion.AskOnUiThreadAsync(action => PostToUiThread(action), async () =>
+        {
+            if (_disposed || linkLost.IsCancellationRequested) { return false; }
+
+            await using var close = linkLost.Register(() => PostToUiThread(TakeOverQuestionOverlay.Cancel));
+            return await TakeOverQuestionOverlay.ShowAsync(
+                TakeOverQuestion.Title, TakeOverQuestion.TextFor(use), "TAKE OVER", isDestructive: true);
+        });
 
     internal Task ConnectAsync(MobileDeviceItem item) =>
         RunConnectAsync(() => ConnectCoreAsync(
@@ -1249,11 +1267,20 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // is left intact.
             var device = factory();
             device.ChannelPopulationTimeout = ChannelPopulationTimeout;
+            device.AskToTakeOver = AskToTakeOverAsync;
             var ok = await Task.Run(device.Connect);
             if (ok)
             {
                 AdoptConnectedDevice(device);
                 _reconnectHint = reconnectHint;
+            }
+            else if (device.WasTakeOverDeclined)
+            {
+                Status = "Connection cancelled.";
+            }
+            else if (device.LastConnectError is BoardNotTakenException notTaken)
+            {
+                Status = $"Could not connect to {label}. {notTaken.Message}";
             }
             else if (device.LastConnectError is WifiIdentityException mismatch)
             {
@@ -2820,6 +2847,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         (reason, var advice, _lostConnectionHint) = lost?.LostToOtherProgram switch
         {
             OtherProgramUse.Known => ("is in use by another program", WaitForTheOtherProgram, WaitForTheOtherProgram),
+            OtherProgramUse.SdCard => ("is recording to its SD card", WaitForTheRecording, WaitForTheRecording),
             OtherProgramUse.Possible => ("gave no clear answer", AnotherProgramCanUseIt, WhenNoOtherProgramUsesIt),
             _ => (reason, _reconnectHint, _reconnectHint)
         };
@@ -2910,6 +2938,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // First, so a connect that completes during or after this teardown is released, not adopted
         // (see AdoptConnectedDevice).
         _disposed = true;
+        TakeOverQuestionOverlay.Cancel();
         if (IsRecording) { RecordingStoppedByDispose = true; }
         MobileUsbConnector.AvailabilityChanged -= OnUsbAvailabilityChanged;
         BackgroundActivityStatus.StopRequested -= StopRunFromNotification;

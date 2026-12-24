@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Device;
 using System.ComponentModel;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
@@ -128,7 +129,7 @@ public sealed class MobileUsbAvailabilityTests : IDisposable
     {
         public bool IsDeviceAttached => false;
 
-        public Task<UsbConnectResult> ConnectAsync() =>
+        public Task<UsbConnectResult> ConnectAsync(Func<OtherProgramUse, CancellationToken, Task<bool>> askToTakeOver) =>
             Task.FromResult(new UsbConnectResult(null, "stub"));
     }
 }

@@ -67,6 +67,7 @@ internal static partial class HeadlessBench
 
         RunExportKeysCheck(main, session.ID, writable);
         RunDialogKeysCheck(main);
+        RunTakeOverCheck(main);
 
         try
         {

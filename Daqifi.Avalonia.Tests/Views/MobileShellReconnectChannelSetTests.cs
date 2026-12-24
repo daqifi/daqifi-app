@@ -97,19 +97,21 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         Assert.Equal([0], SelectedInPicker());
     }
 
-    /// <summary>A connect or a restart ends the stream of the other program, so the phone must not ask for one.</summary>
-    [Fact]
-    public void After_a_drop_with_the_board_in_use_the_phone_says_so_and_does_not_ask_for_a_reconnect()
+    /// <summary>The hidden reconnect left the board alone, so the phone says why and when to connect.</summary>
+    [Theory]
+    [InlineData(OtherProgramUse.Known, "is in use by another program", "Wait until it has finished, then connect again.")]
+    [InlineData(OtherProgramUse.SdCard, "is recording to its SD card", "Wait until that has ended, then connect again.")]
+    public void After_a_drop_with_the_board_in_use_the_phone_says_so_and_when_to_connect(
+        OtherProgramUse use, string state, string advice)
     {
         var first = NewDevice(out _);
         Connect(first);
 
-        first.LostToOtherProgram = OtherProgramUse.Known;
+        first.LostToOtherProgram = use;
         first.DetachCore();
         first.RaisePropertyChanged(nameof(AbstractStreamingDevice.IsConnected));
 
-        const string advice = "If you connect now, that program gets no more data. Wait until it has finished.";
-        Assert.Equal($"{first.ShortLabel} is in use by another program. {advice}", _shell.Status);
+        Assert.Equal($"{first.ShortLabel} {state}. {advice}", _shell.Status);
         Assert.Equal(advice, _shell.PlotPlaceholderDetail);
     }
 
@@ -129,7 +131,7 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
 
         Assert.Equal(
             $"{first.ShortLabel} gave no clear answer. Another program can be using it. " +
-            "If you connect or restart it now, that program gets no more data.",
+            "If you restart it now, that program gets no more data.",
             _shell.Status);
         Assert.Equal(
             "If no other program uses the device, tap Scan to reconnect. If it does not connect, " +

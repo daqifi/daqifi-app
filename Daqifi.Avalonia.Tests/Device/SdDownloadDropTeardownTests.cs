@@ -261,11 +261,12 @@ public sealed class SdDownloadDropTeardownTests
             AnalogInPortNum = 1,
         });
 
-        // The board also confirms its echo is off, which a download checks before it asks for the
-        // file. It never answers the request for the file, so the download waits in its read.
+        // The board also says who it is and confirms its echo is off, which a download checks before it
+        // asks for the file. It never answers the request for the file, so the download waits in its read.
         var transport = new ScriptedReplyTransport(command =>
             command == "SYSTem:ECHO?"
                 ? Encoding.ASCII.GetBytes("-1\r\n")
+                : command == "*IDN?" ? Encoding.ASCII.GetBytes("DAQiFi,Nq1,3E9,01-02\r\n")
                 : board.ReplyFor(command))
         {
             IsUsbConnection = true,

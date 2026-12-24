@@ -184,24 +184,30 @@ internal static partial class HeadlessBench
         }
     }
 
-    /// <summary>The real connect dialog on one tab, with one device to connect on each tab.</summary>
+    /// <summary>
+    /// The real connect dialog on one tab, with one device to connect on each tab. With
+    /// <c>realDevice</c>, only that one, and the connect is the real one too.
+    /// </summary>
     private sealed class ConnectRig : IDisposable
     {
         private readonly TaskCompletionSource _finish = new();
 
-        public ConnectRig(Window main, int tab, string focus, bool withDevice = true)
+        public ConnectRig(Window main, int tab, string focus, bool withDevice = true, DaqifiStreamingDevice? realDevice = null)
         {
             Vm = new ConnectionDialogViewModel
             {
                 ManualIpAddress = withDevice ? "192.0.2.1" : "",
                 ManualPortName = withDevice ? "COM-TEST" : "",
             };
-            Set("_connectDevice", async (IStreamingDevice device) =>
+            if (realDevice is null)
             {
-                Connects++;
-                await _finish.Task;
-                return new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Connected);
-            });
+                Set("_connectDevice", async (IStreamingDevice device) =>
+                {
+                    Connects++;
+                    await _finish.Task;
+                    return new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Connected);
+                });
+            }
             Set("_isPortAvailable", (string _) => true);
             Set("_watcher", null);
             var bootloader = new HeldBootloader("test-hid-path", "Test bootloader");
@@ -212,7 +218,7 @@ internal static partial class HeadlessBench
             Dialog.Show(main);
             if (withDevice)
             {
-                var wifi = new DaqifiStreamingDevice(IPAddress.Parse("192.0.2.1"), 9760, "Nq1");
+                var wifi = realDevice ?? new DaqifiStreamingDevice(IPAddress.Parse("192.0.2.1"), 9760, "Nq1");
                 var usb = new SerialStreamingDevice("COM-TEST");
                 Vm.AvailableWiFiDevices.Add(wifi);
                 Vm.SelectedWiFiDevices.Add(wifi);

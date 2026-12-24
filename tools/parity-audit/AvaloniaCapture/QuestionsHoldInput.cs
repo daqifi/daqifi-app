@@ -356,6 +356,12 @@ internal static partial class AvaloniaCapture
         }
     }
 
+    private const string TakeOverText =
+        "Another program gets data from this board now. If you take over, its stream or recording ends.";
+
+    private static void AskToTakeOver(ConfirmOverlayViewModel overlay) =>
+        _ = overlay.ShowAsync("This board is in use", TakeOverText, "TAKE OVER", true);
+
     /// <remarks>Before SdCardOutcomeShows.cs: that check leaves a delete that never ends, for its failure
     /// dialog stays open on the desktop window, so DELETE is off after it. A phone has no such dialog.</remarks>
     private static void CheckPhoneQuestions(MobileMainView mobile, Window host)
@@ -444,6 +450,12 @@ internal static partial class AvaloniaCapture
             () => NavClick(mobile, "NavStream"), [nav[1], nav[2], nav[3]]);
         shell.DeviceSheet = null;
         sheet.Dispose();
+        Pump();
+        // This one covers the bars and each tab too, because a connect goes on after a tap on a tab.
+        CheckOverlayQuestion("phone, take over a board", host, mobile, () => ButtonFor(mobile, shell.ScanCommand),
+            shell.TakeOverQuestionOverlay, () => AskToTakeOver(shell.TakeOverQuestionOverlay));
+        CheckConfirmQuestionFits("take over", mobile, shell.TakeOverQuestionOverlay, host,
+            ("This board is in use", TakeOverText, "TAKE OVER", true));
         NavClick(mobile, "NavStorage"); // the checks after this one start on the SD card page
         SelectTab("DeviceLogsTab");
         Resize(host, (int)size.Width, (int)size.Height);

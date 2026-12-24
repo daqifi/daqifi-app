@@ -175,6 +175,7 @@ public abstract partial class AbstractStreamingDevice
                 LostToOtherProgram = reason switch
                 {
                     UsedByAnotherProgram => OtherProgramUse.Known,
+                    RecordsToSdCard => OtherProgramUse.SdCard,
                     NoClearAnswer => OtherProgramUse.Possible,
                     _ => OtherProgramUse.None
                 };
@@ -203,6 +204,7 @@ public abstract partial class AbstractStreamingDevice
     }
 
     private const string UsedByAnotherProgram = "another program uses the board";
+    private const string RecordsToSdCard = "the board records to its SD card";
     private const string NoClearAnswer = "the device gave no clear answer";
 
     /// <summary>
@@ -235,6 +237,7 @@ public abstract partial class AbstractStreamingDevice
             return AskWhoStreams(coreDevice) switch
             {
                 BoardStream.AnotherProgram => UsedByAnotherProgram,
+                BoardStream.SdCard => RecordsToSdCard,
                 BoardStream.NoClearAnswer => coreDevice.IsConnected ? NoClearAnswer : "connection lost",
                 _ => null
             };
@@ -245,7 +248,8 @@ public abstract partial class AbstractStreamingDevice
             // With the link down, Core ends the attempt and reports it.
             return coreDevice.IsConnected ? NoClearAnswer : null;
         }
-    }}
+    }
+}
 
 /// <summary>What a lost connection, or the question before a reboot, says about another program on the same board.</summary>
 public enum OtherProgramUse
@@ -260,5 +264,8 @@ public enum OtherProgramUse
     Known,
 
     /// <summary>The stream of this app runs, and the reboot would end it. That does not say that nobody else uses the board.</summary>
-    OwnStream
+    OwnStream,
+
+    /// <summary>The board said that it records to its SD card. It does not say who started that.</summary>
+    SdCard
 }

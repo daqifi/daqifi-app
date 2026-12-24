@@ -22,8 +22,11 @@ internal enum BoardStream
     /// </summary>
     ThisConnection,
 
-    /// <summary>The stream goes to the other link or to the SD card, or the board did not say where.</summary>
+    /// <summary>The stream goes to the other link, or the board did not say where.</summary>
     AnotherProgram,
+
+    /// <summary>The board records to its SD card. It does not say who started that.</summary>
+    SdCard,
 
     /// <summary>The board did not say whether it streams.</summary>
     NoClearAnswer
@@ -124,7 +127,7 @@ public abstract partial class AbstractStreamingDevice
 
         switch (stream)
         {
-            case BoardStream.AnotherProgram:
+            case BoardStream.AnotherProgram or BoardStream.SdCard:
                 throw new CaptureStartBlockedException(StartRefusedForAnotherProgram);
             case BoardStream.NoClearAnswer:
                 throw new CaptureStartBlockedException(StartRefusedWithoutAnswer);
@@ -193,7 +196,9 @@ public abstract partial class AbstractStreamingDevice
 
             var goesTo = await AskNumberAsync(coreDevice, ScpiMessageProducer.GetStreamInterface).ConfigureAwait(false);
             var ownLink = ConnectionType == ConnectionType.Usb ? StreamInterface.Usb : StreamInterface.Wifi;
-            return goesTo == (int)ownLink ? BoardStream.ThisConnection : BoardStream.AnotherProgram;
+            return goesTo == (int)ownLink ? BoardStream.ThisConnection
+                : goesTo == (int)StreamInterface.SdCard ? BoardStream.SdCard
+                : BoardStream.AnotherProgram;
         }).GetAwaiter().GetResult();
 
     /// <summary>

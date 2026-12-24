@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Device;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
@@ -127,6 +128,6 @@ internal static partial class AvaloniaCapture
     private sealed class NoUsb : IMobileUsbConnector
     {
         public bool IsDeviceAttached => false;
-        public Task<UsbConnectResult> ConnectAsync() => throw new NotSupportedException();
+        public Task<UsbConnectResult> ConnectAsync(Func<OtherProgramUse, CancellationToken, Task<bool>> askToTakeOver) => throw new NotSupportedException();
     }
 }
