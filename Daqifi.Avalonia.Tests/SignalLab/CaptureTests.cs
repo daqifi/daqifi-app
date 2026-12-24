@@ -132,10 +132,12 @@ public sealed class CaptureTests : IDisposable
     /// One sample in a second, 0 V before the stop and 1 V after the next start six seconds later, on the same
     /// clock. No run has an edge in it, and six intervals are not more than what some lost samples make.
     /// </summary>
-    [Fact]
-    public void Edge_BetweenTwoRuns_IsNoTrigger_AndOneInTheNewRunIs()
+    [Theory]
+    [InlineData(50)]
+    [InlineData(0)]
+    public void Edge_BetweenTwoRuns_IsNoTrigger_AndOneInTheNewRunIs(int before)
     {
-        var task = Add(new CaptureSettings(TriggerKind.Rising, TriggerMode.Single, 0.5, 0.1, 50, 50), Other);
+        var task = Add(new CaptureSettings(TriggerKind.Rising, TriggerMode.Single, 0.5, 0.1, before, 100 - before), Other);
         for (var n = 0; n < 60; n++) { SendSlow(0); }
         Eventually(task, s => s.Status == CaptureStatus.Armed);
 
@@ -148,7 +150,7 @@ public sealed class CaptureTests : IDisposable
         Assert.Equal(CaptureStatus.Armed, task.State.Status);
 
         for (var n = 0; n < 40; n++) { SendSlow(0); }
-        for (var n = 0; n < 60; n++) { SendSlow(1); }
+        for (var n = 0; n < 110; n++) { SendSlow(1); }
         var capture = Eventually(task, s => s.Newest is not null).Newest!;
         Assert.Equal(start + 240 * TimeSpan.TicksPerSecond, capture.TriggerTicks);
         Assert.All(capture.Traces, t => Assert.Equal(100, t.Values.Length));
