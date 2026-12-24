@@ -5,6 +5,7 @@ using Xunit;
 
 namespace Daqifi.Avalonia.Tests.SignalLab;
 
+[Collection(Signals.SignalLabWorker)]
 public sealed class CaptureTests : IDisposable
 {
     private const long Period = TimeSpan.TicksPerSecond / 1000;
