@@ -183,6 +183,31 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     }
 
     /// <summary>
+    /// A board that answers <c>*IDN?</c>, or sends data that the app cannot read, but no status. It
+    /// replied over this network, so the status must not say "no reply" and must not send the user to
+    /// look at the network.
+    /// </summary>
+    [Theory]
+    [InlineData("DAQiFi,Nyquist1,0,3.9.1")]
+    [InlineData("\u0001\u0002\u0003")]
+    public async Task A_board_that_answers_but_sends_no_status_does_not_get_network_advice(string reply)
+    {
+        using var board = new SilentLoopbackBoard(reply);
+        _shell.ChannelPopulationTimeout = SilentLoopbackBoard.StatusWait;
+        _shell.ManualIp = "127.0.0.1";
+        _shell.ManualPort = board.Port.ToString();
+
+        await _shell.ManualConnectCommand.ExecuteAsync(null);
+
+        Assert.False(_shell.IsConnected);
+        Assert.Equal(
+            $"Could not connect to 127.0.0.1:{board.Port}. The device answered but did not send a status " +
+            "that the app can read. Connect again. If this occurs again, switch the device off and then " +
+            "on, wait 30 s, and connect again.",
+            _shell.Status);
+    }
+
+    /// <summary>
     /// The tests of a silent board set a short wait. The app sets none, so it waits for Core's 8 s
     /// (<see cref="UsbStreamingDeviceConnectTests"/> spends them).
     /// </summary>
