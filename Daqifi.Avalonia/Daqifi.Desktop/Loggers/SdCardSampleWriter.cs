@@ -89,6 +89,12 @@ internal sealed class SdCardSampleWriter(
 
     private readonly List<DataSample> _batch = [];
 
+    /// <summary>
+    /// What to add to a UTC time of the log to get the clock reading to store. One offset for the whole
+    /// log, so the distances between its samples stay as they are.
+    /// </summary>
+    internal TimeSpan UtcOffset { get; init; }
+
     /// <summary>How many samples are committed.</summary>
     internal long Written { get; private set; }
 
@@ -270,7 +276,9 @@ internal sealed class SdCardSampleWriter(
             Color = channel.Color,
             Type = type,
             Value = value,
-            TimestampTicks = entry.Timestamp.Ticks
+            TimestampTicks = entry.Timestamp.Kind == DateTimeKind.Utc
+                ? entry.Timestamp.Ticks + UtcOffset.Ticks
+                : entry.Timestamp.Ticks
         });
     }
 
