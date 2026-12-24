@@ -359,6 +359,23 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.DoesNotContain("format", vm.ImportOutcomeMessage, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>On a phone, the same full storage must not send the user to a computer.</summary>
+    [Fact]
+    public async Task A_failed_export_on_the_phone_names_the_phone()
+    {
+        Usb().OnDownload = (_, _) => throw new IOException("full", OperatingSystem.IsWindows() ? unchecked((int)0x80070070) : 28);
+        var vm = await OpenPane(onPhone: true);
+        var destination = Path.Combine(_directory, "failed.csv");
+        vm.PickCsvFile = name => Pick(name, destination);
+        vm.LocalPathOf = _ => null;
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+        Assert.Equal(
+            $"Could not export {TheFile}.\n\nThe storage of this phone is full. Make sure that the phone has free space, and export the file again.",
+            vm.ImportOutcomeMessage);
+    }
+
     public static TheoryData<Exception, string> ExportFailures => new()
     {
         { new SdCardAmbiguousTransferException(TheFile, 1024), "The device sent only part of this file." },
@@ -691,7 +708,7 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         return device;
     }
 
-    private async Task<DeviceLogsViewModel> OpenPane(bool expectListing = true)
+    private async Task<DeviceLogsViewModel> OpenPane(bool expectListing = true, bool onPhone = false)
     {
         var vm = new DeviceLogsViewModel(
             new RecordingAppLogger(), null, _dialogs,
@@ -702,6 +719,7 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         {
             // The progress shows at once.
             UiThread = new TestUiThread { PostTo = static action => action() },
+            IsOnPhone = onPhone,
         };
         _panes.Add(vm);
         vm.SetViewVisible(true);

@@ -501,6 +501,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         && listed.Status == loaded.Status
         && listed.IsRecording == loaded.IsRecording
         && listed.AnalogValuesAreRawCounts == loaded.AnalogValuesAreRawCounts
+        && listed.UtcOffsetMinutes == loaded.UtcOffsetMinutes
         && listed.PreviousFirstSampleId == loaded.PreviousFirstSampleId
         && listed.PreviousLastSampleId == loaded.PreviousLastSampleId
         && DevicesOf(listed).SequenceEqual(DevicesOf(loaded));
@@ -541,6 +542,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
         var toExport = single is not null ? new[] { single } : Sessions.ToArray();
         if (toExport.Length == 0) { return; }
+
+        if (toExport.Any(SessionSaveState.IsStillSaving))
+        {
+            StatusMessage = single is not null
+                ? "Wait for this session to finish saving before exporting it."
+                : "Wait for the stopped session to finish saving before exporting all sessions.";
+            return;
+        }
 
         IsBusy = true;
         BusyMessage = "Exporting…";
@@ -660,6 +669,12 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     private async Task ShareSessionAsync(LoggingSession? session)
     {
         if (session is null || IsBusy || Sharer is not { } sharer) { return; }
+
+        if (SessionSaveState.IsStillSaving(session))
+        {
+            ReportShareFailure("Wait for this session to finish saving before sharing it.");
+            return;
+        }
 
         // Read before the export: the tap is what the popover must point at.
         var anchor = ShareAnchorResolver?.Invoke();

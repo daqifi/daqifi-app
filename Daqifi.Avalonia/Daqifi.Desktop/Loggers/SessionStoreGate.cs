@@ -44,6 +44,12 @@ public sealed class SessionStoreGate
     }
 
     /// <summary>
+    /// An import gave its claim back: it stored its session, failed or was cancelled. The phone reads
+    /// its session list again then. Raised on the thread of the import.
+    /// </summary>
+    public event Action? ImportEnded;
+
+    /// <summary>
     /// Claims a place for an import. Null while DELETE ALL holds the store: the import must not start.
     /// </summary>
     public IDisposable? TryBeginImport()
@@ -54,7 +60,11 @@ public sealed class SessionStoreGate
             _imports++;
         }
 
-        return new Claim(() => { lock (_sync) { _imports--; } });
+        return new Claim(() =>
+        {
+            lock (_sync) { _imports--; }
+            ImportEnded?.Invoke();
+        });
     }
 
     /// <summary>

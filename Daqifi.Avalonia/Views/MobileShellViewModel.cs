@@ -1511,7 +1511,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // #670). The map is built before counting is armed, so the receive thread only ever reads a
         // finished map; each series is shown (added to Series) below.
         Series.Clear();
-        var capacity = Math.Clamp(SampleRate * PlotWindowSeconds, 600, MaximumPlotPoints);
+        // From the rate of this start, not the picker: after a profile the picker changes later.
+        var capacity = Math.Clamp(rate * PlotWindowSeconds, 600, MaximumPlotPoints);
         var seriesByInput = inputs.ToDictionary(
             channel => (channel.Type, channel.Index),
             channel => new ChannelSeries(channel.Name, SeriesColorArgb(channel), capacity,
@@ -2351,6 +2352,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 if (!Volatile.Read(ref published)) { Volatile.Write(ref published, true); }
                 if (sender is not IChannel { IsOutput: false } channel
                     || !seriesByInput.TryGetValue((channel.Type, channel.Index), out var series)) { return; }
+                if (sample.IsScaled) { series.ScaledDecimals = sample.ScaledDecimals; }
                 var ticks = sample.TimestampTicks;
                 var start = Interlocked.CompareExchange(ref origin, ticks, long.MinValue);
                 if (start == long.MinValue) { start = ticks; }
@@ -2857,6 +2859,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         IsSavingRecording = false;
         RecordingSaved = previous.RecordingSaved;
         RecordingOutcome = $"{AppClosedRecordingPrefix} {previous.RecordingOutcome}";
+    }
+
+    /// <summary>
+    /// Shows that a recording stopped because the process ended (#1181), which left no view model to
+    /// say so. A stream that the user started since then owns the banner.
+    /// </summary>
+    internal void ShowCutRecording(string notice)
+    {
+        if (_recordingGeneration != 0 || IsSavingRecording) { return; }
+        RecordingEndedEarly = true;
+        RecordingSaved = true;
+        RecordingOutcome = notice;
     }
 
     public void Dispose()
