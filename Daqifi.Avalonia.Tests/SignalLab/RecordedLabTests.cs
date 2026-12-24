@@ -49,6 +49,30 @@ public sealed class RecordedLabTests : IDisposable
         Assert.Equal(1, spectrum.Frame.Peaks[0].Amplitude, 0.001);
     }
 
+    /// <summary>A bin of 1024 samples at 500 Hz is another frequency than one at 1000 Hz.</summary>
+    [Theory]
+    [InlineData(1000, 500, 5000, 3000, 5)]
+    [InlineData(1000, 500, 5000, 3000, 0)]
+    [InlineData(500, 1000, 3000, 5000, 0)]
+    [InlineData(1000, 500, 2048, 2048, 5)]
+    [InlineData(1000, 1000, 5000, 3000, 5)]
+    public void Spectrum_IsOfOneSampleRate(double rate1, double rate2, int count1, int count2, double gapSeconds)
+    {
+        var at = Enumerable.Range(0, count1).Select(n => n / rate1).ToList();
+        var second = at[^1] + 1 / rate2 + gapSeconds;
+        at.AddRange(Enumerable.Range(0, count2).Select(n => second + n / rate2));
+        double[] values = [.. at.Select(t => Math.Sin(2 * Math.PI * 15.625 * t))];
+        long[] ticks = [.. at.Select(t => T0 + (long)Math.Round(t * TimeSpan.TicksPerSecond))];
+        var spectrum = RecordedSpectrum.Of(values, ticks, new SpectrumSettings(1024))!;
+        var peak = Assert.Single(spectrum.Frame.Peaks);
+        Assert.Equal(15.625, peak.FrequencyHz, 0.01);
+        Assert.Equal(1, peak.Amplitude, 0.001);
+        if (count1 != count2) { Assert.Equal(1000, spectrum.Frame.SampleRateHz, 0.01); }
+        var others = rate1 == rate2 ? 0 : Math.Min(count1, count2);
+        // The sample where the rate changes is at the end of the one part and the start of the other.
+        Assert.InRange(spectrum.AtOtherRates, others - 1, others + 1);
+    }
+
     [Fact]
     public void Spectrum_PeakHold_ShowsATone_ThatIsThereForAShortTime()
     {
@@ -156,7 +180,7 @@ public sealed class RecordedLabTests : IDisposable
         var recording = new DatabaseRecording(new LoggingSession(1, "Session").AsStored(path), TestDatabase.Contexts(path));
         var from = T0 + 10 * TimeSpan.TicksPerMillisecond;
         var to = T0 + 19 * TimeSpan.TicksPerMillisecond;
-        var samples = recording.Read(Key, from, to, 100, CancellationToken.None);
+        var samples = recording.Read(Key, from, to, 100, CancellationToken.None)!;
         // 15 is not a number in the recording.
         Assert.Equal([10, 11, 12, 13, 14, 16, 17, 18, 19], samples.Values);
         Assert.Equal(from, samples.Ticks[0]);
@@ -167,10 +191,10 @@ public sealed class RecordedLabTests : IDisposable
         Assert.Equal(samples.Values, values);
         Assert.Equal(samples.Ticks, ticks);
 
-        var cut = recording.Read(Key, from, to, 4, CancellationToken.None);
+        var cut = recording.Read(Key, from, to, 4, CancellationToken.None)!;
         Assert.Equal([10, 11, 12, 13], cut.Values);
         Assert.True(cut.IsCut);
-        Assert.Empty(recording.Read(new SignalKey("SN1", "AI7"), from, to, 100, CancellationToken.None).Values);
+        Assert.Empty(recording.Read(new SignalKey("SN1", "AI7"), from, to, 100, CancellationToken.None)!.Values);
     }
 
     [Fact]
@@ -180,6 +204,61 @@ public sealed class RecordedLabTests : IDisposable
         Seed(path);
         var recording = new DatabaseRecording(new LoggingSession(1, "Session").AsStored(path), TestDatabase.Contexts(path));
         Assert.ThrowsAny<OperationCanceledException>(() => recording.Read(Key, T0, long.MaxValue, 100, new CancellationToken(canceled: true)));
+    }
+
+    /// <summary>A delete removes the samples after the recording, and the next recording can get its number.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Database_GivesNothingOfARecording_ThatIsNotThereAnyMore(bool isReplaced)
+    {
+        var path = Path.Combine(_folder, "DAQiFiDatabase.db");
+        Seed(path);
+        var recording = new DatabaseRecording(new LoggingSession(1, "Session").AsStored(path), TestDatabase.Contexts(path));
+        Assert.NotEmpty(recording.Read(Key, T0, T0 + TimeSpan.TicksPerSecond, 100, CancellationToken.None)!.Values);
+        using (var connection = new SqliteConnection(TestDatabase.ConnectionString(path)))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA foreign_keys = OFF; DELETE FROM Sessions WHERE ID = 1;";
+            if (isReplaced) { command.CommandText += "INSERT INTO Sessions (ID, SessionStart, Name) VALUES (1, '2026-01-02 00:00:00', 'Next');"; }
+            command.ExecuteNonQuery();
+            command.CommandText = "SELECT COUNT(*) FROM Samples WHERE LoggingSessionID = 1";
+            Assert.Equal(100L, command.ExecuteScalar());
+        }
+
+        Assert.Null(recording.Read(Key, T0, T0 + TimeSpan.TicksPerSecond, 100, CancellationToken.None));
+        var lab = Lab(recording);
+        lab.IsOpen = true;
+        lab.SetRange(T0, T0 + TimeSpan.TicksPerSecond);
+        await lab.Work;
+        Assert.Contains("not in the app any more", lab.Spectrum.Message);
+    }
+
+    /// <summary>The value at the end is in no other place. It must come when the user zooms in on the end, as the text says.</summary>
+    [Fact]
+    public async Task Lab_SaysThatTheEndIsLeftOut_UntilTheUserZoomsInOnIt()
+    {
+        var values = new double[RecordedLabViewModel.MostSamples + 5000];
+        values[^10] = 9;
+        var lab = Lab(new FakeRecording(values));
+        lab.IsSpectrum = false;
+        lab.IsOpen = true;
+        var end = T0 + values.Length * TimeSpan.TicksPerMillisecond;
+        lab.SetRange(T0, end);
+        await lab.Work;
+        Assert.Equal("0.000 V", lab.Histogram.Maximum);
+        Assert.StartsWith("This is only the first 1048.6 s of the part.", lab.Warning);
+
+        lab.IsSpectrum = true;
+        await lab.Work;
+        Assert.StartsWith("This is only the first 1048.6 s of the part.", lab.Warning);
+
+        lab.IsSpectrum = false;
+        lab.SetRange(end - 6000 * TimeSpan.TicksPerMillisecond, end);
+        await lab.Work;
+        Assert.Equal("9.000 V", lab.Histogram.Maximum);
+        Assert.Empty(lab.Warning);
     }
 
     private static void Seed(string path)
@@ -221,12 +300,14 @@ public sealed class RecordedLabTests : IDisposable
 
         public int Reads => _reads;
 
-        public RecordedSamples Read(SignalKey signal, long fromTicks, long toTicks, int most, CancellationToken cancellationToken)
+        public RecordedSamples? Read(SignalKey signal, long fromTicks, long toTicks, int most, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _reads);
             var ticks = Times(values.Length);
             var at = Enumerable.Range(0, values.Length).Where(n => ticks[n] >= fromTicks && ticks[n] <= toTicks).ToArray();
-            return new RecordedSamples([.. at.Select(n => values[n])], [.. at.Select(n => ticks[n])], false);
+            var isCut = at.Length > most;
+            if (isCut) { at = at[..most]; }
+            return new RecordedSamples([.. at.Select(n => values[n])], [.. at.Select(n => ticks[n])], isCut);
         }
     }
 }

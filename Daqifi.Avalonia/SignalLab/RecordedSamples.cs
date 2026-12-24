@@ -15,19 +15,23 @@ public sealed record RecordedSamples(double[] Values, long[] Ticks, bool IsCut);
 /// <summary>A recording that the lab can read.</summary>
 public interface IRecording
 {
-    /// <summary>Reads at most <paramref name="most"/> samples from <paramref name="fromTicks"/> to <paramref name="toTicks"/>. Not on the UI thread.</summary>
-    RecordedSamples Read(SignalKey signal, long fromTicks, long toTicks, int most, CancellationToken cancellationToken);
+    /// <summary>
+    /// Reads at most <paramref name="most"/> samples from <paramref name="fromTicks"/> to <paramref name="toTicks"/>.
+    /// Not on the UI thread. Null when the recording is not there any more.
+    /// </summary>
+    RecordedSamples? Read(SignalKey signal, long fromTicks, long toTicks, int most, CancellationToken cancellationToken);
 }
 
 /// <summary>A recording in the database of the app.</summary>
 public sealed class DatabaseRecording(LoggingSession session, IDbContextFactory<LoggingContext> contexts) : IRecording
 {
     /// <inheritdoc />
-    public RecordedSamples Read(SignalKey signal, long fromTicks, long toTicks, int most, CancellationToken cancellationToken)
+    public RecordedSamples? Read(SignalKey signal, long fromTicks, long toTicks, int most, CancellationToken cancellationToken)
     {
         var values = new List<double>();
         var ticks = new List<long>();
-        if (!ReadRows(signal, fromTicks, toTicks, most, values, ticks, cancellationToken))
+        if (ReadRows(signal, fromTicks, toTicks, most, values, ticks, cancellationToken) is not { } hasRows) { return null; }
+        if (!hasRows)
         {
             ReadAsExport(signal, fromTicks, toTicks, most, values, ticks, cancellationToken);
         }
@@ -42,13 +46,19 @@ public sealed class DatabaseRecording(LoggingSession session, IDbContextFactory<
         return new RecordedSamples([.. values], [.. ticks], isCut);
     }
 
-    /// <summary>Reads the rows of the range. False when the recording has no rows at all: it has another format.</summary>
-    private bool ReadRows(
+    /// <summary>
+    /// Reads the rows of the range. False when the recording has no rows at all: it has another format. Null
+    /// when the recording is not there: a delete removes its samples later than the recording, and the next
+    /// recording can get the same number.
+    /// </summary>
+    private bool? ReadRows(
         SignalKey signal, long fromTicks, long toTicks, int most, List<double> values, List<long> ticks, CancellationToken cancellationToken)
     {
         using var context = contexts.CreateDbContext();
         var connection = context.Database.GetDbConnection();
         context.Database.OpenConnection();
+        using var snapshot = SessionDataRepository.TryBeginSessionSnapshot(connection, session.ID, session.RecordingId);
+        if (snapshot is null) { return null; }
         using var command = connection.CreateCommand();
         // The index is on the session and the time, so this reads only the rows of the range.
         command.CommandText =

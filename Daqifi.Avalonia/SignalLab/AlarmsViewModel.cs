@@ -212,7 +212,7 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     /// <summary>The stream stopped: a signal without samples is not past its limit now.</summary>
     public void EndRun()
     {
-        foreach (var alarm in Alarms) { alarm.Task?.EndRun(); }
+        engine.EndRun();
         Refresh();
     }
 

@@ -3,7 +3,11 @@ namespace Daqifi.SignalLab.Analysis;
 /// <summary>A sine that stands out of the spectrum.</summary>
 /// <param name="FrequencyHz">Its frequency, finer than one bin.</param>
 /// <param name="Rms">Its RMS value, in the unit of the signal.</param>
-public readonly record struct SpectrumPeak(double FrequencyHz, double Rms)
+/// <param name="IsTooSlow">
+/// The frame has too few cycles of it to measure it: it is slower than <see cref="SpectrumFrame.LowestHz"/>.
+/// The two numbers are only its place in the picture then.
+/// </param>
+public readonly record struct SpectrumPeak(double FrequencyHz, double Rms, bool IsTooSlow = false)
 {
     /// <summary>The height of the sine: half of its peak-to-peak value.</summary>
     public double Amplitude => Rms * Math.Sqrt(2);
@@ -18,6 +22,7 @@ public sealed class SpectrumFrame
         SampleRateHz = sampleRateHz;
         Window = window.Kind;
         NoiseBandwidthBins = window.NoiseBandwidthBins;
+        LowestHz = window.LowestBin * BinWidthHz;
         Dc = dc;
         Peaks = peaks;
         NoiseFloor = noiseFloor;
@@ -35,6 +40,9 @@ public sealed class SpectrumFrame
 
     /// <summary>The highest frequency that this sample rate can show.</summary>
     public double MaximumHz => SampleRateHz / 2;
+
+    /// <summary>The lowest frequency of a sine that the frame can measure. It has some cycles in the frame.</summary>
+    public double LowestHz { get; }
 
     public double NoiseBandwidthBins { get; }
 

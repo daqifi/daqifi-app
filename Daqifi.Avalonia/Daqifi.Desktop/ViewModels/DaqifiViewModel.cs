@@ -2333,6 +2333,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         if (active && _loggingElapsedTimer == null)
         {
             _elapsedCountsStream = Run.IsOn && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
+            if (_elapsedCountsStream) { SignalLab?.StartRun(); }
             // The plot can still hold the last run's trace here, so the wait ends on the plot's next
             // change to "has data" and not on what it holds now.
             _runClock = new RunClock(LoggingClock, waitForSample: _elapsedCountsStream);

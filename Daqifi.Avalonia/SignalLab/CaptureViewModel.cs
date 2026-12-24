@@ -13,6 +13,7 @@ public sealed partial class CaptureViewModel : LabToolViewModel
     private readonly Func<IEnumerable<LabSignal>> _signals;
     private Capture? _readCapture;
     private (CaptureTrace Trace, DataPoint[] Points)? _measured;
+    private bool _isHeldFromLastRun;
 
     /// <param name="signals">All the signals of the lab. A capture has the others too.</param>
     public CaptureViewModel(SignalLabEngine engine, SignalLabSettings settings, Func<long> nowMs, Func<IEnumerable<LabSignal>> signals)
@@ -136,6 +137,16 @@ public sealed partial class CaptureViewModel : LabToolViewModel
 
     protected override string WhatItShows => "the captures";
 
+    /// <summary>
+    /// A picture that is held, or a single capture, says so and stays: the user keeps it to look at it.
+    /// A picture that looks live goes with its stream.
+    /// </summary>
+    public override void StartRun()
+    {
+        _isHeldFromLastRun = IsHeld;
+        if (!IsHeld && State?.Status != CaptureStatus.Done) { base.StartRun(); }
+    }
+
     /// <summary>Stops, to look at a capture, or goes on. After a single capture it waits for the next one.</summary>
     [RelayCommand]
     private void ToggleRun()
@@ -147,7 +158,8 @@ public sealed partial class CaptureViewModel : LabToolViewModel
         }
 
         IsHeld = false;
-        if (State?.Status == CaptureStatus.Done) { Restart(); }
+        if (State?.Status == CaptureStatus.Done || _isHeldFromLastRun) { Restart(isNewRun: _isHeldFromLastRun); }
+        _isHeldFromLastRun = false;
     }
 
     [RelayCommand]

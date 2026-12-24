@@ -1526,6 +1526,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // Before the lab: a stream without a recording must not have two channels with one name either.
         Daqifi.Desktop.Logger.LoggingManager.FixRecordedNames(inputs);
         SignalLab.SetChannels(inputs);
+        SignalLab.StartRun();
 
         // Everything that arms the device is inside one try, so a failure anywhere in it lands on
         // the same cleanup: StopStream disarms counting and detaches every subscription.
