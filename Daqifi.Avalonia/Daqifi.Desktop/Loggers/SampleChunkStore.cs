@@ -170,7 +170,8 @@ internal static class SampleChunkStore
 
             var (id, stream) = channels.Of(sample);
             if (!streams.TryGetValue(stream, out var rows)) { streams[stream] = rows = []; }
-            rows.Add((sample.TimestampTicks, id, sample.Value));
+            // SQLite stores -0 as 0 in a row. An export must not say "-0" in only one of the formats.
+            rows.Add((sample.TimestampTicks, id, sample.Value + 0.0));
         }
 
         var encoder = new SampleChunkEncoder();

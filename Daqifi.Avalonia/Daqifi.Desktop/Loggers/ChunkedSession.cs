@@ -55,9 +55,6 @@ internal sealed class ChunkedSession : IDisposable
     {
         _connection = connection;
         _ownsSnapshot = ownsSnapshot;
-        Channels = ChunkedChannel.ReadAll(connection, sessionId);
-        for (var i = 0; i < Channels.Count; i++) { _indexOfId[Channels[i].Id] = i; }
-
         using var command = SampleChunkStore.Command(
             connection,
             $"SELECT ID, Stream, Rows, FirstTicks, LastTicks FROM {SampleChunkStore.ChunkTable} WHERE LoggingSessionID = @session",
@@ -69,6 +66,11 @@ internal sealed class ChunkedSession : IDisposable
         }
 
         _chunks.Sort((a, b) => (a.FirstTicks, a.Id).CompareTo((b.FirstTicks, b.Id)));
+        // Of two devices, the one with the earlier time comes first, as in a recording in rows.
+        var firstOfStream = _chunks.GroupBy(chunk => chunk.Stream).ToDictionary(stream => stream.Key, stream => stream.First().FirstTicks);
+        Channels = [.. ChunkedChannel.ReadAll(connection, sessionId).OrderBy(channel => firstOfStream.GetValueOrDefault(channel.Stream, long.MaxValue))];
+        for (var i = 0; i < Channels.Count; i++) { _indexOfId[Channels[i].Id] = i; }
+
         Rows = _chunks.Sum(chunk => chunk.Rows);
         FirstTicks = _chunks.Count == 0 ? 0 : _chunks[0].FirstTicks;
         LastTicks = _chunks.Count == 0 ? 0 : _chunks.Max(chunk => chunk.LastTicks);
