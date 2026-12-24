@@ -11,26 +11,7 @@
          graph; the user drags its top edge to change the height. -->
 
     <UserControl.Styles>
-        <Style Selector="TextBlock.readoutLabel">
-            <Setter Property="FontSize" Value="{DynamicResource FontSizeMicro}"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{DynamicResource TextTertiary}"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
-        <Style Selector="TextBlock.readoutValue">
-            <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
-            <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
-            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
-        <Style Selector="Border.segments">
-            <Setter Property="Background" Value="{DynamicResource Surface}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource BorderDim}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="4"/>
-            <Setter Property="Padding" Value="1"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
     </UserControl.Styles>
 
     <Border Background="{DynamicResource Surface}"
@@ -87,42 +68,13 @@
                         </StackPanel>
                         <Button.Flyout>
                             <Flyout Placement="TopEdgeAlignedLeft">
-                                <StackPanel Width="230" Spacing="6">
-                                    <TextBlock Text="WINDOW" Classes="readoutLabel"/>
-                                    <ComboBox ItemsSource="{x:Static lab:SignalLabViewModel.WindowChoices}"
-                                              SelectedItem="{Binding Window, Mode=TwoWay}"
-                                              AutomationProperties.Name="Window"
-                                              FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>
-                                    <TextBlock Text="{Binding WindowHint}"
-                                               FontSize="{DynamicResource FontSizeFootnote}"
-                                               Foreground="{DynamicResource TextSecondary}"
-                                               TextWrapping="Wrap"/>
-                                    <TextBlock Text="SAMPLES IN A FRAME" Classes="readoutLabel" Margin="0,8,0,0"/>
-                                    <ComboBox ItemsSource="{x:Static lab:SignalLabViewModel.LengthChoices}"
-                                              SelectedItem="{Binding Length, Mode=TwoWay}"
-                                              AutomationProperties.Name="Samples in a frame"
-                                              FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>
-                                    <TextBlock Text="More samples show finer detail and take longer to fill."
-                                               FontSize="{DynamicResource FontSizeFootnote}"
-                                               Foreground="{DynamicResource TextSecondary}"
-                                               TextWrapping="Wrap"/>
-                                    <TextBlock Text="AVERAGING" Classes="readoutLabel" Margin="0,8,0,0"/>
-                                    <ComboBox ItemsSource="{x:Static lab:SignalLabViewModel.AveragingChoices}"
-                                              SelectedItem="{Binding Averaging, Mode=TwoWay}"
-                                              AutomationProperties.Name="Averaging"
-                                              FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>
-                                    <CheckBox Content="Logarithmic frequency"
-                                              IsChecked="{Binding IsLogFrequency, Mode=TwoWay}"
-                                              FontSize="{DynamicResource FontSizeSmall}" Margin="0,8,0,0"/>
-                                </StackPanel>
+                                <labviews:SpectrumSettingsView Width="230"/>
                             </Flyout>
                         </Button.Flyout>
                     </Button>
 
-                    <StackPanel x:Name="Readouts" Grid.Column="3"
-                                Orientation="Horizontal" Spacing="8"
-                                HorizontalAlignment="Right" Margin="12,0"
-                                IsVisible="{Binding HasFrame}">
+                    <Panel x:Name="Readouts" Grid.Column="3" HorizontalAlignment="Right" Margin="12,0">
+                    <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasFrame}">
                         <TextBlock Text="AC RMS" Classes="readoutLabel"/>
                         <TextBlock Text="{Binding AcRms}" Classes="readoutValue"/>
                         <TextBlock Text="DC" Classes="readoutLabel" Margin="8,0,0,0"/>
@@ -131,6 +83,7 @@
                                    ToolTip.Tip="The width of one bin, and the time that one frame takes"/>
                         <TextBlock Text="{Binding Resolution}" Classes="readoutValue"/>
                     </StackPanel>
+                    </Panel>
 
                     <Button Grid.Column="4"
                             Theme="{DynamicResource PlotIconButton}"
@@ -174,8 +127,8 @@
                            Classes="emptyBody"
                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
 
-                <Border x:Name="PeakList" Grid.Column="1"
-                        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1,0,0,0"
+                <Panel x:Name="PeakList" Grid.Column="1">
+                <Border BorderBrush="{DynamicResource BorderDim}" BorderThickness="1,0,0,0"
                         Width="190" Padding="14,10"
                         IsVisible="{Binding HasFrame}">
                     <StackPanel Spacing="6">
@@ -193,6 +146,7 @@
                         </ItemsControl>
                     </StackPanel>
                 </Border>
+                </Panel>
             </Grid>
 
             <!-- The top edge: drag it to change the height. -->

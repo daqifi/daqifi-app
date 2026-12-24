@@ -55,6 +55,12 @@ public sealed class MathTask : LabTask
     /// <summary>The newest value, or null.</summary>
     public DataSample? Latest => Volatile.Read(ref _latest);
 
+    /// <summary>Starts with the next sample. The rings can still have samples of the run before this one.</summary>
+    internal override void Start(SignalLabEngine engine)
+    {
+        foreach (var input in _inputs) { input.GoToEnd(engine); }
+    }
+
     /// <summary>Waits for the block that is computed now, so no value comes after this.</summary>
     internal override void Stop()
     {
@@ -112,6 +118,9 @@ public sealed class MathTask : LabTask
 
         var interval = ticks - _lastTicks;
         if (_lastTicks != 0 && interval > 0) { _shortestInterval = Math.Min(_shortestInterval, interval); }
+        var followsGap = _lastTicks != 0 && interval > 3 * _shortestInterval;
+        // The next run can have a lower rate. Then only its first interval looks like a gap, not each one.
+        if (followsGap) { _shortestInterval = long.MaxValue; }
         var sample = new DataSample
         {
             DeviceSerialNo = Output.DeviceSerial,
@@ -122,7 +131,7 @@ public sealed class MathTask : LabTask
             Value = value,
             // The unit of a result is not known: it is volts only for some formulas.
             IsScaled = true,
-            FollowsGap = _lastTicks != 0 && interval > 3 * _shortestInterval,
+            FollowsGap = followsGap,
         };
         _lastTicks = ticks;
         output.Append(ticks, value);
@@ -143,6 +152,8 @@ public sealed class MathTask : LabTask
         public long Ticks => _ticks[_at];
 
         public double Value => _values[_at];
+
+        public void GoToEnd(SignalLabEngine engine) => _position = engine.RingOf(key).Written;
 
         public bool Fill(SignalLabEngine engine)
         {

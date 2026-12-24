@@ -1,0 +1,176 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:lab="using:Daqifi.SignalLab"
+             x:DataType="lab:MathChannelsViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.MathChannelsView">
+
+    <!-- The math channels, below the channels in the legend of the live graph. A row is like the row of
+         a channel: a click hides or shows the trace. The pencil opens the editor. -->
+
+    <UserControl.Resources>
+        <Flyout x:Key="Editor" Placement="LeftEdgeAlignedTop">
+            <StackPanel Width="300" Spacing="6">
+                <TextBlock Text="NAME" Classes="drawerSectionLabel" Margin="0"/>
+                <Border Classes="drawerTextField" Background="{DynamicResource Surface}"
+                        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1" CornerRadius="3">
+                    <TextBox Text="{Binding EditName, Mode=TwoWay}"
+                             AutomationProperties.AutomationId="MathName"
+                             AutomationProperties.Name="Name of the math channel"
+                             Background="Transparent" BorderThickness="0"
+                             FontSize="{DynamicResource FontSizeSmall}"/>
+                </Border>
+
+                <StackPanel IsVisible="{Binding HasManyDevices}" Spacing="6" Margin="0,8,0,0">
+                    <TextBlock Text="DEVICE" Classes="drawerSectionLabel" Margin="0"/>
+                    <ComboBox ItemsSource="{Binding EditDevices}" SelectedItem="{Binding EditDevice, Mode=TwoWay}"
+                              HorizontalAlignment="Stretch" FontSize="{DynamicResource FontSizeSmall}"
+                              AutomationProperties.Name="Device of the channels in the formula"/>
+                </StackPanel>
+
+                <TextBlock Text="FORMULA" Classes="drawerSectionLabel" Margin="0,8,0,0"/>
+                <Border Classes="drawerTextField" Background="{DynamicResource Surface}"
+                        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1" CornerRadius="3">
+                    <TextBox x:Name="FormulaBox"
+                             Text="{Binding EditFormula, Mode=TwoWay}"
+                             PlaceholderText="AI0 - AI1"
+                             AutomationProperties.AutomationId="MathFormula"
+                             AutomationProperties.Name="Formula"
+                             Background="Transparent" BorderThickness="0"
+                             FontFamily="{DynamicResource MonoFontFamily}"
+                             FontSize="{DynamicResource FontSizeSmall}"/>
+                </Border>
+                <!-- One line of room at all times, so the editor does not jump while the user types. -->
+                <Panel MinHeight="16">
+                    <TextBlock Text="{Binding EditError}" IsVisible="{Binding HasEditError}"
+                               AutomationProperties.AutomationId="MathError"
+                               FontSize="{DynamicResource FontSizeFootnote}"
+                               Foreground="{DynamicResource StatusAmber}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding EditResult}" IsVisible="{Binding !HasEditError}"
+                               FontFamily="{DynamicResource MonoFontFamily}"
+                               FontSize="{DynamicResource FontSizeFootnote}"
+                               Foreground="{DynamicResource TextPrimary}"/>
+                </Panel>
+
+                <ScrollViewer MaxHeight="88" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding InputNames}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <Button Theme="{StaticResource PillButton}" Padding="8,3" Margin="0,0,4,4"
+                                        Click="OnInputNameClick" Tag="{Binding}"
+                                        AutomationProperties.Name="{Binding StringFormat='Put {0} in the formula'}">
+                                    <TextBlock Text="{Binding}"/>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <TextBlock Text="Use + - * / ^ and functions such as sqrt, abs, sin and log10. A math channel is computed live. A recording keeps the channels that it is made from, not the result."
+                           FontSize="{DynamicResource FontSizeFootnote}"
+                           Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
+
+                <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,8,0,0">
+                    <Button Theme="{StaticResource DangerPillButton}" Content="Delete"
+                            IsVisible="{Binding IsEditing}"
+                            AutomationProperties.AutomationId="MathDelete"
+                            Command="{Binding DeleteCommand}" Click="OnEditorDone"/>
+                    <Button Grid.Column="2" Theme="{StaticResource AccentPillButton}" Content="Save"
+                            AutomationProperties.AutomationId="MathSave" IsDefault="True"
+                            Command="{Binding SaveCommand}" Click="OnEditorDone"/>
+                </Grid>
+            </StackPanel>
+        </Flyout>
+    </UserControl.Resources>
+
+    <UserControl.Styles>
+        <Style Selector="Button.mathRow">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        </Style>
+        <Style Selector="Button.mathRow:pointerover">
+            <Setter Property="Background" Value="{DynamicResource SurfaceHover}"/>
+        </Style>
+        <Style Selector="Rectangle.hidden, TextBlock.hidden">
+            <Setter Property="Opacity" Value="0.35"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Border BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,1,0,0">
+        <DockPanel>
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="14,4,6,4">
+                <TextBlock Text="MATH"
+                           FontSize="{DynamicResource FontSizeMicro}" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
+                <Button x:Name="AddButton" Grid.Column="1"
+                        Theme="{DynamicResource PlotIconButton}"
+                        Click="OnAddClick"
+                        AutomationProperties.AutomationId="AddMathChannel"
+                        AutomationProperties.Name="Add a math channel"
+                        ToolTip.Tip="Add a math channel, for example AI0 - AI1">
+                    <i:Icon Value="mdi-plus" FontSize="16" Foreground="{DynamicResource TextSecondary}"/>
+                </Button>
+            </Grid>
+            <ScrollViewer MaxHeight="220" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{Binding Channels}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="lab:MathChannelViewModel">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <Button Classes="mathRow" Padding="14,7,2,7"
+                                        Command="{Binding $parent[ItemsControl].((lab:MathChannelsViewModel)DataContext).ToggleVisibleCommand}"
+                                        CommandParameter="{Binding}"
+                                        AutomationProperties.Name="{Binding Name}"
+                                        ToolTip.Tip="{Binding ToolTipText}">
+                                    <Grid ColumnDefinitions="Auto,*,Auto">
+                                        <Rectangle Width="3" Height="34" Fill="{Binding Color}" Margin="0,0,10,0"
+                                                   Classes.hidden="{Binding !IsVisible}"/>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}"
+                                                       FontSize="{DynamicResource FontSizeSmall}"
+                                                       Foreground="{DynamicResource TextPrimary}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Classes.hidden="{Binding !IsVisible}"/>
+                                            <TextBlock Text="{Binding Formula}"
+                                                       FontSize="{DynamicResource FontSizeMicro}"
+                                                       Foreground="{DynamicResource TextTertiary}"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" Margin="6,0,0,0" VerticalAlignment="Center">
+                                            <i:Icon Value="mdi-alert-outline" FontSize="13"
+                                                    Foreground="{DynamicResource StatusAmber}"
+                                                    IsVisible="{Binding HasProblem}"/>
+                                            <TextBlock Text="{Binding Value}"
+                                                       FontFamily="{DynamicResource MonoFontFamily}"
+                                                       FontSize="{DynamicResource FontSizeSmall}"
+                                                       Foreground="{DynamicResource TextPrimary}"
+                                                       Classes.hidden="{Binding !IsVisible}"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Button>
+                                <Button Grid.Column="1" Theme="{DynamicResource PlotIconButton}"
+                                        Padding="5" Margin="0,0,6,0" VerticalAlignment="Center"
+                                        Click="OnEditClick"
+                                        AutomationProperties.Name="{Binding Name, StringFormat='Change {0}'}"
+                                        ToolTip.Tip="Change the formula">
+                                    <i:Icon Value="mdi-pencil-outline" FontSize="13" Foreground="{DynamicResource TextSecondary}"/>
+                                </Button>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </DockPanel>
+    </Border>
+</UserControl>

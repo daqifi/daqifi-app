@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Collections.Concurrent;
 using Daqifi.Desktop.Channel;
 using Daqifi.SignalLab;
@@ -72,6 +73,42 @@ public class SignalLabEngineTests
         Assert.Equal(2, task.Latest!.Value);
     }
 
+    /// <summary>The math channel stays when the user stops, sets a lower rate and starts again.</summary>
+    [Fact]
+    public void MathChannel_AtALowerRate_HasOneGap_NotOneForEachSample()
+    {
+        using var engine = new SignalLabEngine();
+        var results = new ConcurrentQueue<DataSample>();
+        engine.MathSampleReady = results.Enqueue;
+        engine.Add(Math2("AI0 - AI1"));
+        for (var n = 0; n < 40; n++)
+        {
+            var frame = n < 20 ? n : 1000 + 10 * n;
+            Send(engine, "AI0", frame, 1);
+            Send(engine, "AI1", frame, 1);
+        }
+
+        Eventually(() => results.Count == 40);
+        Assert.Equal([20], results.Select((sample, at) => (sample, at)).Where(r => r.sample.FollowsGap).Select(r => r.at));
+    }
+
+    /// <summary>The worker sleeps when a stream stops. The next stream must wake it, each time.</summary>
+    [Fact]
+    public void Worker_SleepsAfterAStream_AndWakesForTheNextOne()
+    {
+        using var engine = new SignalLabEngine();
+        var results = new ConcurrentQueue<DataSample>();
+        engine.MathSampleReady = results.Enqueue;
+        engine.Add(Math2("AI0 + AI1"));
+        for (var n = 0; n < 3; n++)
+        {
+            Eventually(() => engine.IsAsleep);
+            Send(engine, "AI0", n, n);
+            Send(engine, "AI1", n, n);
+            Eventually(() => results.Count == n + 1);
+        }
+    }
+
     [Fact]
     public void RemovedMathChannel_GivesNoMoreValues()
     {
@@ -125,6 +162,35 @@ public class SignalLabEngineTests
         var peak = task.State.Frame!.Peaks[0];
         Assert.Equal(50, peak.FrequencyHz, 0.01);
         Assert.Equal(2, peak.Amplitude, 0.02);
+    }
+
+    /// <summary>The last samples of a stream must show, however long the task waits before it looks at them.</summary>
+    [Fact]
+    public void Worker_DoesNotSleep_WhileATaskWaitsWithSamples()
+    {
+        using var engine = new SignalLabEngine();
+        var task = new WaitingTask();
+        engine.Add(task);
+        Eventually(() => task.Runs > 0);
+        Eventually(() => engine.IsAsleep);
+        Assert.True(task.HasRunAfterTheWait);
+    }
+
+    private sealed class WaitingTask : LabTask
+    {
+        private volatile int _runs;
+        private volatile bool _hasRunAfterTheWait;
+
+        public int Runs => _runs;
+
+        public bool HasRunAfterTheWait => _hasRunAfterTheWait;
+
+        protected override void Run(SignalLabEngine engine)
+        {
+            var now = Stopwatch.GetTimestamp();
+            if (_runs++ == 0) { NextAt = now + 2 * Stopwatch.Frequency; }
+            else if (now >= NextAt) { _hasRunAfterTheWait = true; }
+        }
     }
 
     [Fact]

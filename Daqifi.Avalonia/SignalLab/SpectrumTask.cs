@@ -35,7 +35,6 @@ public sealed class SpectrumTask : LabTask
     private readonly int _tasksAtOnce;
     private SpectrumAnalyzer? _analyzer;
     private long _seen;
-    private long _nextAt;
     private volatile SpectrumState _state;
 
     /// <param name="signal">The signal to transform.</param>
@@ -61,7 +60,7 @@ public sealed class SpectrumTask : LabTask
     protected override void Run(SignalLabEngine engine)
     {
         var now = Stopwatch.GetTimestamp();
-        if (now < _nextAt) { return; }
+        if (now < NextAt) { return; }
         var ring = engine.RingOf(Signal);
         // Twice the frame: a longer copy must not run into the place where the device thread writes.
         ring.EnsureCapacity(2 * Settings.Length);
@@ -85,6 +84,6 @@ public sealed class SpectrumTask : LabTask
         if (_analyzer?.Settings.Length != length) { _analyzer = new SpectrumAnalyzer(Settings with { Length = length }); }
         var frame = _analyzer.Add(_values.AsSpan(count - length, length), timing.RateHz, newSamples);
         _state = new SpectrumState(frame, usable, Settings.Length);
-        _nextAt = now + Math.Max(Interval, (Stopwatch.GetTimestamp() - now) * CostFactor * _tasksAtOnce);
+        NextAt = now + Math.Max(Interval, (Stopwatch.GetTimestamp() - now) * CostFactor * _tasksAtOnce);
     }
 }

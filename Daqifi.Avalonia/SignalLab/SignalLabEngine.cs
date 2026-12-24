@@ -31,14 +31,18 @@ public sealed class SignalLabEngine : ILogger, IDisposable
     /// <summary>The time between two looks at the rings. The worker adds this to the age of what the user sees.</summary>
     internal const int CycleMs = 15;
 
-    /// <summary>The same while no sample comes, so a stopped stream does not keep the processor awake.</summary>
-    private const int IdleCycleMs = 100;
+    /// <summary>After this many looks with no new sample the worker sleeps until one comes, so a stopped stream uses no battery.</summary>
+    private const int CyclesBeforeSleep = 40;
 
     private readonly ConcurrentDictionary<SignalKey, SampleRing> _rings = new();
     private readonly object _tasksGate = new();
     private readonly AutoResetEvent _wake = new(false);
     private volatile LabTask[] _tasks = [];
     private volatile bool _hasNewSamples;
+    private volatile bool _isAsleep;
+
+    /// <summary>True while the worker waits for a sample with no time limit.</summary>
+    internal bool IsAsleep => _isAsleep;
     private Thread? _worker;
     private long _busy;
     private bool _disposed;
@@ -58,7 +62,11 @@ public sealed class SignalLabEngine : ILogger, IDisposable
         if (_tasks.Length == 0 || dataSample is null) { return; }
         RingOf(new SignalKey(dataSample.DeviceSerialNo, dataSample.ChannelName))
             .Append(dataSample.TimestampTicks, dataSample.Value);
-        if (!_hasNewSamples) { _hasNewSamples = true; }
+        if (_hasNewSamples) { return; }
+        _hasNewSamples = true;
+        // The other half is in Sleep(). With the barriers, one of the two threads sees what the other wrote.
+        Interlocked.MemoryBarrier();
+        if (_isAsleep) { _wake.Set(); }
     }
 
     /// <summary>The lab reads channels only.</summary>
@@ -76,7 +84,9 @@ public sealed class SignalLabEngine : ILogger, IDisposable
         lock (_tasksGate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            task.Start(this);
             _tasks = [.. _tasks, task];
+            _wake.Set();
             if (_worker is not null) { return; }
             _worker = new Thread(Work) { IsBackground = true, Name = "Signal lab", Priority = ThreadPriority.BelowNormal };
             _worker.Start();
@@ -108,12 +118,28 @@ public sealed class SignalLabEngine : ILogger, IDisposable
         _wake.Set();
     }
 
+    /// <summary>Waits for the next look: a short time, or until a sample comes when none came for a while.</summary>
+    private void Sleep(int idleCycles)
+    {
+        if (idleCycles < CyclesBeforeSleep)
+        {
+            _wake.WaitOne(CycleMs);
+            return;
+        }
+
+        _isAsleep = true;
+        Interlocked.MemoryBarrier();
+        if (!_hasNewSamples) { _wake.WaitOne(); }
+        _isAsleep = false;
+    }
+
     private void Work()
     {
+        var idleCycles = 0;
         while (true)
         {
             var start = Stopwatch.GetTimestamp();
-            var isIdle = !_hasNewSamples;
+            idleCycles = _hasNewSamples || Array.Exists(_tasks, t => start < t.NextAt) ? 0 : idleCycles + 1;
             _hasNewSamples = false;
             foreach (var task in _tasks)
             {
@@ -139,7 +165,7 @@ public sealed class SignalLabEngine : ILogger, IDisposable
                 }
             }
 
-            _wake.WaitOne(isIdle ? IdleCycleMs : CycleMs);
+            Sleep(idleCycles);
         }
     }
 }
@@ -151,9 +177,20 @@ public abstract class LabTask
 
     protected bool IsStopped => _stopped;
 
+    /// <summary>
+    /// The time stamp before which the task does no work. The worker does not sleep before that: samples can
+    /// wait for the task, and there is possibly none after them to wake it.
+    /// </summary>
+    internal long NextAt { get; private protected set; }
+
     internal void RunOnce(SignalLabEngine engine)
     {
         if (!_stopped) { Run(engine); }
+    }
+
+    /// <summary>Called one time, before the first <see cref="Run"/>.</summary>
+    internal virtual void Start(SignalLabEngine engine)
+    {
     }
 
     internal virtual void Stop() => _stopped = true;

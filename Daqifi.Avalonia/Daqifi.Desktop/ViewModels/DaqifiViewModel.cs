@@ -598,7 +598,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
                     _signalLabEngine = new SignalLabEngine();
                     LoggingManager.Instance.AddLogger(_signalLabEngine);
-                    SignalLab = new SignalLabViewModel(_signalLabEngine);
+                    SignalLab = new SignalLabViewModel(_signalLabEngine, Plotter, SignalLabSettingsStore.CreateDefault());
                     SignalLab.SetChannels(ActiveInputChannels);
 
                     // Database logging
@@ -2250,6 +2250,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         {
             row.RefreshValue();
         }
+
+        SignalLab?.Math.Refresh();
     }
 
     private void StopLegendValueTimer()

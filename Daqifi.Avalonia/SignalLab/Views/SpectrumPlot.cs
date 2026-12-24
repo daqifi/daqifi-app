@@ -31,7 +31,7 @@ public sealed class SpectrumPlot : Control
     public static readonly StyledProperty<FontFamily> FontFamilyProperty = AvaloniaProperty.Register<SpectrumPlot, FontFamily>(nameof(FontFamily), FontFamily.Default);
 
     private const double TopMargin = 12;
-    private const double RightMargin = 14;
+    private const double RightMargin = 20;
     private const double BottomMargin = 22;
     private const double AxisFontSize = 10;
     private const double LabelFontSize = 11;
@@ -151,6 +151,8 @@ public sealed class SpectrumPlot : Control
         _range.Fit(low, high, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
     }
 
+    private string DecibelUnit => $"dB{Unit}";
+
     private void DrawGrid(DrawingContext context, SpectrumFrame frame, Map map)
     {
         var pen = new Pen(Grid, 1, new DashStyle([2, 4], 0));
@@ -162,13 +164,15 @@ public sealed class SpectrumPlot : Control
         {
             var y = Math.Round(map.YOfAxis(value)) + 0.5;
             if (value > _range.Low) { context.DrawLine(pen, new Point(map.Area.Left, y), new Point(map.Area.Right, y)); }
-            var label = Layout(IsDecibels ? value.ToString("F0", CultureInfo.CurrentCulture) : LabFormat.Value(value, Unit), AxisFontSize, text);
+            // The unit takes the place of the top number. In the plot, the label of a peak could cover it.
+            var name = !IsDecibels ? LabFormat.Value(value, Unit)
+                : value > _range.High - step / 2 ? DecibelUnit
+                : value.ToString("F0", CultureInfo.CurrentCulture);
+            var label = Layout(name, AxisFontSize, text);
             context.DrawText(label, new Point(map.Area.Left - 8 - label.Width, Math.Clamp(y - label.Height / 2, 0, Bounds.Height - label.Height)));
         }
 
         context.DrawLine(axis, new Point(map.Area.Left, map.Area.Bottom + 0.5), new Point(map.Area.Right, map.Area.Bottom + 0.5));
-        var unit = Layout(IsDecibels ? Unit.Length == 0 ? "dB" : $"dB{Unit}" : string.Empty, AxisFontSize, text);
-        if (IsDecibels) { context.DrawText(unit, new Point(map.Area.Left + 5, map.Area.Top - 2)); }
 
         var free = double.NegativeInfinity;
         foreach (var (hz, isStrong) in FrequencyLines(frame, map))
@@ -176,7 +180,7 @@ public sealed class SpectrumPlot : Control
             var x = Math.Round(map.X(hz)) + 0.5;
             if (x > map.Area.Left + 1) { context.DrawLine(isStrong ? axis : pen, new Point(x, map.Area.Top), new Point(x, map.Area.Bottom)); }
             var label = Layout(ShortFrequency(hz), AxisFontSize, text);
-            var left = Math.Clamp(x - label.Width / 2, 0, Bounds.Width - label.Width);
+            var left = Math.Clamp(x - label.Width / 2, 0, Bounds.Width - label.Width - 4);
             if (left < free) { continue; }
             context.DrawText(label, new Point(left, map.Area.Bottom + 6));
             free = left + label.Width + 10;
@@ -321,7 +325,10 @@ public sealed class SpectrumPlot : Control
             _fromHz = _isLog ? frame.BinWidthHz : 0;
             _toHz = frame.MaximumHz;
             var widest = _isDecibels ? "-140" : LabFormat.Value(_high * 0.888, plot.Unit);
-            var left = Math.Ceiling(plot.Layout(widest, AxisFontSize, plot.AxisText ?? Brushes.Gray).Width) + 16;
+            var brush = plot.AxisText ?? Brushes.Gray;
+            var width = plot.Layout(widest, AxisFontSize, brush).Width;
+            if (_isDecibels) { width = Math.Max(width, plot.Layout(plot.DecibelUnit, AxisFontSize, brush).Width); }
+            var left = Math.Ceiling(width) + 16;
             Area = new Rect(left, TopMargin, Math.Max(0, plot.Bounds.Width - left - RightMargin), Math.Max(0, plot.Bounds.Height - TopMargin - BottomMargin));
         }
 
