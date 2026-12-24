@@ -688,13 +688,13 @@ public sealed class PreviousSessionImport
     /// The condition for an old session worth importing. A database from before the status column
     /// holds only finished sessions; one with it may also hold an unfinished SD card import. This import copies
     /// rows, and the rows of a recording in <see cref="SampleChunkStore"/> are its marker, or what a clean-up did
-    /// not remove yet: not the recording.
+    /// not remove yet: not the recording. One of the two tables is enough to know it, because the other one can be damaged.
     /// </summary>
     private static string PreviousIsComplete(SqliteConnection connection) =>
         (HasColumn(connection, "old", "Sessions", "Status") ? "o.Status = 0" : "1 = 1") +
-        (HasTable(connection, "old", SampleChunkStore.ChannelTable)
-            ? $" AND NOT EXISTS (SELECT 1 FROM old.{SampleChunkStore.ChannelTable} c WHERE c.LoggingSessionID = o.ID)"
-            : "");
+        string.Concat(new[] { SampleChunkStore.ChannelTable, SampleChunkStore.ChunkTable }
+            .Where(table => HasTable(connection, "old", table))
+            .Select(table => $" AND NOT EXISTS (SELECT 1 FROM old.{table} c WHERE c.LoggingSessionID = o.ID)"));
 
     private static bool HasTable(SqliteConnection connection, string schema, string table) =>
         Scalar<long>(connection, $"SELECT COUNT(*) FROM {schema}.sqlite_master WHERE type = 'table' AND name = '{table}'") > 0;
