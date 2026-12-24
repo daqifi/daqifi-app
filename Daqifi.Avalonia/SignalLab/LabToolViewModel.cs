@@ -63,6 +63,9 @@ public abstract partial class LabToolViewModel(SignalLabEngine engine, Func<long
         if (Take(_task, numbersAreDue) && numbersAreDue) { _nextReadoutAt = now + ReadoutIntervalMs; }
     }
 
+    /// <summary>The stream starts, before its first sample. The result of the last stream goes.</summary>
+    public virtual void StartRun() => Restart(isNewRun: true);
+
     /// <summary>The user chose another signal. A setting that belongs to one signal goes here.</summary>
     protected virtual void OnOtherSignal()
     {
@@ -86,7 +89,7 @@ public abstract partial class LabToolViewModel(SignalLabEngine engine, Func<long
     protected void Save() => Changed?.Invoke();
 
     /// <summary>Starts the task again with the settings of now.</summary>
-    protected void Restart()
+    protected void Restart(bool isNewRun = false)
     {
         var old = _task;
         var sameSignal = old is not null && Signal is not null && _key == Signal.Key;
@@ -104,6 +107,6 @@ public abstract partial class LabToolViewModel(SignalLabEngine engine, Func<long
         _nextReadoutAt = 0;
         Message = Signal is null ? "Turn on an analog channel to see it here." : $"Start the stream to see {WhatItShows}.";
         // Another setting for the same signal: the old picture stays until the new one is there.
-        if (!sameSignal) { Clear(); }
+        if (!sameSignal || isNewRun) { Clear(); }
     }
 }
