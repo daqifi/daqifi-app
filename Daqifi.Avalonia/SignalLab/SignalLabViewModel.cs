@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Channel;
@@ -53,7 +54,7 @@ public sealed class LabSignal
 
     /// <summary>A signal of a capture that the user kept.</summary>
     internal LabSignal(CaptureSignal signal)
-        : this(signal.Key, global::Avalonia.Media.Color.TryParse(signal.Color, out var color) ? new SolidColorBrush(color) : Brushes.LightGray, signal.Unit) =>
+        : this(signal.Key, global::Avalonia.Media.Color.TryParse(signal.Color, out var color) ? new ImmutableSolidColorBrush(color) : Brushes.LightGray, signal.Unit) =>
         _name = () => signal.Name;
 
     /// <summary>What the signal is made from. The same source is the same signal.</summary>

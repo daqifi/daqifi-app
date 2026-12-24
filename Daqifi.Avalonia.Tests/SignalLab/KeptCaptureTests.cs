@@ -94,7 +94,7 @@ public sealed class KeptCaptureTests : IDisposable
         Assert.Equal("KEPT", view.Status);
         Assert.Equal("2.000 mA", view.PeakToPeak);
         Assert.Equal("50.00 Hz", view.Frequency);
-        Assert.Equal(Colors.Orange, Assert.IsType<SolidColorBrush>(view.SourceColor).Color);
+        Assert.Equal(Colors.Orange, Assert.IsAssignableFrom<ISolidColorBrush>(view.SourceColor).Color);
         Assert.False(view.IsRunning);
         Assert.False(view.Kept.KeepCommand.CanExecute(null));
         Assert.True(view.Kept.ExportCommand.CanExecute(null));
