@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.DiskSpace;
@@ -296,8 +297,9 @@ internal sealed partial class LoggingRun(
         // Nothing anywhere is recording, so this is not a session — unwind it exactly the
         // way a failed session row does in BeginStart, rather than leaving the toggle ON over a
         // fleet that refused. A start with no devices connected at all is not this: it is
-        // the ordinary "arm the session, connect a device next" case and stays ON.
-        if (start.EveryDeviceRefused)
+        // the ordinary "arm the session, connect a device next" case and stays ON. Nor is a
+        // refused start of late devices: the devices that streamed before still record.
+        if (start.EveryDeviceRefused && _runDevices.Count == 0)
         {
             DiskSpace?.StopMonitoring();
             LoggingManager.Instance.Active = false;
@@ -516,7 +518,8 @@ internal sealed partial class LoggingRun(
 
     /// <summary>
     /// The devices that took the start of this run. A device that connects later is not part of the
-    /// run, so it does not keep the run on when these have gone (<see cref="DaqifiViewModel.CloseSessionIfNoDeviceIsLeft"/>).
+    /// run until a REC during a preview starts it, so it does not keep the run on when these have
+    /// gone (<see cref="DaqifiViewModel.CloseSessionIfNoDeviceIsLeft"/>).
     /// </summary>
     private readonly HashSet<IStreamingDevice> _runDevices = new(ReferenceComparer<IStreamingDevice>.Instance);
 
@@ -541,7 +544,8 @@ internal sealed partial class LoggingRun(
     /// </para>
     /// <para>
     /// Switching it on during a preview opens a session from that moment, and switching it off
-    /// again closes the session and goes back to the preview. The stream does not stop.
+    /// again closes the session and goes back to the preview. The stream does not stop. A device
+    /// that came back during the preview starts then (<see cref="StartLateDevicesAsync"/>).
     /// </para>
     /// </remarks>
     public bool IsRecording
@@ -637,8 +641,14 @@ internal sealed partial class LoggingRun(
             return;
         }
 
+        var late = LateDevices();
+        // Before the session reads the names, as at the start of a run (#668, #670). The names of the
+        // devices that stream do not change.
+        LoggingManager.FixRecordedNames(LoggingManager.Instance.SubscribedChannels
+            .Where(channel => late.Any(device => Owns(device, channel))));
+
         _isPreview = false;
-        // Opens the session in the row saved above.
+        // Opens the session in the row saved above, or in a new row if a name changed.
         LoggingManager.Instance.IsPreview = false;
         LoggingManager.Instance.DiscardPreparedApplicationSession();
         if (LoggingManager.Instance.SessionStartFailure is { } failure)
@@ -654,6 +664,60 @@ internal sealed partial class LoggingRun(
         DiskSpace?.StartMonitoring(warningShown);
         host.ReportRefusedScaling();
         RaiseRunStateChanged();
+
+        if (late.Count > 0)
+        {
+            await StartLateDevicesAsync(late);
+        }
+    }
+
+    /// <summary>
+    /// The connected devices that have a channel on and do not stream: they connected again during
+    /// the preview, or refused its start. The session of a recording lists their channels.
+    /// </summary>
+    private List<IStreamingDevice> LateDevices()
+    {
+        var channels = LoggingManager.Instance.SubscribedChannels;
+        return connectedDevices
+            .Where(device => !_runDevices.Contains(device) && channels.Any(channel => Owns(device, channel)))
+            .ToList();
+    }
+
+    private static bool Owns(IStreamingDevice device, IChannel channel) =>
+        string.Equals(device.DeviceSerialNo ?? string.Empty, channel.DeviceSerialNo ?? string.Empty, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Starts <paramref name="late"/> for a recording that was switched on during a preview. A
+    /// device that connects during a preview does not join it (#894), but a user who switches
+    /// recording on wants the data of each device whose channels are on.
+    /// </summary>
+    /// <remarks>
+    /// The session is open already, so the devices that stream record while these start, and get no
+    /// command. A device that refuses is reported by name and the recording goes on. The run is
+    /// locked as during a start (<see cref="StartRunAsync"/>), and a stop waits until the devices answer.
+    /// </remarks>
+    private async Task StartLateDevicesAsync(IReadOnlyList<IStreamingDevice> late)
+    {
+        // Before they answer: if the other devices of the run go meanwhile, the run goes on with these.
+        _runDevices.UnionWith(late);
+        IsStartingRun = true;
+        FleetCommandResult start;
+        try
+        {
+            start = await RunDeviceStart(() => loggingDevices.StartDevices(late));
+        }
+        finally
+        {
+            IsStartingRun = false;
+        }
+
+        _runDevices.ExceptWith(start.Refusals.Select(refusal => refusal.Device));
+        FinishStart(start);
+
+        if (_stopAfterStart && _isLogging)
+        {
+            IsLogging = false;
+        }
     }
 
     /// <summary>Closes the session and keeps the stream running as a preview (#845).</summary>

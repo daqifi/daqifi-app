@@ -6,8 +6,11 @@ using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
+using DeviceLabels = Daqifi.Desktop.Device.DeviceLabels;
 using DeviceMode = Daqifi.Desktop.Device.DeviceMode;
 using IStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
+using AnalogChannel = Daqifi.Desktop.Channel.AnalogChannel;
+using CoreAnalogChannel = Daqifi.Core.Channel.AnalogChannel;
 using LoggingMode = Daqifi.Desktop.Models.LoggingMode;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
@@ -30,6 +33,7 @@ public sealed class LoggingModeOnConnectTests : IDisposable
 
     private readonly DaqifiViewModel _viewModel;
     private readonly List<IStreamingDevice> _registered = [];
+    private readonly List<AnalogChannel> _subscribed = [];
 
     public LoggingModeOnConnectTests()
     {
@@ -46,6 +50,10 @@ public sealed class LoggingModeOnConnectTests : IDisposable
         try { _viewModel.IsLogging = false; } catch { /* best-effort cleanup */ }
         try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
         LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
+        foreach (var channel in _subscribed)
+        {
+            try { LoggingManager.Instance.Unsubscribe(channel); } catch { /* best-effort cleanup */ }
+        }
         foreach (var device in _registered)
         {
             try { ConnectionManager.Instance.UnregisterConnectedDevice(device); } catch { /* best-effort cleanup */ }
@@ -73,6 +81,20 @@ public sealed class LoggingModeOnConnectTests : IDisposable
         _viewModel.UpdateUi(
             ConnectionManager.Instance,
             new PropertyChangedEventArgs(nameof(ConnectionManager.ConnectedDevices)));
+
+    /// <summary>A board with analog inputs on, as the connection manager gives it back after a replug.</summary>
+    private RecordingStreamingDevice ConnectWithInputs(string serial, params string[] names)
+    {
+        var device = Connect(Usb(serial));
+        for (var i = 0; i < names.Length; i++)
+        {
+            var channel = new AnalogChannel(device, new CoreAnalogChannel(i, 4096)) { Name = names[i] };
+            LoggingManager.Instance.Subscribe(channel);
+            _subscribed.Add(channel);
+        }
+
+        return device;
+    }
 
     private static RecordingStreamingDevice Usb(string serial) => new(serial);
 
@@ -319,5 +341,127 @@ public sealed class LoggingModeOnConnectTests : IDisposable
         Assert.Contains(_viewModel.NotificationList, n =>
             n.Message.Contains("The logging mode is now", StringComparison.Ordinal)
             && n.Message.Contains("Nq1-WIFI", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A board that came back during a live preview is not in the preview, but the session of a REC
+    /// lists its channels. REC did not start it, and nothing said so.
+    /// </summary>
+    [Fact]
+    public void REC_during_a_preview_starts_a_board_that_came_back_during_the_preview()
+    {
+        var first = ConnectWithInputs("Nq1-A", "AI0");
+        _viewModel.ToggleStreamCommand.Execute(null);
+        var late = ConnectWithInputs("Nq1-B", "AI0");
+        Assert.True(_viewModel.IsPreviewing);
+        Assert.Empty(late.Commands);
+
+        _viewModel.IsRecording = true;
+
+        Assert.True(_viewModel.IsRecording);
+        Assert.Contains(LoggingManager.Instance.Session.DeviceMetadata, row => row.DeviceSerialNo == "Nq1-B");
+        Assert.Equal(["InitializeStreaming"], late.Commands);
+        // The board that streams is not started again.
+        Assert.Equal(["InitializeStreaming"], first.Commands);
+        Assert.Empty(_viewModel.NotificationList);
+    }
+
+    /// <summary>The recording of the other board goes on, and the message names the one that is not in it.</summary>
+    [Fact]
+    public void REC_during_a_preview_names_a_late_board_that_does_not_start()
+    {
+        var first = ConnectWithInputs("Nq1-A", "AI0");
+        _viewModel.ToggleStreamCommand.Execute(null);
+        var late = ConnectWithInputs("Nq1-B", "AI0");
+        late.Refusals["InitializeStreaming"] = new InvalidOperationException("The device is busy.");
+
+        _viewModel.IsRecording = true;
+
+        Assert.True(_viewModel.IsRecording);
+        Assert.True(LoggingManager.Instance.IsRecording);
+        Assert.Equal(["InitializeStreaming"], first.Commands);
+        var message = Assert.Single(_viewModel.NotificationList).Message;
+        Assert.Contains("these devices are not part of it", message, StringComparison.Ordinal);
+        Assert.Contains($"{DeviceLabels.For(late)}: ", message, StringComparison.Ordinal);
+        Assert.DoesNotContain($"{DeviceLabels.For(first)}: ", message, StringComparison.Ordinal);
+
+        // It records nothing, so it does not keep the run on.
+        Disconnect(first);
+        Assert.False(_viewModel.IsLogging);
+    }
+
+    /// <summary>A board with no channel on has nothing to record, and the session does not list it.</summary>
+    [Fact]
+    public void REC_during_a_preview_leaves_a_late_board_with_no_channel_alone()
+    {
+        ConnectWithInputs("Nq1-A", "AI0");
+        _viewModel.ToggleStreamCommand.Execute(null);
+        var late = Connect(Usb("Nq1-B"));
+
+        _viewModel.IsRecording = true;
+
+        Assert.True(_viewModel.IsRecording);
+        Assert.Empty(late.Commands);
+    }
+
+    /// <summary>
+    /// The start of a run makes the names of a board's channels unique, because the samples are
+    /// stored by name (#670). A late board missed that.
+    /// </summary>
+    [Fact]
+    public void REC_during_a_preview_gives_the_channels_of_a_late_board_unique_names()
+    {
+        ConnectWithInputs("Nq1-A", "AI0");
+        _viewModel.ToggleStreamCommand.Execute(null);
+        ConnectWithInputs("Nq1-B", "Temp", "Temp");
+        // A new name of a channel that streams waits for the next run (#668).
+        _subscribed[0].Name = "Renamed";
+
+        _viewModel.IsRecording = true;
+
+        Assert.Equal(["AI0", "Temp", "Temp (AI1)"], _subscribed.Select(channel => channel.RecordedName));
+        var row = Assert.Single(LoggingManager.Instance.Session.DeviceMetadata, r => r.DeviceSerialNo == "Nq1-B");
+        Assert.Equal(["Temp", "Temp (AI1)"], row.ReadChannels().Select(channel => channel.Name));
+    }
+
+    /// <summary>The board that streamed goes while the late one starts: the late one records on.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_recording_goes_on_with_a_late_board_that_took_the_start(bool lateRefuses)
+    {
+        var first = ConnectWithInputs("Nq1-A", "AI0");
+        _viewModel.ToggleStreamCommand.Execute(null);
+        var late = ConnectWithInputs("Nq1-B", "AI0");
+        if (lateRefuses) { late.Refusals["InitializeStreaming"] = new InvalidOperationException("The device is busy."); }
+
+        StartRecordingWhile(() => Disconnect(first));
+
+        Assert.Equal(!lateRefuses, late.Commands.Contains("InitializeStreaming"));
+        Assert.Equal(!lateRefuses, _viewModel.IsRecording);
+        Assert.Equal(!lateRefuses, LoggingManager.Instance.Active);
+        Assert.Equal(lateRefuses ? 1 : 0, _viewModel.NotificationList.Count);
+    }
+
+    /// <summary>A STOP while the late board starts waits for its start, so that no board streams on.</summary>
+    [Fact]
+    public void A_stop_while_a_late_board_starts_stops_every_board()
+    {
+        var first = ConnectWithInputs("Nq1-A", "AI0");
+        _viewModel.ToggleStreamCommand.Execute(null);
+        var late = ConnectWithInputs("Nq1-B", "AI0");
+
+        StartRecordingWhile(() =>
+        {
+            Assert.True(_viewModel.IsStartingRun);
+            Assert.True(_viewModel.IsRecording);
+            _viewModel.IsLogging = false;
+            Assert.DoesNotContain("StopStreaming", first.Commands);
+        });
+
+        Assert.False(_viewModel.IsLogging);
+        Assert.False(LoggingManager.Instance.Active);
+        Assert.Equal(["InitializeStreaming", "StopStreaming"], first.Commands);
+        Assert.Equal(["InitializeStreaming", "StopStreaming"], late.Commands);
     }
 }
