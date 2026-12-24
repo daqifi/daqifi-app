@@ -202,10 +202,8 @@ public sealed class CsvExportImportTests : IDisposable
     }
 
     /// <summary>
-    /// Review of PR #1141: the export writes each stored clock reading with the offset its zone has
-    /// at that reading, so where summer time starts or ends the offset changes by an hour between two
-    /// rows that are one second apart. Import, export in America/Denver and import again must keep
-    /// every distance.
+    /// Review of PR #1141: import, export in America/Denver and import again must keep every distance
+    /// where summer time starts or ends.
     /// </summary>
     [Theory]
     [InlineData(new[] { "2026-11-01T06:59:59Z", "2026-11-01T07:00:00Z" }, new[] { 1L })]
@@ -228,6 +226,28 @@ public sealed class CsvExportImportTests : IDisposable
         Assert.Equal(StoredTicks(first.Session.ID), StoredTicks(second.Session.ID));
         Assert.Equal(seconds.Select(s => s * TimeSpan.TicksPerSecond),
             StoredTicks(second.Session.ID).Zip(StoredTicks(second.Session.ID).Skip(1), (a, b) => b - a));
+    }
+
+    /// <summary>
+    /// App 4.0.2 and earlier wrote each clock reading with the offset of that reading, so their files
+    /// change offset where summer time starts or ends. Those files must still import with the distances
+    /// the recording had.
+    /// </summary>
+    [Theory]
+    [InlineData("2026-11-01T00:59:59.0000000-06:00", "2026-11-01T01:00:00.0000000-07:00")]
+    [InlineData("2026-03-08T02:59:59.0000000-07:00", "2026-03-08T03:00:00.0000000-06:00")]
+    public async Task An_older_export_that_changes_offset_keeps_its_distances(string first, string second)
+    {
+        var path = Path.Combine(_root, "older.csv");
+        File.WriteAllLines(path, ["Time,AI0 (V)", $"{first},1", $"{second},2"]);
+
+        var result = await new SdCardSessionImporter(Contexts(), SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT, _log)
+        {
+            LocalZone = TimeZoneInfo.FindSystemTimeZoneById("America/Denver"),
+        }.ImportFromFileAsync(path);
+
+        var ticks = StoredTicks(result.Session.ID);
+        Assert.Equal(TimeSpan.TicksPerSecond, ticks[1] - ticks[0]);
     }
 
     private List<long> StoredTicks(int sessionId)

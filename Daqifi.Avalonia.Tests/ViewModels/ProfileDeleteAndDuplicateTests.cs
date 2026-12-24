@@ -1,7 +1,10 @@
+using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
+using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
 
@@ -26,6 +29,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 public sealed class ProfileDeleteAndDuplicateTests : IDisposable
 {
     private readonly List<ProfilesPaneViewModel> _panes = [];
+    private readonly List<IChannel> _subscribed = [];
 
     public ProfileDeleteAndDuplicateTests() => Daqifi.Desktop.App.InitializeMobile();
 
@@ -33,6 +37,7 @@ public sealed class ProfileDeleteAndDuplicateTests : IDisposable
     {
         try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
         foreach (var pane in _panes) pane.Cleanup();
+        foreach (var channel in _subscribed) LoggingManager.Instance.Unsubscribe(channel);
         foreach (var profile in LoggingManager.Instance.SubscribedProfiles.ToList())
         {
             profile.IsProfileActive = false;
@@ -74,6 +79,14 @@ public sealed class ProfileDeleteAndDuplicateTests : IDisposable
         };
         Assert.True(LoggingManager.Instance.SubscribeProfile(profile));
         return profile;
+    }
+
+    /// <summary>A channel that is on at the board and in the recording, as the Channels pane leaves it.</summary>
+    private void TurnedOn(string name)
+    {
+        var channel = new PaneTestChannel(name, ChannelType.Analog, ChannelDirection.Input, isActive: true);
+        LoggingManager.Instance.Subscribe(channel);
+        _subscribed.Add(channel);
     }
 
     /// <summary>
@@ -153,6 +166,29 @@ public sealed class ProfileDeleteAndDuplicateTests : IDisposable
         Assert.False(OnDisk(profile));
         Assert.False(pane.IsDrawerOpen);
         Assert.False(pane.HasDrawerError);
+    }
+
+    /// <summary>
+    /// The channels that the user turned on by hand are not part of the profile. The delete took them
+    /// out of the recording while the board still had them on, so their tiles still showed them as
+    /// active and the next recording did not have them.
+    /// </summary>
+    [Fact]
+    public async Task Delete_keeps_the_channels_that_were_turned_on_by_hand()
+    {
+        TurnedOn("AI0");
+        TurnedOn("AI1");
+        var turnedOn = LoggingManager.Instance.SubscribedChannels;
+        var profile = Saved("Not in use");
+        var pane = Pane();
+        pane.OpenEditDrawerCommand.Execute(profile);
+
+        var deleting = pane.DeleteProfileCommand.ExecuteAsync(profile);
+        pane.ConfirmOverlay.AffirmativeCommand.Execute(null);
+        await deleting;
+
+        Assert.False(InList(profile));
+        Assert.Equal(turnedOn, LoggingManager.Instance.SubscribedChannels);
     }
 
     [Fact]

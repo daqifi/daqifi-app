@@ -62,7 +62,7 @@ public class OptimizedLoggingSessionExporter
 
     #region Properties
     /// <summary>
-    /// The zone Core writes each absolute time and its UTC offset in (<see cref="CsvExportOptions.TimeZone"/>).
+    /// The zone of the stored clock readings, which gives a file its UTC offset (<see cref="ZoneAtStart"/>).
     /// The machine's zone in the app. A test sets a fixed zone, so its result does not depend on the
     /// zone of the machine that runs it.
     /// </summary>
@@ -218,6 +218,9 @@ public class OptimizedLoggingSessionExporter
             return false;
         }
 
+        // Relative times need no zone, so the first time is not read for them.
+        var zone = relativeTime ? LocalZone : ZoneAtStart(source.FirstTimestampTicks());
+
         CsvExportOptions Options() => new()
         {
             Delimiter = _delimiter,
@@ -226,7 +229,7 @@ public class OptimizedLoggingSessionExporter
             // (daqifi-core#1184), so the dialog's N goes to it unchanged. One row is the All Samples
             // export itself (issue #997).
             AverageWindow = averageWindow == 1 ? null : averageWindow,
-            TimeZone = LocalZone,
+            TimeZone = zone,
             ColumnHeader = CsvColumnHeaders.For(source.Channels, source.LoadDeviceMetadata(), source.ValueUnit),
         };
 
@@ -245,6 +248,28 @@ public class OptimizedLoggingSessionExporter
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// A zone with one UTC offset, the one <see cref="LocalZone"/> has at the session's first time,
+    /// for every row of the file.
+    /// </summary>
+    /// <remarks>
+    /// A stored time is the clock reading of the start of the stream plus the time since then, so it
+    /// does not follow a daylight-saving change during the recording. Core looks up the offset of
+    /// each reading, which put every row after the change one hour off. A stored reading does not say
+    /// which of the two passes of the repeated autumn hour it is in, so a recording that starts in the
+    /// first pass gets the offset of the second.
+    /// </remarks>
+    private TimeZoneInfo ZoneAtStart(long? firstTicks)
+    {
+        if (firstTicks is not { } ticks)
+        {
+            return LocalZone;
+        }
+
+        var offset = LocalZone.GetUtcOffset(new DateTime(ticks));
+        return TimeZoneInfo.CreateCustomTimeZone("Session start", offset, null, null);
     }
 
     /// <summary>

@@ -63,13 +63,18 @@ internal static partial class ScaleExpressionReader
                 before, m => m.Groups["signed"] is { Success: true, Value: var signed } ? $"**({signed})" : m.Value);
         }
 
-        var candidate = new Expression(translated, ExpressionOptions.IgnoreCaseAtBuiltInFunctions)
+        // NoCache, because UseDoubles changes the tree, which the cache shares between expressions.
+        var candidate = new Expression(translated,
+            ExpressionOptions.IgnoreCaseAtBuiltInFunctions | ExpressionOptions.NoCache)
         {
             Parameters = { ["pi"] = Math.PI }
         };
 
         try
         {
+            // Null when the text is not readable: the check then throws the reason.
+            candidate.LogicalExpression = candidate.GetLogicalExpression();
+            UseDoubles(candidate.LogicalExpression);
             Evaluate(candidate, 1);
             expression = candidate;
             error = string.Empty;
@@ -101,6 +106,46 @@ internal static partial class ScaleExpressionReader
 
         bool IsCorrectedBy(Regex mistake, string correction) =>
             mistake.IsMatch(bare) && !new Expression(mistake.Replace(bare, correction)).HasErrors();
+    }
+
+    /// <summary>
+    /// Makes each whole number in the expression a double, as x is. NCalc reads it as an integer, and
+    /// an integer product wraps with no error: 3600*1000*1000*x gave -694967296 for 1.
+    /// </summary>
+    private static void UseDoubles(LogicalExpression? node)
+    {
+        switch (node)
+        {
+            case ValueExpression { Value: int or long } number:
+                number.Value = Convert.ToDouble(number.Value);
+                break;
+            case UnaryExpression unary:
+                UseDoubles(unary.Expression);
+                break;
+            case BinaryExpression binary:
+                UseDoubles(binary.LeftExpression);
+                UseDoubles(binary.RightExpression);
+                if (binary.Type == BinaryExpressionType.Div)
+                {
+                    // NCalc divides a comparison by an integer only: (x > 2)/10. An integer 1 first
+                    // makes its value a double, and changes no other value.
+                    binary.LeftExpression = new BinaryExpression(
+                        BinaryExpressionType.Div, binary.LeftExpression, new ValueExpression(1));
+                }
+
+                break;
+            case TernaryExpression ternary:
+                UseDoubles(ternary.LeftExpression);
+                UseDoubles(ternary.MiddleExpression);
+                UseDoubles(ternary.RightExpression);
+                break;
+            case Function function:
+                UseDoubles(function.Parameters);
+                break;
+            case LogicalExpressionList list:
+                foreach (var item in list) { UseDoubles(item); }
+                break;
+        }
     }
 
     /// <summary>The value of <paramref name="expression"/> for the raw value <paramref name="x"/>.</summary>

@@ -121,6 +121,42 @@ public sealed class OpenImportedSessionTests
         Assert.NotEqual(LoggedSessionsMobileViewModel.ImportedSessionGone, appLogs.StatusMessage);
     }
 
+    /// <summary>
+    /// The import ended while an export or a share still ran on IN THIS APP, and that holds the list.
+    /// Open session waits for it, as on the desktop, reads the list with the new session and goes on.
+    /// Before, it said that the session was gone, and the list stayed without it.
+    /// </summary>
+    [Fact]
+    public async Task The_phone_waits_for_a_running_export_before_it_opens_the_session()
+    {
+        var imported = new LoggingSession(7, "SD Import - log_20261217_185744");
+        LoggingSession[] stored = [];
+        var appLogs = await LoadedAppLogs(() => stored);
+        stored = [imported];
+        appLogs.IsBusy = true;
+        LoggingSession? listedAtTheEnd = null;
+        var isShown = true;
+
+        var open = appLogs.OpenImportedSessionAsync(imported, () =>
+        {
+            // This check comes after the read of the list.
+            listedAtTheEnd = appLogs.FindListed(imported);
+            return isShown;
+        });
+
+        Assert.NotEqual(LoggedSessionsMobileViewModel.ImportedSessionGone, appLogs.StatusMessage);
+        Assert.False(open.IsCompleted, "Open session did not wait for the export");
+
+        // The real viewer needs a dispatcher, so the test stops before it.
+        isShown = false;
+        appLogs.StatusMessage = "Exported 1 session to log.csv.";
+        appLogs.IsBusy = false;
+        await open.WaitAsync(Timeout);
+
+        Assert.Same(imported, listedAtTheEnd);
+        Assert.Equal("Exported 1 session to log.csv.", appLogs.StatusMessage);
+    }
+
     /// <summary>A deleted import with no replacement opens no empty plot either.</summary>
     [Fact]
     public async Task The_phone_says_a_deleted_import_is_gone()
