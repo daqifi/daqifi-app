@@ -641,7 +641,8 @@ public class DaqifiSettings
     /// </summary>
     /// <returns>Where it went, or <c>null</c> when it could not be moved at all.</returns>
     private string? MoveDamagedFileAside() =>
-        AppDataFile.MoveAside(_settingsXmlPath, $"{_settingsXmlPath}.corrupt-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}");
+        AppDataFile.MoveAside(_settingsXmlPath,
+            $"{_settingsXmlPath}.corrupt-{DateTime.UtcNow.ToString("yyyyMMdd-HHmmssfff", CultureInfo.InvariantCulture)}");
 
     /// <summary>
     /// The message to show the user once, the first time they open Settings after a damaged file
