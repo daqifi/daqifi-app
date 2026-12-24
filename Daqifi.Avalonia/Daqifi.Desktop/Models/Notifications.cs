@@ -19,6 +19,12 @@ public class Notifications
     // @port: Daqifi.Desktop.Models.Notifications.IsWifiFirmwareUpdate
     public bool IsWifiFirmwareUpdate { get; init; }
 
+    /// <summary>
+    /// True when this notification says what a firmware update did to the settings of the device. A
+    /// later update of the same device replaces it.
+    /// </summary>
+    public bool IsSettingsAfterUpdate { get; init; }
+
     // @port: Daqifi.Desktop.Models.Notifications.DeviceSerialNo
     public string? DeviceSerialNo { get; init; }
 
