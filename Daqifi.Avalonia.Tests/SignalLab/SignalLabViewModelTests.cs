@@ -91,6 +91,88 @@ public sealed class SignalLabViewModelTests : IDisposable
         Assert.Equal(3, _lab.Capture.Capture!.Traces.Count);
     }
 
+    /// <summary>
+    /// The stream stops while the last sample still waits for the worker thread. That sample makes the value
+    /// that is past the limit. The alarm must be over at the stop, and the next stream must raise it again.
+    /// </summary>
+    [Fact]
+    public void Alarm_OnAMathChannel_IsOverAtTheStop_WhenTheWorkerIsLate()
+    {
+        _lab.SetChannels(_channels);
+        _lab.Math.BeginAdd();
+        _lab.Math.EditFormula = "AI0 * 2";
+        _lab.Math.SaveCommand.Execute(null);
+        _lab.Alarms.BeginAdd(_lab.Signals.Single(s => s.Name == "M1"));
+        _lab.Alarms.EditLevel = "3";
+        _lab.Alarms.SaveCommand.Execute(null);
+        var alarm = _lab.Alarms.Alarms[0];
+        for (var run = 1; run <= 3; run++)
+        {
+            using var hold = new HoldTheWorker();
+            _engine.Add(hold);
+            Assert.True(hold.IsHeld.Wait(TimeSpan.FromSeconds(10)));
+            _lab.StartRun();
+            Send(_lab.Signals[0].Key, [1, 2], from: run * TimeSpan.TicksPerHour);
+            _lab.EndRun();
+            Assert.Equal((false, run, 4.0), (alarm.IsActive, alarm.State.Count, alarm.State.Extreme));
+            Assert.True(alarm.IsPast);
+
+            hold.Release();
+            _engine.Remove(hold);
+            Assert.True(SpinWait.SpinUntil(() => _engine.IsAsleep, TimeSpan.FromSeconds(10)));
+            _lab.Alarms.Refresh();
+            Assert.Equal((false, run), (alarm.IsActive, alarm.State.Count));
+        }
+    }
+
+    private sealed class HoldTheWorker : LabTask, IDisposable
+    {
+        private readonly ManualResetEventSlim _go = new();
+
+        public ManualResetEventSlim IsHeld { get; } = new();
+
+        public void Release() => _go.Set();
+
+        public void Dispose() => _go.Set();
+
+        protected override void Run(SignalLabEngine engine)
+        {
+            IsHeld.Set();
+            _go.Wait(TimeSpan.FromSeconds(20));
+        }
+    }
+
+    /// <summary>A picture that looks live goes with its stream. One that the user holds, or a single capture, stays.</summary>
+    [Theory]
+    [InlineData(TriggerMode.Auto, false, false)]
+    [InlineData(TriggerMode.Normal, false, false)]
+    [InlineData(TriggerMode.Normal, true, true)]
+    [InlineData(TriggerMode.Single, false, true)]
+    public void Capture_OfTheLastRun_StaysOnlyWhenItIsHeldOrDone(TriggerMode mode, bool isHeld, bool stays)
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsCapture = true;
+        _lab.Capture.Mode = CaptureViewModel.ModeChoices.First(c => c.Value == mode);
+        _lab.IsOpen = true;
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(5000, 1000, 10, 2));
+        Eventually(() => _lab.Capture is { HasResult: true, Capture.IsTriggered: true });
+        if (isHeld) { _lab.Capture.ToggleRunCommand.Execute(null); }
+
+        _lab.StartRun();
+        Assert.Equal(stays, _lab.Capture.HasResult);
+        _lab.Refresh();
+        Assert.Equal(stays, _lab.Capture.HasResult);
+        if (!stays) { return; }
+        Assert.False(_lab.Capture.IsRunning);
+        // The button goes on with the new stream.
+        _lab.Capture.ToggleRunCommand.Execute(null);
+        _lab.Refresh();
+        Assert.True(_lab.Capture.IsRunning);
+        Assert.Equal(!isHeld, _lab.Capture.HasResult);
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(5000, 1000, 10, 3), from: 100_000_000);
+        Eventually(() => _lab.Capture is { HasResult: true, Capture.IsTriggered: true } && _lab.Capture.Maximum.StartsWith('3'));
+    }
+
     [Fact]
     public void Selection_StaysOnItsChannel_WhenAnotherOneIsTurnedOff()
     {
@@ -236,6 +318,41 @@ public sealed class SignalLabViewModelTests : IDisposable
         _lab.Refresh();
         Send(new SignalKey(_device.DeviceSerialNo, "Motor"), Signals.Sine(1000, 1000, 50, 2));
         Eventually(() => _lab.Spectrum.HasResult);
+    }
+
+    /// <summary>The same channels, some seconds later on the same clock. Nothing of the last stream may look live.</summary>
+    [Fact]
+    public void NewRun_ForgetsThePictureAndTheSamplesOfTheLastOne()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        var key = _lab.SelectedSignal!.Key;
+        Send(key, Signals.Sine(5000, 1000, 50, 2));
+        Eventually(() => _lab.Spectrum.Peaks.Count > 0);
+
+        _lab.StartRun();
+        Assert.False(_lab.Spectrum.HasResult);
+        Assert.Empty(_lab.Spectrum.Peaks);
+        Send(key, Signals.Sine(25, 1000, 120, 2), from: 100_000_000);
+        Eventually(() => _lab.Spectrum.Message.Contains("It has 25."));
+        Assert.False(_lab.Spectrum.HasResult);
+
+        Send(key, Signals.Sine(600, 1000, 120, 2), from: 100_000_000 + 25 * TimeSpan.TicksPerMillisecond);
+        Eventually(() => _lab.Spectrum.Peaks.Count > 0);
+        Assert.StartsWith("120.", Assert.Single(_lab.Spectrum.Peaks).Frequency);
+    }
+
+    [Fact]
+    public void SignalThatIsTooSlow_HasALimit_AndNoNumbers()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(4096, 1000, 1000.0 / 4096, 1, phase: Math.PI / 2, dc: 1.2));
+        Eventually(() => _lab.Spectrum.Frame?.Power.Count == 2049 && _lab.Spectrum.Peaks.Count > 0);
+        Assert.Equal(new PeakLine("< 0.73 Hz", "—"), Assert.Single(_lab.Spectrum.Peaks));
+        Assert.StartsWith("≈", _lab.Spectrum.Dc);
+        Assert.StartsWith("≈", _lab.Spectrum.AcRms);
+        Assert.Contains("longer length", _lab.Spectrum.SlowHint);
     }
 
     private void Send(SignalKey key, double[] values, long from = 1_000_000)

@@ -81,10 +81,7 @@ public sealed partial class CursorsViewModel(Func<IReadOnlyList<CursorSource>> s
     {
         if (_sources.Count == 0) { return; }
         var points = Span(_sources[0].Points);
-        var at = CursorMeasurement.Nearest(points, isB ? B : A);
-        if (at < 0) { return; }
-        var to = Math.Clamp(at + samples, 0, points.Length - 1);
-        if (!double.IsNaN(points[to].X)) { Move(isB, points[to].X); }
+        if (CursorMeasurement.Step(points, isB ? B : A, samples) is >= 0 and var to) { Move(isB, points[to].X); }
     }
 
     /// <summary>Reads the lines again and measures. The view calls it when the cursors or the lines changed.</summary>

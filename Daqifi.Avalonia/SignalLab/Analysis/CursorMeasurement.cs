@@ -54,6 +54,26 @@ public readonly record struct CursorMeasurement(double ValueA, double ValueB, Sa
         return !isBroken || Math.Abs(points[nearest].X - x) <= Interval(points, nearest) ? nearest : -1;
     }
 
+    /// <summary>
+    /// The place of the sample that is <paramref name="samples"/> after the one nearest to <paramref name="x"/>,
+    /// or before it when the number is negative. It stops at the last sample there. A break in the line is not
+    /// a sample: the step goes over it, and out of it. Returns -1 when there is no sample on that side.
+    /// </summary>
+    public static int Step(ReadOnlySpan<DataPoint> points, double x, int samples)
+    {
+        var direction = Math.Sign(samples);
+        var to = Nearest(points, x);
+        var after = to >= 0 ? to : FirstAt(points, x);
+        for (var at = to < 0 && direction > 0 ? after : after + direction; at >= 0 && at < points.Length && samples != 0; at += direction)
+        {
+            if (double.IsNaN(points[at].X)) { continue; }
+            to = at;
+            samples -= direction;
+        }
+
+        return to;
+    }
+
     private static double ValueAt(ReadOnlySpan<DataPoint> points, double x) => Nearest(points, x) is >= 0 and var at ? points[at].Y : double.NaN;
 
     private static double Interval(ReadOnlySpan<DataPoint> points, int at)

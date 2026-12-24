@@ -128,6 +128,54 @@ public sealed class CaptureTests : IDisposable
         Assert.Equal(0.099, capture.SourceTrace.Seconds[^1] - capture.SourceTrace.Seconds[0], 1e-9);
     }
 
+    /// <summary>
+    /// One sample in a second, 0 V before the stop and 1 V after the next start six seconds later, on the same
+    /// clock. No run has an edge in it, and six intervals are not more than what some lost samples make.
+    /// </summary>
+    [Fact]
+    public void Edge_BetweenTwoRuns_IsNoTrigger_AndOneInTheNewRunIs()
+    {
+        var task = Add(new CaptureSettings(TriggerKind.Rising, TriggerMode.Single, 0.5, 0.1, 50, 50), Other);
+        for (var n = 0; n < 60; n++) { SendSlow(0); }
+        Eventually(task, s => s.Status == CaptureStatus.Armed);
+
+        _engine.StartRun();
+        _tick += 5 * TimeSpan.TicksPerSecond;
+        var start = _tick;
+        for (var n = 0; n < 200; n++) { SendSlow(1); }
+        Assert.True(SpinWait.SpinUntil(() => _engine.IsAsleep, TimeSpan.FromSeconds(10)));
+        Assert.Null(task.State.Newest);
+        Assert.Equal(CaptureStatus.Armed, task.State.Status);
+
+        for (var n = 0; n < 40; n++) { SendSlow(0); }
+        for (var n = 0; n < 60; n++) { SendSlow(1); }
+        var capture = Eventually(task, s => s.Newest is not null).Newest!;
+        Assert.Equal(start + 240 * TimeSpan.TicksPerSecond, capture.TriggerTicks);
+        Assert.All(capture.Traces, t => Assert.Equal(100, t.Values.Length));
+
+        void SendSlow(double value)
+        {
+            Send(Source, value);
+            Send(Other, value);
+            _tick += TimeSpan.TicksPerSecond;
+        }
+    }
+
+    /// <summary>The stream stops after the edge and before the last sample of the picture.</summary>
+    [Fact]
+    public void Capture_ThatWasNotComplete_IsNotFinishedWithTheNextRun()
+    {
+        var task = Add(new CaptureSettings(TriggerKind.Rising, TriggerMode.Single, 0.5, 0.1, 50, 50));
+        for (var n = 0; n < 120; n++) { SendFrame(n < 100 ? 0 : 1, n); }
+        Eventually(task, s => s.Status == CaptureStatus.Fired);
+
+        _engine.StartRun();
+        for (var n = 0; n < 200; n++) { SendFrame(1, n); }
+        Eventually(task, s => s.Status == CaptureStatus.Armed);
+        Assert.True(SpinWait.SpinUntil(() => _engine.IsAsleep, TimeSpan.FromSeconds(10)));
+        Assert.Null(task.State.Newest);
+    }
+
     /// <summary>The first samples do not show how large the signal gets.</summary>
     [Fact]
     public void NoLevel_FindsAPulseAfterAFlatLine()

@@ -503,9 +503,6 @@
 		<Style Selector="Panel.labPillHost.noData:not(.on)">
 			<Setter Property="IsVisible" Value="False"/>
 		</Style>
-		<Style Selector="views|MobileShellView.tight Panel.labPillHost:not(.on)">
-			<Setter Property="IsVisible" Value="False"/>
-		</Style>
 		<!-- REC: neutral while a tap starts a recording, red while it records. -->
 		<Style Selector="Button.recToggle.recording">
 			<Setter Property="BorderBrush" Value="{DynamicResource StatusRed}"/>

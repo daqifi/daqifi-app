@@ -50,6 +50,8 @@ public sealed class AlarmTask(SignalKey signal, AlarmDetector detector, Action? 
         if (isNew) { changed?.Invoke(); }
     }
 
+    internal override void EndRun(SignalLabEngine engine) => EndRun();
+
     /// <summary>The stream stopped. The alarm stays in <see cref="State"/> as one that is over.</summary>
     public void EndRun()
     {

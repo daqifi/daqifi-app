@@ -56,6 +56,34 @@ public class SampleRingTests
         Assert.Equal(20, ring.Written);
         ring.CopyNewest(values.AsSpan(0, 15), new long[15]);
         Assert.Equal(Enumerable.Range(5, 15).Select(n => (double)n), values.Take(15));
+
+        // More room does not bring back the samples that the small ring had lost already.
+        var ticks = new long[100];
+        Assert.Equal(15, ring.CopyNewest(values, ticks));
+        Assert.Equal((5.0, 50L, 5L), (values[0], ticks[0], ring.First));
+        long position = 0;
+        Assert.Equal(15, ring.ReadFrom(ref position, values, ticks));
+        Assert.Equal((5.0, 50L, 20L), (values[0], ticks[0], position));
+    }
+
+    /// <summary>The ring keeps the numbers of the samples, so a reader that was behind goes on with the new run.</summary>
+    [Fact]
+    public void StartRun_HidesTheSamplesBeforeIt()
+    {
+        var ring = Filled(8, 13);
+        var (values, ticks) = (new double[8], new long[8]);
+        long position = 7;
+        ring.StartRun();
+        Assert.Equal(0, ring.CopyNewest(values, ticks));
+        Assert.Equal((13L, 13L, 1), (ring.Written, ring.First, ring.Run));
+
+        ring.Append(1, 100);
+        ring.EnsureCapacity(64);
+        Assert.Equal(1, ring.CopyNewest(values, ticks));
+        Assert.Equal(1, ring.ReadFrom(ref position, values, ticks));
+        Assert.Equal((100.0, 14L), (values[0], position));
+        for (var n = 0; n < 100; n++) { ring.Append(n, n); }
+        Assert.Equal(114 - 64, ring.First);
     }
 
     [Fact]

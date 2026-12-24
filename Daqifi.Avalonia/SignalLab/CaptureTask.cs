@@ -38,6 +38,7 @@ public sealed class CaptureTask : LabTask
     private double _highest;
     private long _measuredAt;
     private long _seen;
+    private int _run;
     private long _position;
     private long _firstUsable;
     private double _lastValue = double.NaN;
@@ -72,7 +73,8 @@ public sealed class CaptureTask : LabTask
     {
         base.Start(engine);
         // What is in the ring already is the part before the first trigger. The search starts with new samples.
-        _position = engine.RingOf(Signal).Written;
+        var ring = engine.RingOf(Signal);
+        (_position, _run) = (ring.Written, ring.Run);
         _quietSince = Stopwatch.GetTimestamp();
     }
 
@@ -84,6 +86,7 @@ public sealed class CaptureTask : LabTask
         var now = Stopwatch.GetTimestamp();
         if (_state.Status == CaptureStatus.Done || now < NextAt) { return; }
 
+        if (ring.Run != _run) { BeginRun(ring); }
         var hasNewSamples = ring.Written != _seen;
         _seen = ring.Written;
         if (_firedAt < 0) { Search(ring); }
@@ -103,7 +106,25 @@ public sealed class CaptureTask : LabTask
     }
 
     /// <summary>The first sample that belongs to this run and is still in the ring.</summary>
-    private long Oldest(SampleRing ring) => Math.Max(_firstUsable, ring.Written - ring.Capacity);
+    private long Oldest(SampleRing ring) => Math.Max(_firstUsable, ring.First);
+
+    /// <summary>
+    /// The stream stopped and started again. The time between the two can look like some lost samples when the
+    /// rate is low, so the ring says it. What the signal did before is no part of an edge or of a picture.
+    /// </summary>
+    private void BeginRun(SampleRing ring)
+    {
+        _run = ring.Run;
+        _firstUsable = _position = ring.First;
+        _firedAt = -1;
+        _lastInterval = 0;
+        _goToNow = false;
+        _measuredAt = 0;
+        _quietSince = Stopwatch.GetTimestamp();
+        _state = new CaptureState(CaptureStatus.Filling, null, 0);
+        if (_detector is not null) { Forget(); }
+        if (_settings.Level is null || _settings.Hysteresis is null) { _detector = null; }
+    }
 
     private void Search(SampleRing ring)
     {
@@ -118,6 +139,12 @@ public sealed class CaptureTask : LabTask
         {
             var expected = _position;
             var count = ring.ReadFrom(ref _position, _values, _ticks);
+            if (ring.Run != _run)
+            {
+                // It started while this looked at the end of the last one. The next look begins with it.
+                return;
+            }
+
             if (count == 0) { return; }
             var start = _position - count;
             if (start != expected) { Forget(); }

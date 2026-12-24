@@ -200,7 +200,7 @@ public sealed partial class MathChannelsViewModel : ObservableObject
     {
         _edited = null;
         IsEditing = false;
-        EditName = Enumerable.Range(1, Channels.Count + 1).Select(n => $"M{n}").First(name => NameError(name, null) is null);
+        EditName = Enumerable.Range(1, int.MaxValue).Select(n => $"M{n}").First(name => NameError(name, null) is null);
         EditFormula = string.Empty;
         EditDevice = AnyDevice;
         Check();

@@ -7,7 +7,17 @@ using Daqifi.SignalLab.Analysis;
 namespace Daqifi.SignalLab;
 
 /// <summary>One line of the list of peaks.</summary>
-public sealed record PeakLine(string Frequency, string Amplitude);
+public sealed record PeakLine(string Frequency, string Amplitude)
+{
+    /// <summary>The line of <paramref name="peak"/>. One that is too slow for the frame has a limit and no numbers.</summary>
+    public static PeakLine Of(SpectrumPeak peak, SpectrumFrame frame, string unit) => peak.IsTooSlow
+        ? new PeakLine(FrequencyOf(peak, frame), "—")
+        : new PeakLine(FrequencyOf(peak, frame), LabFormat.Value(peak.Amplitude, unit));
+
+    public static string FrequencyOf(SpectrumPeak peak, SpectrumFrame frame) => peak.IsTooSlow
+        ? $"< {LabFormat.Frequency(frame.LowestHz, frame.BinWidthHz)}"
+        : LabFormat.Frequency(peak.FrequencyHz, frame.BinWidthHz);
+}
 
 /// <summary>The spectrum of one signal: how it is transformed, and the newest result.</summary>
 public sealed partial class SpectrumViewModel : LabToolViewModel
@@ -87,6 +97,10 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     [ObservableProperty]
     private string _dc = string.Empty;
 
+    /// <summary>What to do when a part of the signal is too slow for the frame, or an empty text.</summary>
+    [ObservableProperty]
+    private string _slowHint = string.Empty;
+
     /// <summary>The name of the scale that shows now, for the phone's one button.</summary>
     public string ValueScale => IsDecibels ? "dB" : "LINEAR";
 
@@ -108,7 +122,17 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
         IsFilling = state.IsFilling && state.Collected > 0;
         Progress = state.Needed == 0 ? 1 : (double)state.Collected / state.Needed;
         // A task that has no frame yet must not take away the picture that the last one left.
-        if (state.Frame is null) { return false; }
+        if (state.Frame is null)
+        {
+            // At a low rate the first picture takes minutes.
+            if (state.Collected > 0)
+            {
+                Message = $"The spectrum needs {SpectrumTask.ShortestFrame} samples. It has {state.Collected.ToString("N0", CultureInfo.CurrentCulture)}.";
+            }
+
+            return false;
+        }
+
         Frame = state.Frame;
         if (!withNumbers || ReferenceEquals(Frame, _readFrame)) { return false; }
         ShowNumbers(state.Frame);
@@ -120,7 +144,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
         Frame = _readFrame = null;
         IsFilling = false;
         Peaks.Clear();
-        Resolution = AcRms = Dc = string.Empty;
+        Resolution = AcRms = Dc = SlowHint = string.Empty;
     }
 
     partial void OnWindowChanged(LabChoice<WindowKind> value) => RestartAndSave();
@@ -138,12 +162,14 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
         _readFrame = frame;
         var seconds = 2 * (frame.Power.Count - 1) / frame.SampleRateHz;
         Resolution = $"{LabFormat.Frequency(frame.BinWidthHz, frame.BinWidthHz)} · {LabFormat.Seconds(seconds)}";
-        AcRms = LabFormat.Value(frame.BandRms(frame.BinWidthHz, frame.MaximumHz), Unit);
-        Dc = LabFormat.Value(frame.Dc, Unit);
+        var acRms = frame.BandRms(frame.BinWidthHz, frame.MaximumHz);
+        var slowRms = frame.Peaks.Where(p => p.IsTooSlow).Select(p => p.Rms).DefaultIfEmpty().Max();
+        AcRms = LabFormat.Value(acRms, Unit, doubt: slowRms * slowRms / acRms);
+        Dc = LabFormat.Value(frame.Dc, Unit, doubt: slowRms);
+        SlowHint = slowRms > 0 ? $"Use a longer length to measure what is below {LabFormat.Frequency(frame.LowestHz, frame.BinWidthHz)}." : string.Empty;
         for (var i = 0; i < frame.Peaks.Count; i++)
         {
-            var peak = frame.Peaks[i];
-            var line = new PeakLine(LabFormat.Frequency(peak.FrequencyHz, frame.BinWidthHz), LabFormat.Value(peak.Amplitude, Unit));
+            var line = PeakLine.Of(frame.Peaks[i], frame, Unit);
             if (i == Peaks.Count) { Peaks.Add(line); }
             else if (Peaks[i] != line) { Peaks[i] = line; }
         }
