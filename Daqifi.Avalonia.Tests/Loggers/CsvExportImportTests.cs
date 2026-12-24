@@ -250,6 +250,53 @@ public sealed class CsvExportImportTests : IDisposable
         Assert.Equal(TimeSpan.TicksPerSecond, ticks[1] - ticks[0]);
     }
 
+    /// <summary>
+    /// 01:30 comes two times in Denver on 2026-11-01, and the zone alone says only the second. The offset of the file is
+    /// stored, so each export of the session has the times of the file.
+    /// </summary>
+    [Theory]
+    [InlineData("2026-11-01T01:30:00.0000000-06:00", -360)]
+    [InlineData("2026-11-01T01:30:00.0000000-07:00", -420)]
+    [InlineData("2026-07-01T12:00:00.0000000-06:00", -360)]
+    public async Task An_import_keeps_the_instant_of_the_file_for_the_next_export(string time, int minutes)
+    {
+        var denver = TimeZoneInfo.FindSystemTimeZoneById("America/Denver");
+        var path = Path.Combine(_root, "autumn.csv");
+        File.WriteAllLines(path, ["Time,AI0 (V)", $"{time},1"]);
+
+        var result = await new SdCardSessionImporter(Contexts(), SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT, _log)
+        {
+            LocalZone = denver,
+        }.ImportFromFileAsync(path);
+
+        using (var context = Contexts().CreateDbContext())
+        {
+            Assert.Equal(minutes, context.Sessions.Single(s => s.ID == result.Session.ID).UtcOffsetMinutes);
+        }
+
+        var again = Path.Combine(_root, "autumn-again.csv");
+        Assert.True(new OptimizedLoggingSessionExporter(Contexts()) { LocalZone = TimeZoneInfo.Utc }.ExportLoggingSession(
+            new LoggingSession { ID = result.Session.ID }, again, false, null!, CancellationToken.None, 0, 1));
+        Assert.StartsWith(time, File.ReadLines(again).Last(), StringComparison.Ordinal);
+    }
+
+    /// <summary>A file with no UTC offset says nothing to store. One with times from its start is placed at the time it was saved.</summary>
+    [Fact]
+    public async Task An_import_stores_no_offset_that_it_does_not_know()
+    {
+        var path = Path.Combine(_root, "no-offset.csv");
+        File.WriteAllLines(path, ["Time,AI0 (V)", "2026-07-01T12:00:00.0000000,1"]);
+        var unknown = await Importer().ImportFromFileAsync(path);
+        File.WriteAllLines(path, ["Relative Time (s),AI0 (V)", "0.000,1", "1.000,2"]);
+        File.SetLastWriteTimeUtc(path, new DateTime(2026, 7, 1, 12, 0, 0, DateTimeKind.Utc));
+        var relative = await Importer().ImportFromFileAsync(path);
+
+        using var context = Contexts().CreateDbContext();
+        Assert.Null(context.Sessions.Single(s => s.ID == unknown.Session.ID).UtcOffsetMinutes);
+        var stored = context.Sessions.Single(s => s.ID == relative.Session.ID);
+        Assert.Equal(new DateTime(2026, 7, 1, 12, 0, 0), stored.SessionStart.AddMinutes(-stored.UtcOffsetMinutes!.Value));
+    }
+
     private List<long> StoredTicks(int sessionId)
     {
         using var context = Contexts().CreateDbContext();

@@ -340,14 +340,19 @@ public partial class SdCardSessionImporter
                 new RecordedChannel(c.Name, c.Input, Scaled: c.Type == ChannelType.Analog && c.Unit == null))),
         });
 
+        // A relative file, or one with no time that reads, starts at the time it was saved, which is known in UTC too.
+        var saved = File.GetLastWriteTime(filePath);
+        var (start, utcOffset) = (relativeStart is null ? FirstTime(filePath, file) : null)
+                                 ?? (relativeStart ?? saved, saved - File.GetLastWriteTimeUtc(filePath));
         return _sessions.Create(
-            CsvImportPrefix + Path.GetFileNameWithoutExtension(filePath),
-            relativeStart ?? FirstTime(filePath, file) ?? File.GetLastWriteTime(filePath),
-            [.. devices]);
+            CsvImportPrefix + Path.GetFileNameWithoutExtension(filePath), start, [.. devices], utcOffset);
     }
 
-    /// <summary>The time of the first row of an absolute export, or <c>null</c> when it has none that reads.</summary>
-    private DateTime? FirstTime(string filePath, CsvExportFile file)
+    /// <summary>
+    /// The time of the first row of an absolute export, and how much it is ahead of UTC when the row says it.
+    /// <c>null</c> when no row has a time that reads.
+    /// </summary>
+    private (DateTime Clock, TimeSpan? UtcOffset)? FirstTime(string filePath, CsvExportFile file)
     {
         foreach (var line in File.ReadLines(filePath).Skip(1))
         {
@@ -357,10 +362,11 @@ public partial class SdCardSessionImporter
                 continue;
             }
 
+            var utc = ticks - offset?.Ticks;
             ticks = offset is { } rowOffset ? new CsvExportFile.Timeline(LocalZone).Stored(ticks, rowOffset) : ticks;
             if (ticks >= DateTime.MinValue.Ticks && ticks <= DateTime.MaxValue.Ticks)
             {
-                return new DateTime(ticks);
+                return (new DateTime(ticks), utc is { } instant ? new TimeSpan(ticks - instant) : null);
             }
         }
 

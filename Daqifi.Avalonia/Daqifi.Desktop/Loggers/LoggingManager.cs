@@ -641,7 +641,7 @@ public partial class LoggingManager : ObservableObject
                 // A fresh object, assigned to Session only once it is saved (#519). Adding the
                 // previous run's object instead would attach that run's metadata, which collides
                 // with this run's when a stopped-empty run's ID is reused.
-                var session = new LoggingSession(newId, name);
+                var session = new LoggingSession(newId, name) { UtcOffsetMinutes = LoggingSession.ToOffsetMinutes(DateTimeOffset.Now.Offset) };
                 // Before the save, so the backfill cannot see the row before it knows the row is ours.
                 _recordingsCreatedHere.TryAdd(session.RecordingId!.Value, 0);
                 context.Sessions.Add(session);
