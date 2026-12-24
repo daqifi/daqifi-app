@@ -628,8 +628,8 @@
                                     <Button Theme="{StaticResource PlotIconButton}"
                                             Command="{Binding DbLogger.Lab.ToggleOpenCommand}"
                                             AutomationProperties.AutomationId="RecordedLabButton"
-                                            AutomationProperties.Name="Signal lab"
-                                            ToolTip.Tip="Signal lab: the spectrum and the histogram of what the plot shows">
+                                            AutomationProperties.Name="Signal lab (Beta)"
+                                            ToolTip.Tip="Signal lab (Beta): the spectrum and the histogram of what the plot shows">
                                         <i:Icon Value="mdi-chart-bell-curve"
                                                 FontSize="14"
                                                 Classes="tool"

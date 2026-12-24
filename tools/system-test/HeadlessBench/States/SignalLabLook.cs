@@ -329,6 +329,8 @@ internal static partial class HeadlessBench
             shell.ConnectedDeviceName = "Nyquist 1 E898";
             shell.ConnectedDeviceDetail = "FW 3.9.1  •  192.168.1.30";
             shell.IsConnected = true;
+            // The rate of the samples below. The picker must say the same as the spectrum.
+            shell.SampleRate = LabRateHz;
             shell.IsStreaming = true;
             foreach (var channel in channels)
             {
@@ -443,8 +445,9 @@ internal static partial class HeadlessBench
                     var place = new Rect(lab.Bounds.Size).TransformToAABB(lab.TransformToVisual(host)!.Value);
                     var plot = lab.GetVisualDescendants().OfType<LabPlot>().Single(p => p.IsEffectivelyVisible);
                     var fits = lab.IsEffectivelyVisible && new Rect(host.Bounds.Size).Contains(place) && plot.Bounds.Height >= 100;
-                    Step(1, "LAB-LOOK", $"phone-{tool}{name}", shown && fits,
-                        $"{width} x {height}: the lab is {place.Width:F0} x {place.Height:F0} at {place.X:F0}, {place.Y:F0}; its plot is {plot.Bounds.Height:F0} px high",
+                    var beta = BetaMarkOf(lab, out var isMarked);
+                    Step(1, "LAB-LOOK", $"phone-{tool}{name}", shown && fits && isMarked,
+                        $"{width} x {height}: the lab is {place.Width:F0} x {place.Height:F0} at {place.X:F0}, {place.Y:F0}; its plot is {plot.Bounds.Height:F0} px high; {beta}",
                         Capture(host, $"lab-phone-{tool}{name}"), 0);
                 }
             }
@@ -528,11 +531,29 @@ internal static partial class HeadlessBench
         var room = window.Intersect(new Rect(panel.Bounds.Size).TransformToAABB(panel.TransformToVisual(main)!.Value));
         var outside = panel.GetVisualDescendants().OfType<Control>().Prepend(panel)
             .Where(c => c.IsEffectivelyVisible && c is TextBlock or Button or ComboBox or RadioButton or LabPlot or DockedPanel)
+            .Where(c => c.FindAncestorOfType<BetaMark>() is null)
             .Where(c => c.Bounds.Width > 0 && c.TransformToVisual(main) is { } place
                 && !(c.FindAncestorOfType<ScrollViewer>() is null ? room : window).Inflate(0.5).Contains(new Rect(c.Bounds.Size).TransformToAABB(place)))
             .Select(c => c is TextBlock text ? $"\"{text.Text}\"" : c.GetType().Name).ToList();
-        message = $"panel {panel.Bounds.Width:F0} x {panel.Bounds.Height:F0} in a window of {window.Width:F0} x {window.Height:F0}; outside: {(outside.Count == 0 ? "nothing" : string.Join(", ", outside))}";
-        return outside.Count == 0;
+        message = $"panel {panel.Bounds.Width:F0} x {panel.Bounds.Height:F0} in a window of {window.Width:F0} x {window.Height:F0}; outside: {(outside.Count == 0 ? "nothing" : string.Join(", ", outside))}; {BetaMarkOf(panel, out var isMarked)}";
+        return outside.Count == 0 && isMarked;
+    }
+
+    /// <summary>The lab says that it is a beta version: one mark, in the view (which cuts off the rest), which covers nothing, and which a screen reader can say.</summary>
+    private static string BetaMarkOf(Control view, out bool isRight)
+    {
+        isRight = false;
+        if (view.GetVisualDescendants().OfType<BetaMark>().Where(m => m.IsEffectivelyVisible).ToList() is not [var mark]) { return "not one Beta mark"; }
+        var place = PlaceIn(mark);
+        var covered = view.GetVisualDescendants().OfType<Control>()
+            .Where(c => c.IsEffectivelyVisible && (c is TextBlock or ComboBox || c.GetType().Name == "Icon") && !mark.IsVisualAncestorOf(c))
+            .Where(c => PlaceIn(c).Deflate(0.5).Intersects(place)).Select(c => c is TextBlock text ? $"\"{text.Text}\"" : c.GetType().Name).ToList();
+        var peer = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(mark);
+        var said = string.Join(" ", peer.GetChildren().Where(c => c.IsContentElement()).Prepend(peer).Select(c => c.GetName()));
+        isRight = covered.Count == 0 && said == BetaMark.Meaning && peer.IsContentElement() && new Rect(view.Bounds.Size).Inflate(0.5).Contains(place);
+        return $"the Beta mark is {place.Width:F0} x {place.Height:F0} at {place.X:F0}, {place.Y:F0}, covers {(covered.Count == 0 ? "nothing" : string.Join(", ", covered))}, and says \"{said}\"";
+
+        Rect PlaceIn(Visual visual) => new Rect(visual.Bounds.Size).TransformToAABB(visual.TransformToVisual(view)!.Value);
     }
 
     /// <summary>
@@ -628,6 +649,10 @@ internal static partial class HeadlessBench
         Capture(main, "lab-15-alarm-refused");
         (main.Width, main.Height) = (main.MinWidth, main.MinHeight);
         PumpFor(TimeSpan.FromMilliseconds(500));
+        var beta = BetaMarkOf(main.GetVisualDescendants().OfType<AlarmsView>().First(), out var isMarked);
+        var betaOfMath = BetaMarkOf(main.GetVisualDescendants().OfType<MathChannelsView>().First(), out var isMathMarked);
+        var sideWidth = main.GetVisualDescendants().OfType<AlarmsView>().First().Bounds.Width;
+        Step(1, "LAB-LOOK", "side-panel-beta", isMarked && isMathMarked && sideWidth <= 180, $"{sideWidth:F0} wide; alarms: {beta}; math: {betaOfMath}", null, 0);
         Step(1, "LAB-LOOK", "alarm-refused", !signaling.IsNotificationOn && signaling.HasProblem, signaling.Problem, Capture(main, "lab-15-alarm-refused-smallest"), 0);
         (main.Width, main.Height) = (1440, 900);
         LookSignaler.IsAllowed = true;
@@ -958,9 +983,10 @@ internal static partial class HeadlessBench
                 Control plot = tool == RecordedTool.Limits
                     ? host.GetVisualDescendants().OfType<ListBox>().First(l => AutomationProperties.GetAutomationId(l) == "LimitRows")
                     : host.GetVisualDescendants().OfType<LabPlot>().First(p => p.IsEffectivelyVisible);
+                var beta = BetaMarkOf(host.GetVisualDescendants().OfType<RecordedLabPhoneView>().Single(), out var isMarked);
                 Step(1, "LAB-LOOK", $"phone-recorded-warning-{width}x{height}-{tool}",
-                    text.IsEffectivelyVisible && new Rect(host.Bounds.Size).Contains(place) && plot.Bounds.Height >= 80,
-                    $"the text is {place.Width:F0} x {place.Height:F0}, the plot is {plot.Bounds.Height:F0} high",
+                    isMarked && text.IsEffectivelyVisible && new Rect(host.Bounds.Size).Contains(place) && plot.Bounds.Height >= 80,
+                    $"the text is {place.Width:F0} x {place.Height:F0}, the plot is {plot.Bounds.Height:F0} high; {beta}",
                     Capture(host, $"lab-phone-recorded-warning-{width}x{height}-{tool}"), 0);
             }
         }

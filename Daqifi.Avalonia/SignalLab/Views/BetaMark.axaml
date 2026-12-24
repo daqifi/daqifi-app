@@ -1,0 +1,26 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:Class="Daqifi.SignalLab.Views.BetaMark"
+             AutomationProperties.Name="{x:Static labviews:BetaMark.Meaning}"
+             AutomationProperties.ControlTypeOverride="Text"
+             VerticalAlignment="Center">
+
+    <!-- The app's chip, in the size of the small labels beside it. A screen reader says the meaning, one time. -->
+
+    <UserControl.Styles>
+        <Style Selector="Border.chip.beta">
+            <Setter Property="Padding" Value="5,1"/>
+            <Setter Property="Margin" Value="0"/>
+        </Style>
+        <Style Selector="Border.chip.beta > TextBlock">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeMicro}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Border Classes="chip beta" ToolTip.Tip="{x:Static labviews:BetaMark.Meaning}">
+        <TextBlock Text="BETA" AutomationProperties.AccessibilityView="Raw"/>
+    </Border>
+</UserControl>

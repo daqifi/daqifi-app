@@ -385,7 +385,7 @@
             </Button>
             <Button Theme="{StaticResource PillButton}"
                     AutomationProperties.AutomationId="ViewerLabButton"
-                    AutomationProperties.Name="Signal lab"
+                    AutomationProperties.Name="Signal lab (Beta)"
                     Command="{Binding ToggleViewerLabCommand}"
                     IsVisible="{Binding !ViewerHasStatus}"
                     MinWidth="44">
