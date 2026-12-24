@@ -630,12 +630,11 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                         continue;
                     }
 
-                    if (SessionSaveState.IsStillSaving(loggingSession))
+                    if (DescribeUnfinishedSave(loggingSession, target.Filepath) is { } message)
                     {
                         // The file would hold a part of the session under an "Export complete".
-                        var message = StillSavingMessage(target.Filepath);
                         failures.Add(new ExportFailure(target.Filepath, new InvalidOperationException(message), message));
-                        AppLogger.Instance.Warning($"Skipping export for session {target.SessionId}: its samples are still being saved.");
+                        AppLogger.Instance.Warning($"Skipping export for session {target.SessionId}: {message}");
                         continue;
                     }
 
@@ -934,8 +933,19 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
             ? DestinationFailureClassifier.Describe(failure.Error, failure.Filepath, EXPORT_FILE)
             : $"Could not export '{Path.GetFileName(failure.Filepath)}' because of an unexpected error. The log has the details.");
 
-    private static string StillSavingMessage(string filepath) =>
-        $"'{Path.GetFileName(filepath)}' was not written, because its session is still being saved. Wait for the save to finish, then export it again.";
+    /// <summary>Why the session may not have all of its samples in the database yet, or null when it has.</summary>
+    private string? DescribeUnfinishedSave(LoggingSession session, string filepath)
+    {
+        if (SessionSaveState.IsStillSaving(session))
+        {
+            return $"'{Path.GetFileName(filepath)}' was not written, because its session is still being saved. Wait for the save to finish, then export it again.";
+        }
+
+        using var context = _loggingContext.CreateDbContext();
+        return SessionSaveState.AnotherWindowCanSave(session, context.Database.GetDbConnection().DataSource)
+            ? $"'{Path.GetFileName(filepath)}' was not written, because another DAQiFi window can still save samples of its session. Stop the recording there, or close that window, then export it again."
+            : null;
+    }
 
     /// <summary>
     /// Logs one session that could not be written, once. A destination fault — including a path

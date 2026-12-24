@@ -81,6 +81,48 @@ public sealed class ExportWhileSavingTests : IDisposable
         Assert.StartsWith("Exported 1 of 2 sessions. 'Run 1.csv' was not written, because its session is still being saved.", dialog.ExportResultMessage);
     }
 
+    /// <summary>
+    /// The writer is in another window, so this process does not see what it holds (review of PR #1525).
+    /// </summary>
+    [Fact]
+    public async Task An_export_while_another_window_saves_the_session_does_not_say_complete()
+    {
+        AddSavedSession(2);
+        await SaveAPartOfTheSession();
+        LoggingManager.Instance.Loggers.Remove(_logger);
+        using var otherWindow = TestDatabase.RegisterAsAnotherWindow(DatabasePath);
+        Assert.False(LoggingManager.Instance.HasUnsavedSamples);
+
+        var during = await Export("during.csv");
+        var saved = await Export("saved.csv", sessionId: 2);
+
+        // The other window ends its save: the last samples, and then the count.
+        _writerContexts.Blocked = false;
+        await Eventually.True(() => !_logger.HasUnsavedSamples, "the backlog was not saved");
+        using (var context = Contexts().CreateDbContext())
+        {
+            context.Sessions.Where(s => s.ID == 1).ExecuteUpdate(set => set.SetProperty(s => s.SampleCount, 5L));
+        }
+
+        Assert.Equal((5, "Export complete"), await Export("after.csv"));
+        Assert.Equal((1, "Export complete"), saved);
+        Assert.Equal((0, "'during.csv' was not written, because another DAQiFi window can still save samples of its session. Stop the recording there, or close that window, then export it again."), during);
+    }
+
+    /// <summary>A window that stopped before it stored the count must not keep the session from an export.</summary>
+    [Fact]
+    public async Task A_session_with_no_count_can_be_exported_after_the_other_window_closed()
+    {
+        for (var i = 0; i < 2; i++) { _logger.Log(Sample(i)); }
+        await Eventually.True(() => !_logger.HasUnsavedSamples, "the samples were not saved");
+        using (TestDatabase.RegisterAsAnotherWindow(DatabasePath))
+        {
+            Assert.Equal(0, (await Export("open.csv")).Rows);
+        }
+
+        Assert.Equal((2, "Export complete"), await Export("closed.csv"));
+    }
+
     [Fact]
     public async Task The_phone_neither_exports_nor_shares_the_session_during_the_save()
     {
@@ -133,15 +175,17 @@ public sealed class ExportWhileSavingTests : IDisposable
         context.SaveChanges();
     }
 
-    private async Task<(int Rows, string? Message)> Export(string name)
+    private async Task<(int Rows, string? Message)> Export(string name, int sessionId = 1)
     {
         var path = Path.Combine(_root, name);
-        var dialog = new ExportDialogViewModel(Contexts(), 1) { ExportFilePath = path };
+        var dialog = new ExportDialogViewModel(Contexts(), sessionId) { ExportFilePath = path };
         await dialog.ExportLoggingSessionsCommand.ExecuteAsync(null);
         return (File.Exists(path) ? File.ReadAllLines(path).Length - 1 : 0, dialog.ExportResultMessage);
     }
 
-    private IDbContextFactory<LoggingContext> Contexts() => TestDatabase.Contexts(Path.Combine(_root, "DAQiFiDatabase.db"));
+    private string DatabasePath => Path.Combine(_root, "DAQiFiDatabase.db");
+
+    private IDbContextFactory<LoggingContext> Contexts() => TestDatabase.Contexts(DatabasePath);
 
     private static DataSample Sample(int i) => new()
     {
