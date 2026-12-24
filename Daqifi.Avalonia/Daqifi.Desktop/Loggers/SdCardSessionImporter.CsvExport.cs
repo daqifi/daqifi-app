@@ -37,12 +37,15 @@ public partial class SdCardSessionImporter
     /// <see cref="SessionStatus.Importing"/>, samples are committed in batches, and the end of the
     /// import makes it <see cref="SessionStatus.Complete"/>, removes it (no sample) or marks it
     /// <see cref="SessionStatus.ImportFailed"/> (a failure after the first batch).</para>
-    /// <para>Each row gets a time later than the row before it. A file written by Daqifi.Core 2.1.0 or
+    /// <para>No row gets the time of the row before it. A file written by Daqifi.Core 2.1.0 or
     /// earlier can repeat a time: its relative time keeps milliseconds only (#1071), and its averaged
     /// export can end two windows on one time (#997). Core 2.2.0 writes 100 ns and never splits a
     /// timestamp over two windows (daqifi-core#1181, #1183), but those older files stay on disk. Two rows at one time would be one row in the next export, which keeps the last value
     /// of a channel at a time, so a repeated time is moved one tick (100 ns) after the row before it.
     /// Rows, values and their order stay as the file has them.</para>
+    /// <para>A row that is earlier than the row before it keeps its time, and the user is told: the file
+    /// was sorted, edited or joined. To move it after the latest time would press the rest of the file
+    /// together, 100 ns apart.</para>
     /// <para>A row with the wrong number of cells, or a time or value that does not read as a number,
     /// is left out and counted in <see cref="SdCardImportResult.RowsSkipped"/>: the file was edited
     /// after the export. A NaN cell is left out as in an SD import (#412).</para>
@@ -76,6 +79,8 @@ public partial class SdCardSessionImporter
         long readingsDropped = 0;
         var rowsSkipped = 0;
         long? lastTicks = null;
+        long? lastStatedTicks = null;
+        var rowsEarlier = 0;
         var timeline = new CsvExportFile.Timeline(LocalZone);
         var clocks = DeviceClocks(file, SerialOf);
         var rowNumber = 0L;
@@ -146,11 +151,17 @@ public partial class SdCardSessionImporter
                     clocks[row[i].Column]?.Observe(rowNumber, ticks);
                 }
 
-                if (lastTicks is { } last && ticks <= last)
+                var stated = ticks;
+                if (stated < lastStatedTicks)
+                {
+                    rowsEarlier++;
+                }
+                else if (lastTicks is { } last && ticks <= last)
                 {
                     ticks = last + 1;
                 }
 
+                lastStatedTicks = stated;
                 lastTicks = ticks;
 
                 for (var i = 0; i < count; i++)
@@ -226,6 +237,11 @@ public partial class SdCardSessionImporter
             _logger.Warning($"CSV export '{fileName}': {rowsSkipped} row(s) could not be read and were left out.");
         }
 
+        if (rowsEarlier > 0)
+        {
+            _logger.Warning($"CSV export '{fileName}': {rowsEarlier} row(s) are earlier than the row before them. The times of the file were kept.");
+        }
+
         if (readingsDropped > 0)
         {
             _logger.Warning(
@@ -247,6 +263,7 @@ public partial class SdCardSessionImporter
             persisted = _sessions.Finish(session, written, SessionStatus.Complete, session.Name, RawCounts(file));
             guidance = SdCardImportGuidance.Join(
                 relativeStart != null ? RelativeTimeStart : null,
+                rowsEarlier > 0 ? SdCardImportGuidance.RowsGoBackInTime : null,
                 readingsDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
                 persisted ? null : SdCardImportGuidance.SessionNotFinished);
         }
