@@ -109,31 +109,47 @@ public sealed class LoggingManagerStreamRecorderTests : IDisposable
     }
 
     /// <summary>
-    /// A new recording started while the stop of the last one still waited for the writer. The wait
-    /// was for the samples of every recording, and the new one brings samples all the time, so the
-    /// phone said that a saved recording was not saved (#1505 corrected this for the desktop).
+    /// The next recording started while the stop of the last one waited for the writer. The wait was
+    /// for the samples of every recording, and the next one brings samples all the time, so the phone
+    /// said that a saved recording was not saved (#1505 corrected this for the desktop).
     /// </summary>
+    /// <remarks>The writer is paused with one sample of another recording, so that sample is there
+    /// during the whole wait.</remarks>
     [Fact]
-    public async Task Stop_is_confirmed_while_the_next_recording_brings_samples()
+    public async Task Stop_is_confirmed_while_the_writer_holds_a_sample_of_the_next_recording()
     {
         var recorder = Recorder(TimeSpan.FromSeconds(3));
         Assert.Null(recorder.Start([_channel]));
         Sample(1.5);
-        var first = _manager.Session.Name;
-
-        var stop = recorder.StopAsync();
-        Assert.Null(recorder.Start([_channel]));
-        for (var i = 0; !stop.IsCompleted && i < 4000; i++)
+        var session = _manager.Session;
+        Assert.True(_writer.WaitForIdle(TimeSpan.FromSeconds(20), session.ID), "The writer did not store the sample.");
+        _writer.SuspendConsumer();
+        try
         {
-            Sample(i);
-            await Task.Delay(5);
-        }
+            _writer.Log(new DataSample
+            {
+                LoggingSessionID = session.ID + 1,
+                Value = 2.5,
+                TimestampTicks = DateTime.UtcNow.Ticks,
+                DeviceName = "Nq1",
+                ChannelName = _channel.Name,
+                DeviceSerialNo = Serial,
+                Color = "#FF0000",
+                Type = ChannelType.Analog,
+            });
 
-        var result = await stop.WaitAsync(TimeSpan.FromSeconds(20));
-        Assert.Equal(first, result.SessionName);
-        Assert.Null(result.Problem);
-        Assert.Equal(1, result.CommittedSamples);
-        await recorder.StopAsync();
+            var result = await recorder.StopAsync().WaitAsync(TimeSpan.FromSeconds(20));
+
+            Assert.True(_writer.HasUnsavedSamples, "The sample of the next recording is gone.");
+            Assert.Null(result.Problem);
+            Assert.Equal(session.Name, result.SessionName);
+            Assert.Equal(1, result.CommittedSamples);
+        }
+        finally
+        {
+            _writer.ClearBuffer(); // The other recording has no row in the database.
+            _writer.ResumeConsumer();
+        }
     }
 
     [Fact]
