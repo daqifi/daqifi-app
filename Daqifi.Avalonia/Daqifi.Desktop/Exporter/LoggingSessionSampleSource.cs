@@ -353,7 +353,7 @@ public sealed class LoggingSessionSampleSource : ISampleSource
 
     /// <summary>
     /// The first time of the session that is a valid clock reading, or null when it has none. The
-    /// session's time index gives it without a scan.
+    /// session's time index, or the times of its chunks, give it without a scan.
     /// </summary>
     internal long? FirstTimestampTicks()
     {
@@ -365,6 +365,12 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         }
 
         using var context = _contextFactory.CreateDbContext();
+        context.Database.OpenConnection();
+        if (SampleChunkStore.ReadTotals(context.Database.GetDbConnection(), _session.ID).TryGetValue(_session.ID, out var chunked))
+        {
+            return chunked.FirstTicks; // The store refuses a sample whose time is not a clock reading.
+        }
+
         return context.Samples
             .AsNoTracking()
             .Where(s => s.LoggingSessionID == _session.ID && s.TimestampTicks >= 0 && s.TimestampTicks <= last)
