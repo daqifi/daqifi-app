@@ -25,7 +25,7 @@ Nobody can touch its inputs, so do the steps with these changes:
 | 4 | Do not touch anything. AI4 goes from 1 V to 3 V for 1 second in each 10 seconds. Select AI4, and give the level 2 V. The picture comes in 10 seconds or less. Its edge has no bounce. |
 | 5, cursors | Put them on two tops of AI2 that are next to each other. It has 120 Hz, which is 8.33 ms, and a sample is there each 1 ms. So the time is 8 or 9 ms. |
 | 5, alarm | AI4 above 2 V. The notice comes in 10 seconds or less, and says 3.000 V. |
-| 6 | Record 30 seconds. In **LIMITS** and **CAPTURE** use AI4 with 2 V. There are 3 times. When the recording starts while AI4 is at 3 V, **LIMITS** has 4. |
+| 6 | Record 30 seconds. In **LIMITS** and **CAPTURE** use AI4 with 2 V. There are 3 times. One more or one less is also right when AI4 is at 3 V as the recording starts or ends. |
 
 ## 1. Connect (1 minute)
 
