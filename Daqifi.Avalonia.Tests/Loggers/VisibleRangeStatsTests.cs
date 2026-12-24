@@ -224,13 +224,14 @@ public class VisibleRangeStatsTests
         Assert.StartsWith("Exact: computed from all 2 recorded samples", stats.SourceDescription);
     }
 
+    /// <summary>The row says "counts" one time, before the first number: after each value the numbers touched (#1437).</summary>
     [Fact]
-    public void Raw_counts_are_written_with_their_unit()
+    public void Raw_counts_are_written_as_bare_numbers()
     {
         using var _ = new InvariantCulture();
         var stats = Row(12, 4095, 2047.6, DatabaseLogger.RAW_COUNTS_STATS_UNIT);
 
-        Assert.Equal(["12 counts", "4095 counts", "2048 counts", "4083 counts"], Texts(stats));
+        Assert.Equal(["12", "4095", "2048", "4083"], Texts(stats));
     }
 
     [Fact]

@@ -50,6 +50,7 @@ public sealed class SdCardImportUndatedLogTests : IDisposable
         Assert.InRange(session.SessionStart, before, after);
         Assert.InRange(times[0], before, after);
         Assert.Equal(TimeSpan.FromSeconds(1), times[1] - times[0]);
+        Assert.Equal((int)Zone.GetUtcOffset(DateTimeOffset.UtcNow).TotalMinutes, session.UtcOffsetMinutes);
     }
 
     [Fact]
@@ -60,6 +61,7 @@ public sealed class SdCardImportUndatedLogTests : IDisposable
         var start = new DateTime(2026, 12, 23, 10, 10, 10);
         Assert.Equal(start, session.SessionStart);
         Assert.Equal([start, start.AddSeconds(1), start.AddSeconds(2)], times);
+        Assert.Null(session.UtcOffsetMinutes); // the clock of the device, in a zone that nothing names
     }
 
     private static DateTime Clock() => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Zone);

@@ -98,7 +98,7 @@ internal static class ImportLease
         new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, share);
 
     /// <summary>The lock file for a database, or <c>null</c> for an in-memory or unnamed one.</summary>
-    private static string? LockPath(string? databasePath, string suffix)
+    internal static string? LockPath(string? databasePath, string suffix)
     {
         if (string.IsNullOrWhiteSpace(databasePath)
             || databasePath.StartsWith(":memory:", StringComparison.Ordinal)
