@@ -15,9 +15,10 @@ removes data that a user has today. Turn it on one release after the format, and
 
 | Question | Test | Result |
 | --- | --- | --- |
-| Does a crash lose samples? | `SIGKILL` at a random moment of a recording (rows, compact), a conversion, and a delete (rows, compact). 170 each, 850 in all; in 228 the end of the journal was also cut | 0 failures. Each sample that was reported as stored was there one time with its value, and the next recording worked |
+| Does a crash lose samples? | `SIGKILL` at a random moment of a recording (rows, compact), a conversion, and a delete (rows, compact). 170 each, 850 in all. In 806 the work had not ended, and in 228 the end of the journal was also cut | 0 failures. Each sample that was reported as stored was there one time with its value, and the next recording worked |
+| Does the app work with it? | The nine scripted app states of CI that store a recording, with the format on and all open storage PRs together: lose the device while it records, open, rename, search, delete, import, and an export that fails | All pass |
 | Do both formats give the same? | 500 random recordings (34 million samples): one to three devices, gaps, clocks that go back, channels that start late, infinite and very small values. Rows, compact and converted, through the list, the plot, the zoom, the range reader and four kinds of export | 37,000 comparisons, 0 differences other than the ones below |
-| Does it hold for a long recording? | @@SOAK@@ | @@SOAKR@@ |
+| Does it hold for a long recording? | 16 channels at 3,518 Hz with readers at the same time, then a check of each sample: 90 minutes at the real speed, and 8 hours of samples as fast as possible | 304 million and 1.62 billion samples, all correct. 0.87 and 0.88 bytes for each sample. The program used 113 MB at most at the real speed, and 416 MB in the fast one |
 | Is it small and fast? | [REPORT.md](REPORT.md): 16 channels at 3.5 kHz | 0.862 bytes for each sample, and 89.1 in the app of today. One hour is 175 MB, and not 18.1 GB |
 | What does an older version do? | The storage code of 4.0.2 on a database with compact recordings: list, open, export, delete, record | It lists them and shows "Update DAQiFi to see this recording". No sample was lost, also after a delete there |
 | Does an export start and stop fast? (#1248) | 57 million samples. The time to more than 0 %, and to the end after a cancel at four moments | Compact: 0.1 s, cancel in 40 ms or less. Rows: 1.4 s, cancel in 86 ms or less. Rows from a version that stored no channel list: 17 s (the app says "Preparing"), cancel in 2 ms or less |
@@ -48,7 +49,7 @@ the last commits, and nothing before them. That is the same in both formats.
 
 ## The switch
 
-- `CompactRecordings` in `DaqifiConfiguration.xml`: new recordings and imports. A recording stays in the format of its first commit, so on and off again is safe at each moment. Off does not change a compact recording back: this version reads both.
+- `CompactRecordings` in `DAQifiConfiguration.xml`: new recordings and imports. A recording stays in the format of its first commit, so on and off again is safe at each moment. Off does not change a compact recording back: this version reads both.
 - `ConvertOldRecordings` in the same file: works only together with the first.
 - To go back: turn both off. A version that does not have the readers shows only the marker.
 
