@@ -222,8 +222,8 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
     [Fact]
     public async Task A_cancel_after_the_firmware_is_installed_says_that_it_is_installed()
     {
-        _updates.CancelPic32FlashWith(Pic32FlashCondition.ProgrammedNotConfirmed);
         var viewModel = CreateViewModel();
+        _updates.CancelPic32FlashWith(Pic32FlashCondition.ProgrammedNotConfirmed, () => viewModel.CancelUploadFirmwareCommand.Execute(null));
 
         await UploadAsync(viewModel);
 
@@ -238,8 +238,8 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
     [InlineData(Pic32FlashCondition.PossiblyHalfFlashed, "incomplete")]
     public async Task A_cancel_after_the_erase_says_what_is_on_the_device(Pic32FlashCondition condition, string expected)
     {
-        _updates.CancelPic32FlashWith(condition);
         var viewModel = CreateViewModel();
+        _updates.CancelPic32FlashWith(condition, () => viewModel.CancelUploadFirmwareCommand.Execute(null));
 
         await UploadAsync(viewModel);
 
@@ -255,13 +255,34 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
     [Fact]
     public async Task A_cancel_before_the_erase_shows_nothing()
     {
-        _updates.CancelPic32FlashWith(Pic32FlashCondition.NotChanged);
         var viewModel = CreateViewModel();
+        _updates.CancelPic32FlashWith(Pic32FlashCondition.NotChanged, () => viewModel.CancelUploadFirmwareCommand.Execute(null));
 
         await UploadAsync(viewModel);
 
         Assert.False(viewModel.IsUploadComplete);
         Assert.Null(ShownErrorText(viewModel));
+    }
+
+    /// <summary>A timeout of the download is an OperationCanceledException too, but no user canceled.</summary>
+    [Fact]
+    public async Task A_download_that_times_out_is_a_failure_and_not_a_cancel()
+    {
+        var downloads = new FakeFirmwareDownloadService
+        {
+            OnFirmwareDownload = () => throw new TaskCanceledException("The request timed out.", new TimeoutException()),
+        };
+        var viewModel = new FirmwareDialogViewModel(
+            hidDeviceName: "DAQiFi Bootloader", firmwareDownloadService: downloads, firmwareUpdateService: _updates, appLogger: _logger)
+        {
+            SelectedFirmware = new FirmwareOption { DeviceModel = "DAQiFi", Version = "3.9.1" },
+        };
+
+        await UploadAsync(viewModel);
+
+        Assert.Equal(1, downloads.LatestFirmwareDownloadCount);
+        Assert.Equal("Sorry, something went wrong uploading the firmware.  :(", ShownErrorText(viewModel));
+        Assert.Equal(0, _updates.Pic32FlashCount);
     }
     #endregion
 

@@ -480,7 +480,8 @@ public class FirmwareUpdateCoordinator
             var successText = FirmwareUpdateMessages.UpdateSucceeded(deviceName, previousVersion, reportedVersion);
             _host.ShowFirmwareUpdateSucceeded(wifiText == null ? successText : successText + "\n\n" + wifiText);
         }
-        catch (OperationCanceledException)
+        // A timeout of the download is an OperationCanceledException too, but no user canceled.
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             _host.FirmwareUpdateStatusText = "Firmware update canceled.";
             _appLogger.Warning("Firmware update canceled by user.");

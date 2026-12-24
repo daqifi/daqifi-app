@@ -864,9 +864,10 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         using var harness = ConnectedDevice();
         _host.SelectedDevice = harness.Device;
         _host.FirmwareFilePath = FirmwareFile();
-        _updates.CancelPic32FlashWith(condition);
+        var coordinator = CreateCoordinator();
+        _updates.CancelPic32FlashWith(condition, coordinator.CancelUpload);
 
-        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+        await coordinator.UploadFirmwareAsync().WaitAsync(Timeout);
 
         Assert.Contains(expected, Assert.Single(_host.ErrorMessages), StringComparison.Ordinal);
         Assert.False(_host.HasErrorOccured);
@@ -881,12 +882,32 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         using var harness = ConnectedDevice();
         _host.SelectedDevice = harness.Device;
         _host.FirmwareFilePath = FirmwareFile();
+        var coordinator = CreateCoordinator();
+        _updates.OnPic32Flash = coordinator.CancelUpload;
         _updates.Pic32Failure = new OperationCanceledException();
 
-        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+        await coordinator.UploadFirmwareAsync().WaitAsync(Timeout);
 
         Assert.Empty(_host.ErrorMessages);
         Assert.Empty(_host.SuccessMessages);
+    }
+
+    /// <summary>
+    /// HttpClient reports its own timeout as an OperationCanceledException. No user canceled, so the
+    /// update failed, and the user must be told.
+    /// </summary>
+    [Fact]
+    public async Task A_download_that_times_out_is_a_failure_and_not_a_cancel()
+    {
+        using var harness = ConnectedDevice();
+        _host.SelectedDevice = harness.Device;
+        _downloads.OnFirmwareDownload = () => throw new TaskCanceledException("The request timed out.", new TimeoutException());
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Equal("Firmware update failed. Please try again.", Assert.Single(_host.ErrorMessages));
+        Assert.True(_host.HasErrorOccured);
+        Assert.Equal(0, _updates.Pic32FlashCount);
     }
     #endregion
 

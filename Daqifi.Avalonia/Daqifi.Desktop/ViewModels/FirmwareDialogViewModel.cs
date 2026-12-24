@@ -345,7 +345,8 @@ public partial class FirmwareDialogViewModel : ObservableObject
             IsUploadComplete = true;
             _appLogger.AddBreadcrumb("firmware", "Firmware update completed");
         }
-        catch (OperationCanceledException)
+        // A timeout of the download is an OperationCanceledException too, but no user canceled.
+        catch (OperationCanceledException) when (_updateCts.IsCancellationRequested)
         {
             _appLogger.Warning("Manual firmware upload canceled by user.");
             _appLogger.AddBreadcrumb("firmware", "Firmware update cancelled", Common.Loggers.BreadcrumbLevel.Warning);
