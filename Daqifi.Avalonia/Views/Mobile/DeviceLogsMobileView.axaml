@@ -307,6 +307,10 @@
                         <TextBlock Text="{Binding SizeDisplay}"
                                    Classes.chipWarn="{Binding IsEmpty}" />
                       </Border>
+                      <!-- The app has a complete session of this log (#1286). -->
+                      <Border Classes="chip" IsVisible="{Binding IsImported}">
+                        <TextBlock Text="IMPORTED" AutomationProperties.AutomationId="SdCardFileImportedChip" />
+                      </Border>
                     </WrapPanel>
                   </StackPanel>
                   <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6"
