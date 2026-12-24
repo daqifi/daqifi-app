@@ -1057,7 +1057,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// closes, so the board does not stream on after the app quits. It waits for the disconnects, up
     /// to <see cref="QuitStepWait"/> for all of them. The sample count is saved in the background and
     /// is not waited for here; if the process ends first, the next start counts the rows.
-    /// A firmware update is cancelled, and the same limit covers the wait for its end.
+    /// The same limit covers the wait for samples that are not in the database yet, which are lost
+    /// when the process ends, and the wait for the end of a firmware update, which is cancelled.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.Shutdown
     // @port-divergence: upstream only disconnected each device, and nothing called it.
@@ -1072,7 +1073,20 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         }
 
         EndRunForQuit();
-        if (!DisconnectAllForQuit().Wait(QuitStepWait))
+        var released = DisconnectAllForQuit();
+        while (QuitHasUnsavedSamples())
+        {
+            if (wait.Elapsed >= QuitStepWait)
+            {
+                ReportLostSamples(wait.Elapsed);
+                break;
+            }
+
+            Thread.Sleep(20);
+        }
+
+        var left = QuitStepWait - wait.Elapsed;
+        if (!released.Wait(left > TimeSpan.Zero ? left : TimeSpan.Zero))
         {
             WarnOfSlowRelease();
         }
@@ -1211,7 +1225,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
         if (QuitHasUnsavedSamples())
         {
-            _appLogger.Error($"Quit: some samples were not saved within {waitForSave.Elapsed.TotalSeconds:0.#} s. They are lost.");
+            ReportLostSamples(waitForSave.Elapsed);
         }
 
         // Before the disconnect, which leaves the device of an update alone.
@@ -1250,6 +1264,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
     private void WarnOfUnfinishedUpdate(TimeSpan limit) =>
         _appLogger.Warning($"Quit: the firmware update did not end within {limit.TotalSeconds:0.#} s after its cancel. The app closes now.");
+
+    private void ReportLostSamples(TimeSpan waited) =>
+        _appLogger.Error($"Quit: some samples were not saved within {waited.TotalSeconds:0.#} s. They are lost.");
 
     private void WarnOfSlowRelease() =>
         _appLogger.Warning($"Quit: a device was not released within {QuitStepWait.TotalSeconds:0.#} s. The app closes now.");
