@@ -183,15 +183,23 @@ internal sealed class Factory(string path) : IDbContextFactory<LoggingContext>
     public LoggingContext CreateDbContext() => new(_options);
 }
 
-internal sealed class Silent : IAppLogger
+internal sealed class Silent(bool prints = true) : IAppLogger
 {
+    public int Problems { get; private set; }
+
     public void Information(string message) { }
-    public void Warning(string message) => Console.Error.WriteLine(message);
-    public void Warning(Exception ex, string message) => Console.Error.WriteLine($"{message}: {ex}");
-    public void Error(string message) => Console.Error.WriteLine(message);
-    public void Error(Exception ex, string message) => Console.Error.WriteLine($"{message}: {ex}");
+    public void Warning(string message) => Print(message);
+    public void Warning(Exception ex, string message) => Print($"{message}: {ex}");
+    public void Error(string message) => Print(message);
+    public void Error(Exception ex, string message) => Print($"{message}: {ex}");
     public void AddBreadcrumb(string category, string message, Daqifi.Desktop.Common.Loggers.BreadcrumbLevel level = Daqifi.Desktop.Common.Loggers.BreadcrumbLevel.Info) { }
     public void SetDeviceContext(string model, string serialNumber, string firmwareVersion, string connectionType, int activeChannels) { }
     public void ClearDeviceContext() { }
     public void Shutdown() { }
+
+    private void Print(string message)
+    {
+        Problems++;
+        if (prints) { Console.Error.WriteLine(message); }
+    }
 }
