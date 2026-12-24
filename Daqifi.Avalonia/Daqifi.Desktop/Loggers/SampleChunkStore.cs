@@ -121,7 +121,7 @@ internal static class SampleChunkStore
             var connection = context.Database.GetDbConnection();
             var ids = new List<int>();
             if (!Exists(connection)) { return ids; }
-            using var command = Command(connection, $"SELECT DISTINCT LoggingSessionID FROM {ChannelTable}");
+            using var command = Command(connection, $"SELECT DISTINCT LoggingSessionID FROM {ChannelTable} WHERE LoggingSessionID >= 0");
             using var reader = command.ExecuteReader();
             while (reader.Read()) { ids.Add(reader.GetInt32(0)); }
             return ids;
@@ -144,8 +144,12 @@ internal static class SampleChunkStore
     /// </summary>
     /// <remarks>A chunk has its rows in time order, and rows of one time in the order that they came: the
     /// order in which every reader of <c>Samples</c> gets them.</remarks>
+    /// <param name="connection">The connection with the transaction.</param>
+    /// <param name="sessionId">The recording.</param>
+    /// <param name="samples">The samples, in the order that they came.</param>
+    /// <param name="copyId">The <see cref="CopyId"/> when they are for the copy of a conversion.</param>
     /// <exception cref="InvalidOperationException">The recording has no <c>Sessions</c> row: it was deleted.</exception>
-    internal static void Append(SqliteConnection connection, int sessionId, List<DataSample> samples)
+    internal static void Append(SqliteConnection connection, int sessionId, List<DataSample> samples, int? copyId = null)
     {
         // The ID of a deleted recording is used again. Samples that came late must not be there for the next one.
         using (var exists = Command(connection, "SELECT EXISTS (SELECT 1 FROM Sessions WHERE ID = @session)", ("@session", sessionId)))
@@ -154,12 +158,12 @@ internal static class SampleChunkStore
         }
 
         Run(connection, Schema);
+        sessionId = copyId ?? sessionId;
         var channels = new ChannelIds(connection, sessionId);
         var streams = new SortedDictionary<int, List<(long Ticks, int Channel, double Value)>>();
         foreach (var sample in samples)
         {
-            // Every reader makes a DateTime of a stored time. No time of the app can be outside of its range.
-            if (sample.TimestampTicks < DateTime.MinValue.Ticks || sample.TimestampTicks > DateTime.MaxValue.Ticks || double.IsNaN(sample.Value))
+            if (!CanStore(sample))
             {
                 throw new InvalidOperationException("Cannot store a sample with no value or no time.");
             }
@@ -186,6 +190,10 @@ internal static class SampleChunkStore
             }
         }
     }
+
+    /// <summary>Every reader makes a <see cref="DateTime"/> of a stored time. No time of the app can be outside of its range.</summary>
+    internal static bool CanStore(DataSample sample) =>
+        sample.TimestampTicks >= DateTime.MinValue.Ticks && sample.TimestampTicks <= DateTime.MaxValue.Ticks && !double.IsNaN(sample.Value);
 
     private static List<(long Ticks, int Channel, double Value)> InTimeOrder(List<(long Ticks, int Channel, double Value)> rows)
     {
@@ -308,9 +316,49 @@ internal static class SampleChunkStore
     {
         if (!Exists(connection)) { return; }
         Run(connection,
-            $"DELETE FROM {ChannelTable} WHERE LoggingSessionID = @session; DELETE FROM {ChunkTable} WHERE LoggingSessionID = @session",
-            ("@session", sessionId));
+            $"DELETE FROM {ChannelTable} WHERE LoggingSessionID IN (@session, @copy); " +
+            $"DELETE FROM {ChunkTable} WHERE LoggingSessionID IN (@session, @copy)",
+            ("@session", sessionId), ("@copy", CopyId(sessionId)));
     }
+
+    /// <summary>
+    /// The ID that the copy of a recording has while <see cref="RecordingConverter"/> makes it. It is negative, and the
+    /// ID of a recording is not, so no reader takes the copy for a recording.
+    /// </summary>
+    internal static int CopyId(int sessionId) => -1 - sessionId;
+
+    /// <summary>
+    /// What identifies the chunks of a copy: their number, their rows and the last ID. An ID is never used again, so
+    /// the same answer means the same chunks.
+    /// </summary>
+    internal static (long Chunks, long Rows, long LastId) CopyState(DbConnection connection, int sessionId)
+    {
+        using var command = Command(
+            connection, $"SELECT COUNT(*), COALESCE(SUM(Rows), 0), COALESCE(MAX(ID), 0) FROM {ChunkTable} WHERE LoggingSessionID = @copy",
+            ("@copy", CopyId(sessionId)));
+        using var reader = command.ExecuteReader();
+        reader.Read();
+        return (reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2));
+    }
+
+    /// <summary>Removes the copy that a conversion left, in a transaction of its own.</summary>
+    internal static void DeleteCopy(DbConnection connection, int sessionId)
+    {
+        // Not Delete: it removes the recording too.
+        if (!Exists(connection)) { return; }
+        using var transaction = connection.BeginTransaction();
+        Run(connection,
+            $"DELETE FROM {ChannelTable} WHERE LoggingSessionID = @copy; DELETE FROM {ChunkTable} WHERE LoggingSessionID = @copy",
+            ("@copy", CopyId(sessionId)));
+        transaction.Commit();
+    }
+
+    /// <summary>Makes the copy the recording, in the caller's transaction.</summary>
+    internal static void UseCopy(DbConnection connection, int sessionId) =>
+        Run(connection,
+            $"UPDATE {ChannelTable} SET LoggingSessionID = @session WHERE LoggingSessionID = @copy; " +
+            $"UPDATE {ChunkTable} SET LoggingSessionID = @session WHERE LoggingSessionID = @copy",
+            ("@session", sessionId), ("@copy", CopyId(sessionId)));
 
     internal static DbCommand Command(DbConnection connection, string sql, params ReadOnlySpan<(string Name, object Value)> parameters)
     {

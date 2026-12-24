@@ -10,7 +10,8 @@ using OxyPlot;
 using RecordingBench;
 using static RecordingBench.Measure;
 
-// usage: <typical|scaled|wide|random> <minutes> [export|long]
+// usage: <typical|scaled|wide|random> <minutes> [export|long|convert]
+// "convert" measures the conversion of an existing recording to the compact format, and the removal of its rows.
 // "long" is for one hour: one exact picture, an export, and no wait for the purge, which takes 20 minutes.
 const string Serial = "9090539562006014104";
 // RECORDING_BENCH_COMPACT=1 stores in the compact format, as the app does with its setting on.
@@ -66,6 +67,16 @@ try
     if (args is [_, _, "export" or "long"])
     {
         Export(new LoggingSessionSampleSource(session, contexts), Id, set, minutes, folder + ".csv");
+    }
+
+    if (args is [_, _, "convert"])
+    {
+        Report(Id, set, minutes, "convert-s", Time(() => Console.WriteLine(
+            new RecordingConverter(contexts, logger).Convert(2, CancellationToken.None))) / 1000);
+        var wal = new FileInfo(database + "-wal");
+        Report(Id, set, minutes, "convert-wal-mb", wal.Exists ? wal.Length / 1e6 : 0);
+        Report(Id, set, minutes, "remove-rows-s", Time(() => repository.WhenDeletedSamplesRemoved().Wait()) / 1000);
+        return;
     }
 
     var all = Size();
