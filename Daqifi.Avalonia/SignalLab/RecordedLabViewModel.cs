@@ -4,6 +4,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Logger;
 using Daqifi.SignalLab.Analysis;
 
 namespace Daqifi.SignalLab;
@@ -90,6 +91,23 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         foreach (var signal in signals) { Signals.Add(signal); }
         // The user compares recordings, so the channel stays when the next one has it too.
         SelectedSignal = Signals.FirstOrDefault(s => s.Identity == _wanted) ?? Signals.FirstOrDefault();
+    }
+
+    /// <summary>The analog channels of a plot. A digital input has no spectrum that says something.</summary>
+    public static IEnumerable<LabSignal> SignalsOf(IEnumerable<LoggedSeriesLegendItem> channels) => channels
+        .Where(item => item.ActualSeries.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY)
+        .Select(item => new LabSignal(
+            new SignalKey(item.DeviceSerialNo, item.ChannelName), CursorSource.BrushOf(item.SeriesColor), item.Unit ?? string.Empty));
+
+    /// <summary>The part of the recording to look at, on the time axis of its plot: milliseconds after <paramref name="first"/>.</summary>
+    public void SetRange(DateTime first, double from, double to)
+    {
+        if (!double.IsFinite(from) || !double.IsFinite(to)) { return; }
+        // Nothing is before the first sample, and a wide empty view must not go past the last time there is.
+        var most = (DateTime.MaxValue - first).TotalMilliseconds;
+        SetRange(TicksAt(from), TicksAt(to));
+
+        long TicksAt(double x) => first.Ticks + (long)(Math.Clamp(x, 0, most) * TimeSpan.TicksPerMillisecond);
     }
 
     /// <summary>The part of the recording to look at.</summary>

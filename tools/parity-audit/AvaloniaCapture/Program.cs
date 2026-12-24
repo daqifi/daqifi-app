@@ -917,7 +917,7 @@ internal static partial class AvaloniaCapture
 
     // ---- Mobile: the landscape session plot gets most of the width too (#1201) ----
     //
-    // With the title and three text buttons (Reset zoom, Share, Close) in the side column, the
+    // With the title and three text buttons (Reset zoom, Share, Close; the lab has a fourth one now) in the side column, the
     // header made that column as wide as its limit, the title wrapped, and the plot got about 40%
     // of the width. With the viewer of the check below open on its 16 channels, at small Android,
     // A16, iPhone Pro, iPhone Pro Max and iPad mini landscape sizes and with a short and a long
@@ -984,7 +984,7 @@ internal static partial class AvaloniaCapture
                 var share = plot.Bounds.Width / list.Bounds.Width;
                 var lines = title.TextLayout.TextLines.Count;
                 var buttons = header.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToList();
-                var targets = buttons.Count == 3 && buttons.All(b => b.Bounds is { Width: >= 44, Height: >= 44 });
+                var targets = buttons.Count == 4 && buttons.All(b => b.Bounds is { Width: >= 44, Height: >= 44 });
                 // The 16 channels fit in the column: no chip is cut at its edge.
                 var chipsFit = legend.Extent.Width <= legend.Viewport.Width + 0.5;
                 // The view rounds the layout to whole pixels, so the plot may be up to 1 dp short of 60%.
@@ -1009,7 +1009,7 @@ internal static partial class AvaloniaCapture
         if (!ok) { _failed = true; }
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", results)} " +
                           $"(expected a plot of at least {MinimumLandscapeSessionPlotWidthShare:P0} of the width, " +
-                          "a one-line title, 3 buttons of 44 x 44 or more, every chip in view, the whole rate left of the buttons)");
+                          "a one-line title, 4 buttons of 44 x 44 or more, every chip in view, the whole rate left of the buttons)");
     }
 
     // ---- Mobile: the Logged Data session plot gets most of a landscape screen (#1021) ----

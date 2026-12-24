@@ -83,6 +83,8 @@ Four rules hold the design together:
   those has frequencies that are not in the signal.
 - The spectrum is the mean of frames that overlap by a half (the method of Welch). A frame never goes
   across a gap. When no part without a gap is long enough, the frames are shorter.
+- On the phone the lab takes the place of the plot in the session viewer, and looks at the part that the
+  plot showed.
 - `IRecording` is the only place that knows how a recording is stored. It reads the rows of the range. A
   recording with no rows is read as the export reads it, which knows each format but starts at the first
   sample.
