@@ -108,6 +108,34 @@ public sealed class LoggingManagerStreamRecorderTests : IDisposable
         Assert.NotNull(result.Problem);
     }
 
+    /// <summary>
+    /// A new recording started while the stop of the last one still waited for the writer. The wait
+    /// was for the samples of every recording, and the new one brings samples all the time, so the
+    /// phone said that a saved recording was not saved (#1505 corrected this for the desktop).
+    /// </summary>
+    [Fact]
+    public async Task Stop_is_confirmed_while_the_next_recording_brings_samples()
+    {
+        var recorder = Recorder(TimeSpan.FromSeconds(3));
+        Assert.Null(recorder.Start([_channel]));
+        Sample(1.5);
+        var first = _manager.Session.Name;
+
+        var stop = recorder.StopAsync();
+        Assert.Null(recorder.Start([_channel]));
+        for (var i = 0; !stop.IsCompleted && i < 4000; i++)
+        {
+            Sample(i);
+            await Task.Delay(5);
+        }
+
+        var result = await stop.WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Equal(first, result.SessionName);
+        Assert.Null(result.Problem);
+        Assert.Equal(1, result.CommittedSamples);
+        await recorder.StopAsync();
+    }
+
     [Fact]
     public async Task A_recording_with_no_sample_is_not_saved_and_has_no_problem()
     {
