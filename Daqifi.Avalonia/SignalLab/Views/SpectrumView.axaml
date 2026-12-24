@@ -70,16 +70,12 @@
                     <Border DockPanel.Dock="Bottom" IsVisible="{Binding HasPurity}" Padding="0,8,0,0" Margin="0,4,0,0"
                             BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,1,0,0">
                         <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="4" Background="Transparent">
-                            <TextBlock Text="THD" Classes="readoutLabel"/>
+                            <TextBlock Text="THD" Classes="readoutLabel" ToolTip.Tip="The harmonics from the second to the tenth, as a part of the largest peak"/>
                             <TextBlock Grid.Column="1" Text="{Binding Thd}" Classes="readoutValue" AutomationProperties.AutomationId="SpectrumThd"/>
-                            <TextBlock Grid.Row="1" Text="THD + NOISE" Classes="readoutLabel"/>
+                            <TextBlock Grid.Row="1" Text="THD + NOISE" Classes="readoutLabel" ToolTip.Tip="All that is not the largest peak, as a part of it"/>
                             <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding ThdAndNoise}" Classes="readoutValue"/>
-                            <TextBlock Grid.Row="2" Text="SNR" Classes="readoutLabel"/>
+                            <TextBlock Grid.Row="2" Text="SNR" Classes="readoutLabel" ToolTip.Tip="The largest peak against all that is no harmonic of it, other tones too"/>
                             <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding SignalToNoise}" Classes="readoutValue" AutomationProperties.AutomationId="SpectrumSnr"/>
-                            <ToolTip.Tip>
-                                <TextBlock TextWrapping="Wrap" MaxWidth="280"
-                                           Text="THD: the harmonics of the largest peak, from the second to the tenth, as a part of that peak. SNR: that peak against all that is no harmonic of it, other tones too."/>
-                            </ToolTip.Tip>
                         </Grid>
                     </Border>
                     <StackPanel Spacing="6">
