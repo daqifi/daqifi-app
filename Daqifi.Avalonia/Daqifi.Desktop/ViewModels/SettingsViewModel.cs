@@ -51,8 +51,8 @@ public partial class SettingsViewModel : ObservableObject
 
     /// <summary>
     /// What to tell the user when the settings file was found damaged and moved aside (#193);
-    /// empty on every ordinary launch. Without it their CSV delimiter silently reverts to a comma
-    /// and stays reverted, with nothing anywhere saying why.
+    /// empty on every ordinary launch. Without it their channel names, scaling, colours and
+    /// sample rates are gone and their CSV delimiter silently reverts to a comma, with nothing anywhere saying why.
     /// </summary>
     public string RecoveryNotice { get; }
 

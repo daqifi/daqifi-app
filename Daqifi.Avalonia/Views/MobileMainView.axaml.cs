@@ -17,6 +17,8 @@ using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Daqifi.Avalonia.Views;
 
@@ -64,6 +66,7 @@ public partial class MobileMainView : UserControl
         AboutSection.DataContext = _about;
 
         _ = ReportQuarantinedDatabaseAsync();
+        _ = ReportCutRecordingsAsync();
         _navButtons = [NavStream, NavStorage, NavChannels, NavProfiles];
         _railButtons = [RailStream, RailStorage, RailChannels, RailProfiles];
         ShowStream();
@@ -131,6 +134,23 @@ public partial class MobileMainView : UserControl
         {
             _notifications.Add(new Notifications { Message = quarantineNotice });
         }
+    }
+
+    /// <summary>
+    /// Says that a crash, a force-stop or Android ended the process during a recording, and what is
+    /// saved (#1181). On Live Graph and, as each recording that ended early, in the notifications.
+    /// </summary>
+    private async Task ReportCutRecordingsAsync()
+    {
+        await Daqifi.Desktop.App.MobileDatabaseReady;
+        if (Daqifi.Desktop.App.ServiceProvider?.GetService<IDbContextFactory<LoggingContext>>() is not { } contexts) { return; }
+
+        // Invoke, not Post: the notice is done only when it is on the screen.
+        await Task.Run(() => RecordingMarker.ReportCut(contexts, notice => Dispatcher.UIThread.Invoke(() =>
+        {
+            _notifications.Add(new Notifications { Message = notice });
+            StreamView.ShowCutRecording(notice);
+        })));
     }
 
     /// <summary>

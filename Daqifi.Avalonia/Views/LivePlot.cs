@@ -403,8 +403,8 @@ public sealed partial class LivePlot : Control
         RenderCount++;
     }
 
-    internal static string FormatReading(double value, bool scaled, CultureInfo culture) =>
-        scaled ? $" {value.ToString("F3", culture)}" : $" {value.ToString("F3", culture)} {VoltsUnit}";
+    internal static string FormatReading(double value, bool scaled, CultureInfo culture, int scaledDecimals = 0) =>
+        scaled ? $" {value.ToString(ChannelValueFormatter.ScaledFormat(scaledDecimals), culture)}" : $" {value.ToString("F3", culture)} {VoltsUnit}";
 
     private void RenderPlot(DrawingContext ctx)
     {

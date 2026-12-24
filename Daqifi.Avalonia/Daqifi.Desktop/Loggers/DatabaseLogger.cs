@@ -129,6 +129,13 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     partial void OnCurrentSessionChanged(LoggingSession? value) => OnPropertyChanged(nameof(IsSessionOpen));
 
     /// <summary>
+    /// Whether the last session that the user opened could not be read, so none is open. The empty
+    /// state says so then, not "No session selected". Downstream addition.
+    /// </summary>
+    [ObservableProperty]
+    private bool _sessionOpenFailed;
+
+    /// <summary>
     /// Total number of samples in the currently displayed session. Surfaced
     /// in the session info header. Zero while no session is loaded.
     /// </summary>
@@ -439,6 +446,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             _sessionDeviceFrequencyHz = new Dictionary<string, int>();
             PlotModelFactory.SetTrackerSampleRate(PlotModel, _sessionDeviceFrequencyHz);
             CurrentSession = null;
+            SessionOpenFailed = false;
             CurrentSessionSampleCount = 0;
             CurrentSessionChannelCount = 0;
             PlotModel.Series.Clear();
@@ -480,8 +488,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         {
             // ClearPlot is already dispatcher-wrapped, and it leaves CurrentSession null. It stays
             // null through the reads below and is set only on the two paths that finish one, so
-            // "a session is open" cannot be true for a load that threw: the catch at the bottom
-            // only logs, so an assignment made here would survive a failed read and the pane would
+            // "a session is open" cannot be true for a load that threw: the catch at the bottom does
+            // not clear it, so an assignment made here would survive a failed read and the pane would
             // report a database error as a session that opened and turned out to be empty (#262
             // review). Both success paths set it inside a Dispatcher.Invoke they already make.
             ClearPlot();
@@ -681,6 +689,19 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         catch (Exception ex)
         {
             _appLogger.Error(ex, "Failed in DisplayLoggingSession");
+            UiThread.Invoke(() =>
+            {
+                if (CurrentSession == session)
+                {
+                    // Phase 1 shows the first samples, and the read of the rest failed.
+                    PlotModel.Subtitle = "\nOnly the start of this session could be read. Open it again.";
+                    PlotModel.InvalidatePlot(true);
+                }
+                else if (CurrentSession is null)
+                {
+                    SessionOpenFailed = true;
+                }
+            });
         }
     }
 
@@ -932,7 +953,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// drained at the moment Active flipped to false.
     /// </summary>
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.WaitForIdle
-    public bool WaitForIdle(TimeSpan timeout) => _sampleWriter.WaitForIdle(timeout);
+    public bool WaitForIdle(TimeSpan timeout, int? sessionId = null) => _sampleWriter.WaitForIdle(timeout, sessionId);
 
     /// <inheritdoc cref="SessionSampleWriter.HasUnsavedSamples"/>
     public bool HasUnsavedSamples => _sampleWriter.HasUnsavedSamples;

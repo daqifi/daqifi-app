@@ -630,6 +630,14 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                         continue;
                     }
 
+                    if (DescribeUnfinishedSave(loggingSession, target.Filepath) is { } message)
+                    {
+                        // The file would hold a part of the session under an "Export complete".
+                        failures.Add(new ExportFailure(target.Filepath, new InvalidOperationException(message), message));
+                        AppLogger.Instance.Warning($"Skipping export for session {target.SessionId}: {message}");
+                        continue;
+                    }
+
                     live.Add((loggingSession, target.Filepath));
                 }
 
@@ -925,6 +933,20 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
             ? DestinationFailureClassifier.Describe(failure.Error, failure.Filepath, EXPORT_FILE)
             : $"Could not export '{Path.GetFileName(failure.Filepath)}' because of an unexpected error. The log has the details.");
 
+    /// <summary>Why the session may not have all of its samples in the database yet, or null when it has.</summary>
+    private string? DescribeUnfinishedSave(LoggingSession session, string filepath)
+    {
+        if (SessionSaveState.IsStillSaving(session))
+        {
+            return $"'{Path.GetFileName(filepath)}' was not written, because its session is still being saved. Wait for the save to finish, then export it again.";
+        }
+
+        using var context = _loggingContext.CreateDbContext();
+        return SessionSaveState.AnotherWindowCanSave(session, context.Database.GetDbConnection().DataSource)
+            ? $"'{Path.GetFileName(filepath)}' was not written, because another DAQiFi window can still save samples of its session. Stop the recording there, or close that window, then export it again."
+            : null;
+    }
+
     /// <summary>
     /// Logs one session that could not be written, once. A destination fault — including a path
     /// too long for the file system — is the user's data or environment, so it is a Warning, with no
@@ -1052,6 +1074,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                 ID = s.ID,
                 // The CSV header names the unit from it: raw counts must not export as volts (#801).
                 AnalogValuesAreRawCounts = s.AnalogValuesAreRawCounts,
+                // SessionSaveState reads it.
+                SampleCount = s.SampleCount,
             }).FirstOrDefaultAsync();
         return loggingSession;
     }

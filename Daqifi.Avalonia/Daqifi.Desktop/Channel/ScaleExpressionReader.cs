@@ -183,6 +183,28 @@ internal static partial class ScaleExpressionReader
         return false;
     }
 
+    /// <summary>
+    /// The decimals, 3 to 6, that show 4 significant digits of the range of results that
+    /// <paramref name="expression"/> gives for an analog input (-10 V to 10 V). A result below 0.001 does
+    /// not read as 0.000 then, and all values of one channel have the same decimals.
+    /// </summary>
+    internal static byte DecimalsOf(Expression expression)
+    {
+        double min = double.PositiveInfinity, max = double.NegativeInfinity;
+        foreach (var volts in (ReadOnlySpan<double>)[-10, -5, -1, 0, 1, 5, 10])
+        {
+            // An expression can have no result for some of them, such as the root of a negative value.
+            if (!TryScale(expression, volts, out var scaled, out _)) { continue; }
+            min = Math.Min(min, scaled);
+            max = Math.Max(max, scaled);
+        }
+
+        var range = max - min;
+        return range > 0 && double.IsFinite(range)
+            ? (byte)Math.Clamp(3 - Math.Floor(Math.Log10(range)), 3, 6)
+            : (byte)3;
+    }
+
     // NCalc's two forms of string (with \ as the escape) and its two forms of delimited name.
     private const string Literal = @"'(?:\\.|[^'\\])*'|""(?:\\.|[^""\\])*""|\[[^\]]*\]|\{[^}]*\}";
 
