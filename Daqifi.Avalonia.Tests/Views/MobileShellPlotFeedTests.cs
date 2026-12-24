@@ -180,9 +180,35 @@ public sealed class MobileShellPlotFeedTests : IDisposable
     public void The_series_hold_thirty_seconds_at_the_stream_rate() =>
         Assert.Equal(30 * RateHz, Assert.Single(_shell.Series).Capacity);
 
+    /// <summary>
+    /// A second stream on the same channels, after a pause on the same clock. The spectrum of the first one
+    /// must not stay as if it was live: at a low rate the first new one takes minutes.
+    /// </summary>
+    [Fact]
+    public void A_new_stream_does_not_show_the_spectrum_of_the_last_one()
+    {
+        var lab = _shell.SignalLab;
+        lab.IsOpen = true;
+        for (var i = 0; i < 400; i++) { Publish(i); }
+        Assert.True(SpinWait.SpinUntil(() => { lab.Refresh(); return lab.HasFrame; }, TimeSpan.FromSeconds(10)));
+
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.False(_shell.IsStreaming);
+        Assert.True(lab.HasFrame);
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.True(_shell.IsStreaming, $"Streaming did not start ({_shell.Status}).");
+        Assert.False(lab.HasFrame);
+        for (var i = 1000; i < 1025; i++) { Publish(i); }
+        Assert.True(SpinWait.SpinUntil(() => { lab.Refresh(); return lab.Message.Contains("It has 25."); }, TimeSpan.FromSeconds(10)));
+        Assert.False(lab.HasFrame);
+        Assert.True(lab.IsFilling);
+    }
+
     private void Publish(int sampleNumber) =>
         Analog(0).ActiveSample = new DataSample
         {
+            DeviceSerialNo = Analog(0).DeviceSerialNo,
+            ChannelName = Analog(0).RecordedName,
             Value = Math.Sin(sampleNumber * 0.1),
             TimestampTicks = _start + sampleNumber * PeriodTicks,
         };
