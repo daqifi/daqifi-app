@@ -514,8 +514,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     public DeviceLogsViewModel() : this(null, null) { }
 
     /// <summary>
-    /// The desktop shell's constructor: the pane's imports claim the shell's
-    /// <see cref="SessionStoreGate"/>, the one DELETE ALL claims too (#682).
+    /// The app's constructor: the pane's imports claim the app's one <see cref="SessionStoreGate"/>
+    /// (#682), the shell's on the desktop and <see cref="SessionStoreGate.Phone"/> on the phone.
     /// </summary>
     public DeviceLogsViewModel(SessionStoreGate sessionStore) : this(null, null, sessionStore: sessionStore) { }
 
@@ -536,7 +536,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         _logger = logger ?? AppLogger.Instance;
         _csvExporter = csvExporter ?? new SdCardCsvExporter();
         PickCsvFile = PickCsvFileAsync;
-        // A pane with no shell (the mobile head, a test) gets a gate of its own: nothing there purges.
+        // A pane with no gate (a test) gets one of its own.
         _sessionStore = sessionStore ?? new SessionStoreGate();
         _importerOverride = importer;
         _messageBoxService = messageBoxService ?? new AvaloniaMessageBoxService();
