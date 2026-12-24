@@ -245,8 +245,7 @@ public sealed class RecordingConverterTests : IDisposable
         Store(id, 300_000);
         // The others have nearly all samples.
         if (devices > 2) { Execute($"UPDATE Samples SET DeviceSerialNo = 'S' || (3 + ID % {devices - 2}) WHERE ID > 10000"); }
-        using var keepsTheLog = Open(); // the last connection that read it removes it
-        Assert.Equal(id, SampleChunkStore.Command(keepsTheLog, "SELECT ID FROM Sessions").ExecuteScalar() as long?);
+        using var reader = Open();
         var log = -1L;
         var converter = new RecordingConverter(_contexts, _logger)
         {
@@ -254,6 +253,8 @@ public sealed class RecordingConverterTests : IDisposable
             {
                 Execute("CREATE TRIGGER KeepRows BEFORE DELETE ON Samples BEGIN SELECT RAISE(ABORT, 'the purge waits'); END");
                 Execute("PRAGMA wal_checkpoint(TRUNCATE)");
+                // While this one reads, no other connection can remove the log.
+                SampleChunkStore.Command(reader, "BEGIN; SELECT ID FROM Sessions").ExecuteScalar();
                 log = new FileInfo(_path + "-wal").Length;
             },
         };
