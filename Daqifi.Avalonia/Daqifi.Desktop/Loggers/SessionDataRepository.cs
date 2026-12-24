@@ -1623,6 +1623,7 @@ public sealed class SessionDataRepository
             // Off, so that the Sessions delete does not cascade into Samples: that is the slow delete
             // (#1138). Declared before the transaction, so it is disposed after it.
             using var foreignKeys = ForeignKeysOff(connection);
+            using var deletion = DeletedRecordings.Begin(connection, session.ID);
             using var transaction = connection.BeginTransaction();
 
             // The stored row with this ID must still be the recording the caller holds (#680 review).
@@ -1681,6 +1682,7 @@ public sealed class SessionDataRepository
             DeletedSamplePurge.RecordPending(connection, transaction, session.ID);
 
             transaction.Commit();
+            deletion.Committed();
         }
         catch (Exception ex) when (ex is SessionReplacedException or SessionNotFinishedException)
         {

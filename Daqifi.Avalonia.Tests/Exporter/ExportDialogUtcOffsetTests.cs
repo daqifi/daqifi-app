@@ -155,6 +155,32 @@ public sealed class ExportDialogUtcOffsetTests : IDisposable
     }
 
     /// <summary>
+    /// A recording from Berlin, or from the first pass of the repeated autumn hour, that is exported in Denver.
+    /// A session with no offset, or with one that no file can have, gets the one of this computer as before.
+    /// </summary>
+    [Theory]
+    [InlineData(7, 120, "+02:00")]
+    [InlineData(12, 330, "+05:30")]
+    [InlineData(12, 0, "+00:00")]
+    [InlineData(12, null, "-07:00")]
+    [InlineData(12, 100_000, "-07:00")]
+    public void The_offset_that_the_session_stores_goes_into_the_file(int month, int? minutes, string expected)
+    {
+        var session = Seed(month);
+        using (var context = _contexts.CreateDbContext())
+        {
+            context.Sessions.ExecuteUpdate(s => s.SetProperty(x => x.UtcOffsetMinutes, minutes));
+        }
+
+        var path = Path.Combine(_root, "stored.csv");
+        var exporter = new OptimizedLoggingSessionExporter(_contexts) { LocalZone = Denver };
+        Assert.True(exporter.ExportLoggingSession(session, path, false, null!, CancellationToken.None, 0, 1));
+        AssertOffset(expected, path);
+        Assert.True(exporter.ExportAverageSamples(session, path, 2, false, null!, CancellationToken.None, 0, 1, replaceExisting: true));
+        AssertOffset(expected, path);
+    }
+
+    /// <summary>
     /// The time column keeps Core's <c>Time</c> header, and the first time is the stored local
     /// wall-clock time (not moved) with <paramref name="offset"/> after it. No cell here holds either delimiter
     /// the setting allows.
