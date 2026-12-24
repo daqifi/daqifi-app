@@ -574,7 +574,7 @@
                               Foreground="{DynamicResource Accent}" Cursor="Hand"
                               HorizontalAlignment="Left" />
                       <!-- For a notice that the user can close, such as an alarm. -->
-                      <Button Content="Close" Command="{Binding Dismiss}" MinHeight="44" Padding="0"
+                      <Button Content="CLOSE" Command="{Binding Dismiss}" MinHeight="44" Padding="0"
                               IsVisible="{Binding Dismiss, Converter={x:Static ObjectConverters.IsNotNull}}"
                               AutomationProperties.Name="{Binding Message, StringFormat='Close: {0}'}"
                               Background="Transparent" BorderThickness="0"

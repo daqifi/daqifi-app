@@ -354,7 +354,7 @@ internal static partial class HeadlessBench
                 phone.FindControl<Grid>("NotificationsOverlay")!.IsVisible = true;
                 PumpFor(TimeSpan.FromMilliseconds(300));
                 var inBell = ((MobileNotificationsViewModel)phone.FindControl<Grid>("NotificationsOverlay")!.DataContext!).NotificationList;
-                var closes = phone.GetVisualDescendants().OfType<Button>().Count(b => b.IsEffectivelyVisible && b.Content is "Close");
+                var closes = phone.GetVisualDescendants().OfType<Button>().Count(b => b.IsEffectivelyVisible && b.Content is "CLOSE");
                 Step(1, "LAB-LOOK", "phone-bell", inBell.Count == 1 && closes == 1, $"{inBell.Count} notice in the bell, with {closes} button to close it", Capture(host, "lab-phone-bell"), 0);
                 phone.FindControl<Grid>("NotificationsOverlay")!.IsVisible = false;
                 foreach (var notice in alarms.Notices.ToList()) { alarms.DismissCommand.Execute(notice); }
