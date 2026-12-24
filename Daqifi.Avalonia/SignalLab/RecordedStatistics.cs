@@ -1,3 +1,5 @@
+using Daqifi.SignalLab.Analysis;
+
 namespace Daqifi.SignalLab;
 
 /// <summary>What all the samples of one signal in a part of a recording are, however many there are.</summary>
@@ -5,6 +7,13 @@ namespace Daqifi.SignalLab;
 /// <param name="FirstTicks">The time of the first sample.</param>
 public readonly record struct RecordedStatistics(long Count, double Minimum, double Maximum, long FirstTicks, long LastTicks)
 {
+    /// <summary>The mean, the RMS and the rest of all the samples of a part. Null when the recording is not there any more.</summary>
+    public static SampleStatistics? Between(IRecording recording, SignalKey signal, long fromTicks, long toTicks, CancellationToken cancellationToken)
+    {
+        var all = default(SampleStatistics);
+        return recording.ReadAll(signal, fromTicks, toTicks, block => all = all.With(SampleStatistics.Of(block.Values)), cancellationToken) ? all : null;
+    }
+
     /// <summary>Null when the recording is not there any more.</summary>
     /// <param name="also">Gets each block too, so that one read is enough for both.</param>
     public static RecordedStatistics? Read(

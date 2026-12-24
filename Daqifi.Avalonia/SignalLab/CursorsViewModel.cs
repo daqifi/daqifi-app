@@ -3,8 +3,10 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Daqifi.Desktop.Common.Loggers;
 using Daqifi.SignalLab.Analysis;
 using OxyPlot;
 
@@ -19,8 +21,19 @@ public sealed record CursorSource(string Name, IBrush Color, string Unit, IReadO
     /// <summary>A better mean between two times than the one of <see cref="Points"/>, or null when there is none.</summary>
     public Func<double, double, double?>? MeanBetween { get; init; }
 
+    /// <summary>Reads all the samples between two times when <see cref="Points"/> has only some of them. Null when there is no more to read.</summary>
+    public ExactRead? Exact { get; init; }
+
     public static IBrush BrushOf(OxyColor color) => new ImmutableSolidColorBrush(color.ToUint());
 }
+
+/// <summary>How to get the exact numbers of a line.</summary>
+/// <param name="Id">What makes the line different from all others, also those of another recording.</param>
+/// <param name="Between">
+/// Reads all the samples from the first time to the second, with both ends. It can take some seconds, so it does not run
+/// on the UI thread. Null when the samples are not there any more.
+/// </param>
+public sealed record ExactRead(object Id, Func<double, double, CancellationToken, SampleStatistics?> Between);
 
 /// <summary>The numbers of one line.</summary>
 public sealed record CursorRow(
@@ -29,8 +42,20 @@ public sealed record CursorRow(
 /// <summary>Two cursors on a plot: the time between them, and what each line does there.</summary>
 /// <param name="sources">The lines that show now.</param>
 /// <param name="secondsPerUnit">How long one unit of the time axis is.</param>
-public sealed partial class CursorsViewModel(Func<IReadOnlyList<CursorSource>> sources, double secondsPerUnit) : ObservableObject
+/// <param name="post">Runs an action on the UI thread, for tests. The default is the dispatcher.</param>
+public sealed partial class CursorsViewModel(
+    Func<IReadOnlyList<CursorSource>> sources, double secondsPerUnit, Action<Action>? post = null) : ObservableObject
 {
+    /// <summary>The wait before a read of all the samples, so that a drag of a cursor does not start one for each step.</summary>
+    private static readonly TimeSpan Settle = TimeSpan.FromMilliseconds(250);
+
+    private readonly Action<Action> _post = post ?? (action => Dispatcher.UIThread.Post(action));
+
+    /// <summary>What was read for <see cref="_part"/>. Null for a line that could not be read.</summary>
+    private readonly Dictionary<object, SampleStatistics?> _exact = [];
+    private (double From, double To) _part;
+    private HashSet<object> _reading = [];
+    private CancellationTokenSource? _read;
     private IReadOnlyList<CursorSource> _sources = [];
 
     [ObservableProperty]
@@ -52,11 +77,18 @@ public sealed partial class CursorsViewModel(Func<IReadOnlyList<CursorSource>> s
     [ObservableProperty]
     private string _rate = string.Empty;
 
+    /// <summary>The numbers are of the points of the plot until all the samples are read.</summary>
+    [ObservableProperty]
+    private bool _isReading;
+
     /// <summary>The first line, for a place that shows only one.</summary>
     [ObservableProperty]
     private CursorRow? _first;
 
     public ObservableCollection<CursorRow> Rows { get; } = [];
+
+    /// <summary>The read that runs now, for tests.</summary>
+    internal Task Work { get; private set; } = Task.CompletedTask;
 
     /// <summary>The cursors go on the first time, and every time that they are out of the picture.</summary>
     public void Place(double from, double to)
@@ -92,6 +124,7 @@ public sealed partial class CursorsViewModel(Func<IReadOnlyList<CursorSource>> s
         var seconds = (B - A) * secondsPerUnit;
         DeltaTime = LabFormat.Duration(seconds);
         Rate = seconds == 0 ? "—" : LabFormat.Rate(1 / Math.Abs(seconds));
+        ReadExact();
         for (var i = 0; i < _sources.Count; i++)
         {
             var row = RowOf(_sources[i]);
@@ -109,6 +142,9 @@ public sealed partial class CursorsViewModel(Func<IReadOnlyList<CursorSource>> s
     partial void OnIsOnChanged(bool value)
     {
         if (value) { return; }
+        StopRead();
+        _exact.Clear();
+        _part = default;
         // The next time they go to the middle of what the user sees then.
         A = B = double.NaN;
         _sources = [];
@@ -116,21 +152,78 @@ public sealed partial class CursorsViewModel(Func<IReadOnlyList<CursorSource>> s
         First = null;
     }
 
+    /// <summary>Starts to read all the samples of the lines whose points are only some of them.</summary>
+    private void ReadExact()
+    {
+        var part = (Math.Min(A, B), Math.Max(A, B));
+        if (part != _part)
+        {
+            StopRead();
+            _exact.Clear();
+            _part = part;
+        }
+
+        var missing = _sources.Where(s => !s.IsExact && s.Exact is { } exact && !_exact.ContainsKey(exact.Id)).Select(s => s.Exact!).ToList();
+        if (missing.All(line => _reading.Contains(line.Id))) { return; }
+        StopRead();
+        _reading = [.. missing.Select(line => line.Id)];
+        IsReading = true;
+        var token = (_read = new CancellationTokenSource()).Token;
+        Work = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(Settle, token).ConfigureAwait(false);
+                // One after the other: the user sees the first line soon, and the disk has one reader.
+                foreach (var line in missing) { Take(line, line.Between(part.Item1, part.Item2, token)); }
+            }
+            catch (OperationCanceledException)
+            {
+                // The cursors moved. The next read is of another part.
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Instance.Error(ex, "The samples between the cursors could not be read");
+                foreach (var line in missing) { Take(line, null, isLate: true); }
+            }
+        }, CancellationToken.None);
+
+        void Take(ExactRead line, SampleStatistics? all, bool isLate = false) => _post(() =>
+        {
+            if (token.IsCancellationRequested || (isLate && _exact.ContainsKey(line.Id))) { return; }
+            _exact[line.Id] = all;
+            _reading.Remove(line.Id);
+            IsReading = _reading.Count > 0;
+            Measure();
+        });
+    }
+
+    private void StopRead()
+    {
+        _read?.Cancel();
+        _read = null;
+        _reading = [];
+        IsReading = false;
+    }
+
     private CursorRow RowOf(CursorSource source)
     {
         var measured = CursorMeasurement.Of(Span(source.Points), A, B);
         var between = measured.Between;
+        var isExact = source.IsExact;
+        if (!isExact && source.Exact is { } line && _exact.GetValueOrDefault(line.Id) is { } all) { (between, isExact) = (all, true); }
         string Text(double value, bool isEstimate = false) =>
-            between.Count == 0 && double.IsNaN(value) ? "—" : (isEstimate && !source.IsExact ? "≈" : "") + LabFormat.Value(value, source.Unit);
+            between.Count == 0 && double.IsNaN(value) ? "—" : (isEstimate && !isExact ? "≈" : "") + LabFormat.Value(value, source.Unit);
         string Statistic(double value) => between.Count == 0 ? "—" : Text(value, isEstimate: true);
-        var mean = source.MeanBetween?.Invoke(Math.Min(A, B), Math.Max(A, B)) ?? between.Mean;
+        var mean = (isExact ? null : source.MeanBetween?.Invoke(Math.Min(A, B), Math.Max(A, B))) ?? between.Mean;
         var count = between.Count.ToString("N0", CultureInfo.CurrentCulture);
         return new CursorRow(source.Name, source.Color,
             Text(measured.ValueA), Text(measured.ValueB), Text(measured.Delta),
             Statistic(mean), Statistic(between.Rms), Statistic(between.PeakToPeak),
-            $"{source.Name}\n" + (source.IsExact
+            $"{source.Name}\n" + (isExact
                 ? $"Exact: from all {count} samples between the cursors."
-                : $"Approximate: from {count} plotted points between the cursors. Zoom in for more."));
+                : $"Approximate: from {count} plotted points between the cursors. "
+                    + (source.Exact is { } next && _reading.Contains(next.Id) ? "The app reads all the samples now." : "Zoom in for more.")));
     }
 
     private double Snap(double x)

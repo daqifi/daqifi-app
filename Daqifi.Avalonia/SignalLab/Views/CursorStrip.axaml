@@ -37,6 +37,8 @@
                     <TextBlock Text="{Binding DeltaTime}" Classes="readoutValue" AutomationProperties.AutomationId="CursorDeltaTime"/>
                     <TextBlock Text="1 / TIME" Classes="readoutLabel" Margin="12,0,0,0"/>
                     <TextBlock Text="{Binding Rate}" Classes="readoutValue"/>
+                    <TextBlock Text="READING ALL SAMPLES" Classes="readoutLabel" Margin="12,0,0,0" IsVisible="{Binding IsReading}"
+                               ToolTip.Tip="Until then the numbers with ≈ are from the points of the plot"/>
                 </StackPanel>
             </DockPanel>
 
