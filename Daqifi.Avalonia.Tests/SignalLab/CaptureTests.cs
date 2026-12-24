@@ -239,7 +239,15 @@ public sealed class CaptureTests : IDisposable
         var task = Add(new CaptureSettings(TriggerKind.Rising, TriggerMode.Normal, 1, null, 50, 50));
         Send(5, count: 500);
         var before = Eventually(task, s => s.Triggers > 0).Triggers;
-        SendFrame(6, 0);
+        // More than one, because the search leaves out some samples after a capture.
+        for (var i = 0; i < 10; i++)
+        {
+            SendFrame(6, 0);
+            SendFrame(1, 0);
+            Thread.Sleep(20);
+        }
+
+        before = task.State.Triggers;
         for (var i = 0; i < 100 && task.State.Triggers < before + 3; i++) { Send(5, count: 100); }
         Assert.True(task.State.Triggers >= before + 3);
         Assert.InRange(task.State.Newest!.Hysteresis, 0.005, 0.05);
