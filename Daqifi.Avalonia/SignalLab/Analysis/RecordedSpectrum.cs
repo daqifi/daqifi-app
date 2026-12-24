@@ -97,7 +97,9 @@ public sealed record RecordedSpectrum(SpectrumFrame Frame, int Frames, int Used,
         for (var p = parts.Count - 1; p >= 0; p--)
         {
             var (first, count, _) = parts[p];
-            for (var start = first; start + length <= first + count; start += hop)
+            var last = first + count - length;
+            // The last frame ends with the last sample of the part, so it can come after less than a step.
+            for (var start = first; start <= last; start = start < last ? Math.Min(start + hop, last) : last + 1)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 analyzer.Transform(values.Slice(start, length));

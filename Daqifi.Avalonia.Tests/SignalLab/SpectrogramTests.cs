@@ -114,6 +114,26 @@ public class SpectrogramTests
         Assert.InRange(highest % Spectrogram.Rows, 100, 104);
     }
 
+    /// <summary>The last samples of a part are fewer than a step. A sound in them shows, at the end and before a gap.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SoundInTheLastSamples_Shows(bool isBeforeAGap)
+    {
+        const int Samples = 128_255;
+        var values = new double[Samples + (isBeforeAGap ? 1000 : 0)];
+        for (var n = Samples - 100; n < Samples; n++) { values[n] = Math.Sin(2 * Math.PI * 0.2 * n); }
+        long[] ticks = [.. Enumerable.Range(0, values.Length).Select(n => (n + (n < Samples ? 0 : 5000)) * Second / 1000L)];
+
+        var overTime = RecordedSpectrum.Of(values, ticks, new SpectrumSettings(256), columns: 600)!.OverTime!;
+        var cells = CellsOf(overTime);
+        var highest = Array.IndexOf(cells, cells.Where(float.IsFinite).Max());
+        Assert.InRange(cells[highest], -20, 0);
+        Assert.InRange(highest % Spectrogram.Rows, 100, 104);
+        var seconds = (highest / Spectrogram.Rows + 0.5 - overTime.Columns) * overTime.SecondsPerColumn + ticks[^1] / (double)Second;
+        Assert.InRange(seconds, 127.9, 128.4);
+    }
+
     private void Add(long second, int tone, bool isContinuous = true) => _spectrogram.Add(second * Second, Power((tone, 1)), Rate, isContinuous);
 
     private static double[] Power(params (int Bin, double Value)[] tones)
