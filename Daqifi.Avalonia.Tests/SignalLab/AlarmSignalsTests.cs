@@ -109,6 +109,21 @@ public sealed class AlarmSignalsTests : IDisposable
         Assert.Equal((false, true), (Open(engine).IsSoundOn, Open(engine).IsNotificationOn));
     }
 
+    /// <summary>Android answers at once. A permission that the user gives later must not turn the switch on again.</summary>
+    [Fact]
+    public void PermissionThatIsGoneAtTheStart_TurnsTheSwitchOffForGood()
+    {
+        using var engine = new SignalLabEngine();
+        Open(engine).ToggleNotificationCommand.Execute(null);
+        Open(engine).ToggleSoundCommand.Execute(null);
+        _signaler.Answer = Task.FromResult(false);
+        var refused = Open(engine);
+        Assert.Equal((true, false, "Allow it."), (refused.IsSoundOn, refused.IsNotificationOn, refused.Problem));
+        _signaler.Answer = Task.FromResult(true);
+        var next = Open(engine);
+        Assert.Equal((true, false, ""), (next.IsSoundOn, next.IsNotificationOn, next.Problem));
+    }
+
     [Fact]
     public async Task RefusedNotification_GoesOffAgain_AndSaysWhy()
     {
