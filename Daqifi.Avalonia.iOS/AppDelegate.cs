@@ -46,6 +46,8 @@ public partial class AppDelegate : AvaloniaAppDelegate<App>
         // The share sheet for a logged session (#1019). Here, before any view exists, because the
         // Share buttons' visibility is read when the Logged Data view binds.
         Daqifi.Avalonia.Services.FileSharer.Register(new ActivitySheetFileSharer());
+        // The sound and the notification of a signal lab alarm.
+        Daqifi.Avalonia.Services.AlarmSignaler.Current = new LocalNotificationAlarmSignaler();
         // Background time for a running stream, so a short switch to another app does not
         // suspend it (#981).
         StreamingBackgroundTime.Attach();
