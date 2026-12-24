@@ -26,7 +26,7 @@ STREAM-3 makes the channels of the board and the app agree at each start, STREAM
 - INV-REC-7 — A stop never overtakes a start. If a board does not confirm the stop, the recording still ends, and the app says that the board can still send.
 - INV-REC-8 — The app says "saved", with a count, only when the database has the samples. If it cannot confirm that, it says so. It does not say "not saved" about samples that are saved.
 - INV-REC-9 — A recording that something other than the person ended says so: at that time, or at the next start of the app.
-- INV-REC-10 — A recording into the app does not start on a disk that is almost full. It ends, with its samples saved, before the disk is full.
+- INV-REC-10 — A recording into the app does not start on a disk that is almost full. It ends, with its samples saved, before the disk is full. A log on the card of the board does not depend on the disk of the computer.
 - INV-REC-11 — Nothing deletes or changes a recording while it is written: not DELETE ALL, an update, or a second window.
 
 ## Each way that it can happen
@@ -50,7 +50,8 @@ Check a change against each entry.
 | A recording runs, and the database works | The board sends nothing | Name the board as silent. Do not say that samples wait. |
 | A recording runs | The board goes away | Keep all complete frames. Say that the recording stopped early, and how many samples are saved. |
 | A recording runs | The disk has less than 50 MB free | End the recording, save it, and say why. |
-| A log goes to the card of the board | The disk of the computer is full | The log is not a recording into the app. Its rule is an open question. |
+| The board writes a log to its card | The disk of the computer gets full | The log goes on. Its samples do not come to the computer. |
+| The disk of the computer is full | The person starts a log on the card | Start it. |
 | The person stops | The board does not confirm the stop | Save the recording. Say that the board can still send data. |
 | The person stops, and starts again before the first one is saved | The save of the first one ends | Each recording gets its own count. |
 | A recording runs | The system ends the app | Keep what is stored. At the next start, say that the recording was cut and what is saved. |
@@ -68,7 +69,7 @@ Check a change against each entry.
 
 ## Open Questions
 
-- [ ] Must a full disk of the computer refuse or stop a log on the card of the board? Recommended: no. The draft [#1581](https://github.com/daqifi/daqifi-app/pull/1581) waits for this answer.
+- [x] Must a full disk of the computer refuse or stop a log on the card of the board? Decided by the maintainer on 2026-12-24: no. [#1581](https://github.com/daqifi/daqifi-app/pull/1581) is accepted (INV-REC-10).
 - [ ] Must the phone get the same disk rule as the computer (INV-REC-10)? Recommended: yes, with the same limits.
 - [ ] How soon must the app say that samples cannot be stored (INV-REC-4)? Recommended: after 10 seconds. Today it says so only after the stop.
 - [ ] Must a recording that was cut also carry a mark in the list (INV-REC-9)? Recommended: not now. One notice is enough, and the app shows it now.

@@ -8,7 +8,7 @@ fix changes this file only, and never the text that a person approved.
 
 | Rule | Kept on `main`? | Tests, and what is missing |
 | --- | --- | --- |
-| INV-CON-1 | No | A connect sends a stop first and asks nobody. [#1609](https://github.com/daqifi/daqifi-app/pull/1609) (open) asks the board at a start, and not at a connect. [daqifi-core#1379](https://github.com/daqifi/daqifi-core/pull/1379) (open) lets Core answer who uses it. |
+| INV-CON-1 | No | A connect sends a stop first and asks nobody. The question is decided and in work. [#1609](https://github.com/daqifi/daqifi-app/pull/1609) (open) asks the board at a start, and not at a connect. [daqifi-core#1379](https://github.com/daqifi/daqifi-core/pull/1379) (open) lets Core answer who uses it. |
 | INV-CON-2 | No | WiFi: [#1604](https://github.com/daqifi/daqifi-app/pull/1604) (open) corrects the hidden reconnect. USB: a cable that comes back ends a log that still runs, see question 2 of the slice. |
 | INV-CON-3 | Partly | Kept when the serial number is known before the connect. Finding 1 is the other case. `ConnectionManagerConnectResultTests.A_duplicate_only_visible_after_connecting_is_reported_as_already_connected` looks at the answer to the person, and not at what the board got. |
 | INV-CON-4 | Partly | The phone keeps the old connection (no test). The computer does not: finding 2. |
@@ -25,7 +25,7 @@ fix changes this file only, and never the text that a person approved.
 | INV-REC-7 | Partly | `StartOffUiThreadTests.A_stop_during_the_start_is_carried_out_after_the_device_has_started`, `MobileShellStartOffUiThreadTests.A_disconnect_during_the_start_stops_the_device_after_the_start`, `DeviceRefusalCrashTests.StoppingLogging_WhenTheDeviceRefuses_DoesNotEndTheApp`. No live stop is confirmed: finding 3. |
 | INV-REC-8 | Partly | `LoggingManagerStreamRecorderTests.Stop_is_not_confirmed_until_the_paused_writer_commits_the_samples`, `MobileShellRecordTests.A_save_that_cannot_be_confirmed_is_never_reported_as_saved`, `DeviceLostNoticeShellTests.A_recording_is_reported_saved_only_with_its_committed_count`. The phone can say the opposite by mistake: finding 11. |
 | INV-REC-9 | Yes | `MobileShellRecordTests.A_recording_that_a_lost_connection_ended_says_so_and_is_not_a_success`, `MobileShellRecordTests.The_next_shell_says_that_closing_the_app_stopped_the_recording`. After a crash: `RecordingMarkerTests.The_next_start_says_one_time_which_recording_the_crash_cut`, `MobileShellRecordTests.A_recording_that_a_crash_cut_shows_on_the_next_start`. |
-| INV-REC-10 | Partly | Computer: `LoggingRunTests.AFullDisk_StopsARecordingBeforeItStarts_ButNoPreview`, `DiskSpaceMonitorCoordinatorTests.A_critical_reading_while_logging_stops_logging_before_showing_the_dialog`. Phone: finding 4. |
+| INV-REC-10 | Partly | Computer: `LoggingRunTests.AFullDisk_StopsARecordingBeforeItStarts_ButNoPreview`, `DiskSpaceMonitorCoordinatorTests.A_critical_reading_while_logging_stops_logging_before_showing_the_dialog`. Phone: finding 4. A full disk still refuses and stops a log on the card: [#1581](https://github.com/daqifi/daqifi-app/pull/1581) (open, accepted). |
 | INV-REC-11 | Yes | `StartOffUiThreadTests.A_rec_from_idle_does_not_start_while_delete_all_runs`, `DeleteAllDuringImportTests.DeleteAll_WhileTheStoppedSessionIsBeingSaved_IsRefusedAndTheSessionsStay`, `SessionSaveConfirmationTests.A_second_window_cannot_delete_a_recording_that_this_one_still_makes` |
 | INV-IMP-1 | Yes | `SdCardImportDeviceDisconnectTests.An_import_never_deletes_the_log_on_the_card` (new) |
 | INV-IMP-2 | Partly | `SdCardImportChannelNamingTests.Without_a_record_the_devices_current_channels_neither_rename_nor_rescale`, `SdCardImportScalingTests.An_import_uses_the_scale_of_the_recording`, `SdCardImportScalingTests.With_no_known_scale_the_values_stay_volts_and_the_user_is_told`. The person does not read that a start time is only the time of the import: it is in the app log. CSV: [#1561](https://github.com/daqifi/daqifi-app/pull/1561) (open) and finding 12. |
@@ -40,7 +40,7 @@ fix changes this file only, and never the text that a person approved.
 ## Findings
 
 Each finding is a difference between a proposed rule and the code. The model work found them, and none is corrected here. No open issue and no open
-pull request had them on 2026-12-24. They come from the source, so confirm each one before a fix. The worst are first.
+pull request had them when they were written on 2026-12-24. They come from the source, so confirm each one before a fix. The worst are first.
 
 1. **The app can end its own recording.** A board is connected by USB and records. The person types its WiFi address. The app does not know
    the serial number yet, so it connects, and the connect stops the stream. Only then does it see that this is the same board and says
@@ -60,7 +60,7 @@ pull request had them on 2026-12-24. They come from the source, so confirm each 
 9. **IMPORT ALL goes on when the app cannot store anything.** Only a fault of the board or the card stops it. With a full disk, it
    tries each remaining log too (`SdCardFailureClassifier.ClassifyLocalStorageFault`).
 10. **A cancelled import that cannot be removed says nothing.** `ImportedSessionStore.Remove` returns false for this case, and `EndUnfinished` does not look at it.
-11. **The phone can say "not written yet" about a saved recording.** It asks the writer a second time after the wait, and a new recording
+11. **The phone can say "not written yet" about a saved recording** ([#1620](https://github.com/daqifi/daqifi-app/pull/1620), open, corrects it). It asks the writer a second time after the wait, and a new recording
     can have samples there already (`MobileStreamRecorder.ConfirmCommitted`).
 12. **A CSV import that the system ends in the middle can show raw counts as volts.** The mark for raw counts is stored only at the end
     (`SdCardSessionImporter.CsvExport`). The import from the card stores it with each batch.

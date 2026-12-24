@@ -19,8 +19,8 @@ and RECON-5 (a reconnect does not configure another board).
 
 ## Invariants
 
-- INV-CON-1 — If another client uses the board, a connect changes nothing until the person says yes. The question says what will end. No answer is a no.
-- INV-CON-2 — A connect that no person asked for (a hidden reconnect, a cable that comes back) never asks and never ends such work. It gives up and says why.
+- INV-CON-1 — If another client uses the board, a connect changes nothing until the person takes over. The question says what will end, and offers "Take over" and "Cancel". No answer is a Cancel.
+- INV-CON-2 — A connect that no person asked for (a hidden reconnect, a cable that comes back) never asks and never takes over. It gives up and says why.
 - INV-CON-3 — A connect to a board that this app has already sends no command that changes the board.
 - INV-CON-4 — A connect that fails or is refused leaves the connections that the app had before.
 - INV-CON-5 — A refusal names its cause and one next step. The cause is one of: another program holds the port, another client holds the WiFi connection, the board is at work, no answer, or a different board. The two user interfaces name the same cause.
@@ -41,11 +41,12 @@ Check a change against each entry.
 | Given | When | Then |
 | --- | --- | --- |
 | The board is idle | The person connects | Connect. Ask nothing. |
-| The board streams to another client over WiFi | The person connects by USB | Send no stop. Ask: "Another program gets data from this board now. If you connect, that ends." |
-| The board records to its SD card | The person connects | Send no stop. Ask, and name the recording on the card. |
-| The person was asked | The answer is no, or the question closes | The board goes on. The app holds no connection to it. |
-| The person was asked, and waits 10 minutes | The answer is yes | Ask the board again who uses it. Then stop only the work that the question named. |
-| The board does not say who uses it | The person connects | Ask, and say that the app does not know. |
+| The board streams to another client over WiFi | The person connects by USB | Send no stop. Ask: "Another program gets data from this board now. If you take over, its stream or recording ends." |
+| The board records to its SD card | The person connects | Send no stop. Ask: "This board is recording to its SD card. If you take over, that recording ends." |
+| The person was asked | The answer is Cancel, or the question closes | The board goes on. The app holds no connection to it, and shows no error. |
+| The person was asked, and waits 10 minutes | The answer is Take over | Ask the board again. If its use is the one that the question named, stop it and connect. If it is another use, ask again. |
+| The board gives no clear answer | The person connects | Send no stop, and do not connect. Say that the board did not answer, and to try again. |
+| The firmware is too old to say who uses the board | The person connects | Connect as before. Without that, nobody could update this board. |
 | The board still streams to the link that this app opened, after a crash | The person connects | It is our own old stream. Stop it and connect. Ask nothing. |
 | An idle app lost its WiFi link, and a recording of another client began | The hidden reconnect finds the board | Send no stop. Report the loss and the reason. |
 | The app started a log on the card, and the cable came out | The cable comes back | Do not end the log. Say that the board still records, and let the person connect. |
@@ -66,6 +67,6 @@ Check a change against each entry.
 
 ## Open Questions
 
-- [ ] The question of INV-CON-1: offer "Stop it and connect" and "Cancel", with Cancel as the safe answer? Recommended: yes. "Connect and only watch" is not possible today: firmware 3.10.0 refuses the status query of a connect while it streams.
+- [x] What does CONNECT do when another program records on the board already? Decided by the maintainer on 2026-12-24: it asks "Take over / Cancel". Taking over does what CONNECT does today. An automatic reconnect never asks and never takes over (INV-CON-1, INV-CON-2). "Connect and only watch" is not possible today: firmware 3.10.0 refuses the status query of a connect while it streams.
 - [ ] When the cable of a board that logs to its card comes back (INV-CON-2): leave it alone and show it as busy? Recommended: yes. Today the reconnect ends the log, and the notice says so afterwards.
 - [ ] Must a phone connect a USB board again when its cable comes back? Recommended: no, until a user asks for it. Write down that it is intended.
