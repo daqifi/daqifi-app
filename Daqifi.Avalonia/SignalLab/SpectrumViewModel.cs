@@ -9,13 +9,13 @@ namespace Daqifi.SignalLab;
 /// <summary>One line of the list of peaks.</summary>
 public sealed record PeakLine(string Frequency, string Amplitude)
 {
-    /// <summary>The line of <paramref name="peak"/>. One that is too slow for the frame has a limit and no numbers.</summary>
-    public static PeakLine Of(SpectrumPeak peak, SpectrumFrame frame, string unit) => peak.IsTooSlow
-        ? new PeakLine(FrequencyOf(peak, frame), "—")
-        : new PeakLine(FrequencyOf(peak, frame), LabFormat.Value(peak.Amplitude, unit));
+    /// <summary>The line of <paramref name="peak"/>. One that is too slow or too fast for the frame has a limit and no numbers.</summary>
+    public static PeakLine Of(SpectrumPeak peak, SpectrumFrame frame, string unit) =>
+        new(FrequencyOf(peak, frame), peak.IsMeasured ? LabFormat.Value(peak.Amplitude, unit) : "—");
 
-    public static string FrequencyOf(SpectrumPeak peak, SpectrumFrame frame) => peak.IsTooSlow
-        ? $"< {LabFormat.Frequency(frame.LowestHz, frame.BinWidthHz)}"
+    public static string FrequencyOf(SpectrumPeak peak, SpectrumFrame frame) =>
+        peak.IsTooSlow ? $"< {LabFormat.Frequency(frame.LowestHz, frame.BinWidthHz)}"
+        : peak.IsTooFast ? $"> {LabFormat.Frequency(frame.HighestHz, frame.BinWidthHz)}"
         : LabFormat.Frequency(peak.FrequencyHz, frame.BinWidthHz);
 }
 
@@ -98,7 +98,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     [ObservableProperty]
     private string _dc = string.Empty;
 
-    /// <summary>What to do when a part of the signal is too slow for the frame, or an empty text.</summary>
+    /// <summary>What to do when a part of the signal is too slow or too fast for the frame, or an empty text.</summary>
     [ObservableProperty]
     private string _slowHint = string.Empty;
 
@@ -187,9 +187,12 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
         Resolution = $"{LabFormat.Frequency(frame.BinWidthHz, frame.BinWidthHz)} · {LabFormat.Seconds(seconds)}";
         var acRms = frame.BandRms(frame.BinWidthHz, frame.MaximumHz);
         var slowRms = frame.Peaks.Where(p => p.IsTooSlow).Select(p => p.Rms).DefaultIfEmpty().Max();
-        AcRms = LabFormat.Value(acRms, Unit, doubt: slowRms * slowRms / acRms);
+        var fastRms = frame.Peaks.Where(p => p.IsTooFast).Select(p => p.Rms).DefaultIfEmpty().Max();
+        AcRms = LabFormat.Value(acRms, Unit, doubt: (slowRms * slowRms + fastRms * fastRms) / acRms);
         Dc = LabFormat.Value(frame.Dc, Unit, doubt: slowRms);
-        SlowHint = slowRms > 0 ? $"Use a longer length to measure what is below {LabFormat.Frequency(frame.LowestHz, frame.BinWidthHz)}." : string.Empty;
+        SlowHint = slowRms > 0 ? $"Use a longer length to measure what is below {LabFormat.Frequency(frame.LowestHz, frame.BinWidthHz)}."
+            : fastRms > 0 ? $"Use a longer length to measure what is above {LabFormat.Frequency(frame.HighestHz, frame.BinWidthHz)}."
+            : string.Empty;
         for (var i = 0; i < frame.Peaks.Count; i++)
         {
             var line = PeakLine.Of(frame.Peaks[i], frame, Unit);

@@ -98,6 +98,8 @@ Four rules hold the design together:
 - A frame with only some cycles of a sine cannot tell that sine from DC. What comes out depends on where in
   its cycle the frame starts. So a peak below bin 3 (bin 4 with Blackman-Harris, bin 5 with flat top) has no
   frequency and no amplitude: the app shows it as "slower than" that limit. A longer frame measures it.
+- The same is true near half of the sample rate, where a sine and its mirror image lie over each other. There
+  the app shows "faster than" a limit, which is the same number of bins from the end.
 
 ### Math channels
 
