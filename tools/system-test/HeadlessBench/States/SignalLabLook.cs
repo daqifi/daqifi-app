@@ -67,9 +67,11 @@ internal static partial class HeadlessBench
         }
     }
 
-    private static double LookValue(int channel, long frame)
+    private static double LookValue(int channel, long frame) => LookValue(channel, frame / (double)LabRateHz);
+
+    internal static double LookValue(int channel, double t)
     {
-        var t = frame / (double)LabRateHz;
+        var frame = Math.Round(t * LabRateHz);
         var random = Math.Sin(frame * 12.9898 + channel * 78.233) * 43758.5453;
         var noise = random - Math.Floor(random) - 0.5;
         double Tone(double hz, double height) => height * Math.Sin(2 * Math.PI * hz * t);
