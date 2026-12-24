@@ -391,6 +391,8 @@ public sealed class SessionDataRepository
     internal int CountReadableSamples(int sessionId)
     {
         using var context = _loggingContext.CreateDbContext();
+        context.Database.OpenConnection();
+        using var snapshot = BeginSnapshot(context.Database.GetDbConnection());
         if (SampleChunkStore.ReadTotals(context.Database.GetDbConnection(), sessionId).TryGetValue(sessionId, out var chunked))
         {
             return (int)Math.Min(int.MaxValue, chunked.Rows);
@@ -926,6 +928,7 @@ public sealed class SessionDataRepository
     {
         fromTicks = Math.Max(fromTicks, MIN_READABLE_TICKS);
         toTicks = Math.Min(toTicks, MAX_READABLE_TICKS);
+        using var snapshot = BeginSnapshot(connection);
         using (var chunked = ChunkedSession.TryOpen(connection, sessionId))
         {
             if (chunked is not null)
@@ -1340,6 +1343,7 @@ public sealed class SessionDataRepository
 
         using var context = contextFactory.CreateDbContext();
         context.Database.OpenConnection();
+        using var snapshot = BeginSnapshot(context.Database.GetDbConnection());
         using (var chunked = ChunkedSession.TryOpen(context.Database.GetDbConnection(), sessionId))
         {
             if (chunked is not null)
@@ -1483,6 +1487,35 @@ public sealed class SessionDataRepository
 
     #region Delete
     /// <summary>
+    /// Starts a read transaction on the open <paramref name="connection"/>, if it has none. A read that first asks
+    /// which store has a recording needs it: <see cref="RecordingConverter"/> can move the recording, and the purge can
+    /// remove rows, between the answer and the read.
+    /// </summary>
+    internal static IDisposable BeginSnapshot(DbConnection connection)
+    {
+        if (SQLitePCL.raw.sqlite3_get_autocommit(((SqliteConnection)connection).Handle) == 0) { return new Restore(() => { }); }
+        using (var begin = connection.CreateCommand())
+        {
+            begin.CommandText = "BEGIN";
+            begin.ExecuteNonQuery();
+        }
+
+        return new Restore(() =>
+        {
+            try
+            {
+                using var end = connection.CreateCommand();
+                end.CommandText = "ROLLBACK";
+                end.ExecuteNonQuery();
+            }
+            catch (Exception)
+            {
+                // SQLite already ended it (an error in a read does that). Nothing was written.
+            }
+        });
+    }
+
+    /// <summary>
     /// Starts a read transaction on <paramref name="connection"/> and checks, as its first read, that
     /// session <paramref name="sessionId"/> has its row (and, when <paramref name="recordingId"/> is
     /// given, that the row is that recording). Every read before the result is disposed then sees the
@@ -1499,26 +1532,7 @@ public sealed class SessionDataRepository
     /// </remarks>
     internal static IDisposable? TryBeginSessionSnapshot(DbConnection connection, int sessionId, Guid? recordingId = null)
     {
-        using (var begin = connection.CreateCommand())
-        {
-            begin.CommandText = "BEGIN";
-            begin.ExecuteNonQuery();
-        }
-
-        var snapshot = new Restore(() =>
-        {
-            try
-            {
-                using var end = connection.CreateCommand();
-                end.CommandText = "ROLLBACK";
-                end.ExecuteNonQuery();
-            }
-            catch (Exception)
-            {
-                // SQLite already ended it (an error in a read does that). Nothing was written.
-            }
-        });
-
+        var snapshot = BeginSnapshot(connection);
         try
         {
             using var check = connection.CreateCommand();

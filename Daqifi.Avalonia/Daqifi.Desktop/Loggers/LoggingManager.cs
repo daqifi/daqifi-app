@@ -1467,6 +1467,8 @@ public partial class LoggingManager : ObservableObject
     {
         using var context = _loggingContext.CreateDbContext();
         BackfillMissingSampleCounts(context);
+        context.Database.OpenConnection();
+        using var snapshot = SessionDataRepository.BeginSnapshot(context.Database.GetDbConnection());
         var chunked = SampleChunkStore.ReadSessionIds(context);
         var sessions = context.Sessions
             .AsNoTracking()
@@ -1513,6 +1515,8 @@ public partial class LoggingManager : ObservableObject
             return [];
         }
 
+        context.Database.OpenConnection();
+        using var snapshot = SessionDataRepository.BeginSnapshot(context.Database.GetDbConnection());
         long lowest = DateTime.MinValue.Ticks, highest = DateTime.MaxValue.Ticks;
         var chunked = SampleChunkStore.ReadTotals(context.Database.GetDbConnection(), sessionIds.Count == 1 ? sessionIds.First() : null)
             .Where(session => sessionIds.Contains(session.Key))
