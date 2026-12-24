@@ -1,7 +1,9 @@
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Core.Communication.Messages;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
+using Google.Protobuf;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests;
@@ -78,6 +80,71 @@ public class ConnectionManagerFirmwareUpdateGuardTests
         Assert.Equal(0, device.DisconnectCalls);
         Assert.Empty(released);
     }
+
+    /// <summary>
+    /// The board restarts at the end of an update with every channel off, and Core keeps the same
+    /// device object, so no connect turns the channels on again. The logger still holds the user's
+    /// selection, so the board must get that selection back, and only that.
+    /// </summary>
+    [Fact]
+    public void A_device_that_came_back_gets_its_selected_channels_back()
+    {
+        const string serial = "SN-UPDATED";
+        var ui = new TestUiThread();
+        var subscribed = new List<IChannel>();
+        var manager = new ConnectionManager(() => subscribed.ToList(), c => subscribed.Remove(c)) { UiThread = ui };
+        using var device = new CoreBackedBenchDevice(analogInputs: 4, digitalChannels: 2) { DeviceSerialNo = serial };
+        for (var i = 0; i < 4; i++) { device.AddAnalogInput(i, $"AI{i}"); }
+        for (var i = 0; i < 2; i++) { device.AddDigitalChannel(i, $"DIO{i}"); }
+        manager.ConnectedDevices.Add(device);
+        foreach (var channel in device.DataChannels.Where(c => c.Name is "AI0" or "AI2" or "DIO1").ToList())
+        {
+            device.AddChannel(channel);
+            subscribed.Add(channel);
+        }
+
+        manager.DeviceBeingUpdated = device;
+        device.Core.PopulateChannelsFromStatus(AfterTheRestart(analogInputs: 4, digitalChannels: 2));
+        var sentBefore = device.Sent.Count;
+        manager.DeviceBeingUpdated = null;
+        ui.RunPosted();
+
+        Assert.Equal(["ENAble:VOLTage:DC 5", "DIO:PORt:ENAble 1"], device.Sent.Skip(sentBefore));
+        Assert.Equal(["AI0", "AI2", "DIO1"], device.DataChannels.Where(c => c.IsActive).Select(c => c.Name));
+        Assert.Equal(3, subscribed.Count);
+        Assert.Contains(device, manager.ConnectedDevices);
+    }
+
+    /// <summary>
+    /// A board with no serial number: only its own channels in the logger are its selection, not
+    /// every channel it has. With no selection, nothing is sent.
+    /// </summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("SN-NOTHING-SELECTED")]
+    public void A_device_that_came_back_with_no_selection_is_sent_nothing(string serial)
+    {
+        var ui = new TestUiThread();
+        var manager = new ConnectionManager(() => [], _ => { }) { UiThread = ui };
+        using var device = new CoreBackedBenchDevice(analogInputs: 2) { DeviceSerialNo = serial };
+        device.AddAnalogInput(0, "AI0");
+        manager.ConnectedDevices.Add(device);
+
+        manager.DeviceBeingUpdated = device;
+        manager.DeviceBeingUpdated = null;
+        ui.RunPosted();
+
+        Assert.Empty(device.Sent);
+    }
+
+    /// <summary>The first status of a restarted board: no analog input is on (two mask bytes, as the firmware sends).</summary>
+    private static DaqifiOutMessage AfterTheRestart(uint analogInputs, uint digitalChannels) => new()
+    {
+        AnalogInPortNum = analogInputs,
+        AnalogInRes = 65535,
+        AnalogInPortEnabled = ByteString.CopyFrom(0, 0),
+        DigitalPortNum = digitalChannels,
+    };
 
     [Fact]
     public void Disconnect_leaves_the_device_of_a_firmware_update_connected()

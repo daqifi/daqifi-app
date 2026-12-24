@@ -2152,7 +2152,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
         var warnings = new List<string>();
         var lost = new List<(IStreamingDevice Device, string Reason)>();
-        var judged = _stallWatch.Poll(DevicesThatMustSendData());
+        var judged = _stallWatch.Poll(StartedDevicesThatMustSendData());
         foreach (var (device, silentFor) in judged)
         {
             var rate = device.RunningStreamingFrequency;
@@ -2206,6 +2206,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     private IEnumerable<IStreamingDevice> DevicesThatMustSendData() =>
         ConnectedDevices.Where(device => device.Mode == DeviceMode.StreamToApp
             && ActiveInputChannels.Any(channel => channel.DeviceSerialNo == device.DeviceSerialNo));
+
+    /// <summary>
+    /// The same devices, without one that connected after the start. A REC during a preview can start
+    /// such a device later, and its wait for the first frame counts from then, not from its connect.
+    /// </summary>
+    private IEnumerable<IStreamingDevice> StartedDevicesThatMustSendData() =>
+        DevicesThatMustSendData().Where(Run.Devices.Contains);
 
     /// <summary>
     /// Starts the legend's value timer while a session streams, and stops it after. A stop reads the
@@ -2316,7 +2323,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             if (_streamIsSilent && _stallWatch is not null)
             {
                 // Frames since the last tick came before REC, so they must not end its wait.
-                _stallWatch.Poll(DevicesThatMustSendData());
+                _stallWatch.Poll(StartedDevicesThatMustSendData());
                 _streamIsSilent = !_stallWatch.FrameCame;
             }
 
