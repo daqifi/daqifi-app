@@ -70,6 +70,31 @@ public sealed class WifiOnlyFlashTests : IDisposable
         AssertTheRunEnded(shell);
     }
 
+    /// <summary>
+    /// The user can open the drawer of another board while the flash runs. The flash then took the
+    /// notice off that board, and the board with the new firmware kept its own.
+    /// </summary>
+    [Fact]
+    public async Task ASuccess_ClearsTheNoticeOfTheFlashedBoard_NotOfTheOneSelectedMeanwhile()
+    {
+        var shell = AShell(canFlashWifiModule: false);
+        var other = new SerialStreamingDevice("COM-TEST-OTHER") { DeviceSerialNo = "SN-OTHER", IsWifiFirmwareOutdated = true };
+        shell.Firmware.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(shell.Firmware.IsFirmwareUploading) && shell.Firmware.IsFirmwareUploading)
+            {
+                shell.SelectedDevice = other;
+            }
+        };
+
+        await shell.Firmware.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
+
+        Assert.Same(other, shell.SelectedDevice);
+        Assert.Equal(["Success: WiFi firmware update completed successfully."], _dialogs.Shown);
+        Assert.False(_device.IsWifiFirmwareOutdated);
+        Assert.True(other.IsWifiFirmwareOutdated);
+    }
+
     [Fact]
     public async Task ACancel_ShowsNoDialog_AndIsNoFailure()
     {

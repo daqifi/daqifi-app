@@ -19,11 +19,19 @@ namespace Daqifi.Desktop.Logger;
 /// <para>One instance per app shell (<c>DaqifiViewModel</c>), shared by the DEVICE LOGS pane, the
 /// Logged Data pane and the import of earlier sessions. It does not cover a second DAQiFi process;
 /// see <c>DatabaseMigrator.ReplaceWithEmptyDatabase</c>.</para>
+/// <para>The phone has <see cref="Phone"/>. Its deletes replace no file, so they do not claim the
+/// store. They only look for a running import, because a delete would take the row that it writes.</para>
 /// </remarks>
 public sealed class SessionStoreGate
 {
     /// <summary>What an import that DELETE ALL holds back tells the user.</summary>
     public const string WaitForDeleteAll = "Wait for DELETE ALL to finish, then import again.";
+
+    /// <summary>
+    /// The phone's one gate, for both halves of its Storage tab. The phone has no shell view model
+    /// that lives as long as the process, and an import goes on when Android makes the view again.
+    /// </summary>
+    public static SessionStoreGate Phone { get; } = new();
 
     private readonly Lock _sync = new();
     private int _imports;
@@ -36,6 +44,12 @@ public sealed class SessionStoreGate
     }
 
     /// <summary>
+    /// An import gave its claim back: it stored its session, failed or was cancelled. The phone reads
+    /// its session list again then. Raised on the thread of the import.
+    /// </summary>
+    public event Action? ImportEnded;
+
+    /// <summary>
     /// Claims a place for an import. Null while DELETE ALL holds the store: the import must not start.
     /// </summary>
     public IDisposable? TryBeginImport()
@@ -46,7 +60,11 @@ public sealed class SessionStoreGate
             _imports++;
         }
 
-        return new Claim(() => { lock (_sync) { _imports--; } });
+        return new Claim(() =>
+        {
+            lock (_sync) { _imports--; }
+            ImportEnded?.Invoke();
+        });
     }
 
     /// <summary>

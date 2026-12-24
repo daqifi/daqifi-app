@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common.Loggers;
@@ -77,6 +78,7 @@ public partial class StorageMobileView : UserControl
         base.OnAttachedToVisualTree(e);
         MobileShellViewModel.RecordingCommitted += OnRecordingCommitted;
         MobileShellViewModel.StreamingStopped += OnStreamingStopped;
+        SessionStoreGate.Phone.ImportEnded += OnImportEnded;
         // The empty state says when a recording runs (#1265).
         LoggingManager.Instance.PropertyChanged += _appLogs.OnRunStateChanged;
     }
@@ -85,6 +87,7 @@ public partial class StorageMobileView : UserControl
     {
         MobileShellViewModel.RecordingCommitted -= OnRecordingCommitted;
         MobileShellViewModel.StreamingStopped -= OnStreamingStopped;
+        SessionStoreGate.Phone.ImportEnded -= OnImportEnded;
         LoggingManager.Instance.PropertyChanged -= _appLogs.OnRunStateChanged;
         base.OnDetachedFromVisualTree(e);
     }
@@ -93,6 +96,12 @@ public partial class StorageMobileView : UserControl
     {
         if (AppLogsHost.DataContext is LoggedSessionsMobileViewModel vm) { vm.RefreshSessions(); }
     }
+
+    /// <summary>
+    /// The user can open IN THIS APP during an import. The list was then read before the session was
+    /// there, or before it was complete, so it is read again as after a recording.
+    /// </summary>
+    private void OnImportEnded() => Dispatcher.UIThread.Post(OnRecordingCommitted);
 
     /// <summary>A DEVICE LOGS list the device refused while it streamed can be listed now (#780).</summary>
     private void OnStreamingStopped()
@@ -165,7 +174,8 @@ public partial class StorageMobileView : UserControl
             try
             {
                 // An iPhone cannot connect a device by USB (#983): only a head with a USB connector can.
-                var viewModel = new DeviceLogsViewModel { CanUseUsb = MobileUsbConnector.IsAvailable };
+                // The phone's one gate, so that a delete on the other half sees a running import.
+                var viewModel = new DeviceLogsViewModel(SessionStoreGate.Phone) { CanUseUsb = MobileUsbConnector.IsAvailable };
                 viewModel.OpenSessionRequested += OpenImportedSession;
                 DeviceLogsHost.Content = new DeviceLogsMobileView { DataContext = viewModel };
                 _deviceLogsReady = true;
