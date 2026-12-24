@@ -384,9 +384,14 @@ public class FirmwareUpdateCoordinator
 
             // The last step before the write, because a download can take long.
             var otherProgram = await AskOtherProgramUse(serialStreamingDevice, cancellationToken);
-            if (otherProgram == OtherProgramUse.Possible
-                && !await _host.ConfirmFirmwareUpdateAsync(
-                    FirmwareUpdateConfirmTitle, AbstractStreamingDevice.UpdateWithoutAnswerQuestion, cancellationToken))
+            var question = otherProgram switch
+            {
+                OtherProgramUse.OwnStream => AbstractStreamingDevice.UpdateEndsOwnStreamQuestion,
+                OtherProgramUse.Possible => AbstractStreamingDevice.UpdateWithoutAnswerQuestion,
+                _ => null
+            };
+            if (question is not null
+                && !await _host.ConfirmFirmwareUpdateAsync(FirmwareUpdateConfirmTitle, question, cancellationToken))
             {
                 return;
             }

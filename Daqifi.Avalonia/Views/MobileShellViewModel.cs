@@ -2056,6 +2056,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             {
                 case OtherProgramUse.Known: return device.WhyInUse("The device did not reboot.");
                 case OtherProgramUse.Possible: return AbstractStreamingDevice.RebootWithoutAnswerQuestion;
+                case OtherProgramUse.OwnStream: return RebootLockedByRunMessage;
             }
         }
 
