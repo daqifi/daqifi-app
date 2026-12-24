@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:lab="using:Daqifi.SignalLab"
              xmlns:labviews="using:Daqifi.SignalLab.Views"
              x:DataType="lab:AlarmsViewModel"
@@ -19,6 +20,37 @@
                        IsVisible="{Binding !Alarms.Count}"
                        FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
             <labviews:AlarmList MaxHeight="240" Margin="-14,0,-6,0"/>
+            <!-- What an alarm does outside of the app. -->
+            <Panel IsVisible="{Binding !!Alarms.Count}">
+                <StackPanel DataContext="{Binding Signaling}" Spacing="6">
+                    <WrapPanel HorizontalAlignment="Center" LineSpacing="6">
+                        <Button Theme="{StaticResource PillButton}" Classes="signalSwitch" Classes.on="{Binding IsSoundOn}"
+                                IsVisible="{Binding CanPlaySound}" Command="{Binding ToggleSoundCommand}"
+                                AutomationProperties.AutomationId="AlarmSound"
+                                AutomationProperties.Name="{Binding SoundToolTip}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <i:Icon Value="mdi-volume-off" FontSize="16" Classes="tool" IsVisible="{Binding !IsSoundOn}"/>
+                                <i:Icon Value="mdi-volume-high" FontSize="16" Classes="tool on" IsVisible="{Binding IsSoundOn}"/>
+                                <TextBlock Text="SOUND" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Theme="{StaticResource PillButton}" Classes="signalSwitch" Classes.on="{Binding IsNotificationOn}"
+                                IsVisible="{Binding CanNotify}" Command="{Binding ToggleNotificationCommand}"
+                                AutomationProperties.AutomationId="AlarmNotification"
+                                AutomationProperties.Name="{Binding NotificationToolTip}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <i:Icon Value="mdi-message-off-outline" FontSize="15" Classes="tool" IsVisible="{Binding !IsNotificationOn}"/>
+                                <i:Icon Value="mdi-message-alert-outline" FontSize="15" Classes="tool on" IsVisible="{Binding IsNotificationOn}"/>
+                                <TextBlock Text="NOTIFICATION" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </WrapPanel>
+                    <TextBlock Text="{Binding NotificationHint}" IsVisible="{Binding IsNotificationOn}"
+                               FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Problem}" IsVisible="{Binding HasProblem}" AutomationProperties.LiveSetting="Polite"
+                               FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource StatusAmber}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Panel>
             <Button Theme="{StaticResource AccentPillButton}" Content="Add an alarm" HorizontalAlignment="Center" MinHeight="40"
                     AutomationProperties.AutomationId="AddAlarm" Command="{Binding AddNewCommand}"/>
         </StackPanel>
