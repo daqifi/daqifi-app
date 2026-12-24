@@ -370,13 +370,30 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
 
         return stored > 0 && (part.SampleCount is null || part.SampleCount == stored);
 
-        IEnumerable<(long Ticks, double Value, ChannelType Type, string Channel, string Device)> Rows(int id) => context.Samples
-            .AsNoTracking()
-            .Where(s => s.LoggingSessionID == id)
-            .OrderBy(s => s.TimestampTicks).ThenBy(s => s.ID)
-            .Select(s => new { s.TimestampTicks, s.Value, s.Type, s.ChannelName, s.DeviceSerialNo })
-            .AsEnumerable()
-            .Select(s => (s.TimestampTicks, s.Value, s.Type, s.ChannelName, s.DeviceSerialNo));
+        IEnumerable<(long Ticks, double Value, ChannelType Type, string Channel, string Device)> Rows(int id)
+        {
+            context.Database.OpenConnection();
+            using var chunked = ChunkedSession.TryOpen(context.Database.GetDbConnection(), id);
+            if (chunked is not null)
+            {
+                for (var rows = chunked.ReadRows(); rows.Read();)
+                {
+                    var label = chunked.Channels[rows.Channel].Label;
+                    yield return (rows.Ticks, rows.Value, label.Type, label.ChannelName, label.DeviceSerialNo);
+                }
+
+                yield break;
+            }
+
+            foreach (var s in context.Samples
+                         .AsNoTracking()
+                         .Where(s => s.LoggingSessionID == id)
+                         .OrderBy(s => s.TimestampTicks).ThenBy(s => s.ID)
+                         .Select(s => new { s.TimestampTicks, s.Value, s.Type, s.ChannelName, s.DeviceSerialNo }))
+            {
+                yield return (s.TimestampTicks, s.Value, s.Type, s.ChannelName, s.DeviceSerialNo);
+            }
+        }
     }
 
     /// <summary>Deletes the session this import created, for an import that the user cancelled or that stored no sample.</summary>
