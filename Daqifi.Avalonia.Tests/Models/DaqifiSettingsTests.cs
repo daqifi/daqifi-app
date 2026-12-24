@@ -305,4 +305,26 @@ public sealed class DaqifiSettingsTests : IDisposable
         Assert.Equal(";", StoredDelimiter(SettingsPath));
         Assert.Equal(";", NewSettings().CsvDelimiter);
     }
+
+    /// <summary>
+    /// The compact format of recordings is a trial: off in a new file and in a file that does not name it, and a
+    /// save of another setting must not turn it off again.
+    /// </summary>
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("false", false)]
+    [InlineData("on", false)]
+    [InlineData("true", true)]
+    public void Compact_recordings_are_off_until_the_file_turns_them_on(string? stored, bool expected)
+    {
+        Assert.False(NewSettings().CompactRecordings);
+        var xml = XElement.Load(SettingsPath);
+        if (stored != null) { xml.Add(new XElement("CompactRecordings", stored)); }
+        xml.Save(SettingsPath);
+
+        var settings = NewSettings();
+        Assert.Equal(expected, settings.CompactRecordings);
+        settings.CsvDelimiter = ";";
+        Assert.Equal(expected, NewSettings().CompactRecordings);
+    }
 }
