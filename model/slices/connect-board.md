@@ -1,0 +1,62 @@
+---
+schemaVersion: 1
+pattern: state-change
+swimlane: Experimenter → Board
+status: draft
+version: 1
+covers: show-connection, notice-lost-connection, show-boards-to-get-back, get-board-back
+---
+
+# Connect a board, and get it back
+
+A person chooses a board, and the app prepares it for use. Later the connection can be lost.
+The board has one stream and one set of channels for all programs. A stop from any of them ends the work of all.
+
+These rules say what the person sees and what the app may do. The rules about the board belong to daqifi-core:
+`INV-STREAM-1` (never end the work of another client unless the user asked), `INV-RECON-1` (the person wins over the automatic reconnect),
+`INV-RECON-2` (what a reconnect restores) and `INV-RECON-3` (a reconnect does not end a log).
+
+## Invariants
+
+- INV-CON-1 — If another client uses the board, a connect changes nothing until the person says yes. The question says what will end. No answer is a no.
+- INV-CON-2 — A connect that no person asked for (a hidden reconnect, a cable that comes back) never asks and never ends such work. It gives up and says why.
+- INV-CON-3 — A connect to a board that this app has already sends no command that changes the board.
+- INV-CON-4 — A connect that fails or is refused leaves the connections that the app had before.
+- INV-CON-5 — A refusal names its cause and one next step. The cause is one of: another program holds the port, another client holds the WiFi connection, the board is at work, no answer, or a different board. The two user interfaces name the same cause.
+- INV-CON-6 — The app sends settings only to the board that the person chose. The serial number decides, when it is known.
+- INV-CON-7 — The app shows a board as connected only while the link exists. It reports a loss one time, with the cause. A disconnect that the person asked for is not a loss.
+- INV-CON-8 — A board that comes back gets its channels, rate and names again. It never starts a stream or a recording by itself.
+
+## Scenarios
+
+| Given | When | Then |
+| --- | --- | --- |
+| The board is idle | The person connects | Connect. Ask nothing. |
+| The board streams to another client over WiFi | The person connects by USB | Send no stop. Ask: "Another program gets data from this board now. If you connect, that ends." |
+| The board records to its SD card | The person connects | Send no stop. Ask, and name the recording on the card. |
+| The person was asked | The answer is no, or the question closes | The board goes on. The app holds no connection to it. |
+| The person was asked, and waits 10 minutes | The answer is yes | Ask the board again who uses it. Then stop only the work that the question named. |
+| The board does not say who uses it | The person connects | Ask, and say that the app does not know. |
+| The board still streams to the link that this app opened, after a crash | The person connects | It is our own old stream. Stop it and connect. Ask nothing. |
+| An idle app lost its WiFi link, and a recording of another client began | The hidden reconnect finds the board | Send no stop. Report the loss and the reason. |
+| The app started a log on the card, and the cable came out | The cable comes back | Do not end the log. Say that the board still records, and let the person connect. |
+| A board is connected by USB and records | The person types its WiFi address | Say that the board is connected already. The recording goes on. |
+| Board A is connected | The person chooses to connect A by WiFi in its place, and that fails | A stays connected by USB. |
+| Another program has the USB port open | The person connects | Name that program, if the system tells. Send nothing. |
+| The person presses DISCONNECT | The link closes | Show no loss. |
+
+## The computer and the phone
+
+| Difference | Intended? |
+| --- | --- |
+| A new board starts with no channel on the computer, and with all analog inputs on the phone | Yes, the code says why (`ConnectDefault`). |
+| After a silence of a stream, the phone gives up earlier than the computer | Yes, the code says why. |
+| The computer connects a USB board again when its cable comes back. The phone does not | Not known: the documents state it and give no reason. |
+| When WiFi refuses the connection, the computer says that another app can hold it, and the phone says to check the network | An accident. It breaks INV-CON-5. |
+| To change to a new connection, the computer closes the old one first, and the phone closes it last | An accident. The computer breaks INV-CON-4. |
+
+## Open Questions
+
+- [ ] The question of INV-CON-1: offer "Stop it and connect" and "Cancel", with Cancel as the safe answer? Recommended: yes. "Connect and only watch" is not possible today: firmware 3.10.0 refuses the status query of a connect while it streams.
+- [ ] When the cable of a board that logs to its card comes back (INV-CON-2): leave it alone and show it as busy? Recommended: yes. Today the reconnect ends the log, and the notice says so afterwards.
+- [ ] Must a phone connect a USB board again when its cable comes back? Recommended: no, until a user asks for it. Write down that it is intended.

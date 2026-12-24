@@ -1,0 +1,58 @@
+---
+schemaVersion: 1
+pattern: state-change
+swimlane: Experimenter → Recording
+status: draft
+version: 1
+covers: show-import-result
+---
+
+# Import a log from the SD card
+
+The board recorded alone, often for days. The log on its card can be the only copy. The person brings it into the app, and then may erase the card.
+So a wrong "complete" is the worst answer that this workflow can give.
+
+Rules of daqifi-core: `INV-LOG-2` (a file operation never ends a log that runs) and `INV-LOG-3` (a download is complete, or it fails).
+
+## Invariants
+
+- INV-IMP-1 — An import never changes or deletes the log on the card.
+- INV-IMP-2 — An imported reading has the channel, name, scale, unit and time of its recording. If the app does not know one of them, it stores the plain fact (`AI5`, volts or raw counts) and says so. It never uses the settings that the app has now.
+- INV-IMP-3 — The app says "complete" only if the app now has each reading of the log. Each other result says what is missing: a part, nothing, or no import.
+- INV-IMP-4 — A part that stays in the app is in the list at once and has a mark. The mark stays until the person deletes the part or a complete import replaces it.
+- INV-IMP-5 — A cancel leaves nothing of that log in the app, and keeps the logs that were done before it. If the app cannot remove the part, it says so.
+- INV-IMP-6 — An import never changes another recording. A second import of the same log loses nothing.
+- INV-IMP-7 — An import and an action that replaces or closes the database do not run together: DELETE ALL, an update of the app, and quit. The one that comes second waits, asks or refuses.
+- INV-IMP-8 — IMPORT ALL goes on after a fault of one log. It stops when the board, the card or the storage of the app is the cause. It names each log that is not in the app.
+- INV-IMP-9 — Before the app deletes a log from the card, it says if that log is in the app: complete, in part, or not.
+
+## Scenarios
+
+| Given | When | Then |
+| --- | --- | --- |
+| The log is whole | The person imports it | Say complete, with the number of samples and channels. The log stays on the card. |
+| The last row is cut | The person imports it | Import the rest. Say that a part is missing. Mark the session. |
+| The log has no readings | The person imports it | Add nothing. Say that the log is empty. Do not say complete. |
+| The parser stops in the middle | One part is stored | Say that the import failed, and how much is saved. Show the marked part at once. |
+| The database cannot close the import | The samples are stored | Say that the import is not finished. Do not say complete. |
+| The person cancels at the second of three logs | | Keep the first. Leave nothing of the second. |
+| The channel AI5 had the name "Pump" at the start of the log, and has the name "Fan" now | The person imports it | The session has "Pump". |
+| Another computer started the log, so its names are not known | The person imports it | Use the plain channel names. Say that names and scales are not known. |
+| The log has no date in its name | The person imports it | Say that the start time is the time of the import. |
+| The disk of the computer gets full at log 3 of 40 | IMPORT ALL runs | Stop. Say why, and that 38 logs are not in the app. |
+| An import runs | The person quits | Ask. After a yes, the part that stays has its mark at the next start. |
+| The app has a part of the log only | The person deletes the log from the card | Say that the app has only a part. |
+
+## The computer and the phone
+
+| Difference | Intended? |
+| --- | --- |
+| The computer also imports a file from its disk. The phone does not | Not known: no text gives a reason. |
+| The computer shows the result in a window, and the phone in the page | Yes, the code says why. |
+| DELETE ALL replaces the database file on the computer, and deletes rows on the phone | Yes, the code says why. INV-IMP-7 is the same for both. |
+
+## Open Questions
+
+- [ ] What is the title for a log with no readings, and for an IMPORT ALL that imported nothing? Recommended: "Nothing to import" and "Nothing imported". Today a test pins "Import Complete".
+- [ ] Must a session with left-out rows keep a mark (INV-IMP-4)? Recommended: yes. Today the person reads it one time.
+- [ ] Must a quit ask while an import runs (INV-IMP-7)? Recommended: yes, as for a recording.

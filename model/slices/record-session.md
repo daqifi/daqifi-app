@@ -1,0 +1,63 @@
+---
+schemaVersion: 1
+pattern: state-change
+swimlane: Experimenter → Recording
+status: draft
+version: 1
+covers: start-recording, store-samples, show-recording, show-recordings-to-end, end-cut-recording, stop-recording, show-samples-to-save, save-last-samples, show-saved-recording
+---
+
+# Record a session
+
+A person starts a recording into the app, leaves the bench and trusts the result. One or more boards take part.
+A recording is what the app keeps in its database. A **log** on the SD card of the board is not a recording. Both words come from daqifi-core.
+
+`INV-STREAM-2` of daqifi-core refuses a start on a board that works for another client. `INV-STREAM-3` makes the channels of the board and the app agree at each start.
+
+## Invariants
+
+- INV-REC-1 — The recording exists in the database before a board gets the start. If it cannot be made, no board gets the start, and a live view that runs goes on.
+- INV-REC-2 — A refused start leaves the app as it was: REC is off, no empty recording stays, and the person reads the reason.
+- INV-REC-3 — A recording holds the channels that the app showed as on when it started, from each board that took part.
+- INV-REC-4 — While a recording runs, the app says when a board of it sends nothing, and when its samples cannot be stored.
+- INV-REC-5 — One board that refuses or goes away does not end the recording of the others. The app names that board. When no board is left, the recording ends. A board that comes back does not join it again.
+- INV-REC-6 — Each end of a recording keeps every complete frame that arrived before it: a stop, a lost board, a full disk, and the close of the app.
+- INV-REC-7 — A stop never overtakes a start. If a board does not confirm the stop, the recording still ends, and the app says that the board can still send.
+- INV-REC-8 — The app says "saved", with a count, only when the database has the samples. If it cannot confirm that, it says so. It does not say "not saved" about samples that are saved.
+- INV-REC-9 — A recording that something other than the person ended says so: at that time, or at the next start of the app.
+- INV-REC-10 — A recording into the app does not start on a disk that is almost full. It ends, with its samples saved, before the disk is full.
+- INV-REC-11 — Nothing deletes or changes a recording while it is written: not DELETE ALL, an update, or a second window.
+
+## Scenarios
+
+| Given | When | Then |
+| --- | --- | --- |
+| Two boards are connected and one refuses | The person starts | Record the other one. Name the board that is not in it, and why. |
+| Each board refuses | The person starts | REC is off, and Logged Data has no new entry. |
+| The database refuses the new recording | The person starts from a live view | The live view goes on. Say why nothing is recorded. |
+| A live view runs, and board B came back during it with its channels on | The person turns REC on | B records too. |
+| A recording runs | The database refuses writes for a minute, then works | Say that samples wait. Lose none. Take the message back when all are stored. |
+| A recording runs | The board goes away | Keep all complete frames. Say that the recording stopped early, and how many samples are saved. |
+| A recording runs | The disk has less than 50 MB free | End the recording, save it, and say why. |
+| A log goes to the card of the board | The disk of the computer is full | The log is not a recording into the app. Its rule is an open question. |
+| The person stops | The board does not confirm the stop | Save the recording. Say that the board can still send data. |
+| The person stops, and starts again before the first one is saved | The save of the first one ends | Each recording gets its own count. |
+| A recording runs | The system ends the app | Keep what is stored. At the next start, say that the recording was cut and what is saved. |
+| A recording runs | The person closes the app | Ask. After a yes, save the samples and then close. |
+
+## The computer and the phone
+
+| Difference | Intended? |
+| --- | --- |
+| REC off stops the stream on the computer when REC started it. The phone goes on with the live view | Yes, the code says so on both sides. |
+| The phone stops the board first and then closes the recording. The computer does it in the other order | The phone says why. The computer gives no reason. A stop on the computer leaves out the samples that are on their way. |
+| The computer looks at the free disk space. The phone does not | An accident: no text gives a reason. It breaks INV-REC-10. |
+| The computer reports a refused stop. The phone writes it only to its log and shows "Streaming stopped." | An accident. It breaks INV-REC-7. |
+| At the start, the computer deletes empty recordings after a crash. The phone hides them | No harm for the person. Leave it. |
+
+## Open Questions
+
+- [ ] Must a full disk of the computer refuse or stop a log on the card of the board? Recommended: no. The draft [#1581](https://github.com/daqifi/daqifi-app/pull/1581) waits for this answer.
+- [ ] Must the phone get the same disk rule as the computer (INV-REC-10)? Recommended: yes, with the same limits.
+- [ ] How soon must the app say that samples cannot be stored (INV-REC-4)? Recommended: after 10 seconds. Today it says so only after the stop.
+- [ ] Must a recording that was cut also carry a mark in the list (INV-REC-9)? Recommended: not now. One notice is enough, and [#1548](https://github.com/daqifi/daqifi-app/pull/1548) adds it.
