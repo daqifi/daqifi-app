@@ -863,6 +863,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
     [Theory]
     [InlineData("no package")]
     [InlineData("download failed")]
+    [InlineData("download timed out")]
     [InlineData("damaged package")]
     public async Task A_failed_wifi_step_says_that_the_main_firmware_is_installed(string failure)
     {
@@ -873,6 +874,8 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         _downloads.OnWifiDownload = failure switch
         {
             "download failed" => () => throw new HttpRequestException("rate limit exceeded"),
+            // As HttpClient reports its own timeout: an OperationCanceledException that no user asked for.
+            "download timed out" => () => throw new TaskCanceledException("The request timed out.", new TimeoutException()),
             "damaged package" => () => throw new InvalidDataException("End of Central Directory record could not be found."),
             _ => null,
         };
@@ -892,6 +895,30 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         Assert.Equal("3.9.0", harness.Device.DeviceVersion);
         Assert.Single(_host.Notifications, n => n.ActionText == FirmwareUpdateMessages.OpenWifiSettingsActionText);
         Assert.Equal(0, _host.UploadFirmwareProgress);
+    }
+
+    /// <summary>A Cancel by the user in the same download is not a failure: the run ends as canceled.</summary>
+    [Fact]
+    public async Task Cancel_during_the_wifi_download_ends_the_run_as_canceled()
+    {
+        using var harness = ConnectedDevice(versionBeforeFlash: "3.8.0");
+        harness.Device.Metadata = harness.Device.Metadata with { Capabilities = harness.Device.Metadata.Capabilities with { HasWincWifiModule = true } };
+        _host.SelectedDevice = harness.Device;
+        _downloads.LatestFirmwarePath = FirmwareFile();
+        var coordinator = CreateCoordinator(canFlashWifiModule: true);
+        _downloads.OnWifiDownload = () =>
+        {
+            coordinator.CancelUpload();
+            throw new TaskCanceledException();
+        };
+
+        await coordinator.UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Equal(1, _downloads.WifiDownloads);
+        Assert.Contains("Firmware update canceled.", _host.StatusWrites);
+        Assert.Empty(_host.ErrorMessages);
+        Assert.Empty(_host.SuccessMessages);
+        Assert.False(_host.HasErrorOccured);
     }
     #endregion
 

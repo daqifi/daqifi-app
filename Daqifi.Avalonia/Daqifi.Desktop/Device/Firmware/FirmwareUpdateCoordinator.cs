@@ -424,7 +424,8 @@ public class FirmwareUpdateCoordinator
             // The main firmware is installed by now, so a WiFi step that fails must not report the whole
             // update as failed: the user then flashed the main firmware a second time. The run goes on
             // and says at its end what is true of both. A failure that Core reports from the WiFi flash
-            // itself keeps its own text, with Core's recovery guidance.
+            // itself keeps its own text, with Core's recovery guidance. A timeout of the download is an
+            // OperationCanceledException too, so only the run's token says that the user canceled.
             var wifiStepFailed = false;
             if (!isManualUpload)
             {
@@ -432,7 +433,8 @@ public class FirmwareUpdateCoordinator
                 {
                     await UpdateWifiModuleAsync(serialStreamingDevice, cancellationToken);
                 }
-                catch (Exception ex) when (ex is not (OperationCanceledException or FirmwareUpdateException))
+                catch (Exception ex) when (ex is not FirmwareUpdateException
+                    && !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
                 {
                     wifiStepFailed = true;
                     _appLogger.Error(ex, "The WiFi module was not updated after the main firmware was installed");
