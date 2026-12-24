@@ -1523,7 +1523,13 @@ public class FirmwareUpdateCoordinator
         // FirmwareFailureClassifier.Report holds that decision, the log levels and the text. The
         // bootloader dialog (FirmwareDialogViewModel) calls the same method, so the two windows cannot
         // drift apart (issue #672).
-        var report = FirmwareFailureClassifier.Report(exception, _appLogger);
+        //
+        // Core says "re-run the firmware update". After the erase, the device and its UPDATE button are
+        // no longer in this window, so say where. The bootloader dialog is that place already.
+        var nextStep = exception.FlashCondition is Pic32FlashCondition.CleanBootloader or Pic32FlashCondition.PossiblyHalfFlashed
+            ? FirmwareUpdateMessages.InstallAgainFromFirmwareTab
+            : null;
+        var report = FirmwareFailureClassifier.Report(exception, _appLogger, nextStep);
 
         // Set only on the genuine-failure path. The flag is the host's "something went wrong"
         // state (UploadFirmwareAsync clears it at the start of every run), and raising it for an
