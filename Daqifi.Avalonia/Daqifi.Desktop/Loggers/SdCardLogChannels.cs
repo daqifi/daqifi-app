@@ -141,8 +141,7 @@ public sealed partial class SdCardLogChannelStore(string path)
     public SdCardLogChannels? Find(string serial, string fileName, Func<string, bool>? nameIsUnique = null)
     {
         var name = Path.GetFileName(fileName);
-        var stem = Path.GetFileNameWithoutExtension(name);
-        if (string.IsNullOrEmpty(stem))
+        if (string.IsNullOrEmpty(Path.GetFileNameWithoutExtension(name)))
         {
             return null;
         }
@@ -164,24 +163,22 @@ public sealed partial class SdCardLogChannelStore(string path)
         var folder = FolderOf(fileName);
 
         // The log's own record first: a log can have a name that only looks like the name of a part.
-        var own = FindLog(IsUnique(name), recorded => string.Equals(
-            stem, Path.GetFileNameWithoutExtension(recorded), StringComparison.OrdinalIgnoreCase));
-        if (own is not null || PartName().Match(name) is not { Success: true } part)
-        {
-            return own;
-        }
-
-        var recordingName = part.Groups[1].Value + part.Groups[2].Value;
-        return FindLog(IsUnique(name) && IsUnique(recordingName), recorded => string.Equals(
-            recordingName, Path.GetFileName(recorded), StringComparison.OrdinalIgnoreCase));
+        var recordingName = RecordingNameOf(name);
+        return FindLog(name, IsUnique(name))
+               ?? FindLog(recordingName, IsUnique(name) && IsUnique(recordingName));
 
         bool IsUnique(string logName) => nameIsUnique?.Invoke(logName) ?? true;
 
         // A record bound to this folder first, then a record by name alone when the name is unique.
-        // Newest first in each: a reused file name belongs to the latest log.
-        SdCardLogChannels? FindLog(bool unique, Func<string, bool> isLog) =>
-            Search(recorded => folder.Length > 0 && string.Equals(FolderOf(recorded), folder, StringComparison.OrdinalIgnoreCase) && isLog(recorded))
-            ?? (unique ? Search(recorded => FolderOf(recorded).Length == 0 && isLog(recorded)) : null);
+        // Newest first in each: a reused file name belongs to the latest log. The extension counts:
+        // the firmware keeps the one the log was started with, so another one is another log.
+        SdCardLogChannels? FindLog(string logName, bool unique) =>
+            (folder.Length > 0 ? Search(recorded => IsIn(recorded, folder, logName)) : null)
+            ?? (unique ? Search(recorded => IsIn(recorded, string.Empty, logName)) : null);
+
+        static bool IsIn(string recorded, string inFolder, string logName) =>
+            string.Equals(FolderOf(recorded), inFolder, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFileName(recorded), logName, StringComparison.OrdinalIgnoreCase);
 
         SdCardLogChannels? Search(Func<string, bool> isMatch)
         {
@@ -234,6 +231,12 @@ public sealed partial class SdCardLogChannelStore(string path)
         line.Split('\t') is [var s, var f, ..]
         && string.Equals(s, serial, StringComparison.Ordinal)
         && string.Equals(f, fileName, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The file name the recording of <paramref name="name"/> started with, when that is the name of a
+    /// split part; otherwise <paramref name="name"/> itself.
+    /// </summary>
+    internal static string RecordingNameOf(string name) => PartName().Replace(name, "$1$2");
 
     /// <summary>
     /// The name the firmware gives a split part: the recording's, with <c>-N</c> ahead of the extension.

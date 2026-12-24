@@ -908,7 +908,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
     /// <summary>
     /// Two folders hold the recording's name, or the part's (#1085), so the record can belong to either
-    /// recording. The part does not take it.
+    /// recording. The part does not take it, and is kept as raw counts like the first file.
     /// </summary>
     [Theory]
     [InlineData(FileName)]
@@ -927,7 +927,26 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
         var result = await Importer().ImportFromDeviceAsync(device, part);
 
-        Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
+        AssertKeptAsCountsBecauseOfTheName(result);
+    }
+
+    /// <summary>
+    /// Review of PR #1502: a CSV log and a binary log can have one name with two extensions. The record
+    /// of the CSV log is bound to the folder, but it is not the record of the binary log or its part.
+    /// </summary>
+    [Theory]
+    [InlineData("P001/log_20261205_101500.bin")]
+    [InlineData("P001/log_20261205_101500-1.bin")]
+    public async Task A_record_of_a_log_with_another_extension_is_not_used(string path)
+    {
+        _store.Bind(Serial, Path.ChangeExtension(path, ".csv"), new SdCardLogChannels([1], []));
+        _store.Record(Serial, FileName, new SdCardLogChannels([5], []));
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+
+        var result = await Importer().ImportFromDeviceAsync(device, path);
+
+        Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
+        Assert.All(ValuesOf(result.Session.ID, "AI5"), v => Assert.Equal(2.6, v, precision: 9));
     }
 
     /// <summary>A second record of the same log replaces the first; a bad line is skipped.</summary>

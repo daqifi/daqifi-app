@@ -328,15 +328,15 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 _channelStore.Bind(device.DeviceSerialNo, fileName, recordedChannels);
             }
 
-            // Two folders hold this name and neither record can be tied to this log (#1085, review
-            // of PR #1189). The values would be named AI0, AI1, ... and converted with the
+            // Two folders hold this name, or the name of the recording this is a part of, and neither
+            // record can be tied to this log (#1085, review of PR #1189). The values would be named AI0, AI1, ... and converted with the
             // calibration of those channels, which can be another channel's, so the volts would be
             // wrong and nothing would show it. Keep the raw counts instead, labelled as counts, and
             // say why. Not when the log names its channels, and not when it holds every channel:
             // then the position is the channel number.
             var sameNameElsewhere = false;
             if (recordedChannels is null
-                && !NameIsUnique(leafName)
+                && !(NameIsUnique(leafName) && NameIsUnique(SdCardLogChannelStore.RecordingNameOf(leafName)))
                 && logSession.AnalogChannelNumbers is null
                 && await AnalogWidthAsync(logSession, ct) is var observed and > 0
                 && observed != deviceConfig.AnalogPortCount)
