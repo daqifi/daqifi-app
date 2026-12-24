@@ -28,6 +28,27 @@ public sealed class SampleChunkCodecTests
         }
     }
 
+    /// <summary>The columns of the other channels are skipped, and nothing in them moves the wanted one.</summary>
+    [Fact]
+    public void One_channel_comes_back_without_the_others()
+    {
+        var encoder = new SampleChunkEncoder();
+        var decoder = new SampleChunkDecoder();
+        for (var seed = 0; seed < 200; seed++)
+        {
+            var written = RandomRows(new Random(seed));
+            var bytes = Encode(encoder, decoder, written);
+            var channels = written.Select(row => row.Channel).Distinct().ToArray();
+            foreach (var only in channels.Select(channel => new[] { channel }).Append(channels[..^(channels.Length / 2)]).Append([-5]))
+            {
+                var read = new List<(long, int, double)>();
+                decoder.Decode(bytes, only);
+                decoder.AddRowsTo(read, only);
+                Assert.True(written.Where(row => only.Contains(row.Channel)).Select(Bits).SequenceEqual(read.Select(Bits)), $"seed {seed}");
+            }
+        }
+    }
+
     [Fact]
     public void A_damaged_chunk_is_refused_and_never_read_as_other_samples()
     {
