@@ -73,7 +73,8 @@
                     <CheckBox IsChecked="{Binding PageIncludesBoard}" AutomationProperties.Name="{Binding PageBoardChoice}">
                         <TextBlock Text="{Binding PageBoardChoice}" TextWrapping="Wrap" FontSize="12"/>
                     </CheckBox>
-                    <TextBlock Text="{Binding PageLeavesOut}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource TextSecondary}"/>
+                    <TextBlock Text="{Binding PageLeavesOut}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource TextSecondary}"
+                               IsVisible="{Binding PageLeavesOut, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
                     <TextBlock Text="{Binding PageNameWarning}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource StatusAmber}"
                                IsVisible="{Binding PageNameWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
                     <TextBlock Text="{Binding PageSize}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource TextPrimary}"

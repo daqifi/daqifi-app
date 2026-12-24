@@ -122,6 +122,94 @@ public sealed class ExportDialogSharedPageTests : IDisposable
         Assert.Empty(Files);
     }
 
+    /// <summary>Before the recording is read, nobody knows what a name gives away or how large the file is.</summary>
+    [Fact]
+    public async Task The_page_cannot_be_exported_before_its_contents_show()
+    {
+        var session = Seed("Pump test " + SERIAL);
+        using var gate = new ManualResetEventSlim();
+        using var dialog = new ExportDialogViewModel(new BlockedContexts(_contexts, gate.Wait), session.ID, _ => session.Name)
+        {
+            ExportFilePath = Path.Combine(_root, "a.csv"), ExportAsPage = true,
+        };
+
+        Assert.False(dialog.ExportLoggingSessionsCommand.CanExecute(null));
+        Assert.Empty(dialog.PageLeavesOut);
+        await dialog.ExportLoggingSessionsCommand.ExecuteAsync(null);
+        Assert.Empty(Files);
+
+        dialog.ExportAsPage = false;
+        Assert.True(dialog.ExportLoggingSessionsCommand.CanExecute(null));
+        dialog.ExportAsPage = true;
+        gate.Set();
+        await dialog.PageContentsTask;
+        Assert.True(dialog.ExportLoggingSessionsCommand.CanExecute(null));
+        Assert.NotNull(dialog.PageNameWarning);
+    }
+
+    [Fact]
+    public async Task A_page_whose_contents_cannot_be_read_is_not_exported_and_promises_nothing()
+    {
+        var session = Seed("Pump test");
+        var broken = true;
+        using var dialog = new ExportDialogViewModel(
+            new BlockedContexts(_contexts, () => { if (broken) { throw new IOException("no disk"); } }), session.ID, _ => session.Name)
+        {
+            ExportFilePath = Path.Combine(_root, "a.csv"), ExportAsPage = true,
+        };
+        await dialog.PageContentsTask;
+
+        Assert.False(dialog.ExportLoggingSessionsCommand.CanExecute(null));
+        Assert.Contains("Could not read", dialog.PageContents);
+        Assert.Empty(dialog.PageLeavesOut);
+
+        broken = false;
+        dialog.ExportAsPage = false;
+        dialog.ExportAsPage = true;
+        await dialog.PageContentsTask;
+        Assert.True(dialog.ExportLoggingSessionsCommand.CanExecute(null));
+    }
+
+    /// <summary>
+    /// The session lists only AI0, and a row has another channel whose name is the serial number. In the first part of
+    /// the recording the dialog finds it. After that, the export finds it, and must not write before the user saw it.
+    /// </summary>
+    [Theory]
+    [InlineData(100)]
+    [InlineData(3 * SharedPageEncoder.ROWS_PER_PART)]
+    public async Task A_channel_that_the_session_does_not_list_shows_before_a_file_is_written(int row)
+    {
+        var session = Seed("Pump test", samples: 1);
+        using (var context = _contexts.CreateDbContext())
+        {
+            context.SessionDeviceMetadata.Single().Channels = SessionDeviceMetadata.SerializeChannels([new RecordedChannel("AI0", "AI0", false)]);
+            context.SaveChanges();
+            await context.Database.ExecuteSqlRawAsync(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {0}) "
+                + "INSERT INTO Samples (LoggingSessionID, Value, TimestampTicks, DeviceName, ChannelName, DeviceSerialNo, Color, Type) "
+                + "SELECT LoggingSessionID, 1, TimestampTicks + i * 100000, DeviceName, CASE i WHEN {0} THEN {1} ELSE ChannelName END, DeviceSerialNo, Color, Type "
+                + "FROM Samples, n", row, "Spare " + SERIAL);
+        }
+
+        using var dialog = await OpenAsync(session);
+        Assert.Equal(row == 100, dialog.PageNameWarning != null);
+        if (dialog.PageNameWarning == null)
+        {
+            await dialog.ExportLoggingSessionsCommand.ExecuteAsync(null);
+            Assert.False(dialog.ExportSucceeded);
+            Assert.Contains("did not show", dialog.ExportResultMessage);
+            Assert.Empty(Files);
+
+            dialog.RetryExportCommand.Execute(null);
+            await dialog.PageContentsTask;
+        }
+
+        Assert.Contains("Spare " + SERIAL, dialog.PageContents);
+        Assert.Contains("Spare " + SERIAL, dialog.PageNameWarning);
+        await dialog.ExportLoggingSessionsCommand.ExecuteAsync(null);
+        Assert.True(dialog.ExportSucceeded, dialog.ExportResultMessage);
+    }
+
     [Fact]
     public async Task The_file_type_moves_the_path_and_never_onto_a_file_that_exists()
     {
@@ -191,6 +279,15 @@ public sealed class ExportDialogSharedPageTests : IDisposable
         dialog.ExportAsPage = true;
         await dialog.PageContentsTask;
         return dialog;
+    }
+
+    private sealed class BlockedContexts(IDbContextFactory<LoggingContext> inner, Action before) : IDbContextFactory<LoggingContext>
+    {
+        public LoggingContext CreateDbContext()
+        {
+            before();
+            return inner.CreateDbContext();
+        }
     }
 
     private LoggingSession Seed(string name, int samples = 500, int? utcOffsetMinutes = null)

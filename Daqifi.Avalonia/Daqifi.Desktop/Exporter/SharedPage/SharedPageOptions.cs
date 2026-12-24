@@ -55,5 +55,8 @@ public sealed class SharedPageNotPossibleException(string reason) : IOException(
     public string Reason { get; } = reason;
 }
 
+/// <summary>The recording has a name that the user did not see before the export (<see cref="SharedPageContents.Covers"/>).</summary>
+public sealed class SharedPageNotShownException() : IOException("The recording has a name that the list of the contents did not show.");
+
 /// <summary>What <see cref="SharedPageWriter"/> wrote.</summary>
 public sealed record SharedPageResult(long Bytes, long Rows, long Samples);

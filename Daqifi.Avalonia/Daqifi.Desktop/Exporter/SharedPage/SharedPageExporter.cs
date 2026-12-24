@@ -26,13 +26,17 @@ public sealed class SharedPageExporter(IDbContextFactory<LoggingContext> context
     /// one step at the end, so a failure or a cancel leaves what was there before.
     /// </summary>
     /// <returns>What was written, or null when the session has no samples.</returns>
+    /// <param name="shown">What the user was told before. Null when nobody was told anything.</param>
     /// <exception cref="SharedPageTooLongException">The page got larger than the limit. No file is left.</exception>
+    /// <exception cref="SharedPageNotShownException">The page would have a name that is not in <paramref name="shown"/>. No file is left.</exception>
     public async Task<SharedPageResult?> ExportAsync(
         LoggingSession session, string path, bool includeBoard, bool replaceExisting,
-        IProgress<int>? progress = null, CancellationToken cancellationToken = default)
+        IProgress<int>? progress = null, SharedPageContents? shown = null, CancellationToken cancellationToken = default)
     {
         var source = Source(session, cancellationToken);
         if (source.Channels.Count == 0) { return null; }
+
+        CheckShown();
 
         // Beside the destination: the last step is then a rename, not a second copy.
         var name = Path.Combine(Path.GetDirectoryName(path) ?? string.Empty, "daqifi-exporting-" + Path.GetRandomFileName());
@@ -51,6 +55,7 @@ public sealed class SharedPageExporter(IDbContextFactory<LoggingContext> context
                 {
                     // As in the CSV export: a row has a channel that the session does not list.
                     source.ScanChannelsAgain(cancellationToken);
+                    CheckShown();
                     scratch.SetLength(0);
                     output.SetLength(0);
                     result = await Writer(source, session, includeBoard).WriteAsync(output, scratch, progress, cancellationToken).ConfigureAwait(false);
@@ -69,6 +74,11 @@ public sealed class SharedPageExporter(IDbContextFactory<LoggingContext> context
             Discard(scratchName);
             Discard(name);
         }
+
+        void CheckShown()
+        {
+            if (shown?.Covers(session.Name, source.Channels) == false) { throw new SharedPageNotShownException(); }
+        }
     }
 
     /// <summary>The size that the page will have; see <see cref="SharedPageWriter.EstimateBytesAsync"/>.</summary>
@@ -86,11 +96,19 @@ public sealed class SharedPageExporter(IDbContextFactory<LoggingContext> context
     }
 
     /// <summary>What the page of <paramref name="session"/> will say, for the export dialog. Null when it has no samples.</summary>
-    public async Task<SharedPageContents?> DescribeAsync(LoggingSession session, CancellationToken cancellationToken = default)
+    /// <param name="scanEveryRow">
+    /// True to find the channels in each row. That is slow for a long recording. Without it, a channel that the session
+    /// does not list and that starts late is not found, and <see cref="ExportAsync"/> then refuses to write.
+    /// </param>
+    public async Task<SharedPageContents?> DescribeAsync(
+        LoggingSession session, bool scanEveryRow = false, CancellationToken cancellationToken = default)
     {
         var source = Source(session, cancellationToken);
+        if (scanEveryRow) { source.ScanChannelsAgain(cancellationToken); }
         if (source.Channels.Count == 0 || source.FirstTimestampTicks() is not { } first) { return null; }
 
+        // First, because it can find a channel that the session does not list.
+        var bytes = await EstimateBytesAsync(source, session, cancellationToken).ConfigureAwait(false);
         var start = new DateTime(first);
         var stored = source.LoadDeviceMetadata();
         var boards = source.Channels
@@ -106,10 +124,9 @@ public sealed class SharedPageExporter(IDbContextFactory<LoggingContext> context
             session.Name,
             start,
             source.UtcOffsetAtStart(LocalZone) ?? TimeSpan.Zero,
-            source.Channels.Select(c => c.ChannelName).Distinct(StringComparer.Ordinal).ToList(),
-            source.Channels.Count,
+            source.Channels,
             boards,
-            await EstimateBytesAsync(source, session, cancellationToken).ConfigureAwait(false),
+            bytes,
             MaxBytes);
     }
 

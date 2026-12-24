@@ -538,6 +538,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     private async Task ExportLoggingSessions()
     {
         if (string.IsNullOrWhiteSpace(ExportFilePath) || ExportLocationError is not null) { return; }
+        if (ExportAsPage && !CanExportPage) { return; }
 
         IsPreparingExport = true;
         IsExporting = true;
@@ -811,12 +812,13 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         IsExportComplete = false;
         ExportProgress = 0;
         ExportResultMessage = null;
+        if (ExportAsPage && _pageContents == null) { PageContentsTask = ReadPageContentsAsync(); }
     }
 
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.CanExport
     private bool CanExport =>
         !string.IsNullOrWhiteSpace(ExportFilePath) && ExportLocationError is null && IsAverageQuantityValid
-        && !(ExportAsPage && IsPageTooLong);
+        && (!ExportAsPage || CanExportPage);
 
     /// <summary>
     /// Opens the export destination in the platform's file manager: the folder itself for a

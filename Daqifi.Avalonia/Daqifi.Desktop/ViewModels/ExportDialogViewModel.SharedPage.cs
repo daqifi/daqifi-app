@@ -25,6 +25,10 @@ public partial class ExportDialogViewModel
 
     private SharedPageContents? _pageContents;
     private string _noPageContents = READING;
+
+    /// <summary>True after an export found a name that <see cref="PageContents"/> did not have.</summary>
+    private bool _pageContentsNeedEveryRow;
+
     private SharedPageResult? _pageResult;
     private CancellationTokenSource? _pageContentsCts;
 
@@ -68,8 +72,11 @@ public partial class ExportDialogViewModel
         : (boards.Count == 1 ? "Also include the board's name and serial number: " : "Also include the names and serial numbers of the boards: ")
             + string.Join("; ", boards.Select(b => OneLine(b.Serial.Length == 0 ? b.Label : $"{b.Label}, {b.Serial}")));
 
-    /// <summary>What the file does not have. It does not speak of the board when a name in the file gives it away.</summary>
-    public string PageLeavesOut => PageIncludesBoard || PageNameWarning != null
+    /// <summary>
+    /// What the file does not have. Empty until the recording is read. It does not speak of the board when a name in
+    /// the file gives it away.
+    /// </summary>
+    public string PageLeavesOut => _pageContents == null ? string.Empty : PageIncludesBoard || PageNameWarning != null
         ? "Not in the file: network and WiFi details. A recording has none."
         : "Not in the file: the board's name and serial number, and network and WiFi details.";
 
@@ -86,6 +93,9 @@ public partial class ExportDialogViewModel
         : bytes > SharedPageOptions.MAIL_BYTES
             ? $"About {Megabytes(bytes)}. Too large for most e-mail: send it another way."
             : $"About {Megabytes(bytes)}. It opens in a browser, also without the internet.";
+
+    /// <summary>The page can only be exported after the user can see what is in it.</summary>
+    private bool CanExportPage => _pageContents is { IsTooLong: false };
 
     public bool IsPageTooLong => _pageContents?.IsTooLong == true;
 
@@ -129,25 +139,30 @@ public partial class ExportDialogViewModel
         StopReadingPageContents();
         var cts = _pageContentsCts = new CancellationTokenSource();
         var token = cts.Token;
+        _pageContents = null;
         _noPageContents = READING;
-        OnPropertyChanged(nameof(PageContents));
+        PageContentsChanged();
         try
         {
             // Not on the UI thread: it reads the first part of the recording.
             _pageContents = await Task.Run(async () =>
                 await GetLoggingSessionFromId(_sessionsIds[0]) is { } session
-                    ? await PageExporter().DescribeAsync(session, token)
+                    ? await PageExporter().DescribeAsync(session, _pageContentsNeedEveryRow, token)
                     : null, token);
             _noPageContents = "This recording has no samples.";
         }
         catch (OperationCanceledException) { return; }
         catch (Exception ex)
         {
-            // The export says what is wrong, if it is still wrong then.
             AppLogger.Instance.Warning(ex, "Could not read what the web page of the session will contain.");
-            _noPageContents = "Could not read the recording. The export tries it again.";
+            _noPageContents = "Could not read the recording, so a web page is not possible now. Choose the CSV file and then the web page to try again.";
         }
 
+        PageContentsChanged();
+    }
+
+    private void PageContentsChanged()
+    {
         foreach (var name in new[]
                  {
                      nameof(PageContents), nameof(PageBoardChoice), nameof(PageLeavesOut), nameof(PageNameWarning),
@@ -172,8 +187,19 @@ public partial class ExportDialogViewModel
     private async Task<bool> ExportPageAsync(LoggingSession session, string filepath, IProgress<int> progress, CancellationToken cancellationToken)
     {
         _pageResult = null;
-        _pageResult = await PageExporter().ExportAsync(
-            session, filepath, PageIncludesBoard, ReplaceConfirmed(filepath), progress, cancellationToken);
+        try
+        {
+            _pageResult = await PageExporter().ExportAsync(
+                session, filepath, PageIncludesBoard, ReplaceConfirmed(filepath), progress, _pageContents, cancellationToken);
+        }
+        catch (SharedPageNotShownException)
+        {
+            // Try again reads it again, and the user can look before the next export.
+            _pageContents = null;
+            _pageContentsNeedEveryRow = true;
+            throw;
+        }
+
         return _pageResult != null;
     }
 
@@ -185,6 +211,7 @@ public partial class ExportDialogViewModel
     private string? DescribePageFailure(Exception ex) => ex switch
     {
         SharedPageTooLongException => $"This recording is too long for one page: it would be more than {Megabytes(MaxPageBytes)}. No file was written. Export a CSV file.",
+        SharedPageNotShownException => "The recording has a name that the list did not show. No file was written. Try again, and look at the list first.",
         SharedPageNotPossibleException problem => $"This recording cannot be a web page. {problem.Reason} Export a CSV file.",
         _ => null,
     };
@@ -207,7 +234,7 @@ public partial class ExportDialogViewModel
     {
         var names = string.Join(", ", contents.ChannelNames.Take(LISTED_NAMES).Select(OneLine));
         var more = contents.ChannelNames.Count - LISTED_NAMES;
-        return (contents.ChannelCount == 1 ? "The name, input and unit of the channel: " : $"The names, inputs and units of the {contents.ChannelCount} channels: ")
+        return (contents.Channels.Count == 1 ? "The name, input and unit of the channel: " : $"The names, inputs and units of the {contents.Channels.Count} channels: ")
             + names + (more > 0 ? $" and {more} more" : "");
     }
 
