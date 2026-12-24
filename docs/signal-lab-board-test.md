@@ -24,6 +24,7 @@ Nobody can touch its inputs, so do the steps with these changes:
 | 3 | Do not use the table. AI0 has peaks at 29.5, 59, 88.5 and 180 Hz, each at most 0.1 Hz away. The largest is 0.9 V, at most 2 % away. DC is 2.5 V. |
 | 4 | Do not touch anything. AI4 goes from 1 V to 3 V for 1 second in each 10 seconds. Select AI4, and give the level 2 V. The picture comes in 10 seconds or less. Its edge has no bounce. |
 | 5, cursors | Put them on two tops of AI2 that are next to each other. It has 120 Hz, which is 8.33 ms, and a sample is there each 1 ms. So the time is 8 or 9 ms. |
+| 5, `AI0 - AI4` | Start the simulated board with `--scan-late --same 50` after the port: then the peak is at 31 %. With `--same 50` alone it is 0. |
 | 5, alarm | AI4 above 2 V. The notice comes in 10 seconds or less, and says 3.000 V. |
 | 6 | Record 30 seconds. In **LIMITS** and **CAPTURE** use AI4 with 2 V. There are 3 times. One more or one less is also right when AI4 is at 3 V as the recording starts or ends. |
 
@@ -74,7 +75,13 @@ generator, and not from the lab. Write down both numbers.
    - [ ] The time between them is 10 ms, and the rate 100 Hz.
 2. Add the math channel `AI0 - AI1`.
    - [ ] Its value is the difference of the two values in the list.
-3. Add an alarm: AI1 above 1.0 V, hysteresis 0.1 V. Touch the battery again.
+3. *With a generator only:* put the same sine of 50 Hz on AI0 and AI4 (a wire from one to the other), and turn AI4 on. Set 1,000 Hz.
+   Add the math channel `AI0 - AI4`, and look at its spectrum.
+   - [ ] The peak at 50 Hz is less than 1 % of the sine.
+   - [ ] If it is not, write down its height as a part of the sine. About 31 % means that AI0 is one sample older than AI4, as
+     [the firmware says that it can be](signal-lab-accuracy.md#the-moment-of-a-sample).
+   - [ ] Put the wire from AI8 to AI4, and look at `AI8 - AI4`: the peak at 50 Hz is less than 1 % of the sine.
+4. Add an alarm: AI1 above 1.0 V, hysteresis 0.1 V. Touch the battery again.
    - [ ] The notice comes at once, and says the highest value.
    - [ ] With the sound on, you hear it. With the notification on and another app in front, you see it.
 

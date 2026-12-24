@@ -34,6 +34,11 @@
                    FontSize="{DynamicResource FontSizeFootnote}"
                    Foreground="{DynamicResource TextSecondary}"
                    TextWrapping="Wrap"/>
+        <TextBlock Text="A signal above half of the sample rate shows as a false peak. A true peak stays where it is at another rate."
+                   AutomationProperties.AutomationId="SpectrumFalsePeaks"
+                   FontSize="{DynamicResource FontSizeFootnote}"
+                   Foreground="{DynamicResource TextSecondary}"
+                   TextWrapping="Wrap" Margin="0,2,0,0"/>
         <CheckBox Content="Highest value, not the mean" IsVisible="{Binding IsRecorded}"
                   IsChecked="{Binding IsPeakHold, Mode=TwoWay}"
                   FontSize="{DynamicResource FontSizeSmall}" Margin="0,8,0,0"/>
