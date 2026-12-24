@@ -1,3 +1,4 @@
+using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Helpers;
 using System.ComponentModel;
 using System.Reflection;
@@ -368,7 +369,7 @@ public sealed class MobileDeviceSheetTests : IDisposable
     /// log, so they are refused during a run, and a caller that does not ask CanExecute is refused too.
     /// </summary>
     [Fact]
-    public void A_run_locks_the_logging_mode_the_network_apply_and_reboot()
+    public async Task A_run_locks_the_logging_mode_the_network_apply_and_reboot()
     {
         var sheet = OpenSheet(ConnectionType.Usb);
         sheet.NetworkSettings.Ssid = "Lab";
@@ -391,7 +392,7 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.False(sheet.IsRebootConfirmationShown);
         Assert.Equal(MobileShellViewModel.LoggingModeLockedByRunMessage, _shell.SetLoggingMode(logToDevice: true));
         Assert.Equal(DeviceMode.StreamToApp, _device.Mode);
-        Assert.Equal(MobileShellViewModel.RebootLockedByRunMessage, _shell.RebootConnectedDevice());
+        Assert.Equal(MobileShellViewModel.RebootLockedByRunMessage, await _shell.RebootConnectedDeviceAsync());
         Assert.True(_shell.IsConnected);
 
         _shell.IsLoggingToDevice = false;
@@ -568,7 +569,9 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.True(_shell.IsConnected);
 
         sheet.RebootCommand.Execute(null);
-        sheet.ConfirmRebootCommand.Execute(null);
+        await ((IAsyncRelayCommand)sheet.ConfirmRebootCommand).ExecuteAsync(null);
+        // This device does not say whether it streams, so the sheet asks once more.
+        await ((IAsyncRelayCommand)sheet.ConfirmRebootCommand).ExecuteAsync(null);
 
         Assert.False(_shell.IsConnected);
         Assert.False(_shell.IsDeviceSheetOpen);

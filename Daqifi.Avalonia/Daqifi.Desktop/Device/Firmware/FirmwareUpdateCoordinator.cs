@@ -101,6 +101,13 @@ public class FirmwareUpdateCoordinator
     /// <summary>The policy this instance uses. Tests take the pause out.</summary>
     internal WifiChipInfoRetryOptions ChipInfoRetry { get; init; } = WifiChipInfoRetryOptions;
 
+    /// <summary>
+    /// Whether the device streams or logs for another program. A test whose device answers nothing
+    /// replaces it, so that it does not wait for the answer.
+    /// </summary>
+    internal Func<SerialStreamingDevice, CancellationToken, Task<OtherProgramUse>> AskOtherProgramUse { get; init; } =
+        (device, cancellationToken) => device.AskOtherProgramUseAsync(cancellationToken);
+
     // A test override of Core's PostWifiBridgeEntryDelay, the pace of the WiFi bridge
     // confirmation. Null in production: Core's default applies. Since Core 2.1.0 the update reads
     // the device back to confirm the USB-to-WINC bridge (daqifi-core#879) instead of waiting a
@@ -373,6 +380,23 @@ public class FirmwareUpdateCoordinator
             if (string.IsNullOrWhiteSpace(effectiveFirmwarePath) || !File.Exists(effectiveFirmwarePath))
             {
                 throw new FileNotFoundException("Firmware file path is invalid or does not exist.", effectiveFirmwarePath);
+            }
+
+            // The last step before the write, because a download can take long.
+            var otherProgram = await AskOtherProgramUse(serialStreamingDevice, cancellationToken);
+            if (otherProgram == OtherProgramUse.Possible
+                && !await _host.ConfirmFirmwareUpdateAsync(
+                    FirmwareUpdateConfirmTitle, AbstractStreamingDevice.UpdateWithoutAnswerQuestion, cancellationToken))
+            {
+                return;
+            }
+
+            if (otherProgram == OtherProgramUse.Known)
+            {
+                _appLogger.Warning($"No firmware update of {serialStreamingDevice.Name}: it streams or logs for another program.");
+                _host.HasErrorOccured = true;
+                _host.ShowFirmwareError(serialStreamingDevice.WhyInUse("The firmware update did not start."));
+                return;
             }
 
             // The status line is made from the report's State, in user words (issue #570). Core's

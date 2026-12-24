@@ -3,6 +3,7 @@ using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Services;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 
@@ -43,6 +44,12 @@ public sealed class DrawerReleasesParkedChannelTests
         }
     }
 
+    private sealed class SaysYes : IMessageBoxService
+    {
+        public Task<MessageBoxResult> ShowAsync(string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon) =>
+            Task.FromResult(MessageBoxResult.Yes);
+    }
+
     [Theory]
     [InlineData("disconnect", "SN-899-DISCONNECT")]
     [InlineData("reboot", "SN-899-REBOOT")]
@@ -53,7 +60,11 @@ public sealed class DrawerReleasesParkedChannelTests
         Daqifi.Desktop.App.InitializeMobile();
         var viewModel = new DaqifiViewModel(
             new NullDialogService(),
-            firmwareDownloadService: new FakeFirmwareDownloadService());
+            firmwareDownloadService: new FakeFirmwareDownloadService())
+        {
+            // Core holds the device, so it cannot say whether it streams, and the user is asked.
+            MessageBox = new SaysYes(),
+        };
 
         // Built in the test, not in a constructor: see ParkedChannelChangeTests.
         using var device = new DrawerBenchDevice { Name = "Nq1-899", DeviceSerialNo = serial, MacAddress = "" };
@@ -78,7 +89,7 @@ public sealed class DrawerReleasesParkedChannelTests
 
             if (command == "reboot")
             {
-                viewModel.RebootDeviceCommand.Execute(device);
+                await viewModel.RebootDeviceCommand.ExecuteAsync(device);
             }
             else
             {

@@ -107,7 +107,11 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
             canFlashWifiModule: canFlashWifiModule,
             readPostRestartVersion: readPostRestartVersion,
             // The WiFi-settings read after the write (issue #642) waits and asks for a reply too.
-            readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null));
+            readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null))
+        {
+            // The devices here answer nothing, so the real question would wait.
+            AskOtherProgramUse = (_, _) => Task.FromResult(Daqifi.Desktop.Device.OtherProgramUse.None),
+        };
 
     public void Dispose()
     {
