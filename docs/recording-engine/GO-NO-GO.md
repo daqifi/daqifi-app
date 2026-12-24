@@ -15,7 +15,8 @@ removes data that a user has today. Turn it on one release after the format, and
 
 | Question | Test | Result |
 | --- | --- | --- |
-| Does a crash lose samples? | `SIGKILL` at a random moment of a recording (rows, compact), a conversion, and a delete (rows, compact). 170 each, 850 in all. In 806 the work had not ended, and in 228 the end of the journal was also cut | 0 failures. Each sample that was reported as stored was there one time with its value, and the next recording worked |
+| Does a crash lose samples? | `SIGKILL` at a random moment of a recording (rows, compact), a conversion, and a delete (rows, compact): 170 each, 850 in all. In 800 the work had not ended | 0 failures. Each commit that the recording had reported was there, and each sample had its value. The next recording worked |
+| And a loss of power? | In 280 of the 850, the end of the journal was also cut | 0 failures. The last commits of a recording can be gone. What is left is correct, with no hole, and no other recording changed |
 | Does the app work with it? | The nine scripted app states of CI that store a recording, with the format on and all open storage PRs together: lose the device while it records, open, rename, search, delete, import, and an export that fails | All pass |
 | Do both formats give the same? | 500 random recordings (34 million samples): one to three devices, gaps, clocks that go back, channels that start late, infinite and very small values. Rows, compact and converted, through the list, the plot, the zoom, the range reader and four kinds of export | 37,000 comparisons, 0 differences other than the ones below |
 | Does it hold for a long recording? | 16 channels at 3,518 Hz with readers at the same time, then a check of each sample: 90 minutes at the real speed, and 8 hours of samples as fast as possible | 304 million and 1.62 billion samples, all correct. 0.87 and 0.88 bytes for each sample. The program used 113 MB at most at the real speed, and 416 MB in the fast one |
@@ -23,8 +24,8 @@ removes data that a user has today. Turn it on one release after the format, and
 | What does an older version do? | The storage code of 4.0.2 on a database with compact recordings: list, open, export, delete, record | It lists them and shows "Update DAQiFi to see this recording". No sample was lost, also after a delete there |
 | Does an export start and stop fast? (#1248) | 57 million samples. The time to more than 0 %, and to the end after a cancel at four moments | Compact: 0.1 s, cancel in 40 ms or less. Rows: 1.4 s, cancel in 86 ms or less. Rows from a version that stored no channel list: 17 s (the app says "Preparing"), cancel in 2 ms or less |
 
-A cut journal is what a loss of power can leave: the last writes are not on the disk. The app then loses
-the last commits, and nothing before them. That is the same in both formats.
+A cut journal is what a loss of power can leave: the last writes are not on the disk. Both formats lose the
+last commits then. This was made on a file, and not with a computer that lost its power.
 
 ## What the tests found, and what was corrected
 
