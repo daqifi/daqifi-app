@@ -966,7 +966,12 @@ public partial class ConnectionDialogViewModel : ObservableObject
         {
             connecting.Show(DeviceLabels.ForDiscovery(device));
             var result = await _connectDevice(device);
-            if (result.IsConnected) { continue; }
+            if (result.IsConnected)
+            {
+                // Out of the selection, for the same reason as in ConnectAsync.
+                if (device is SerialStreamingDevice serialDevice) { SelectedSerialDevices.Remove(serialDevice); }
+                continue;
+            }
 
             if (result.WasCancelledByUser)
             {
