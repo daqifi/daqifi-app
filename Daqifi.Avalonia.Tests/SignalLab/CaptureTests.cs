@@ -67,6 +67,10 @@ public sealed class CaptureTests : IDisposable
         Assert.Equal(isKnown ? hertz : double.NaN, frequency, 0.5);
     }
 
+    [Fact]
+    public void Detector_DoesNotFireOnASampleThatIsNotANumber() =>
+        Assert.Equal([3], All(new TriggerDetector(TriggerKind.Rising, 1, 0), [0, double.NaN, 0, 2]));
+
     /// <summary>The samples before and after the trigger are the right ones, and the edge is at zero.</summary>
     [Fact]
     public void Single_KeepsTheSamplesAroundTheEdge_AndStops()
