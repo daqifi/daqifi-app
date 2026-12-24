@@ -166,7 +166,7 @@ public partial class StorageMobileView : UserControl
             {
                 // An iPhone cannot connect a device by USB (#983): only a head with a USB connector can.
                 // The phone's one gate, so that a delete on the other half sees a running import.
-                var viewModel = new DeviceLogsViewModel(SessionStoreGate.Phone) { CanUseUsb = MobileUsbConnector.IsAvailable };
+                var viewModel = new DeviceLogsViewModel(SessionStoreGate.Phone) { CanUseUsb = MobileUsbConnector.IsAvailable, IsOnPhone = true };
                 viewModel.OpenSessionRequested += OpenImportedSession;
                 DeviceLogsHost.Content = new DeviceLogsMobileView { DataContext = viewModel };
                 _deviceLogsReady = true;
