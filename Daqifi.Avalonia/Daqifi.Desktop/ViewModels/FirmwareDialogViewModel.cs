@@ -271,6 +271,12 @@ public partial class FirmwareDialogViewModel : ObservableObject
         // (after any download) and released in the finally so discovery/holds always recover.
         IAsyncDisposable? flashLease = null;
 
+        // As in the device drawer's update: Core reports what a canceled flash left on the device only
+        // in the last state event of the run.
+        Pic32FlashCondition? endedFlashCondition = null;
+        void OnFlashStateChanged(object? sender, FirmwareUpdateStateChangedEventArgs e) =>
+            endedFlashCondition = e.FlashCondition;
+
         try
         {
             ErrorMessage = null;
@@ -302,6 +308,8 @@ public partial class FirmwareDialogViewModel : ObservableObject
             {
                 UploadFirmwareProgress = Math.Clamp((int)Math.Round(report.PercentComplete), 0, 100);
             });
+
+            _firmwareUpdateService.StateChanged += OnFlashStateChanged;
 
             // Hand this device off to the flasher right as the flash begins: the watcher pauses HID
             // discovery and releases THIS bootloader's hold (so the flasher can open it by path) while
@@ -341,6 +349,17 @@ public partial class FirmwareDialogViewModel : ObservableObject
         {
             _appLogger.Warning("Manual firmware upload canceled by user.");
             _appLogger.AddBreadcrumb("firmware", "Firmware update cancelled", Common.Loggers.BreadcrumbLevel.Warning);
+
+            if (endedFlashCondition == Pic32FlashCondition.ProgrammedNotConfirmed)
+            {
+                UploadCompleteNotice = FirmwareUpdateMessages.UpdateCanceled(Pic32FlashCondition.ProgrammedNotConfirmed);
+                IsUploadComplete = true;
+            }
+            // Not changed: the device is in firmware mode and in the list, as before the upload.
+            else if (endedFlashCondition is { } condition && condition != Pic32FlashCondition.NotChanged)
+            {
+                ErrorMessage = FirmwareUpdateMessages.UpdateCanceled(condition);
+            }
         }
         catch (FirmwareUpdateException ex)
         {
@@ -373,6 +392,8 @@ public partial class FirmwareDialogViewModel : ObservableObject
         }
         finally
         {
+            _firmwareUpdateService.StateChanged -= OnFlashStateChanged;
+
             // Release the device back to the watcher (re-grab on failure / drop on success) and resume
             // discovery, regardless of how the flash ended. Best-effort: a failure resuming the watcher
             // must not crash the command or mask the flash's own outcome (already recorded above).

@@ -847,6 +847,49 @@ public class FirmwareUpdateOutcomeTests : IDisposable
     }
     #endregion
 
+    #region 6. The result of a canceled update
+    /// <summary>
+    /// Core reports what a canceled flash left on the board in its last state event, not in the
+    /// exception. The status line goes away with the run, so without a dialog the user saw nothing:
+    /// not that the new firmware was already installed, and not how to get a board back that stays in
+    /// update mode. A cancel is not a failure, so the drawer's "did not complete" line stays off.
+    /// </summary>
+    [Theory]
+    [InlineData(Pic32FlashCondition.ProgrammedNotConfirmed, "The new firmware was already installed")]
+    [InlineData(Pic32FlashCondition.NotChanged, "power-cycle")]
+    [InlineData(Pic32FlashCondition.CleanBootloader, "has no firmware")]
+    [InlineData(Pic32FlashCondition.PossiblyHalfFlashed, "incomplete")]
+    public async Task A_canceled_update_says_what_is_on_the_device(Pic32FlashCondition condition, string expected)
+    {
+        using var harness = ConnectedDevice();
+        _host.SelectedDevice = harness.Device;
+        _host.FirmwareFilePath = FirmwareFile();
+        _updates.CancelPic32FlashWith(condition);
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Contains(expected, Assert.Single(_host.ErrorMessages), StringComparison.Ordinal);
+        Assert.False(_host.HasErrorOccured);
+        Assert.Empty(_host.SuccessMessages);
+        Assert.Empty(_logger.Errors);
+    }
+
+    /// <summary>A cancel before Core sent anything to the device has nothing to tell.</summary>
+    [Fact]
+    public async Task A_cancel_before_the_device_was_touched_shows_no_dialog()
+    {
+        using var harness = ConnectedDevice();
+        _host.SelectedDevice = harness.Device;
+        _host.FirmwareFilePath = FirmwareFile();
+        _updates.Pic32Failure = new OperationCanceledException();
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Empty(_host.ErrorMessages);
+        Assert.Empty(_host.SuccessMessages);
+    }
+    #endregion
+
     #region Helpers
     /// <summary>
     /// The full success dialog text when the WiFi settings are not known: the version paragraph

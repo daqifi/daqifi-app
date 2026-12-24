@@ -186,9 +186,20 @@ internal class FakeFirmwareUpdateService : IFirmwareUpdateService
 
     public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
 
-#pragma warning disable CS0067 // Part of the interface; nothing in the app or the tests uses it.
     public event EventHandler<FirmwareUpdateStateChangedEventArgs>? StateChanged;
-#pragma warning restore CS0067
+
+    /// <summary>
+    /// Makes the PIC32 flash end as Core ends a canceled one: it reports what the flash holds in the
+    /// last state event, and only then throws, with nothing about the flash in the exception.
+    /// </summary>
+    public void CancelPic32FlashWith(Pic32FlashCondition condition)
+    {
+        OnPic32Flash = () => StateChanged?.Invoke(this, new FirmwareUpdateStateChangedEventArgs(
+            FirmwareUpdateState.PreparingDevice,
+            condition == Pic32FlashCondition.CleanBootloader ? FirmwareUpdateState.Recovered : FirmwareUpdateState.Failed,
+            "PIC32 firmware update canceled.") { FlashCondition = condition });
+        Pic32Failure = new OperationCanceledException();
+    }
 
     /// <summary>Arms <see cref="Started"/> again, for a test that starts a second flash.</summary>
     public void ResetStarted() => Started = NewSignal();

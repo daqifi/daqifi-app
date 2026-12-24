@@ -308,6 +308,13 @@ public class FirmwareUpdateCoordinator
         // preamble used to run before opening the run therefore moved inside.
         var refreshReleasesAfterRun = false;
         var pic32Written = false;
+
+        // What a canceled flash left on the device. Core reports it only in the last state event of the
+        // run: the OperationCanceledException says nothing about it.
+        Pic32FlashCondition? endedFlashCondition = null;
+        void OnFlashStateChanged(object? sender, FirmwareUpdateStateChangedEventArgs e) =>
+            endedFlashCondition = e.FlashCondition;
+
         var cancellationToken = BeginUpload();
         try
         {
@@ -394,6 +401,7 @@ public class FirmwareUpdateCoordinator
                 // future HID device path doesn't exist yet, but its physical USB location is stable
                 // across the mode transition (issue #655). Passing it lets Core's post-reboot bootloader
                 // search target the exact physical device even if another bootloader is sitting held.
+                _firmwareUpdateService.StateChanged += OnFlashStateChanged;
                 await _firmwareUpdateService.UpdateFirmwareAsync(
                     coreDevice,
                     effectiveFirmwarePath,
@@ -477,6 +485,13 @@ public class FirmwareUpdateCoordinator
             _host.FirmwareUpdateStatusText = "Firmware update canceled.";
             _appLogger.Warning("Firmware update canceled by user.");
             _appLogger.AddBreadcrumb("firmware", "Firmware update cancelled", Common.Loggers.BreadcrumbLevel.Warning);
+
+            // The status line above goes away with the run. After Core has touched the device, the user
+            // must know what is on it. A cancel is not a failure, so HasErrorOccured stays down.
+            if (endedFlashCondition is { } condition)
+            {
+                _host.ShowFirmwareError(FirmwareUpdateMessages.UpdateCanceled(condition));
+            }
         }
         catch (FirmwareUpdateException ex)
         {
@@ -498,6 +513,7 @@ public class FirmwareUpdateCoordinator
         }
         finally
         {
+            _firmwareUpdateService.StateChanged -= OnFlashStateChanged;
             EndUpload();
             _host.DeviceBeingUpdated = null;
 
