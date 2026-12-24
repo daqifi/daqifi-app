@@ -4,7 +4,7 @@ pattern: state-change
 swimlane: Experimenter → Recording
 status: draft
 version: 1
-covers: start-recording, store-samples, show-recording, show-recordings-to-end, end-cut-recording, stop-recording, show-samples-to-save, save-last-samples, show-saved-recording
+covers: start-recording, store-samples, show-recording, notice-silent-board, notice-board-left, notice-full-disk, show-recordings-to-end, end-cut-recording, stop-recording, show-samples-to-save, save-last-samples, show-saved-recording
 ---
 
 # Record a session
@@ -41,10 +41,13 @@ Check a change against each entry.
 | Given | When | Then |
 | --- | --- | --- |
 | Two boards are connected and one refuses | The person starts | Record the other one. Name the board that is not in it, and why. |
+| Board A records, and board B refused the start | A goes away before its first frame | End the recording: no board of it is left. |
+| Boards A and B record, and B has sent nothing yet | A goes away | Go on with B. Name A. |
 | Each board refuses | The person starts | REC is off, and Logged Data has no new entry. |
 | The database refuses the new recording | The person starts from a live view | The live view goes on. Say why nothing is recorded. |
 | A live view runs, and board B came back during it with its channels on | The person turns REC on | B records too. |
 | A recording runs | The database refuses writes for a minute, then works | Say that samples wait. Lose none. Take the message back when all are stored. |
+| A recording runs, and the database works | The board sends nothing | Name the board as silent. Do not say that samples wait. |
 | A recording runs | The board goes away | Keep all complete frames. Say that the recording stopped early, and how many samples are saved. |
 | A recording runs | The disk has less than 50 MB free | End the recording, save it, and say why. |
 | A log goes to the card of the board | The disk of the computer is full | The log is not a recording into the app. Its rule is an open question. |
@@ -68,4 +71,4 @@ Check a change against each entry.
 - [ ] Must a full disk of the computer refuse or stop a log on the card of the board? Recommended: no. The draft [#1581](https://github.com/daqifi/daqifi-app/pull/1581) waits for this answer.
 - [ ] Must the phone get the same disk rule as the computer (INV-REC-10)? Recommended: yes, with the same limits.
 - [ ] How soon must the app say that samples cannot be stored (INV-REC-4)? Recommended: after 10 seconds. Today it says so only after the stop.
-- [ ] Must a recording that was cut also carry a mark in the list (INV-REC-9)? Recommended: not now. One notice is enough, and [#1548](https://github.com/daqifi/daqifi-app/pull/1548) adds it.
+- [ ] Must a recording that was cut also carry a mark in the list (INV-REC-9)? Recommended: not now. One notice is enough, and the app shows it now.

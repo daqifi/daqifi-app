@@ -49,6 +49,17 @@ differently today. [model.em](model.em) is the source of the picture. [../docs/i
 
 ## When to change the model
 
+The event model and the slices stay in step with the code: a pull request that changes one of the modelled workflows changes the model too.
+A pull request that does not is not finished, as with a missing test.
+
+| What the pull request does | What it changes here |
+| --- | --- |
+| Changes a rule, an end, a start, or what the person is told | The slice document |
+| Adds, removes or renames an event, a step or an actor, or a step needs a fact that no event gives it | [model.em](model.em), and the picture, which you render again |
+| Makes the code keep a rule, or break it, or renames a test that is named here | The row of the rule in [evidence.md](evidence.md) |
+
+The slices say what must be true. Where the code does not do that yet, the slice does not change to match it: evidence.md says "Partly" or "No".
+
 A change needs a slice document only when one of these is true:
 
 - It makes a rule, a scenario or an answered question wrong.

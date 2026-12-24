@@ -102,28 +102,73 @@ storyline "Record a session" after "Connect a board" {
   slice "Store Samples" {
     translation Board Stream
     command Store Samples note "slices/record-session.md" {
+      board
       frames
     }
-    event Samples Stored @Recording {
-      frames
+    oneof {
+      event Samples Stored @Recording {
+        board
+        frames
+      }
+      event Samples Kept Waiting @Recording {
+        board
+        reason assigned
+      }
     }
   }
 
   slice "Show Recording" {
-    view Recording State from "Recording Started", "Recording Refused", "Samples Stored" note "slices/record-session.md" {
+    view Recording State from "Recording Started", "Recording Refused", "Samples Stored", "Samples Kept Waiting" note "slices/record-session.md" {
       boards
       channels
       "boards left out"
       reason
-      "not stored" derived
+      "samples that wait" derived
     }
     ui Live Graph @Experimenter
   }
 
+  slice "Notice Silent Board" {
+    translation Stream Watch
+    command Report Silent Board note "slices/record-session.md" {
+      board
+    }
+    event Stream Went Quiet @Board {
+      board
+    }
+  }
+
+  slice "Notice Board Left" {
+    translation Board Watch
+    command Take Board Out note "slices/record-session.md" {
+      board
+      cause
+    }
+    event Board Left Recording @Recording {
+      board
+      cause
+    }
+  }
+
+  slice "Notice Full Disk" {
+    translation Disk Watch
+    command Report Disk Space note "slices/record-session.md" {
+      "free space"
+    }
+    event Disk Almost Full @Recording {
+      "free space"
+    }
+  }
+
+  slice "Recording State while it runs" {
+    view Recording State again from "Stream Went Quiet", "Board Left Recording"
+    ui Live Graph @Experimenter
+  }
+
   slice "Show Recordings To End" {
-    view Recordings To End from "Connection Lost", "Samples Stored" note "slices/record-session.md" {
+    view Recordings To End from "Recording Started", "Board Left Recording", "Disk Almost Full" note "slices/record-session.md" {
       "boards left" derived
-      "disk space" derived
+      cause derived
     }
   }
 

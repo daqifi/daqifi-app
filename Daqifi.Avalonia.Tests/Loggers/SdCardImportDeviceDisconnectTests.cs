@@ -175,7 +175,7 @@ public sealed class SdCardImportDeviceDisconnectTests : IDisposable
 
     /// <summary>
     /// INV-IMP-1 (model/slices/import-log.md): the log on the card can be the only copy, so an import
-    /// never asks the board to delete it. Not after a complete import, a cancel or a damaged file.
+    /// never asks the board to delete it. Not after a complete import, a cancel or a log that is cut at its end.
     /// </summary>
     [Theory]
     [InlineData("complete")]
@@ -195,7 +195,7 @@ public sealed class SdCardImportDeviceDisconnectTests : IDisposable
         {
             var result = WriteLog(name);
             if (end == "cancelled") { cts.Cancel(); }
-            if (end == "damaged") { File.WriteAllBytes(result.FilePath!, [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]); }
+            if (end == "damaged") { File.WriteAllBytes(result.FilePath!, File.ReadAllBytes(result.FilePath!)[..^3]); }
             return Task.FromResult(result);
         };
 
@@ -204,8 +204,16 @@ public sealed class SdCardImportDeviceDisconnectTests : IDisposable
             imported = await Importer().ImportFromDeviceAsync(device, FileName, progress: null, cts.Token));
 
         // Each case ended in its own way, so none of them passes only because the import did not run.
-        if (end == "cancelled") { Assert.IsAssignableFrom<OperationCanceledException>(failure); }
-        else { Assert.Equal(end == "complete", imported is { SessionPersisted: true, HasIncompleteData: false }); }
+        if (end == "cancelled")
+        {
+            Assert.IsAssignableFrom<OperationCanceledException>(failure);
+        }
+        else
+        {
+            Assert.Null(failure);
+            Assert.True(imported!.SessionPersisted);
+            Assert.Equal(end == "damaged", imported.HasIncompleteData);
+        }
 
         Assert.Empty(deleted);
     }
