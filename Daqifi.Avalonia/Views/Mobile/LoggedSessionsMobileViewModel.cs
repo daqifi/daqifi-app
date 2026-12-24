@@ -501,8 +501,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         && listed.Status == loaded.Status
         && listed.IsRecording == loaded.IsRecording
         && listed.AnalogValuesAreRawCounts == loaded.AnalogValuesAreRawCounts
+        && listed.UtcOffsetMinutes == loaded.UtcOffsetMinutes
         && listed.GapCount == loaded.GapCount
         && listed.MissingSeconds == loaded.MissingSeconds
+        && listed.SourceLogPath == loaded.SourceLogPath
+        && listed.SourceDeviceSerial == loaded.SourceDeviceSerial
         && listed.PreviousFirstSampleId == loaded.PreviousFirstSampleId
         && listed.PreviousLastSampleId == loaded.PreviousLastSampleId
         && DevicesOf(listed).SequenceEqual(DevicesOf(loaded));
@@ -543,14 +546,6 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
         var toExport = single is not null ? new[] { single } : Sessions.ToArray();
         if (toExport.Length == 0) { return; }
-
-        if (toExport.Any(SessionSaveState.IsStillSaving))
-        {
-            StatusMessage = single is not null
-                ? "Wait for this session to finish saving before exporting it."
-                : "Wait for the stopped session to finish saving before exporting all sessions.";
-            return;
-        }
 
         IsBusy = true;
         BusyMessage = "Exporting…";
@@ -670,12 +665,6 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     private async Task ShareSessionAsync(LoggingSession? session)
     {
         if (session is null || IsBusy || Sharer is not { } sharer) { return; }
-
-        if (SessionSaveState.IsStillSaving(session))
-        {
-            ReportShareFailure("Wait for this session to finish saving before sharing it.");
-            return;
-        }
 
         // Read before the export: the tap is what the popover must point at.
         var anchor = ShareAnchorResolver?.Invoke();
@@ -1248,6 +1237,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         try
         {
             await Task.Run(() => repo.DeleteSession(session));
+            GiveSpaceBack(repo);
             RemoveListed(session.ID);
             StatusMessage = "Session deleted.";
             OnPropertyChanged(nameof(HasSessions));
@@ -1271,6 +1261,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             IsBusy = false;
         }
     }
+
+    /// <summary>
+    /// Lets the background purge also make the database file smaller, when nothing writes (#1039). The
+    /// delete does not wait for it.
+    /// </summary>
+    private void GiveSpaceBack(SessionDataRepository repo) =>
+        _ = repo.WhenDeletedSamplesRemoved(
+            new DeletedSamplePurge.IdleStore(_sessionStore, static () => WhyLoggingBlocksDeleteAll() is not null));
 
     /// <summary>Refuses a one-session delete while logging is active, saying why on the status line.</summary>
     private bool RefusedWhileLogging()
@@ -1375,6 +1373,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 }
                 return succeeded;
             });
+
+            GiveSpaceBack(repo);
 
             foreach (var session in deleted) { RemoveListed(session.ID); }
             OnPropertyChanged(nameof(HasSessions));

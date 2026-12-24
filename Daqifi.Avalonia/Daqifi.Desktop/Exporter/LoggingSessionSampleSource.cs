@@ -330,6 +330,20 @@ public sealed class LoggingSessionSampleSource : ISampleSource
             .ToList();
     }
 
+    /// <summary>The <see cref="LoggingSession.UtcOffsetMinutes"/> of the session, from its row: the list can hand over an old copy.</summary>
+    internal TimeSpan? RecordedUtcOffset()
+    {
+        var minutes = _session.UtcOffsetMinutes;
+        if (_inMemorySamples == null)
+        {
+            using var context = _contextFactory.CreateDbContext();
+            minutes = context.Sessions.AsNoTracking().Where(s => s.ID == _session.ID).Select(s => s.UtcOffsetMinutes).FirstOrDefault();
+        }
+
+        // A value that no export can write, from a damaged row, is no offset.
+        return minutes is >= -14 * 60 and <= 14 * 60 ? TimeSpan.FromMinutes(minutes.Value) : null;
+    }
+
     /// <summary>
     /// The first time of the session that is a valid clock reading, or null when it has none. The
     /// session's time index gives it without a scan.
