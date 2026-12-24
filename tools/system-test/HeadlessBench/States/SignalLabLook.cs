@@ -2,6 +2,9 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
+using Daqifi.Avalonia.Services;
+using Daqifi.Avalonia.Views;
+using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
@@ -34,6 +37,7 @@ internal static partial class HeadlessBench
         var device = new ScriptedDevice(ScriptedSerial) { StreamingFrequency = LabRateHz };
         var channels = Enumerable.Range(0, 3).Select(IChannel (i) => device.AddAnalogInput(i)).ToArray();
         LabSender? sender = null;
+        CaptureLabOnPhone();
         try
         {
             ConnectScripted(shell, device);
@@ -97,6 +101,84 @@ internal static partial class HeadlessBench
             sender?.Stop();
             lab.IsOpen = false;
             EndScriptedRow(shell, "LAB-LOOK", device);
+        }
+    }
+
+    /// <summary>The phone view of the spectrum: upright, on its side, and beside a trace. No device: the
+    /// samples go to the lab of the phone shell as its stream gives them.</summary>
+    private static void CaptureLabOnPhone()
+    {
+        var phone = new MobileMainView();
+        var host = new Window { Width = 384, Height = 800, Content = phone };
+        host.Show();
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        var view = phone.FindControl<MobileShellView>("StreamView")!;
+        var shell = (MobileShellViewModel)view.DataContext!;
+        var device = new ScriptedDevice(ScriptedSerial);
+        var channels = Enumerable.Range(0, 3).Select(IChannel (i) => device.AddAnalogInput(i)).ToArray();
+        try
+        {
+            shell.ConnectedDeviceName = "Nyquist 1 E898";
+            shell.ConnectedDeviceDetail = "FW 3.9.1  •  192.168.1.30";
+            shell.IsConnected = true;
+            shell.IsStreaming = true;
+            foreach (var channel in channels)
+            {
+                shell.Series.Add(new ChannelSeries(channel.Name, ((Avalonia.Media.ISolidColorBrush)channel.ChannelColorBrush).Color.ToUInt32(), 1000));
+            }
+
+            shell.SignalLab.SetChannels(channels);
+            void Feed(long from, long to)
+            {
+                for (var frame = from; frame < to; frame++)
+                {
+                    for (var c = 0; c < channels.Length; c++)
+                    {
+                        var value = LookValue(c, frame);
+                        shell.Series[c].Append(value, frame / (double)LabRateHz, false);
+                        shell.SignalLab.Engine.Log(new DataSample
+                        {
+                            DeviceSerialNo = channels[c].DeviceSerialNo, ChannelName = channels[c].RecordedName, Value = value,
+                            TimestampTicks = 1 + frame * TimeSpan.TicksPerSecond / LabRateHz,
+                        });
+                    }
+                }
+            }
+
+            Feed(0, 1000);
+            PumpFor(TimeSpan.FromMilliseconds(500));
+            Capture(host, "lab-phone-0-trace");
+            var pill = view.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("labPill"));
+            pill.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Feed(1000, 7000);
+            var shown = PumpUntil(() => shell.SignalLab is { HasFrame: true, IsFilling: false }, TimeSpan.FromSeconds(10));
+            PumpFor(TimeSpan.FromMilliseconds(500));
+            foreach (var (width, height, name) in new[] { (384, 800, "upright"), (820, 360, "side"), (360, 640, "small") })
+            {
+                host.Width = width;
+                host.Height = height;
+                PumpFor(TimeSpan.FromMilliseconds(500));
+                var lab = view.GetVisualDescendants().OfType<SpectrumPhoneView>().Single();
+                var place = new Rect(lab.Bounds.Size).TransformToAABB(lab.TransformToVisual(host)!.Value);
+                var plot = lab.GetVisualDescendants().OfType<SpectrumPlot>().Single();
+                var fits = lab.IsEffectivelyVisible && new Rect(host.Bounds.Size).Contains(place) && plot.Bounds.Height >= 100;
+                Step(1, "LAB-LOOK", $"phone-{name}", shown && fits,
+                    $"{width} x {height}: the spectrum is {place.Width:F0} x {place.Height:F0} at {place.X:F0}, {place.Y:F0}; its plot is {plot.Bounds.Height:F0} px high",
+                    Capture(host, $"lab-phone-{name}"), 0);
+            }
+
+            shell.StallWarning = "No data for 21 s. Check the WiFi connection.";
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            var warning = view.FindControl<Border>("SpectrumNoData")!;
+            Step(1, "LAB-LOOK", "phone-no-data", warning.IsEffectivelyVisible && warning.Bounds.Width > 100,
+                $"the no-data warning shows over the spectrum: {warning.IsEffectivelyVisible}", Capture(host, "lab-phone-no-data"), 0);
+            shell.StallWarning = "";
+        }
+        finally
+        {
+            shell.IsStreaming = false;
+            shell.IsConnected = false;
+            host.Close();
         }
     }
 

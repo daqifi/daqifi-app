@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:views="clr-namespace:Daqifi.Avalonia.Views"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
+             xmlns:lab="using:Daqifi.SignalLab.Views"
              xmlns:converters="using:Daqifi.Desktop.Converters"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              x:Class="Daqifi.Avalonia.Views.MobileShellView"
@@ -491,6 +492,17 @@
 		<Style Selector="Button.plotPill:focus-visible /template/ Border#Pill">
 			<Setter Property="BorderBrush" Value="{DynamicResource TextPrimary}"/>
 		</Style>
+		<!-- The spectrum in place of the trace. A small window has room for REC and the result only. -->
+		<Style Selector="Button.labPill.on">
+			<Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+		</Style>
+		<!-- With no data there is no spectrum, and the strip needs its width for the no-data warning. -->
+		<Style Selector="Panel.labPillHost.noData:not(.on)">
+			<Setter Property="IsVisible" Value="False"/>
+		</Style>
+		<Style Selector="views|MobileShellView.tight Panel.labPillHost:not(.on)">
+			<Setter Property="IsVisible" Value="False"/>
+		</Style>
 		<!-- REC: neutral while a tap starts a recording, red while it records. -->
 		<Style Selector="Button.recToggle.recording">
 			<Setter Property="BorderBrush" Value="{DynamicResource StatusRed}"/>
@@ -865,9 +877,31 @@
 			<Panel x:Name="PlotArea" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}" Classes.firstUse="{Binding IsFirstUse}">
 				<!-- The plot draws its own text, so it takes the sizes from the tokens that follow the
 				     Android font size (#865). -->
-				<views:LivePlot x:Name="Plot" IsVisible="{Binding IsStreaming}"
+				<views:LivePlot x:Name="Plot"
 				                LegendFontSize="{DynamicResource FontSizeCaption}"
-				                AxisFontSize="{DynamicResource FontSizeFootnote}" />
+				                AxisFontSize="{DynamicResource FontSizeFootnote}">
+					<views:LivePlot.IsVisible>
+						<MultiBinding Converter="{x:Static BoolConverters.And}">
+							<Binding Path="IsStreaming" />
+							<Binding Path="!SignalLab.IsOpen" />
+						</MultiBinding>
+					</views:LivePlot.IsVisible>
+				</views:LivePlot>
+				<!-- The spectrum takes the place of the trace. The margin is the height of the REC row. -->
+				<Panel IsVisible="{Binding IsStreaming}">
+					<lab:SpectrumPhoneView DataContext="{Binding SignalLab}" IsVisible="{Binding IsOpen}"
+					                       MinHeight="200" Margin="0,0,0,48" />
+					<!-- The trace shows the no-data warning in its strip. The spectrum hides the trace. -->
+					<Panel IsVisible="{Binding SignalLab.IsOpen}" Margin="16,0,16,48">
+						<Border x:Name="SpectrumNoData" IsVisible="{Binding StallWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+						        HorizontalAlignment="Center" VerticalAlignment="Center" Padding="12,8" CornerRadius="8"
+						        Background="{DynamicResource SurfaceActive}"
+						        BorderBrush="{DynamicResource StatusAmber}" BorderThickness="1">
+							<TextBlock Text="{Binding StallWarning}" TextWrapping="Wrap" TextAlignment="Center"
+							           Foreground="{DynamicResource StatusAmber}" FontSize="{DynamicResource FontSizeLabel}" />
+						</Border>
+					</Panel>
+				</Panel>
 				<!-- REC (#597), at the right of the plot's bottom strip, beside the sample count. The
 				     legend strip is along the top, and nothing covers the traces (#796). During a stream
 				     it is a button (#1144): a tap records the running stream from that moment, and a tap
@@ -881,6 +915,15 @@
 				<!-- LIVE (#1230): a drag, a pinch or a long press on the plot holds it for a closer look.
 				     A tap here, or a double tap on the plot, goes back to the moving trace. In the REC
 				     row, so the sample count in the strip ends before it too. -->
+				<Panel Classes="labPillHost" Classes.on="{Binding SignalLab.IsOpen}"
+				       Classes.noData="{Binding StallWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+					<Button Classes="plotPill labPill" Classes.on="{Binding SignalLab.IsOpen}"
+					        IsVisible="{Binding IsStreaming}" Margin="0,0,6,0"
+					        Click="OnSpectrumTapped"
+					        AutomationProperties.Name="Spectrum">
+						<i:Icon Value="mdi-chart-bell-curve" FontSize="16" />
+					</Button>
+				</Panel>
 				<Button Classes="plotPill livePill" IsVisible="{Binding #Plot.IsFrozen}" Margin="0,0,6,0"
 				        Click="OnResumeLiveTapped"
 				        AutomationProperties.Name="Back to the live trace">
