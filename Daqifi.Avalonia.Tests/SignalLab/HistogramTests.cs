@@ -69,6 +69,15 @@ public class HistogramTests
         Assert.All(histogram.Counts.Take(histogram.Counts.Count - 1).Skip(1), c => Assert.Equal(20 * (int)Math.Round(steps), c));
     }
 
+    /// <summary>The rounding of a double at a million is not a converter step.</summary>
+    [Fact]
+    public void Histogram_FindsNoStep_InASmallSignalOnALargeValue()
+    {
+        var values = Signals.Sine(4096, 1000, 50.05, 0.001, dc: 1e6);
+        Assert.Equal(0, Histogram.FindStep(values, 0.002));
+        Assert.Equal(0.0001, Histogram.Build(values)!.BinWidth, 1e-12);
+    }
+
     [Fact]
     public void Histogram_FindsTheStep_WhenNoTwoSamplesAreOneStepApart()
     {

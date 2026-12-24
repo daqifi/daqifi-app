@@ -13,7 +13,7 @@ public static class LabFormat
         var (value, unit) = Math.Abs(hz) >= 1000 ? (hz / 1000, "kHz") : (hz, "Hz");
         // A peak is between two bins, and its place is good to about a tenth of one.
         var step = binWidthHz / 10 * (unit == "kHz" ? 1e-3 : 1);
-        var digits = step > 0 ? Math.Clamp((int)Math.Ceiling(-Math.Log10(step)), 0, 4) : 0;
+        var digits = step > 0 ? Math.Clamp((int)Math.Ceiling(-Math.Log10(step)), 0, 6) : 0;
         return $"{value.ToString("F" + digits, CultureInfo.CurrentCulture)} {unit}";
     }
 
@@ -22,7 +22,7 @@ public static class LabFormat
     {
         if (!double.IsFinite(value)) { return "—"; }
         var size = Math.Abs(value);
-        if (unit.Length == 0 && size is > 0 and < 0.1)
+        if (unit.Length == 0 && size is > 0 and < 1)
         {
             // Zeros at the end stay, so that the digits of a list are in line.
             return value.ToString(size < 1e-4 ? "0.000E+0" : "F" + (3 - (int)Math.Floor(Math.Log10(size))), CultureInfo.CurrentCulture);

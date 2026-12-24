@@ -65,6 +65,8 @@
          file on disk. Copied rather than embedded so the parser's file-path overload — the one
          the importer uses — is what gets exercised. -->
     <None Update="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- What numpy computed for the numbers of the signal lab. -->
+    <None Update="SignalLab\Reference\reference.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

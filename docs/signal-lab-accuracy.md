@@ -1,0 +1,116 @@
+# Signal lab: how exact the numbers are
+
+Each number of the signal lab was compared with a second calculation, made with numpy from textbook
+definitions. The reference is the true value of the test signal where there is one, not a second
+estimate. `ReferenceTests` does this again in each test run, and
+[its README](../Daqifi.Avalonia.Tests/SignalLab/Reference/README.md) says how to make the reference.
+
+All the signals are computed, not measured. The table is about the arithmetic of the app. The error of the
+converter, the amplifier and the clock of the board comes on top of it.
+
+## Results
+
+"Limit" is the largest error that the test accepts. It comes from the definition or from the promise in
+[signal-lab.md](signal-lab.md), and was not fitted to the result. The rate is 1 kHz unless the line says more.
+
+### Spectrum
+
+| Measurement | Signal | App | Reference | Error | Limit |
+| --- | --- | --- | --- | --- | --- |
+| Each bin, AC RMS, DC, bin width | tones and noise, 4 windows, 256 to 65,536 samples | | numpy.fft | < 1e-14 V | 1e-9 V |
+| The same, mean of 4 frames and peak hold | tones and noise | | numpy.fft | < 1e-14 V | 1e-9 V |
+| Frequency, worst place and phase | sine, Hann | | the sine | 0.0044 bin | 0.005 bin |
+| Amplitude, worst place and phase | sine, Hann | | the sine | 0.061 % | 0.1 % |
+| Frequency, worst | sine, Blackman-Harris / flat top | | the sine | 0.0001 / 0.0013 bin | 0.005 bin |
+| Amplitude, worst | sine, Blackman-Harris / flat top | | the sine | 0.0016 / 0.0017 % | 0.1 % |
+| Frequency, worst | sine, no window, near 0 Hz or half of the rate | | the sine | 0.28 bin | 0.4 bin |
+| Amplitude, worst | sine, no window | | the sine | 1.8 % | 2 % |
+| Small amplitude | 1 mV at 130.19 Hz next to 1 V, Blackman-Harris | 1.00001 mV, -63.01 dBV | 1 mV | 0.0001 dB | 0.5 dB |
+| Small frequency | the same | 130.18999 Hz | 130.19 Hz | 0.00001 Hz | 0.012 Hz |
+| Fundamental and 3rd harmonic | sine of 2 V, clipped at 1.5 V | 1.71141 V, 0.18422 V | Fourier integral | < 1e-6 V | 1 % |
+| Fundamental and 3rd harmonic | square, 1 V | 1.27323 V, 0.42440 V | 4/π, 4/3π | 0.00002 V | 1 % |
+| AC RMS | square / triangle, 1 V | 1.00000 / 0.57735 V | 1, 1/√3 | < 1e-6 V | 1 % |
+| Amplitude, DC | 1 V on 1.2 V, 12 bits, 5 V range | 1.00000 V, 1.20001 V | 1 V, 1.2 V | 0.000007 V | 0.0012 V |
+| Amplitude | 1 mV on 1,000,000 V | 1.00000 mV | 1 mV | < 1e-13 V | 1 % |
+| Amplitude | 1 nV | 1.00000 nV | 1 nV | < 1e-19 V | 1 % |
+| AC RMS | noise of 0.5 V, 200 frames | 0.5006 V | 0.5 V | 0.12 % | 1.5 % |
+| Peaks | a constant, 0 V to 1,000,000 V | none | none | | |
+| Recording, mean of frames | tone and noise with two gaps | 13 frames | numpy.fft | < 1e-9 V | 1e-9 V |
+| Recording at two rates | 6000 samples at 1 kHz, 4000 at 500 Hz | 77.70000 Hz | 77.7 Hz | < 1e-8 Hz | 0.05 Hz |
+| Sample rate | 3518 Hz | 3518.0001 Hz | 3518 Hz | 0.0001 Hz | 0.0003 Hz |
+| Sample rate | 1 kHz, times with 30 % jitter | 999.984 Hz | 1000 Hz | 0.016 Hz | 0.073 Hz |
+
+### Statistics, histogram, cursors
+
+| Measurement | Signal | Error | Limit |
+| --- | --- | --- | --- |
+| Mean, standard deviation, RMS | 18 signals: 1 to 204,800 samples, 1 nV to 1,000,000 V, 12 and 16 bits | < 1e-13 V | 1e-12 of the range |
+| Minimum, maximum, peak-to-peak | the same | 0 | the last two digits |
+| Counts of the histogram | noise, 12-bit and 16-bit noise, clipped sine, 1 mV on 1,000,000 V | 0 | 0 |
+| Values, difference, mean, RMS, peak-to-peak between cursors | noisy sine with a gap, 5 places | < 1e-15 V | 1e-12 V |
+
+The standard deviation divides by n − 1. For one sample the app shows 0.
+
+### Capture, trigger, alarm, math
+
+| Measurement | Signal | App | Reference | Error | Limit |
+| --- | --- | --- | --- | --- | --- |
+| Frequency | sine, 50.05 Hz, 1000 samples | 50.04997 Hz | 50.05 Hz | 0.00003 Hz | 0.0002 Hz |
+| Frequency | sine, 320.7 Hz (3.1 samples in a cycle) | 320.75 Hz | 320.7 Hz | 0.05 Hz | 0.64 Hz |
+| Frequency | sine of 10.37 Hz with 5 % noise | 10.390 Hz | 10.37 Hz | 0.02 Hz | 0.08 Hz |
+| Time zero | sine, 50.05 Hz, level near its top | | true crossing | 0.017 ms | 0.035 ms |
+| Trigger places, 12 cases | noisy, 12-bit and pulse signals | | direct search | 0 | 0 |
+| Alarm count and extreme, 12 cases | the same | up to 625 | direct search | 0 | 0 |
+| 25 formulas of 40 samples each | functions, powers, division by 0 | | numpy | < 3e-16 | 1e-12 |
+| Text of a value | 1 nV to 100 MV, both signs, with and without a unit | 4 digits | the value | half of the last digit | half of the last digit |
+
+## What the numbers do not tell
+
+**Spectrum**
+
+- **A sine needs some cycles in the frame.** Below 3 bins (4 with Blackman-Harris, 5 with flat top) the app
+  shows `< limit` and no amplitude. The same number of bins below half of the sample rate it shows `> limit`.
+  A longer length moves both limits.
+- **The list of peaks and the pointer show two different things.** The list computes the true height of the
+  sine between two bins. The pointer shows the height of one bin, which for a sine half way between two bins
+  is lower: 1.4 dB with Hann, 0.8 dB with Blackman-Harris, 0.01 dB with flat top, 3.9 dB with no window.
+- **dBV is of the RMS value.** A sine of 1 V has a peak of 1.000 V and -3.0 dBV.
+- **Two sines need space.** When they are 2 bins apart or less (4 with Blackman-Harris, 5 with flat top), the
+  app shows one peak, and its numbers are of both together. Up to twice that distance they still change each
+  other's numbers.
+- **A peak must be 13 dB above the noise.** A smaller one is in the curve and not in the list.
+- **A small peak next to a marked one can be false.** With Blackman-Harris and flat top, a sine that is too
+  slow or too fast can add a peak that is 86 dB or more below it.
+- **Clipping, squares and triangles have harmonics.** They are real parts of the signal. Those above half of
+  the sample rate come back at wrong, lower frequencies, and nothing in the samples shows that.
+- **One frame of noise is an estimate.** The AC RMS of one frame of 4096 samples varies by 1.5 %. The mean of
+  more frames is better.
+- **AC RMS of a single pulse depends on its place in the frame**, because a window gives less weight to the
+  ends. At the end of the frame it can be 0. The histogram has the exact RMS of each sample.
+- **No window is not for frequencies.** Without a window the frequency can be wrong by 0.3 bin near 0 Hz.
+- **Two parts of a recording with rates that differ by less than 0.5 %** are put together with one rate.
+
+**Statistics**
+
+- They are of the samples and not of whole cycles. The mean of a sine of 1 V over 2.5 cycles is not 0 V.
+- The curve in the histogram is a density times the width of a bin. When the noise is smaller than a bin, its
+  top is higher than the bar: up to 17 % more at a deviation of half a bin.
+
+**Capture**
+
+- The frequency needs three samples in each cycle. With fewer the app shows `—`. Use the spectrum there.
+- The time zero is on a straight line between two samples. With 20 samples in a cycle the error is below
+  0.04 of a sample.
+
+**Math channels**
+
+- **Known error: a product of two large whole numbers is wrong.** `100000 * 100000 * AI0` computes
+  `1410065408 * AI0`, because the formula library uses 32 bits for whole numbers, and there is no message.
+  Write one of them with a point (`100000.0 * 100000 * AI0`) or start with the channel
+  (`AI0 * 100000 * 100000`). The SCALING box of a channel has the same reader and the same error.
+
+## What is not tested here
+
+- The curve of the normal distribution and the places of lines and labels on the screen: read, not measured.
+- Recordings of more points than the plot holds, whose numbers have a `≈`.
+- A real board.

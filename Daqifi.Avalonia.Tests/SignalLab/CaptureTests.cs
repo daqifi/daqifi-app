@@ -55,6 +55,22 @@ public sealed class CaptureTests : IDisposable
     public void Frequency_OfHalfACycle_IsNotKnown() =>
         Assert.True(double.IsNaN(CycleTiming.Frequency([0, 1, 2], [0, 1, 0], 0.5, 0)));
 
+    /// <summary>Some of the cycles have no sample past the hysteresis. This gave 368 Hz for a sine of 450 Hz.</summary>
+    [Theory]
+    [InlineData(320.7, true)]
+    [InlineData(450.3, false)]
+    [InlineData(499.9, false)]
+    public void Frequency_WithFewerThanThreeSamplesInACycle_IsNotKnown(double hertz, bool isKnown)
+    {
+        double[] seconds = [.. Enumerable.Range(0, 1000).Select(n => n / 1000.0)];
+        var frequency = CycleTiming.Frequency(seconds, Signals.Sine(1000, 1000, hertz, 1), 0, 0.4);
+        Assert.Equal(isKnown ? hertz : double.NaN, frequency, 0.5);
+    }
+
+    [Fact]
+    public void Detector_DoesNotFireOnASampleThatIsNotANumber() =>
+        Assert.Equal([3], All(new TriggerDetector(TriggerKind.Rising, 1, 0), [0, double.NaN, 0, 2]));
+
     /// <summary>The samples before and after the trigger are the right ones, and the edge is at zero.</summary>
     [Fact]
     public void Single_KeepsTheSamplesAroundTheEdge_AndStops()
