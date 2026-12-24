@@ -12,18 +12,21 @@ using static RecordingBench.Measure;
 
 // usage: <typical|scaled|wide|random> <minutes> [export|long|convert]
 // "convert" measures the conversion of an existing recording to the compact format, and the removal of its rows.
+// Or "kills" or "compare": see Proof.cs.
 // "long" is for one hour: one exact picture, an export, and no wait for the purge, which takes 20 minutes.
 const string Serial = "9090539562006014104";
 // RECORDING_BENCH_COMPACT=1 stores in the compact format, as the app does with its setting on.
 var inChunks = Environment.GetEnvironmentVariable("RECORDING_BENCH_COMPACT") == "1";
 var Id = inChunks ? "app-compact" : "A";
-var set = args[0];
-var minutes = double.Parse(args[1], CultureInfo.InvariantCulture);
 var root = Environment.GetEnvironmentVariable("RECORDING_BENCH_DIR") ?? throw new InvalidOperationException("Set RECORDING_BENCH_DIR.");
 if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DAQIFI_DATA_DIR")))
 {
     throw new InvalidOperationException("Set DAQIFI_DATA_DIR to a temporary folder. The app code must not open the real one.");
 }
+
+if (RecordingBench.Today.Proof.Run(args, root)) { return; }
+var set = args[0];
+var minutes = double.Parse(args[1], CultureInfo.InvariantCulture);
 
 var folder = Path.Combine(root, $"A-{set}-{minutes}-{Environment.ProcessId}");
 Directory.CreateDirectory(folder);
