@@ -333,6 +333,7 @@ internal static class SampleChunkStore
     /// </summary>
     internal static (long Chunks, long Rows, long LastId) CopyState(DbConnection connection, int sessionId)
     {
+        if (!Exists(connection)) { return default; }
         using var command = Command(
             connection, $"SELECT COUNT(*), COALESCE(SUM(Rows), 0), COALESCE(MAX(ID), 0) FROM {ChunkTable} WHERE LoggingSessionID = @copy",
             ("@copy", CopyId(sessionId)));
@@ -350,6 +351,20 @@ internal static class SampleChunkStore
         Run(connection,
             $"DELETE FROM {ChannelTable} WHERE LoggingSessionID = @copy; DELETE FROM {ChunkTable} WHERE LoggingSessionID = @copy",
             ("@copy", CopyId(sessionId)));
+        transaction.Commit();
+    }
+
+    /// <summary>Removes each copy that a conversion left, for when nothing goes on with them.</summary>
+    internal static void DeleteCopies(DbConnection connection)
+    {
+        if (!Exists(connection)) { return; }
+        using (var any = Command(connection, $"SELECT EXISTS (SELECT 1 FROM {ChannelTable} WHERE LoggingSessionID < 0)"))
+        {
+            if (any.ExecuteScalar() is not (long and not 0)) { return; }
+        }
+
+        using var transaction = connection.BeginTransaction();
+        Run(connection, $"DELETE FROM {ChannelTable} WHERE LoggingSessionID < 0; DELETE FROM {ChunkTable} WHERE LoggingSessionID < 0");
         transaction.Commit();
     }
 

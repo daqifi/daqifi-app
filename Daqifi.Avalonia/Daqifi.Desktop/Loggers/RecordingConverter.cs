@@ -17,6 +17,9 @@ internal enum ConversionResult
     /// <summary>It is in the compact format.</summary>
     AlreadyCompact,
 
+    /// <summary>The app needed the database. The recording did not change, and the next call goes on with its copy.</summary>
+    Paused,
+
     /// <summary>It is not there, it has no saved end, or something writes to it or converts it.</summary>
     NotFinished,
 
@@ -28,18 +31,20 @@ internal enum ConversionResult
 }
 
 /// <summary>
-/// Moves one finished recording from rows of <c>Samples</c> to <see cref="SampleChunkStore"/>. <b>Nothing in the
-/// app calls this.</b> The user decides if existing recordings are ever converted.
+/// Moves one finished recording from rows of <c>Samples</c> to <see cref="SampleChunkStore"/>. Only
+/// <see cref="OldRecordings"/> calls it, and only when the user turned that on: the user decides if existing recordings
+/// are ever converted.
 /// </summary>
 /// <remarks>
 /// <para><b>Order.</b> It makes a copy beside the recording, reads the copy back and compares each sample. One
 /// transaction then makes the copy the recording. The rows of <c>Samples</c> go only after that commit, in the
 /// background (<see cref="DeletedSamplePurge"/>). Until then every reader uses the rows, and after it the chunks.</para>
-/// <para><b>Stop.</b> It can end at any moment. Before the last transaction, the recording did not change,
-/// and the next call removes the copy and starts again. After it, the start of the app goes on with the removal of the rows.</para>
+/// <para><b>Stop.</b> It can end at any moment. Before the last transaction, the recording did not change. The copy
+/// then has the first rows of the recording, because each part of it is one transaction. The next call writes only the
+/// rows after them, but compares all. A copy that is not the same goes, and the next one starts at the first row. After the last
+/// transaction, the start of the app goes on with the removal of the rows.</para>
 /// <para><b>Lock.</b> Each part of the copy has a short transaction, so a recording or an import can write between two.</para>
-/// <para><b>Before this is turned on.</b> DELETE ALL must cancel it and wait for it, as it does with
-/// <see cref="DeletedSamplePurge.Stop"/>. An older build that opens the database while the rows are
+/// <para><b>Before this is turned on.</b> An older build that opens the database while the rows are
 /// removed lists the recording with only the rows that are left. The file does not get smaller, because SQLite keeps
 /// the free pages for new recordings (#1039).</para>
 /// </remarks>
@@ -47,6 +52,8 @@ internal sealed class RecordingConverter(IDbContextFactory<LoggingContext> conte
 {
     /// <summary>The largest size of a sample in a chunk is about 9 bytes, and the write-ahead log has each one a second time.</summary>
     internal const int BytesNeededPerSample = 20;
+
+    private const string PauseProblem = "the app needs the database";
 
     private const string SameRecording =
         "SELECT EXISTS (SELECT 1 FROM Sessions WHERE ID = @session AND RecordingId = @recording AND SampleCount = @count AND Status = @status)";
@@ -59,7 +66,10 @@ internal sealed class RecordingConverter(IDbContextFactory<LoggingContext> conte
 
     /// <exception cref="OperationCanceledException">It was cancelled. The recording did not change.</exception>
     /// <exception cref="Exception">A read or a write failed. The recording did not change.</exception>
-    internal ConversionResult Convert(int sessionId, CancellationToken cancellationToken)
+    /// <param name="sessionId">The recording.</param>
+    /// <param name="cancellationToken">Stops it and removes the copy.</param>
+    /// <param name="mustPause">Asked after each part. True stops it and keeps the copy (<see cref="ConversionResult.Paused"/>).</param>
+    internal ConversionResult Convert(int sessionId, CancellationToken cancellationToken, Func<bool>? mustPause = null)
     {
         using var context = contexts.CreateDbContext();
         var session = context.Sessions.AsNoTracking().FirstOrDefault(s => s.ID == sessionId);
@@ -71,7 +81,13 @@ internal sealed class RecordingConverter(IDbContextFactory<LoggingContext> conte
         context.Database.OpenConnection();
         var connection = (SqliteConnection)context.Database.GetDbConnection();
         if (SampleChunkStore.Holds(connection, sessionId)) { return ConversionResult.AlreadyCompact; }
-        if (FreeSpace(connection.DataSource) < session.SampleCount * BytesNeededPerSample) { return ConversionResult.NotEnoughSpace; }
+        var copied = SampleChunkStore.CopyState(connection, sessionId).Rows;
+        if (FreeSpace(connection.DataSource) < (session.SampleCount - copied) * BytesNeededPerSample)
+        {
+            // Not even a copy from before must stay: it uses the space that is missing.
+            if (copied > 0) { DeleteCopy(connection, sessionId); }
+            return ConversionResult.NotEnoughSpace;
+        }
 
         // A reader of a database in another mode blocks each writer, so also the copy.
         using (var mode = SampleChunkStore.Command(connection, "PRAGMA journal_mode"))
@@ -80,8 +96,7 @@ internal sealed class RecordingConverter(IDbContextFactory<LoggingContext> conte
         }
 
         var copyId = SampleChunkStore.CopyId(sessionId);
-        var isDone = false;
-        SampleChunkStore.DeleteCopy(connection, sessionId);
+        var keepsCopy = false;
         try
         {
             // One snapshot for the copy and the comparison.
@@ -91,7 +106,22 @@ internal sealed class RecordingConverter(IDbContextFactory<LoggingContext> conte
             (long, long, long) compared;
             using (readConnection.BeginTransaction(deferred: true))
             {
-                if (Copy(readConnection, connection, session, copyId, out compared, cancellationToken) is { } problem)
+                var problem = Copy(readConnection, connection, session, copyId, out compared, mustPause, cancellationToken);
+                if (problem is not null and not PauseProblem && copied > 0)
+                {
+                    // It can be of a recording that had this ID before, or of a window that wrote it at the same time.
+                    logger.Information($"The copy of recording {sessionId} from before cannot be used ({problem}). It starts again.");
+                    SampleChunkStore.DeleteCopy(connection, sessionId);
+                    problem = Copy(readConnection, connection, session, copyId, out compared, mustPause, cancellationToken);
+                }
+
+                if (problem == PauseProblem)
+                {
+                    keepsCopy = true;
+                    return ConversionResult.Paused;
+                }
+
+                if (problem is not null)
                 {
                     if (!IsSame(connection, session)) { return ConversionResult.NotFinished; }
                     logger.Warning($"Recording {sessionId} was not converted: {problem}");
@@ -112,12 +142,12 @@ internal sealed class RecordingConverter(IDbContextFactory<LoggingContext> conte
                 SampleChunkStore.UseCopy(connection, sessionId);
                 DeletedSamplePurge.RecordPending(connection, transaction, sessionId);
                 transaction.Commit();
-                isDone = true;
+                keepsCopy = true; // it is the recording
             }
         }
         finally
         {
-            if (!isDone) { DeleteCopy(connection, sessionId); }
+            if (!keepsCopy) { DeleteCopy(connection, sessionId); }
         }
 
         logger.Information($"Recording {sessionId} is in the compact format now ({session.SampleCount} samples)");
@@ -125,18 +155,38 @@ internal sealed class RecordingConverter(IDbContextFactory<LoggingContext> conte
         return ConversionResult.Converted;
     }
 
-    /// <summary>Writes the copy and compares it with the rows. Returns why the copy cannot be used, or null.</summary>
+    /// <summary>
+    /// Writes the rows that the copy does not have and compares it with all of them. Returns why the copy cannot be used, or null.
+    /// </summary>
     private static string? Copy(
         SqliteConnection rowConnection, SqliteConnection connection, LoggingSession session, int copyId,
-        out (long, long, long) compared, CancellationToken cancellationToken)
+        out (long, long, long) compared, Func<bool>? mustPause, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return WriteAndCompare(rowConnection, connection, session, copyId, out compared, mustPause, cancellationToken);
+        }
+        catch (InvalidDataException)
+        {
+            compared = default;
+            return "its copy cannot be read";
+        }
+    }
+
+    private static string? WriteAndCompare(
+        SqliteConnection rowConnection, SqliteConnection connection, LoggingSession session, int copyId,
+        out (long, long, long) compared, Func<bool>? mustPause, CancellationToken cancellationToken)
     {
         compared = default;
+        var copied = SampleChunkStore.CopyState(connection, session.ID).Rows;
         var expected = new Digest();
         var samples = new List<DataSample>();
         foreach (var sample in ReadRows(rowConnection, session.ID))
         {
             if (!SampleChunkStore.CanStore(sample)) { return "it has a sample with no value or no time"; }
             expected.Add(new(sample.DeviceSerialNo, sample.DeviceName, sample.ChannelName, sample.Type, sample.Color), sample.TimestampTicks, sample.Value);
+            if (expected.Rows % SampleChunkStore.FullChunkRows == 0 && MustPause()) { return PauseProblem; }
+            if (expected.Rows <= copied) { continue; }
             samples.Add(sample);
             if (samples.Count == SampleChunkStore.FullChunkRows && !Write()) { return "it changed"; }
         }
@@ -149,11 +199,17 @@ internal sealed class RecordingConverter(IDbContextFactory<LoggingContext> conte
         compared = SampleChunkStore.CopyState(connection, session.ID); // in the snapshot of the copy
         for (var rows = copy?.ReadRows(); rows?.Read() == true;)
         {
-            if (actual.Rows % SampleChunkStore.FullChunkRows == 0) { cancellationToken.ThrowIfCancellationRequested(); }
+            if (actual.Rows % SampleChunkStore.FullChunkRows == 0 && MustPause()) { return PauseProblem; }
             actual.Add(copy!.Channels[rows.Channel].Label, rows.Ticks, rows.Value);
         }
 
         return actual.IsSameAs(expected) ? null : "its copy was not the same";
+
+        bool MustPause()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return mustPause?.Invoke() == true;
+        }
 
         bool Write()
         {

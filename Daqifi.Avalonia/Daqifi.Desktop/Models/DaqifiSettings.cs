@@ -511,6 +511,14 @@ public class DaqifiSettings
     /// <remarks>Downstream addition, so no <c>@port</c> marker.</remarks>
     internal bool CompactRecordings { get; private set; }
 
+    /// <summary>
+    /// Whether the app also moves the recordings that are there to the compact format, in the background
+    /// (<c>OldRecordings</c>). False until someone writes <c>&lt;ConvertOldRecordings&gt;true&lt;/ConvertOldRecordings&gt;</c>
+    /// into the settings file, beside <see cref="CompactRecordings"/>: that one alone never changes a recording that is there.
+    /// </summary>
+    /// <remarks>Downstream addition, so no <c>@port</c> marker.</remarks>
+    internal bool ConvertOldRecordings { get; private set; }
+
     private void RaiseIfChanged(string previous)
     {
         if (_csvDelimiter != previous)
@@ -574,6 +582,7 @@ public class DaqifiSettings
             LoadRecentWifiDevices(settings);
             LoadReceiveBetaUpdates(settings);
             CompactRecordings = bool.TryParse(settings?.Element(CompactRecordingsElement)?.Value, out var compact) && compact;
+            ConvertOldRecordings = bool.TryParse(settings?.Element(ConvertOldRecordingsElement)?.Value, out var convert) && convert;
             LoadChannelSettings(settings);
         }
         catch (Exception ex) when (IsUnreadableContent(ex))
@@ -869,6 +878,7 @@ public class DaqifiSettings
     private const string ReceiveBetaUpdatesElement = "ReceiveBetaUpdates";
 
     private const string CompactRecordingsElement = "CompactRecordings";
+    private const string ConvertOldRecordingsElement = "ConvertOldRecordings";
 
     /// <summary>
     /// Reads the name, scaling and colour of each input (issue #999) from a settings file's root
@@ -1059,6 +1069,7 @@ public class DaqifiSettings
         xml.Add(RecentWifiDevicesToXml());
         xml.Add(ReceiveBetaUpdatesToXml());
         if (CompactRecordings) { xml.Add(new XElement(CompactRecordingsElement, true)); }
+        if (ConvertOldRecordings) { xml.Add(new XElement(ConvertOldRecordingsElement, true)); }
         xml.Add(ChannelSettingsToXml());
 
         // Through a temporary file, because XElement.Save truncates its target first: a power
