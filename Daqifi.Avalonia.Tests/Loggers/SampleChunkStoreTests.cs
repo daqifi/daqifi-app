@@ -216,6 +216,29 @@ public sealed class SampleChunkStoreTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// The list of its channels is damaged. If its row went, a new recording could get its ID and its chunks.
+    /// This build can delete it.
+    /// </summary>
+    [Fact]
+    public void An_older_build_cannot_delete_a_recording_without_its_channels()
+    {
+        Commit(1, [Sample(1, Start, "AI0", 5)]);
+        _context.SessionDeviceMetadata.Add(new SessionDeviceMetadata { LoggingSessionID = 1, DeviceSerialNo = "S1", DeviceName = "Nyquist" });
+        _context.SaveChanges();
+        Run($"DELETE FROM {SampleChunkStore.ChannelTable}");
+
+        Run("DELETE FROM SessionDeviceMetadata WHERE LoggingSessionID = 1; DELETE FROM Samples WHERE LoggingSessionID = 1; DELETE FROM Sessions WHERE ID = 1");
+        Assert.True(_context.Sessions.Any(s => s.ID == 1));
+        Assert.Single(_context.SessionDeviceMetadata.AsNoTracking());
+        Assert.Equal(SampleChunkStore.MarkerChannel, Assert.Single(_context.Samples.AsNoTracking()).ChannelName);
+
+        SampleChunkStore.Delete(_connection, 1);
+        Run("DELETE FROM Sessions WHERE ID = 1");
+        Assert.False(_context.Sessions.Any(s => s.ID == 1));
+        Assert.Empty(SampleChunkStore.ReadTotals(_connection));
+    }
+
     [Fact]
     public void A_database_with_no_such_recording_has_none_of_the_tables()
     {

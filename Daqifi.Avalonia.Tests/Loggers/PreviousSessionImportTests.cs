@@ -132,16 +132,18 @@ public sealed class PreviousSessionImportTests : IDisposable
 
     /// <summary>
     /// The import copies rows. A compact recording has only its marker there, and for some time after its
-    /// conversion a part of its old rows. That is not the recording.
+    /// conversion a part of its old rows. That is not the recording. Also not when one of its two tables is damaged.
     /// </summary>
-    [Fact]
-    public async Task A_compact_recording_is_not_imported_from_the_rows_that_are_left()
+    [Theory]
+    [InlineData(SampleChunkStore.ChannelTable)]
+    [InlineData(SampleChunkStore.ChunkTable)]
+    public async Task A_compact_recording_is_not_imported_from_the_rows_that_are_left(string table)
     {
         CreatePreviousDatabase();
         AddPreviousSession(1, "2026-03-29 18:51:41", "Compact", 1);
         AddPreviousSession(2, "2026-04-01 10:00:00", "Compact, with old rows", 2, 3, 4);
-        Execute(_previous, $"CREATE TABLE {SampleChunkStore.ChannelTable} (ID INTEGER PRIMARY KEY, LoggingSessionID INTEGER NOT NULL);" +
-                           $"INSERT INTO {SampleChunkStore.ChannelTable} (LoggingSessionID) VALUES (1), (2), (2);");
+        Execute(_previous, $"CREATE TABLE {table} (ID INTEGER PRIMARY KEY, LoggingSessionID INTEGER NOT NULL);" +
+                           $"INSERT INTO {table} (LoggingSessionID) VALUES (1), (2), (2);");
         Assert.False(Import().HasSessionsToImport());
 
         // Not compact: a user can give a channel each name.
@@ -150,6 +152,27 @@ public sealed class PreviousSessionImportTests : IDisposable
         Assert.True(Import().HasSessionsToImport());
         Assert.Single((await RunImport()).Imported);
         Assert.Equal("In rows", Scalar<string>(_current, "SELECT Name FROM Sessions"));
+        Assert.Equal(2L, Scalar<long>(_current, "SELECT COUNT(*) FROM Samples"));
+    }
+
+    /// <summary>A copy from before the conversion does not go on with the rows that are left after it.</summary>
+    [Theory]
+    [InlineData(SampleChunkStore.ChannelTable)]
+    [InlineData(SampleChunkStore.ChunkTable)]
+    public async Task A_copy_does_not_go_on_with_the_rows_of_a_compact_recording(string table)
+    {
+        CreatePreviousDatabase();
+        AddPreviousSession(1, "2026-03-29 18:51:41", "Bench run", 1, 2);
+        Assert.Single((await RunImport()).Imported);
+        Execute(_previous, "INSERT INTO Samples (ID, LoggingSessionID, Value, TimestampTicks, DeviceName, ChannelName, DeviceSerialNo, Color, Type) " +
+                           "VALUES (9, 1, 9.5, 90, 'Nq1', 'AI0', 'SN-TEST', '#FF0000', 1);");
+        Assert.True(Import().HasSessionsToImport());
+
+        Execute(_previous, $"CREATE TABLE {table} (ID INTEGER PRIMARY KEY, LoggingSessionID INTEGER NOT NULL);" +
+                           $"INSERT INTO {table} (LoggingSessionID) VALUES (1);");
+
+        Assert.False(Import().HasSessionsToImport());
+        Assert.Empty((await RunImport()).Imported);
         Assert.Equal(2L, Scalar<long>(_current, "SELECT COUNT(*) FROM Samples"));
     }
 

@@ -30,7 +30,7 @@ namespace Daqifi.Desktop.Logger;
 /// recording, and its plot shows that name. No reader of this build looks at it. When the user deletes the recording
 /// in the older build, the trigger <see cref="KeepTrigger"/> keeps it and puts the marker back, and a second one keeps the
 /// names of its devices, so nothing is lost.
-/// <see cref="Delete"/> removes the channels first, which lets the row go.</para>
+/// <see cref="Delete"/> removes the channels and the chunks first, which lets the row go.</para>
 /// </remarks>
 internal static class SampleChunkStore
 {
@@ -42,6 +42,10 @@ internal static class SampleChunkStore
     private static string InsertMarker(string session) =>
         "INSERT INTO Samples (LoggingSessionID, Value, TimestampTicks, Type, DeviceName, ChannelName, DeviceSerialNo, Color) " +
         $"SELECT {session}, 0, COALESCE((SELECT MIN(FirstTicks) FROM {ChunkTable} WHERE LoggingSessionID = {session}), 0), 0, '', '{MarkerChannel}', '', '#FF808080'";
+
+    /// <summary>With its chunks only, the list of its channels is damaged, and it is still a recording.</summary>
+    private static string IsHere(string session) =>
+        $"EXISTS (SELECT 1 FROM {ChannelTable} WHERE LoggingSessionID = {session}) OR EXISTS (SELECT 1 FROM {ChunkTable} WHERE LoggingSessionID = {session})";
 
     /// <summary>
     /// The rows of a full chunk: 1.2 s of 16 channels at 3.5 kHz. A larger one is only a little smaller for
@@ -68,13 +72,13 @@ internal static class SampleChunkStore
             Summary BLOB NOT NULL, Data BLOB NOT NULL);
         CREATE INDEX IF NOT EXISTS IX_{ChunkTable}_Session ON {ChunkTable} (LoggingSessionID, Stream, ID, Rows, FirstTicks, LastTicks);
         CREATE TRIGGER IF NOT EXISTS {KeepTrigger} BEFORE DELETE ON Sessions
-            WHEN EXISTS (SELECT 1 FROM {ChannelTable} WHERE LoggingSessionID = OLD.ID)
+            WHEN {IsHere("OLD.ID")}
             BEGIN
                 {InsertMarker("OLD.ID")} WHERE NOT EXISTS (SELECT 1 FROM Samples WHERE LoggingSessionID = OLD.ID AND ChannelName = '{MarkerChannel}');
                 SELECT RAISE(IGNORE);
             END;
         CREATE TRIGGER IF NOT EXISTS {KeepTrigger}Metadata BEFORE DELETE ON SessionDeviceMetadata
-            WHEN EXISTS (SELECT 1 FROM {ChannelTable} WHERE LoggingSessionID = OLD.LoggingSessionID)
+            WHEN {IsHere("OLD.LoggingSessionID")}
             BEGIN SELECT RAISE(IGNORE); END;
         """;
 
