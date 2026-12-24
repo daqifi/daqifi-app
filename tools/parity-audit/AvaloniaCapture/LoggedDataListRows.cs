@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -188,6 +189,11 @@ internal static partial class AvaloniaCapture
             if (chips.FirstOrDefault(text => text is not null && !HasText(row, text)) is { } missing) { return $"session {session.ID} does not show '{missing}'"; }
             if (HasText(row, "INCOMPLETE IMPORT") != session.IsIncompleteImport) { return $"session {session.ID} is wrong about INCOMPLETE IMPORT"; }
             if (HasText(row, "GAPS") != session.HasGaps) { return $"session {session.ID} is wrong about GAPS"; }
+            // The tooltip of a chip does not show on a phone, so a screen reader gets the details from the row.
+            if (row.GetVisualDescendants().OfType<Button>().All(b => AutomationProperties.GetName(b) != session.AccessibilitySummary))
+            {
+                return $"session {session.ID} does not tell a screen reader what its chips say";
+            }
             if (HasText(row, "RECORDING") != session.IsRecording) { return $"session {session.ID} is wrong about RECORDING"; }
             if (i > 0 && Math.Abs(top - (rows[i - 1].Top + rows[i - 1].Row.Bounds.Height)) > 1.5) // the layout rounds to pixels
             {
