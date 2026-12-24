@@ -189,7 +189,7 @@ internal class FakeFirmwareUpdateService : IFirmwareUpdateService
 
     public int WifiFlashes { get; private set; }
 
-    public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
+    public FirmwareUpdateState CurrentState { get; set; } = FirmwareUpdateState.Idle;
 
     public event EventHandler<FirmwareUpdateStateChangedEventArgs>? StateChanged;
 

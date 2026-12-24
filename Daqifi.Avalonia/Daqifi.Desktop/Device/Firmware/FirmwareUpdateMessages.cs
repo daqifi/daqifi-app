@@ -106,6 +106,15 @@ public static class FirmwareUpdateMessages
     }
 
     /// <summary>
+    /// The paragraph after <see cref="UpdateSucceeded"/> when the WiFi step of an automatic update
+    /// failed. The WiFi-only update is in debug mode only, so it names the update that each user has.
+    /// </summary>
+    internal const string WifiModuleStepFailed =
+        "The WiFi module firmware was not updated, because the app could not get its firmware package or " +
+        "could not reach the device. To update the WiFi module too, make sure that the computer is " +
+        "connected to the internet and the device is connected, then start the update again.";
+
+    /// <summary>
     /// What the user is told about the WiFi settings after an update when the app does not know
     /// whether they changed: the device did not report its settings before or after the update.
     /// </summary>

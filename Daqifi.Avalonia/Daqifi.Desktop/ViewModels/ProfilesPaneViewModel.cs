@@ -1236,7 +1236,16 @@ public partial class ProfilesPaneViewModel : ObservableObject
         SelectedProfile = null;
         CloseDrawer();
 
-        if (!LoggingManager.Instance.UnsubscribeProfile(profile))
+        // The delete also empties the channel list, but the channels that the user turned on by hand
+        // stay on at the board. Put them back, or the next recording does not have them.
+        var turnedOn = LoggingManager.Instance.SubscribedChannels;
+        var deleted = LoggingManager.Instance.UnsubscribeProfile(profile);
+        foreach (var channel in turnedOn)
+        {
+            LoggingManager.Instance.Subscribe(channel);
+        }
+
+        if (!deleted)
         {
             ShowError(profile, ProfileWriteFailureMessage("delete this profile"));
         }

@@ -268,9 +268,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             // bound to this path is used. A record that fits the log is bound to the path below, so a
             // later log of the same name in another folder cannot take it over.
             var leafName = Path.GetFileName(fileName);
-            var nameIsUnique = device.SdCardFiles.Count(f =>
-                string.Equals(f.FileName, leafName, StringComparison.OrdinalIgnoreCase)) <= 1;
-            var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName, nameIsUnique);
+            bool NameIsUnique(string name) => device.SdCardFiles.Count(f =>
+                string.Equals(f.FileName, name, StringComparison.OrdinalIgnoreCase)) <= 1;
+            var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName, NameIsUnique);
             var fits = true;
             var feedback = new ParseFeedback();
             var parseOptions = new SdCardParseOptions
@@ -328,15 +328,15 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 _channelStore.Bind(device.DeviceSerialNo, fileName, recordedChannels);
             }
 
-            // Two folders hold this name and neither record can be tied to this log (#1085, review
-            // of PR #1189). The values would be named AI0, AI1, ... and converted with the
+            // Two folders hold this name, or the name of the recording this is a part of, and neither
+            // record can be tied to this log (#1085, review of PR #1189). The values would be named AI0, AI1, ... and converted with the
             // calibration of those channels, which can be another channel's, so the volts would be
             // wrong and nothing would show it. Keep the raw counts instead, labelled as counts, and
             // say why. Not when the log names its channels, and not when it holds every channel:
             // then the position is the channel number.
             var sameNameElsewhere = false;
             if (recordedChannels is null
-                && !nameIsUnique
+                && !(NameIsUnique(leafName) && NameIsUnique(SdCardLogChannelStore.RecordingNameOf(leafName)))
                 && logSession.AnalogChannelNumbers is null
                 && await AnalogWidthAsync(logSession, ct) is var observed and > 0
                 && observed != deviceConfig.AnalogPortCount)
@@ -425,8 +425,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             $"(source: {logSession.TimestampFrequencySource})");
 
         using var lease = _sessions.HoldLease();
+        var importedAt = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, LocalZone);
         var session = _sessions.Create(
-            $"SD Import - {Path.GetFileNameWithoutExtension(logSession.FileName)}", logSession.CreatedDate ?? DateTime.Now);
+            $"SD Import - {Path.GetFileNameWithoutExtension(logSession.FileName)}", logSession.CreatedDate ?? importedAt.DateTime);
 
         // Only Fallback is worth a warning, and only Fallback is actually a problem: it is the
         // one outcome where the frequency is a guess rather than something the file or the
@@ -444,7 +445,12 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 "factor.");
         }
 
-        var writer = new SdCardSampleWriter(_sessions, _logger, session, logSession, hints, progress, ct);
+        // A log with no date in its name has no start time, so Core starts it at the time of the parse,
+        // in UTC. The app stores clock readings, as SessionStart is.
+        var writer = new SdCardSampleWriter(_sessions, _logger, session, logSession, hints, progress, ct)
+        {
+            UtcOffset = logSession.CreatedDate == null ? importedAt.Offset : TimeSpan.Zero,
+        };
         await WriteSamplesAsync(writer, logSession, session, timestampQuality, hints.Digital, ct);
 
         _logger.Information($"Imported {writer.Written} samples for session '{session.Name}' (ID={session.ID})");
@@ -682,7 +688,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// known only at the end of the log, so their rows are written in a second pass over it, which
     /// runs only when there is such a bit.</para>
     /// <para>Time points (#800). In a log with analog values, an entry with no analog values gets no
-    /// digital row either, so every channel has one row per analog time point.</para>
+    /// digital row either, so no channel has a row between the analog time points. An analog entry
+    /// with no digital data gets no digital row, as in a live recording and in the CSV export of Core
+    /// (daqifi-core#1290): the log does not say what the lines were.</para>
     /// </remarks>
     private async Task WriteSamplesAsync(
         SdCardSampleWriter writer,
@@ -755,7 +763,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     $"SD card file '{logSession.FileName}': {digitalOnlyEntries:N0} " +
                     $"entr{(digitalOnlyEntries == 1 ? "y" : "ies")} held digital data " +
                     $"and no analog values (first at {firstDigitalOnlyEntry:O}); they got no digital rows, " +
-                    "so every channel has one row per analog time point.");
+                    "so no channel has a row between the analog time points.");
             }
 
             if (digitalChannels == null && digitalBitsSeen != 0)
