@@ -21,7 +21,18 @@ internal static partial class Proof
         folder = Path.GetFullPath(folder);
         var drive = new DriveInfo(folder);
         Expect(drive.TotalSize <= 1_000_000_000 && drive.RootDirectory.FullName != "/", "This fills the disk. Give a folder on a small disk image.");
-        using var disk = new Disk(folder);
+        var others = Directory.GetFileSystemEntries(folder);
+        // All files of this run are in a folder of its own, and only that one is deleted.
+        var own = Path.Combine(folder, $"full-disk-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(own);
+        try { FillAndCheck(count, seed, own, new Disk(own)); }
+        finally { Directory.Delete(own, recursive: true); }
+
+        Expect(others.All(Path.Exists), "The test deleted files of the folder that it did not make.");
+    }
+
+    private static void FillAndCheck(int count, int seed, string folder, Disk disk)
+    {
         foreach (var (work, format) in new[]
                  { ("record", "rows"), ("record", "compact"), ("convert", "rows"), ("delete", "rows"), ("delete", "compact") })
         {
@@ -106,7 +117,8 @@ internal static partial class Proof
     }
 
     /// <summary>Takes the free space of a small disk, and gives it back.</summary>
-    private sealed class Disk(string folder) : IDisposable
+    /// <param name="folder">A folder that only this run uses: <see cref="Free"/> deletes files in it.</param>
+    private sealed class Disk(string folder)
     {
         private readonly string _file = Path.Combine(folder, "ballast");
 
@@ -129,8 +141,6 @@ internal static partial class Proof
         {
             foreach (var file in Directory.GetFiles(folder, "ballast*")) { File.Delete(file); }
         }
-
-        public void Dispose() => Free();
     }
 
     private sealed partial class Trial
