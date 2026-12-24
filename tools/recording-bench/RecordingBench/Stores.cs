@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Logger;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using Daqifi.Core.Export;
@@ -308,15 +309,15 @@ internal sealed class RowStore : Store
 /// <summary>Where a chunk is, and what a list of the chunks can say without its data.</summary>
 internal readonly record struct ChunkRef(long Id, int Length, long FirstTicks, long LastTicks, int Rows, byte[] Summary);
 
-/// <summary>C, D and E: the chunks of <see cref="ChunkEncoder"/>, wherever they are kept.</summary>
+/// <summary>C, D and E: the chunks of <see cref="SampleChunkEncoder"/>, wherever they are kept.</summary>
 internal abstract class ChunkStore(string folder) : Store(folder)
 {
     internal const int FramesInChunk = 4096;
 
     /// <summary>The rows since the last full chunk: what the tail on the disk holds.</summary>
-    private readonly ChunkEncoder _open = new();
-    private readonly ChunkEncoder _tail = new();
-    private readonly ChunkDecoder _check = new();
+    private readonly SampleChunkEncoder _open = new();
+    private readonly SampleChunkEncoder _tail = new();
+    private readonly SampleChunkDecoder _check = new();
 
     protected int Session { get; private set; }
 
@@ -340,25 +341,25 @@ internal abstract class ChunkStore(string folder) : Store(folder)
 
         if (_open.Frames < FramesInChunk)
         {
-            AppendTail(_tail, _tail.EncodeVerified(_check));
+            AppendTail(_tail, _tail.Encode(_check));
             return;
         }
 
-        ReplaceTail(_open, _open.EncodeVerified(_check));
+        ReplaceTail(_open, _open.Encode(_check));
         _open.Clear();
     }
 
     protected void Seal()
     {
-        if (_open.Rows > 0) { ReplaceTail(_open, _open.EncodeVerified(_check)); }
+        if (_open.Rows > 0) { ReplaceTail(_open, _open.Encode(_check)); }
         _open.Clear();
     }
 
     /// <summary>Adds a small chunk with the rows of one commit.</summary>
-    protected abstract void AppendTail(ChunkEncoder rows, byte[] data);
+    protected abstract void AppendTail(SampleChunkEncoder rows, byte[] data);
 
     /// <summary>Removes all small chunks, and adds one with their rows and those of this commit.</summary>
-    protected abstract void ReplaceTail(ChunkEncoder rows, byte[] data);
+    protected abstract void ReplaceTail(SampleChunkEncoder rows, byte[] data);
 
     /// <summary>The chunks in time order.</summary>
     protected abstract List<ChunkRef> List(int session, bool summaries);
@@ -374,7 +375,7 @@ internal abstract class ChunkStore(string folder) : Store(folder)
     public override void ReadFrames(int session, Action<ReadOnlySpan<long>, ReadOnlySpan<double>> frames)
     {
         using var reader = Reader(session);
-        var decoder = new ChunkDecoder();
+        var decoder = new SampleChunkDecoder();
         var values = new double[FramesInChunk * 2 * Generator.Channels];
         foreach (var chunk in List(session, summaries: false))
         {
@@ -395,8 +396,8 @@ internal abstract class ChunkStore(string folder) : Store(folder)
         var points = 0;
         foreach (var chunk in List(session, summaries: true))
         {
-            var summary = ChannelSummary.Read(chunk.Summary);
-            points += summary.Count > 0 ? 2 : 0;
+            var summary = SampleChunkSummary.Read(chunk.Summary);
+            points += summary.First.Ticks <= summary.Last.Ticks ? 2 : 0;
         }
 
         return points;
@@ -408,7 +409,7 @@ internal abstract class ChunkStore(string folder) : Store(folder)
         var first = chunks[0].FirstTicks;
         var step = (chunks[^1].LastTicks - first) / parts + 1;
         var found = new (int From, Bucket[][] Buckets)[chunks.Count];
-        Parallel.For(0, chunks.Count, () => (Reader: Reader(session), Decoder: new ChunkDecoder()), (i, _, own) =>
+        Parallel.For(0, chunks.Count, () => (Reader: Reader(session), Decoder: new SampleChunkDecoder()), (i, _, own) =>
         {
             var decoder = own.Decoder;
             decoder.Decode(own.Reader.Read(chunks[i]));
@@ -462,7 +463,7 @@ internal abstract class ChunkStore(string folder) : Store(folder)
             await Task.CompletedTask;
             var keys = Descriptors.Select(d => d.Key).ToArray();
             using var reader = store.Reader(session);
-            var decoder = new ChunkDecoder();
+            var decoder = new SampleChunkDecoder();
             foreach (var chunk in store.List(session, summaries: false))
             {
                 decoder.Decode(reader.Read(chunk));
@@ -509,9 +510,9 @@ internal sealed class SqliteChunkStore : ChunkStore
         if (_filePerSession) { _connection = Open(PathOf(session)); }
     }
 
-    protected override void AppendTail(ChunkEncoder rows, byte[] data) => Insert(rows, data, isTail: true);
+    protected override void AppendTail(SampleChunkEncoder rows, byte[] data) => Insert(rows, data, isTail: true);
 
-    protected override void ReplaceTail(ChunkEncoder rows, byte[] data)
+    protected override void ReplaceTail(SampleChunkEncoder rows, byte[] data)
     {
         using var transaction = _connection!.BeginTransaction();
         Run(_connection, "DELETE FROM SampleChunks WHERE SessionId = @s AND IsTail = 1 AND ID >= @f", ("@s", Session), ("@f", _firstTail));
@@ -522,7 +523,7 @@ internal sealed class SqliteChunkStore : ChunkStore
 
     private long _firstTail = long.MaxValue;
 
-    private void Insert(ChunkEncoder rows, byte[] data, bool isTail)
+    private void Insert(SampleChunkEncoder rows, byte[] data, bool isTail)
     {
         Run(_connection!, "INSERT INTO SampleChunks (SessionId, Device, IsTail, FirstTicks, LastTicks, Rows, Summary, Data) " +
                           "VALUES (@s, 0, @t, @f, @l, @r, @m, @d)",
@@ -632,9 +633,9 @@ internal sealed class FileChunkStore(string folder) : ChunkStore(folder)
         _tail = new FileStream(PathOf(session, true), FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1);
     }
 
-    protected override void AppendTail(ChunkEncoder rows, byte[] data) => Append(_tail!, rows, data);
+    protected override void AppendTail(SampleChunkEncoder rows, byte[] data) => Append(_tail!, rows, data);
 
-    protected override void ReplaceTail(ChunkEncoder rows, byte[] data)
+    protected override void ReplaceTail(SampleChunkEncoder rows, byte[] data)
     {
         Append(_main!, rows, data);
         _full++;
@@ -642,7 +643,7 @@ internal sealed class FileChunkStore(string folder) : ChunkStore(folder)
         _tail.Position = 0;
     }
 
-    private void Append(FileStream file, ChunkEncoder rows, byte[] data)
+    private void Append(FileStream file, SampleChunkEncoder rows, byte[] data)
     {
         var summary = rows.Summary();
         var record = new byte[HeaderSize + summary.Length + data.Length];
@@ -654,7 +655,7 @@ internal sealed class FileChunkStore(string folder) : ChunkStore(folder)
         MemoryMarshal.Write(record.AsSpan(32), rows.Rows);
         summary.CopyTo(record.AsSpan(HeaderSize));
         data.CopyTo(record.AsSpan(HeaderSize + summary.Length));
-        MemoryMarshal.Write(record, ChunkEncoder.Crc(record.AsSpan(4)));
+        MemoryMarshal.Write(record, SampleChunkEncoder.Crc(record.AsSpan(4)));
         file.Write(record);
         file.Flush(flushToDisk: true);
     }
@@ -700,7 +701,7 @@ internal sealed class FileChunkStore(string folder) : ChunkStore(folder)
                 {
                     var record = new byte[size];
                     RandomAccess.Read(file, record, at);
-                    if (MemoryMarshal.Read<uint>(record) != ChunkEncoder.Crc(record.AsSpan(4))) { break; }
+                    if (MemoryMarshal.Read<uint>(record) != SampleChunkEncoder.Crc(record.AsSpan(4))) { break; }
                 }
 
                 if (!tail || MemoryMarshal.Read<int>(header[12..]) == full)

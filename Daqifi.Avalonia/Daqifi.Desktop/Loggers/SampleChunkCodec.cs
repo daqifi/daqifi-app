@@ -1,13 +1,27 @@
+// Downstream addition — no upstream counterpart, so no `// @port:` marker.
+
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Runtime.InteropServices;
 
-namespace RecordingBench;
+namespace Daqifi.Desktop.Logger;
 
 /// <summary>
-/// Packs the rows of one device, in their insert order, into one block of bytes and back, bit for bit.
-/// See docs/recording-engine/DESIGN.md, "The chunk". A row is (ticks, channel, value).
+/// Packs sample rows (time, channel, value) of one device into one block of bytes, a chunk.
+/// <see cref="SampleChunkDecoder"/> gives them back bit for bit and in the same order.
 /// </summary>
-internal sealed class ChunkEncoder
+/// <remarks>
+/// <para>An ADC gives few different values, whatever the calibration and the scale expression do to
+/// them. So a channel is stored as a sorted table of its different values and, for each sample, the
+/// place in that table. A 12-bit recording uses about 0.8 bytes for each sample. A row of
+/// <c>Samples</c> uses about 90. Other values are stored as they are, so no value needs more than its 8 bytes.</para>
+/// <para>The layout of the bytes: version (1), the number of rows, of frames and of channels, the
+/// channel IDs, the frame layouts and their runs, the times, the values of each channel, CRC-32C. A
+/// number is a varint, all else is little-endian. The format is on the disks of users: do not change what a version
+/// means. Give a new layout a new <see cref="Version"/> and keep the decoder of the old one.</para>
+/// <para>See <c>docs/recording-engine/DESIGN.md</c>.</para>
+/// </remarks>
+internal sealed class SampleChunkEncoder
 {
     internal const byte Version = 1;
     private const int Block = 128;
@@ -25,7 +39,7 @@ internal sealed class ChunkEncoder
     private int[] _frame = new int[16];
     private int _frameLength;
     private bool _frameOpen;
-    private ByteSink _sink = new(1 << 16);
+    private ChunkByteSink _sink = new(1 << 16);
 
     public int Rows { get; private set; }
 
@@ -107,16 +121,13 @@ internal sealed class ChunkEncoder
         _frameOpen = false;
     }
 
-    /// <summary>The chunk of the rows added since <see cref="Clear"/>. The rows stay.</summary>
+    /// <summary>
+    /// <see cref="Encode(SampleChunkDecoder)"/> without its check. Only for that method, and for tools/recording-bench,
+    /// which measures the two apart.
+    /// </summary>
     /// <param name="rawChannels">Channels to store with 8 bytes for each value, whatever they hold.</param>
-    public byte[] Encode(HashSet<int>? rawChannels = null)
+    internal byte[] EncodeUnchecked(HashSet<int>? rawChannels = null)
     {
-        // The open frame is closed for the bytes only: the next rows can belong to it.
-        var wasOpen = _frameOpen;
-        var frameLength = _frameLength;
-        var runsBefore = wasOpen && _runs.Count > 0 ? _runs[^1] : default;
-        var runCount = _runs.Count;
-        var layoutCount = _layouts.Count;
         CloseFrame();
 
         _sink.Clear();
@@ -147,57 +158,71 @@ internal sealed class ChunkEncoder
         }
 
         _sink.UInt32(Crc(_sink.Written));
-        var bytes = _sink.Written.ToArray();
-
-        if (wasOpen)
-        {
-            _frameOpen = true;
-            _frameLength = frameLength;
-            if (_runs.Count > runCount) { _runs.RemoveAt(_runs.Count - 1); }
-            else { _runs[^1] = runsBefore; }
-            if (_layouts.Count > layoutCount) { _layouts.RemoveAt(_layouts.Count - 1); }
-        }
-
-        return bytes;
+        return _sink.Written.ToArray();
     }
 
     /// <summary>
-    /// <see cref="Encode"/>, then a decode that compares every row. A channel that does not come back
-    /// bit for bit is stored raw, so a defect in the packer costs space and not data.
+    /// The chunk of the rows added since <see cref="Clear"/>. Add no more rows after it. It is decoded
+    /// again and compared with the rows. A channel that does not come back bit for bit is stored raw,
+    /// so a defect in the packing costs space and not data.
     /// </summary>
-    public byte[] EncodeVerified(ChunkDecoder decoder)
+    /// <exception cref="InvalidOperationException">The times or the order of the rows did not come back.</exception>
+    public byte[] Encode(SampleChunkDecoder check)
     {
-        var bytes = Encode();
+        var bytes = EncodeUnchecked();
+        check.Decode(bytes);
         HashSet<int>? wrong = null;
-        decoder.Decode(bytes);
         for (var slot = 0; slot < _columns.Count; slot++)
         {
-            if (!SameBits(_columns[slot].Span, decoder.Values(slot))) { (wrong ??= []).Add(_channelIds[slot]); }
+            if (!SameBits(_columns[slot].Span, check.Values(slot))) { (wrong ??= []).Add(_channelIds[slot]); }
         }
 
-        if (!_frameTicks.AsSpan(0, _frames).SequenceEqual(decoder.FrameTicks))
+        if (!_channelIds.SequenceEqual(check.ChannelIds)
+            || !_frameTicks.AsSpan(0, _frames).SequenceEqual(check.FrameTicks)
+            || !_runs.SequenceEqual(check.Runs)
+            || !_layouts.Zip(check.Layouts, (mine, theirs) => mine.SequenceEqual(theirs)).All(same => same))
         {
-            throw new InvalidOperationException("The times of a chunk did not come back.");
+            throw new InvalidOperationException("The times or the channels of a chunk of samples did not come back.");
         }
 
-        return wrong is null ? bytes : Encode(wrong);
+        return wrong is null ? bytes : EncodeUnchecked(wrong);
     }
 
-    /// <summary>The summary of each channel: see <see cref="ChannelSummary"/>.</summary>
+    /// <summary>The <see cref="SampleChunkSummary"/> of each channel. Call it after <see cref="Encode(SampleChunkDecoder)"/>.</summary>
     public byte[] Summary()
     {
-        var bytes = new byte[_columns.Count * ChannelSummary.Size];
-        for (var slot = 0; slot < _columns.Count; slot++)
+        // The time of each value: the frames that have the channel.
+        var summaries = new SampleChunkSummary[_columns.Count];
+        var next = new int[_columns.Count];
+        var frame = 0;
+        foreach (var (layout, frames) in _runs)
         {
-            ChannelSummary.Of(_channelIds[slot], _columns[slot].Span).Write(bytes.AsSpan(slot * ChannelSummary.Size));
+            foreach (var slot in _layouts[layout])
+            {
+                var values = _columns[slot].Span.Slice(next[slot], frames);
+                var ticks = _frameTicks.AsSpan(frame, frames);
+                ref var summary = ref summaries[slot];
+                if (next[slot] == 0) { summary = SampleChunkSummary.Start(_channelIds[slot], ticks[0], values[0]); }
+                for (var i = 0; i < values.Length; i++)
+                {
+                    if (values[i] < summary.Min.Value) { summary.Min = (ticks[i], values[i]); }
+                    if (values[i] > summary.Max.Value) { summary.Max = (ticks[i], values[i]); }
+                }
+
+                summary.Last = (ticks[^1], values[^1]);
+                next[slot] += frames;
+            }
+
+            frame += frames;
         }
 
+        var bytes = new byte[summaries.Length * SampleChunkSummary.Size];
+        for (var i = 0; i < summaries.Length; i++) { summaries[i].Write(bytes.AsSpan(i * SampleChunkSummary.Size)); }
         return bytes;
     }
 
     private static bool SameBits(ReadOnlySpan<double> a, ReadOnlySpan<double> b) =>
-        System.Runtime.InteropServices.MemoryMarshal.AsBytes(a)
-            .SequenceEqual(System.Runtime.InteropServices.MemoryMarshal.AsBytes(b));
+        MemoryMarshal.AsBytes(a).SequenceEqual(MemoryMarshal.AsBytes(b));
 
     #region Ticks
     private void EncodeTicks()
@@ -240,7 +265,7 @@ internal sealed class ChunkEncoder
         _sink.Byte(1);
         _sink.VarInt(min);
         _sink.Byte((byte)width);
-        var bits = new BitWriter(_sink);
+        var bits = new ChunkBitWriter(_sink);
         for (var i = 1; i < _frames; i++)
         {
             bits.Write(unchecked((ulong)(_frameTicks[i] - _frameTicks[i - 1] - min)), width);
@@ -473,7 +498,7 @@ internal sealed class ChunkEncoder
             var width = Width(max - min);
             _sink.VarUInt(min);
             _sink.Byte((byte)width);
-            var bits = new BitWriter(_sink);
+            var bits = new ChunkBitWriter(_sink);
             foreach (var code in block) { bits.Write(code - min, width); }
             bits.Flush();
         }
@@ -521,50 +546,46 @@ internal sealed class ChunkEncoder
     }
 }
 
-/// <summary>The lowest, highest, sum and count of one channel in one chunk, and where the extremes are.</summary>
-internal readonly record struct ChannelSummary(
-    int ChannelId, int Count, double Min, double Max, double Sum, int MinAt, int MaxAt, double First, double Last)
+/// <summary>
+/// The first, lowest, highest and last sample of one channel in one chunk: four real samples with their
+/// times. They are the first picture of a long recording, for which no chunk is decoded.
+/// </summary>
+internal struct SampleChunkSummary
 {
-    internal const int Size = 56;
+    internal const int Size = 72;
 
-    public static ChannelSummary Of(int channelId, ReadOnlySpan<double> values)
+    public long ChannelId;
+    public (long Ticks, double Value) First, Min, Max, Last;
+
+    public static SampleChunkSummary Start(int channelId, long ticks, double value) =>
+        new() { ChannelId = channelId, First = (ticks, value), Min = (ticks, value), Max = (ticks, value), Last = (ticks, value) };
+
+    public readonly void Write(Span<byte> to)
     {
-        double min = values[0], max = values[0], sum = 0;
-        int minAt = 0, maxAt = 0;
-        for (var i = 0; i < values.Length; i++)
+        BinaryPrimitives.WriteInt64LittleEndian(to, ChannelId);
+        Write(to[8..], First);
+        Write(to[24..], Min);
+        Write(to[40..], Max);
+        Write(to[56..], Last);
+
+        static void Write(Span<byte> to, (long Ticks, double Value) sample)
         {
-            var v = values[i];
-            sum += v;
-            if (v < min) { min = v; minAt = i; }
-            if (v > max) { max = v; maxAt = i; }
+            BinaryPrimitives.WriteInt64LittleEndian(to, sample.Ticks);
+            BinaryPrimitives.WriteDoubleLittleEndian(to[8..], sample.Value);
         }
-
-        return new(channelId, values.Length, min, max, sum, minAt, maxAt, values[0], values[^1]);
     }
 
-    public void Write(Span<byte> to)
+    public static SampleChunkSummary Read(ReadOnlySpan<byte> from)
     {
-        BinaryPrimitives.WriteInt32LittleEndian(to, ChannelId);
-        BinaryPrimitives.WriteInt32LittleEndian(to[4..], Count);
-        BinaryPrimitives.WriteDoubleLittleEndian(to[8..], Min);
-        BinaryPrimitives.WriteDoubleLittleEndian(to[16..], Max);
-        BinaryPrimitives.WriteDoubleLittleEndian(to[24..], Sum);
-        BinaryPrimitives.WriteInt32LittleEndian(to[32..], MinAt);
-        BinaryPrimitives.WriteInt32LittleEndian(to[36..], MaxAt);
-        BinaryPrimitives.WriteDoubleLittleEndian(to[40..], First);
-        BinaryPrimitives.WriteDoubleLittleEndian(to[48..], Last);
-    }
+        return new() { ChannelId = BinaryPrimitives.ReadInt64LittleEndian(from), First = At(from[8..]), Min = At(from[24..]), Max = At(from[40..]), Last = At(from[56..]) };
 
-    public static ChannelSummary Read(ReadOnlySpan<byte> from) => new(
-        BinaryPrimitives.ReadInt32LittleEndian(from), BinaryPrimitives.ReadInt32LittleEndian(from[4..]),
-        BinaryPrimitives.ReadDoubleLittleEndian(from[8..]), BinaryPrimitives.ReadDoubleLittleEndian(from[16..]),
-        BinaryPrimitives.ReadDoubleLittleEndian(from[24..]), BinaryPrimitives.ReadInt32LittleEndian(from[32..]),
-        BinaryPrimitives.ReadInt32LittleEndian(from[36..]), BinaryPrimitives.ReadDoubleLittleEndian(from[40..]),
-        BinaryPrimitives.ReadDoubleLittleEndian(from[48..]));
+        static (long, double) At(ReadOnlySpan<byte> from) =>
+            (BinaryPrimitives.ReadInt64LittleEndian(from), BinaryPrimitives.ReadDoubleLittleEndian(from[8..]));
+    }
 }
 
-/// <summary>Reads a chunk of <see cref="ChunkEncoder"/>. Keeps its buffers, so use one for many chunks.</summary>
-internal sealed class ChunkDecoder
+/// <summary>Reads a chunk of <see cref="SampleChunkEncoder"/>. Keeps its buffers, so use one for many chunks.</summary>
+internal sealed class SampleChunkDecoder
 {
     private const int Block = 128;
     private const int MaxRows = 1 << 26;
@@ -588,20 +609,55 @@ internal sealed class ChunkDecoder
 
     public ReadOnlySpan<double> Values(int slot) => _values[slot].AsSpan(0, _counts[slot]);
 
-    /// <summary>Every frame has every channel in the same order: the frame of value i of each channel is i.</summary>
+    /// <summary>Every frame has every channel, once and in one order: value i of each channel is of frame i.</summary>
     public bool IsRegular => Layouts.Length == 1 && Layouts[0].Length == ChannelIds.Length;
+
+    /// <summary>The time of each value of <see cref="Values"/>.</summary>
+    public ReadOnlySpan<long> TicksOf(int slot)
+    {
+        if (IsRegular) { return FrameTicks; }
+
+        var ticks = new long[_counts[slot]];
+        int count = 0, frame = 0;
+        foreach (var (layout, frames) in Runs)
+        {
+            if (Layouts[layout].Contains(slot))
+            {
+                FrameTicks.Slice(frame, frames).CopyTo(ticks.AsSpan(count));
+                count += frames;
+            }
+
+            frame += frames;
+        }
+
+        return ticks;
+    }
+
+    /// <summary>Adds each row, in their order.</summary>
+    public void AddRowsTo(List<(long Ticks, int Channel, double Value)> rows)
+    {
+        var next = new int[ChannelIds.Length];
+        var frame = 0;
+        foreach (var (layout, frames) in Runs)
+        {
+            for (var end = frame + frames; frame < end; frame++)
+            {
+                foreach (var slot in Layouts[layout]) { rows.Add((_ticks[frame], ChannelIds[slot], _values[slot][next[slot]++])); }
+            }
+        }
+    }
 
     /// <exception cref="InvalidDataException">The bytes are not a chunk, or are damaged.</exception>
     public void Decode(ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < 8 || BinaryPrimitives.ReadUInt32LittleEndian(bytes[^4..]) != ChunkEncoder.Crc(bytes[..^4]))
+        if (bytes.Length < 8 || BinaryPrimitives.ReadUInt32LittleEndian(bytes[^4..]) != SampleChunkEncoder.Crc(bytes[..^4]))
         {
             throw new InvalidDataException("A chunk of samples is damaged.");
         }
 
-        var source = new ByteSource(bytes[..^4]);
+        var source = new ChunkByteSource(bytes[..^4]);
         var version = source.Byte();
-        if (version != ChunkEncoder.Version) { throw new InvalidDataException($"Unknown chunk version {version}."); }
+        if (version != SampleChunkEncoder.Version) { throw new InvalidDataException($"Unknown chunk version {version}."); }
 
         Rows = source.Count(MaxRows);
         Frames = source.Count(Rows);
@@ -642,7 +698,7 @@ internal sealed class ChunkDecoder
         }
     }
 
-    private void DecodeTicks(ref ByteSource source)
+    private void DecodeTicks(ref ChunkByteSource source)
     {
         if (_ticks.Length < Frames) { _ticks = new long[Frames]; }
         var ticks = _ticks.AsSpan(0, Frames);
@@ -669,7 +725,7 @@ internal sealed class ChunkDecoder
 
         var min = source.VarInt();
         var width = source.Byte();
-        var bits = new BitReader(source.Take((int)(((Frames - 1) * (long)width + 7) / 8)));
+        var bits = new ChunkBitReader(source.Take((int)(((Frames - 1) * (long)width + 7) / 8)));
         for (var i = 1; i < Frames; i++) { ticks[i] = unchecked(ticks[i - 1] + min + (long)bits.ReadWide(width)); }
 
         static void Fill(Span<long> ticks, int from, int to, long step)
@@ -679,22 +735,22 @@ internal sealed class ChunkDecoder
         }
     }
 
-    private void DecodeColumn(ref ByteSource source, Span<double> values)
+    private void DecodeColumn(ref ChunkByteSource source, Span<double> values)
     {
         switch (source.Byte())
         {
-            case ChunkEncoder.Raw:
+            case SampleChunkEncoder.Raw:
                 var raw = source.Take(values.Length * 8);
                 for (var i = 0; i < values.Length; i++) { values[i] = BinaryPrimitives.ReadDoubleLittleEndian(raw[(i * 8)..]); }
                 return;
-            case ChunkEncoder.Constant:
+            case SampleChunkEncoder.Constant:
                 values.Fill(source.Double());
                 return;
-            case ChunkEncoder.Single:
+            case SampleChunkEncoder.Single:
                 var singles = source.Take(values.Length * 4);
                 for (var i = 0; i < values.Length; i++) { values[i] = BinaryPrimitives.ReadSingleLittleEndian(singles[(i * 4)..]); }
                 return;
-            case ChunkEncoder.Table:
+            case SampleChunkEncoder.Table:
                 break;
             default:
                 throw new InvalidDataException("A chunk has values of an unknown kind.");
@@ -716,8 +772,8 @@ internal sealed class ChunkDecoder
             {
                 place += (long)source.VarUInt();
                 // Fused, so that every processor and compiler rounds it in the same way.
-                table[i] = ChunkEncoder.FromOrdered(unchecked(
-                    ChunkEncoder.Ordered(Math.FusedMultiplyAdd(place, step, first)) + source.VarInt()));
+                table[i] = SampleChunkEncoder.FromOrdered(unchecked(
+                    SampleChunkEncoder.Ordered(Math.FusedMultiplyAdd(place, step, first)) + source.VarInt()));
             }
         }
 
@@ -729,7 +785,7 @@ internal sealed class ChunkDecoder
             var min = (uint)source.VarUInt();
             var width = source.Byte();
             if (width > 32) { throw new InvalidDataException("A chunk has values of an unknown width."); }
-            var bits = new BitReader(source.Take((block.Length * width + 7) / 8));
+            var bits = new ChunkBitReader(source.Take((block.Length * width + 7) / 8));
             if (steps)
             {
                 for (var i = 0; i < block.Length; i++)
@@ -747,7 +803,7 @@ internal sealed class ChunkDecoder
     }
 }
 
-internal sealed class ByteSink(int capacity)
+internal sealed class ChunkByteSink(int capacity)
 {
     private byte[] _bytes = new byte[capacity];
 
@@ -789,7 +845,7 @@ internal sealed class ByteSink(int capacity)
     }
 }
 
-internal ref struct ByteSource(ReadOnlySpan<byte> bytes)
+internal ref struct ChunkByteSource(ReadOnlySpan<byte> bytes)
 {
     private ReadOnlySpan<byte> _bytes = bytes;
 
@@ -833,7 +889,7 @@ internal ref struct ByteSource(ReadOnlySpan<byte> bytes)
     }
 }
 
-internal struct BitWriter(ByteSink sink)
+internal struct ChunkBitWriter(ChunkByteSink sink)
 {
     private ulong _held;
     private int _count;
@@ -862,7 +918,7 @@ internal struct BitWriter(ByteSink sink)
     }
 }
 
-internal ref struct BitReader(ReadOnlySpan<byte> bytes)
+internal ref struct ChunkBitReader(ReadOnlySpan<byte> bytes)
 {
     private readonly ReadOnlySpan<byte> _bytes = bytes;
     private ulong _held;
