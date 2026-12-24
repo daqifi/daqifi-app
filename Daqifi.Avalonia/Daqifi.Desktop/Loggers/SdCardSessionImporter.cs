@@ -427,7 +427,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         using var lease = _sessions.HoldLease();
         var importedAt = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, LocalZone);
         var session = _sessions.Create(
-            $"SD Import - {Path.GetFileNameWithoutExtension(logSession.FileName)}", logSession.CreatedDate ?? importedAt.DateTime);
+            $"SD Import - {Path.GetFileNameWithoutExtension(logSession.FileName)}", logSession.CreatedDate ?? importedAt.DateTime,
+            // The clock of the device wrote a date in the name, and nothing says which zone it was in.
+            utcOffset: logSession.CreatedDate is null ? importedAt.Offset : null);
 
         // Only Fallback is worth a warning, and only Fallback is actually a problem: it is the
         // one outcome where the frequency is a guess rather than something the file or the

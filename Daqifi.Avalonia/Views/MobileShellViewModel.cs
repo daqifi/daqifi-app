@@ -2861,6 +2861,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         RecordingOutcome = $"{AppClosedRecordingPrefix} {previous.RecordingOutcome}";
     }
 
+    /// <summary>
+    /// Shows that a recording stopped because the process ended (#1181), which left no view model to
+    /// say so. A stream that the user started since then owns the banner.
+    /// </summary>
+    internal void ShowCutRecording(string notice)
+    {
+        if (_recordingGeneration != 0 || IsSavingRecording) { return; }
+        RecordingEndedEarly = true;
+        RecordingSaved = true;
+        RecordingOutcome = notice;
+    }
+
     public void Dispose()
     {
         // First, so a connect that completes during or after this teardown is released, not adopted
