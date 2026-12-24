@@ -306,6 +306,40 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
         Assert.Equal(SamplesInTheBackup, SampleCount(first));
     }
 
+    /// <summary>A backup takes as much space as the database. It must not take the space that the migration needs.</summary>
+    [Theory]
+    [InlineData(-1, 0)]
+    [InlineData(0, 1)]
+    public void A_backup_is_made_only_when_the_disk_has_space_for_it_and_the_migration(int difference, int backups)
+    {
+        StartUpWithSamples();
+        var log = new FileInfo(DatabasePath + "-wal");
+        var needed = new FileInfo(DatabasePath).Length + (log.Exists ? log.Length : 0) + DatabaseMigrator.SpaceForTheMigration;
+
+        var backup = DatabaseMigrator.BackupDatabase(DatabasePath, _ => needed + difference);
+
+        Assert.Equal(backups, Directory.GetFiles(_directory, "*.migration-backup-*").Length);
+        Assert.Equal(backups == 1, backup is not null);
+        if (backup is not null) { Assert.Equal(SamplesInTheBackup, SampleCount(backup)); }
+    }
+
+    /// <summary>A disk that gets full during the backup left a part of it for ever. Here a lock of the database stops the backup.</summary>
+    [Fact]
+    public void A_backup_that_fails_leaves_no_file()
+    {
+        StartUpWithSamples();
+        Execute("PRAGMA journal_mode = DELETE;");
+        using var other = new SqliteConnection($"Data Source={DatabasePath};Pooling=False");
+        other.Open();
+        using var command = other.CreateCommand();
+        command.CommandText = "BEGIN EXCLUSIVE;";
+        command.ExecuteNonQuery();
+
+        Assert.Null(DatabaseMigrator.BackupDatabase(DatabasePath, _ => long.MaxValue));
+
+        Assert.Empty(Directory.GetFiles(_directory, "*.migration-backup-*"));
+    }
+
     /// <summary>
     /// A registration that cannot be made (here a file where the folder must be) stops startup with
     /// an error that names the path. It must not let the window run unregistered, and it releases
