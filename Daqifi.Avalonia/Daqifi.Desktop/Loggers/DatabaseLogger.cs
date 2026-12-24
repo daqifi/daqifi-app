@@ -43,6 +43,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     private readonly Dictionary<(string deviceSerial, string channelName), LineSeries> _minimapSeries = new();
 
     private DateTime? _firstTime;
+
+    /// <summary>The session that <see cref="Lab"/> knows.</summary>
+    private LoggingSession? _labSession;
     private readonly AppLogger _appLogger = AppLogger.Instance;
     private readonly IDbContextFactory<LoggingContext> _loggingContext;
     private readonly PlotModelFactory _plotModelFactory;
@@ -236,6 +239,34 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// <summary>Two cursors that measure the open session.</summary>
     public CursorsViewModel Cursors { get; }
 
+    /// <summary>The spectrum and the histogram of the open session.</summary>
+    public RecordedLabViewModel Lab { get; } = new();
+
+    /// <summary>The lab looks at what is between the cursors, or at what the plot shows without them.</summary>
+    private void ShowInLab()
+    {
+        if (CurrentSession is not { } session || _firstTime is not { } first) { return; }
+        if (_labSession != session)
+        {
+            _labSession = session;
+            // The digital inputs have no spectrum that says something.
+            Lab.SetRecording(new DatabaseRecording(session, _loggingContext), LegendItems
+                .Where(item => item.ActualSeries.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY)
+                .Select(item => new LabSignal(new SignalKey(item.DeviceSerialNo, item.ChannelName), CursorSource.BrushOf(item.SeriesColor), item.Unit ?? string.Empty)));
+        }
+
+        var timeAxis = PlotModel.Axes.First(a => a.Key == PlotModelFactory.TIME_AXIS_KEY);
+        var (from, to) = Cursors is { IsOn: true, A: var a, B: var b } && double.IsFinite(a) && double.IsFinite(b)
+            ? (Math.Min(a, b), Math.Max(a, b))
+            : (timeAxis.ActualMinimum, timeAxis.ActualMaximum);
+        if (!double.IsFinite(from) || !double.IsFinite(to)) { return; }
+        // Nothing is before the first sample, and a wide empty view must not go past the last time there is.
+        var most = (DateTime.MaxValue - first).TotalMilliseconds;
+        Lab.SetRange(TicksAt(Math.Clamp(from, 0, most)), TicksAt(Math.Clamp(to, 0, most)));
+
+        long TicksAt(double x) => first.Ticks + (long)(x * TimeSpan.TicksPerMillisecond);
+    }
+
     /// <summary>The shown lines, with every recorded sample of a session that is held in full (see <see cref="ComputeVisibleStats"/>).</summary>
     private IReadOnlyList<CursorSource> CursorSources() => [.. LegendItems.Where(item => item.IsVisible).Select(CursorSourceOf)];
 
@@ -299,6 +330,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 ? ComputeVisibleStats(item.ActualSeries, xMin, xMax) with { Unit = item.Unit }
                 : VisibleRangeStats.Empty;
         }
+
+        ShowInLab();
     }
 
     private VisibleRangeStats ComputeVisibleStats(LineSeries series, double xMin, double xMax)
@@ -335,6 +368,10 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     {
         _loggingContext = loggingContext;
         Cursors = new CursorsViewModel(CursorSources, secondsPerUnit: 1 / ElapsedTimeFormat.MS_PER_SECOND);
+        Cursors.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(Cursors.A) or nameof(Cursors.B) or nameof(Cursors.IsOn)) { ShowInLab(); }
+        };
 
         // Pure OxyPlot construction (axes, theme, minimap model + annotations, series) lives in
         // PlotModelFactory (issue #592). The logger keeps every live mutation: the axis subscription
@@ -441,6 +478,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         UiThread.Invoke(() =>
         {
             Cursors.IsOn = false;
+            _labSession = null;
+            Lab.SetRecording(null, []);
             _firstTime = null;
             _lastViewportMin = double.NaN;
             _lastViewportMax = double.NaN;

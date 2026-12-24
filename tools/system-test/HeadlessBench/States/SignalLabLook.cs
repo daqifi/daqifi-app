@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -323,12 +324,14 @@ internal static partial class HeadlessBench
     private static Visual? EditorOf(MathChannelsView view) => view.IsEditorOpen ? view.EditorContent : null;
 
     /// <summary>Whether the panel, each of its buttons and each of its texts is inside the window and in the panel.</summary>
-    private static bool FitsInWindow(Window main, out string message)
+    private static bool FitsInWindow(Window main, out string message) => FitsInWindow<LabPanel>(main, out message);
+
+    private static bool FitsInWindow<TPanel>(Window main, out string message) where TPanel : DockedPanel
     {
-        var panel = main.GetVisualDescendants().OfType<LabPanel>().First();
+        var panel = main.GetVisualDescendants().OfType<TPanel>().First();
         var room = new Rect(main.Bounds.Size);
         var outside = panel.GetVisualDescendants().OfType<Control>().Prepend(panel)
-            .Where(c => c.IsEffectivelyVisible && c is TextBlock or Button or ComboBox or RadioButton or LabPlot or LabPanel)
+            .Where(c => c.IsEffectivelyVisible && c is TextBlock or Button or ComboBox or RadioButton or LabPlot or DockedPanel)
             .Where(c => c.Bounds.Width > 0 && c.TransformToVisual(main) is { } place
                 && !room.Inflate(0.5).Contains(new Rect(c.Bounds.Size).TransformToAABB(place)))
             .Select(c => c is TextBlock text ? $"\"{text.Text}\"" : c.GetType().Name).ToList();
@@ -424,11 +427,53 @@ internal static partial class HeadlessBench
             CheckCursors(main, "LoggedCursorsButton", shell.DbLogger.Cursors, isExact ? "logged-cursors" : "logged-cursors-long");
             var mean = shell.DbLogger.Cursors.First?.Mean ?? "";
             Step(1, "LAB-LOOK", $"session-{id}-exact", mean.StartsWith('≈') != isExact, $"the mean is {mean}", null, 0);
+            CheckRecordedLab(main, shell, id);
             shell.DbLogger.Cursors.IsOn = false;
+            shell.DbLogger.Lab.IsOpen = false;
         }
 
         shell.SelectedIndex = LiveGraphTabIndex;
         Pump();
+    }
+
+    /// <summary>The spectrum and the histogram of a recording: of what is between the cursors, then of all of it.</summary>
+    private static void CheckRecordedLab(Window main, DaqifiViewModel shell, int id)
+    {
+        var lab = shell.DbLogger.Lab;
+        var clock = Stopwatch.StartNew();
+        Press(main, "RecordedLabButton");
+        var isDone = PumpUntil(() => lab.Spectrum.HasResult && !lab.IsBusy, TimeSpan.FromSeconds(30));
+        var between = (lab.Range, clock.ElapsedMilliseconds);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        Capture(main, $"lab-12-recorded-cursors-{id}");
+        shell.DbLogger.Cursors.IsOn = false;
+        clock.Restart();
+        PumpFor(TimeSpan.FromMilliseconds(30));
+        isDone &= PumpUntil(() => !lab.IsBusy, TimeSpan.FromSeconds(30));
+        var whole = (lab.Range, clock.ElapsedMilliseconds);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        var shot = Capture(main, $"lab-12-recorded-spectrum-{id}");
+        var expected = shell.DbLogger.CurrentSessionSampleCount / 3;
+        var peak = lab.Spectrum.Peaks.FirstOrDefault()?.Frequency ?? "";
+        Step(1, "LAB-LOOK", $"recorded-spectrum-{id}", isDone && whole.Range.StartsWith(expected.ToString("N0"), StringComparison.Ordinal) && peak.StartsWith("29.5", StringComparison.Ordinal),
+            $"between the cursors {between.Range} in {between.ElapsedMilliseconds} ms; all {whole.Range} in {whole.ElapsedMilliseconds} ms; the largest peak is at {peak}", shot, 0);
+        lab.IsHistogram = true;
+        isDone = PumpUntil(() => lab.Histogram.HasResult && !lab.IsBusy, TimeSpan.FromSeconds(30));
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        shot = Capture(main, $"lab-12-recorded-histogram-{id}");
+        Step(1, "LAB-LOOK", $"recorded-histogram-{id}", isDone && lab.Histogram.Count == expected.ToString("N0"),
+            $"{lab.Histogram.Count} samples, mean {lab.Histogram.Mean}, RMS {lab.Histogram.Rms}", shot, 0);
+        lab.IsSpectrum = true;
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        if (id != 1) { return; }
+        main.Width = main.MinWidth;
+        main.Height = main.MinHeight;
+        PumpFor(TimeSpan.FromMilliseconds(400));
+        shot = Capture(main, "lab-12-recorded-smallest");
+        Step(1, "LAB-LOOK", "recorded-smallest", FitsInWindow<RecordedLabPanel>(main, out var fit), fit, shot, 0);
+        main.Width = 1440;
+        main.Height = 900;
+        PumpFor(TimeSpan.FromMilliseconds(300));
     }
 
     /// <summary>The longest capture of 16 channels: the most that one picture has to draw.</summary>

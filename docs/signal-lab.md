@@ -74,6 +74,19 @@ Four rules hold the design together:
 - An alarm uses one entry in the notifications, however many times it comes.
 - An alarm on a channel that is off waits for the channel. The alarms are kept between runs of the app.
 
+### A recording
+
+- The lab below the plot of a recording has the spectrum and the histogram. It looks at the part that the
+  plot shows, or at the part between the cursors.
+- It reads each sample of that part from the database, up to 1,048,576 of one channel. The points of the
+  plot are not enough: the plot of a long recording has only some of the samples, and a spectrum of
+  those has frequencies that are not in the signal.
+- The spectrum is the mean of frames that overlap by a half (the method of Welch). A frame never goes
+  across a gap. When no part without a gap is long enough, the frames are shorter.
+- `IRecording` is the only place that knows how a recording is stored. It reads the rows of the range. A
+  recording with no rows is read as the export reads it, which knows each format but starts at the first
+  sample.
+
 ### Math channels
 
 - The text of a math channel uses the same reader as the SCALING box (`ScaleExpressionReader`), so

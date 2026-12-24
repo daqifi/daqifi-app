@@ -3,7 +3,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 namespace Daqifi.SignalLab;
 
 /// <summary>One tool of the lab that looks at one signal: its task on the worker thread, and what the view shows of it.</summary>
-public abstract partial class LabToolViewModel(SignalLabEngine engine, Func<long> nowMs) : ObservableObject
+/// <param name="engine">The live samples, or null for a recording: then <see cref="RecordedLabViewModel"/> gives the results.</param>
+public abstract partial class LabToolViewModel(SignalLabEngine? engine, Func<long> nowMs) : ObservableObject
 {
     /// <summary>The time between two changes of the numbers, so the user can read them.</summary>
     internal const long ReadoutIntervalMs = 200;
@@ -31,6 +32,9 @@ public abstract partial class LabToolViewModel(SignalLabEngine engine, Func<long
     /// <summary>Whether there is a result to show.</summary>
     public abstract bool HasResult { get; }
 
+    /// <summary>Whether it shows a recording, so nothing comes after this.</summary>
+    public bool IsRecorded => engine is null;
+
     /// <summary>What the message says that the stream will show.</summary>
     protected abstract string WhatItShows { get; }
 
@@ -41,6 +45,12 @@ public abstract partial class LabToolViewModel(SignalLabEngine engine, Func<long
         {
             if (_lastSource is not null && _lastSource != signal.Source) { OnOtherSignal(); }
             _lastSource = signal.Source;
+        }
+
+        if (IsRecorded && signal != Signal)
+        {
+            Message = string.Empty;
+            Clear();
         }
 
         Signal = signal;
@@ -88,6 +98,12 @@ public abstract partial class LabToolViewModel(SignalLabEngine engine, Func<long
     /// <summary>Starts the task again with the settings of now.</summary>
     protected void Restart()
     {
+        if (engine is null)
+        {
+            Unit = Signal?.Unit ?? string.Empty;
+            return;
+        }
+
         var old = _task;
         var sameSignal = old is not null && Signal is not null && _key == Signal.Key;
         _task = null;

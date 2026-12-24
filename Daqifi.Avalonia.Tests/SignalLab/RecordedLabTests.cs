@@ -1,0 +1,233 @@
+using Avalonia.Media;
+using Daqifi.Desktop.Logger;
+using Daqifi.SignalLab;
+using Daqifi.SignalLab.Analysis;
+using Microsoft.Data.Sqlite;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.SignalLab;
+
+public sealed class RecordedLabTests : IDisposable
+{
+    private const double Rate = 1000;
+    private static readonly long T0 = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).Ticks;
+    private static readonly SignalKey Key = new("SN1", "AI0");
+    private readonly string _folder = Directory.CreateTempSubdirectory().FullName;
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        Directory.Delete(_folder, recursive: true);
+    }
+
+    [Fact]
+    public void Spectrum_IsTheMeanOfAllFrames()
+    {
+        var noise = Signals.Noise(100_000, rms: 0.1, seed: 4);
+        var values = Signals.Add(Signals.Sine(noise.Length, Rate, 50.3, 2, dc: 1), noise);
+        var spectrum = RecordedSpectrum.Of(values, Times(values.Length), new SpectrumSettings(4096))!;
+        // Half of a frame is new each time: 1 + (100,000 - 4096) / 2048.
+        Assert.Equal((47, 98_304), (spectrum.Frames, spectrum.Used));
+        Assert.Equal(50.3, spectrum.Frame.Peaks[0].FrequencyHz, 0.01);
+        Assert.Equal(2, spectrum.Frame.Peaks[0].Amplitude, 0.01);
+        Assert.Equal(1, spectrum.Frame.Dc, 0.001);
+        Assert.Equal(0.1, spectrum.Frame.BandRms(100, 500) / Math.Sqrt(400 / 500.0), 0.002);
+    }
+
+    [Fact]
+    public void Spectrum_DoesNotGoAcrossAGap()
+    {
+        // 100 Hz has 10 samples in a cycle. The second part starts 3 samples late, which would smear the peak.
+        var values = Signals.Sine(6000, Rate, 100, 1);
+        var ticks = Times(6000);
+        for (var n = 3000; n < 6000; n++) { ticks[n] += 5_003 * TimeSpan.TicksPerMillisecond; }
+        for (var n = 3000; n < 6000; n++) { values[n] = Math.Sin(2 * Math.PI * 100 * (n + 3) / Rate); }
+        var spectrum = RecordedSpectrum.Of(values, ticks, new SpectrumSettings(4096))!;
+        // No part has 4096 samples, so the frames are shorter: two in each part.
+        Assert.Equal(1025, spectrum.Frame.Power.Count);
+        Assert.Equal((2, 4096), (spectrum.Frames, spectrum.Used));
+        Assert.Single(spectrum.Frame.Peaks);
+        Assert.Equal(1, spectrum.Frame.Peaks[0].Amplitude, 0.001);
+    }
+
+    [Fact]
+    public void Spectrum_PeakHold_ShowsATone_ThatIsThereForAShortTime()
+    {
+        var values = new double[50_000];
+        Signals.Sine(2048, Rate, 200, 1).CopyTo(values, 20_480);
+        SpectrumFrame Of(SpectrumAveraging averaging) =>
+            RecordedSpectrum.Of(values, Times(values.Length), new SpectrumSettings(1024, Averaging: averaging))!.Frame;
+        Assert.Equal(1, Of(SpectrumAveraging.PeakHold).Peaks[0].Amplitude, 0.02);
+        Assert.True(Of(SpectrumAveraging.None).Peaks[0].Amplitude < 0.3);
+    }
+
+    [Fact]
+    public void Spectrum_OfTooFewSamples_IsNone()
+    {
+        Assert.Null(RecordedSpectrum.Of([], [], new SpectrumSettings()));
+        Assert.Null(RecordedSpectrum.Of(new double[255], Times(255), new SpectrumSettings()));
+        // Many short parts, and no long one.
+        var ticks = Times(5000);
+        for (var n = 0; n < ticks.Length; n++) { ticks[n] += n / 200 * TimeSpan.TicksPerSecond; }
+        Assert.Null(RecordedSpectrum.Of(new double[5000], ticks, new SpectrumSettings()));
+    }
+
+    [Fact]
+    public async Task Lab_ReadsOnce_AndComputesAgainForAnotherSetting()
+    {
+        var recording = new FakeRecording(Signals.Sine(10_000, Rate, 50, 2));
+        var lab = Lab(recording);
+        lab.SetRange(T0, T0 + 5 * TimeSpan.TicksPerSecond);
+        await lab.Work;
+        Assert.Equal(0, recording.Reads);
+
+        lab.IsOpen = true;
+        await lab.Work;
+        Assert.Equal(1, recording.Reads);
+        Assert.Equal("5,001 · 5.0000 s", lab.Range);
+        Assert.Equal("50.00 Hz", lab.Spectrum.Peaks[0].Frequency);
+        Assert.False(lab.IsBusy);
+
+        lab.Spectrum.Length = SpectrumViewModel.LengthChoices[2];
+        await lab.Work;
+        Assert.Equal(513, lab.Spectrum.Frame!.Power.Count);
+        lab.IsHistogram = true;
+        await lab.Work;
+        Assert.Equal("5,001", lab.Histogram.Count);
+        Assert.Equal(1, recording.Reads);
+
+        lab.SetRange(T0, T0 + 6 * TimeSpan.TicksPerSecond);
+        await lab.Work;
+        Assert.Equal((2, "6,001"), (recording.Reads, lab.Histogram.Count));
+    }
+
+    /// <summary>A drag of a cursor gives many ranges. Only the last one is read.</summary>
+    [Fact]
+    public async Task Lab_ReadsOnlyTheLastRange()
+    {
+        var recording = new FakeRecording(Signals.Sine(10_000, Rate, 50, 2));
+        var lab = Lab(recording);
+        lab.IsOpen = true;
+        for (var n = 1; n <= 50; n++) { lab.SetRange(T0, T0 + n * TimeSpan.TicksPerSecond / 10); }
+        await lab.Work;
+        Assert.Equal(1, recording.Reads);
+        Assert.StartsWith("5,001", lab.Range);
+    }
+
+    [Fact]
+    public async Task Lab_SaysWhyThereIsNothing()
+    {
+        var lab = Lab(new FakeRecording(new double[1000]));
+        lab.IsOpen = true;
+        lab.SetRange(T0, T0 + TimeSpan.TicksPerSecond / 10);
+        await lab.Work;
+        Assert.False(lab.Spectrum.HasResult);
+        Assert.Contains("256 samples", lab.Spectrum.Message);
+
+        lab.SetRange(T0 + 100 * TimeSpan.TicksPerSecond, T0 + 101 * TimeSpan.TicksPerSecond);
+        await lab.Work;
+        Assert.Contains("no samples", lab.Spectrum.Message);
+    }
+
+    [Fact]
+    public async Task Lab_ForgetsTheOldRecording_AndKeepsTheChannel()
+    {
+        var lab = Lab(new FakeRecording(Signals.Sine(5000, Rate, 50, 2)));
+        lab.SelectedSignal = lab.Signals[1];
+        lab.IsOpen = true;
+        lab.SetRange(T0, T0 + TimeSpan.TicksPerSecond);
+        await lab.Work;
+        Assert.True(lab.Spectrum.HasResult);
+        lab.SetRecording(new FakeRecording([1]), Channels());
+        Assert.Equal("AI1", lab.SelectedSignal!.Name);
+        Assert.False(lab.Spectrum.HasResult);
+        Assert.Empty(lab.Range);
+        lab.SetRecording(null, []);
+        Assert.False(lab.HasSignal);
+        lab.SetRecording(new FakeRecording([1]), Channels());
+        Assert.Equal("AI1", lab.SelectedSignal!.Name);
+    }
+
+    /// <summary>The fast read and the read as the export does it give the same samples.</summary>
+    [Fact]
+    public void Database_GivesOneChannelOfTheRange_AndSaysWhenItIsCut()
+    {
+        var path = Path.Combine(_folder, "DAQiFiDatabase.db");
+        Seed(path);
+        var recording = new DatabaseRecording(new LoggingSession(1, "Session").AsStored(path), TestDatabase.Contexts(path));
+        var from = T0 + 10 * TimeSpan.TicksPerMillisecond;
+        var to = T0 + 19 * TimeSpan.TicksPerMillisecond;
+        var samples = recording.Read(Key, from, to, 100, CancellationToken.None);
+        // 15 is not a number in the recording.
+        Assert.Equal([10, 11, 12, 13, 14, 16, 17, 18, 19], samples.Values);
+        Assert.Equal(from, samples.Ticks[0]);
+        Assert.False(samples.IsCut);
+
+        var (values, ticks) = (new List<double>(), new List<long>());
+        recording.ReadAsExport(Key, from, to, 100, values, ticks, CancellationToken.None);
+        Assert.Equal(samples.Values, values);
+        Assert.Equal(samples.Ticks, ticks);
+
+        var cut = recording.Read(Key, from, to, 4, CancellationToken.None);
+        Assert.Equal([10, 11, 12, 13], cut.Values);
+        Assert.True(cut.IsCut);
+        Assert.Empty(recording.Read(new SignalKey("SN1", "AI7"), from, to, 100, CancellationToken.None).Values);
+    }
+
+    [Fact]
+    public void Database_StopsWhenTheUserMovesOn()
+    {
+        var path = Path.Combine(_folder, "DAQiFiDatabase.db");
+        Seed(path);
+        var recording = new DatabaseRecording(new LoggingSession(1, "Session").AsStored(path), TestDatabase.Contexts(path));
+        Assert.ThrowsAny<OperationCanceledException>(() => recording.Read(Key, T0, long.MaxValue, 100, new CancellationToken(canceled: true)));
+    }
+
+    private static void Seed(string path)
+    {
+        DatabaseMigrator.ApplyMigrations(TestDatabase.Contexts(path), path);
+        using var connection = new SqliteConnection(TestDatabase.ConnectionString(path));
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "INSERT INTO Sessions (ID, SessionStart, Name) VALUES (1, '2026-01-01 00:00:00', 'Session');";
+        for (var n = 0; n < 50; n++)
+        {
+            foreach (var (name, offset) in new[] { ("AI0", 0), ("AI1", 1000) })
+            {
+                var value = n == 15 ? "9e999" : (n + offset).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                command.CommandText += "INSERT INTO Samples (LoggingSessionID, ChannelName, DeviceName, DeviceSerialNo, Color, Type, Value, TimestampTicks) "
+                    + $"VALUES (1, '{name}', 'Nq1', 'SN1', '#FFD32F2F', 1, {value}, {T0 + n * TimeSpan.TicksPerMillisecond});";
+            }
+        }
+
+        command.ExecuteNonQuery();
+    }
+
+    private static LabSignal[] Channels() =>
+        [new(Key, Brushes.Red, "V"), new(new SignalKey("SN1", "AI1"), Brushes.Blue, "V")];
+
+    /// <summary>The results come on the thread that computes them: the tests wait for it.</summary>
+    private static RecordedLabViewModel Lab(IRecording recording)
+    {
+        var lab = new RecordedLabViewModel(action => action());
+        lab.SetRecording(recording, Channels());
+        return lab;
+    }
+
+    private static long[] Times(int count) => [.. Enumerable.Range(0, count).Select(n => T0 + n * TimeSpan.TicksPerMillisecond)];
+
+    private sealed class FakeRecording(double[] values) : IRecording
+    {
+        private int _reads;
+
+        public int Reads => _reads;
+
+        public RecordedSamples Read(SignalKey signal, long fromTicks, long toTicks, int most, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _reads);
+            var ticks = Times(values.Length);
+            var at = Enumerable.Range(0, values.Length).Where(n => ticks[n] >= fromTicks && ticks[n] <= toTicks).ToArray();
+            return new RecordedSamples([.. at.Select(n => values[n])], [.. at.Select(n => ticks[n])], false);
+        }
+    }
+}

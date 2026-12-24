@@ -14,7 +14,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
 {
     private SpectrumFrame? _readFrame;
 
-    public SpectrumViewModel(SignalLabEngine engine, SignalLabSettings settings, Func<long> nowMs) : base(engine, nowMs)
+    public SpectrumViewModel(SignalLabEngine? engine, SignalLabSettings settings, Func<long> nowMs) : base(engine, nowMs)
     {
         _window = WindowChoices.FirstOrDefault(c => c.Value == settings.Window, WindowChoices[0]);
         _length = LengthChoices.FirstOrDefault(c => c.Value == settings.Length, LengthChoices.First(c => c.Value == new SpectrumSettings().Length));
@@ -54,6 +54,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     private LabChoice<int> _length;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsPeakHold))]
     private LabChoice<(SpectrumAveraging Mode, int Frames)> _averaging;
 
     /// <summary>Decibels, or volts from zero up.</summary>
@@ -99,8 +100,30 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     [RelayCommand]
     private void ToggleDecibels() => IsDecibels = !IsDecibels;
 
-    protected override LabTask CreateTask(SignalKey key) =>
-        new SpectrumTask(key, new SpectrumSettings(Length.Value, Window.Value, Averaging.Value.Mode, Averaging.Value.Frames));
+    /// <summary>For a recording, which has all its frames at once: their highest values, and not their mean.</summary>
+    public bool IsPeakHold
+    {
+        get => Averaging.Value.Mode == SpectrumAveraging.PeakHold;
+        set => Averaging = value ? AveragingChoices[^1] : AveragingChoices[0];
+    }
+
+    internal SpectrumSettings Settings => new(Length.Value, Window.Value, Averaging.Value.Mode, Averaging.Value.Frames);
+
+    /// <summary>Shows the spectrum of a recording, or <paramref name="message"/> when there is none.</summary>
+    internal void ShowRecorded(SpectrumFrame? frame, string message = "")
+    {
+        Message = message;
+        if (frame is null)
+        {
+            Clear();
+            return;
+        }
+
+        Frame = frame;
+        ShowNumbers(frame);
+    }
+
+    protected override LabTask CreateTask(SignalKey key) => new SpectrumTask(key, Settings);
 
     protected override bool Take(LabTask task, bool withNumbers)
     {
