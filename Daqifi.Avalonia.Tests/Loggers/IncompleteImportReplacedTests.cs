@@ -157,7 +157,7 @@ public sealed class IncompleteImportReplacedTests : IDisposable
 
         Assert.Equal(hasAnotherReading ? 0 : 1, result.ReplacedSessions.Count);
         using var context = _contexts.CreateDbContext();
-        Assert.Equal(hasAnotherReading ? SdCardSessionImporter.BatchSize : 0, SampleChunkStore.CountSamples(context, fragment.ID));
+        Assert.Equal(hasAnotherReading ? [fragment.ID] : Array.Empty<int>(), SampleChunkStore.ReadSessionIds(context)); // the marker goes later
     }
 
     /// <summary>Entries with no time of their own are all at the start of the log, so only their order tells them apart.</summary>
