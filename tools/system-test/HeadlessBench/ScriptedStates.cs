@@ -54,6 +54,8 @@ internal static partial class HeadlessBench
             RunProfileNames),
         new("quit-during-recording", "APP-QUIT", "a quit during a recording saves the session first",
             RunQuitDuringRecordingRow),
+        new("signal-lab", "LAB-LOAD", "the signal lab gets every sample and slows neither the recording nor the graph",
+            RunSignalLabRow),
     ];
 
     private static void RunScripted(Window main, DaqifiViewModel shell, ScriptedState state)

@@ -35,6 +35,16 @@ public class SampleRingTests
         Assert.Equal(15, position);
     }
 
+    /// <summary>The engine forgets its rings with its last task. That task can still read one time.</summary>
+    [Fact]
+    public void ReadFrom_WithThePositionOfAForgottenRing_GivesNothing()
+    {
+        var ring = Filled(8, 3);
+        long position = 5000;
+        Assert.Equal(0, ring.ReadFrom(ref position, new double[8], new long[8]));
+        Assert.Equal(3, position);
+    }
+
     [Fact]
     public void EnsureCapacity_KeepsTheSamples()
     {

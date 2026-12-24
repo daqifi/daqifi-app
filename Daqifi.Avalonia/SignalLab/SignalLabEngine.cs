@@ -31,10 +31,14 @@ public sealed class SignalLabEngine : ILogger, IDisposable
     /// <summary>The time between two looks at the rings. The worker adds this to the age of what the user sees.</summary>
     internal const int CycleMs = 15;
 
+    /// <summary>The same while no sample comes, so a stopped stream does not keep the processor awake.</summary>
+    private const int IdleCycleMs = 100;
+
     private readonly ConcurrentDictionary<SignalKey, SampleRing> _rings = new();
     private readonly object _tasksGate = new();
     private readonly AutoResetEvent _wake = new(false);
     private volatile LabTask[] _tasks = [];
+    private volatile bool _hasNewSamples;
     private Thread? _worker;
     private long _busy;
     private bool _disposed;
@@ -54,6 +58,7 @@ public sealed class SignalLabEngine : ILogger, IDisposable
         if (_tasks.Length == 0 || dataSample is null) { return; }
         RingOf(new SignalKey(dataSample.DeviceSerialNo, dataSample.ChannelName))
             .Append(dataSample.TimestampTicks, dataSample.Value);
+        if (!_hasNewSamples) { _hasNewSamples = true; }
     }
 
     /// <summary>The lab reads channels only.</summary>
@@ -108,6 +113,8 @@ public sealed class SignalLabEngine : ILogger, IDisposable
         while (true)
         {
             var start = Stopwatch.GetTimestamp();
+            var isIdle = !_hasNewSamples;
+            _hasNewSamples = false;
             foreach (var task in _tasks)
             {
                 try
@@ -132,7 +139,7 @@ public sealed class SignalLabEngine : ILogger, IDisposable
                 }
             }
 
-            _wake.WaitOne(CycleMs);
+            _wake.WaitOne(isIdle ? IdleCycleMs : CycleMs);
         }
     }
 }

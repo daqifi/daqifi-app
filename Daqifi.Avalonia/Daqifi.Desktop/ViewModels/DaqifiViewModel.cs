@@ -6,6 +6,7 @@
 using System.Globalization;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile; // MobileAboutViewModel.SupportUri: one support page for both heads
+using Daqifi.SignalLab;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Configuration;
@@ -219,8 +220,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// The Live Graph legend's rows: <see cref="ActiveInputChannels"/>, each with its live value.
     /// </summary>
     public ObservableCollection<LegendChannelViewModel> LegendChannels { get; } = [];
+    private SignalLabEngine? _signalLabEngine;
+
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.Plotter
     public PlotLogger Plotter { get; private set; }
+
+    /// <summary>The spectrum panel of the Live Graph (docs/signal-lab.md). Null until the app has started.</summary>
+    public SignalLabViewModel? SignalLab { get; private set; }
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DbLogger
     public DatabaseLogger DbLogger { get; internal set; }
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SummaryLogger
@@ -589,6 +595,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                     Plotter = new PlotLogger(LiveGraphSettingsStore.CreateDefault());
                     Plotter.PropertyChanged += OnPlotChanged;
                     LoggingManager.Instance.AddLogger(Plotter);
+
+                    _signalLabEngine = new SignalLabEngine();
+                    LoggingManager.Instance.AddLogger(_signalLabEngine);
+                    SignalLab = new SignalLabViewModel(_signalLabEngine);
+                    SignalLab.SetChannels(ActiveInputChannels);
 
                     // Database logging
                     DbLogger = new DatabaseLogger(GetLoggingContextFactory());
@@ -2447,6 +2458,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             if (Plotter != null) { row.RefreshTraceStyle(Plotter); }
             LegendChannels.Add(row);
         }
+
+        SignalLab?.SetChannels(ActiveInputChannels);
     }
 
     private void OnPlotChanged(object? sender, PropertyChangedEventArgs args)
@@ -3092,6 +3105,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         ConnectionManager.Instance.PropertyChanged -= UpdateUi;
         LoggingManager.Instance.PropertyChanged -= UpdateUi;
         if (Plotter != null) { Plotter.PropertyChanged -= OnPlotChanged; }
+        SignalLab?.Dispose();
+        _signalLabEngine?.Dispose();
         UnwatchChannelDirections();
         AbstractChannel.ScaleResultsRejected -= OnScaleResultsRejected;
         AbstractStreamingDevice.StreamGapDetected -= OnStreamGapDetected;

@@ -75,6 +75,8 @@ public sealed class SpectrumTask : LabTask
         _seen = written;
         if (usable < ShortestFrame)
         {
+            // A gap, or a new run: the average must not mix what was before it with what comes now.
+            _analyzer = null;
             _state = new SpectrumState(_state.Frame, usable, Settings.Length);
             return;
         }

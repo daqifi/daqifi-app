@@ -77,7 +77,8 @@ public sealed class SampleRing
     {
         lock (_gate)
         {
-            position = Math.Max(position, _written - _values.Length);
+            // Not past the newest one: a reader can have the position of a ring that the engine has forgotten.
+            position = Math.Clamp(position, _written - _values.Length, _written);
             var count = (int)Math.Min(_written - position, values.Length);
             Copy(position, count, values, ticks);
             position += count;

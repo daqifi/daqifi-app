@@ -6,6 +6,7 @@
              xmlns:conv="using:Daqifi.Desktop.Converters"
              xmlns:oxycore="using:OxyPlot"
              xmlns:views="using:Daqifi.Avalonia.Views"
+             xmlns:lab="using:Daqifi.SignalLab.Views"
              x:DataType="vm:DaqifiViewModel"
              x:CompileBindings="True"
              x:Class="Daqifi.Desktop.View.Prototype.LiveGraphPane">
@@ -156,6 +157,13 @@
     </UserControl.Resources>
 
     <UserControl.Styles>
+
+        <Style Selector="i|Icon.labIcon">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+        </Style>
+        <Style Selector="i|Icon.labIcon.open">
+            <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+        </Style>
 
         <!-- REC OFF/ON label beside the record switch (upstream's LOGGING ON/OFF DataTrigger on
              IsLogging; since #845 it follows IsRecording, because the stream can run without a
@@ -524,6 +532,16 @@
                                    VerticalAlignment="Center"/>
 
                         <Button Theme="{StaticResource PlotIconButton}"
+                                Command="{Binding SignalLab.ToggleOpenCommand}"
+                                AutomationProperties.AutomationId="SpectrumButton"
+                                AutomationProperties.Name="Spectrum"
+                                ToolTip.Tip="Spectrum: the frequencies in a channel (FFT)">
+                            <i:Icon Value="mdi-chart-bell-curve"
+                                    FontSize="14"
+                                    Classes="labIcon"
+                                    Classes.open="{Binding SignalLab.IsOpen, FallbackValue=False}"/>
+                        </Button>
+                        <Button Theme="{StaticResource PlotIconButton}"
                                 Command="{Binding Plotter.SaveLiveGraphCommand}"
                                 CommandParameter="{Binding}"
                                 AutomationProperties.Name="Save as image"
@@ -614,7 +632,11 @@
         </Border>
 
         <!-- ── Main content area ── -->
-        <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto" RowDefinitions="*,Auto">
+
+            <lab:SpectrumPanel Grid.Row="1"
+                               DataContext="{Binding SignalLab}"
+                               IsVisible="{Binding IsOpen, FallbackValue=False}"/>
 
             <!-- Plot area -->
             <Grid Grid.Column="0">
@@ -981,6 +1003,7 @@
 
             <!-- ── Channel legend sidebar ── -->
             <Border Grid.Column="1"
+                    Grid.RowSpan="2"
                     Background="{DynamicResource SurfaceRaised}"
                     BorderBrush="{DynamicResource BorderDim}"
                     BorderThickness="1,0,0,0"
