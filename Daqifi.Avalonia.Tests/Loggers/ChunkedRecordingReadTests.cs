@@ -244,6 +244,23 @@ public sealed class ChunkedRecordingReadTests : IDisposable
         Assert.Equal(100, read);
     }
 
+    /// <summary>What a damaged index does: chunks that are not found. The recording must not look complete and be shorter.</summary>
+    [Theory]
+    [InlineData("SampleChunks WHERE LoggingSessionID = 2", true)]
+    [InlineData("SampleChunks WHERE LoggingSessionID = 2", false)]
+    [InlineData("SampleChunks WHERE ID = (SELECT MAX(ID) FROM SampleChunks)", true)]
+    [InlineData("ChunkedChannels WHERE LoggingSessionID = 2", true)]
+    public void A_recording_with_a_chunk_that_is_not_found_is_an_error(string lost, bool hasCount)
+    {
+        Store(Makers["one device"]());
+        Run($"UPDATE Sessions SET SampleCount = {(hasCount ? 12_000 : "NULL")} WHERE ID = {Chunks}");
+        Assert.NotEmpty(Export(Chunks, false, 1));
+        Run($"DELETE FROM {lost}");
+        Assert.Throws<InvalidDataException>(() => Export(Chunks, false, 1));
+        Assert.Throws<InvalidDataException>(() => _repository.LoadInitialSession(Chunks));
+        Assert.Empty(Directory.GetFiles(_directory, "*.csv"));
+    }
+
     [Fact]
     public void An_export_of_a_damaged_recording_fails_and_leaves_no_file()
     {

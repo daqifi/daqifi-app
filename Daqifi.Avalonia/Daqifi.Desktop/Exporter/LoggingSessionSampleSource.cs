@@ -314,11 +314,16 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         private readonly SQLitePCL.sqlite3 _handle;
 
         public StopQueryOnCancel(LoggingContext context, CancellationToken cancellationToken)
+            : this(context, () => cancellationToken.IsCancellationRequested)
+        {
+        }
+
+        public StopQueryOnCancel(LoggingContext context, Func<bool> mustStop)
         {
             context.Database.OpenConnection();
             _handle = ((SqliteConnection)context.Database.GetDbConnection()).Handle!;
             SQLitePCL.raw.sqlite3_progress_handler(
-                _handle, STEPS_BETWEEN_LOOKS, _ => cancellationToken.IsCancellationRequested ? 1 : 0, null);
+                _handle, STEPS_BETWEEN_LOOKS, _ => mustStop() ? 1 : 0, null);
         }
 
         // The connection goes back to the provider's pool, so it must not keep the token.
