@@ -171,7 +171,6 @@ public sealed class RecordedLabTests : IDisposable
         Assert.Equal("AI1", lab.SelectedSignal!.Name);
     }
 
-    /// <summary>The fast read and the read as the export does it give the same samples.</summary>
     [Fact]
     public void Database_GivesOneChannelOfTheRange_AndSaysWhenItIsCut()
     {
@@ -186,11 +185,6 @@ public sealed class RecordedLabTests : IDisposable
         Assert.Equal(from, samples.Ticks[0]);
         Assert.False(samples.IsCut);
 
-        var (values, ticks) = (new List<double>(), new List<long>());
-        recording.ReadAsExport(Key, from, to, 100, (at, value) => { ticks.Add(at); values.Add(value); }, CancellationToken.None);
-        Assert.Equal(samples.Values, values);
-        Assert.Equal(samples.Ticks, ticks);
-
         var cut = recording.Read(Key, from, to, 4, CancellationToken.None)!;
         Assert.Equal([10, 11, 12, 13], cut.Values);
         Assert.True(cut.IsCut);
@@ -200,9 +194,40 @@ public sealed class RecordedLabTests : IDisposable
         cut = recording.Read(Key, from, to, 5, CancellationToken.None)!;
         Assert.Equal([10, 11, 12, 13, 14], cut.Values);
         Assert.True(cut.IsCut);
-        values.Clear();
-        recording.ReadAsExport(Key, from, to, 6, (_, value) => values.Add(value), CancellationToken.None);
-        Assert.Equal([10, 11, 12, 13, 14, 16], values);
+        // With it in the first page, only the second page tells that there is one more.
+        cut = recording.Read(Key, from, to, 8, CancellationToken.None)!;
+        Assert.Equal([10, 11, 12, 13, 14, 16, 17, 18], cut.Values);
+        Assert.True(cut.IsCut);
+    }
+
+    /// <summary>Two pages meet inside samples that have the same time. None may be lost or come twice.</summary>
+    [Theory]
+    [InlineData(5)]
+    [InlineData(DatabaseRecording.BlockSize)]
+    [InlineData(200_000)]
+    public void Database_GivesEachSampleOnce_WhenManyHaveTheSameTime(int alike)
+    {
+        const int count = 150_000;
+        var path = Path.Combine(_folder, "DAQiFiDatabase.db");
+        Seed(path);
+        Add(path, count, $"{T0} + (i / {alike}) * 10");
+        var recording = new DatabaseRecording(new LoggingSession(1, "Session").AsStored(path), TestDatabase.Contexts(path));
+        var taken = new List<double>();
+        Assert.True(recording.ReadAll(new SignalKey("SN1", "AI5"), T0, long.MaxValue, block => taken.AddRange(block.Values), CancellationToken.None));
+        Assert.Equal(Enumerable.Range(0, count).Select(i => (double)i), taken);
+    }
+
+    /// <summary>Adds the channel AI5 with the values 0, 1, 2 and so on.</summary>
+    private static void Add(string path, int count, string time)
+    {
+        using var connection = new SqliteConnection(TestDatabase.ConnectionString(path));
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            $"WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < {count - 1}) " +
+            "INSERT INTO Samples (LoggingSessionID, ChannelName, DeviceName, DeviceSerialNo, Color, Type, Value, TimestampTicks) " +
+            $"SELECT 1, 'AI5', 'Nq1', 'SN1', '#FFD32F2F', 1, i, {time} FROM n";
+        command.ExecuteNonQuery();
     }
 
     /// <summary>A long part comes in blocks, with no sample lost or twice at the border of two blocks.</summary>
@@ -216,17 +241,7 @@ public sealed class RecordedLabTests : IDisposable
     {
         var path = Path.Combine(_folder, "DAQiFiDatabase.db");
         Seed(path);
-        using (var connection = new SqliteConnection(TestDatabase.ConnectionString(path)))
-        {
-            connection.Open();
-            using var command = connection.CreateCommand();
-            command.CommandText =
-                "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 140000) " +
-                "INSERT INTO Samples (LoggingSessionID, ChannelName, DeviceName, DeviceSerialNo, Color, Type, Value, TimestampTicks) " +
-                $"SELECT 1, 'AI5', 'Nq1', 'SN1', '#FFD32F2F', 1, i, {T0} + i * 10 FROM n";
-            command.ExecuteNonQuery();
-        }
-
+        Add(path, 140_001, $"{T0} + i * 10");
         var recording = new DatabaseRecording(new LoggingSession(1, "Session").AsStored(path), TestDatabase.Contexts(path));
         var taken = new List<RecordedSamples>();
         Assert.True(recording.ReadAll(new SignalKey("SN1", "AI5"), T0, T0 + count * 10L - 1, taken.Add, CancellationToken.None));

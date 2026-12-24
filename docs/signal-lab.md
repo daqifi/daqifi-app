@@ -117,9 +117,8 @@ Four rules hold the design together:
   settings of the spectrum. `SignalLabRecordings.json` has the last 200 recordings. It is not in the database:
   to look at a recording does not change it. The part of the plot and the cursors are not kept. A new recording
   starts with the last settings, without the levels of another channel.
-- `IRecording` is the only place that knows how a recording is stored. It reads the rows of the range. A
-  recording with no rows is read as the export reads it, which knows each format but starts at the first
-  sample.
+- `IRecording` is the only place that knows how a recording is stored. It asks
+  `ChannelRangeReader`, which knows how a recording is stored, for one page of samples after the other.
 
 ### Signals that are too slow for the frame
 
