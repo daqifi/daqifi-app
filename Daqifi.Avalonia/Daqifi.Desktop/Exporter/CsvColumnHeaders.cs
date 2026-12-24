@@ -1,5 +1,6 @@
 // Avalonia-only: no upstream counterpart, so no @port marker.
 
+using System.Text.RegularExpressions;
 using Daqifi.Core.Device;
 using Daqifi.Core.Export;
 using Daqifi.Desktop.Device;
@@ -30,17 +31,19 @@ internal static class CsvColumnHeaders
     internal const string DeviceSeparator = " · ";
 
     /// <summary>
-    /// A <see cref="DeviceSeparator"/> that is part of a name, where the import would take it for the
-    /// one after a device label. It has no-break spaces, so it looks the same in a spreadsheet.
+    /// The dot of a <see cref="DeviceSeparator"/> that is part of a name. Where the import would take
+    /// it for the one after a device label, a word joiner (U+2060) is written in front of the dot. It
+    /// has no width, so the name looks the same in a spreadsheet. A name that has word joiners there
+    /// gets one more, so that the import can always take one away and has the name again.
     /// </summary>
-    private const string SeparatorInName = "\u00A0·\u00A0";
+    private static readonly Regex DotInName = new(@"(?<= )(\u2060*)·(?= |\z)", RegexOptions.CultureInvariant);
 
-    /// <summary>Undoes <see cref="SeparatorInName"/> in a name that the import read.</summary>
-    internal static string ReadSeparatorInName(string name) =>
-        name.Replace(SeparatorInName, DeviceSeparator, StringComparison.Ordinal);
+    private static readonly Regex MarkedDotInName = new(@"(?<= )\u2060(\u2060*)·(?= |\z)", RegexOptions.CultureInvariant);
 
-    private static string WriteSeparatorInName(string name) =>
-        name.Replace(DeviceSeparator, SeparatorInName, StringComparison.Ordinal);
+    /// <summary>Undoes <see cref="WriteSeparatorInName"/> in a name that the import read.</summary>
+    internal static string ReadSeparatorInName(string name) => MarkedDotInName.Replace(name, "$1·");
+
+    private static string WriteSeparatorInName(string name) => DotInName.Replace(name, "\u2060$1·");
 
     /// <summary>
     /// The <see cref="CsvExportOptions.ColumnHeader"/> function: the header of each of
@@ -92,7 +95,7 @@ internal static class CsvColumnHeaders
         }
 
         // One device with the channels "Tank A · Temp" and "Tank B · Temp" is not two devices.
-        return deviceLabels.Count == 0 && CsvExportFile.NameSeveralDevices(headers)
+        return deviceLabels.Count == 0 && (CsvExportFile.NameSeveralDevices(headers) || headers.Exists(MarkedDotInName.IsMatch))
             ? headers.ConvertAll(WriteSeparatorInName)
             : headers;
     }
@@ -127,7 +130,13 @@ internal static class CsvColumnHeaders
             text = $"{text} ({unit})";
         }
 
-        return deviceLabel == null ? text : WriteSeparatorInName(deviceLabel) + DeviceSeparator + text;
+        if (deviceLabel == null)
+        {
+            return text;
+        }
+
+        // Only the first separator ends the device label, so the ones in the name need no mark.
+        return WriteSeparatorInName(deviceLabel) + DeviceSeparator + (MarkedDotInName.IsMatch(text) ? WriteSeparatorInName(text) : text);
     }
 
     /// <summary>

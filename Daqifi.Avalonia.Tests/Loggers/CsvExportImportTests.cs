@@ -307,11 +307,15 @@ public sealed class CsvExportImportTests : IDisposable
     }
 
     /// <summary>One device whose channels have " · " in their names is still one device.</summary>
-    [Fact]
-    public async Task An_export_of_one_device_with_a_dot_in_each_channel_name_imports_as_one_device()
+    [Theory]
+    [InlineData("Tank A · Temp", "Tank B · Temp")]
+    [InlineData("Tank A · Temp", "Tank A\u00A0·\u00A0Temp")]
+    [InlineData("Tank A · Temp", "Tank A \u2060· Temp")]
+    [InlineData("Tank A \u2060· Temp", "Temp")]
+    [InlineData("Tank A · · Temp", "Tank B · · Temp")]
+    public async Task An_export_of_one_device_with_a_dot_in_each_channel_name_imports_as_one_device(params string[] names)
     {
         const string serial = "9090539562006014104";
-        string[] names = ["Tank A · Temp", "Tank B · Temp"];
         using (var context = Contexts().CreateDbContext())
         {
             context.Sessions.Add(new LoggingSession { ID = SourceId, Name = "Source", SessionStart = Start });
@@ -337,7 +341,7 @@ public sealed class CsvExportImportTests : IDisposable
         using var stored = Contexts().CreateDbContext();
         var imported = stored.Samples.Where(s => s.LoggingSessionID == result.Session.ID)
             .Select(s => new { s.DeviceName, s.DeviceSerialNo, s.ChannelName }).Distinct().ToList();
-        Assert.Equal(names, imported.Select(s => s.ChannelName).Order());
+        Assert.Equal(names.Order(StringComparer.Ordinal), imported.Select(s => s.ChannelName).Order(StringComparer.Ordinal));
         Assert.Single(imported.Select(s => (s.DeviceName, s.DeviceSerialNo)).Distinct());
     }
 
@@ -363,6 +367,7 @@ public sealed class CsvExportImportTests : IDisposable
     [InlineData("Time,Temp (AI3) (V),AI1 (raw counts)", false, ',', "Temp (AI3)|AI3|Analog|V", "AI1|AI1|Analog|raw counts")]
     [InlineData("Time,'=x (V),\"a,b \"\"c\"\" (V)\"", false, ',', "=x||Analog|V", "a,b \"c\"||Analog|V")]
     [InlineData("Time,A · B (V),A · C (V)", false, ',', "A · B||Analog|V", "A · C||Analog|V")]
+    [InlineData("Time,A\u00A0·\u00A0B (V),C (V)", false, ',', "A\u00A0·\u00A0B||Analog|V", "C||Analog|V")]
     public void The_header_gives_each_column(string header, bool relative, char delimiter, params string[] columns)
     {
         var file = CsvExportFile.FromHeader(header);
