@@ -89,6 +89,12 @@ internal sealed class SdCardSampleWriter(
 
     private readonly List<DataSample> _batch = [];
 
+    /// <summary>
+    /// What to add to a UTC time of the log to get the clock reading to store. One offset for the whole
+    /// log, so the distances between its samples stay as they are.
+    /// </summary>
+    internal TimeSpan UtcOffset { get; init; }
+
     /// <summary>How many samples are committed.</summary>
     internal long Written { get; private set; }
 
@@ -185,9 +191,17 @@ internal sealed class SdCardSampleWriter(
         AddSample(channel, ChannelType.Analog, number, value, entry);
     }
 
-    /// <summary>Adds a sample for each of <paramref name="bits"/> of the digital port in <paramref name="entry"/>.</summary>
+    /// <summary>
+    /// Adds a sample for each of <paramref name="bits"/> of the digital port in <paramref name="entry"/>,
+    /// or none when the entry has no digital data: its port reads as 0 then, and that is not a reading.
+    /// </summary>
     internal void AddDigital(SdCardLogEntry entry, IReadOnlyList<int> bits)
     {
+        if (!entry.HasDigitalData)
+        {
+            return;
+        }
+
         foreach (var bit in bits)
         {
             AddSample(
@@ -270,7 +284,9 @@ internal sealed class SdCardSampleWriter(
             Color = channel.Color,
             Type = type,
             Value = value,
-            TimestampTicks = entry.Timestamp.Ticks
+            TimestampTicks = entry.Timestamp.Kind == DateTimeKind.Utc
+                ? entry.Timestamp.Ticks + UtcOffset.Ticks
+                : entry.Timestamp.Ticks
         });
     }
 

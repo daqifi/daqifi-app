@@ -11,6 +11,9 @@ public static class ChannelValueFormatter
     /// <summary>Shown when the channel has no sample yet.</summary>
     public const string NoValue = "—";
 
+    /// <summary>The decimals of a value in volts, and the fewest of a scaled value.</summary>
+    internal const int Decimals = 3;
+
     /// <summary>Formats <paramref name="channel"/>'s current <see cref="IChannel.ActiveSample"/>.</summary>
     public static string Format(IChannel channel)
     {
@@ -18,18 +21,29 @@ public static class ChannelValueFormatter
         // The current scaling settings are not the answer, because the user can switch scaling
         // between samples, and the reader thread can publish a newer sample at any moment.
         var sample = channel.ActiveSample;
-        return Format(sample?.Value, channel.IsAnalog, sample?.IsScaled == true);
+        return Format(sample?.Value, channel.IsAnalog, sample?.IsScaled == true, sample?.ScaledDecimals ?? Decimals);
     }
 
     /// <summary>
     /// Formats one value. An analog value has three decimals and the unit "V". A scaled value has no
     /// unit: the scale expression can turn volts into anything (°C, psi, %), and the app does not
-    /// know which. A digital value is HIGH or LOW.
+    /// know which. It has <paramref name="scaledDecimals"/> decimals, which come from the expression and
+    /// not from the value, so the width of the text does not jump while the value changes. A digital
+    /// value is HIGH or LOW.
     /// </summary>
-    public static string Format(double? value, bool isAnalog, bool isScaled)
+    public static string Format(double? value, bool isAnalog, bool isScaled, int scaledDecimals = Decimals)
     {
         if (value is not { } v) return NoValue;
         if (!isAnalog) return v > 0.5 ? "HIGH" : "LOW";
-        return isScaled ? $"{v:F3}" : $"{v:F3} V";
+        return isScaled ? v.ToString(ScaledFormat(scaledDecimals)) : $"{v:F3} V";
     }
+
+    /// <summary>The format of a scaled value with <paramref name="decimals"/> decimals.</summary>
+    internal static string ScaledFormat(int decimals) => decimals switch
+    {
+        <= Decimals => "F3",
+        4 => "F4",
+        5 => "F5",
+        _ => "F6",
+    };
 }

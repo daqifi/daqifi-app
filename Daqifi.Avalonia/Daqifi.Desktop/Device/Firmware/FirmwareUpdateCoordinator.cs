@@ -421,9 +421,25 @@ public class FirmwareUpdateCoordinator
                 reportedVersion = null;
             }
 
+            // The main firmware is installed by now, so a WiFi step that fails must not report the whole
+            // update as failed: the user then flashed the main firmware a second time. The run goes on
+            // and says at its end what is true of both. A failure that Core reports from the WiFi flash
+            // itself keeps its own text, with Core's recovery guidance. A timeout of the download is an
+            // OperationCanceledException too, so only the run's token says that the user canceled.
+            var wifiStepFailed = false;
             if (!isManualUpload)
             {
-                await UpdateWifiModuleAsync(serialStreamingDevice, cancellationToken);
+                try
+                {
+                    await UpdateWifiModuleAsync(serialStreamingDevice, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not FirmwareUpdateException
+                    && !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
+                {
+                    wifiStepFailed = true;
+                    _appLogger.Error(ex, "The WiFi module was not updated after the main firmware was installed");
+                    _appLogger.AddBreadcrumb("firmware", "WiFi firmware update failed", Common.Loggers.BreadcrumbLevel.Error);
+                }
             }
 
             // Issue #642: the drawer kept WiFi settings that the update had erased. Read them again
@@ -449,7 +465,7 @@ public class FirmwareUpdateCoordinator
             RecheckFirmwareAfterWrite(serialStreamingDevice, reportedVersion);
             refreshReleasesAfterRun = true;
 
-            _host.IsUploadComplete = true;
+            _host.IsUploadComplete = !wifiStepFailed;
 
             // A full bar after the run reads as "something is still at 100 %" and invites a second
             // write of the same version (issue #570). The finished run is the dialog's to report.
@@ -465,12 +481,29 @@ public class FirmwareUpdateCoordinator
                 NotifyWifiSettingsAfterUpdate(serialStreamingDevice, wifiText);
             }
 
-            _appLogger.AddBreadcrumb("firmware", "Firmware update completed");
-
             // The device and both versions (issue #570), then what the user must do next (issues
             // #564 and #644) — nothing when the WiFi settings did not change.
-            var successText = FirmwareUpdateMessages.UpdateSucceeded(deviceName, previousVersion, reportedVersion);
-            _host.ShowFirmwareUpdateSucceeded(wifiText == null ? successText : successText + "\n\n" + wifiText);
+            var resultText = FirmwareUpdateMessages.UpdateSucceeded(deviceName, previousVersion, reportedVersion);
+            if (wifiStepFailed)
+            {
+                resultText += "\n\n" + FirmwareUpdateMessages.WifiModuleStepFailed;
+            }
+
+            if (wifiText != null)
+            {
+                resultText += "\n\n" + wifiText;
+            }
+
+            if (wifiStepFailed)
+            {
+                _host.HasErrorOccured = true;
+                _host.ShowFirmwareError(resultText);
+            }
+            else
+            {
+                _appLogger.AddBreadcrumb("firmware", "Firmware update completed");
+                _host.ShowFirmwareUpdateSucceeded(resultText);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -482,8 +515,7 @@ public class FirmwareUpdateCoordinator
         {
             HandleFirmwareUpdateException(ex);
         }
-        // Not after the write: a damaged WiFi package throws the same type, and by then the
-        // firmware on the device has changed.
+        // Not after the write: by then the firmware on the device has changed.
         catch (InvalidDataException ex) when (!pic32Written)
         {
             _host.HasErrorOccured = true;
@@ -959,6 +991,13 @@ public class FirmwareUpdateCoordinator
 
         cts.Cancel();
     }
+
+    /// <summary>
+    /// True while Core works on the PIC32 flash, which includes the erase after a cancel. It does not
+    /// need the UI thread to become false, so a forced shutdown can wait for it there.
+    /// </summary>
+    internal bool IsFlashRunning => _firmwareUpdateService.CurrentState is not
+        (FirmwareUpdateState.Idle or FirmwareUpdateState.Complete or FirmwareUpdateState.Failed or FirmwareUpdateState.Recovered);
 
     /// <summary>
     /// Opens a cancellable firmware run: adopts a fresh cancellation source and marks the host as
