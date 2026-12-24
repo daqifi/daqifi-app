@@ -5,6 +5,7 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Google.Protobuf;
 using Xunit;
+using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 
 namespace Daqifi.Avalonia.Tests;
 
@@ -135,6 +136,40 @@ public class ConnectionManagerFirmwareUpdateGuardTests
         ui.RunPosted();
 
         Assert.Empty(device.Sent);
+    }
+
+    /// <summary>
+    /// A restarted board has each pin as an input, and low. The drawer still showed OUTPUT and HIGH.
+    /// The pin must stay an input: an output that comes on again without the user is not safe.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_output_pin_of_a_device_that_restarted_shows_as_a_low_input(bool restarted)
+    {
+        var ui = new TestUiThread();
+        var manager = new ConnectionManager(() => [], _ => { }) { UiThread = ui };
+        using var device = new CoreBackedBenchDevice(analogInputs: 1, digitalChannels: 2) { DeviceSerialNo = "SN-PINS" };
+        var pin = device.AddDigitalChannel(1, "DIO1");
+        manager.ConnectedDevices.Add(device);
+        pin.IsOutput = true;
+        pin.IsDigitalOn = true;
+        Assert.Equal(ChannelDirection.Output, pin.Direction);
+
+        manager.DeviceBeingUpdated = device;
+        if (restarted)
+        {
+            var status = AfterTheRestart(analogInputs: 1, digitalChannels: 2);
+            status.DigitalPortDir = ByteString.CopyFrom(0xFF, 0xFF); // a set bit is an input
+            device.Core.PopulateChannelsFromStatus(status);
+        }
+        var sentBefore = device.Sent.Count;
+        manager.DeviceBeingUpdated = null;
+        ui.RunPosted();
+
+        Assert.Equal(!restarted, pin.IsOutput);
+        Assert.Equal(!restarted, pin.IsDigitalOn);
+        Assert.Empty(device.Sent.Skip(sentBefore));
     }
 
     /// <summary>The first status of a restarted board: no analog input is on (two mask bytes, as the firmware sends).</summary>

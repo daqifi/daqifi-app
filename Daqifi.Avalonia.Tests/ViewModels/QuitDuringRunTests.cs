@@ -2,9 +2,13 @@ using Avalonia.Controls;
 using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using DeviceMode = Daqifi.Desktop.Device.DeviceMode;
@@ -216,6 +220,44 @@ public sealed class QuitDuringRunTests : IDisposable
         Assert.False(LoggingManager.Instance.Active);
         Assert.Contains("StopStreaming", device.CommandsBeforeDisconnect!);
         Assert.DoesNotContain(device, ConnectionManager.Instance.ConnectedDevices);
+    }
+
+    /// <summary>
+    /// The operating system ends the process when the window has closed, and the writer still has the
+    /// last samples in memory then. The writer, the manager and the database are real.
+    /// </summary>
+    [Fact]
+    public void Shutdown_waits_for_the_samples_of_the_recording_that_it_ends()
+    {
+        const int samples = 5_000;
+        var contexts = Daqifi.Desktop.App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
+        using var writer = new DatabaseLogger(contexts);
+        var manager = LoggingManager.Instance;
+        var device = AConnectedDevice("Nq1-LAST-SAMPLES");
+        var channel = new AnalogChannel(device, new Daqifi.Core.Channel.AnalogChannel(0));
+        manager.AddLogger(writer);
+        manager.Subscribe(channel);
+        try
+        {
+            _viewModel.IsLogging = true;
+            var session = manager.Session.ID;
+            var start = DateTime.UtcNow;
+            for (var i = 0; i < samples; i++)
+            {
+                manager.HandleChannelUpdate(channel, new DataSample(device, channel, start.AddMilliseconds(i), i));
+                manager.HandleDeviceMessage(channel, new DeviceMessage { DeviceName = device.Name, DeviceSerialNo = device.DeviceSerialNo });
+            }
+
+            _viewModel.Shutdown();
+
+            using var context = contexts.CreateDbContext();
+            Assert.Equal(samples, context.Samples.Count(s => s.LoggingSessionID == session));
+        }
+        finally
+        {
+            manager.Unsubscribe(channel);
+            manager.Loggers.Remove(writer);
+        }
     }
 
     /// <summary>
