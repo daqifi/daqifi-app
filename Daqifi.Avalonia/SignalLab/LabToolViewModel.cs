@@ -53,9 +53,13 @@ public abstract partial class LabToolViewModel(SignalLabEngine? engine, Func<lon
     }
 
     /// <summary>Starts to look at <paramref name="signal"/>. Null when there is no signal.</summary>
-    public void Show(LabSignal? signal)
+    /// <param name="isChosen">False when the lab took this signal because the one of the user went away.</param>
+    public void Show(LabSignal? signal, bool isChosen = true)
     {
-        if (signal is not null)
+        var isInPlaceOfAnother = !isChosen && signal is not null && _lastIdentity is { } gone && gone != signal.Identity;
+        if (isInPlaceOfAnother) { OnSignalGone(); }
+        // The picture that the user keeps is still of the signal that went away, which can come back.
+        if (signal is not null && !(isInPlaceOfAnother && IsPictureToKeep))
         {
             // Not its source: a channel that comes back, or a math channel with another formula, is the same signal.
             if (_lastIdentity is { } last && last != signal.Identity)
@@ -66,7 +70,7 @@ public abstract partial class LabToolViewModel(SignalLabEngine? engine, Func<lon
 
             _lastIdentity = signal.Identity;
         }
-        else
+        else if (signal is null)
         {
             OnSignalGone();
         }
@@ -140,6 +144,13 @@ public abstract partial class LabToolViewModel(SignalLabEngine? engine, Func<lon
         {
             Unit = Signal?.Unit ?? string.Empty;
             return;
+        }
+
+        if (isNewRun && Signal is { } signal && _lastIdentity is { } last && last != signal.Identity)
+        {
+            // The user goes on, from a picture of a signal that went away, with the one that is there.
+            _lastIdentity = signal.Identity;
+            OnOtherSignal();
         }
 
         var old = _task;
