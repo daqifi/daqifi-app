@@ -156,8 +156,9 @@ internal static class OldRecordings
     {
         using var context = contexts.CreateDbContext();
         var compact = SampleChunkStore.ReadSessionIds(context).ToHashSet();
+        // PreviousSessionImport knows its copy of an earlier recording by the rows, and would offer the import again.
         return context.Sessions.AsNoTracking()
-            .Where(s => s.RecordingId != null && s.SampleCount > 0 && s.Status != SessionStatus.Importing)
+            .Where(s => s.PreviousFirstSampleId == null && s.RecordingId != null && s.SampleCount > 0 && s.Status != SessionStatus.Importing)
             .OrderBy(s => s.SampleCount).ThenBy(s => s.ID).Select(s => s.ID).AsEnumerable()
             .Where(id => !compact.Contains(id)).ToList();
     }

@@ -329,10 +329,12 @@ public sealed class RecordingConverterTests : IDisposable
         Store(2, 3000);
         Store(3, 2000);
         Store(4, 1000);
+        Store(5, 500);
         Execute("UPDATE Sessions SET Status = 1 WHERE ID = 4"); // an import that runs
+        Execute("UPDATE Sessions SET PreviousFirstSampleId = 7 WHERE ID = 5"); // a copy that PreviousSessionImport knows by its rows
         Assert.Equal(ConversionResult.Converted, Convert(3));
         await PurgeEnds();
-        var before = new[] { 1, 2, 4 }.ToDictionary(id => id, ReadRows);
+        var before = new[] { 1, 2, 4, 5 }.ToDictionary(id => id, ReadRows);
         var isBusy = true;
         var all = OldRecordings.Start(_contexts, _logger, () => Volatile.Read(ref isBusy), TimeSpan.Zero);
         Assert.Same(all, OldRecordings.Start(_contexts, _logger, () => false, TimeSpan.Zero));
@@ -345,6 +347,7 @@ public sealed class RecordingConverterTests : IDisposable
         AssertCompact(1, before[1]);
         AssertCompact(2, before[2]);
         Assert.Equal(before[4], ReadRows(4));
+        Assert.Equal(before[5], ReadRows(5));
         Assert.Equal(["Recording 3", "Recording 2", "Recording 1"], _logger.Informations
             .Where(line => line.Contains("is in the compact format now")).Select(line => line[line.IndexOf("Recording", StringComparison.Ordinal)..][..11]));
     }
