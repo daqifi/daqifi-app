@@ -89,6 +89,7 @@ public sealed class LoggingModeOnConnectTests : IDisposable
         for (var i = 0; i < names.Length; i++)
         {
             var channel = new AnalogChannel(device, new CoreAnalogChannel(i, 4096)) { Name = names[i] };
+            device.DataChannels.Add(channel);
             LoggingManager.Instance.Subscribe(channel);
             _subscribed.Add(channel);
         }
@@ -402,6 +403,38 @@ public sealed class LoggingModeOnConnectTests : IDisposable
 
         Assert.True(_viewModel.IsRecording);
         Assert.Empty(late.Commands);
+    }
+
+    /// <summary>Two boards that report no serial number are two boards: the channel is on the first one only.</summary>
+    [Fact]
+    public void REC_during_a_preview_does_not_take_a_channel_of_another_board_with_no_serial_number()
+    {
+        ConnectWithInputs("", "AI0");
+        _viewModel.ToggleStreamCommand.Execute(null);
+        var late = Connect(Usb(""));
+
+        _viewModel.IsRecording = true;
+
+        Assert.True(_viewModel.IsRecording);
+        Assert.Empty(late.Commands);
+    }
+
+    /// <summary>
+    /// Two boards with no serial number share the stored one, so their names must differ from each
+    /// other too (#670). A name of the board that streams changes only when the late board has the same one.
+    /// </summary>
+    [Fact]
+    public void REC_during_a_preview_keeps_the_names_of_two_boards_with_no_serial_number_apart()
+    {
+        ConnectWithInputs("", "Flow", "Temp");
+        _viewModel.ToggleStreamCommand.Execute(null);
+        _subscribed[0].Name = "Renamed";
+        var late = ConnectWithInputs("", "Temp");
+
+        _viewModel.IsRecording = true;
+
+        Assert.Equal(["InitializeStreaming"], late.Commands);
+        Assert.Equal(["Flow", "Temp (AI1)", "Temp"], _subscribed.Select(channel => channel.RecordedName));
     }
 
     /// <summary>

@@ -266,6 +266,7 @@ public sealed class FirstSampleWaitTests : IDisposable
         SampleFrom(_device);
         Connect(_second);
         var channel = new FakeChannel("AI0", _second.DeviceSerialNo);
+        _second.DataChannels.Add(channel);
         LoggingManager.Instance.Subscribe(channel);
         try
         {

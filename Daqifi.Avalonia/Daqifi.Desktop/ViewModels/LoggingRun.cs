@@ -642,10 +642,10 @@ internal sealed partial class LoggingRun(
         }
 
         var late = LateDevices();
-        // Before the session reads the names, as at the start of a run (#668, #670). The names of the
-        // devices that stream do not change.
-        LoggingManager.FixRecordedNames(LoggingManager.Instance.SubscribedChannels
-            .Where(channel => late.Any(device => Owns(device, channel))));
+        if (late.Count > 0)
+        {
+            FixRecordedNamesOf(late);
+        }
 
         _isPreview = false;
         // Opens the session in the row saved above, or in a new row if a name changed.
@@ -683,8 +683,29 @@ internal sealed partial class LoggingRun(
             .ToList();
     }
 
+    /// <summary>Not by the serial number alone: two boards can report none (<see cref="AbstractChannel.IsSameDevice"/>).</summary>
     private static bool Owns(IStreamingDevice device, IChannel channel) =>
-        string.Equals(device.DeviceSerialNo ?? string.Empty, channel.DeviceSerialNo ?? string.Empty, StringComparison.Ordinal);
+        device.DataChannels.Any(own => AbstractChannel.IsSameInput(own, channel));
+
+    /// <summary>
+    /// Fixes the names of the channels of <paramref name="late"/> before the session reads them, as
+    /// the start of a run does (#668, #670).
+    /// </summary>
+    /// <remarks>
+    /// The channels that stream keep the names they have. One of them changes only when a late device
+    /// with the same stored serial number, which is a blank one, has a channel with that name: the
+    /// samples of the two would share a column.
+    /// </remarks>
+    private static void FixRecordedNamesOf(IReadOnlyList<IStreamingDevice> late)
+    {
+        var names = LoggingManager.RecordedNamesFor(
+            LoggingManager.Instance.SubscribedChannels,
+            channel => late.Any(device => Owns(device, channel)) ? channel.Name : channel.RecordedName);
+        foreach (var (channel, name) in names)
+        {
+            channel.SetRecordedName(name);
+        }
+    }
 
     /// <summary>
     /// Starts <paramref name="late"/> for a recording that was switched on during a preview. A
