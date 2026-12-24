@@ -1,8 +1,5 @@
-using System.Diagnostics;
 using System.Globalization;
 using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
 using Daqifi.SignalLab.Analysis;
@@ -17,24 +14,12 @@ namespace Daqifi.SignalLab.Views;
 /// The curve has at most one point for each pixel column, the highest bin of that column, so a peak is
 /// never lost and a frame of 65,536 samples costs the same as a short one.
 /// </remarks>
-public sealed class SpectrumPlot : Control
+public sealed class SpectrumPlot : LabPlot
 {
     public static readonly StyledProperty<SpectrumFrame?> FrameProperty = AvaloniaProperty.Register<SpectrumPlot, SpectrumFrame?>(nameof(Frame));
-    public static readonly StyledProperty<IBrush?> TraceProperty = AvaloniaProperty.Register<SpectrumPlot, IBrush?>(nameof(Trace));
-    public static readonly StyledProperty<string> UnitProperty = AvaloniaProperty.Register<SpectrumPlot, string>(nameof(Unit), string.Empty);
     public static readonly StyledProperty<bool> IsDecibelsProperty = AvaloniaProperty.Register<SpectrumPlot, bool>(nameof(IsDecibels), true);
     public static readonly StyledProperty<bool> IsLogFrequencyProperty = AvaloniaProperty.Register<SpectrumPlot, bool>(nameof(IsLogFrequency));
-    public static readonly StyledProperty<IBrush?> TextProperty = AvaloniaProperty.Register<SpectrumPlot, IBrush?>(nameof(Text), Brushes.White);
-    public static readonly StyledProperty<IBrush?> AxisTextProperty = AvaloniaProperty.Register<SpectrumPlot, IBrush?>(nameof(AxisText), Brushes.Gray);
-    public static readonly StyledProperty<IBrush?> GridProperty = AvaloniaProperty.Register<SpectrumPlot, IBrush?>(nameof(Grid), Brushes.DimGray);
-    public static readonly StyledProperty<IBrush?> ChipProperty = AvaloniaProperty.Register<SpectrumPlot, IBrush?>(nameof(Chip), Brushes.Black);
-    public static readonly StyledProperty<FontFamily> FontFamilyProperty = AvaloniaProperty.Register<SpectrumPlot, FontFamily>(nameof(FontFamily), FontFamily.Default);
 
-    private const double TopMargin = 12;
-    private const double RightMargin = 20;
-    private const double BottomMargin = 22;
-    private const double AxisFontSize = 10;
-    private const double LabelFontSize = 11;
     private const int MostPeakLabels = 5;
 
     /// <summary>The smallest and the largest span of the decibel axis.</summary>
@@ -42,88 +27,31 @@ public sealed class SpectrumPlot : Control
     private const double MostDecibels = 140;
 
     private readonly SteadyRange _range = new();
-    private readonly Dictionary<(string, double, IBrush), FormattedText> _texts = [];
     private readonly List<Point> _points = [];
-    private Point? _pointer;
 
     static SpectrumPlot()
     {
-        AffectsRender<SpectrumPlot>(FrameProperty, TraceProperty, UnitProperty, IsDecibelsProperty, IsLogFrequencyProperty,
-            TextProperty, AxisTextProperty, GridProperty, ChipProperty, FontFamilyProperty);
+        AffectsRender<SpectrumPlot>(FrameProperty, IsDecibelsProperty, IsLogFrequencyProperty);
         IsDecibelsProperty.Changed.AddClassHandler<SpectrumPlot>((plot, _) => plot._range.Reset());
         TraceProperty.Changed.AddClassHandler<SpectrumPlot>((plot, _) => plot._range.Reset());
-        ClipToBoundsProperty.OverrideDefaultValue<SpectrumPlot>(true);
     }
 
     public SpectrumFrame? Frame { get => GetValue(FrameProperty); set => SetValue(FrameProperty, value); }
-
-    /// <summary>The colour of the channel.</summary>
-    public IBrush? Trace { get => GetValue(TraceProperty); set => SetValue(TraceProperty, value); }
-
-    public string Unit { get => GetValue(UnitProperty); set => SetValue(UnitProperty, value); }
 
     public bool IsDecibels { get => GetValue(IsDecibelsProperty); set => SetValue(IsDecibelsProperty, value); }
 
     public bool IsLogFrequency { get => GetValue(IsLogFrequencyProperty); set => SetValue(IsLogFrequencyProperty, value); }
 
-    public IBrush? Text { get => GetValue(TextProperty); set => SetValue(TextProperty, value); }
-
-    public IBrush? AxisText { get => GetValue(AxisTextProperty); set => SetValue(AxisTextProperty, value); }
-
-    public IBrush? Grid { get => GetValue(GridProperty); set => SetValue(GridProperty, value); }
-
-    /// <summary>The fill of a label that is drawn over the curve.</summary>
-    public IBrush? Chip { get => GetValue(ChipProperty); set => SetValue(ChipProperty, value); }
-
-    public FontFamily FontFamily { get => GetValue(FontFamilyProperty); set => SetValue(FontFamilyProperty, value); }
-
-    /// <summary>How long the last draw kept the UI thread, in milliseconds. For the bench.</summary>
-    public double LastRenderMs { get; private set; }
-
-    /// <summary>How many times the control was drawn. For the bench.</summary>
-    public long RenderCount { get; private set; }
-
-    public override void Render(DrawingContext context)
+    protected override void Draw(DrawingContext context)
     {
-        var start = Stopwatch.GetTimestamp();
-        // A fill of the whole control, so the pointer is seen between the lines too.
-        context.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size));
-        if (Frame is { } frame) { Draw(context, frame); }
-        LastRenderMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        RenderCount++;
-    }
-
-    protected override void OnPointerMoved(PointerEventArgs e)
-    {
-        base.OnPointerMoved(e);
-        _pointer = e.GetPosition(this);
-        InvalidateVisual();
-    }
-
-    protected override void OnPointerPressed(PointerPressedEventArgs e)
-    {
-        base.OnPointerPressed(e);
-        // A finger has no hover: a touch shows the readout.
-        _pointer = e.GetPosition(this);
-        InvalidateVisual();
-    }
-
-    protected override void OnPointerExited(PointerEventArgs e)
-    {
-        base.OnPointerExited(e);
-        _pointer = null;
-        InvalidateVisual();
-    }
-
-    private void Draw(DrawingContext context, SpectrumFrame frame)
-    {
+        if (Frame is not { } frame) { return; }
         FitRange(frame);
         var map = new Map(this, frame);
         if (map.Area.Width < 40 || map.Area.Height < 30) { return; }
         DrawGrid(context, frame, map);
         using (context.PushClip(map.Area)) { DrawCurve(context, frame, map); }
         var taken = new List<Rect>();
-        var hovered = _pointer is { } pointer && map.Area.Contains(pointer) ? (Point?)pointer : null;
+        var hovered = Pointer is { } pointer && map.Area.Contains(pointer) ? (Point?)pointer : null;
         if (hovered is { } at) { DrawReadout(context, frame, map, at, taken); }
         DrawPeaks(context, frame, map, taken);
     }
@@ -148,43 +76,25 @@ public sealed class SpectrumPlot : Control
             high = Math.Ceiling((top > 0 ? top : 1) / step) * step;
         }
 
-        _range.Fit(low, high, Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
+        _range.Fit(low, high, NowSeconds);
     }
 
     private string DecibelUnit => $"dB{Unit}";
 
     private void DrawGrid(DrawingContext context, SpectrumFrame frame, Map map)
     {
-        var pen = new Pen(Grid, 1, new DashStyle([2, 4], 0));
-        var axis = new Pen(Grid);
-        var text = AxisText ?? Brushes.Gray;
         var step = IsDecibels ? 20 : AxisScale.Step(_range.High - _range.Low, 5);
         if (IsDecibels && map.Area.Height / ((_range.High - _range.Low) / step) < 18) { step = 40; }
         foreach (var value in AxisScale.Lines(_range.Low, _range.High, step))
         {
-            var y = Math.Round(map.YOfAxis(value)) + 0.5;
-            if (value > _range.Low) { context.DrawLine(pen, new Point(map.Area.Left, y), new Point(map.Area.Right, y)); }
             // The unit takes the place of the top number. In the plot, the label of a peak could cover it.
             var name = !IsDecibels ? LabFormat.Value(value, Unit)
                 : value > _range.High - step / 2 ? DecibelUnit
                 : value.ToString("F0", CultureInfo.CurrentCulture);
-            var label = Layout(name, AxisFontSize, text);
-            context.DrawText(label, new Point(map.Area.Left - 8 - label.Width, Math.Clamp(y - label.Height / 2, 0, Bounds.Height - label.Height)));
+            DrawValueLine(context, map.Area, map.YOfAxis(value), name, withLine: value > _range.Low);
         }
 
-        context.DrawLine(axis, new Point(map.Area.Left, map.Area.Bottom + 0.5), new Point(map.Area.Right, map.Area.Bottom + 0.5));
-
-        var free = double.NegativeInfinity;
-        foreach (var (hz, isStrong) in FrequencyLines(frame, map))
-        {
-            var x = Math.Round(map.X(hz)) + 0.5;
-            if (x > map.Area.Left + 1) { context.DrawLine(isStrong ? axis : pen, new Point(x, map.Area.Top), new Point(x, map.Area.Bottom)); }
-            var label = Layout(ShortFrequency(hz), AxisFontSize, text);
-            var left = Math.Clamp(x - label.Width / 2, 0, Bounds.Width - label.Width - 4);
-            if (left < free) { continue; }
-            context.DrawText(label, new Point(left, map.Area.Bottom + 6));
-            free = left + label.Width + 10;
-        }
+        DrawPlaces(context, map.Area, FrequencyLines(frame, map).Select(line => (map.X(line.Hz), ShortFrequency(line.Hz), line.IsStrong)));
     }
 
     private IEnumerable<(double Hz, bool IsStrong)> FrequencyLines(SpectrumFrame frame, Map map) => IsLogFrequency
@@ -213,7 +123,6 @@ public sealed class SpectrumPlot : Control
         }
 
         if (_points.Count < 2) { return; }
-        var color = (Trace as ISolidColorBrush)?.Color ?? Colors.DeepSkyBlue;
         var line = new StreamGeometry();
         using (var path = line.Open()) { Follow(path, _points[0], isFilled: false); }
         var area = new StreamGeometry();
@@ -225,12 +134,8 @@ public sealed class SpectrumPlot : Control
             path.EndFigure(isClosed: true);
         }
 
-        var fill = new ImmutableLinearGradientBrush(
-            [new ImmutableGradientStop(0, Color.FromArgb(0x80, color.R, color.G, color.B)), new ImmutableGradientStop(1, Color.FromArgb(0x0A, color.R, color.G, color.B))],
-            startPoint: new RelativePoint(0, map.Area.Top, RelativeUnit.Absolute),
-            endPoint: new RelativePoint(0, map.Area.Bottom, RelativeUnit.Absolute));
-        context.DrawGeometry(fill, null, area);
-        context.DrawGeometry(null, new Pen(new ImmutableSolidColorBrush(color), 1.5, lineJoin: PenLineJoin.Round), line);
+        context.DrawGeometry(FadingFill(map.Area, 0x80, 0x0A), null, area);
+        context.DrawGeometry(null, new Pen(new ImmutableSolidColorBrush(TraceColor), 1.5, lineJoin: PenLineJoin.Round), line);
 
         void Follow(StreamGeometryContext path, Point first, bool isFilled)
         {
@@ -248,8 +153,8 @@ public sealed class SpectrumPlot : Control
             if (shown == MostPeakLabels) { return; }
             if (IsLogFrequency && peak.FrequencyHz < frame.BinWidthHz) { continue; }
             var at = new Point(map.X(peak.FrequencyHz), Math.Clamp(map.Y(peak.Rms * peak.Rms), map.Area.Top, map.Area.Bottom));
-            var label = Layout(LabFormat.Frequency(peak.FrequencyHz, frame.BinWidthHz), LabelFontSize, Text ?? Brushes.White);
-            var chip = ChipFor(label, new Point(at.X - label.Width / 2 - 6, at.Y - label.Height - 13), map);
+            var label = Layout(LabFormat.Frequency(peak.FrequencyHz, frame.BinWidthHz), LabelFontSize, TextBrush);
+            var chip = ChipFor(label, new Point(at.X - label.Width / 2 - 6, at.Y - label.Height - 13), map.Area);
             if (taken.Any(r => r.Inflate(3).Intersects(chip))) { continue; }
             taken.Add(chip);
             shown++;
@@ -273,38 +178,11 @@ public sealed class SpectrumPlot : Control
 
         var decibels = frame.Power[bin] > 0 ? $"{(10 * Math.Log10(frame.Power[bin])).ToString("F1", CultureInfo.CurrentCulture)} dB{Unit}" : $"— dB{Unit}";
         var label = Layout($"{LabFormat.Frequency(bin * frame.BinWidthHz, frame.BinWidthHz)}   {decibels}   {LabFormat.Value(Math.Sqrt(2 * frame.Power[bin]), Unit)}",
-            LabelFontSize, Text ?? Brushes.White);
-        var chip = ChipFor(label, new Point(at.X + 10, map.Area.Top + 4), map);
-        if (at.X + 10 + chip.Width > map.Area.Right) { chip = ChipFor(label, new Point(at.X - 10 - chip.Width, map.Area.Top + 4), map); }
+            LabelFontSize, TextBrush);
+        var chip = ChipFor(label, new Point(at.X + 10, map.Area.Top + 4), map.Area);
+        if (at.X + 10 + chip.Width > map.Area.Right) { chip = ChipFor(label, new Point(at.X - 10 - chip.Width, map.Area.Top + 4), map.Area); }
         taken.Add(chip);
         DrawChip(context, label, chip);
-    }
-
-    private static Rect ChipFor(FormattedText label, Point corner, Map map)
-    {
-        var size = new Size(label.Width + 12, label.Height + 5);
-        return new Rect(
-            Math.Clamp(corner.X, map.Area.Left, Math.Max(map.Area.Left, map.Area.Right - size.Width)),
-            Math.Max(0, corner.Y), size.Width, size.Height);
-    }
-
-    private void DrawChip(DrawingContext context, FormattedText label, Rect chip)
-    {
-        using (context.PushOpacity(0.88)) { context.DrawRectangle(Chip, new Pen(Grid), chip, 3, 3); }
-        context.DrawText(label, new Point(chip.X + 6, chip.Y + 2.5));
-    }
-
-    /// <summary>The laid-out text. Most labels are the same from frame to frame, and a layout costs more than the draw.</summary>
-    private FormattedText Layout(string text, double size, IBrush brush)
-    {
-        if (_texts.Count > 300) { _texts.Clear(); }
-        if (!_texts.TryGetValue((text, size, brush), out var layout))
-        {
-            layout = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface(FontFamily), size, brush);
-            _texts[(text, size, brush)] = layout;
-        }
-
-        return layout;
     }
 
     /// <summary>Where a frequency and a power are on the screen, for one draw.</summary>
@@ -325,7 +203,7 @@ public sealed class SpectrumPlot : Control
             _fromHz = _isLog ? frame.BinWidthHz : 0;
             _toHz = frame.MaximumHz;
             var widest = _isDecibels ? "-140" : LabFormat.Value(_high * 0.888, plot.Unit);
-            var brush = plot.AxisText ?? Brushes.Gray;
+            var brush = plot.AxisBrush;
             var width = plot.Layout(widest, AxisFontSize, brush).Width;
             if (_isDecibels) { width = Math.Max(width, plot.Layout(plot.DecibelUnit, AxisFontSize, brush).Width); }
             var left = Math.Ceiling(width) + 16;

@@ -1,10 +1,8 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Channel;
-using Daqifi.SignalLab.Analysis;
 
 namespace Daqifi.SignalLab;
 
@@ -53,25 +51,28 @@ public sealed class LabSignal
     public string Unit => _unit();
 }
 
-/// <summary>One line of the list of peaks.</summary>
-public sealed record PeakLine(string Frequency, string Amplitude);
+/// <summary>The tools of the lab. The settings file has these names.</summary>
+public enum LabTool
+{
+    Spectrum,
+    Histogram,
+}
+
+/// <summary>A tool in the list of the phone.</summary>
+public sealed record LabToolChoice(LabTool Tool, string Name, string Icon)
+{
+    public override string ToString() => Name;
+}
 
 /// <summary>
-/// The spectrum panel: which signal, how it is transformed, and the newest result. The view calls
+/// The panel of the signal lab: which signal, and which tool looks at it. The view calls
 /// <see cref="Refresh"/> on a timer while the panel shows, and all the computation is on the worker
 /// thread of <see cref="SignalLabEngine"/>.
 /// </summary>
 public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
 {
-    /// <summary>The time between two changes of the numbers, so the user can read them.</summary>
-    internal const long ReadoutIntervalMs = 200;
-
-    private readonly Func<long> _nowMs;
     private readonly SignalLabSettingsStore? _store;
     private IReadOnlyList<IChannel> _channels = [];
-    private SpectrumTask? _spectrum;
-    private SpectrumFrame? _readFrame;
-    private long _nextReadoutAt;
 
     /// <param name="engine">The engine that gets the samples of the app.</param>
     /// <param name="traces">The live graph, for the math channels.</param>
@@ -81,22 +82,18 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         SignalLabEngine engine, IMathTraces? traces = null, SignalLabSettingsStore? store = null, Func<long>? nowMs = null)
     {
         Engine = engine;
-        _nowMs = nowMs ?? (() => Environment.TickCount64);
+        nowMs ??= () => Environment.TickCount64;
+        var settings = store?.Load() ?? new SignalLabSettings();
         Math = new MathChannelsViewModel(engine, traces);
-        if (store is not null)
-        {
-            var settings = store.Load();
-            Window = WindowChoices.FirstOrDefault(c => c.Value == settings.Window, Window);
-            Length = LengthChoices.FirstOrDefault(c => c.Value == settings.Length, Length);
-            Averaging = AveragingChoices.FirstOrDefault(c => c.Value == (settings.Averaging, settings.AverageFrames), Averaging);
-            IsDecibels = settings.IsDecibels;
-            IsLogFrequency = settings.IsLogFrequency;
-            IsOpen = settings.IsOpen;
-            Math.Load(settings.Math);
-        }
+        Spectrum = new SpectrumViewModel(engine, settings, nowMs);
+        Histogram = new HistogramViewModel(engine, settings, nowMs);
+        Tool = settings.Tool;
+        IsOpen = settings.IsOpen;
+        Math.Load(settings.Math);
 
         // After the load, which must not write the file again.
         _store = store;
+        foreach (var tool in Tools) { tool.Changed += Save; }
         Math.Changed += () =>
         {
             SyncSignals();
@@ -104,35 +101,22 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         };
     }
 
-    public static IReadOnlyList<LabChoice<WindowKind>> WindowChoices { get; } =
+    public static IReadOnlyList<LabToolChoice> ToolChoices { get; } =
     [
-        new(WindowKind.Hann, "Hann", "Good for most signals"),
-        new(WindowKind.BlackmanHarris, "Blackman-Harris", "Finds a small tone next to a large one"),
-        new(WindowKind.FlatTop, "Flat top", "Most exact amplitude"),
-        new(WindowKind.Rectangular, "Rectangular", "No window"),
-    ];
-
-    public static IReadOnlyList<LabChoice<int>> LengthChoices { get; } =
-        [.. SpectrumSettings.Lengths.Select(n => new LabChoice<int>(n, n.ToString("N0", CultureInfo.CurrentCulture)))];
-
-    public static IReadOnlyList<LabChoice<(SpectrumAveraging Mode, int Frames)>> AveragingChoices { get; } =
-    [
-        new((SpectrumAveraging.None, 1), "Off"),
-        new((SpectrumAveraging.Average, 4), "4 frames"),
-        new((SpectrumAveraging.Average, 16), "16 frames"),
-        new((SpectrumAveraging.Average, 64), "64 frames"),
-        new((SpectrumAveraging.PeakHold, 1), "Peak hold"),
+        new(LabTool.Spectrum, "Spectrum", "mdi-chart-bell-curve"),
+        new(LabTool.Histogram, "Histogram", "mdi-chart-histogram"),
     ];
 
     public SignalLabEngine Engine { get; }
 
     public MathChannelsViewModel Math { get; }
 
-    /// <summary>The analog channels that are on.</summary>
-    public ObservableCollection<LabSignal> Signals { get; } = [];
+    public SpectrumViewModel Spectrum { get; }
 
-    /// <summary>The largest peaks of <see cref="Frame"/>, the largest first.</summary>
-    public ObservableCollection<PeakLine> Peaks { get; } = [];
+    public HistogramViewModel Histogram { get; }
+
+    /// <summary>The analog channels that are on, and the math channels.</summary>
+    public ObservableCollection<LabSignal> Signals { get; } = [];
 
     /// <summary>Whether the panel shows. A closed panel computes nothing.</summary>
     [ObservableProperty]
@@ -143,58 +127,29 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     private LabSignal? _selectedSignal;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(WindowHint))]
-    private LabChoice<WindowKind> _window = WindowChoices[0];
+    [NotifyPropertyChangedFor(nameof(SelectedTool), nameof(IsSpectrum), nameof(IsHistogram))]
+    private LabTool _tool;
 
-    [ObservableProperty]
-    private LabChoice<int> _length = LengthChoices.First(c => c.Value == new SpectrumSettings().Length);
+    public LabToolChoice SelectedTool
+    {
+        get => ToolChoices.First(c => c.Tool == Tool);
+        set { if (value is not null) { Tool = value.Tool; } }
+    }
 
-    [ObservableProperty]
-    private LabChoice<(SpectrumAveraging Mode, int Frames)> _averaging = AveragingChoices[0];
+    /// <summary>For the buttons that change the tool. A button that goes off changes nothing: another one goes on.</summary>
+    public bool IsSpectrum { get => Tool == LabTool.Spectrum; set => Choose(LabTool.Spectrum, value); }
 
-    /// <summary>Decibels, or volts from zero up.</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ValueScale))]
-    private bool _isDecibels = true;
-
-    [ObservableProperty]
-    private bool _isLogFrequency;
-
-    /// <summary>The newest spectrum, or null.</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasFrame))]
-    private SpectrumFrame? _frame;
-
-    /// <summary>What the panel says in place of a spectrum.</summary>
-    [ObservableProperty]
-    private string _message = string.Empty;
-
-    /// <summary>How far the wait for the first full frame is, from 0 to 1.</summary>
-    [ObservableProperty]
-    private double _progress = 1;
-
-    [ObservableProperty]
-    private bool _isFilling;
-
-    /// <summary>The width of a bin and the time of a frame: what the length means at this sample rate.</summary>
-    [ObservableProperty]
-    private string _resolution = string.Empty;
-
-    /// <summary>The RMS value of all that is not DC.</summary>
-    [ObservableProperty]
-    private string _acRms = string.Empty;
-
-    [ObservableProperty]
-    private string _dc = string.Empty;
-
-    /// <summary>The name of the scale that shows now, for the phone's one button.</summary>
-    public string ValueScale => IsDecibels ? "dB" : "LINEAR";
+    public bool IsHistogram { get => Tool == LabTool.Histogram; set => Choose(LabTool.Histogram, value); }
 
     public bool HasSignal => SelectedSignal is not null;
 
-    public bool HasFrame => Frame is not null;
+    private LabToolViewModel[] Tools => [Spectrum, Histogram];
 
-    public string WindowHint => Window.Hint;
+    private LabToolViewModel Current => Tool switch
+    {
+        LabTool.Histogram => Histogram,
+        _ => Spectrum,
+    };
 
     /// <summary>The channels that are on now. The selection stays on its channel while that is one of them.</summary>
     public void SetChannels(IEnumerable<IChannel> channels)
@@ -225,110 +180,51 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
 
     private void Save() => _store?.Save(new SignalLabSettings
     {
-        IsOpen = IsOpen, Window = Window.Value, Length = Length.Value,
-        Averaging = Averaging.Value.Mode, AverageFrames = Averaging.Value.Frames,
-        IsDecibels = IsDecibels, IsLogFrequency = IsLogFrequency,
+        IsOpen = IsOpen, Tool = Tool,
+        Window = Spectrum.Window.Value, Length = Spectrum.Length.Value,
+        Averaging = Spectrum.Averaging.Value.Mode, AverageFrames = Spectrum.Averaging.Value.Frames,
+        IsDecibels = Spectrum.IsDecibels, IsLogFrequency = Spectrum.IsLogFrequency,
+        HistogramSeconds = Histogram.Span.Value,
         Math = [.. Math.Channels.Select(c => c.Definition)],
     });
 
     /// <summary>Takes the newest result of the worker thread. On the UI thread, while the panel shows.</summary>
-    public void Refresh()
-    {
-        if (_spectrum is null || SelectedSignal is null) { return; }
-        if (_spectrum.Signal != SelectedSignal.Key)
-        {
-            Restart();
-            return;
-        }
-
-        var state = _spectrum.State;
-        IsFilling = state.IsFilling && state.Collected > 0;
-        Progress = state.Needed == 0 ? 1 : (double)state.Collected / state.Needed;
-        Frame = state.Frame;
-        var now = _nowMs();
-        if (now < _nextReadoutAt || ReferenceEquals(Frame, _readFrame)) { return; }
-        _nextReadoutAt = now + ReadoutIntervalMs;
-        ShowNumbers(state.Frame);
-    }
+    public void Refresh() => Current.Refresh();
 
     [RelayCommand]
     private void ToggleOpen() => IsOpen = !IsOpen;
 
-    [RelayCommand]
-    private void ToggleDecibels() => IsDecibels = !IsDecibels;
-
     public void Dispose()
     {
-        if (_spectrum is not null) { Engine.Remove(_spectrum); }
-        _spectrum = null;
+        foreach (var tool in Tools) { tool.Show(null); }
     }
 
-    partial void OnIsOpenChanged(bool value) => RestartAndSave();
-
-    partial void OnSelectedSignalChanged(LabSignal? value) => Restart();
-
-    partial void OnWindowChanged(LabChoice<WindowKind> value) => RestartAndSave();
-
-    partial void OnLengthChanged(LabChoice<int> value) => RestartAndSave();
-
-    partial void OnAveragingChanged(LabChoice<(SpectrumAveraging Mode, int Frames)> value) => RestartAndSave();
-
-    partial void OnIsDecibelsChanged(bool value) => Save();
-
-    partial void OnIsLogFrequencyChanged(bool value) => Save();
-
-    private void RestartAndSave()
+    partial void OnIsOpenChanged(bool value)
     {
-        Restart();
+        ShowCurrent();
         Save();
     }
 
-    private void Restart()
+    partial void OnToolChanged(LabTool value)
     {
-        var old = _spectrum;
-        _spectrum = null;
-        var sameSignal = old is not null && old.Signal == SelectedSignal?.Key;
-        if (IsOpen && SelectedSignal is { } signal)
-        {
-            _spectrum = new SpectrumTask(signal.Key,
-                new SpectrumSettings(Length.Value, Window.Value, Averaging.Value.Mode, Averaging.Value.Frames));
-            Engine.Add(_spectrum);
-        }
-
-        // After the add: the engine forgets its samples when it has no task.
-        if (old is not null) { Engine.Remove(old); }
-        _nextReadoutAt = 0;
-        Message = SelectedSignal is null ? "Turn on an analog channel to see its spectrum." : "Start the stream to see the spectrum.";
-        // Another window or length of the same signal: the old picture stays until the new one is there.
-        if (sameSignal && _spectrum is not null) { return; }
-        Frame = null;
-        IsFilling = false;
-        ShowNumbers(null);
+        ShowCurrent();
+        Save();
     }
 
-    private void ShowNumbers(SpectrumFrame? frame)
+    partial void OnSelectedSignalChanged(LabSignal? value) => ShowCurrent();
+
+    private void Choose(LabTool tool, bool isChosen)
     {
-        _readFrame = frame;
-        var unit = SelectedSignal?.Unit ?? string.Empty;
-        if (frame is null)
-        {
-            Peaks.Clear();
-            Resolution = AcRms = Dc = string.Empty;
-            return;
-        }
+        if (isChosen) { Tool = tool; }
+    }
 
-        var seconds = 2 * (frame.Power.Count - 1) / frame.SampleRateHz;
-        Resolution = $"{LabFormat.Frequency(frame.BinWidthHz, frame.BinWidthHz)} · {LabFormat.Seconds(seconds)}";
-        AcRms = LabFormat.Value(frame.BandRms(frame.BinWidthHz, frame.MaximumHz), unit);
-        Dc = LabFormat.Value(frame.Dc, unit);
-        for (var i = 0; i < frame.Peaks.Count; i++)
+    private void ShowCurrent()
+    {
+        // The new one first: the engine forgets its samples when it has no task.
+        Current.Show(IsOpen ? SelectedSignal : null);
+        foreach (var tool in Tools)
         {
-            var peak = frame.Peaks[i];
-            var line = new PeakLine(LabFormat.Frequency(peak.FrequencyHz, frame.BinWidthHz), LabFormat.Value(peak.Amplitude, unit));
-            if (i == Peaks.Count) { Peaks.Add(line); }
-            else if (Peaks[i] != line) { Peaks[i] = line; }
+            if (tool != Current) { tool.Show(null); }
         }
-
-        while (Peaks.Count > frame.Peaks.Count) { Peaks.RemoveAt(Peaks.Count - 1); }
     }
 }

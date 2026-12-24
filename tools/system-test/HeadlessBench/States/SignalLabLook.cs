@@ -22,21 +22,32 @@ internal static partial class HeadlessBench
         var random = Math.Sin(frame * 12.9898 + channel * 78.233) * 43758.5453;
         var noise = random - Math.Floor(random) - 0.5;
         double Tone(double hz, double height) => height * Math.Sin(2 * Math.PI * hz * t);
-        return channel switch
+        var value = channel switch
         {
             // A motor with an unbalance, two harmonics and the mains hum; a slow drift; a clean tone.
             0 => 2.5 + Tone(29.5, 0.9) + Tone(59, 0.25) + Tone(88.5, 0.08) + Tone(180, 0.03) + 0.05 * noise,
             1 => 1.6 + Tone(0.35, 0.5) + Tone(60, 0.03) + 0.02 * noise,
-            _ => 3.4 + Tone(120, 0.2) + 0.01 * noise,
+            2 => 3.4 + Tone(120, 0.2) + 0.01 * noise,
+            // A sensor that holds one value, with the noise of the converter.
+            _ => 0.7 + 0.0016 * Math.Sqrt(-2 * Math.Log(1 - (noise + 0.5))) * Math.Cos(frame * 2.399963),
         };
+        // The converter has 4096 steps on 5 V.
+        return Math.Round(value * 4096 / 5) * 5 / 4096;
     }
 
     private static void RunSignalLabLookRow(Window main, DaqifiViewModel shell)
     {
         var lab = shell.SignalLab ?? throw new InvalidOperationException("the shell has no signal lab");
         var device = new ScriptedDevice(ScriptedSerial) { StreamingFrequency = LabRateHz };
-        var channels = Enumerable.Range(0, 3).Select(IChannel (i) => device.AddAnalogInput(i)).ToArray();
+        var channels = Enumerable.Range(0, 4).Select(IChannel (i) => device.AddAnalogInput(i)).ToArray();
         LabSender? sender = null;
+        // An earlier run with the same output folder left its math channels.
+        while (lab.Math.Channels.Count > 0)
+        {
+            lab.Math.BeginEdit(lab.Math.Channels[0]);
+            lab.Math.DeleteCommand.Execute(null);
+        }
+
         CaptureLabOnPhone();
         try
         {
@@ -57,11 +68,11 @@ internal static partial class HeadlessBench
             PumpFor(TimeSpan.FromSeconds(1));
             Capture(main, "lab-0-closed");
 
-            Press(main, "SpectrumButton");
+            Press(main, "SignalLabButton");
             PumpFor(TimeSpan.FromSeconds(5));
             var full = Capture(main, "lab-1-spectrum");
             var fits = FitsInWindow(main, out var where);
-            Step(1, "LAB-LOOK", "open", fits && lab.HasFrame && lab.Peaks.Count >= 3, $"{lab.Peaks.Count} peaks; {where}", full, 0);
+            Step(1, "LAB-LOOK", "open", fits && lab.Spectrum.HasResult && lab.Spectrum.Peaks.Count >= 3, $"{lab.Spectrum.Peaks.Count} peaks; {where}", full, 0);
 
             Press(main, "AddMathChannel");
             Pump();
@@ -83,18 +94,30 @@ internal static partial class HeadlessBench
             lab.SelectedSignal = lab.Signals[^1];
             PumpFor(TimeSpan.FromSeconds(5));
             Capture(main, "lab-4-math");
-            lab.IsDecibels = false;
-            lab.IsLogFrequency = true;
+            lab.Spectrum.IsDecibels = false;
+            lab.Spectrum.IsLogFrequency = true;
             PumpFor(TimeSpan.FromMilliseconds(500));
             Capture(main, "lab-5-linear-log");
-            lab.IsDecibels = true;
-            lab.IsLogFrequency = false;
+            lab.Spectrum.IsDecibels = true;
+            lab.Spectrum.IsLogFrequency = false;
+
+            Press(main, "LabHistogram");
+            lab.SelectedSignal = lab.Signals[3];
+            PumpFor(TimeSpan.FromSeconds(1.5));
+            var histogram = Capture(main, "lab-7-histogram");
+            Step(1, "LAB-LOOK", "histogram", FitsInWindow(main, out where) && lab.Histogram.Histogram is { Step: > 0.0012 and < 0.00123 },
+                $"{lab.Histogram.Count} samples, step {lab.Histogram.Histogram?.Step * 1000:F3} mV; {where}", histogram, 0);
 
             main.Width = main.MinWidth;
             main.Height = main.MinHeight;
             PumpFor(TimeSpan.FromSeconds(1));
             var small = Capture(main, "lab-6-smallest");
-            Step(1, "LAB-LOOK", "smallest", FitsInWindow(main, out where), where, small, 0);
+            var bothFit = FitsInWindow(main, out where);
+            Press(main, "LabSpectrum");
+            PumpFor(TimeSpan.FromSeconds(1));
+            var smallSpectrum = Capture(main, "lab-6-smallest-spectrum");
+            bothFit &= FitsInWindow(main, out var whereSpectrum);
+            Step(1, "LAB-LOOK", "smallest", bothFit, $"histogram: {where}; spectrum: {whereSpectrum}", small ?? smallSpectrum, 0);
         }
         finally
         {
@@ -115,7 +138,7 @@ internal static partial class HeadlessBench
         var view = phone.FindControl<MobileShellView>("StreamView")!;
         var shell = (MobileShellViewModel)view.DataContext!;
         var device = new ScriptedDevice(ScriptedSerial);
-        var channels = Enumerable.Range(0, 3).Select(IChannel (i) => device.AddAnalogInput(i)).ToArray();
+        var channels = Enumerable.Range(0, 4).Select(IChannel (i) => device.AddAnalogInput(i)).ToArray();
         try
         {
             shell.ConnectedDeviceName = "Nyquist 1 E898";
@@ -151,22 +174,33 @@ internal static partial class HeadlessBench
             var pill = view.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("labPill"));
             pill.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Feed(1000, 7000);
-            var shown = PumpUntil(() => shell.SignalLab is { HasFrame: true, IsFilling: false }, TimeSpan.FromSeconds(10));
+            var shown = PumpUntil(() => shell.SignalLab.Spectrum is { HasResult: true, IsFilling: false }, TimeSpan.FromSeconds(10));
             PumpFor(TimeSpan.FromMilliseconds(500));
-            foreach (var (width, height, name) in new[] { (384, 800, "upright"), (820, 360, "side"), (360, 640, "small") })
+            CheckPhoneSizes("");
+            shell.SignalLab.IsHistogram = true;
+            shell.SignalLab.SelectedSignal = shell.SignalLab.Signals[3];
+            shown = PumpUntil(() => shell.SignalLab.Histogram.HasResult, TimeSpan.FromSeconds(10));
+            CheckPhoneSizes("histogram-");
+
+            void CheckPhoneSizes(string tool)
             {
-                host.Width = width;
-                host.Height = height;
-                PumpFor(TimeSpan.FromMilliseconds(500));
-                var lab = view.GetVisualDescendants().OfType<SpectrumPhoneView>().Single();
-                var place = new Rect(lab.Bounds.Size).TransformToAABB(lab.TransformToVisual(host)!.Value);
-                var plot = lab.GetVisualDescendants().OfType<SpectrumPlot>().Single();
-                var fits = lab.IsEffectivelyVisible && new Rect(host.Bounds.Size).Contains(place) && plot.Bounds.Height >= 100;
-                Step(1, "LAB-LOOK", $"phone-{name}", shown && fits,
-                    $"{width} x {height}: the spectrum is {place.Width:F0} x {place.Height:F0} at {place.X:F0}, {place.Y:F0}; its plot is {plot.Bounds.Height:F0} px high",
-                    Capture(host, $"lab-phone-{name}"), 0);
+                foreach (var (width, height, name) in new[] { (384, 800, "upright"), (820, 360, "side"), (360, 640, "small") })
+                {
+                    host.Width = width;
+                    host.Height = height;
+                    PumpFor(TimeSpan.FromMilliseconds(500));
+                    var lab = view.GetVisualDescendants().OfType<LabPhoneView>().Single();
+                    var place = new Rect(lab.Bounds.Size).TransformToAABB(lab.TransformToVisual(host)!.Value);
+                    var plot = lab.GetVisualDescendants().OfType<LabPlot>().Single(p => p.IsEffectivelyVisible);
+                    var fits = lab.IsEffectivelyVisible && new Rect(host.Bounds.Size).Contains(place) && plot.Bounds.Height >= 100;
+                    Step(1, "LAB-LOOK", $"phone-{tool}{name}", shown && fits,
+                        $"{width} x {height}: the lab is {place.Width:F0} x {place.Height:F0} at {place.X:F0}, {place.Y:F0}; its plot is {plot.Bounds.Height:F0} px high",
+                        Capture(host, $"lab-phone-{tool}{name}"), 0);
+                }
             }
 
+            shell.SignalLab.IsSpectrum = true;
+            PumpFor(TimeSpan.FromMilliseconds(300));
             shell.StallWarning = "No data for 21 s. Check the WiFi connection.";
             PumpFor(TimeSpan.FromMilliseconds(300));
             var warning = view.FindControl<Border>("SpectrumNoData")!;
@@ -186,6 +220,7 @@ internal static partial class HeadlessBench
     {
         var button = main.GetVisualDescendants().OfType<Button>()
             .First(b => b.IsEffectivelyVisible && AutomationProperties.GetAutomationId(b) == automationId);
+        if (button is RadioButton radio) { radio.IsChecked = true; }
         button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         button.Command?.Execute(button.CommandParameter);
         Pump();
@@ -196,10 +231,10 @@ internal static partial class HeadlessBench
     /// <summary>Whether the panel, each of its buttons and each of its texts is inside the window and in the panel.</summary>
     private static bool FitsInWindow(Window main, out string message)
     {
-        var panel = main.GetVisualDescendants().OfType<SpectrumPanel>().First();
+        var panel = main.GetVisualDescendants().OfType<LabPanel>().First();
         var room = new Rect(main.Bounds.Size);
         var outside = panel.GetVisualDescendants().OfType<Control>().Prepend(panel)
-            .Where(c => c.IsEffectivelyVisible && c is TextBlock or Button or ComboBox or RadioButton or SpectrumPlot or SpectrumPanel)
+            .Where(c => c.IsEffectivelyVisible && c is TextBlock or Button or ComboBox or RadioButton or LabPlot or LabPanel)
             .Where(c => c.Bounds.Width > 0 && c.TransformToVisual(main) is { } place
                 && !room.Inflate(0.5).Contains(new Rect(c.Bounds.Size).TransformToAABB(place)))
             .Select(c => c is TextBlock text ? $"\"{text.Text}\"" : c.GetType().Name).ToList();
