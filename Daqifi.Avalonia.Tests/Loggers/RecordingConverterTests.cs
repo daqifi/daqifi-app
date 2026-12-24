@@ -11,7 +11,7 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 
 /// <summary>
 /// <see cref="RecordingConverter"/>: after it, each sample of the recording is there one time, in the same order, wherever
-/// it stopped. Nothing in the app calls it.
+/// it stopped. <see cref="OldRecordings"/>: all of them, one after the other, when the app does not need the database.
 /// </summary>
 public sealed class RecordingConverterTests : IDisposable
 {
@@ -32,6 +32,7 @@ public sealed class RecordingConverterTests : IDisposable
 
     public void Dispose()
     {
+        OldRecordings.Stop(_path);
         DeletedSamplePurge.Stop(_path);
         try { Directory.Delete(_directory, recursive: true); }
         catch (IOException) { /* best effort: a leftover temp directory must not fail a test */ }
@@ -78,7 +79,7 @@ public sealed class RecordingConverterTests : IDisposable
         for (var i = 0; i < 10; i++) { Assert.True(await rows.MoveNextAsync()); }
         Assert.Equal(ConversionResult.Converted, Convert(2));
         await PurgeEnds();
-        Assert.Empty(ReadRows(2));
+        Assert.Single(ReadRows(2)); // the marker
         var read = 10;
         while (await rows.MoveNextAsync()) { read++; }
         await rows.DisposeAsync();
@@ -201,7 +202,7 @@ public sealed class RecordingConverterTests : IDisposable
         Assert.Equal(ConversionResult.NotFinished, converter.Convert(1, default));
         Assert.Equal(before, ReadChunks(1));
         await PurgeEnds();
-        Assert.Equal(2000, ReadRows(1).Count); // the purge did not come before the second conversion
+        Assert.Equal(2001, ReadRows(1).Count); // with the marker: the purge did not come before the second conversion
 
         Execute("DROP TRIGGER KeepRows");
         await PurgeEnds();
@@ -261,6 +262,149 @@ public sealed class RecordingConverterTests : IDisposable
     }
 
     /// <summary>
+    /// The app needs the database in the middle of the copy or of the comparison. The recording does not change, and
+    /// the next call uses the chunks that are there.
+    /// </summary>
+    [Theory]
+    [InlineData(2, 1)]
+    [InlineData(3, 2)]
+    [InlineData(4, 4)] // the comparison: 65,536 rows three times, and the last 3,392
+    public async Task A_pause_keeps_the_copy_and_the_next_call_goes_on(int pauseAt, int chunksKept)
+    {
+        Store(1, 200_000, oneDevice: true);
+        var before = ReadRows(1);
+        var asked = 0;
+        var converter = new RecordingConverter(_contexts, _logger);
+        Assert.Equal(ConversionResult.Paused, converter.Convert(1, default, () => ++asked == pauseAt));
+        Assert.Equal(before, ReadRows(1));
+        Assert.Empty(ReadChunks(1));
+        var kept = ChunkIds();
+        Assert.Equal(chunksKept, kept.Count);
+
+        Assert.Equal(ConversionResult.Converted, converter.Convert(1, default, () => false));
+        Assert.Equal(kept, ChunkIds().Take(chunksKept));
+        await PurgeEnds();
+        AssertCompact(1, before);
+    }
+
+    /// <summary>A copy that is not of this recording, or not a start of it, is not used, and the recording is converted.</summary>
+    [Theory]
+    [InlineData("another value")]
+    [InlineData("another order")]
+    [InlineData("more rows")]
+    [InlineData("damaged")]
+    public async Task A_copy_from_before_that_is_not_the_same_starts_again(string copy)
+    {
+        Store(1, 2000);
+        var before = ReadRows(1);
+        LeaveACopy(copy switch
+        {
+            "another value" => [Sample(1, 0), Sample(1, 6)],
+            "another order" => [Sample(1, 5), Sample(1, 0)],
+            "more rows" => [.. Enumerable.Range(0, 2001).Select(n => Sample(1, n))],
+            _ => [Sample(1, 0)],
+        });
+        if (copy == "damaged") { Execute($"UPDATE {SampleChunkStore.ChunkTable} SET Data = X'00'"); }
+
+        Assert.Equal(ConversionResult.Converted, Convert(1));
+        await PurgeEnds();
+        AssertCompact(1, before);
+    }
+
+    [Fact]
+    public void Without_space_the_copy_from_before_goes_too()
+    {
+        Store(1, 2000);
+        var before = ReadRows(1);
+        LeaveACopy();
+        var converter = new RecordingConverter(_contexts, _logger) { FreeSpace = _ => 1998 * RecordingConverter.BytesNeededPerSample - 1 };
+        Assert.Equal(ConversionResult.NotEnoughSpace, converter.Convert(1, default));
+        AssertNotChanged(before);
+    }
+
+    [Fact]
+    public async Task All_old_recordings_are_converted_when_the_app_does_not_need_the_database()
+    {
+        Store(1, 100_000);
+        Store(2, 3000);
+        Store(3, 2000);
+        Store(4, 1000);
+        Store(5, 500);
+        Execute("UPDATE Sessions SET Status = 1 WHERE ID = 4"); // an import that runs
+        Execute("UPDATE Sessions SET PreviousFirstSampleId = 7 WHERE ID = 5"); // a copy that PreviousSessionImport knows by its rows
+        Assert.Equal(ConversionResult.Converted, Convert(3));
+        await PurgeEnds();
+        var before = new[] { 1, 2, 4, 5 }.ToDictionary(id => id, ReadRows);
+        var isBusy = true;
+        var all = OldRecordings.Start(_contexts, _logger, () => Volatile.Read(ref isBusy), TimeSpan.Zero);
+        Assert.Same(all, OldRecordings.Start(_contexts, _logger, () => false, TimeSpan.Zero));
+        await Task.Delay(200);
+        Assert.Equal(3000, ReadRows(2).Count);
+        Assert.Empty(ReadChunks(2));
+
+        Volatile.Write(ref isBusy, false);
+        Assert.Equal(2, await all.WaitAsync(TimeSpan.FromMinutes(1)));
+        AssertCompact(1, before[1]);
+        AssertCompact(2, before[2]);
+        Assert.Equal(before[4], ReadRows(4));
+        Assert.Equal(before[5], ReadRows(5));
+        Assert.Equal(["Recording 3", "Recording 2", "Recording 1"], _logger.Informations
+            .Where(line => line.Contains("is in the compact format now")).Select(line => line[line.IndexOf("Recording", StringComparison.Ordinal)..][..11]));
+    }
+
+    /// <summary>A recording that fails at each start must not keep the others from the conversion.</summary>
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(3, 0)] // a problem of the database: do not try them all
+    public async Task A_recording_that_fails_does_not_stop_the_others(int bad, int expected)
+    {
+        for (var id = 1; id <= 5; id++) { Store(id, 1000 + id); }
+        var before = Enumerable.Range(1, 5).ToDictionary(id => id, ReadRows);
+        Assert.Equal(ConversionResult.Converted, Convert(4)); // it makes the tables
+        Assert.Equal(ConversionResult.Converted, Convert(5));
+        await PurgeEnds();
+        Execute($"CREATE TRIGGER Fault BEFORE INSERT ON {SampleChunkStore.ChunkTable} WHEN NEW.LoggingSessionID BETWEEN {SampleChunkStore.CopyId(bad)} AND -1 " +
+                "BEGIN SELECT RAISE(ABORT, 'a fault'); END");
+        Assert.Equal(expected, await OldRecordings.Start(_contexts, _logger, () => false, TimeSpan.Zero).WaitAsync(TimeSpan.FromMinutes(1)));
+        for (var id = 1; id <= bad; id++) { Assert.Equal(before[id], ReadRows(id)); }
+        for (var id = bad + 1; id <= 5; id++) { AssertCompact(id, before[id]); }
+    }
+
+    /// <summary>DELETE ALL calls it before it moves the file.</summary>
+    [Fact]
+    public async Task A_stop_waits_until_the_conversion_has_ended()
+    {
+        Store(1, 200_000);
+        var before = ReadRows(1);
+        var started = new TaskCompletionSource();
+        var all = OldRecordings.Start(_contexts, _logger, () => { started.TrySetResult(); return false; }, TimeSpan.Zero);
+        await started.Task.WaitAsync(TimeSpan.FromMinutes(1));
+        OldRecordings.Stop(_path);
+        Assert.True(all.IsCompleted);
+        Assert.Equal(0, await all);
+        AssertNotChanged(before);
+        OldRecordings.Stop(_path); // with nothing to stop
+    }
+
+    /// <summary>The user turned the conversion off after a part of a copy was made.</summary>
+    [Fact]
+    public async Task A_copy_that_nothing_goes_on_with_is_removed()
+    {
+        Store(1, 2000);
+        Store(2, 2000);
+        Assert.Equal(ConversionResult.Converted, Convert(2));
+        await PurgeEnds();
+        var before = ReadRows(1);
+        var compact = ReadChunks(2);
+        LeaveACopy();
+        OldRecordings.RemoveCopies(_contexts, _logger);
+        Assert.Equal(0, Scalar($"SELECT COUNT(*) FROM {SampleChunkStore.ChunkTable} WHERE LoggingSessionID < 0"));
+        Assert.Equal(0, Scalar($"SELECT COUNT(*) FROM {SampleChunkStore.ChannelTable} WHERE LoggingSessionID < 0"));
+        Assert.Equal(before, ReadRows(1));
+        AssertCompact(2, compact);
+    }
+
+    /// <summary>
     /// The process ends at a random moment of the copy, the comparison, the last transaction or the purge. The
     /// recording is always complete, and the next process finishes the work.
     /// </summary>
@@ -303,29 +447,41 @@ public sealed class RecordingConverterTests : IDisposable
 
     private Task PurgeEnds() => DeletedSamplePurge.Request(_contexts, _logger).WaitAsync(TimeSpan.FromMinutes(1));
 
-    private void LeaveACopy()
+    private void LeaveACopy() => LeaveACopy([Sample(1, 0), Sample(1, 1)]);
+
+    private void LeaveACopy(List<DataSample> samples)
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction();
-        SampleChunkStore.Append(connection, 1, [Sample(1, 0), Sample(1, 1)], SampleChunkStore.CopyId(1));
+        SampleChunkStore.Append(connection, 1, samples, SampleChunkStore.CopyId(1));
         transaction.Commit();
     }
 
-    private void Store(int id, int samples, int first = 0)
+    private List<long> ChunkIds()
+    {
+        using var connection = Open();
+        using var command = SampleChunkStore.Command(connection, $"SELECT ID FROM {SampleChunkStore.ChunkTable} ORDER BY ID");
+        using var reader = command.ExecuteReader();
+        var ids = new List<long>();
+        while (reader.Read()) { ids.Add(reader.GetInt64(0)); }
+        return ids;
+    }
+
+    private void Store(int id, int samples, int first = 0, bool oneDevice = false)
     {
         using var context = _contexts.CreateDbContext();
         using var transaction = context.Database.BeginTransaction();
         context.Sessions.Add(new LoggingSession(id, $"Recording {id}") { SampleCount = samples });
         context.SaveChanges();
-        context.InsertSamples([.. Enumerable.Range(first, samples).Select(n => Sample(id, n))]);
+        context.InsertSamples([.. Enumerable.Range(first, samples).Select(n => Sample(id, n, oneDevice))]);
         transaction.Commit();
     }
 
-    private static DataSample Sample(int id, int n) => new()
+    private static DataSample Sample(int id, int n, bool oneDevice = false) => new()
     {
         LoggingSessionID = id, TimestampTicks = Start + n / 4 * 10_000 - (n > 100_000 ? 50_000_000 : 0), ChannelName = $"AI{n % 2}",
         Value = (n % 1000) switch { 3 => -0.0, 5 => double.PositiveInfinity, 7 => double.Epsilon, _ => Math.Sin(n) * 5 },
-        DeviceSerialNo = n / 2 % 2 == 0 ? "S1" : "S2", DeviceName = "", Type = ChannelType.Analog, Color = n < 1200 ? "#FFFF0000" : "#FF00FF00",
+        DeviceSerialNo = oneDevice || n / 2 % 2 == 0 ? "S1" : "S2", DeviceName = "", Type = ChannelType.Analog, Color = n < 1200 ? "#FFFF0000" : "#FF00FF00",
     };
 
     private IAsyncEnumerable<string> Export(int id = 1)
@@ -338,7 +494,7 @@ public sealed class RecordingConverterTests : IDisposable
 
     private void AssertCompact(int id, List<(string, string, string, long, long)> expected)
     {
-        Assert.Empty(ReadRows(id));
+        Assert.Equal([SampleChunkStore.MarkerChannel], ReadRows(id).Select(row => row.Item2));
         Assert.Equal(expected, ReadChunks(id));
     }
 

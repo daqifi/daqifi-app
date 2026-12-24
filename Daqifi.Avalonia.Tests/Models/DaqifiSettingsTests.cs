@@ -280,6 +280,29 @@ public sealed class DaqifiSettingsTests : IDisposable
     }
 
     /// <summary>
+    /// The app must not change old recordings before the user says so: off in a new file and in a file that does not
+    /// name it, and a save of another setting must not turn it off again.
+    /// </summary>
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("false", false)]
+    [InlineData("on", false)]
+    [InlineData("true", true)]
+    public void The_conversion_of_old_recordings_is_off_until_the_file_turns_it_on(string? stored, bool expected)
+    {
+        Assert.False(NewSettings().ConvertOldRecordings);
+        var xml = XElement.Load(SettingsPath);
+        xml.Add(new XElement("CompactRecordings", "true")); // alone, it changes no recording that is there
+        if (stored != null) { xml.Add(new XElement("ConvertOldRecordings", stored)); }
+        xml.Save(SettingsPath);
+
+        var settings = NewSettings();
+        Assert.Equal(expected, settings.ConvertOldRecordings);
+        settings.CsvDelimiter = ";";
+        Assert.Equal(expected, NewSettings().ConvertOldRecordings);
+    }
+
+    /// <summary>
     /// The compact format of recordings is a trial: off in a new file and in a file that does not name it, and a
     /// save of another setting must not turn it off again.
     /// </summary>

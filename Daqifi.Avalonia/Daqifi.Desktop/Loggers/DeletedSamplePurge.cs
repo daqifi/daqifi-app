@@ -198,7 +198,7 @@ internal static class DeletedSamplePurge
             using (var done = connection.CreateCommand())
             {
                 done.CommandText = $"DELETE FROM {PendingTable} WHERE LoggingSessionID = @id " +
-                                   "AND NOT EXISTS (SELECT 1 FROM Samples WHERE LoggingSessionID = @id)";
+                                   $"AND NOT EXISTS (SELECT 1 FROM Samples WHERE LoggingSessionID = @id AND {NotKeptMarker})";
                 SessionDataRepository.AddParameter(done, "@id", sessionId);
                 done.ExecuteNonQuery();
             }
@@ -229,6 +229,10 @@ internal static class DeletedSamplePurge
         return command.ExecuteScalar() is long exists && exists != 0;
     }
 
+    /// <summary>The marker of a recording in <see cref="SampleChunkStore"/> stays while the recording is there.</summary>
+    private const string NotKeptMarker =
+        $"(ChannelName <> '{SampleChunkStore.MarkerChannel}' OR NOT EXISTS (SELECT 1 FROM Sessions WHERE ID = @id))";
+
     /// <summary>
     /// Deletes up to <see cref="BatchSize"/> samples of <paramref name="sessionId"/>, only while no
     /// session row has that ID, or while the session has its samples in <see cref="SampleChunkStore"/>. The check and the
@@ -241,7 +245,7 @@ internal static class DeletedSamplePurge
             : "";
         using var command = connection.CreateCommand();
         command.CommandText =
-            "DELETE FROM Samples WHERE ID IN (SELECT ID FROM Samples WHERE LoggingSessionID = @id LIMIT @limit) " +
+            $"DELETE FROM Samples WHERE ID IN (SELECT ID FROM Samples WHERE LoggingSessionID = @id AND {NotKeptMarker} LIMIT @limit) " +
             $"AND (NOT EXISTS (SELECT 1 FROM Sessions WHERE ID = @id){orInChunks})";
         SessionDataRepository.AddParameter(command, "@id", sessionId);
         SessionDataRepository.AddParameter(command, "@limit", BatchSize);

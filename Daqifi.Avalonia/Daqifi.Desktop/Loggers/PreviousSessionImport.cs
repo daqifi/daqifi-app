@@ -612,7 +612,8 @@ public sealed class PreviousSessionImport
     /// Only sessions with samples count: the app drops sample-less sessions as litter on load, so
     /// offering one would only bring it back to be deleted.
     /// </summary>
-    private const string HasSamples = "EXISTS (SELECT 1 FROM old.Samples s WHERE s.LoggingSessionID = o.ID)";
+    private const string HasSamples =
+        $"EXISTS (SELECT 1 FROM old.Samples s WHERE s.LoggingSessionID = o.ID AND s.ChannelName <> '{SampleChunkStore.MarkerChannel}')";
 
     /// <summary>
     /// The condition that session <c>m</c> of this user's database is this import's copy of old

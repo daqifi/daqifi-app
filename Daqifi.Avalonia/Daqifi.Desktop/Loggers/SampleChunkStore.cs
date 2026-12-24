@@ -24,14 +24,23 @@ namespace Daqifi.Desktop.Logger;
 /// (<see cref="Schema"/>). They are not in the EF model and need no migration, so a database with no such
 /// recording does not change, and its user does not wait for the copy that a migration makes.
 /// <see cref="DeletedSamplePurge.PendingTable"/> does the same.</para>
-/// <para><b>Older builds.</b> A build that does not know this format finds no row in <c>Samples</c> for the
-/// recording. Its start-up then deletes the <c>Sessions</c> row, as of a recording that a crash left
-/// empty. The trigger <see cref="KeepTrigger"/> makes that delete do nothing. The older build does not list the
-/// recording, and this build has it again. <see cref="Delete"/> removes the channels first, which lets the row go.</para>
+/// <para><b>Older builds.</b> A build that does not know this format looks only in <c>Samples</c>. Without a row
+/// there, its start-up deletes the <c>Sessions</c> row, as of a recording that a crash left empty. So each recording has
+/// one row there, the marker, whose channel has the name <see cref="MarkerChannel"/>: the older build lists the
+/// recording, and its plot shows that name. No reader of this build looks at it. When the user deletes the recording
+/// in the older build, the trigger <see cref="KeepTrigger"/> keeps it and puts the marker back, so nothing is lost.
+/// <see cref="Delete"/> removes the channels first, which lets the row go.</para>
 /// </remarks>
 internal static class SampleChunkStore
 {
     internal const string ChannelTable = "ChunkedChannels", ChunkTable = "SampleChunks", KeepTrigger = "KeepChunkedSessions";
+
+    /// <summary>What an older build shows of a recording in this store.</summary>
+    internal const string MarkerChannel = "Update DAQiFi to see this recording";
+
+    private static string InsertMarker(string session) =>
+        "INSERT INTO Samples (LoggingSessionID, Value, TimestampTicks, Type, DeviceName, ChannelName, DeviceSerialNo, Color) " +
+        $"SELECT {session}, 0, COALESCE((SELECT MIN(FirstTicks) FROM {ChunkTable} WHERE LoggingSessionID = {session}), 0), 0, '', '{MarkerChannel}', '', '#FF808080'";
 
     /// <summary>
     /// The rows of a full chunk: 1.2 s of 16 channels at 3.5 kHz. A larger one is only a little smaller for
@@ -45,7 +54,7 @@ internal static class SampleChunkStore
     // Stream: the number of the device in the recording, from 0. A chunk has the rows of one device, whose
     // times have one step, and not a mix of two clocks.
     // AUTOINCREMENT: the ID gives the order of rows with one time, so a deleted one must not come again.
-    private const string Schema =
+    private static readonly string Schema =
         $"""
         CREATE TABLE IF NOT EXISTS {ChannelTable} (
             ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, LoggingSessionID INTEGER NOT NULL, Stream INTEGER NOT NULL,
@@ -59,7 +68,10 @@ internal static class SampleChunkStore
         CREATE INDEX IF NOT EXISTS IX_{ChunkTable}_Session ON {ChunkTable} (LoggingSessionID, Stream, ID, Rows, FirstTicks, LastTicks);
         CREATE TRIGGER IF NOT EXISTS {KeepTrigger} BEFORE DELETE ON Sessions
             WHEN EXISTS (SELECT 1 FROM {ChannelTable} WHERE LoggingSessionID = OLD.ID)
-            BEGIN SELECT RAISE(IGNORE); END;
+            BEGIN
+                {InsertMarker("OLD.ID")} WHERE NOT EXISTS (SELECT 1 FROM Samples WHERE LoggingSessionID = OLD.ID AND ChannelName = '{MarkerChannel}');
+                SELECT RAISE(IGNORE);
+            END;
         """;
 
     /// <summary>Whether the database has the tables, so whether it ever had a recording in this format.</summary>
@@ -158,6 +170,7 @@ internal static class SampleChunkStore
         }
 
         Run(connection, Schema);
+        var isFirst = copyId is null && !Holds(connection, sessionId);
         sessionId = copyId ?? sessionId;
         var channels = new ChannelIds(connection, sessionId);
         var streams = new SortedDictionary<int, List<(long Ticks, int Channel, double Value)>>();
@@ -170,7 +183,8 @@ internal static class SampleChunkStore
 
             var (id, stream) = channels.Of(sample);
             if (!streams.TryGetValue(stream, out var rows)) { streams[stream] = rows = []; }
-            rows.Add((sample.TimestampTicks, id, sample.Value));
+            // SQLite stores -0 as 0 in a row. An export must not say "-0" in only one of the formats.
+            rows.Add((sample.TimestampTicks, id, sample.Value + 0.0));
         }
 
         var encoder = new SampleChunkEncoder();
@@ -189,6 +203,8 @@ internal static class SampleChunkStore
                 Insert(connection, sessionId, stream, encoder, check);
             }
         }
+
+        if (isFirst && samples.Count > 0) { Run(connection, InsertMarker("@session"), ("@session", sessionId)); }
     }
 
     /// <summary>Every reader makes a <see cref="DateTime"/> of a stored time. No time of the app can be outside of its range.</summary>
@@ -333,6 +349,7 @@ internal static class SampleChunkStore
     /// </summary>
     internal static (long Chunks, long Rows, long LastId) CopyState(DbConnection connection, int sessionId)
     {
+        if (!Exists(connection)) { return default; }
         using var command = Command(
             connection, $"SELECT COUNT(*), COALESCE(SUM(Rows), 0), COALESCE(MAX(ID), 0) FROM {ChunkTable} WHERE LoggingSessionID = @copy",
             ("@copy", CopyId(sessionId)));
@@ -353,11 +370,25 @@ internal static class SampleChunkStore
         transaction.Commit();
     }
 
+    /// <summary>Removes each copy that a conversion left, for when nothing goes on with them.</summary>
+    internal static void DeleteCopies(DbConnection connection)
+    {
+        if (!Exists(connection)) { return; }
+        using (var any = Command(connection, $"SELECT EXISTS (SELECT 1 FROM {ChannelTable} WHERE LoggingSessionID < 0)"))
+        {
+            if (any.ExecuteScalar() is not (long and not 0)) { return; }
+        }
+
+        using var transaction = connection.BeginTransaction();
+        Run(connection, $"DELETE FROM {ChannelTable} WHERE LoggingSessionID < 0; DELETE FROM {ChunkTable} WHERE LoggingSessionID < 0");
+        transaction.Commit();
+    }
+
     /// <summary>Makes the copy the recording, in the caller's transaction.</summary>
     internal static void UseCopy(DbConnection connection, int sessionId) =>
         Run(connection,
             $"UPDATE {ChannelTable} SET LoggingSessionID = @session WHERE LoggingSessionID = @copy; " +
-            $"UPDATE {ChunkTable} SET LoggingSessionID = @session WHERE LoggingSessionID = @copy",
+            $"UPDATE {ChunkTable} SET LoggingSessionID = @session WHERE LoggingSessionID = @copy; " + InsertMarker("@session"),
             ("@session", sessionId), ("@copy", CopyId(sessionId)));
 
     internal static DbCommand Command(DbConnection connection, string sql, params ReadOnlySpan<(string Name, object Value)> parameters)
