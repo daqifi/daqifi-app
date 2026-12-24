@@ -1,3 +1,4 @@
+using System.Reflection;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -287,18 +288,22 @@ internal static partial class HeadlessBench
     {
         var (lastWidth, lastHeight) = (host.Width, host.Height);
         var record = view.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("recToggle"));
-        foreach (var isRecording in new[] { false, true })
+        var live = view.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("livePill"));
+        var plot = view.GetVisualDescendants().OfType<LivePlot>().Single(p => p.Name == "Plot");
+        foreach (var state in new[] { "idle", "recording", "held" })
         {
-            shell.IsRecording = isRecording;
+            shell.IsRecording = state != "idle";
+            // What a finger on the plot does: it holds the trace, and LIVE comes into the row.
+            if (state == "held") { typeof(LivePlot).GetMethod("Freeze", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(plot, null); }
             foreach (var (width, height) in new[] { (384, 800), (320, 800), (320, 568), (260, 480), (220, 400) })
             {
                 host.Width = width;
                 host.Height = height;
                 PumpFor(TimeSpan.FromMilliseconds(300));
-                var (lab, rec) = (PlaceOf(pill), PlaceOf(record));
+                var (lab, rec, back) = (PlaceOf(pill), PlaceOf(record), PlaceOf(live));
                 // Not the height: the page of the smallest windows scrolls to the graph.
-                var fits = lab is { Width: >= 44, Height: >= 44, X: >= 0 } && rec.Width >= 44 && lab.Right <= rec.X && rec.Right <= width;
-                var state = isRecording ? "recording" : "idle";
+                var fits = lab is { Width: >= 44, Height: >= 44, X: >= 0 } && rec.Width >= 44 && lab.Right <= rec.X && rec.Right <= width
+                    && (state != "held" || (back.Width >= 44 && lab.Right <= back.X && back.Right <= rec.X));
                 Step(1, "LAB-LOOK", $"phone-pill-{width}x{height}-{state}", fits,
                     $"{state}: the spectrum button is {lab.Width:F0} x {lab.Height:F0} at {lab.X:F0}, REC is {rec.Width:F0} wide at {rec.X:F0}, time '{shell.RecordingElapsed}'",
                     Capture(host, $"lab-phone-pill-{width}x{height}-{state}"), 0);
@@ -306,6 +311,7 @@ internal static partial class HeadlessBench
         }
 
         shell.IsRecording = false;
+        plot.ResumeLive();
         (host.Width, host.Height) = (lastWidth, lastHeight);
         PumpFor(TimeSpan.FromMilliseconds(300));
 
