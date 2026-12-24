@@ -20,7 +20,7 @@ namespace RecordingBench.Today;
 /// <c>soak [minutes] [realtime]</c> records in the compact format while others read it, and then checks each sample.
 /// <c>make [folder]</c> makes a database for ../OlderBuild, and <c>check [folder] [after]</c> checks what is in it before and after that.
 /// </summary>
-internal static class Proof
+internal static partial class Proof
 {
     private const string Serial = "S1";
     private const int FramesInCommit = 352, Hz = 3518;
@@ -33,6 +33,8 @@ internal static class Proof
             case "kills": Kills(Number(args, 1, 100), Number(args, 2, 1), root); return true;
             case "compare": Compare(Number(args, 1, 100), Number(args, 2, 1), root); return true;
             case "export-start": ExportStart(Number(args, 1, 17), root); return true;
+            case "full-disk": FullDisk(Number(args, 2, 30), Number(args, 3, 1), args[1]); return true;
+            case "damage": Damage(Number(args, 1, 500), Number(args, 2, 1), args.Contains("places"), root); return true;
             case "make": Make(args[1]); return true;
             case "check": Check(args[1], args.Contains("after")); return true;
             case "soak": Soak(Number(args, 1, 60), args.Contains("realtime"), root); return true;
@@ -50,6 +52,7 @@ internal static class Proof
         var contexts = new Factory(args[2]);
         var logger = new Silent();
         Console.WriteLine("0");
+        if (args.Length > 4) { ChildOnFullDisk(args[1], args[3] == "compact", contexts, logger); }
         switch (args[1])
         {
             case "record":
@@ -123,7 +126,7 @@ internal static class Proof
         }
     }
 
-    private sealed class Trial(string path, string work, string format, Random random, bool cutsWal)
+    private sealed partial class Trial(string path, string work, string format, Random random, bool cutsWal, Disk? disk = null)
     {
         private readonly Factory _contexts = new(path);
         private readonly Silent _logger = new();
@@ -137,7 +140,7 @@ internal static class Proof
             DatabaseMigrator.MigrateWithCorruptionRecovery(_contexts, path);
             DatabaseMigrator.EnableWriteAheadLog(path);
             // Session 1 is the one that the work is about, and 2 must never change. Up to 10 s of 16 channels.
-            var frames = work == "record" ? 0 : random.Next(1000, 10 * Hz);
+            var frames = work == "record" ? 0 : random.Next(1000, (disk is null ? 10 : 3) * Hz);
             var isCompact = format == "compact";
             Store(1, frames, isCompact);
             Store(2, 2000, isCompact: true);
@@ -148,9 +151,16 @@ internal static class Proof
             for (var start = 0; start < (work == "record" ? 1 : random.Next(1, 4)); start++)
             {
                 SqliteConnection.ClearAllPools(); // only the child has the database open
+                disk?.Fill(random.Next(work == "record" ? 3_000_000 : 600_000));
                 var (last, isDone) = StartAndKill(random.Next(work == "record" ? 1500 : 900));
                 safe = Math.Max(safe, last);
                 InTheMiddle |= !isDone;
+                if (disk is not null)
+                {
+                    CheckOnFullDisk(frames, safe);
+                    disk.Free();
+                }
+
                 if (cutsWal) { CutTheEndOfTheWal(ref safe); }
                 Check(frames, safe);
             }
@@ -247,7 +257,7 @@ internal static class Proof
         private (long Last, bool IsDone) StartAndKill(int delay)
         {
             var host = Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet" ? new[] { Environment.GetCommandLineArgs()[0] } : [];
-            using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, [.. host, "child", work, path, format])
+            using var child = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, [.. host, "child", work, path, format, .. disk is null ? Array.Empty<string>() : ["full"]])
                 { RedirectStandardOutput = true, RedirectStandardError = true })!;
             var error = child.StandardError.ReadToEndAsync();
             if (child.StandardOutput.ReadLine() is null) { throw new InvalidOperationException($"The child did not start: {error.Result}"); }
@@ -258,7 +268,8 @@ internal static class Proof
             child.WaitForExit();
             // A line that the kill cut has no end, and it is not a report. Each complete one is: its commit had ended.
             var lines = reader.Result.Split('\n')[..^1];
-            return (work == "record" && lines.Length > 0 ? long.Parse(lines[^1], CultureInfo.InvariantCulture) : 0, lines.Contains("done"));
+            WasFull |= lines.Contains("full");
+            return (work == "record" ? lines.Select(line => long.TryParse(line, CultureInfo.InvariantCulture, out var frames) ? frames : 0).DefaultIfEmpty().Max() : 0, lines.Contains("done"));
         }
 
         /// <summary>
@@ -677,6 +688,8 @@ internal static class Proof
 
     // ---------------------------------------------------------------- an older version of the app
 
+    private static int FramesOf(int id) => id == 5 ? 3 * 65_536 / Frames.Channels : 2000;
+
     private static void Make(string folder)
     {
         Directory.CreateDirectory(folder);
@@ -693,6 +706,11 @@ internal static class Proof
         context.Sessions.Where(s => s.ID == 3).ExecuteUpdate(s => s.SetProperty(x => x.SampleCount, (long?)null));
         context.Database.ExecuteSqlRaw("CREATE TRIGGER KeepRows BEFORE DELETE ON Samples WHEN OLD.LoggingSessionID = 4 BEGIN SELECT RAISE(ABORT, 'the purge waits'); END");
         Console.WriteLine($"conversion: {new RecordingConverter(contexts, new Silent()).Convert(4, default)}");
+        // The conversion of 5 stopped in the middle, so a part of its copy is there.
+        var asked = 0;
+        Fill(contexts, 5, FramesOf(5), isCompact: false);
+        Console.WriteLine($"conversion: {new RecordingConverter(contexts, new Silent()).Convert(5, default, () => asked++ > 0)}");
+        Expect(context.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM SampleChunks WHERE LoggingSessionID < 0").Single() > 0, "there is no part of a copy");
         DeletedSamplePurge.Stop(path);
         context.Database.ExecuteSqlRaw("DROP TRIGGER KeepRows");
         context.Samples.Where(s => s.LoggingSessionID == 4 && s.ID % 2 == 0 && s.ChannelName != SampleChunkStore.MarkerChannel).ExecuteDelete();
@@ -714,25 +732,38 @@ internal static class Proof
                               + $"{context.Samples.Count(s => s.LoggingSessionID == session.ID)} in rows");
         }
 
-        // The older version deletes 1, which is in rows, and makes a recording. It must not take the compact ones away.
-        for (var id = isAfter ? 2 : 1; id <= 4; id++)
+        CheckSamples();
+        // Now the conversion goes on. The older version can have used the number of 5 again, for another recording.
+        Console.WriteLine($"converted: {OldRecordings.Start(contexts, new Silent(), () => false, TimeSpan.Zero).Result}");
+        using (var context = contexts.CreateDbContext())
         {
-            var session = listed.SingleOrDefault(s => s.ID == id);
-            Expect(session?.SampleCount == 2000 * Frames.Channels, $"recording {id} is not in the list with its samples");
-            var expected = new Frames(id);
-            var want = Enumerable.Range(0, 2000).SelectMany(_ => expected.Next()).Select(s => (s.TimestampTicks, s.ChannelName, BitConverter.DoubleToInt64Bits(s.Value)));
-            Expect(ReadAll(contexts, id).SequenceEqual(want), $"the samples of recording {id} are not the stored ones");
+            Expect(context.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM SampleChunks WHERE LoggingSessionID < 0").Single() == 0, "a part of a copy is left");
+            Expect(isAfter || SampleChunkStore.ReadSessionIds(context).Count == 5, "a recording was not converted");
         }
 
-        Expect(listed.Any(s => s.ID == 1) == !isAfter, "recording 1 is there after its delete, or it is not there before");
-        if (isAfter)
-        {
-            var made = ReadAll(contexts, listed.Single(s => s.Name == byOlder).ID);
-            Expect(made.Select(s => BitConverter.Int64BitsToDouble(s.Bits)).SequenceEqual(Enumerable.Range(0, 1000).Select(i => (double)i)), "the recording of the older version is not complete");
-        }
-
+        CheckSamples();
         SqliteConnection.ClearAllPools();
         Console.WriteLine("check,ok");
+
+        void CheckSamples()
+        {
+            // The older version deletes 1 and 5, which are in rows, and makes a recording. It must not take the compact ones away.
+            for (var id = isAfter ? 2 : 1; id <= (isAfter ? 4 : 5); id++)
+            {
+                var session = listed.SingleOrDefault(s => s.ID == id);
+                Expect(session?.SampleCount == FramesOf(id) * Frames.Channels, $"recording {id} is not in the list with its samples");
+                var expected = new Frames(id);
+                var want = Enumerable.Range(0, FramesOf(id)).SelectMany(_ => expected.Next()).Select(s => (s.TimestampTicks, s.ChannelName, BitConverter.DoubleToInt64Bits(s.Value)));
+                Expect(ReadAll(contexts, id).SequenceEqual(want), $"the samples of recording {id} are not the stored ones");
+            }
+
+            Expect(listed.Any(s => s.ID == 1) == !isAfter, "recording 1 is there after its delete, or it is not there before");
+            if (isAfter)
+            {
+                var made = ReadAll(contexts, listed.Single(s => s.Name == byOlder).ID);
+                Expect(made.Select(s => BitConverter.Int64BitsToDouble(s.Bits)).SequenceEqual(Enumerable.Range(0, 1000).Select(i => (double)i)), "the recording of the older version is not complete");
+            }
+        }
     }
 
     private static List<(long Ticks, string Channel, long Bits)> ReadAll(Factory contexts, int id)

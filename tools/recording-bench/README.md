@@ -27,6 +27,9 @@ Each line of output is `candidate,set,minutes,measure,value`.
 - **The evidence for [GO-NO-GO](../../docs/recording-engine/GO-NO-GO.md)** is in `RecordingBench.Today/Proof.cs`. It needs both
   folders too, and each command gives an exit code of 1 after a failure:
   - `kills 150 77`: ends the process 150 times in each of five kinds of work, with the random seed 77.
+  - `full-disk <folder> 40 9`: the same on a disk that gets full. The folder must be on a disk image of 1 GB or less, because it fills it:
+    `hdiutil create -size 160m -fs APFS -volname full full.dmg`, then `hdiutil attach -mountpoint <folder> full.dmg`.
+  - `damage 1500 4`, `damage 1500 3 places`: one damaged place in a database, 1500 times. `places` damages only the tables and indexes that tell where the samples are.
   - `compare 400 2`: 400 random recordings in both formats, through each reader and export.
   - `soak 480`, `soak 90 realtime`: a recording of that many minutes with readers at the same time, then a check of each sample.
   - `export-start 17`: the time to the first progress of an export, and to its end after a cancel (#1248). It needs 6 GB.

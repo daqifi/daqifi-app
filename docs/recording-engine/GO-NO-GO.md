@@ -17,11 +17,13 @@ removes data that a user has today. Turn it on one release after the format, and
 | --- | --- | --- |
 | Does a crash lose samples? | `SIGKILL` at a random moment of a recording (rows, compact), a conversion, and a delete (rows, compact): 170 each, 850 in all. In 800 the work had not ended | 0 failures. Each commit that the recording had reported was there, and each sample had its value. The next recording worked |
 | And a loss of power? | In 280 of the 850, the end of the journal was also cut | 0 failures. The last commits of a recording can be gone. What is left is correct, with no hole, and no other recording changed |
+| And a full disk? | The same five kinds of work on a small disk image that gets full at a random moment, with a `SIGKILL` while it is full: 500 in all. In 235 the work could not go on | 0 failures. No reported commit was lost, no recording had a hole, and the work was completed when there was space again. With almost no space left, SQLite cannot open the database at all, in both formats |
+| And a damaged file? | 3,000 databases, each with one damaged place: a bit, a byte, a page of zeros, a page in the wrong place, or a short file. In 1,500 of them it was in the tables and indexes that tell where the samples are | Compact: 27,018 reads, 0 with wrong samples. Each one was correct or an error, but 4 exports had a wrong name or type of a channel, which has no checksum. Rows, for comparison: 498 of 4,503 reads gave wrong samples with no error |
 | Does the app work with it? | The nine scripted app states of CI that store a recording, with the format on and all open storage PRs together: lose the device while it records, open, rename, search, delete, import, and an export that fails | All pass |
 | Do both formats give the same? | 500 random recordings (34 million samples): one to three devices, gaps, clocks that go back, channels that start late, infinite and very small values. Rows, compact and converted, through the list, the plot, the zoom, the range reader and four kinds of export | 37,000 comparisons, 0 differences other than the ones below |
 | Does it hold for a long recording? | 16 channels at 3,518 Hz with readers at the same time, then a check of each sample: 90 minutes at the real speed, and 8 hours of samples as fast as possible | 304 million and 1.62 billion samples, all correct. 0.87 and 0.88 bytes for each sample. The program used 113 MB at most at the real speed, and 416 MB in the fast one |
 | Is it small and fast? | [REPORT.md](REPORT.md): 16 channels at 3.5 kHz | 0.862 bytes for each sample, and 89.1 in the app of today. One hour is 175 MB, and not 18.1 GB |
-| What does an older version do? | The storage code of 4.0.2 on a database with compact recordings: list, open, export, delete, record | It lists them and shows "Update DAQiFi to see this recording". No sample was lost, also after a delete there |
+| What does an older version do? | The storage code of 4.0.2 on a database with compact recordings: list, open, export, delete, record | It lists them and shows "Update DAQiFi to see this recording". No compact recording lost a sample, also after a delete there. It also deleted a recording whose conversion had stopped in the middle, and used its number for a new one. The conversion then went on correctly |
 | Does an export start and stop fast? (#1248) | 57 million samples. The time to more than 0 %, and to the end after a cancel at four moments | Compact: 0.1 s, cancel in 23 ms or less. Rows: 0.8 s, cancel in 6 ms or less. Rows from a version that stored no channel list: 14 s (the app says "Preparing"), cancel in 2 ms or less |
 
 A cut journal is what a loss of power can leave: the last writes are not on the disk. Both formats lose the
@@ -36,6 +38,8 @@ last commits then. This was made on a file, and not with a computer that lost it
 5. An interrupted conversion could be offered for import as a recording with a part of its samples (found in review). It is now left out.
 6. An independent review found that an export during a conversion could give a file with channels missing. The recording was complete. Each read now has one view of the database from its first question to its last sample.
 7. The same review: the last step of a conversion held up the start of a recording for some seconds, for the first two recordings of a user. An older version could delete the names of the devices.
+8. A damaged index could hide a part of a compact recording, or all of it, and the app showed a shorter one with no error. It now compares the number of samples with the stored count, and gives an error.
+9. The conversion also ran in a damaged database, and in 2 of 1,500 tests a recording could not be read after it. It now asks SQLite for damage first, and then converts nothing.
 
 ## Known differences
 
@@ -58,4 +62,4 @@ last commits then. This was made on a file, and not with a computer that lost it
 
 ## Run it again
 
-The programs are in `tools/recording-bench` (`kills`, `compare`, `soak`, `export-start`, and `OlderBuild`). See its README.
+The programs are in `tools/recording-bench` (`kills`, `full-disk`, `damage`, `compare`, `soak`, `export-start`, and `OlderBuild`). See its README.
