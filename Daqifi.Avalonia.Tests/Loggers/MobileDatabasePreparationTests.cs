@@ -59,6 +59,23 @@ public sealed class MobileDatabasePreparationTests : IDisposable
         Assert.Equal(SessionStatus.Importing, StatusOf(contexts, 8));
     }
 
+    /// <summary>
+    /// A phone that deleted its sessions before #1039 has a large file with free pages, and no delete to
+    /// come. The start-up gives them back in the background.
+    /// </summary>
+    [Fact]
+    public async Task Start_up_makes_the_file_of_an_earlier_version_smaller()
+    {
+        var contexts = MigratedContexts();
+        StorageTestData.Execute(DatabasePath, "CREATE TABLE Gone (Data BLOB); INSERT INTO Gone VALUES (zeroblob(20000000)); DROP TABLE Gone;");
+
+        Daqifi.Desktop.App.PrepareMobileDatabase(contexts, DatabasePath);
+        await DeletedSamplePurge.Request(contexts, new RecordingAppLogger()).WaitAsync(TimeSpan.FromMinutes(1));
+
+        Assert.Equal(2L, StorageTestData.AutoVacuum(DatabasePath));
+        Assert.InRange(StorageTestData.FileBytes(DatabasePath), 1, 1_000_000);
+    }
+
     private IDbContextFactory<LoggingContext> MigratedContexts()
     {
         var contexts = TestDatabase.Contexts(DatabasePath);

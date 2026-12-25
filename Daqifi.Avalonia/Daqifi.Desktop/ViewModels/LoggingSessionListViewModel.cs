@@ -333,6 +333,10 @@ public class LoggingSessionListViewModel
                         _host.ClearPlot();
                     }
                     _host.IsLoggingSessionSettingsOpen = false;
+
+                    // In the background, after the samples are gone (#1039).
+                    _ = DeletedSamplePurge.Request(_loggingContextFactoryResolver(), _appLogger,
+                        new DeletedSamplePurge.IdleStore(_host.SessionStore, () => WhyLoggingBlocksDeleteAll() is not null));
                 }
             }
             finally

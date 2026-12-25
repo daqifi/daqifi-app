@@ -1555,10 +1555,12 @@ public sealed class SessionDataRepository
     }
 
     /// <summary>
-    /// Waits for a background removal of deleted sessions' samples that starts after this call
-    /// (<see cref="DeletedSamplePurge"/>). For tests, and for a caller that needs the samples gone.
+    /// Asks for a background removal of deleted sessions' samples (<see cref="DeletedSamplePurge"/>). With
+    /// <paramref name="idle"/>, it can also rewrite a database from before #1039. The result completes when
+    /// the samples are gone and their space is given back, which waits for a reader. Only tests wait for it.
     /// </summary>
-    internal Task WhenDeletedSamplesRemoved() => DeletedSamplePurge.Request(_loggingContext, _appLogger);
+    internal Task WhenDeletedSamplesRemoved(DeletedSamplePurge.IdleStore? idle = null) =>
+        DeletedSamplePurge.Request(_loggingContext, _appLogger, idle);
 
     /// <summary>
     /// Turns foreign keys off on <paramref name="connection"/> until the result is disposed, then puts
@@ -1618,6 +1620,7 @@ public sealed class SessionDataRepository
         {
             using var context = _loggingContext.CreateDbContext();
             var connection = context.Database.GetDbConnection();
+            _ = DeletedSamplePurge.StopRewrite(connection.DataSource);
             connection.Open();
 
             // Off, so that the Sessions delete does not cascade into Samples: that is the slow delete
