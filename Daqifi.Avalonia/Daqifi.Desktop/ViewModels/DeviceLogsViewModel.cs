@@ -83,19 +83,32 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private bool IsIdle => !IsBusy;
 
     /// <summary>
-    /// Refuses a start that did not ask <see cref="IsIdle"/>, and says why. The buttons are off
-    /// then, so this is for a caller of the command itself.
+    /// Refuses a start, and says why: while the pane is busy, and during a firmware update, which
+    /// restarts the device. The update does the same check of <see cref="IsBusy"/>, and both run on
+    /// the UI thread, so they never run together.
     /// </summary>
     private async Task<bool> RefuseWhileBusy()
     {
-        if (!IsBusy) return false;
+        if (!IsBusy && !IsFirmwareUpdateRunning) return false;
 
         await ReportImportOutcome(new SdCardOutcome(
             "SD Card In Use",
-            "The app is busy with the SD card. Wait until it finishes, or cancel it, and then try again.",
+            IsBusy
+                ? "The app is busy with the SD card. Wait until it finishes, or cancel it, and then try again."
+                : LockedByFirmwareUpdateMessage,
             IsFailure: false));
         return true;
     }
+
+    /// <summary>Why the SD card cannot be used during a firmware update.</summary>
+    internal const string LockedByFirmwareUpdateMessage =
+        "A firmware update is running, and it restarts the device. Wait until it finishes, and then try again.";
+
+    /// <summary>True from the "yes" to an UPDATE or FLASH WIFI until that run ends, also when it fails.</summary>
+    private static bool IsFirmwareUpdateRunning => ConnectionManager.Instance.IsFirmwareUpdateInProgress;
+
+    /// <summary>A listing that waited for the update runs now.</summary>
+    private void OnFirmwareUpdateInProgressChanged(object? sender, EventArgs e) => UiThread.RunOrPost(RefreshIfStale);
 
     /// <summary>How much of a log has arrived from the card (#1252); null when that is not known.</summary>
     [ObservableProperty]
@@ -549,9 +562,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         DeviceFiles.CollectionChanged += OnDeviceFilesCollectionChanged;
 
         RefreshFilesCommand = new AsyncRelayCommand(
-            RefreshFilesAsync, () => CanAccessSdCard && !IsBusy && SelectedDevice is not { IsLoggingToSdCard: true });
+            async () =>
+            {
+                if (!await RefuseWhileBusy()) { await RefreshFilesAsync(); }
+            },
+            () => CanAccessSdCard && !IsBusy && SelectedDevice is not { IsLoggingToSdCard: true });
 
         ConnectionManager.Instance.PropertyChanged += OnConnectionManagerPropertyChanged;
+        ConnectionManager.Instance.FirmwareUpdateInProgressChanged += OnFirmwareUpdateInProgressChanged;
         try
         {
             UpdateConnectedDevices();
@@ -586,6 +604,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         _disposed = true;
 
         ConnectionManager.Instance.PropertyChanged -= OnConnectionManagerPropertyChanged;
+        ConnectionManager.Instance.FirmwareUpdateInProgressChanged -= OnFirmwareUpdateInProgressChanged;
         WatchSelectedDeviceConnectivity(null);
     }
 
@@ -829,11 +848,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// bus, and the device refuses a listing then anyway (<c>EnsureSdOperationsQuiesced</c>). The
     /// stop that ends the session marks the list stale again, so the refresh comes then. Not while
     /// another operation runs either — an import is a transfer on the same card; <see cref="EndBusy"/>
-    /// tries again when it ends.
+    /// tries again when it ends. The end of a firmware update does the same.
     /// </remarks>
     private void RefreshIfStale()
     {
-        if (_disposed || !_filesStale || !_isViewVisible || IsBusy || _isSaveDialogOpen || !CanAccessSdCard)
+        if (_disposed || !_filesStale || !_isViewVisible || IsBusy || IsFirmwareUpdateRunning || _isSaveDialogOpen || !CanAccessSdCard)
         {
             return;
         }
@@ -1531,6 +1550,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // Snapshot the device up front (see ImportFile).
         var device = SelectedDevice;
         if (file == null || device == null || !CanDeleteFile || ConfirmOverlay.IsOpen) return;
+        if (await RefuseWhileBusy()) return;
 
         ClearImportOutcome();
 
@@ -1548,7 +1568,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         // The answer arrives one turn of the UI thread after the click, so check the row once more.
         // Another device means other rows, so this covers a device change too.
-        if (!confirmed || IsBusy || !DeviceFiles.Contains(file)) return;
+        if (!confirmed || !DeviceFiles.Contains(file) || await RefuseWhileBusy()) return;
 
         SdCardOutcome? outcome;
 

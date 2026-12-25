@@ -202,6 +202,19 @@ public class DeviceSetupDuringRunTests : IDisposable
         Assert.False(_viewModel.Firmware.IsFirmwareUploading);
     }
 
+    /// <summary>FLASH WIFI restarts the device too, so it is refused during an import from the SD card.</summary>
+    [Fact]
+    public async Task Flash_wifi_is_refused_during_an_sd_card_import()
+    {
+        using var deviceLogs = new DeviceLogsViewModel(new RecordingAppLogger(), importer: null);
+        typeof(DaqifiViewModel).GetProperty(nameof(DaqifiViewModel.DeviceLogsViewModel))!.SetValue(_viewModel, deviceLogs);
+        deviceLogs.BeginCancellableBusy();
+
+        await _viewModel.Firmware.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
+
+        Assert.Contains(_viewModel.NotificationList, n => n.Message == FirmwareUpdateViewModel.FirmwareLockedBySdCardTransferMessage);
+    }
+
     /// <summary>
     /// A button reads CanExecute again only when its command says that it changed, and the drawer's
     /// hint only when the lock is announced. Without these, a button drawn before the run keeps its

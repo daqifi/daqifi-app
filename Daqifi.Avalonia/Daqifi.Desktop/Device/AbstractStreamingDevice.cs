@@ -2297,8 +2297,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         // Keep the computer awake once streaming has started, not before: a start refused above
         // (wrong mode, or a busy device, #547) holds nothing. Every path that ends the stream
-        // releases it — StopStreaming, OnConnectionLost and CleanupConnection (#696). On the
-        // heads other than Windows, KeepAwake does nothing.
+        // releases it — StopStreaming, OnConnectionLost and CleanupConnection (#696).
         if (IsStreaming)
         {
             AcquireKeepAwake();
