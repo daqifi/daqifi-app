@@ -1197,8 +1197,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // The connector already connected + registered the USB device; adopt it
             // as the shell's active device so the Stream tab drives it (pick channels,
             // stream, plot) exactly like a WiFi device.
-            AdoptConnectedDevice(result.Device);
             _reconnectHint = "Tap Connect via USB to reconnect.";
+            AdoptConnectedDevice(result.Device);
         }
         else
         {
@@ -1243,8 +1243,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             var ok = await Task.Run(device.Connect);
             if (ok)
             {
-                AdoptConnectedDevice(device);
                 _reconnectHint = reconnectHint;
+                AdoptConnectedDevice(device);
             }
             else if (device.LastConnectError is WifiIdentityException mismatch)
             {
@@ -1402,6 +1402,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             Status = $"Connected: {device.ShortLabel}. {DeviceLostNotice.SdCardLogEndedText}";
         }
         _lostWhileLogging = null;
+
+        // The link can drop after the connect ended and before the subscription above. Nothing
+        // reports that loss again, so read the state here, as ConnectionManager.Connect does.
+        if (!device.IsConnected) { HandleConnectionLost(); }
     }
 
     /// <summary>
