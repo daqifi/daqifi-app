@@ -335,7 +335,8 @@ connect/disconnect, and UI pump latency).
 `works`, `wifi` and `persists`. Run on its own; it does not run the rows above.
 
 **With no board** (`--scripted`): `LOGGED-LIST`, `LOGGED-PLOT`, `EXPORT-FAIL`, `SD-LIST`,
-`CONN-LOST`, `CONN-DISC`, `LOG-MODE`, `DEV-NAME`, `LOGGED-NAME`, `LOGGED-DEL`, `LOGGED-KEYS` and `LIVE-FIRST` — one per state, plus `EXPORT-FAIL`'s atomicity probe and
+`CONN-LOST`, `CONN-DISC`, `LOG-MODE`, `REC-REFUSED`, `DEV-NAME`, `LOGGED-NAME`, `LOGGED-DEL`, `LOGGED-KEYS`, `LOGGED-LEGEND`,
+`GRAPH-INGEST`, `LIVE-FIRST`, `PROFILE-NAMES` and `APP-QUIT` — one per state, plus `EXPORT-FAIL`'s atomicity probe and
 its `cleanup` check, `CONN-LOST`'s `limits` check that a repeated drop report raises no second
 notification, `CONN-DISC`'s `reboot` check that REBOOT closes a session the same way DISCONNECT
 does, `LOG-MODE`'s `click` check that a real click on each button changes the mode, its `refused` check

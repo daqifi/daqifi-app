@@ -74,6 +74,11 @@ public static class FirmwareUpdateMessages
             "firmware again from the Firmware tab of the connection window.",
     };
 
+    /// <summary>What the drawer adds to Core's guidance after a failed update that erased the firmware.</summary>
+    internal const string InstallAgainFromFirmwareTab =
+        "The device is no longer in the list of devices, because it has no complete firmware. Install the " +
+        "firmware again from the Firmware tab of the connection window.";
+
     /// <summary>
     /// The text of the success dialog: it names the device, the version the device reports after
     /// its restart, and the version it had before.
@@ -167,44 +172,65 @@ public static class FirmwareUpdateMessages
     /// The settings the device reported after its restart (issue #642), or null when it did not
     /// report them.
     /// </param>
+    /// <param name="calibrationErased">
+    /// True when the device used a calibration before the update and uses none after it, false when it
+    /// still uses one. Null when it used none before: there was nothing to see.
+    /// </param>
+    /// <param name="erasedName">The name that the device had before the update and does not have after it.</param>
     /// <remarks>
     /// When the mode or the SSID is not known on one side, the text is
     /// <see cref="WifiSettingsMayBeErased"/>: the app cannot say that nothing changed. When they did
-    /// not change, there is no WiFi text and no calibration text. The v3.9.0 release notes say that
-    /// an update with an older bootloader erases the WiFi settings and the calibration together, so
-    /// WiFi settings that are still there show that this erase did not occur.
+    /// not change, there is no WiFi text. That does not show that nothing was erased: a device on its
+    /// factory WiFi settings has the same ones after the erase. So the calibration and the name are
+    /// compared too, and an erase that can be seen in them is said.
     /// </remarks>
     public static string? WifiSettingsAfterUpdate(
         string deviceName,
         ReportedNetworkSettings? before,
-        ReportedNetworkSettings? after)
+        ReportedNetworkSettings? after,
+        bool? calibrationErased = null,
+        string? erasedName = null)
     {
         var named = !string.IsNullOrWhiteSpace(deviceName);
         var device = named ? deviceName.Trim() : "the device";
         var subject = named ? device : "The device";
 
+        var erased = new List<string>();
+        if (calibrationErased == true)
+        {
+            erased.Add($"The update erased the calibration of {device}. Calibrate it again before you use its readings.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(erasedName))
+        {
+            erased.Add($"The update erased the name \"{erasedName.Trim()}\". {subject} has no name now.");
+        }
+
         if (before?.Mode is not { } oldMode || before.Ssid is not { } oldSsid
             || after?.Mode is not { } newMode || after.Ssid is not { } newSsid)
         {
-            return WifiSettingsMayBeErased(device);
+            return string.Join(" ", erased.Prepend(WifiSettingsMayBeErased(device)));
         }
 
         if (oldMode == newMode && string.Equals(oldSsid, newSsid, StringComparison.Ordinal))
         {
-            return null;
+            return erased.Count == 0 ? null : string.Join(" ", erased);
         }
 
-        const string calibration = "The update can also have erased the calibration of the device.";
+        if (calibrationErased is null)
+        {
+            erased.Insert(0, "The update can also have erased the calibration of the device.");
+        }
 
         if (newMode == WifiMode.SelfHosted)
         {
-            return $"The WiFi settings were erased. {subject} is now its own access point, {newSsid}. " +
-                   "To connect it to your network again, open the WiFi settings of the device. " +
-                   calibration;
+            return string.Join(" ", erased.Prepend(
+                $"The WiFi settings were erased. {subject} is now its own access point, {newSsid}. " +
+                "To connect it to your network again, open the WiFi settings of the device."));
         }
 
-        return $"The WiFi settings changed during the update. {subject} now uses the network {newSsid}. " +
-               "Open the WiFi settings of the device and make sure that they are correct. " +
-               calibration;
+        return string.Join(" ", erased.Prepend(
+            $"The WiFi settings changed during the update. {subject} now uses the network {newSsid}. " +
+            "Open the WiFi settings of the device and make sure that they are correct."));
     }
 }
