@@ -932,11 +932,13 @@ public class FirmwareUpdateOutcomeTests : IDisposable
     /// "installed, power-cycle" text without raising the error flag. The bootloader dialog must show
     /// the same text for the same exception (<c>FirmwareDialogFailureGuidanceTests</c>), so both test
     /// files assert against one written-out expectation (<see cref="CoreFlashFailures"/>): a change to
-    /// either window that makes them differ fails one of them.
+    /// either window that makes them differ fails one of them. The one difference: after an erase the
+    /// device and its UPDATE button leave the drawer's window, so the drawer also says where to
+    /// install the firmware again.
     /// </summary>
     [Theory]
     [MemberData(nameof(CoreFlashFailures.All), MemberType = typeof(CoreFlashFailures))]
-    public async Task A_core_failure_shows_the_text_the_bootloader_dialog_shows(Pic32FlashCondition condition)
+    public async Task A_core_failure_shows_the_text_the_bootloader_dialog_shows_and_the_next_step(Pic32FlashCondition condition)
     {
         var failure = CoreFlashFailures.For(condition);
         using var harness = ConnectedDevice();
@@ -946,7 +948,13 @@ public class FirmwareUpdateOutcomeTests : IDisposable
 
         await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
 
-        Assert.Equal([failure.ExpectedText], _host.ErrorMessages);
+        var details = failure.ExpectedText.IndexOf("Details: ", StringComparison.Ordinal);
+        var expected = condition is Pic32FlashCondition.CleanBootloader or Pic32FlashCondition.PossiblyHalfFlashed
+            ? failure.ExpectedText.Insert(details,
+                "The device is no longer in the list of devices, because it has no complete firmware. Install the " +
+                "firmware again from the Firmware tab of the connection window." + Environment.NewLine + Environment.NewLine)
+            : failure.ExpectedText;
+        Assert.Equal([expected], _host.ErrorMessages);
         Assert.Equal(!failure.FirmwareInstalled, _host.HasErrorOccured);
         Assert.Empty(_host.SuccessMessages);
 

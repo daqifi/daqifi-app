@@ -74,6 +74,11 @@ public static class FirmwareUpdateMessages
             "firmware again from the Firmware tab of the connection window.",
     };
 
+    /// <summary>What the drawer adds to Core's guidance after a failed update that erased the firmware.</summary>
+    internal const string InstallAgainFromFirmwareTab =
+        "The device is no longer in the list of devices, because it has no complete firmware. Install the " +
+        "firmware again from the Firmware tab of the connection window.";
+
     /// <summary>
     /// The text of the success dialog: it names the device, the version the device reports after
     /// its restart, and the version it had before.
