@@ -491,8 +491,11 @@ internal sealed partial class LoggingRun(
         }
     }
 
-    /// <summary>Why a recording cannot start while DELETE ALL replaces the database (review of #914).</summary>
-    internal const string RecordingWaitsForDeleteAllMessage = "Wait for DELETE ALL to finish, then turn REC on again.";
+    /// <summary>
+    /// Why a recording cannot start while DELETE ALL replaces the database (review of #914), or while a
+    /// rewrite after a delete writes its result (#1039).
+    /// </summary>
+    internal const string RecordingWaitsForDeleteAllMessage = "DAQiFi is finishing a delete. Turn REC on again in a few seconds.";
 
     /// <summary>
     /// Claims the session store for the session row of a recording start (review of #914). The row

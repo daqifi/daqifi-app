@@ -390,6 +390,107 @@ public static class DatabaseMigrator
         }
     }
 
+    /// <summary>What the rewrite of <see cref="EnableIncrementalVacuum"/> must leave free on the disk.</summary>
+    internal const long SpaceLeftByRewrite = 64L << 20;
+
+    /// <summary>
+    /// Switches the database to incremental auto-vacuum, so that a delete can give its pages back to
+    /// the disk in small steps (<see cref="FreePages"/>, #1039). SQLite never makes its file smaller by
+    /// itself. The switch also gives back every page that is free now. Never throws.
+    /// </summary>
+    /// <remarks>
+    /// <para>The mode of a database with tables changes only with a <c>VACUUM</c>. That rewrites all the
+    /// data in use, and another writer waits for it (1.2 GB on a Mac: 6 s). So the caller holds the
+    /// store (<see cref="SessionStoreGate.TryBeginRewrite"/>), and this refuses beside another window,
+    /// as <see cref="ReplaceWithEmptyDatabase"/> does. In WAL mode a reader (an export, the plot) goes
+    /// on in its snapshot; in the old journal mode it would wait, so there is no switch then.</para>
+    /// <para><b>Space.</b> <c>VACUUM</c> writes the data in use two times before it ends: into a
+    /// temporary file, then into the WAL. On a disk without that space it would fill the disk, so it
+    /// does not start (review of #1042).</para>
+    /// <para><b>A crash.</b> It is one SQLite transaction: after a crash the file has the old content
+    /// and mode, or the new ones. <c>VACUUM</c> keeps each <c>INTEGER PRIMARY KEY</c>, so the sample IDs
+    /// that the gap guard stores (<c>PreviousLastSampleId</c>) stay valid.</para>
+    /// <para>The new content is in the WAL when this returns. The caller copies it into the file
+    /// (<see cref="FreePages.CutWriteAheadLog"/>), which does not hold up a writer.</para>
+    /// </remarks>
+    /// <param name="databasePath">Full path to the SQLite database file.</param>
+    /// <param name="stopping">Stops the rewrite in some 20 ms while SQLite builds the temporary file.
+    /// After that it writes the WAL to the end (1.2 GB on a Mac: 2 to 9 s).</param>
+    /// <param name="freeSpace">Free bytes on the drive holding a path. Replaceable in tests.</param>
+    /// <returns><c>true</c> when the database uses incremental auto-vacuum after the call.</returns>
+    internal static bool EnableIncrementalVacuum(
+        string databasePath, CancellationToken stopping = default, Func<string, long>? freeSpace = null)
+    {
+        try
+        {
+            using var migrationFileLock = AcquireMigrationFileLock(databasePath, waitingForOtherProcess: null, TimeSpan.Zero);
+            if (stopping.IsCancellationRequested || AnotherWindowIsOpen(databasePath)) { return false; }
+
+            using var connection = new SqliteConnection(UnpooledConnectionString(databasePath));
+            connection.Open();
+            var pages = FreePages.Read(connection);
+            if (pages.CanGiveBack) { return true; }
+            if (!pages.IsWriteAheadLog) { return false; }
+
+            var needed = (2 * pages.BytesInUse) + SpaceLeftByRewrite;
+            var free = (freeSpace ?? DiskSpace.DiskSpaceMonitor.GetAvailableFreeSpaceForPath)(databasePath);
+            if (free < needed)
+            {
+                AppLogger.Instance.Warning(
+                    $"The space of deleted sessions stays in '{databasePath}': the rewrite that gives it back needs "
+                    + $"{needed} bytes and the disk has {free} free.");
+                return false;
+            }
+
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            using var command = connection.CreateCommand();
+            try
+            {
+                SQLitePCL.raw.sqlite3_progress_handler(
+                    connection.Handle!, 10_000, _ => stopping.IsCancellationRequested ? 1 : 0, null);
+
+                // No checkpoint at its end: that takes longer than the rewrite, and the store is held.
+                // The timeout is only the wait for another writer.
+                command.CommandTimeout = 1;
+                command.CommandText = "PRAGMA wal_autocheckpoint = 0; PRAGMA auto_vacuum = INCREMENTAL;";
+                command.ExecuteNonQuery();
+
+                // A command of its own: after a statement that returns a row, as the first one above does,
+                // the library drops an error of the statements that follow it.
+                command.CommandText = "VACUUM;";
+                command.ExecuteNonQuery();
+            }
+            catch (SqliteException ex)
+            {
+                // A failed rewrite changes nothing, but SQLite keeps the part of it in the WAL, which on
+                // a full disk is all the space that was left (review of #1042).
+                SQLitePCL.raw.sqlite3_progress_handler(connection.Handle!, 0, null, null);
+                FreePages.CutWriteAheadLog(connection);
+                if (stopping.IsCancellationRequested)
+                {
+                    AppLogger.Instance.Information("The rewrite of the database stopped for another writer.");
+                }
+                else
+                {
+                    AppLogger.Instance.Warning(ex, $"Could not rewrite '{databasePath}'. Nothing changed; a later delete tries again.");
+                }
+
+                return false;
+            }
+
+            AppLogger.Instance.Information(
+                $"Rewrote the database ({pages.BytesInUse >> 20} MB in use, {pages.FreeBytes >> 20} MB free) in "
+                + $"{stopwatch.ElapsedMilliseconds}ms, so that deletes give their space back.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            // Another window migrates the database, or the file cannot be opened.
+            AppLogger.Instance.Warning(ex, $"Could not switch the database at '{databasePath}' to incremental auto-vacuum.");
+            return false;
+        }
+    }
+
     /// <summary>
     /// Removes a migration lock that a killed process left behind. Call it only where no other
     /// process can be migrating the same file, and before migrating.
@@ -606,8 +707,10 @@ public static class DatabaseMigrator
             throw RestoreAfterFailedReplacement(databasePath, relocatedPath, moved, ex);
         }
 
-        // The replacement is a new file, so it starts in SQLite's default DELETE mode.
+        // The replacement is a new file, so it starts in SQLite's default DELETE mode, and without
+        // incremental auto-vacuum. It is empty, so the switch of that costs nothing now (#1039).
         EnableWriteAheadLog(databasePath);
+        EnableIncrementalVacuum(databasePath);
 
         // Only now is the old set redundant: a working, migrated database is in its place.
         var undeleted = DeleteRelocatedSet(moved);
