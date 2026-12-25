@@ -79,22 +79,19 @@ public class SessionStoreGateTests
 
     /// <summary>The rewrite after a delete is only housekeeping, so it stops for an import or a recording (#1039).</summary>
     [Fact]
-    public async Task ARewrite_StopsForAnImport_WhichThenStarts()
+    public void ARewrite_StopsForAnImport_WhichThenStarts()
     {
         var gate = new SessionStoreGate();
         var rewrite = gate.TryBeginRewrite();
         Assert.NotNull(rewrite);
-        var ended = Task.Run(() =>
-        {
-            rewrite.Stopping.WaitHandle.WaitOne();
-            rewrite.Dispose();
-        });
+
+        // On the thread of the import: a busy thread pool can start a task later than the import waits.
+        using var stops = rewrite.Stopping.Register(rewrite.Dispose);
 
         using var import = gate.TryBeginImport();
 
         Assert.NotNull(import);
         Assert.Null(gate.TryBeginRewrite());
-        await ended;
     }
 
     /// <summary>A rewrite that cannot stop any more: the caller can be the UI thread, so it waits only for a moment.</summary>
