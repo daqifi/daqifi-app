@@ -349,15 +349,21 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
     [InlineData("closes", "The device accepts one connection at a time. Close any other app that " +
                           "uses the device. If none does, switch the device off and then on, wait 30 s, " +
                           "and connect again.")]
+    // It replied over this network, so the network is not the thing to look at.
+    [InlineData("answers", "The device answered but did not send a status that the app can read. " +
+                           "Connect again. If this occurs again, switch the device off and then on, " +
+                           "wait 30 s, and connect again.")]
     [InlineData("refuses", "Verify the device is powered on and reachable on this network.")]
     public async Task Manual_wifi_names_the_step_for_how_the_board_failed(string boardKind, string expectedStep)
     {
         using var silent = new SilentLoopbackBoard();
+        using var answering = new SilentLoopbackBoard("DAQiFi,Nyquist1,0,3.9.1");
         using var closing = new AcceptAndCloseListener();
         using var viewModel = CreateViewModel();
         var port = boardKind switch
         {
             "silent" => silent.Port,
+            "answers" => answering.Port,
             "closes" => closing.Port,
             _ => ClosedLoopbackPort(),
         };
@@ -368,7 +374,7 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
             {
                 var device = new DaqifiStreamingDevice(IPAddress.Loopback, port, "Manual IP Device")
                 {
-                    ChannelPopulationTimeout = boardKind == "silent" ? SilentLoopbackBoard.StatusWait : null,
+                    ChannelPopulationTimeout = boardKind is "silent" or "answers" ? SilentLoopbackBoard.StatusWait : null,
                 };
                 Assert.False(await Task.Run(device.Connect));
                 return new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Error);
