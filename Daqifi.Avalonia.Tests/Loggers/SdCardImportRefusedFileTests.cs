@@ -212,7 +212,10 @@ public sealed class SdCardImportRefusedFileTests : IDisposable
             Log(EntriesThenThrow(0, full)), progress: null, ct: CancellationToken.None));
 
         Assert.Empty(_log.Errors);
-        Assert.Single(_log.Warnings, w => w.Contains("failed before any sample was written", StringComparison.Ordinal));
+        var line = Assert.Single(_log.Warnings, w => w.Contains("failed before any sample was written", StringComparison.Ordinal));
+        // The import runs on a phone too, and there the log said "The disk on this computer is full".
+        Assert.Contains("The local storage is full.", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("computer", line, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

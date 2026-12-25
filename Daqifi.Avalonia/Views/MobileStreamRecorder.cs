@@ -198,21 +198,18 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
     }
 
     /// <summary>
-    /// Waits for the writer to commit everything it holds, then counts the session's samples in
+    /// Waits for the writer to commit the session's samples, then counts them in
     /// SQLite — the same rows APP LOGS reads.
     /// </summary>
     private RecordingResult ConfirmCommitted(LoggingSession session, DatabaseLogger? writer)
     {
         try
         {
-            if (writer is not null)
+            // Only for this session: the next recording can have started, and its samples come all the time.
+            if (writer?.WaitForIdle(_commitWait, session.ID) == false)
             {
-                writer.WaitForIdle(_commitWait);
-                if (writer.HasUnsavedSamples)
-                {
-                    return new RecordingResult(session.Name, 0,
-                        "the samples are not written to the database yet. The app keeps trying while it is open");
-                }
+                return new RecordingResult(session.Name, 0,
+                    "the samples are not written to the database yet. The app keeps trying while it is open");
             }
 
             using var context = _contexts().CreateDbContext();

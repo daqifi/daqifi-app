@@ -160,6 +160,14 @@ internal sealed class ScriptedDevice : IStreamingDevice
         return channel;
     }
 
+    /// <summary>Adds a digital pin that can do PWM, built the way the app builds one.</summary>
+    public DigitalChannel AddPwmPin(int index)
+    {
+        var channel = new DigitalChannel(this, new Daqifi.Core.Channel.DigitalChannel(index, isPwmCapable: true)) { Name = $"DIO{index}" };
+        DataChannels.Add(channel);
+        return channel;
+    }
+
     /// <summary>The Core channel behind each input this device built.</summary>
     private readonly Dictionary<IChannel, CoreAnalogChannel> _coreChannels = [];
 
