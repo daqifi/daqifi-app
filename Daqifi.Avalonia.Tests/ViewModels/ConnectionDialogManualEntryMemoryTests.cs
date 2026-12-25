@@ -239,12 +239,15 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
     {
         using var viewModel = CreateViewModel(new ManualConnectionMemory(MemoryPath));
         var passCanFinish = new TaskCompletionSource();
+        var passStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         SetPrivateField(
             viewModel.Value,
             "_createWifiFinder",
-            (Func<WifiDeviceFinder>)(() => new BlockingWiFiFinder(passCanFinish.Task)));
+            (Func<WifiDeviceFinder>)(() => new BlockingWiFiFinder(passCanFinish.Task, passStarted)));
         SetPrivateField(viewModel.Value, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
         viewModel.Value.StartWiFiDiscovery();
+        // A scan that is stopped before its first pass ends by itself, and then nothing blocks the stop.
+        await passStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
         Assert.False(viewModel.Value.IsCommandRunning);
 
@@ -354,10 +357,11 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
     /// A WiFi finder that binds no socket and whose pass does not return until the test says so —
     /// so stopping it waits, as stopping a scan on a wedged transport does.
     /// </summary>
-    private sealed class BlockingWiFiFinder(Task passCanFinish) : WifiDeviceFinder
+    private sealed class BlockingWiFiFinder(Task passCanFinish, TaskCompletionSource? passStarted = null) : WifiDeviceFinder
     {
         protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
         {
+            passStarted?.TrySetResult();
             await passCanFinish.ConfigureAwait(false);
             return [];
         }

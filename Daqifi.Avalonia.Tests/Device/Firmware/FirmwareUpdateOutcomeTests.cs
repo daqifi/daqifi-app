@@ -6,6 +6,7 @@ using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using DeviceLabels = Daqifi.Desktop.Device.DeviceLabels;
 
 namespace Daqifi.Avalonia.Tests.Device.Firmware;
 
@@ -332,8 +333,8 @@ public class FirmwareUpdateOutcomeTests : IDisposable
     /// <summary>
     /// The guard in the other direction: a step that has yet to run keeps its cancellation. On the
     /// automatic path the WiFi module step follows the read on the same token; with a module that
-    /// has work to do, a Cancel during the read still stops it before the WiFi flash starts, and the
-    /// run ends as canceled — as a Cancel in that step did before the read existed.
+    /// has work to do, a Cancel during the read still stops it before the WiFi flash starts. The
+    /// dialog says what was installed before the Cancel.
     /// </summary>
     [Fact]
     public async Task Cancel_during_the_version_read_still_stops_the_wifi_step()
@@ -358,6 +359,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         await run.WaitAsync(Timeout);
 
         Assert.Empty(_host.SuccessMessages);
+        Assert.StartsWith("Nq1 has new firmware.", Assert.Single(_host.ErrorMessages), StringComparison.Ordinal);
         Assert.Contains("Firmware update canceled.", _host.StatusWrites);
         Assert.Equal(0, _downloads.WifiDownloads);
         Assert.Equal(0, _updates.WifiFlashes);
@@ -660,6 +662,132 @@ public class FirmwareUpdateOutcomeTests : IDisposable
     }
 
     /// <summary>
+    /// A device on its factory WiFi settings has the same ones after an erase, so the WiFi settings do
+    /// not show the erase. The calibration and the name do.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false, "")]
+    [InlineData(true, false, "The update erased the calibration of Nq1. Calibrate it again before you use its readings.")]
+    [InlineData(false, true, "The update erased the name \"Rig A\". Nq1 has no name now.")]
+    [InlineData(true, true, "The update erased the calibration of Nq1. Calibrate it again before you use its readings. " +
+        "The update erased the name \"Rig A\". Nq1 has no name now.")]
+    public async Task On_factory_wifi_an_erased_calibration_or_name_is_said(bool calibrationGoes, bool nameGoes, string expected)
+    {
+        using var harness = ConnectedDevice(versionBeforeFlash: "3.9.0");
+        Reports(harness, WifiMode.SelfHosted, AccessPointSsid, calibrated: true, name: "Rig A");
+        _host.SelectedDevice = harness.Device;
+        _host.FirmwareFilePath = FirmwareFile();
+        _postRestartVersion = "3.9.1";
+        _postRestartNetwork = ErasedSettings;
+        _onReadPostRestartNetwork = _ =>
+        {
+            Reports(harness, WifiMode.SelfHosted, AccessPointSsid, calibrated: !calibrationGoes, name: nameGoes ? "" : "Rig A");
+            return Task.CompletedTask;
+        };
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        var device = nameGoes ? "Nq1" : "Rig A";
+        expected = expected.Replace("calibration of Nq1", $"calibration of {device}", StringComparison.Ordinal);
+        Assert.Equal(
+            $"{device} now has firmware 3.9.1. The old version was 3.9.0." + (expected.Length > 0 ? "\n\n" + expected : ""),
+            Assert.Single(_host.SuccessMessages));
+        Assert.Equal(expected.Length > 0 ? [expected] : [], _host.Notifications.Select(notification => notification.Message));
+        // The WiFi settings are as before, so there is no button to them.
+        Assert.All(_host.Notifications, notification => Assert.Null(notification.Action));
+    }
+
+    /// <summary>
+    /// A device that had no calibration and no name lost nothing that can be seen, so an update that
+    /// changed nothing gives no warning.
+    /// </summary>
+    [Fact]
+    public async Task On_factory_settings_there_is_no_false_alarm()
+    {
+        using var harness = ConnectedDevice(versionBeforeFlash: "3.9.0");
+        Reports(harness, WifiMode.SelfHosted, AccessPointSsid, calibrated: false, name: "");
+        _host.SelectedDevice = harness.Device;
+        _host.FirmwareFilePath = FirmwareFile();
+        _postRestartVersion = "3.9.1";
+        _postRestartNetwork = ErasedSettings;
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Equal("Nq1 now has firmware 3.9.1. The old version was 3.9.0.", Assert.Single(_host.SuccessMessages));
+        Assert.Empty(_host.Notifications);
+    }
+
+    /// <summary>
+    /// With other WiFi settings the erase is known already. The text then says what is true of the
+    /// calibration: erased, or still there.
+    /// </summary>
+    [Theory]
+    [InlineData(true, " The update erased the calibration of Nq1. Calibrate it again before you use its readings.")]
+    [InlineData(false, "")]
+    public async Task After_a_wifi_change_the_text_says_what_is_true_of_the_calibration(bool calibrationGoes, string expected)
+    {
+        using var harness = ConnectedDevice(versionBeforeFlash: "3.9.0");
+        OnSiteNetwork(harness);
+        Reports(harness, WifiMode.ExistingNetwork, "SiteNetwork", calibrated: true, name: "");
+        _host.SelectedDevice = harness.Device;
+        _host.FirmwareFilePath = FirmwareFile();
+        _postRestartNetwork = ErasedSettings;
+        _onReadPostRestartNetwork = _ =>
+        {
+            Reports(harness, WifiMode.SelfHosted, AccessPointSsid, calibrated: !calibrationGoes, name: "");
+            return Task.CompletedTask;
+        };
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        var notification = Assert.Single(_host.Notifications);
+        Assert.Equal(
+            "The WiFi settings were erased. Nq1 is now its own access point, DAQiFi-95AC. " +
+            "To connect it to your network again, open the WiFi settings of the device." + expected,
+            notification.Message);
+        Assert.Equal(FirmwareUpdateMessages.OpenWifiSettingsActionText, notification.ActionText);
+    }
+
+    /// <summary>
+    /// With no status after the restart, Core still has the old calibration and name. That is no sign
+    /// that they are there, so the text stays the cautious one.
+    /// </summary>
+    [Fact]
+    public async Task Without_a_status_after_the_restart_the_text_stays_cautious()
+    {
+        using var harness = ConnectedDevice(versionBeforeFlash: "3.9.0");
+        Reports(harness, WifiMode.SelfHosted, AccessPointSsid, calibrated: true, name: "Rig A");
+        _host.SelectedDevice = harness.Device;
+        _host.FirmwareFilePath = FirmwareFile();
+        _postRestartNetwork = null;
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Equal(FirmwareUpdateMessages.WifiSettingsMayBeErased("Rig A"), Assert.Single(_host.Notifications).Message);
+    }
+
+    /// <summary>What Core and the app hold after a full status of the device.</summary>
+    private static void Reports(Harness harness, WifiMode mode, string ssid, bool calibrated, string name)
+    {
+        var status = new Daqifi.Core.Communication.Messages.DaqifiOutMessage
+        {
+            DeviceSn = 1,
+            AnalogInPortNum = 2,
+            AnalogInRes = 65535,
+            WifiInfMode = (uint)mode,
+            Ssid = ssid,
+            FriendlyDeviceName = name,
+        };
+        // The board sends slope 1 and offset 0 when it has no calibration.
+        status.AnalogInCalM.AddRange([1f, calibrated ? 1.0021f : 1f]);
+        status.AnalogInCalB.AddRange([0f, 0f]);
+        harness.Core.UpdateMetadataForTest(metadata => metadata.WithStatusForTest(status));
+        harness.Core.PopulateChannelsFromStatus(status);
+        harness.Device.FriendlyName = harness.Core.Metadata.FriendlyName;
+        harness.Device.Metadata = harness.Device.Metadata with { WifiInfrastructureMode = mode, Ssid = ssid };
+    }
+
+    /// <summary>
     /// Issue #644, values not known: the device did not report its settings after the update, so the
     /// text cannot say that nothing changed. The notification still has the button.
     /// </summary>
@@ -804,11 +932,13 @@ public class FirmwareUpdateOutcomeTests : IDisposable
     /// "installed, power-cycle" text without raising the error flag. The bootloader dialog must show
     /// the same text for the same exception (<c>FirmwareDialogFailureGuidanceTests</c>), so both test
     /// files assert against one written-out expectation (<see cref="CoreFlashFailures"/>): a change to
-    /// either window that makes them differ fails one of them.
+    /// either window that makes them differ fails one of them. The one difference: after an erase the
+    /// device and its UPDATE button leave the drawer's window, so the drawer also says where to
+    /// install the firmware again.
     /// </summary>
     [Theory]
     [MemberData(nameof(CoreFlashFailures.All), MemberType = typeof(CoreFlashFailures))]
-    public async Task A_core_failure_shows_the_text_the_bootloader_dialog_shows(Pic32FlashCondition condition)
+    public async Task A_core_failure_shows_the_text_the_bootloader_dialog_shows_and_the_next_step(Pic32FlashCondition condition)
     {
         var failure = CoreFlashFailures.For(condition);
         using var harness = ConnectedDevice();
@@ -818,7 +948,13 @@ public class FirmwareUpdateOutcomeTests : IDisposable
 
         await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
 
-        Assert.Equal([failure.ExpectedText], _host.ErrorMessages);
+        var details = failure.ExpectedText.IndexOf("Details: ", StringComparison.Ordinal);
+        var expected = condition is Pic32FlashCondition.CleanBootloader or Pic32FlashCondition.PossiblyHalfFlashed
+            ? failure.ExpectedText.Insert(details,
+                "The device is no longer in the list of devices, because it has no complete firmware. Install the " +
+                "firmware again from the Firmware tab of the connection window." + Environment.NewLine + Environment.NewLine)
+            : failure.ExpectedText;
+        Assert.Equal([expected], _host.ErrorMessages);
         Assert.Equal(!failure.FirmwareInstalled, _host.HasErrorOccured);
         Assert.Empty(_host.SuccessMessages);
 
@@ -897,15 +1033,25 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         Assert.Equal(0, _host.UploadFirmwareProgress);
     }
 
-    /// <summary>A Cancel by the user in the same download is not a failure: the run ends as canceled.</summary>
+    /// <summary>
+    /// A Cancel by the user in the same download stops the WiFi step only. The main firmware is
+    /// installed, so the dialog says so, and the run finishes what it does after a write: the version on
+    /// the device, the old-firmware notification, the WiFi settings notification. It is not a failure.
+    /// </summary>
     [Fact]
-    public async Task Cancel_during_the_wifi_download_ends_the_run_as_canceled()
+    public async Task Cancel_during_the_wifi_download_says_that_the_main_firmware_is_installed()
     {
         using var harness = ConnectedDevice(versionBeforeFlash: "3.8.0");
         harness.Device.Metadata = harness.Device.Metadata with { Capabilities = harness.Device.Metadata.Capabilities with { HasWincWifiModule = true } };
+        harness.Device.DeviceSerialNo = "SN-CANCEL";
         _host.SelectedDevice = harness.Device;
+        _host.SetConnectedDevices(harness.Device);
         _downloads.LatestFirmwarePath = FirmwareFile();
+        _updates.OnPic32Flash = () => _host.UploadFirmwareProgress = 100;
+        _postRestartVersion = "3.9.0";
         var coordinator = CreateCoordinator(canFlashWifiModule: true);
+        await coordinator.RefreshFirmwareUpdatesAsync();
+        Assert.Single(_host.Notifications, n => n.IsFirmwareUpdate);
         _downloads.OnWifiDownload = () =>
         {
             coordinator.CancelUpload();
@@ -916,9 +1062,83 @@ public class FirmwareUpdateOutcomeTests : IDisposable
 
         Assert.Equal(1, _downloads.WifiDownloads);
         Assert.Contains("Firmware update canceled.", _host.StatusWrites);
-        Assert.Empty(_host.ErrorMessages);
+        var message = Assert.Single(_host.ErrorMessages);
+        var name = DeviceLabels.For(harness.Device);
+        Assert.StartsWith($"{name} now has firmware 3.9.0. The old version was 3.8.0.", message, StringComparison.Ordinal);
+        Assert.Contains("before the app wrote the firmware of the WiFi module", message, StringComparison.Ordinal);
+        Assert.Contains(FirmwareUpdateMessages.WifiSettingsMayBeErased(name), message, StringComparison.Ordinal);
         Assert.Empty(_host.SuccessMessages);
         Assert.False(_host.HasErrorOccured);
+        Assert.False(_host.IsUploadComplete);
+        Assert.Empty(_logger.Errors);
+        Assert.Equal("3.9.0", harness.Device.DeviceVersion);
+        Assert.DoesNotContain(_host.Notifications, n => n.IsFirmwareUpdate);
+        Assert.Single(_host.Notifications, n => n.ActionText == FirmwareUpdateMessages.OpenWifiSettingsActionText);
+        Assert.Equal(0, _host.UploadFirmwareProgress);
+    }
+    #endregion
+
+    #region 6. The result of a canceled update
+    /// <summary>
+    /// Core reports what a canceled flash left on the board in its last state event, not in the
+    /// exception. The status line goes away with the run, so without a dialog the user saw nothing:
+    /// not that the new firmware was already installed, and not how to get a board back that stays in
+    /// update mode. A cancel is not a failure, so the drawer's "did not complete" line stays off.
+    /// </summary>
+    [Theory]
+    [InlineData(Pic32FlashCondition.ProgrammedNotConfirmed, "The new firmware was already installed")]
+    [InlineData(Pic32FlashCondition.NotChanged, "power-cycle")]
+    [InlineData(Pic32FlashCondition.CleanBootloader, "has no firmware")]
+    [InlineData(Pic32FlashCondition.PossiblyHalfFlashed, "incomplete")]
+    public async Task A_canceled_update_says_what_is_on_the_device(Pic32FlashCondition condition, string expected)
+    {
+        using var harness = ConnectedDevice();
+        _host.SelectedDevice = harness.Device;
+        _host.FirmwareFilePath = FirmwareFile();
+        var coordinator = CreateCoordinator();
+        _updates.CancelPic32FlashWith(condition, coordinator.CancelUpload);
+
+        await coordinator.UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Contains(expected, Assert.Single(_host.ErrorMessages), StringComparison.Ordinal);
+        Assert.False(_host.HasErrorOccured);
+        Assert.Empty(_host.SuccessMessages);
+        Assert.Empty(_logger.Errors);
+    }
+
+    /// <summary>A cancel before Core sent anything to the device has nothing to tell.</summary>
+    [Fact]
+    public async Task A_cancel_before_the_device_was_touched_shows_no_dialog()
+    {
+        using var harness = ConnectedDevice();
+        _host.SelectedDevice = harness.Device;
+        _host.FirmwareFilePath = FirmwareFile();
+        var coordinator = CreateCoordinator();
+        _updates.OnPic32Flash = coordinator.CancelUpload;
+        _updates.Pic32Failure = new OperationCanceledException();
+
+        await coordinator.UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Empty(_host.ErrorMessages);
+        Assert.Empty(_host.SuccessMessages);
+    }
+
+    /// <summary>
+    /// HttpClient reports its own timeout as an OperationCanceledException. No user canceled, so the
+    /// update failed, and the user must be told.
+    /// </summary>
+    [Fact]
+    public async Task A_download_that_times_out_is_a_failure_and_not_a_cancel()
+    {
+        using var harness = ConnectedDevice();
+        _host.SelectedDevice = harness.Device;
+        _downloads.OnFirmwareDownload = () => throw new TaskCanceledException("The request timed out.", new TimeoutException());
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Equal("Firmware update failed. Please try again.", Assert.Single(_host.ErrorMessages));
+        Assert.True(_host.HasErrorOccured);
+        Assert.Equal(0, _updates.Pic32FlashCount);
     }
     #endregion
 
