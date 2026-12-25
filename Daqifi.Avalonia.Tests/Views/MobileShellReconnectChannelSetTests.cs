@@ -113,6 +113,46 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         Assert.Equal([0], SelectedInPicker());
     }
 
+    /// <summary>A connect or a restart ends the stream of the other program, so the phone must not ask for one.</summary>
+    [Fact]
+    public void After_a_drop_with_the_board_in_use_the_phone_says_so_and_does_not_ask_for_a_reconnect()
+    {
+        var first = NewDevice(out _);
+        Connect(first);
+
+        first.LostToOtherProgram = OtherProgramUse.Known;
+        first.DetachCore();
+        first.RaisePropertyChanged(nameof(AbstractStreamingDevice.IsConnected));
+
+        const string advice = "If you connect now, that program gets no more data. Wait until it has finished.";
+        Assert.Equal($"{first.ShortLabel} is in use by another program. {advice}", _shell.Status);
+        Assert.Equal(advice, _shell.PlotPlaceholderDetail);
+    }
+
+    /// <summary>
+    /// The board took the connection and gave no clear answer. The status warns, and the plot card
+    /// says what to do when no other program uses the board (#1262).
+    /// </summary>
+    [Fact]
+    public void After_a_drop_with_no_clear_answer_the_phone_warns_and_says_what_to_do()
+    {
+        var first = NewDevice(out _);
+        Connect(first);
+
+        first.LostToOtherProgram = OtherProgramUse.Possible;
+        first.DetachCore();
+        first.RaisePropertyChanged(nameof(AbstractStreamingDevice.IsConnected));
+
+        Assert.Equal(
+            $"{first.ShortLabel} gave no clear answer. Another program can be using it. " +
+            "If you connect or restart it now, that program gets no more data.",
+            _shell.Status);
+        Assert.Equal(
+            "If no other program uses the device, tap Scan to reconnect. If it does not connect, " +
+            "switch the device off and then on, wait 30 s, and scan again.",
+            _shell.PlotPlaceholderDetail);
+    }
+
     /// <summary>
     /// #1439: a device with its own power goes on with the log on its SD card without the cable. The
     /// phone said nothing about the log, at the loss and at the next connect.
