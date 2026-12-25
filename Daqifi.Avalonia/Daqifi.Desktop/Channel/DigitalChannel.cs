@@ -33,6 +33,9 @@ public class DigitalChannel : AbstractChannel
 
     /// <summary>How many output-level commands the owner has handed to Core for this pin.</summary>
     private long _outputCommands;
+
+    /// <summary>The last PWM state that the app gave the board, or null when it gave none.</summary>
+    private bool? _sentPwm;
     #endregion
 
     #region Properties
@@ -78,10 +81,10 @@ public class DigitalChannel : AbstractChannel
     // @port: Daqifi.Desktop.Channel.DigitalChannel.Direction
     public override ChannelDirection Direction
     {
-        get => _coreChannel.Direction;
+        get => IsPwmKeptOn ? ChannelDirection.Output : _coreChannel.Direction;
         set
         {
-            if (_coreChannel.Direction == value)
+            if (Direction == value)
             {
                 return;
             }
@@ -94,7 +97,7 @@ public class DigitalChannel : AbstractChannel
             OnPropertyChanged(nameof(TypeString));
 
             // Update derived state
-            IsOutput = _coreChannel.Direction == ChannelDirection.Output;
+            IsOutput = Direction == ChannelDirection.Output;
         }
     }
 
@@ -127,14 +130,15 @@ public class DigitalChannel : AbstractChannel
     /// which commands Core in the documented duty → frequency → enable order; Core mirrors
     /// the resulting state into its channel bookkeeping, so the getter always reflects what
     /// was actually commanded (a failed command leaves it unchanged and the UI snaps back).
+    /// The exception is <see cref="IsPwmKeptOn"/>.
     /// </summary>
     // @port: Daqifi.Desktop.Channel.DigitalChannel.IsPwmEnabled
     public override bool IsPwmEnabled
     {
-        get => _coreChannel.IsPwmEnabled;
+        get => IsPwmKeptOn || _coreChannel.IsPwmEnabled;
         set
         {
-            if (_coreChannel.IsPwmEnabled == value)
+            if (IsPwmEnabled == value)
             {
                 return;
             }
@@ -144,7 +148,7 @@ public class DigitalChannel : AbstractChannel
             // The firmware zeroes the pin's stored output value when PWM disables (the pin goes
             // transiently high-impedance). Keep the commanded-state flag in step without
             // re-issuing a drive command.
-            if (!value && !_coreChannel.IsPwmEnabled)
+            if (!value && !IsPwmEnabled)
             {
                 HydrateIsDigitalOn(false);
             }
@@ -153,7 +157,7 @@ public class DigitalChannel : AbstractChannel
             // to its stored direction when PWM stops. Re-derived here when the change went out at
             // once, as the owner's follow-up does for a parked one, or a delayed enable followed
             // by an immediate disable left the drawer on OUTPUT (review of PR #706).
-            if (_coreChannel.IsPwmEnabled == value)
+            if (IsPwmEnabled == value)
             {
                 RefreshCommandedState();
             }
@@ -170,13 +174,13 @@ public class DigitalChannel : AbstractChannel
     // @port: Daqifi.Desktop.Channel.DigitalChannel.PwmDutyCyclePercent
     public override int PwmDutyCyclePercent
     {
-        get => _coreChannel.IsPwmEnabled ? _coreChannel.PwmDutyCyclePercent : _dutyCyclePercent;
+        get => IsPwmEnabled ? _coreChannel.PwmDutyCyclePercent : _dutyCyclePercent;
         set
         {
             var clamped = Math.Clamp(value, MIN_PWM_DUTY_CYCLE_PERCENT, MAX_PWM_DUTY_CYCLE_PERCENT);
             if (PwmDutyCyclePercent != clamped)
             {
-                if (_coreChannel.IsPwmEnabled)
+                if (IsPwmEnabled)
                 {
                     _owner?.SetChannelPwmDutyCycle(this, clamped);
 
@@ -240,10 +244,11 @@ public class DigitalChannel : AbstractChannel
         if (_coreChannel.IsPwmEnabled)
         {
             _dutyCyclePercent = _coreChannel.PwmDutyCyclePercent;
+            _sentPwm = true;
         }
 
         // Derived state first, so a handler of the notifications below reads it settled.
-        IsOutput = _coreChannel.Direction == ChannelDirection.Output;
+        IsOutput = Direction == ChannelDirection.Output;
         OnPropertyChanged(nameof(Direction));
         OnPropertyChanged(nameof(TypeString));
         OnPropertyChanged(nameof(IsPwmEnabled));
@@ -271,11 +276,56 @@ public class DigitalChannel : AbstractChannel
     // Downstream-only: no upstream counterpart.
     internal void OnPwmCommandLanded(bool enabled, long outputCommandsBefore)
     {
-        if (!enabled && OutputCommands == outputCommandsBefore)
+        if (!enabled)
         {
-            HydrateIsDigitalOn(false);
+            _sentPwm = false;
+            if (OutputCommands == outputCommandsBefore)
+            {
+                HydrateIsDigitalOn(false);
+            }
         }
 
+        RefreshCommandedState();
+    }
+
+    /// <summary>
+    /// The board still drives this pin with the PWM that the app started before a hidden reconnect.
+    /// Core records PWM as off when a connection ends (daqifi-core#945), but the board keeps it on.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    internal bool IsPwmKeptOn { get; private set; }
+
+    /// <summary>The user has set an output level, also when the command did not go out.</summary>
+    // Downstream-only: no upstream counterpart.
+    internal bool HasOutputLevel { get; private set; }
+
+    /// <summary>
+    /// The last PWM command was OFF and the pin shows LOW, so one more OFF does not change the pin. It
+    /// would pull a HIGH output low for a moment.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    internal bool CanRepeatPwmOff => _sentPwm == false && !IsDigitalOn;
+
+    /// <summary>The user set an output level.</summary>
+    // Downstream-only: no upstream counterpart.
+    internal void NoteOutputLevel() => HasOutputLevel = true;
+
+    /// <summary>Core took a PWM command for this pin, so Core knows its PWM state again.</summary>
+    // Downstream-only: no upstream counterpart.
+    internal void NotePwmCommand(bool enabled)
+    {
+        IsPwmKeptOn = false;
+        if (!enabled)
+        {
+            _sentPwm = false;
+        }
+    }
+
+    /// <summary>The connection ended and the app does not tell the user: keep a PWM output shown as on.</summary>
+    // Downstream-only: no upstream counterpart.
+    internal void KeepPwmThroughReconnect()
+    {
+        IsPwmKeptOn = _sentPwm == true;
         RefreshCommandedState();
     }
 
@@ -298,6 +348,19 @@ public class DigitalChannel : AbstractChannel
         OnPropertyChanged(nameof(IsPwmCapable));
         OnPropertyChanged(nameof(IsPwmEnabled));
         OnPropertyChanged(nameof(PwmDutyCyclePercent));
+    }
+
+    /// <summary>
+    /// Shows an output that the board now reports as an input as INPUT and LOW, which is what a
+    /// restarted board has. Sends nothing: an output must not come on again without the user.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    internal void ShowPinStateAfterRestart()
+    {
+        if (!IsOutput || Direction == ChannelDirection.Output) { return; }
+
+        HydrateIsDigitalOn(false);
+        RefreshCommandedState();
     }
     #endregion
 

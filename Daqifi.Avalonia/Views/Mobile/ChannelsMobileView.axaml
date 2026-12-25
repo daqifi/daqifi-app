@@ -765,7 +765,7 @@
                        Foreground="{DynamicResource StatusAmber}"
                        IsVisible="{Binding SelectedChannel.IsScalingLocked}" />
             <TextBlock Classes="caption"
-                       Text="e.g. x * 2 + 1, x^2, sqrt(x)   (x = raw value)" />
+                       Text="e.g. x * 2 + 1, x^2, sqrt(x)   (x = volts)" />
             <!-- INVALID EXPRESSION: shown only for typed text that is refused, never for an
                  empty box (#1034). -->
             <StackPanel IsVisible="{Binding SelectedChannel.IsScalingActive}">

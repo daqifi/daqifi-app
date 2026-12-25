@@ -119,6 +119,8 @@ internal sealed class ShellTestDevice : AbstractStreamingDevice, Daqifi.Desktop.
         var adopt = typeof(MobileShellViewModel).GetMethod(
             "AdoptConnectedDevice", BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(adopt);
+        // The shell drops a device that is not connected. One with no Core device stands for a connected one.
+        if (CoreDevice is null) { Connected ??= true; }
         adopt.Invoke(shell, [this]);
     }
 }

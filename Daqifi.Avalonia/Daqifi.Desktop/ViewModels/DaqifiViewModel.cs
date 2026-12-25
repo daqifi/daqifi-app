@@ -647,6 +647,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                         LoggingManager.Instance.ReloadPersistedLoggingSessions();
                     }
 
+                    // #1181: a recording that a crash cut looks like any other in the list.
+                    RecordingMarker.ReportCut(GetLoggingContextFactory(), AddAppNotification);
+
                     // Firewall configuration requires administrator rights. Only attempt it
                     // on an elevated, non-test launch (production). Un-elevated runs (the UI
                     // test harness or a normal non-admin Debug launch) cannot change firewall
@@ -2821,7 +2824,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         Task<long?>? save)
     {
         var state = new DeviceLostNotice.State(reason, outcome, sessionName, null, ReconnectsOnReplug: false,
-            IsWifi: dropped?.ConnectionType == ConnectionType.Wifi);
+            IsWifi: dropped?.ConnectionType == ConnectionType.Wifi,
+            OtherProgram: (dropped as AbstractStreamingDevice)?.LostToOtherProgram ?? OtherProgramUse.None);
         var notice = new ErrorDialogViewModel(string.Empty, DeviceLostNotice.Title) { IsWarning = true };
         void Show(DeviceLostNotice.State next)
         {

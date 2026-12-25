@@ -57,6 +57,15 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // The status of the last lost connection. While the status line shows it, the plot card gives
     // the same instruction (#1283).
     private string? _lostConnectionStatus;
+    private string _lostConnectionHint = ScanToReconnect;
+    // A connect ends the stream of the other program, so this does not ask for one.
+    private const string WaitForTheOtherProgram =
+        "If you connect now, that program gets no more data. Wait until it has finished.";
+    private const string AnotherProgramCanUseIt =
+        "Another program can be using it. If you connect or restart it now, that program gets no more data.";
+    private const string WhenNoOtherProgramUsesIt =
+        "If no other program uses the device, tap Scan to reconnect. If it does not connect, " +
+        "switch the device off and then on, wait 30 s, and scan again.";
     // The serial of the device that dropped while it logged to its SD card, until the next connect:
     // the app then says where the log is (#1439).
     private string? _lostWhileLogging;
@@ -507,7 +516,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             : "Waiting for the device. Live data shows here when it starts.")
         : IsLoggingToDevice ? LoggingToDeviceDetail
         : IsLogToDeviceMode ? "Log to device is on: the samples go to the device's SD card, not to this screen."
-        : !IsConnected && Status == _lostConnectionStatus ? _reconnectHint
+        : !IsConnected && Status == _lostConnectionStatus ? _lostConnectionHint
         : IsConnected ? "Select your inputs and start streaming to see live data."
         : Devices.Count > 0 ? "Tap your device in the list to connect."
         : IsScanning ? $"This takes up to {Discovery.WifiSweepLimit.TotalSeconds:0} seconds."
@@ -1197,8 +1206,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // The connector already connected + registered the USB device; adopt it
             // as the shell's active device so the Stream tab drives it (pick channels,
             // stream, plot) exactly like a WiFi device.
-            AdoptConnectedDevice(result.Device);
             _reconnectHint = "Tap Connect via USB to reconnect.";
+            AdoptConnectedDevice(result.Device);
         }
         else
         {
@@ -1243,8 +1252,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             var ok = await Task.Run(device.Connect);
             if (ok)
             {
-                AdoptConnectedDevice(device);
                 _reconnectHint = reconnectHint;
+                AdoptConnectedDevice(device);
             }
             else if (device.LastConnectError is WifiIdentityException mismatch)
             {
@@ -1265,6 +1274,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 AppLogger.Instance.AddBreadcrumb(
                     "device", $"Connect to {label}: accepted, closed at once", BreadcrumbLevel.Warning);
                 Status = $"Could not connect to {label}. {WifiNoAnswer.ClosedRecovery}";
+            }
+            else if (WifiNoAnswer.AnsweredProblem(device.LastConnectError) is { } problem)
+            {
+                // The board replied over this network, so the network is good.
+                AppLogger.Instance.AddBreadcrumb(
+                    "device", $"Connect to {label}: answered, setup failed ({device.LastConnectError?.GetType().Name})",
+                    BreadcrumbLevel.Warning);
+                Status = $"Could not connect to {label}. {problem} {WifiNoAnswer.AnsweredRecovery}";
             }
             else
             {
@@ -1394,6 +1411,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             Status = $"Connected: {device.ShortLabel}. {DeviceLostNotice.SdCardLogEndedText}";
         }
         _lostWhileLogging = null;
+
+        // The link can drop after the connect ended and before the subscription above. Nothing
+        // reports that loss again, so read the state here, as ConnectionManager.Connect does.
+        if (!device.IsConnected) { HandleConnectionLost(); }
     }
 
     /// <summary>
@@ -2791,12 +2812,19 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         var lost = _connected;
         var name = lost?.ShortLabel ?? "device";
+        // The plot card has room for the steps. The status must stay short (see LostConnectionText).
+        (reason, var advice, _lostConnectionHint) = lost?.LostToOtherProgram switch
+        {
+            OtherProgramUse.Known => ("is in use by another program", WaitForTheOtherProgram, WaitForTheOtherProgram),
+            OtherProgramUse.Possible => ("gave no clear answer", AnotherProgramCanUseIt, WhenNoOtherProgramUsesIt),
+            _ => (reason, _reconnectHint, _reconnectHint)
+        };
         var what = reason is null ? $"Lost connection to {name}" : $"{name} {reason}";
         // Read before ForgetConnectedDevice. The device writes this log itself, so it can go on.
         var logged = IsLoggingToDevice;
         _lostWhileLogging = logged ? lost?.DeviceSerialNo : null;
         // Before ForgetConnectedDevice: IsFirstUse reads it when IsConnected changes.
-        _lostConnectionStatus = LostConnectionText(what, _reconnectHint, logged);
+        _lostConnectionStatus = LostConnectionText(what, advice, logged);
 
         EndRecording($"{what}, so the recording stopped.");
         StopCountingSamples();
@@ -2859,6 +2887,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         IsSavingRecording = false;
         RecordingSaved = previous.RecordingSaved;
         RecordingOutcome = $"{AppClosedRecordingPrefix} {previous.RecordingOutcome}";
+    }
+
+    /// <summary>
+    /// Shows that a recording stopped because the process ended (#1181), which left no view model to
+    /// say so. A stream that the user started since then owns the banner.
+    /// </summary>
+    internal void ShowCutRecording(string notice)
+    {
+        if (_recordingGeneration != 0 || IsSavingRecording) { return; }
+        RecordingEndedEarly = true;
+        RecordingSaved = true;
+        RecordingOutcome = notice;
     }
 
     public void Dispose()
@@ -2987,7 +3027,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private void ReleaseDevice(AbstractStreamingDevice device, bool reboot = false)
     {
         device.PropertyChanged -= OnConnectedDevicePropertyChanged;
-        try { ConnectionManager.Instance.UnregisterConnectedDevice(device); }
+        // As the desktop does: a channel of a closed connection never turns off, so the logger would
+        // list it in each later recording of this board. By reference: a connect that ended after its
+        // shell closed was never listed, and must not take the channels of the same board from a newer
+        // shell.
+        var manager = ConnectionManager.Instance;
+        if (manager.ConnectedDevices.Any(listed => ReferenceEquals(listed, device))) { manager.ReleaseChannels(device); }
+        try { manager.UnregisterConnectedDevice(device); }
         catch (Exception ex) { AppLogger.Instance.Warning(ex, $"Mobile: could not remove {device.Name} from the connected devices"); }
 
         var key = EndpointKey(device);

@@ -350,12 +350,15 @@ public static class SdCardFailureClassifier
                 IsCardUnavailable: stalled.Reason is SdCardTransferStallReason.TransferTimeout
                     or SdCardTransferStallReason.TransportClosed),
 
-            // Unambiguously device-wide: the device is using the card itself, so no file on it can
-            // be downloaded until logging stops.
+            // Unambiguously device-wide: something holds the card, so no file on it can be downloaded
+            // until that ends. Core uses this type for a log or a format, and also for a download
+            // that was given up while a read hung. That one can hold the card until a new connect,
+            // so the text names both steps: Core gives no typed reason to tell them apart.
             SdCardBusyException => new SdCardFailure(
                 State: SdCardState.Error,
                 StatusMessage: "The device's SD card is busy.",
-                Guidance: "The device is still using the SD card. Stop logging, wait a moment, and try again.",
+                Guidance: "The device is still using the SD card. If it records a log, stop the log. Wait a few " +
+                    "seconds and try again. If that does not help, disconnect the device and connect it again.",
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: true),
 

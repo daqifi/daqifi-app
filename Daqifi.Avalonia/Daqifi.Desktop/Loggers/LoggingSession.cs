@@ -28,6 +28,22 @@ public class LoggingSession : ObservableObject
     public DateTime SessionStart { get; set; }
 
     /// <summary>
+    /// How much the clock that wrote the times of this session is ahead of UTC, at its start. The times are clock
+    /// readings with no zone, so without this nobody can say at which instant a sample was taken when the zone of the
+    /// computer is another one now, or was in the hour that comes two times in autumn. Null when it is not known: a
+    /// session of an earlier version, or a log or a file that does not say it. Downstream addition.
+    /// </summary>
+    public int? UtcOffsetMinutes { get; set; }
+
+    /// <summary>
+    /// <paramref name="offset"/> for <see cref="UtcOffsetMinutes"/>. Null when no file can have it: an offset has whole
+    /// minutes, and is not more than 14 hours.
+    /// </summary>
+    internal static int? ToOffsetMinutes(TimeSpan? offset) =>
+        offset is { } known && known.Ticks % TimeSpan.TicksPerMinute == 0 && known.Duration() <= TimeSpan.FromHours(14)
+            ? (int)known.TotalMinutes : null;
+
+    /// <summary>
     /// Total number of samples persisted for this session, populated when the
     /// session ends and lazy-backfilled on first list load for legacy sessions.
     /// Null only for sessions that have not been counted yet. Setter notifies
