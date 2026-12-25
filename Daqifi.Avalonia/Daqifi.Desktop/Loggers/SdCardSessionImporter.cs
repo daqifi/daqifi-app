@@ -892,9 +892,10 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         {
             _logger.Warning(ex, $"{context}. {parseFailure.Details}");
         }
-        else if (SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { IsExpectedDeviceCondition: true } diskFull)
+        else if (SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { IsExpectedDeviceCondition: true })
         {
-            _logger.Warning(ex, $"{context}. {diskFull.Guidance}");
+            // Not the guidance for the user: it names a computer, and this code runs on a phone too.
+            _logger.Warning(ex, $"{context}. The local storage is full.");
         }
         else
         {
