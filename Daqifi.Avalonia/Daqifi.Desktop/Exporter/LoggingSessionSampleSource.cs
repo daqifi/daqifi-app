@@ -281,7 +281,7 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     /// last check of the token and the start of the query was lost, and the query ran to its end
     /// (#1300).
     /// </remarks>
-    private sealed class StopQueryOnCancel : IDisposable
+    internal sealed class StopQueryOnCancel : IDisposable
     {
         /// <summary>
         /// How many steps of its program SQLite runs between two looks at the token: about a

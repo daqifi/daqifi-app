@@ -435,6 +435,13 @@ public class FirmwareUpdateCoordinator
                 _host.FirmwareUpdateStatusText = FirmwareUpdateMessages.DescribeState(report.State);
             });
 
+            // The SD card pane can have started before this run took the device. It starts nothing after
+            // that, so this is the last word.
+            if (_host.RefusedDuringSdCardTransfer())
+            {
+                return;
+            }
+
             // Suspend the watcher's HID discovery for just the PIC32 flash: the connected device reboots
             // into the bootloader here, and the watcher must not grab it out from under this flasher.
             // Existing holds on OTHER sitting bootloaders stay alive.
