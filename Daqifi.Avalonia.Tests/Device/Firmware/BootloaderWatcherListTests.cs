@@ -49,6 +49,7 @@ public sealed class BootloaderWatcherListTests
     private sealed class FakeDiscovery : IBootloaderDiscovery
     {
         public event EventHandler<BootloaderDiscoveredEventArgs>? BootloaderDiscovered;
+        public event EventHandler<string>? BootloaderLost { add { } remove { } }
         public void Start() { }
         public void Stop() { }
         public void Raise(string path, string name) => BootloaderDiscovered?.Invoke(this, new(path, name));
