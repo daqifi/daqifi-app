@@ -564,6 +564,11 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`dialog-export-configure` and `dialog-export-failed` were re-recorded 2026-12-24 (macOS 26.5, Apple
+silicon, .NET SDK 10.0.303) for the export as a web page. The form of one session has a new group, File
+type, so the dialog is 480 high in place of 390. Three local `--determinism` runs agreed on all forty-one
+screens, and the hashes are from run 1. The other thirty-nine hashes are `main`'s.
+
 `devicelogs-5-sd-card-error` was re-recorded 2026-12-22 (macOS 26.5, Apple silicon, .NET SDK 10.0.303)
 for #1439. The panel says "An unexpected error occurred. Details: …" in place of only the text of the
 exception. Three local `--determinism` runs agreed on all forty-one screens, and the hash is from run 1.
