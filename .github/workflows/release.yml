@@ -494,10 +494,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          state=$(gh release view "${TAG}" --json isDraft,isPrerelease -q '"\(.isDraft) \(.isPrerelease)"' 2>/dev/null | tr -d '\r' || true)
+          # Only "release not found" means that there is none. After any other error the tag may
+          # have a draft already, and a second one would split the files and the notes of the version.
+          error="${RUNNER_TEMP}/release-view-error.txt"
+          if state=$(gh release view "${TAG}" --json isDraft,isPrerelease -q '"\(.isDraft) \(.isPrerelease)"' 2>"${error}"); then
+            state=$(tr -d '\r' <<< "${state}")
+          elif tr -d '\r' < "${error}" | grep -qx 'release not found'; then
+            state=none
+          else
+            echo "::error::Could not read the release of ${TAG}: $(cat "${error}") Nothing was uploaded. Run the job again."
+            exit 1
+          fi
           draft=${state%% *}
           existing=${state##* }
-          if [ -z "${state}" ]; then
+          if [ "${state}" = "none" ]; then
             pre=()
             if [ "${PRERELEASE}" = "true" ]; then pre=(--prerelease); fi
             gh release create "${TAG}" --draft --verify-tag "${pre[@]}" \

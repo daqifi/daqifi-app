@@ -7,6 +7,8 @@ using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -40,6 +42,7 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
     private readonly MobileShellViewModel _shell;
     private ProfilesPaneViewModel? _profilesTab;
     private ShellTestDevice? _connected;
+    private DatabaseLogger? _writer;
 
     public MobileShellReconnectChannelSetTests()
     {
@@ -57,12 +60,25 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         }
         _profilesTab?.Cleanup();
         foreach (var shell in _shells) { shell.Dispose(); }
+        if (_writer is not null)
+        {
+            LoggingManager.Instance.Loggers.Remove(_writer);
+            _writer.Dispose();
+        }
+
+        foreach (var channel in LoggingManager.Instance.SubscribedChannels.Where(c => c.DeviceSerialNo == Serial).ToList())
+        {
+            LoggingManager.Instance.Unsubscribe(channel);
+        }
+
         foreach (var (transport, core) in _cores)
         {
             transport.CloseStream();
             core.Dispose();
             transport.Dispose();
         }
+        // A log to the device puts the shared manager in the SD card mode, and its end does not change that.
+        LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
     }
 
     /// <summary>The issue's steps: AI0 and AI3, Disconnect, Connect. The same two come back, and only they go to the board.</summary>
@@ -371,6 +387,84 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         Assert.Equal([0, 1], SelectedInPicker());
     }
 
+    /// <summary>
+    /// The logger kept AI1 of the first connection, and that object says it is on for ever. The next
+    /// recording then listed AI1, which was off, with no samples.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task After_a_reconnect_a_recording_lists_only_the_inputs_that_are_on(bool byDrop)
+    {
+        RecordToTheAppsDatabase();
+        var first = NewDevice(out _);
+        Connect(first);
+        Select(0, 1);
+        Assert.Equal(["AI0", "AI1"], await RecordAsync());
+
+        if (byDrop)
+        {
+            first.DetachCore();
+            first.RaisePropertyChanged(nameof(AbstractStreamingDevice.IsConnected));
+        }
+        else
+        {
+            _shell.DisconnectCommand.Execute(null);
+        }
+
+        Connect(NewDevice(out _));
+        Select(0);
+
+        Assert.Equal(["AI0"], await RecordAsync());
+    }
+
+    /// <summary>
+    /// A connect that ends after its shell closed is released too. It must not take the channels from
+    /// a newer shell that is connected to the same board.
+    /// </summary>
+    [Fact]
+    public void A_late_connect_of_a_closed_shell_leaves_the_channels_of_the_new_shell()
+    {
+        var closed = NewShell();
+        closed.Dispose();
+        var device = NewDevice(out _);
+        Connect(device);
+        var ai0 = device.DataChannels.First(c => c is { Type: ChannelType.Analog, Index: 0 });
+        LoggingManager.Instance.Subscribe(ai0);
+
+        NewDevice(out _).AdoptInto(closed);
+
+        Assert.Contains(LoggingManager.Instance.SubscribedChannels, c => ReferenceEquals(c, ai0));
+        _shell.DisconnectCommand.Execute(null);
+        Assert.DoesNotContain(LoggingManager.Instance.SubscribedChannels, c => ReferenceEquals(c, ai0));
+    }
+
+    private static IDbContextFactory<LoggingContext> Contexts =>
+        Daqifi.Desktop.App.ServiceProvider!.GetRequiredService<IDbContextFactory<LoggingContext>>();
+
+    /// <summary>The app's own recorder, with a writer that the test takes away again.</summary>
+    private void RecordToTheAppsDatabase()
+    {
+        _writer = new DatabaseLogger(Contexts);
+        _shell.Recorder = new LoggingManagerStreamRecorder(
+            () => LoggingManager.Instance, () => Contexts, _ => _writer, Patience);
+        _shell.RecordStream = true;
+    }
+
+    /// <summary>Starts and stops a recording, and returns the channels that its session lists.</summary>
+    private async Task<string[]> RecordAsync()
+    {
+        _shell.StreamToggleCommand.Execute(null);
+        await Eventually.True(() => _shell.IsStreaming && !_shell.IsStartingStream);
+        Assert.True(_shell.IsRecording, _shell.Status);
+        var session = LoggingManager.Instance.Session.ID;
+        await using var context = await Contexts.CreateDbContextAsync();
+        var board = await context.SessionDeviceMetadata.SingleAsync(m => m.LoggingSessionID == session);
+        _shell.StreamToggleCommand.Execute(null);
+        await _shell.RecordingSaveTask.WaitAsync(Patience);
+        return board.ReadChannels().Select(c => c.Name).Order().ToArray();
+    }
+
     private ProfilesPaneViewModel ProfilesTab => _profilesTab ??= new ProfilesPaneViewModel();
 
     private MobileShellViewModel NewShell()
@@ -404,6 +498,7 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         device.AttachCore(core);
         device.SyncFromCore(core);
         device.DeviceSerialNo = serial;   // after the sync, which takes Core's (empty) serial
+        foreach (var channel in device.DataChannels) { channel.DeviceSerialNo = serial; }
         return device;
     }
 

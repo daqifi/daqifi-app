@@ -88,8 +88,8 @@ internal sealed partial class LoggingRun(
     /// with the SD-card signal.
     /// </para>
     /// <para>
-    /// The setter is the single entry point for starting/stopping logging: it gates
-    /// startup on available disk space, starts or stops disk-space monitoring, and
+    /// The setter is the single entry point for starting/stopping logging: for a recording to
+    /// the app it gates startup on available disk space and starts disk-space monitoring, and it
     /// starts or stops streaming (or SD-card logging) on every connected device. It
     /// also raises a change notification so all bindings — the logging toggle, the
     /// "LOGGING ON/OFF" status label, and the LIVE/MODE/RATE header chips — reflect the
@@ -131,10 +131,10 @@ internal sealed partial class LoggingRun(
                 // collects the refusals rather than letting the first one decide the outcome (#214).
                 // These loops used to be bare: a device whose transport had gone threw
                 // DeviceNotConnectedException out of this setter, and because the setter is written
-                // both by the toggle's two-way binding AND by the disk-space hard stop's
+                // both by a click on the toggle AND by the disk-space hard stop's
                 // Dispatcher.UIThread.Post, the throw reached the dispatcher and ended the process
                 // mid-session. Same ground as #183, one loop further down.
-                if (CanStartOnDiskSpace(recording: !_isPreview, nameof(IsLogging), out var warningShown))
+                if (CanStartOnDiskSpace(RecordsToThisComputer, nameof(IsLogging), out var warningShown))
                 {
                     ShowRunOn();
                     if (OpenRun(warningShown))
@@ -209,8 +209,16 @@ internal sealed partial class LoggingRun(
         loggingDevices.ApplyLoggingModeToDevices();
     }
 
+    /// <summary>
+    /// Whether a run that starts now opens a session and saves samples on this computer. A preview
+    /// saves none (#845), and in Log to Device mode the samples go to the SD card of the device. The
+    /// app has one mode for all devices, so a run is never of both kinds. The same test as the start
+    /// in <c>LoggingManager.OnActiveChanged</c>.
+    /// </summary>
+    private bool RecordsToThisComputer => !_isPreview && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
+
     /// <summary>The first step of a start, and of a REC during a preview: the disk-space gate.</summary>
-    /// <param name="recording">False for a preview, which writes nothing to the disk (#845).</param>
+    /// <param name="recording">Whether the run saves samples on this computer (<see cref="RecordsToThisComputer"/>).</param>
     /// <param name="switchedOn">The property that the user switched on. It is announced when the gate refuses, so that its toggle goes back.</param>
     /// <param name="warningShown">True when the gate already showed the low-disk warning.</param>
     /// <returns>False when the start ended here. The reason is already reported.</returns>
@@ -262,7 +270,7 @@ internal sealed partial class LoggingRun(
         LoggingManager.Instance.DiscardPreparedApplicationSession();
 
         // A start that could not create its session row reports it here rather than throwing,
-        // because a throw out of this setter travels through the toggle's two-way binding write
+        // because a throw out of this setter travels through the click on the toggle
         // into the dispatcher and ends the process (#183). Put the toggle back to OFF and say
         // why: without this the toggle reads ON, no device is ever told to stream, and the next
         // stop silently discards a run that never happened.
@@ -276,9 +284,13 @@ internal sealed partial class LoggingRun(
             return false;
         }
 
-        if (!_isPreview)
+        if (RecordsToThisComputer)
         {
             DiskSpace?.StartMonitoring(suppressInitialWarning: preSessionWarningShown);
+        }
+
+        if (!_isPreview)
+        {
             host.ReportRefusedScaling();
         }
 
@@ -434,11 +446,9 @@ internal sealed partial class LoggingRun(
             return;
         }
 
-        // The same test as the start in LoggingManager.OnActiveChanged: only a Stream-mode
-        // recording opens a session.
-        var opensSession = !_isPreview && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
+        var opensSession = RecordsToThisComputer;
         using var storeClaim = opensSession ? ClaimSessionStoreForRecording() : null;
-        if ((opensSession && storeClaim is null) || !CanStartOnDiskSpace(recording: !_isPreview, nameof(IsLogging), out var warningShown))
+        if ((opensSession && storeClaim is null) || !CanStartOnDiskSpace(opensSession, nameof(IsLogging), out var warningShown))
         {
             return;
         }

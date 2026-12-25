@@ -1206,8 +1206,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // The connector already connected + registered the USB device; adopt it
             // as the shell's active device so the Stream tab drives it (pick channels,
             // stream, plot) exactly like a WiFi device.
-            AdoptConnectedDevice(result.Device);
             _reconnectHint = "Tap Connect via USB to reconnect.";
+            AdoptConnectedDevice(result.Device);
         }
         else
         {
@@ -1252,8 +1252,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             var ok = await Task.Run(device.Connect);
             if (ok)
             {
-                AdoptConnectedDevice(device);
                 _reconnectHint = reconnectHint;
+                AdoptConnectedDevice(device);
             }
             else if (device.LastConnectError is WifiIdentityException mismatch)
             {
@@ -1274,6 +1274,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 AppLogger.Instance.AddBreadcrumb(
                     "device", $"Connect to {label}: accepted, closed at once", BreadcrumbLevel.Warning);
                 Status = $"Could not connect to {label}. {WifiNoAnswer.ClosedRecovery}";
+            }
+            else if (WifiNoAnswer.AnsweredProblem(device.LastConnectError) is { } problem)
+            {
+                // The board replied over this network, so the network is good.
+                AppLogger.Instance.AddBreadcrumb(
+                    "device", $"Connect to {label}: answered, setup failed ({device.LastConnectError?.GetType().Name})",
+                    BreadcrumbLevel.Warning);
+                Status = $"Could not connect to {label}. {problem} {WifiNoAnswer.AnsweredRecovery}";
             }
             else
             {
@@ -1403,6 +1411,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             Status = $"Connected: {device.ShortLabel}. {DeviceLostNotice.SdCardLogEndedText}";
         }
         _lostWhileLogging = null;
+
+        // The link can drop after the connect ended and before the subscription above. Nothing
+        // reports that loss again, so read the state here, as ConnectionManager.Connect does.
+        if (!device.IsConnected) { HandleConnectionLost(); }
     }
 
     /// <summary>
@@ -2361,6 +2373,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 if (!Volatile.Read(ref published)) { Volatile.Write(ref published, true); }
                 if (sender is not IChannel { IsOutput: false } channel
                     || !seriesByInput.TryGetValue((channel.Type, channel.Index), out var series)) { return; }
+                if (sample.IsScaled) { series.ScaledDecimals = sample.ScaledDecimals; }
                 var ticks = sample.TimestampTicks;
                 var start = Interlocked.CompareExchange(ref origin, ticks, long.MinValue);
                 if (start == long.MinValue) { start = ticks; }
@@ -2876,6 +2889,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         RecordingOutcome = $"{AppClosedRecordingPrefix} {previous.RecordingOutcome}";
     }
 
+    /// <summary>
+    /// Shows that a recording stopped because the process ended (#1181), which left no view model to
+    /// say so. A stream that the user started since then owns the banner.
+    /// </summary>
+    internal void ShowCutRecording(string notice)
+    {
+        if (_recordingGeneration != 0 || IsSavingRecording) { return; }
+        RecordingEndedEarly = true;
+        RecordingSaved = true;
+        RecordingOutcome = notice;
+    }
+
     public void Dispose()
     {
         // First, so a connect that completes during or after this teardown is released, not adopted
@@ -3002,7 +3027,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private void ReleaseDevice(AbstractStreamingDevice device, bool reboot = false)
     {
         device.PropertyChanged -= OnConnectedDevicePropertyChanged;
-        try { ConnectionManager.Instance.UnregisterConnectedDevice(device); }
+        // As the desktop does: a channel of a closed connection never turns off, so the logger would
+        // list it in each later recording of this board. By reference: a connect that ended after its
+        // shell closed was never listed, and must not take the channels of the same board from a newer
+        // shell.
+        var manager = ConnectionManager.Instance;
+        if (manager.ConnectedDevices.Any(listed => ReferenceEquals(listed, device))) { manager.ReleaseChannels(device); }
+        try { manager.UnregisterConnectedDevice(device); }
         catch (Exception ex) { AppLogger.Instance.Warning(ex, $"Mobile: could not remove {device.Name} from the connected devices"); }
 
         var key = EndpointKey(device);

@@ -70,6 +70,7 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
     /// <param name="installedVersion">The version of this copy; <see cref="AppVersion.Semantic"/> unless a test supplies one.</param>
     /// <param name="holdingWindow">The title of the window that holds the restart, while <paramref name="blocker"/> says <see cref="UpdateBlocker.OtherWindowOpen"/>.</param>
     /// <param name="settings">Where "Receive beta updates" is saved; <see cref="DaqifiSettings.Instance"/> unless a test supplies one. Read first when the section shows the setting.</param>
+    /// <param name="beforeExit">The work of a quit, done after the updater has started and before the app exits.</param>
     public AppUpdateViewModel(
         IAppUpdateService service,
         Func<UpdateBlocker> blocker,
@@ -84,7 +85,8 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
         Func<Uri, CancellationToken, Task<ReleasesPage>>? fetchReleasePage = null,
         string? installedVersion = null,
         Func<string?>? holdingWindow = null,
-        Func<DaqifiSettings>? settings = null)
+        Func<DaqifiSettings>? settings = null,
+        Action? beforeExit = null)
     {
         _service = service;
         _showInBell = showInBell;
@@ -96,7 +98,7 @@ public sealed partial class AppUpdateViewModel : ObservableObject, IDisposable
         _installedVersion = installedVersion ?? AppVersion.Semantic;
         _settings = new Lazy<DaqifiSettings>(settings ?? (() => DaqifiSettings.Instance));
         _logger = logger;
-        _notifier = new AppUpdateNotifier(service, blocker, confirm, ShowNotice, logger, _delay, attempts, holdingWindow);
+        _notifier = new AppUpdateNotifier(service, blocker, confirm, ShowNotice, logger, _delay, attempts, holdingWindow, beforeExit);
         // Concurrent runs allowed: the download's own Cancel goes through this same button while
         // the download it started is still running.
         _action = new AsyncRelayCommand(RunNoticeActionAsync, () => !IsChecking, AsyncRelayCommandOptions.AllowConcurrentExecutions);

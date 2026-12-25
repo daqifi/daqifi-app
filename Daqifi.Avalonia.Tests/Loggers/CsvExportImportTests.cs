@@ -139,6 +139,49 @@ public sealed class CsvExportImportTests : IDisposable
         Assert.Equal(Cells(exported).Select(r => r[1..]), again.Select(r => r[1..]));
     }
 
+    /// <summary>
+    /// A file that was sorted or edited can have a row that is earlier than the row before it. Each
+    /// later row was then moved to 100 ns after the latest time, and nothing said so.
+    /// </summary>
+    [Theory]
+    [InlineData("02,01,00", "00,01,02")]
+    [InlineData("00,01,50,03,04", "00,01,03,04,50")]
+    public async Task Rows_with_an_earlier_time_keep_the_time_of_the_file(string fileSeconds, string sessionSeconds)
+    {
+        var path = Path.Combine(_root, "edited.csv");
+        File.WriteAllLines(path, fileSeconds.Split(',')
+            .Select(s => $"2026-12-17T09:30:{s}.0000000+00:00,{int.Parse(s, CultureInfo.InvariantCulture)}").Prepend("Time,AI0 (V)"));
+
+        var result = await Importer().ImportFromFileAsync(path);
+
+        using var context = Contexts().CreateDbContext();
+        var samples = context.Samples.AsNoTracking()
+            .Where(s => s.LoggingSessionID == result.Session.ID).OrderBy(s => s.TimestampTicks).ToList();
+        Assert.Equal(sessionSeconds.Split(',').Select(s => $"09:30:{s}.0000000 = {int.Parse(s, CultureInfo.InvariantCulture)}"),
+            samples.Select(s => string.Create(CultureInfo.InvariantCulture, $"{new DateTime(s.TimestampTicks):HH:mm:ss.fffffff} = {s.Value}")));
+        Assert.Contains("earlier time than the row before", result.OutcomeGuidance);
+    }
+
+    /// <summary>
+    /// Two joined files have each time twice. A CSV has one row for each time, so two readings at one
+    /// time would be one reading in the next export. The long file is more than one batch.
+    /// </summary>
+    [Theory]
+    [InlineData(2)]
+    [InlineData(SdCardSessionImporter.BatchSize + 200)]
+    public async Task A_time_that_comes_again_later_in_the_file_keeps_both_rows(int rows)
+    {
+        var path = Path.Combine(_root, "joined.csv");
+        File.WriteAllLines(path, Enumerable.Range(0, 2 * rows).Select(i => string.Create(CultureInfo.InvariantCulture,
+            $"{new DateTimeOffset(Start, TimeSpan.Zero).AddSeconds(i % rows):O},{i}")).Prepend("Time,AI0 (V)"));
+
+        var result = await Importer().ImportFromFileAsync(path);
+
+        var again = Cells(Export(result.Session.ID, "again.csv", Time.Absolute, 1)).Skip(1).ToList();
+        Assert.Equal(Enumerable.Range(0, rows).SelectMany(i => new[] { i, i + rows }),
+            again.Select(r => int.Parse(r[1], CultureInfo.InvariantCulture)));
+    }
+
     /// <summary>With two devices each header starts with the device; each device gets its own channels.</summary>
     [Fact]
     public async Task An_export_of_two_devices_keeps_the_channels_of_each_device_apart()
@@ -250,6 +293,54 @@ public sealed class CsvExportImportTests : IDisposable
         Assert.Equal(TimeSpan.TicksPerSecond, ticks[1] - ticks[0]);
     }
 
+    /// <summary>
+    /// 01:30 comes two times in Denver on 2026-11-01, and the zone alone says only the second. The offset of the file is
+    /// stored, so each export of the session has the times of the file.
+    /// </summary>
+    [Theory]
+    [InlineData("2026-11-01T01:30:00.0000000-06:00", -360)]
+    [InlineData("2026-11-01T01:30:00.0000000-07:00", -420)]
+    [InlineData("2026-07-01T12:00:00.0000000-06:00", -360)]
+    [InlineData("2026-11-01T01:00:00.0000000-07:00", -420, "2026-11-01T01:59:59.0000000-06:00,bad")] // not imported, before the change
+    public async Task An_import_keeps_the_instant_of_the_file_for_the_next_export(string time, int minutes, string badRow = "")
+    {
+        var denver = TimeZoneInfo.FindSystemTimeZoneById("America/Denver");
+        var path = Path.Combine(_root, "autumn.csv");
+        File.WriteAllLines(path, ["Time,AI0 (V)", badRow, $"{time},1"]);
+
+        var result = await new SdCardSessionImporter(Contexts(), SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT, _log)
+        {
+            LocalZone = denver,
+        }.ImportFromFileAsync(path);
+
+        using (var context = Contexts().CreateDbContext())
+        {
+            Assert.Equal(minutes, context.Sessions.Single(s => s.ID == result.Session.ID).UtcOffsetMinutes);
+        }
+
+        var again = Path.Combine(_root, "autumn-again.csv");
+        Assert.True(new OptimizedLoggingSessionExporter(Contexts()) { LocalZone = TimeZoneInfo.Utc }.ExportLoggingSession(
+            new LoggingSession { ID = result.Session.ID }, again, false, null!, CancellationToken.None, 0, 1));
+        Assert.StartsWith(time, File.ReadLines(again).Last(), StringComparison.Ordinal);
+    }
+
+    /// <summary>A file with no UTC offset says nothing to store. One with times from its start is placed at the time it was saved.</summary>
+    [Fact]
+    public async Task An_import_stores_no_offset_that_it_does_not_know()
+    {
+        var path = Path.Combine(_root, "no-offset.csv");
+        File.WriteAllLines(path, ["Time,AI0 (V)", "2026-07-01T12:00:00.0000000,1"]);
+        var unknown = await Importer().ImportFromFileAsync(path);
+        File.WriteAllLines(path, ["Relative Time (s),AI0 (V)", "0.000,1", "1.000,2"]);
+        File.SetLastWriteTimeUtc(path, new DateTime(2026, 7, 1, 12, 0, 0, DateTimeKind.Utc));
+        var relative = await Importer().ImportFromFileAsync(path);
+
+        using var context = Contexts().CreateDbContext();
+        Assert.Null(context.Sessions.Single(s => s.ID == unknown.Session.ID).UtcOffsetMinutes);
+        var stored = context.Sessions.Single(s => s.ID == relative.Session.ID);
+        Assert.Equal(new DateTime(2026, 7, 1, 12, 0, 0), stored.SessionStart.AddMinutes(-stored.UtcOffsetMinutes!.Value));
+    }
+
     private List<long> StoredTicks(int sessionId)
     {
         using var context = Contexts().CreateDbContext();
@@ -306,6 +397,45 @@ public sealed class CsvExportImportTests : IDisposable
         Assert.Equal("Partial Import", SdCardImportReport.DescribeImport("edited.csv", result).Title);
     }
 
+    /// <summary>One device whose channels have " · " in their names is still one device.</summary>
+    [Theory]
+    [InlineData("Tank A · Temp", "Tank B · Temp")]
+    [InlineData("Tank A · Temp", "Tank A\u00A0·\u00A0Temp")]
+    [InlineData("Tank A · Temp", "Tank A \u2060· Temp")]
+    [InlineData("Tank A \u2060· Temp", "Temp")]
+    [InlineData("Tank A · · Temp", "Tank B · · Temp")]
+    public async Task An_export_of_one_device_with_a_dot_in_each_channel_name_imports_as_one_device(params string[] names)
+    {
+        const string serial = "9090539562006014104";
+        using (var context = Contexts().CreateDbContext())
+        {
+            context.Sessions.Add(new LoggingSession { ID = SourceId, Name = "Source", SessionStart = Start });
+            context.SessionDeviceMetadata.Add(new SessionDeviceMetadata
+            {
+                LoggingSessionID = SourceId,
+                DeviceSerialNo = serial,
+                DeviceName = "Nq1",
+                SamplingFrequencyHz = 100,
+                Channels = SessionDeviceMetadata.SerializeChannels(
+                    names.Select((name, i) => new RecordedChannel(name, $"AI{i}", false))),
+            });
+            for (var r = 0; r < 5; r++)
+            {
+                foreach (var name in names) { context.Samples.Add(Sample(serial, name, ChannelType.Analog, r * TenMs, r)); }
+            }
+
+            context.SaveChanges();
+        }
+
+        var result = await Importer().ImportFromFileAsync(Export(SourceId, "dots.csv", Time.Absolute, 1));
+
+        using var stored = Contexts().CreateDbContext();
+        var imported = stored.Samples.Where(s => s.LoggingSessionID == result.Session.ID)
+            .Select(s => new { s.DeviceName, s.DeviceSerialNo, s.ChannelName }).Distinct().ToList();
+        Assert.Equal(names.Order(StringComparer.Ordinal), imported.Select(s => s.ChannelName).Order(StringComparer.Ordinal));
+        Assert.Single(imported.Select(s => (s.DeviceName, s.DeviceSerialNo)).Distinct());
+    }
+
     /// <summary>A header with no data rows makes no session, and says so without "rows could not be read".</summary>
     [Fact]
     public async Task An_export_with_no_rows_makes_no_session()
@@ -328,6 +458,7 @@ public sealed class CsvExportImportTests : IDisposable
     [InlineData("Time,Temp (AI3) (V),AI1 (raw counts)", false, ',', "Temp (AI3)|AI3|Analog|V", "AI1|AI1|Analog|raw counts")]
     [InlineData("Time,'=x (V),\"a,b \"\"c\"\" (V)\"", false, ',', "=x||Analog|V", "a,b \"c\"||Analog|V")]
     [InlineData("Time,A · B (V),A · C (V)", false, ',', "A · B||Analog|V", "A · C||Analog|V")]
+    [InlineData("Time,A\u00A0·\u00A0B (V),C (V)", false, ',', "A\u00A0·\u00A0B||Analog|V", "C||Analog|V")]
     public void The_header_gives_each_column(string header, bool relative, char delimiter, params string[] columns)
     {
         var file = CsvExportFile.FromHeader(header);

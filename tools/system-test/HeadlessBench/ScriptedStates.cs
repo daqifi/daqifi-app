@@ -36,6 +36,8 @@ internal static partial class HeadlessBench
             RunDisconnectMidStreamRow),
         new("mode-change-mid-session", "LOG-MODE", "the LOGGING MODE buttons work, and are locked during a session",
             RunModeChangeMidSessionRow),
+        new("rec-refused", "REC-REFUSED", "the REC switch goes back to off when the app refuses to record",
+            RunRecRefusedRow),
         new("name-refused", "DEV-NAME", "a bad device name is refused, and nothing goes to the device",
             RunNameRefusedRow),
         new("plot-ingest", "GRAPH-INGEST", "the thread of the device never waits for the plot",
@@ -54,6 +56,8 @@ internal static partial class HeadlessBench
             RunProfileNames),
         new("quit-during-recording", "APP-QUIT", "a quit during a recording saves the session first",
             RunQuitDuringRecordingRow),
+        new("pending-drawer-value", "DEV-RATE", "a new rate or PWM duty is kept when the drawer closes, or the tab changes, at once",
+            RunPendingDrawerValueRow),
     ];
 
     private static void RunScripted(Window main, DaqifiViewModel shell, ScriptedState state)

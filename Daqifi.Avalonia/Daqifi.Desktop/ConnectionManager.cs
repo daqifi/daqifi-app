@@ -217,9 +217,17 @@ public partial class ConnectionManager : ObservableObject
 
             if (device.IsConnected)
             {
+                foreach (var pin in device.DataChannels.OfType<DigitalChannel>())
+                {
+                    pin.ShowPinStateAfterRestart();
+                }
+
                 TurnOnSelectedChannelsAgain(device);
                 return;
             }
+
+            // Before the release below, which empties the logger's set for this device (#878).
+            RememberChannelSet(device);
 
             foreach (var channel in device.DataChannels)
             {
@@ -753,7 +761,8 @@ public partial class ConnectionManager : ObservableObject
     /// </para>
     /// <para>
     /// So it must run before the channels are released: the drawer's DISCONNECT and REBOOT call it
-    /// first, and so does the drop teardown. <see cref="Disconnect(IStreamingDevice)"/> and
+    /// first, and so do the drop teardown and the cleanup after a firmware update whose device did
+    /// not come back. <see cref="Disconnect(IStreamingDevice)"/> and
     /// <see cref="Reboot"/> call it too, for every other caller; after an earlier call that does
     /// nothing, so a set with its channels already released does not replace the real one.
     /// </para>

@@ -184,8 +184,8 @@ public partial class ProfilesPaneViewModel : ObservableObject
     public bool HasDrawerError => !string.IsNullOrEmpty(DrawerError);
 
     /// <summary>
-    /// The answer to a tap is at the top of the drawer: its error, or the profile it shows now. The
-    /// phone scrolls there, because the buttons are at the end of the same page. An event, because the
+    /// The answer to a tap is at the top of the drawer: its error, or the profile it shows now. Both
+    /// heads scroll there, because the buttons are at the end of the same page. An event, because the
     /// same refusal again, or EDIT on the open profile again, changes no property.
     /// </summary>
     // Downstream-only: no upstream counterpart.
@@ -1481,7 +1481,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// </summary>
     private static string ProfileWriteFailureMessage(string attempt) =>
         $"Could not {attempt} — the profiles file could not be written. " +
-        "Check that you have permission to write it and that the disk is not full, then try again.";
+        "Check that you have permission to write it and that the storage is not full, then try again.";
 
     /// <summary>
     /// What the app notification says when the pane closed on an edit it could not write. The

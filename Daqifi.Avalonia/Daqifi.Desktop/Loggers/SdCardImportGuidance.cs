@@ -48,6 +48,11 @@ internal static class SdCardImportGuidance
     internal const string NaNReadingsLeftOut =
         "Some readings in the log were NaN (they had no numeric value) and were left out.";
 
+    /// <summary>A CSV export that was sorted, edited or joined after the export.</summary>
+    internal const string RowsGoBackInTime =
+        "Some rows of the file have an earlier time than the row before them. The app kept the times of "
+        + "the file. If the file is two exports joined together, import each one on its own.";
+
     /// <summary>The samples are stored, but the session could not be marked as finished, so the next start of the app shows it as incomplete.</summary>
     internal const string SessionNotFinished =
         "The samples were imported, but the session could not be recorded as finished. "

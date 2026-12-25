@@ -381,6 +381,23 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
     private bool _refreshPending;
 
+    private TaskCompletionSource? _busyEnded;
+
+    /// <summary>
+    /// Waits until no load runs. A refresh can start while a delete confirm is open, and the user can
+    /// accept the confirm before it ends. The refresh read its list before the delete, so it would show
+    /// the deleted row again.
+    /// </summary>
+    private async Task WaitForRunningLoadAsync()
+    {
+        // A loop: a refresh that waited for the end of another operation starts at that end.
+        while (IsBusy)
+        {
+            _busyEnded ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await _busyEnded.Task;
+        }
+    }
+
     partial void OnIsBusyChanged(bool value)
     {
         IsBusyBarMoving = value;
@@ -389,6 +406,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             BusyMessage = string.Empty;
             CanCancelBusy = false;
             _busyCancellation = null;
+            _busyEnded?.SetResult();
+            _busyEnded = null;
         }
 
         if (value || !_refreshPending) { return; }
@@ -501,6 +520,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         && listed.Status == loaded.Status
         && listed.IsRecording == loaded.IsRecording
         && listed.AnalogValuesAreRawCounts == loaded.AnalogValuesAreRawCounts
+        && listed.UtcOffsetMinutes == loaded.UtcOffsetMinutes
         && listed.PreviousFirstSampleId == loaded.PreviousFirstSampleId
         && listed.PreviousLastSampleId == loaded.PreviousLastSampleId
         && DevicesOf(listed).SequenceEqual(DevicesOf(loaded));
@@ -541,6 +561,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
         var toExport = single is not null ? new[] { single } : Sessions.ToArray();
         if (toExport.Length == 0) { return; }
+
+        if (toExport.Any(SessionSaveState.IsStillSaving))
+        {
+            StatusMessage = single is not null
+                ? "Wait for this session to finish saving before exporting it."
+                : "Wait for the stopped session to finish saving before exporting all sessions.";
+            return;
+        }
 
         IsBusy = true;
         BusyMessage = "Exporting…";
@@ -660,6 +688,12 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     private async Task ShareSessionAsync(LoggingSession? session)
     {
         if (session is null || IsBusy || Sharer is not { } sharer) { return; }
+
+        if (SessionSaveState.IsStillSaving(session))
+        {
+            ReportShareFailure("Wait for this session to finish saving before sharing it.");
+            return;
+        }
 
         // Read before the export: the tap is what the popover must point at.
         var anchor = ShareAnchorResolver?.Invoke();
@@ -1220,6 +1254,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             affirmativeLabel: "DELETE", isDestructive: true);
         if (!confirmed) { return; }
 
+        await WaitForRunningLoadAsync();
+
         // Re-verify nothing writes the session before touching storage — it may have started while the
         // confirm was open, and a delete must not race an in-flight logging session's writes.
         if (RefusedWhileLogging() || RefusedWhileImported(session)) { return; }
@@ -1326,6 +1362,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             $"Delete all {total} logged session{(total == 1 ? "" : "s")}? This permanently removes their data and can't be undone.",
             affirmativeLabel: "DELETE ALL", isDestructive: true);
         if (!confirmed) { return; }
+
+        await WaitForRunningLoadAsync();
 
         // Re-verify logging didn't start (or stop and begin its save), and no import started, while the
         // confirm was open.
