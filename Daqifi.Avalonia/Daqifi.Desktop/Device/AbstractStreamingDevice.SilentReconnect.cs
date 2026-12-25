@@ -1,8 +1,3 @@
-using System.Globalization;
-using System.Runtime.CompilerServices;
-using Daqifi.Core.Communication;
-using Daqifi.Core.Communication.Messages;
-using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Device;
 using Daqifi.Desktop.Channel;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
@@ -37,15 +32,6 @@ public abstract partial class AbstractStreamingDevice
     private DeviceMode? _startingCapture;
     private int _sdOperationsInFlight;
     private int _silentReconnectPending;
-
-    /// <summary>How long the first line of an answer can take. See <see cref="WhyNotToTakeControl"/>.</summary>
-    private static readonly TimeSpan BoardAnswerTimeout = TimeSpan.FromSeconds(3);
-
-    /// <summary>
-    /// How long one question can take. The frames of a fast stream arrive without a pause and would
-    /// hold it open.
-    /// </summary>
-    private static readonly TimeSpan BoardQuestionLimit = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// Whether the connection ended because another program uses the board, or can be using it. A
@@ -243,8 +229,8 @@ public abstract partial class AbstractStreamingDevice
     /// it streams.
     /// </para>
     /// <para>
-    /// A stream that goes to WiFi is our own, left from before the drop: the board takes one WiFi
-    /// client, and that is this app. Core then stops it, as before.
+    /// A stream that goes to WiFi is our own, left from before the drop
+    /// (<see cref="BoardStream.ThisConnection"/>). Core then stops it, as before.
     /// </para>
     /// <para>
     /// Only a clear answer lets Core go on. A connection that ends without need costs the user one
@@ -253,21 +239,17 @@ public abstract partial class AbstractStreamingDevice
     /// </remarks>
     private string? WhyNotToTakeControl(CoreStreamingDevice coreDevice)
     {
+        // A new connection: a late answer to a question on the old one cannot arrive here.
+        _missedAnswer = false;
         try
         {
             // Core waits for this handler, so the questions run to their end here.
-            return Task.Run(async () =>
+            return AskWhoStreams(coreDevice) switch
             {
-                // Firmware before v3.5.0 does not know SYSTem:STReam:DATA?. All versions know this one.
-                var streams = await AskNumberAsync(coreDevice, new ScpiMessage("SYSTem:StreamData?"))
-                    .ConfigureAwait(false);
-                if (streams is null) { return coreDevice.IsConnected ? NoClearAnswer : "connection lost"; }
-                if (streams == 0) { return null; }
-
-                var goesTo = await AskNumberAsync(coreDevice, ScpiMessageProducer.GetStreamInterface)
-                    .ConfigureAwait(false);
-                return goesTo == (int)StreamInterface.Wifi ? null : UsedByAnotherProgram;
-            }).GetAwaiter().GetResult();
+                BoardStream.AnotherProgram => UsedByAnotherProgram,
+                BoardStream.NoClearAnswer => coreDevice.IsConnected ? NoClearAnswer : "connection lost",
+                _ => null
+            };
         }
         catch (Exception ex)
         {
@@ -275,48 +257,7 @@ public abstract partial class AbstractStreamingDevice
             // With the link down, Core ends the attempt and reports it.
             return coreDevice.IsConnected ? NoClearAnswer : null;
         }
-    }
-
-    /// <summary>
-    /// The one number that the board answers, or null when none came in time or there is more than one.
-    /// </summary>
-    /// <remarks>
-    /// Never asks a second time. The board answers in order, so a slow answer to the first question
-    /// would be read as the answer to a later one (review of PR #1604).
-    /// </remarks>
-    /// <exception cref="OperationCanceledException">Lines arrived without a pause until the limit.</exception>
-    private static async Task<int?> AskNumberAsync(CoreStreamingDevice coreDevice, IOutboundMessage<string> question)
-    {
-        using var limit = new CancellationTokenSource(BoardQuestionLimit);
-        var lines = await ExecuteTextCommandAsync(
-            coreDevice,
-            _ =>
-            {
-                coreDevice.Send(question);
-                return Task.CompletedTask;
-            },
-            BoardAnswerTimeout,
-            completionTimeout: null,
-            limit.Token).ConfigureAwait(false);
-
-        // Other lines can be there: an echo of the question, or an error from old firmware.
-        var numbers = lines.Select(line => line.Trim()).Where(line => line.Length > 0 && line.All(char.IsAsciiDigit)).ToList();
-        return numbers.Count == 1 && int.TryParse(numbers[0], CultureInfo.InvariantCulture, out var number) ? number : null;
-    }
-
-    /// <summary>
-    /// Core's text exchange. It is part of Core's public surface, but for subclasses only, and
-    /// Core's factory makes the device here. Remove this when Core has a public question for the
-    /// stream state.
-    /// </summary>
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = nameof(ExecuteTextCommandAsync))]
-    private static extern Task<IReadOnlyList<string>> ExecuteTextCommandAsync(
-        DaqifiDevice device,
-        Func<CancellationToken, Task> setupActionAsync,
-        TimeSpan? responseTimeout,
-        TimeSpan? completionTimeout,
-        CancellationToken cancellationToken);
-}
+    }}
 
 /// <summary>What a lost connection says about another program on the same board.</summary>
 public enum OtherProgramUse

@@ -729,6 +729,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // in time, fail with a reason the user can retry rather than race the closing port.
         _connectionLost = false;
         LostToOtherProgram = OtherProgramUse.None;
+        _missedAnswer = false;
         if (!PendingReleaseOfThisEndpoint().Wait(ReleaseWaitBeforeConnect))
         {
             LastConnectError = new TimeoutException(
@@ -739,6 +740,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         // Ensure any previous connection state is cleaned up first
         CleanupConnection();
+        _connectionEnd = new CancellationTokenSource();
 
         try
         {
@@ -1028,6 +1030,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         ReleaseKeepAwake();
         DebugFrameLog.Flush();
         ResetSilentReconnect();
+        _connectionEnd.Cancel();
 
         var coreDevice = CoreDevice;
         if (coreDevice == null)
@@ -2210,7 +2213,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     }
 
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.InitializeStreaming
-    public void InitializeStreaming() => StartCapture(DeviceMode.StreamToApp, StartLiveStream);
+    public void InitializeStreaming() => StartCapture(DeviceMode.StreamToApp, () =>
+    {
+        if (Mode == DeviceMode.StreamToApp) { TakeFreeBoard(); }
+        StartLiveStream();
+    });
 
     private void StartCapture(DeviceMode target, Action start)
     {
