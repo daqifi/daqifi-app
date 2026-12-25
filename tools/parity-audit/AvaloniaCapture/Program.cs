@@ -2414,6 +2414,15 @@ internal static partial class AvaloniaCapture
             CreatedDate = new DateTime(2026, 12, 21, 10, i, 25),
         })];
         var sessions = Enumerable.Range(1, 60).Select(i => new LoggingSession { ID = -i, Name = $"Session {i}" }).ToList();
+        // The names and rates of two devices are longer than a row at the minimum size (#662).
+        sessions[0].SampleCount = 123_456_789;
+        sessions[0].Duration = TimeSpan.FromSeconds(37_230);
+        sessions[0].Status = SessionStatus.ImportFailed;
+        sessions[0].GapCount = 3;
+        sessions[0].DeviceMetadata = [.. new[] { 3500, 7000 }.Select((hz, i) => new SessionDeviceMetadata
+        {
+            DeviceSerialNo = $"SERIAL-{i}", DeviceName = "Nq1", DeviceLabel = $"Temperature rig {i + 1}", SamplingFrequencyHz = hz,
+        })];
         foreach (var session in sessions) { vm.LoggedData.LoggingSessions.Add(session); }
 
         var problems = new List<string>();
@@ -2432,7 +2441,13 @@ internal static partial class AvaloniaCapture
                     problems.Add($"{listId} {problem} at {width}x{height}");
                 }
 
-                if (!deviceLogs) { continue; }
+                if (!deviceLogs)
+                {
+                    problems.AddRange(new[] { "INCOMPLETE IMPORT", "GAPS" }.Where(chip => !ChipShowsInTheFirstRow(main, chip))
+                        .Select(chip => $"the chip {chip} is cut or hidden at {width}x{height}"));
+                    continue;
+                }
+
                 main.MouseMove(centre, RawInputModifiers.None);
                 main.MouseDown(centre, MouseButton.Left, RawInputModifiers.None);
                 main.MouseUp(centre, MouseButton.Left, RawInputModifiers.None);
@@ -2450,7 +2465,19 @@ internal static partial class AvaloniaCapture
         Resize(main, DesktopSize.Width, DesktopSize.Height);
         if (problems.Count > 0) { _failed = true; }
         Console.WriteLine($"[{(problems.Count == 0 ? "OK" : "FAIL")}]{(problems.Count == 0 ? "  " : "")} {name}: " +
-                          (problems.Count == 0 ? "the expanded bar is beside the buttons of both lists" : string.Join("; ", problems)));
+                          (problems.Count == 0 ? "the expanded bar is beside the buttons of both lists, and the warnings of a session show" : string.Join("; ", problems)));
+    }
+
+    /// <summary>Whether the first session has this chip, and all of it is to the left of the buttons of the row.</summary>
+    private static bool ChipShowsInTheFirstRow(Window main, string chip)
+    {
+        var list = main.GetVisualDescendants().OfType<Control>().First(c => AutomationProperties.GetAutomationId(c) == "LoggedSessionList");
+        var text = list.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.IsEffectivelyVisible && t.Text == chip);
+        var buttons = list.GetVisualDescendants().OfType<Button>().First(b => AutomationProperties.GetName(b) == "Session settings");
+        return text?.FindAncestorOfType<Border>() is { } border
+            && border.TranslatePoint(new Point(border.Bounds.Width, 0), main) is { } right
+            && buttons.TranslatePoint(default, main) is { } left
+            && right.X <= left.X;
     }
 
     /// <summary>Expands the vertical scroll bar of a list and says which button of the second row it
