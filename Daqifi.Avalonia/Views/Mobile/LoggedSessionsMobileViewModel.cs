@@ -381,6 +381,23 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
     private bool _refreshPending;
 
+    private TaskCompletionSource? _busyEnded;
+
+    /// <summary>
+    /// Waits until no load runs. A refresh can start while a delete confirm is open, and the user can
+    /// accept the confirm before it ends. The refresh read its list before the delete, so it would show
+    /// the deleted row again.
+    /// </summary>
+    private async Task WaitForRunningLoadAsync()
+    {
+        // A loop: a refresh that waited for the end of another operation starts at that end.
+        while (IsBusy)
+        {
+            _busyEnded ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await _busyEnded.Task;
+        }
+    }
+
     partial void OnIsBusyChanged(bool value)
     {
         IsBusyBarMoving = value;
@@ -389,6 +406,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             BusyMessage = string.Empty;
             CanCancelBusy = false;
             _busyCancellation = null;
+            _busyEnded?.SetResult();
+            _busyEnded = null;
         }
 
         if (value || !_refreshPending) { return; }
@@ -1235,6 +1254,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             affirmativeLabel: "DELETE", isDestructive: true);
         if (!confirmed) { return; }
 
+        await WaitForRunningLoadAsync();
+
         // Re-verify nothing writes the session before touching storage — it may have started while the
         // confirm was open, and a delete must not race an in-flight logging session's writes.
         if (RefusedWhileLogging() || RefusedWhileImported(session)) { return; }
@@ -1247,6 +1268,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         try
         {
             await Task.Run(() => repo.DeleteSession(session));
+            GiveSpaceBack(repo);
             RemoveListed(session.ID);
             StatusMessage = "Session deleted.";
             OnPropertyChanged(nameof(HasSessions));
@@ -1270,6 +1292,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             IsBusy = false;
         }
     }
+
+    /// <summary>
+    /// Lets the background purge also make the database file smaller, when nothing writes (#1039). The
+    /// delete does not wait for it.
+    /// </summary>
+    private void GiveSpaceBack(SessionDataRepository repo) =>
+        _ = repo.WhenDeletedSamplesRemoved(
+            new DeletedSamplePurge.IdleStore(_sessionStore, static () => WhyLoggingBlocksDeleteAll() is not null));
 
     /// <summary>Refuses a one-session delete while logging is active, saying why on the status line.</summary>
     private bool RefusedWhileLogging()
@@ -1342,6 +1372,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             affirmativeLabel: "DELETE ALL", isDestructive: true);
         if (!confirmed) { return; }
 
+        await WaitForRunningLoadAsync();
+
         // Re-verify logging didn't start (or stop and begin its save), and no import started, while the
         // confirm was open.
         if (WhyDeleteAllMustWait() is { } stillWait)
@@ -1374,6 +1406,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 }
                 return succeeded;
             });
+
+            GiveSpaceBack(repo);
 
             foreach (var session in deleted) { RemoveListed(session.ID); }
             OnPropertyChanged(nameof(HasSessions));
