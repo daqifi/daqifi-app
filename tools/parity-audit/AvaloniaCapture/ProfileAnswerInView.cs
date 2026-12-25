@@ -1,5 +1,6 @@
 using System.Globalization;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
@@ -74,6 +75,60 @@ internal static partial class AvaloniaCapture
                 profile.IsProfileActive = false;
                 LoggingManager.Instance.UnsubscribeProfile(profile);
             }
+        }
+    }
+
+    // The desktop drawer has the same order: the error at the top, the buttons at the end. The drawer
+    // has the size of the pane, so this check shows the pane at the minimum size of the window and at the
+    // default size. A drawer that is not scrolled in the larger one is good too.
+    private static void CheckDesktopProfileAnswerInView()
+    {
+        const string name = "desktop-profile-answer-in-view";
+        try
+        {
+            foreach (var (width, height) in new[] { (720, 480), (1280, 800) })
+            {
+                var vm = new ProfilesPaneViewModel();
+                PoseProfiles(vm, PinNames);
+                var bench = vm.SelectedProfile!;
+                LoggingManager.Instance.SubscribeProfile(bench);
+                var view = new Daqifi.Desktop.View.ProfilesPane { DataContext = vm };
+                InPhoneWindow(view, width, height, 1.0, () =>
+                {
+                    var problems = new List<string>();
+                    Refuse("ACTIVATE", "ActivateProfileButton");
+                    Refuse("ACTIVATE again", "ActivateProfileButton");
+                    bench.IsProfileActive = true;
+                    Refuse("DELETE of an active profile", "DeleteProfileButton");
+                    bench.IsProfileActive = false;
+                    if (problems.Count > 0) { _failed = true; }
+                    Console.WriteLine(problems.Count == 0
+                        ? $"[OK]   {name} {width}x{height}: each refusal is on the screen"
+                        : $"[FAIL] {name} {width}x{height}: {string.Join("; ", problems)}");
+
+                    void Refuse(string tap, string id)
+                    {
+                        var button = view.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetAutomationId(b) == id);
+                        var page = button.FindAncestorOfType<ScrollViewer>()!;
+                        button.BringIntoView();
+                        Pump();
+                        button.Command!.Execute(button.CommandParameter);
+                        Pump();
+                        if (vm.DrawerError.Length == 0
+                            || !page.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible && t.Text == vm.DrawerError && IsInside(t, page)))
+                        {
+                            problems.Add($"after {tap}, '{vm.DrawerError}' is not in view (the drawer is at {page.Offset.Y:0} of {page.Extent.Height - page.Viewport.Height:0} px)");
+                        }
+                    }
+                });
+                bench.IsProfileActive = false;
+                LoggingManager.Instance.UnsubscribeProfile(bench);
+            }
+        }
+        catch (Exception ex)
+        {
+            _failed = true;
+            Console.WriteLine($"[FAIL] {name}: {ex}");
         }
     }
 

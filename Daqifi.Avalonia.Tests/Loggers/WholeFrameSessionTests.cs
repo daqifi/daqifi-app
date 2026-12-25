@@ -502,9 +502,17 @@ public sealed class WholeFrameSessionTests : IDisposable
     {
         SubscribeAll();
         using var stop = new CancellationTokenSource();
+        using var firstStarted = new ManualResetEventSlim();
         var fed = 0;
+        // From the end of the first start on. All the frames take less time than that start can take, because it
+        // is the one that opens the database. The later starts are short, and land in the stream.
         var feeder = Task.Factory.StartNew(() =>
         {
+            if (!firstStarted.Wait(TimeSpan.FromSeconds(60)))
+            {
+                return;
+            }
+
             for (var frame = 0; frame < 9_000 && !stop.IsCancellationRequested; frame++)
             {
                 Feed(frame);
@@ -516,6 +524,8 @@ public sealed class WholeFrameSessionTests : IDisposable
         for (var i = 0; i < 20 && !feeder.IsCompleted; i++)
         {
             _manager.Active = true;
+            firstStarted.Set();
+
             var wholeFrameFed = Volatile.Read(ref fed) + 2;
             while (Volatile.Read(ref fed) < wholeFrameFed && !feeder.IsCompleted)
             {
