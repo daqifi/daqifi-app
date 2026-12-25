@@ -65,6 +65,8 @@
 		<!-- The phone's Open-source licenses page (#1004). ThirdPartyNoticesTests keeps it in step
 		     with the packages that the iOS and Android heads ship. -->
 		<EmbeddedResource Include="ThirdPartyNotices.txt" LogicalName="ThirdPartyNotices.txt" />
+		<!-- The viewer inside a recording that is exported as a web page (SharedPageWriter). -->
+		<EmbeddedResource Include="Daqifi.Desktop\Exporter\SharedPage\page.*" LogicalName="SharedPage.%(Filename)%(Extension)" />
 	</ItemGroup>
 
 	<ItemGroup>
