@@ -682,9 +682,9 @@ internal static partial class AvaloniaCapture
     // 360 x 740, and reads LivePlot.TracesHeight. In that order, because the legend's column width
     // only grows while one series list is shown. Then it streams one digital input with no analog one,
     // which was an empty grey box (#1313), and sets of digital inputs with gaps in their numbers: each
-    // must have its name in the legend or at its lane (review of PR #1338, LivePlot.NamedLanes). It
-    // saves no screen, and it puts the view model,
-    // the text size and the window size back.
+    // must have its name in the legend or at its lane (review of PR #1338, LivePlot.NamedLanes). Each
+    // analog input must have its name in the legend too, or be counted as "+N more" in a low window (#1351). It
+    // saves no screen, and it puts the view model, the text size and the window size back.
     private static void CheckLegendKeepsTraces(MobileMainView mobile, Window host)
     {
         const string name = "legend-keeps-traces";
@@ -724,7 +724,7 @@ internal static partial class AvaloniaCapture
             }
 
             var redraw = typeof(MobileShellView).GetMethod("RedrawPlot", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            foreach (var (analog, digital) in new[] { (0, 1), (0, 14), (4, 4), (16, 14) })
+            foreach (var (analog, digital) in new[] { (0, 1), (0, 14), (4, 4), (16, 14), (4, 0), (16, 0) })
             {
                 vm.Series.Clear();
                 for (var i = 0; i < analog; i++) { vm.Series.Add(Seeded($"AI{i}", i)); }
@@ -742,11 +742,13 @@ internal static partial class AvaloniaCapture
                     // sizes are pop-up windows of a Galaxy phone. The two smallest can be too narrow for
                     // the names and a trace, and the plot must say so then.
                     for (var k = 0; k < 5; k++) { redraw.Invoke(shell, [true]); Pump(); Encode(host); }
-                    ok &= plot.TracesHeight >= 1 && (plot.TooNarrow
+                    // In a low window the legend says how many analog names it leaves out (#1351).
+                    ok &= plot.NamedAnalogInputs + plot.UnnamedAnalogInputs == analog && (analog == 0 || plot.NamedAnalogInputs > 0)
+                        && (height < 300 || plot.UnnamedAnalogInputs == 0) && plot.TracesHeight >= 1 && (plot.TooNarrow
                         ? width <= 240
                         : plot.NamedLanes == digital && plot.TracesWidth >= 39);
                     seen.Add(string.Create(CultureInfo.InvariantCulture,
-                        $"{width}x{height} {analog} AI + {digital} DIO {plot.TracesWidth:0}x{plot.TracesHeight:0} px, {(plot.TooNarrow ? "says too narrow" : $"{plot.NamedLanes} named")}"));
+                        $"{width}x{height} {analog} AI + {digital} DIO {plot.TracesWidth:0}x{plot.TracesHeight:0} px, {plot.NamedAnalogInputs} + {(plot.TooNarrow ? "says too narrow" : $"{plot.NamedLanes} named")}"));
                 }
             }
         }
@@ -764,7 +766,7 @@ internal static partial class AvaloniaCapture
 
         if (!ok) { _failed = true; }
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} at 1.3x, 16 channels: traces " +
-                          $"{string.Join(", ", seen)} (each must be at least 1 px, and have the name of each digital input)");
+                          $"{string.Join(", ", seen)} (each must be at least 1 px, and have the name of each input, or +N more for the analog ones in a low window)");
     }
 
     // ---- Mobile: the landscape rate row follows an in-place text-size change (#982 review) ----
@@ -1757,6 +1759,7 @@ internal static partial class AvaloniaCapture
         CheckLegendKeepsTraces(mobile, host);
         // Split screen and pop-up windows: see SmallWindowControls.cs (#1302).
         CheckSmallWindowControls(mobile, host);
+        CheckSmallWindowLegend(mobile, host);
         if (NavClick(mobile, "NavChannels")) { Capture("mobile-portrait-2-channels", host); }
         if (NavClick(mobile, "NavStorage"))  { Capture("mobile-portrait-3-storage", host, StorageLoaded(mobile)); }
         if (NavClick(mobile, "NavProfiles")) { Capture("mobile-portrait-4-profiles", host); }
