@@ -523,6 +523,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         && listed.GapCount == loaded.GapCount
         && listed.MissingSeconds == loaded.MissingSeconds
         && listed.SourceLogPath == loaded.SourceLogPath
+        && listed.SourceLogBytes == loaded.SourceLogBytes
         && listed.SourceDeviceSerial == loaded.SourceDeviceSerial
         && listed.UtcOffsetMinutes == loaded.UtcOffsetMinutes
         && listed.PreviousFirstSampleId == loaded.PreviousFirstSampleId

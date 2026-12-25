@@ -358,7 +358,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 new ImportChannelHints(
                     recordedChannels?.Digital, deviceConfig.AnalogPortCount, sameNameElsewhere,
                     fits ? recordedChannels?.Scales : null, deviceHasScaling, fits ? recordedChannels?.Names : null,
-                    fits ? recordedChannels?.Colors : null, deviceLabel, new SdCardLogSource(device.DeviceSerialNo, fileName)),
+                    fits ? recordedChannels?.Colors : null, deviceLabel, new SdCardLogSource(device.DeviceSerialNo, fileName, fileInfo.Length)),
                 feedback);
 
             _logger.Information(
