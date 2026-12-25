@@ -139,6 +139,49 @@ public sealed class CsvExportImportTests : IDisposable
         Assert.Equal(Cells(exported).Select(r => r[1..]), again.Select(r => r[1..]));
     }
 
+    /// <summary>
+    /// A file that was sorted or edited can have a row that is earlier than the row before it. Each
+    /// later row was then moved to 100 ns after the latest time, and nothing said so.
+    /// </summary>
+    [Theory]
+    [InlineData("02,01,00", "00,01,02")]
+    [InlineData("00,01,50,03,04", "00,01,03,04,50")]
+    public async Task Rows_with_an_earlier_time_keep_the_time_of_the_file(string fileSeconds, string sessionSeconds)
+    {
+        var path = Path.Combine(_root, "edited.csv");
+        File.WriteAllLines(path, fileSeconds.Split(',')
+            .Select(s => $"2026-12-17T09:30:{s}.0000000+00:00,{int.Parse(s, CultureInfo.InvariantCulture)}").Prepend("Time,AI0 (V)"));
+
+        var result = await Importer().ImportFromFileAsync(path);
+
+        using var context = Contexts().CreateDbContext();
+        var samples = context.Samples.AsNoTracking()
+            .Where(s => s.LoggingSessionID == result.Session.ID).OrderBy(s => s.TimestampTicks).ToList();
+        Assert.Equal(sessionSeconds.Split(',').Select(s => $"09:30:{s}.0000000 = {int.Parse(s, CultureInfo.InvariantCulture)}"),
+            samples.Select(s => string.Create(CultureInfo.InvariantCulture, $"{new DateTime(s.TimestampTicks):HH:mm:ss.fffffff} = {s.Value}")));
+        Assert.Contains("earlier time than the row before", result.OutcomeGuidance);
+    }
+
+    /// <summary>
+    /// Two joined files have each time twice. A CSV has one row for each time, so two readings at one
+    /// time would be one reading in the next export. The long file is more than one batch.
+    /// </summary>
+    [Theory]
+    [InlineData(2)]
+    [InlineData(SdCardSessionImporter.BatchSize + 200)]
+    public async Task A_time_that_comes_again_later_in_the_file_keeps_both_rows(int rows)
+    {
+        var path = Path.Combine(_root, "joined.csv");
+        File.WriteAllLines(path, Enumerable.Range(0, 2 * rows).Select(i => string.Create(CultureInfo.InvariantCulture,
+            $"{new DateTimeOffset(Start, TimeSpan.Zero).AddSeconds(i % rows):O},{i}")).Prepend("Time,AI0 (V)"));
+
+        var result = await Importer().ImportFromFileAsync(path);
+
+        var again = Cells(Export(result.Session.ID, "again.csv", Time.Absolute, 1)).Skip(1).ToList();
+        Assert.Equal(Enumerable.Range(0, rows).SelectMany(i => new[] { i, i + rows }),
+            again.Select(r => int.Parse(r[1], CultureInfo.InvariantCulture)));
+    }
+
     /// <summary>With two devices each header starts with the device; each device gets its own channels.</summary>
     [Fact]
     public async Task An_export_of_two_devices_keeps_the_channels_of_each_device_apart()
