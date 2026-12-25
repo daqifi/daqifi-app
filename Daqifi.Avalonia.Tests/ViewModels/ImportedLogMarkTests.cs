@@ -38,6 +38,8 @@ public sealed class ImportedLogMarkTests : IDisposable
     private readonly List<string> _downloads = [];
     private readonly HashSet<string> _damaged = [];
     private readonly HashSet<string> _cut = [];
+    private readonly HashSet<string> _longer = [];
+    private bool _listsSizes = true;
     private RecordingStreamingDevice? _device;
     private DeviceLogsViewModel? _pane;
 
@@ -73,6 +75,8 @@ public sealed class ImportedLogMarkTests : IDisposable
     [InlineData("another start", false)]
     [InlineData("from before the log was kept", false)]
     [InlineData("raw counts", false)]
+    [InlineData("another size", false)]
+    [InlineData("from before the size was kept", false)]
     public async Task Only_a_complete_session_of_the_same_log_marks_the_row(string kind, bool marked)
     {
         Store(new LoggingSession
@@ -93,6 +97,12 @@ public sealed class ImportedLogMarkTests : IDisposable
                 "from before the log was kept" => null,
                 _ => Serial,
             },
+            SourceLogBytes = kind switch
+            {
+                "another size" => LogBytes - 1,
+                "from before the size was kept" => null,
+                _ => LogBytes,
+            },
             SourceLogPath = kind switch
             {
                 "another folder" => "P002/" + FileA,
@@ -112,7 +122,7 @@ public sealed class ImportedLogMarkTests : IDisposable
     [InlineData(DeviceSerials.NotStated)]
     public void A_device_with_no_serial_has_no_known_logs(string serial)
     {
-        Store(new LoggingSession { Name = "SD Import", SessionStart = StartA, SourceDeviceSerial = serial, SourceLogPath = FileA });
+        Store(new LoggingSession { Name = "SD Import", SessionStart = StartA, SourceDeviceSerial = serial, SourceLogPath = FileA, SourceLogBytes = LogBytes });
 
         Assert.Empty(new ImportedSessionStore(Contexts, _log).CompleteImportsFrom(serial));
     }
@@ -144,6 +154,45 @@ public sealed class ImportedLogMarkTests : IDisposable
         await vm.RefreshFilesCommand.ExecuteAsync(null);
 
         Assert.False(Assert.Single(vm.DeviceFiles).IsImported);
+    }
+
+    /// <summary>
+    /// Review of PR #1599: the card can have more of a log than the app, under the same name and so with the same start. A user
+    /// who trusts the mark deletes the only copy of the new readings.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_log_that_got_another_size_after_the_import_loses_its_mark_and_Import_all_imports_it(bool changes)
+    {
+        var vm = await Pane(FileA);
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        Assert.True(Assert.Single(vm.DeviceFiles).IsImported);
+        Assert.Equal(LogBytes, Assert.Single(Stored()).SourceLogBytes);
+        _downloads.Clear();
+
+        if (changes) { _longer.Add(FileA); }
+        _device!.SdCardFiles = Listing(FileA);
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+        Assert.Equal(!changes, Assert.Single(vm.DeviceFiles).IsImported);
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        Assert.Equal(changes ? [FileA] : [], _downloads);
+        Assert.Equal(changes ? [2000L, 2002L] : [2000L], Stored().Select(s => s.SampleCount!.Value).Order());
+        Assert.True(Assert.Single(vm.DeviceFiles).IsImported);
+    }
+
+    /// <summary>Some firmware lists no sizes. The app then cannot know that the log is the one it has.</summary>
+    [Fact]
+    public async Task A_log_with_no_size_in_the_list_is_never_marked()
+    {
+        _listsSizes = false;
+        var vm = await Pane(FileA);
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal(SessionStatus.Complete, Assert.Single(Stored()).Status);
+        Assert.False(vm.DeviceFiles[0].IsImported);
     }
 
     [Fact]
@@ -310,13 +359,7 @@ public sealed class ImportedLogMarkTests : IDisposable
     {
         _device = new RecordingStreamingDevice(Serial)
         {
-            SdCardFiles = [.. paths.Select((path, i) => new SdCardFile
-            {
-                FileName = Path.GetFileName(path),
-                RelativePath = path,
-                // Core reads it from the name.
-                CreatedDate = path == NoTime ? DateTime.MinValue : StartA.AddHours(i),
-            })],
+            SdCardFiles = Listing(paths),
             SdCardConfiguration = new SdCardDeviceConfiguration
             {
                 AnalogPortCount = 2,
@@ -334,7 +377,7 @@ public sealed class ImportedLogMarkTests : IDisposable
             {
                 _downloads.Add(name);
                 var file = Path.Combine(_directory, Guid.NewGuid().ToString("N") + ".csv");
-                File.WriteAllText(file, Log(damaged: _damaged.Contains(name))[..^(_cut.Contains(name) ? 6 : 0)], Encoding.ASCII);
+                File.WriteAllText(file, Log(damaged: _damaged.Contains(name), longer: _longer.Contains(name))[..^(_cut.Contains(name) ? 6 : 0)], Encoding.ASCII);
                 return Task.FromResult(new SdCardDownloadResult
                 {
                     FileName = name, SizeInBytes = new FileInfo(file).Length, Duration = TimeSpan.Zero, FilePath = file,
@@ -352,11 +395,26 @@ public sealed class ImportedLogMarkTests : IDisposable
         return vm;
     }
 
-    /// <summary>A log of 2 channels. A damaged one has a row that no board writes, after the first stored batch.</summary>
-    private static string Log(bool damaged)
+    /// <summary>What the board lists: the sizes that <see cref="Log"/> has when it is whole.</summary>
+    private List<SdCardFile> Listing(params string[] paths) => [.. paths.Select((path, i) => new SdCardFile
+    {
+        FileName = Path.GetFileName(path),
+        RelativePath = path,
+        // Core reads it from the name.
+        CreatedDate = path == NoTime ? DateTime.MinValue : StartA.AddHours(i),
+        SizeInBytes = _listsSizes ? Log(damaged: false, _longer.Contains(path)).Length : null,
+    })];
+
+    /// <summary>The size of a whole log.</summary>
+    private static long LogBytes { get; } = Log(damaged: false).Length;
+
+    /// <summary>
+    /// A log of 2 channels. A damaged one has a row that no board writes, after the first stored batch. A longer one has one row more.
+    /// </summary>
+    private static string Log(bool damaged, bool longer = false)
     {
         var csv = new StringBuilder("# Device: Nyquist 1\n# Timestamp Tick Rate: 50000000 Hz\nain0_ts,ain0_val,ain1_ts,ain1_val\n");
-        for (var i = 0; i < 1000; i++)
+        for (var i = 0; i < (longer ? 1001 : 1000); i++)
         {
             var ticks = (i + 1) * 4_200_000L;
             csv.Append(ticks).Append(damaged && i == 700 ? ",0.123," : $",{i},").Append(ticks).Append(',').Append(i + 1).Append('\n');

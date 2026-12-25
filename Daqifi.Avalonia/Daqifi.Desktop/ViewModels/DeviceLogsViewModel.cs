@@ -1096,7 +1096,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         {
             var imported = await Task.Run(
                 () => new ImportedSessionStore(database, _logger).CompleteImportsFrom(device.DeviceSerialNo));
-            rows.ForEach(row => row.IsImported = imported.Contains((row.RelativePath, row.CreatedDate)));
+            // Not without a size: the log can have changed since the import.
+            rows.ForEach(row => row.IsImported =
+                row.SizeInBytes is { } bytes && imported.Contains((row.RelativePath, row.CreatedDate, bytes)));
         }
         catch (Exception ex)
         {
