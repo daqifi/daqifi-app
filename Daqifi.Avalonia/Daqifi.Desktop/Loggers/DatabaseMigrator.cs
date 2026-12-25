@@ -1408,6 +1408,9 @@ public static class DatabaseMigrator
         return pending.Any();
     }
 
+    /// <summary>What a backup must leave free, for the migration and the start of the app after it.</summary>
+    internal const long SpaceForTheMigration = 64L << 20;
+
     /// <summary>
     /// Creates a backup copy of the SQLite database before applying migrations.
     /// </summary>
@@ -1416,11 +1419,19 @@ public static class DatabaseMigrator
     /// in "-wal" rather than the main file, and a checkpoint cannot always move them (another
     /// connection's read snapshot stops it). The backup API reads through the WAL, so the backup
     /// always holds every committed row.
+    /// <para>
+    /// The backup is as large as the database. On a disk without that space it would take what is left,
+    /// and then the migration has none and the app cannot start. So there is no backup then, and a backup that fails
+    /// leaves no part of itself.
+    /// </para>
     /// </remarks>
+    /// <param name="databasePath">Full path to the SQLite database file.</param>
+    /// <param name="freeSpace">Free bytes on the drive holding a path. Replaceable in tests.</param>
     /// <returns>The backup file path, or null if no backup was created.</returns>
     // @port: Daqifi.Desktop.Logger.DatabaseMigrator.BackupDatabase
-    private static string BackupDatabase(string databasePath)
+    internal static string? BackupDatabase(string databasePath, Func<string, long>? freeSpace = null)
     {
+        string? backupPath = null;
         try
         {
             if (!File.Exists(databasePath))
@@ -1428,9 +1439,19 @@ public static class DatabaseMigrator
                 return null;
             }
 
+            var log = new FileInfo(databasePath + "-wal");
+            var needed = new FileInfo(databasePath).Length + (log.Exists ? log.Length : 0) + SpaceForTheMigration;
+            var free = (freeSpace ?? DiskSpace.DiskSpaceMonitor.GetAvailableFreeSpaceForPath)(databasePath);
+            if (free < needed)
+            {
+                AppLogger.Instance.Warning(
+                    $"No backup of '{databasePath}' before the migration: it needs {needed} bytes and the disk has {free} free.");
+                return null;
+            }
+
             // A new name for each attempt, so a retry never replaces the copy that an earlier failed
             // attempt kept: that one can be the only copy from before the update (#740).
-            var backupPath = $"{databasePath}.migration-backup-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}";
+            backupPath = $"{databasePath}.migration-backup-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}";
 
             using var source = new SqliteConnection(UnpooledConnectionString(databasePath));
             using var destination = new SqliteConnection(UnpooledConnectionString(backupPath));
@@ -1441,7 +1462,11 @@ public static class DatabaseMigrator
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Error(ex, "Failed to back up database before migration");
+            AppLogger.Instance.Error(ex, $"Failed to back up '{databasePath}' before migration");
+
+            // This attempt made both, and no other one uses the name.
+            CleanupBackup(backupPath);
+            CleanupBackup(backupPath is null ? null : backupPath + "-journal");
             return null;
         }
     }
@@ -1450,7 +1475,7 @@ public static class DatabaseMigrator
     /// Removes the backup file after a successful migration.
     /// </summary>
     // @port: Daqifi.Desktop.Logger.DatabaseMigrator.CleanupBackup
-    private static void CleanupBackup(string backupPath)
+    private static void CleanupBackup(string? backupPath)
     {
         try
         {
@@ -1461,7 +1486,7 @@ public static class DatabaseMigrator
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Error(ex, "Failed to delete migration backup file");
+            AppLogger.Instance.Error(ex, $"Failed to delete migration backup file '{backupPath}'");
         }
     }
 
