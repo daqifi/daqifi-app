@@ -70,6 +70,7 @@ public sealed class StartOffUiThreadTests : IDisposable
         try { _uiThread.PumpUntil(() => !_viewModel.IsStartingRun); } catch { /* best-effort cleanup */ }
         try { _viewModel.IsLogging = false; } catch { /* best-effort cleanup */ }
         try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
+        LoggingManager.Instance.CurrentMode = Daqifi.Desktop.Models.LoggingMode.Stream;
         _viewModel.Dispose();
     }
 

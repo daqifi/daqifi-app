@@ -79,6 +79,23 @@ public sealed class MobileShellDisconnectTests : IDisposable
         Assert.False(_shell.DisconnectCommand.CanExecute(null));
     }
 
+    /// <summary>
+    /// The link can drop between the end of the connect and the moment the shell subscribes to the
+    /// device. The device reports the loss once, so the shell showed "Connected" until a Disconnect.
+    /// </summary>
+    [Fact]
+    public void A_device_whose_link_dropped_before_the_shell_had_it_is_a_lost_connection()
+    {
+        _core.Disconnect();
+        Assert.False(_device.IsConnected);
+
+        _device.AdoptInto(_shell);
+
+        Assert.False(_shell.IsConnected);
+        Assert.StartsWith("Lost connection to Nyquist 1 E898", _shell.Status);
+        Assert.DoesNotContain(_device, ConnectionManager.Instance.ConnectedDevices);
+    }
+
     [Fact]
     public void The_device_bar_names_the_connected_device_and_is_cleared_by_disconnect()
     {

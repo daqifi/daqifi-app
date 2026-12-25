@@ -55,6 +55,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     private readonly IAppLogger _logger;
     private readonly SdCardLogChannelStore _channelStore;
     private readonly ImportedSessionStore _sessions;
+    private readonly IDbContextFactory<LoggingContext> _loggingContext;
 
     /// <inheritdoc cref="SdCardFileDownloader.DefaultStallTimeout"/>
     internal static readonly TimeSpan DOWNLOAD_STALL_TIMEOUT = SdCardFileDownloader.DefaultStallTimeout;
@@ -86,6 +87,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         _downloader = new SdCardFileDownloader(_logger, downloadStallTimeout);
         _channelStore = channelStore ?? SdCardLogChannelStore.Default;
         _sessions = new ImportedSessionStore(loggingContext, _logger);
+        _loggingContext = loggingContext;
     }
 
     /// <summary>
@@ -872,9 +874,10 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         {
             _logger.Warning(ex, $"{context}. {parseFailure.Details}");
         }
-        else if (SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { IsExpectedDeviceCondition: true } diskFull)
+        else if (SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { IsExpectedDeviceCondition: true })
         {
-            _logger.Warning(ex, $"{context}. {diskFull.Guidance}");
+            // Not the guidance for the user: it names a computer, and this code runs on a phone too.
+            _logger.Warning(ex, $"{context}. The local storage is full.");
         }
         else
         {
