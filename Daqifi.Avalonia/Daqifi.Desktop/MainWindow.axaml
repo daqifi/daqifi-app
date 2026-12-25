@@ -472,7 +472,7 @@
                                                          Content="SEMICOLON  ;"
                                                          IsChecked="{Binding AppSettings.IsSemicolonDelimiter, Mode=TwoWay}"
                                                          Theme="{StaticResource SegmentedToggle}"
-                                                         ToolTip.Tip="Use when locale treats comma as decimal separator."/>
+                                                         ToolTip.Tip="For a spreadsheet that separates columns with a semicolon. Numbers keep a decimal point (3.142), so select the point as decimal separator when you import the file."/>
                                         </Grid>
                                     </Border>
                                 </StackPanel>

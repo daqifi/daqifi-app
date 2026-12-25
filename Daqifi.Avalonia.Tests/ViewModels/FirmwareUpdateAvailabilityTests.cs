@@ -602,6 +602,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
         public string FirmwareUpdateStatusText { set => _shell.FirmwareUpdateStatusText = value; }
         public ObservableCollection<Notifications> Notifications => _shell.Notifications;
         public IStreamingDevice? DeviceBeingUpdated { set { } }
+        public bool RefusedDuringSdCardTransfer() => false;
         public void ShowFirmwareError(string message) { }
         public void ShowFirmwareUpdateSucceeded(string message) { }
         // The version check never asks for a write; refuse if anything does.
