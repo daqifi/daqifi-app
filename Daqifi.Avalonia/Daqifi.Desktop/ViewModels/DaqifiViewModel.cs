@@ -650,6 +650,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                     // #1181: a recording that a crash cut looks like any other in the list.
                     RecordingMarker.ReportCut(GetLoggingContextFactory(), AddAppNotification);
 
+                    // After the list above, which writes on this thread: lets the purge that App started
+                    // rewrite a database from before #1039, when nothing writes.
+                    _ = DeletedSamplePurge.Request(GetLoggingContextFactory(), _appLogger,
+                        new DeletedSamplePurge.IdleStore(_sessionStore, () => LoggingManager.IsAppWritingSession));
+
                     // Firewall configuration requires administrator rights. Only attempt it
                     // on an elevated, non-test launch (production). Un-elevated runs (the UI
                     // test harness or a normal non-admin Debug launch) cannot change firewall

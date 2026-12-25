@@ -130,6 +130,11 @@ DELETE ALL from working at the same time. The phone deletes the rows. Its gate
 (`SessionStoreGate.Phone`) stops "Delete all" during an import, and the delete of the session that the
 import writes.
 
+A delete of one session removes its row at once. `DeletedSamplePurge` removes the samples in the
+background, and then `FreePages` gives the space back to the disk in small steps. A database from an
+earlier version needs one rewrite before that (`DatabaseMigrator.EnableIncrementalVacuum`). The rewrite
+runs only when nothing records or imports, and it stops when something wants to write.
+
 ## Settings, profiles and files
 
 `AppDataPaths.DataDirectory` is the only source for the data folder. The default is the `DAQiFi`

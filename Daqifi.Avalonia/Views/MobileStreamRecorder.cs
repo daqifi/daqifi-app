@@ -88,6 +88,14 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
     private readonly Func<IDbContextFactory<LoggingContext>> _contexts;
     private readonly Func<IDbContextFactory<LoggingContext>, DatabaseLogger> _createLogger;
     private readonly TimeSpan _commitWait;
+    private readonly SessionStoreGate _sessionStore;
+
+    /// <summary>
+    /// What a start says while a rewrite after a delete writes its result (#1039). The caller adds what
+    /// happened to the stream.
+    /// </summary>
+    internal const string WaitsForDeleteMessage =
+        "Recording could not start: DAQiFi is finishing a delete. Try again in a few seconds.";
 
     /// <summary>The app's recorder, over the process-wide manager and database.</summary>
     public LoggingManagerStreamRecorder()
@@ -95,7 +103,8 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
             static () => LoggingManager.Instance,
             static () => Daqifi.Desktop.App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>(),
             static contexts => new DatabaseLogger(contexts),
-            TimeSpan.FromSeconds(15))
+            TimeSpan.FromSeconds(15),
+            SessionStoreGate.Phone)
     {
     }
 
@@ -106,16 +115,28 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
         Func<LoggingManager> manager,
         Func<IDbContextFactory<LoggingContext>> contexts,
         Func<IDbContextFactory<LoggingContext>, DatabaseLogger> createLogger,
-        TimeSpan commitWait)
+        TimeSpan commitWait,
+        SessionStoreGate? sessionStore = null)
     {
         _manager = manager;
         _contexts = contexts;
         _createLogger = createLogger;
         _commitWait = commitWait;
+        _sessionStore = sessionStore ?? new SessionStoreGate();
     }
 
     public string? Start(IReadOnlyList<IChannel> channels)
     {
+        // The session row is saved below, on this thread. The claim stops a rewrite of the database
+        // (#1039). One that cannot stop any more would hold the UI here for seconds, so the start
+        // refuses. The claim ends when the session is open: from then on Active is true, and no
+        // rewrite starts.
+        using var store = _sessionStore.TryBeginRecordingStart();
+        if (store is null)
+        {
+            return WaitsForDeleteMessage;
+        }
+
         try
         {
             var manager = _manager();

@@ -752,6 +752,13 @@ public partial class LoggingManager : ObservableObject
     public bool IsSavingSession =>
         Volatile.Read(ref _sessionsBeingSaved) > 0 || HasUnsavedSamples;
 
+    /// <summary>
+    /// True while the app's manager records, or saves a recording that stopped. Does not make the
+    /// manager when nothing needed it yet, so the start-up can ask on any thread (#1039).
+    /// </summary>
+    internal static bool IsAppWritingSession =>
+        Volatile.Read(ref _instance) is { } app && (app.IsRecording || app.IsSavingSession);
+
     /// <summary>True while samples are not in the database yet. They are lost if the process ends now.</summary>
     internal bool HasUnsavedSamples =>
         Loggers?.OfType<DatabaseLogger>().Any(l => l.HasUnsavedSamples) == true;
@@ -1597,6 +1604,9 @@ public partial class LoggingManager : ObservableObject
         LoggingSession session, string? name, CancellationToken cancellationToken = default)
     {
         await using var context = await _loggingContext.CreateDbContextAsync(cancellationToken);
+
+        // The write below runs on the caller's thread, the UI thread, so it must not wait there (#1039).
+        await DeletedSamplePurge.StopRewrite(context.Database.GetDbConnection().DataSource).WaitAsync(cancellationToken);
         var stored = string.IsNullOrWhiteSpace(name) ? string.Empty : name;
         await context.Sessions
             .Where(s => s.ID == session.ID && s.RecordingId != null && s.RecordingId == session.RecordingId)
