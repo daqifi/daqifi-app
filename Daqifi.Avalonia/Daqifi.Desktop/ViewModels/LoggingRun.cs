@@ -168,9 +168,13 @@ internal sealed partial class LoggingRun(
         host.ReportClosedRecording(closingRecording);
 
         DiskSpace?.StopMonitoring();
+        // Before EndRunState, which clears the list.
+        var toStop = connectedDevices
+            .Where(device => !_leftOutForUpdate.Exists(leftOut => ConnectionManager.IsSameBoard(leftOut, device)))
+            .ToList();
         EndRunState();
 
-        var stop = LoggingFleet.Stop(connectedDevices, logger);
+        var stop = LoggingFleet.Stop(toStop, logger);
         LastStopRefused = stop.AnyRefused;
 
         // A DEVICE LOGS list the device refused while it streamed can be listed now (#780).
@@ -305,6 +309,11 @@ internal sealed partial class LoggingRun(
     private void FinishStart(FleetCommandResult start)
     {
         loggingDevices.TakeSdStates(start);
+        // A REC during a preview can start a board that the preview left out.
+        _leftOutForUpdate.RemoveAll(leftOut => start.Succeeded.Any(device => ConnectionManager.IsSameBoard(leftOut, device)));
+        _leftOutForUpdate.AddRange(start.Refusals
+            .Where(refusal => refusal.Exception is FirmwareUpdateRunsException)
+            .Select(refusal => refusal.Device));
 
         // Nothing anywhere is recording, so this is not a session — unwind it exactly the
         // way a failed session row does in BeginStart, rather than leaving the toggle ON over a
@@ -536,10 +545,19 @@ internal sealed partial class LoggingRun(
     /// </summary>
     private readonly HashSet<IStreamingDevice> _runDevices = new(ReferenceComparer<IStreamingDevice>.Instance);
 
+    /// <summary>
+    /// The devices that this run left out because their firmware was being updated. The stop of the
+    /// run does not go to them, also when the update has ended: Core sends the stop of an SD card log
+    /// to a device that has started none, and that changes its storage and its stream routing. Compare
+    /// with <see cref="ConnectionManager.IsSameBoard"/>: a board that is plugged in again has a new object.
+    /// </summary>
+    private readonly List<IStreamingDevice> _leftOutForUpdate = [];
+
     /// <summary>Clears the state of the run. Every path that ends a run calls it.</summary>
     private void EndRunState()
     {
         _runDevices.Clear();
+        _leftOutForUpdate.Clear();
         _isPreview = false;
         _recordingReturnsToPreview = false;
         PreviewWaitsForInput = false;
