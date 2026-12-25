@@ -63,6 +63,8 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
             core.Dispose();
             transport.Dispose();
         }
+        // A log to the device puts the shared manager in the SD card mode, and its end does not change that.
+        LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
     }
 
     /// <summary>The issue's steps: AI0 and AI3, Disconnect, Connect. The same two come back, and only they go to the board.</summary>

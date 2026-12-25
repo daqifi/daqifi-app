@@ -47,6 +47,34 @@ public static class FirmwareUpdateMessages
     };
 
     /// <summary>
+    /// What the user is told after a canceled update that Core had already started on the device. The
+    /// drawer's update and the bootloader dialog both show it.
+    /// </summary>
+    /// <param name="condition">
+    /// What the flash holds, from the last state event of the run
+    /// (<see cref="FirmwareUpdateStateChangedEventArgs.FlashCondition"/>). A canceled run throws
+    /// <see cref="OperationCanceledException"/>, which has no condition and no recovery guidance, so
+    /// Core gives no text for the user here.
+    /// </param>
+    public static string UpdateCanceled(Pic32FlashCondition condition) => condition switch
+    {
+        Pic32FlashCondition.ProgrammedNotConfirmed =>
+            "The new firmware was already installed when you canceled the update. If the device is not in " +
+            "the list of devices, power-cycle it (unplug and replug its USB cable), then connect it again.",
+        Pic32FlashCondition.NotChanged =>
+            "The firmware update was canceled. The firmware on the device did not change, but the device can " +
+            "still be in firmware mode. To use it again, power-cycle it (unplug and replug its USB cable), " +
+            "then connect it again.",
+        Pic32FlashCondition.CleanBootloader =>
+            "The firmware update was canceled after the old firmware was erased, so the device has no " +
+            "firmware now. It stays in firmware mode. Install the firmware again from the Firmware tab of " +
+            "the connection window.",
+        _ =>
+            "The firmware update was canceled, and the firmware on the device can be incomplete. Install the " +
+            "firmware again from the Firmware tab of the connection window.",
+    };
+
+    /// <summary>
     /// The text of the success dialog: it names the device, the version the device reports after
     /// its restart, and the version it had before.
     /// </summary>
@@ -85,6 +113,27 @@ public static class FirmwareUpdateMessages
         "The WiFi module firmware was not updated, because the app could not get its firmware package or " +
         "could not reach the device. To update the WiFi module too, make sure that the computer is " +
         "connected to the internet and the device is connected, then start the update again.";
+
+    /// <summary>
+    /// The paragraph after <see cref="UpdateSucceeded"/> when the user canceled the WiFi step of an
+    /// automatic update: what the WiFi module has now.
+    /// </summary>
+    /// <param name="reached">
+    /// The last step that the flash of the module reached; <c>null</c> when it had not started to write.
+    /// </param>
+    internal static string WifiModuleStepCanceled(FirmwareUpdateState? reached) => reached switch
+    {
+        FirmwareUpdateState.ReconnectingAfterFlash =>
+            "The firmware of the WiFi module was already installed when you canceled the update. If the device " +
+            "does not connect, power-cycle it (unplug and replug its USB cable).",
+        FirmwareUpdateState.Programming =>
+            "You canceled the update while the app wrote the firmware of the WiFi module, so that firmware can " +
+            "be incomplete. Power-cycle the device (unplug and replug its USB cable), connect it again, then " +
+            "start the update again.",
+        _ =>
+            "You canceled the update before the app wrote the firmware of the WiFi module, so that firmware did " +
+            "not change.",
+    };
 
     /// <summary>
     /// What the user is told about the WiFi settings after an update when the app does not know

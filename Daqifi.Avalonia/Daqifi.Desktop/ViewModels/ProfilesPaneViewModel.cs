@@ -184,8 +184,8 @@ public partial class ProfilesPaneViewModel : ObservableObject
     public bool HasDrawerError => !string.IsNullOrEmpty(DrawerError);
 
     /// <summary>
-    /// The answer to a tap is at the top of the drawer: its error, or the profile it shows now. The
-    /// phone scrolls there, because the buttons are at the end of the same page. An event, because the
+    /// The answer to a tap is at the top of the drawer: its error, or the profile it shows now. Both
+    /// heads scroll there, because the buttons are at the end of the same page. An event, because the
     /// same refusal again, or EDIT on the open profile again, changes no property.
     /// </summary>
     // Downstream-only: no upstream counterpart.

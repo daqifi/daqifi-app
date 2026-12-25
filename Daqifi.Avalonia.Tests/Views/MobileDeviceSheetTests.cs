@@ -77,6 +77,12 @@ public sealed class MobileDeviceSheetTests : IDisposable
     {
         MobileUsbConnector.Current = _usbConnectorBefore;
         _shell.Dispose();
+        // A log to the device puts the shared manager in the SD card mode, and its end does not change
+        // that. This class starts no app host, so there is a manager only when an earlier class did.
+        if (Daqifi.Desktop.App.ServiceProvider is not null)
+        {
+            Daqifi.Desktop.Logger.LoggingManager.Instance.CurrentMode = Daqifi.Desktop.Models.LoggingMode.Stream;
+        }
         _transport.CloseStream();
         _core.Dispose();
         _transport.Dispose();
