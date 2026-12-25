@@ -35,11 +35,12 @@ internal static class OldRecordings
     private static readonly Dictionary<string, (CancellationTokenSource Cancel, Task Task)> Running = new(StringComparer.Ordinal);
 
     /// <summary>Starts it when the settings file says so. Never throws.</summary>
-    internal static void StartIfTurnedOn(IDbContextFactory<LoggingContext> contexts, IAppLogger logger)
+    internal static void StartIfTurnedOn(IDbContextFactory<LoggingContext> contexts, IAppLogger logger, DaqifiSettings? settings = null)
     {
         try
         {
-            if (!DaqifiSettings.Instance.CompactRecordings || !DaqifiSettings.Instance.ConvertOldRecordings)
+            settings ??= DaqifiSettings.Instance;
+            if (!settings.CompactRecordings || !settings.ConvertOldRecordings)
             {
                 _ = Task.Run(() => RemoveCopies(contexts, logger));
                 return;
@@ -131,6 +132,12 @@ internal static class OldRecordings
         var (converted, failed) = (0, 0);
         var toConvert = ToConvert(contexts);
         bool? isSound = null;
+        if (toConvert.Count > 0)
+        {
+            // The start of the app asks for this too. Its rewrite of a large database (#1039) can hold the write lock for minutes.
+            await DeletedSamplePurge.Request(contexts, logger).WaitAsync(cancellationToken);
+        }
+
         while (toConvert.Count > 0 && isSound is null)
         {
             while (mustWait()) { await Task.Delay(LookInterval, cancellationToken); }

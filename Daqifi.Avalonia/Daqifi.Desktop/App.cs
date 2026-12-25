@@ -454,7 +454,8 @@ public static class App
     /// </summary>
     /// <param name="contexts">The contexts of the database, without the wait for this method.</param>
     /// <param name="databasePath">The database file: <see cref="DatabasePath"/> in the app.</param>
-    internal static void PrepareMobileDatabase(IDbContextFactory<LoggingContext> contexts, string databasePath)
+    /// <param name="settings">For a test. The app uses <see cref="Models.DaqifiSettings.Instance"/>.</param>
+    internal static void PrepareMobileDatabase(IDbContextFactory<LoggingContext> contexts, string databasePath, Models.DaqifiSettings? settings = null)
     {
         try
         {
@@ -495,7 +496,7 @@ public static class App
             DatabaseMigrator.EnableWriteAheadLog(databasePath);
             DeletedSamplePurge.Request(contexts, AppLogger.Instance,
                 new DeletedSamplePurge.IdleStore(SessionStoreGate.Phone, () => LoggingManager.IsAppWritingSession));
-            OldRecordings.StartIfTurnedOn(contexts, AppLogger.Instance);
+            OldRecordings.StartIfTurnedOn(contexts, AppLogger.Instance, settings);
             StartupTimeline.Mark("database migrated");
         }
         catch (Exception ex)
