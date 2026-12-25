@@ -288,6 +288,7 @@ public class BootloaderWatcherFlashStateTests
     private sealed class FakeDiscovery : IBootloaderDiscovery
     {
         public event EventHandler<BootloaderDiscoveredEventArgs>? BootloaderDiscovered;
+        public event EventHandler<string>? BootloaderLost { add { } remove { } }
 
         public bool IsRunning { get; private set; }
 

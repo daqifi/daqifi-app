@@ -521,7 +521,8 @@
                     </Grid>
 
                     <!-- Drawer body (scrollable) -->
-                    <ScrollViewer Grid.Row="1"
+                    <ScrollViewer x:Name="ProfileDrawerScroll"
+                                  Grid.Row="1"
                                   VerticalScrollBarVisibility="Auto"
                                   Padding="22,0,22,24">
                         <StackPanel>
