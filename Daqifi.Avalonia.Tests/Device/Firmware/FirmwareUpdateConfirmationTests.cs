@@ -716,6 +716,37 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
     }
 
     /// <summary>
+    /// UPDATE during an import from the SD card opened the prompt, which said nothing about the import,
+    /// and a "yes" restarted the device in the middle of it. Now it is refused with the reason, and
+    /// works again when the import ends.
+    /// </summary>
+    [Fact]
+    public async Task Update_during_an_sd_card_import_opens_no_prompt_on_the_real_view_model()
+    {
+        var shell = ShellOnDevicesTab();
+        shell.Firmware.FirmwareFilePath = FirmwareFile();
+        using var deviceLogs = new DeviceLogsViewModel(new RecordingAppLogger(), importer: null);
+        // The app creates the pane only in a started host; a test puts one in place.
+        typeof(DaqifiViewModel).GetProperty(nameof(DaqifiViewModel.DeviceLogsViewModel))!.SetValue(shell, deviceLogs);
+
+        deviceLogs.BeginCancellableBusy(); // as IMPORT ALL does
+        var refused = shell.Firmware.UploadFirmwareCommand.ExecuteAsync(null);
+        var asked = shell.Firmware.FirmwareUpdateConfirm.IsOpen;
+        shell.Firmware.FirmwareUpdateConfirm.NegativeCommand.Execute(null);
+        await refused.WaitAsync(Timeout);
+
+        Assert.False(asked);
+        Assert.Equal(0, _updates.Pic32FlashCount);
+        Assert.Contains(shell.NotificationList, n => n.Message == FirmwareUpdateViewModel.FirmwareLockedBySdCardTransferMessage);
+
+        deviceLogs.EndBusy();
+        var allowed = shell.Firmware.UploadFirmwareCommand.ExecuteAsync(null);
+        Assert.True(shell.Firmware.FirmwareUpdateConfirm.IsOpen);
+        shell.Firmware.FirmwareUpdateConfirm.NegativeCommand.Execute(null);
+        await allowed.WaitAsync(Timeout);
+    }
+
+    /// <summary>
     /// Review of #699: UPDATE checks the run lock only when it is clicked. A run that starts during
     /// the release lookup (here a device that starts logging to its SD card, which the shell hears
     /// through the device's announcement) must end the preparation: the late lookup opens no prompt,

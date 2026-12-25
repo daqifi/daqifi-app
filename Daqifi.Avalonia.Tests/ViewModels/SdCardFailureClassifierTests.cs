@@ -54,6 +54,28 @@ public class SdCardFailureClassifierTests
 
     #endregion
 
+    #region A busy card
+
+    /// <summary>
+    /// A download that was given up while a read hung holds the card until a new connect. Core uses
+    /// one type for that and for a log that runs, and the text only said "Stop logging, wait a
+    /// moment, and try again": no log runs, and no wait of that length helps.
+    /// </summary>
+    [Fact]
+    public void A_busy_card_names_the_reconnect_that_a_given_up_download_needs()
+    {
+        var failure = SdCardFailureClassifier.Classify(new SdCardBusyException(
+            "A previous SD card download is still in flight, or was abandoned after timing out."));
+
+        Assert.EndsWith("disconnect the device and connect it again.", failure.Guidance, StringComparison.Ordinal);
+        // The same type means a log that runs, too, and that needs no reconnect: the stop comes first.
+        Assert.Contains("stop the log", failure.Guidance, StringComparison.Ordinal);
+        Assert.True(failure.IsExpectedDeviceCondition);
+        Assert.True(failure.IsCardUnavailable);
+    }
+
+    #endregion
+
     #region A missing file is not a damaged card
 
     /// <summary>
