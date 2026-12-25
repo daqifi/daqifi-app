@@ -30,7 +30,7 @@ public sealed class AndroidUsbConnector : IMobileUsbConnector
         _usbManager is not null && UsbDeviceConnector.FindDaqifiDevice(_usbManager) is not null;
 
     public async Task<UsbConnectResult> ConnectAsync(
-        Func<OtherProgramUse, CancellationToken, Task<bool>> askToTakeOver)
+        Func<TakeOverQuestion, CancellationToken, Task<bool>> askToTakeOver)
     {
         if (_usbManager is null)
         {

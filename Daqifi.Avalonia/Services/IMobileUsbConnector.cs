@@ -73,7 +73,7 @@ public interface IMobileUsbConnector
     /// status message for the caller to surface — never throws.
     /// </summary>
     /// <param name="askToTakeOver">See <see cref="AbstractStreamingDevice.AskToTakeOver"/>.</param>
-    Task<UsbConnectResult> ConnectAsync(Func<OtherProgramUse, CancellationToken, Task<bool>> askToTakeOver);
+    Task<UsbConnectResult> ConnectAsync(Func<TakeOverQuestion, CancellationToken, Task<bool>> askToTakeOver);
 }
 
 /// <summary>
@@ -125,7 +125,7 @@ public static class MobileUsbConnector
 
     /// <inheritdoc cref="IMobileUsbConnector.ConnectAsync"/>
     public static Task<UsbConnectResult> ConnectAsync(
-        Func<OtherProgramUse, CancellationToken, Task<bool>> askToTakeOver) =>
+        Func<TakeOverQuestion, CancellationToken, Task<bool>> askToTakeOver) =>
         Current?.ConnectAsync(askToTakeOver)
         ?? Task.FromResult(new UsbConnectResult(null, "USB is not available on this platform."));
 }

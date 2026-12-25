@@ -174,6 +174,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// </summary>
     private Func<IStreamingDevice, Task<ConnectionAttemptResult>> _connectDevice;
 
+    /// <summary>Asks the user before a take-over. A field for the same reason: a test has no window to ask in.</summary>
+    private Func<TakeOverQuestion, CancellationToken, Task<bool>> _askToTakeOver;
+
     private Func<string, bool> _isPortAvailable = IsPortAvailable;
 
     /// <summary>Where the last manual IP address and COM port that connected are kept.</summary>
@@ -465,9 +468,10 @@ public partial class ConnectionDialogViewModel : ObservableObject
         _dialogService = dialogService;
         _watcher = watcher;
         _connectionManager = connectionManager ?? ConnectionManager.Instance;
+        _askToTakeOver = AskToTakeOverAsync;
         _connectDevice = device =>
         {
-            if (device is AbstractStreamingDevice board) { board.AskToTakeOver = AskToTakeOverAsync; }
+            if (device is AbstractStreamingDevice board) { board.AskToTakeOver = _askToTakeOver; }
             return _connectionManager.Connect(device);
         };
         _connectedSerialPorts = () =>
@@ -1690,16 +1694,15 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
     /// <summary>Asks before a connect takes over a board that is in use. Cancel is the default answer.</summary>
     /// <remarks>
-    /// The question is modal to the connect dialog, so no second connect can start behind it. The text
-    /// of the dialog names the device that connects now.
+    /// The question is modal to the connect dialog, so no second connect can start behind it.
     /// </remarks>
-    private Task<bool> AskToTakeOverAsync(OtherProgramUse use, CancellationToken linkLost) =>
+    private Task<bool> AskToTakeOverAsync(TakeOverQuestion question, CancellationToken linkLost) =>
         TakeOverQuestion.AskOnUiThreadAsync(action => UiThread.Post(action), async () =>
         {
             if (linkLost.IsCancellationRequested || FindOwnerWindow() is not { } owner) { return false; }
 
             var dialog = new MessageDialog(
-                TakeOverQuestion.TextFor(use), TakeOverQuestion.Title,
+                question.Text, TakeOverQuestion.Title,
                 MessageBoxButton.OKCancel, MessageBoxImage.Question, okLabel: "Take Over");
             await using var close = linkLost.Register(() => UiThread.Post(() =>
             {

@@ -129,7 +129,7 @@ public sealed class MobileUsbAvailabilityTests : IDisposable
     {
         public bool IsDeviceAttached => false;
 
-        public Task<UsbConnectResult> ConnectAsync(Func<OtherProgramUse, CancellationToken, Task<bool>> askToTakeOver) =>
+        public Task<UsbConnectResult> ConnectAsync(Func<TakeOverQuestion, CancellationToken, Task<bool>> askToTakeOver) =>
             Task.FromResult(new UsbConnectResult(null, "stub"));
     }
 }

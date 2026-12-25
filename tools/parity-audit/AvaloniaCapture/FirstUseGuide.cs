@@ -128,6 +128,6 @@ internal static partial class AvaloniaCapture
     private sealed class NoUsb : IMobileUsbConnector
     {
         public bool IsDeviceAttached => false;
-        public Task<UsbConnectResult> ConnectAsync(Func<OtherProgramUse, CancellationToken, Task<bool>> askToTakeOver) => throw new NotSupportedException();
+        public Task<UsbConnectResult> ConnectAsync(Func<TakeOverQuestion, CancellationToken, Task<bool>> askToTakeOver) => throw new NotSupportedException();
     }
 }

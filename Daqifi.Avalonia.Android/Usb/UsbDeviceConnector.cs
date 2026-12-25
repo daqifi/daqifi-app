@@ -150,7 +150,7 @@ public static class UsbDeviceConnector
         Context context,
         UsbManager manager,
         UsbDevice device,
-        Func<OtherProgramUse, CancellationToken, Task<bool>> askToTakeOver,
+        Func<TakeOverQuestion, CancellationToken, Task<bool>> askToTakeOver,
         string? displayName = null,
         CancellationToken cancellationToken = default)
     {

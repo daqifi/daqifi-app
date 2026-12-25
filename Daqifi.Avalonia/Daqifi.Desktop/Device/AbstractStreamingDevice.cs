@@ -722,6 +722,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         LastConnectError = null;
         LastConnectOpenedLink = false;
+        // Now, and not at the question: that can come later, and the status of the board can change its name.
+        var boardName = TakeOverQuestion.NameOf(this);
 
         // A new session: its cleanup releases on the calling thread again (#890). And it must not
         // open the link while a release of the same endpoint still runs on the pool, from this
@@ -764,7 +766,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             InitializeProtocolHandler();
 
             // Nothing before this line changes the board. The initialization below stops any stream.
-            TakeBoardWithConsent(coreDevice);
+            TakeBoardWithConsent(coreDevice, boardName);
 
             // Blocking on Core's async initialization is safe because Connect() is invoked
             // from Task.Run by ConnectionManager (see remarks).

@@ -40,7 +40,7 @@ public sealed class MobileTakeOverQuestionTests : IDisposable
         await _opened.Task.WaitAsync(HangGuard);
         var question = _shell.TakeOverQuestionOverlay;
         Assert.Equal("This board is in use", question.Title);
-        Assert.Equal(text, question.Message);
+        Assert.Equal("DAQiFi device (127.0.0.1)\n" + text, question.Message);
         Assert.Equal("TAKE OVER", question.AffirmativeLabel);
         Assert.False(_shell.ConnectUsbCommand.CanExecute(null), "A second connect can start behind the question.");
 
@@ -50,6 +50,46 @@ public sealed class MobileTakeOverQuestionTests : IDisposable
         Assert.Equal("Connection cancelled.", _shell.Status);
         Assert.False(_shell.IsConnected);
         Assert.Equal([], board.Changes);
+    }
+
+    /// <summary>
+    /// The answer of B is late, and the screen shows A when it comes. The question names B, as it was at
+    /// the tap, and a CANCEL sends nothing to B or to A. The change of the tab in that time is in
+    /// <c>TakeOverNamesTheBoard.cs</c> of AvaloniaCapture: the tabs are not in the view model.
+    /// </summary>
+    [Theory]
+    [InlineData(ConnectionType.Wifi, "0", "Cold room (127.0.0.1)")]
+    [InlineData(ConnectionType.Usb, "1", "Cold room (USB)")]
+    public async Task The_question_names_the_board_that_connects_and_not_the_one_on_the_screen(
+        ConnectionType link, string streamsTo, string name)
+    {
+        var a = new ShellTestDevice("A") { Connected = true, FriendlyName = "Kiln rig", IpAddress = "192.0.2.10", DeviceSerialNo = "521" };
+        IReadOnlyList<string> sentToA = [];
+        using var b = new BoardInUse(link, streamsTo, serial: 522);
+        b.Device.FriendlyName = "Cold room";
+        b.OnAsked = () =>
+        {
+            b.OnAsked = null;
+            b.Device.FriendlyName = "Other name";
+            a.AdoptInto(_shell);
+            sentToA = a.Sent;
+        };
+
+        var connect = ConnectOverUsb(b);
+        await _opened.Task.WaitAsync(HangGuard);
+
+        Assert.Equal("Kiln rig", _shell.ConnectedDeviceName);
+        Assert.Equal(
+            name + "\nAnother program gets data from this board now. If you take over, its stream or recording ends.",
+            _shell.TakeOverQuestionOverlay.Message);
+
+        _shell.TakeOverQuestionOverlay.NegativeCommand.Execute(null);
+        await connect.WaitAsync(HangGuard);
+
+        Assert.Equal([], b.Changes);
+        Assert.Equal(sentToA, a.Sent);
+        Assert.True(_shell.IsConnected);
+        Assert.Equal(0, a.DisconnectCalls);
     }
 
     [Fact]
@@ -121,7 +161,7 @@ public sealed class MobileTakeOverQuestionTests : IDisposable
     {
         public bool IsDeviceAttached => true;
 
-        public async Task<UsbConnectResult> ConnectAsync(Func<OtherProgramUse, CancellationToken, Task<bool>> askToTakeOver)
+        public async Task<UsbConnectResult> ConnectAsync(Func<TakeOverQuestion, CancellationToken, Task<bool>> askToTakeOver)
         {
             board.Device.AskToTakeOver = askToTakeOver;
             return await Task.Run(board.Device.Connect)

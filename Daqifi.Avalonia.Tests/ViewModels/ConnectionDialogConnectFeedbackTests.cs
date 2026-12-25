@@ -164,6 +164,42 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// The answer of the second board is late. In that time the first one is selected and the row of
+    /// the second one changes. Each question must still name the board that it is for.
+    /// </summary>
+    [Fact]
+    public async Task With_several_boards_each_question_names_its_own()
+    {
+        using var first = new BoardInUse(ConnectionType.Wifi, "0", serial: 511);
+        using var second = new BoardInUse(ConnectionType.Wifi, "2", serial: 512);
+        first.Device.FriendlyName = "Kiln rig";
+        second.Device.FriendlyName = "Cold room";
+        using var viewModel = CreateViewModel(realConnect: true);
+        var questions = new List<string>();
+        SetPrivateField(
+            viewModel.Value, "_askToTakeOver", (Func<TakeOverQuestion, CancellationToken, Task<bool>>)((question, _) =>
+            {
+                questions.Add(question.Text);
+                return Task.FromResult(false);
+            }));
+        second.OnAsked = () =>
+        {
+            viewModel.Value.SelectedWiFiDevices.Add((DaqifiStreamingDevice)first.Device);
+            second.Device.FriendlyName = "Other name";
+        };
+
+        await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { first.Device, second.Device });
+
+        Assert.Equal(
+            [
+                "Kiln rig (127.0.0.1)\nAnother program gets data from this board now. If you take over, its stream or recording ends.",
+                "Cold room (127.0.0.1)\nThis board is recording to its SD card. If you take over, that recording ends.",
+            ],
+            questions);
+        Assert.Equal([], first.Changes.Concat(second.Changes));
+    }
+
     /// <summary>The text must not ask for a restart: that would end the stream of another program.</summary>
     [Fact]
     public async Task A_board_that_does_not_say_who_uses_it_gives_the_short_text()

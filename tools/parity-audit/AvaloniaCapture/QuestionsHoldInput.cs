@@ -9,6 +9,7 @@ using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Views;
 using Daqifi.Avalonia.Views.Mobile;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.WiFiDevice;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
@@ -356,11 +357,12 @@ internal static partial class AvaloniaCapture
         }
     }
 
-    private const string TakeOverText =
-        "Another program gets data from this board now. If you take over, its stream or recording ends.";
+    // The longest name that a board accepts.
+    private static readonly TakeOverQuestion LongTakeOver =
+        new(OtherProgramUse.Known, $"{new string('W', FriendlyNameRule.MaxLength)} (192.168.100.200)");
 
     private static void AskToTakeOver(ConfirmOverlayViewModel overlay) =>
-        _ = overlay.ShowAsync("This board is in use", TakeOverText, "TAKE OVER", true);
+        _ = overlay.ShowAsync(TakeOverQuestion.Title, new TakeOverQuestion(OtherProgramUse.Known, "Kiln rig (192.168.1.30)").Text, "TAKE OVER", true);
 
     /// <remarks>Before SdCardOutcomeShows.cs: that check leaves a delete that never ends, for its failure
     /// dialog stays open on the desktop window, so DELETE is off after it. A phone has no such dialog.</remarks>
@@ -455,7 +457,8 @@ internal static partial class AvaloniaCapture
         CheckOverlayQuestion("phone, take over a board", host, mobile, () => ButtonFor(mobile, shell.ScanCommand),
             shell.TakeOverQuestionOverlay, () => AskToTakeOver(shell.TakeOverQuestionOverlay));
         CheckConfirmQuestionFits("take over", mobile, shell.TakeOverQuestionOverlay, host,
-            ("This board is in use", TakeOverText, "TAKE OVER", true));
+            (TakeOverQuestion.Title, LongTakeOver.Text, "TAKE OVER", true));
+        CheckTakeOverNamesTheBoard(mobile, shell); // TakeOverNamesTheBoard.cs
         NavClick(mobile, "NavStorage"); // the checks after this one start on the SD card page
         SelectTab("DeviceLogsTab");
         Resize(host, (int)size.Width, (int)size.Height);

@@ -1223,14 +1223,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     public ConfirmOverlayViewModel TakeOverQuestionOverlay { get; } = new();
 
-    private Task<bool> AskToTakeOverAsync(OtherProgramUse use, CancellationToken linkLost) =>
+    private Task<bool> AskToTakeOverAsync(TakeOverQuestion question, CancellationToken linkLost) =>
         TakeOverQuestion.AskOnUiThreadAsync(action => PostToUiThread(action), async () =>
         {
             if (_disposed || linkLost.IsCancellationRequested) { return false; }
 
             await using var close = linkLost.Register(() => PostToUiThread(TakeOverQuestionOverlay.Cancel));
             return await TakeOverQuestionOverlay.ShowAsync(
-                TakeOverQuestion.Title, TakeOverQuestion.TextFor(use), "TAKE OVER", isDestructive: true);
+                TakeOverQuestion.Title, question.Text, "TAKE OVER", isDestructive: true);
         });
 
     internal Task ConnectAsync(MobileDeviceItem item) =>

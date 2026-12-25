@@ -33,15 +33,15 @@ internal static partial class HeadlessBench
         {
             foreach (var (streamsTo, use, text) in new[]
                      {
-                         ("0", "program", "Another program gets data from this board now. If you take over, its stream or recording ends."),
-                         ("2", "sd", "This board is recording to its SD card. If you take over, that recording ends."),
+                         ("0", "program", "Kiln rig (127.0.0.1)\nAnother program gets data from this board now. If you take over, its stream or recording ends."),
+                         ("2", "sd", "Kiln rig (127.0.0.1)\nThis board is recording to its SD card. If you take over, that recording ends."),
                      })
             {
                 foreach (var answer in new[] { cancel, enter, escape, takeOver })
                 {
                     var name = $"{use}, {answer}";
                     using var board = new ScriptedWifiBoard(streamsTo);
-                    using var rig = new ConnectRig(main, 0, "nothing", realDevice: new DaqifiStreamingDevice(IPAddress.Loopback, board.Port, "Nq1"));
+                    using var rig = new ConnectRig(main, 0, "nothing", realDevice: Named(board, "Kiln rig"));
                     Click(rig.Dialog, rig.VisibleButton());
                     if (!PumpUntil(() => Question() is not null, KeysStepTimeout))
                     {
@@ -87,9 +87,30 @@ internal static partial class HeadlessBench
                         Expect(rig.VisibleButton().IsEffectivelyEnabled, $"{name}: Connect is not enabled again");
                     }
 
-                    MessageDialog? Question() => rig.Dialog.OwnedWindows.OfType<MessageDialog>().FirstOrDefault();
+                    MessageDialog? Question() => QuestionOver(rig);
                 }
             }
+
+            // Two boards are selected. Each has its own question, and the question names it.
+            using var first = new ScriptedWifiBoard("0");
+            using var second = new ScriptedWifiBoard("2");
+            using var both = new ConnectRig(main, 0, "nothing", realDevice: Named(first, "Kiln rig"));
+            var cold = Named(second, "Cold room");
+            both.Vm.AvailableWiFiDevices.Add(cold);
+            both.Vm.SelectedWiFiDevices.Add(cold);
+            PumpFor(TimeSpan.FromMilliseconds(100));
+            Click(both.Dialog, both.VisibleButton());
+            foreach (var board in new[] { "Kiln rig", "Cold room" })
+            {
+                var opened = PumpUntil(() => QuestionOver(both) is { } q
+                    && q.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible && t.Text?.StartsWith($"{board} (127.0.0.1)\n", StringComparison.Ordinal) == true), KeysStepTimeout);
+                Expect(opened, $"two boards: no question names {board}");
+                if (QuestionOver(both) is not { } question) { continue; }
+                Click(question, question.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && b.Content as string == "Cancel"));
+            }
+
+            Expect(PumpUntil(() => !both.Vm.IsCommandRunning, KeysStepTimeout), "two boards: the connect did not end");
+            Expect(!first.Changed && !second.Changed, "two boards: a board got a command that changes it");
         }
         finally
         {
@@ -100,6 +121,11 @@ internal static partial class HeadlessBench
             $"{checks} checks of the question before a take-over, with clicks and keys: " +
             (failures.Count == 0 ? "all passed" : string.Join("; ", failures)), shot);
     }
+
+    private static MessageDialog? QuestionOver(ConnectRig rig) => rig.Dialog.OwnedWindows.OfType<MessageDialog>().FirstOrDefault();
+
+    private static DaqifiStreamingDevice Named(ScriptedWifiBoard board, string name) =>
+        new(IPAddress.Loopback, board.Port, name) { FriendlyName = name };
 
     /// <summary>A board on a loopback socket that answers only the question about its stream.</summary>
     private sealed class ScriptedWifiBoard : IDisposable

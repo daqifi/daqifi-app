@@ -37,6 +37,7 @@ internal sealed class BoardInUse : IDisposable
         {
             if (command == StopCommand) { _streamsTo = null; }
             if (!ScriptedReplyTransport.IsConnectQuestion(command)) { return free.ReplyFor(command); }
+            OnAsked?.Invoke();
             return IsMute ? null
                 : Line(IsOld ? "DAQiFi,Nq1,7B,01-02;1;**ERROR: -113, \"Undefined header\"" : ScriptedReplyTransport.ConnectAnswer(_streamsTo));
         })
@@ -46,9 +47,9 @@ internal sealed class BoardInUse : IDisposable
         Device = link == ConnectionType.Usb
             ? new SerialStreamingDevice("COM-TEST-IN-USE") { CreateTransport = _ => Transport, FindOtherPortHolders = _ => [] }
             : new WifiDevice(Transport);
-        Device.AskToTakeOver = (use, linkLost) =>
+        Device.AskToTakeOver = (question, linkLost) =>
         {
-            Questions.Add(use);
+            Questions.Add(question.Use);
             return OnQuestion(linkLost);
         };
     }
@@ -59,6 +60,9 @@ internal sealed class BoardInUse : IDisposable
 
     /// <summary>Each question that the user got.</summary>
     public List<OtherProgramUse> Questions { get; } = [];
+
+    /// <summary>Runs when the board got the question of a connect, before its answer: what occurs while the answer is late.</summary>
+    public Action? OnAsked { get; set; }
 
     /// <summary>What the user does with a question. CANCEL by default.</summary>
     public Func<CancellationToken, Task<bool>> OnQuestion { get; set; } = _ => Task.FromResult(false);

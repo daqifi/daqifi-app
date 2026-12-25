@@ -203,5 +203,50 @@ public sealed class TakeOverAtConnectTests
         Assert.Equal([], board.Changes);
     }
 
+    private const string DecimalSerial = "9090539562006014104";
+    private const string HexSerial = "7E2815916200E898";
+
+    /// <summary>The user must know which board the answer is for, but the serial number is not for a screen.</summary>
+    [Theory]
+    [InlineData("Kiln rig", "Kiln rig")]
+    [InlineData("", "Nyquist 1")]
+    [InlineData(DecimalSerial, "Nyquist 1")]
+    [InlineData(HexSerial, "Nyquist 1")]
+    [InlineData("Rig 7e2815916200e898 north", "Nyquist 1")]
+    [InlineData("Rig " + DecimalSerial, "Nyquist 1")]
+    [InlineData("Kiln\nThe board is free.", "Nyquist 1")] // no board accepts such a name
+    public async Task The_question_names_the_board_with_no_serial_number(string friendlyName, string expected)
+    {
+        foreach (var (link, address) in new[] { (ConnectionType.Wifi, "127.0.0.1"), (ConnectionType.Usb, "USB") })
+        {
+            using var board = new BoardInUse(link, "2");
+            board.Device.FriendlyName = friendlyName;
+            board.Device.DeviceSerialNo = DecimalSerial;
+            board.Device.DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1;
+            TakeOverQuestion? asked = null;
+            board.Device.AskToTakeOver = (question, _) => { asked = question; return Task.FromResult(false); };
+
+            Assert.False(await Connect(board));
+
+            Assert.Equal(
+                $"{expected} ({address})\nThis board is recording to its SD card. If you take over, that recording ends.", asked?.Text);
+            Assert.DoesNotContain(DecimalSerial, asked!.Text);
+            Assert.DoesNotContain(HexSerial, asked.Text, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    /// <summary>A connect by address knows nothing of the board before the board answers.</summary>
+    [Fact]
+    public async Task A_board_that_is_known_only_by_its_address_has_that_in_the_question()
+    {
+        using var board = new BoardInUse(ConnectionType.Wifi, "0");
+        TakeOverQuestion? asked = null;
+        board.Device.AskToTakeOver = (question, _) => { asked = question; return Task.FromResult(false); };
+
+        Assert.False(await Connect(board));
+
+        Assert.Equal("DAQiFi device (127.0.0.1)", asked?.Board);
+    }
+
     private static Task<bool> Connect(BoardInUse board) => Task.Run(board.Device.Connect).WaitAsync(HangGuard);
 }

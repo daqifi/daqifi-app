@@ -19,7 +19,7 @@ public abstract partial class AbstractStreamingDevice
     /// started. Null for an automatic one: that never asks and never takes over. The connect calls it on
     /// its own thread, and waits. The token ends when the link goes down: close the question then.
     /// </summary>
-    public Func<OtherProgramUse, CancellationToken, Task<bool>>? AskToTakeOver { get; set; }
+    public Func<TakeOverQuestion, CancellationToken, Task<bool>>? AskToTakeOver { get; set; }
 
     /// <summary>
     /// The user answered CANCEL to <see cref="AskToTakeOver"/> in the last connect. That is no failure,
@@ -35,11 +35,13 @@ public abstract partial class AbstractStreamingDevice
     /// The board is asked again after a TAKE OVER, because the question can be open for a long time. The
     /// user agreed to end a stream or a recording, not the other one, so a different use asks again.
     /// </remarks>
+    /// <param name="coreDevice">The open link.</param>
+    /// <param name="boardName">What the question calls the board (<see cref="TakeOverQuestion.NameOf"/>).</param>
     /// <exception cref="TakeOverDeclinedException">The user answered CANCEL.</exception>
     /// <exception cref="BoardNotTakenException">
     /// No clear answer, the link went down, or another use and nobody to ask.
     /// </exception>
-    private void TakeBoardWithConsent(CoreStreamingDevice coreDevice)
+    private void TakeBoardWithConsent(CoreStreamingDevice coreDevice, string boardName)
     {
         OtherProgramUse? agreed = null;
         while (true)
@@ -52,7 +54,7 @@ public abstract partial class AbstractStreamingDevice
             if (use == OtherProgramUse.Possible) { throw BoardNotTakenException.NoAnswer(); }
             if (AskToTakeOver is not { } ask) { throw BoardNotTakenException.InUse(use); }
 
-            if (!AskUser(ask, use, coreDevice)) { throw new TakeOverDeclinedException(); }
+            if (!AskUser(ask, new TakeOverQuestion(use, boardName), coreDevice)) { throw new TakeOverDeclinedException(); }
             agreed = use;
         }
     }
@@ -88,7 +90,7 @@ public abstract partial class AbstractStreamingDevice
 
     /// <summary>The answer of the user. Fails when the link goes down first.</summary>
     private static bool AskUser(
-        Func<OtherProgramUse, CancellationToken, Task<bool>> ask, OtherProgramUse use, CoreStreamingDevice coreDevice)
+        Func<TakeOverQuestion, CancellationToken, Task<bool>> ask, TakeOverQuestion question, CoreStreamingDevice coreDevice)
     {
         var linkLost = new CancellationTokenSource(); // not disposed: a late event can still cancel it
         void OnState(object? sender, DeviceStateChangedEventArgs e)
@@ -102,7 +104,7 @@ public abstract partial class AbstractStreamingDevice
             // The link can have gone down before the line above.
             if (!coreDevice.IsConnected) { throw BoardNotTakenException.LinkLost(); }
 
-            var takeOver = ask(use, linkLost.Token).GetAwaiter().GetResult();
+            var takeOver = ask(question, linkLost.Token).GetAwaiter().GetResult();
             return coreDevice.IsConnected ? takeOver : throw BoardNotTakenException.LinkLost();
         }
         catch (OperationCanceledException) when (!coreDevice.IsConnected)
@@ -145,14 +147,42 @@ public sealed class BoardNotTakenException : Exception
         use);
 }
 
-/// <summary>The words of the question before a connect takes a board over, on the desktop and on the phone.</summary>
-internal static class TakeOverQuestion
+/// <summary>The question before a connect takes a board over, on the desktop and on the phone.</summary>
+/// <param name="Use">What the board does now.</param>
+/// <param name="Board">The board that this connect is for (<see cref="NameOf"/>).</param>
+public sealed record TakeOverQuestion(OtherProgramUse Use, string Board)
 {
-    internal const string Title = "This board is in use";
+    /// <summary>The title.</summary>
+    public const string Title = "This board is in use";
 
-    internal static string TextFor(OtherProgramUse use) => use == OtherProgramUse.SdCard
+    /// <summary>The board on a line of its own, then what the user ends.</summary>
+    public string Text => Board + "\n" + (Use == OtherProgramUse.SdCard
         ? "This board is recording to its SD card. If you take over, that recording ends."
-        : "Another program gets data from this board now. If you take over, its stream or recording ends.";
+        : "Another program gets data from this board now. If you take over, its stream or recording ends.");
+
+    /// <summary>
+    /// The name and the link of a board: "Kiln rig (192.168.1.5)", "Nyquist 1 (USB)". Never its serial
+    /// number, also when the owner made that the name.
+    /// </summary>
+    /// <remarks>
+    /// The name comes from discovery. If another board has that WiFi address now, the question has the wrong
+    /// name. A yes does not harm that board: Core compares the serial number before it sends a stop.
+    /// </remarks>
+    internal static string NameOf(AbstractStreamingDevice device)
+    {
+        // A name that no board accepts came from something else on the network. It could have more lines.
+        var name = string.IsNullOrWhiteSpace(device.FriendlyName)
+            || FriendlyNameRule.Describe(device.FriendlyName) is not null
+            || HasSerial(device.FriendlyName, device.DeviceSerialNo)
+                ? device.DeviceType.GetProductName() ?? "DAQiFi device"
+                : device.FriendlyName.Trim();
+        return $"{name} ({(device.ConnectionType == ConnectionType.Usb ? "USB" : device.IpAddress)})";
+    }
+
+    /// <summary>The serial can be there as Core writes it (decimal) or as the app shows it (hex).</summary>
+    private static bool HasSerial(string name, string? serial) =>
+        new[] { serial ?? "", DeviceSerials.ToDisplay(serial).TrimStart('0') }
+            .Any(form => form.Trim('0').Length > 0 && name.Contains(form, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Shows a question through <paramref name="post"/>, which queues an action on the UI thread. The

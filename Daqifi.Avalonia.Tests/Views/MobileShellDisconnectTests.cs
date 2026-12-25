@@ -599,7 +599,7 @@ public sealed class MobileShellDisconnectTests : IDisposable
 
         public bool IsDeviceAttached => true;
 
-        public Task<UsbConnectResult> ConnectAsync(Func<OtherProgramUse, CancellationToken, Task<bool>> askToTakeOver)
+        public Task<UsbConnectResult> ConnectAsync(Func<TakeOverQuestion, CancellationToken, Task<bool>> askToTakeOver)
         {
             Called.TrySetResult();
             return Result.Task;
