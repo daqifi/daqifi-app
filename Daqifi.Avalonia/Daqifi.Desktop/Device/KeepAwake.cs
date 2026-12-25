@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common.Loggers;
 
 namespace Daqifi.Desktop.Device;
@@ -21,8 +22,8 @@ internal interface IKeepAwake
 }
 
 /// <summary>
-/// The <see cref="IKeepAwake"/> the app uses: one thread owns the Windows execution state and
-/// counts the streams that need it (issue #696).
+/// The <see cref="IKeepAwake"/> the app uses: one thread owns the request to the operating system
+/// and counts the streams that need it (issue #696).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -64,11 +65,20 @@ internal sealed class KeepAwakeOwner : IKeepAwake, IDisposable
     }
 
     /// <summary>
-    /// The one the app uses. On Windows it sets the execution state; on the other heads it does
-    /// nothing (a mobile wake lock is a future divergence, not required to stream).
+    /// The one the app uses. On Windows it sets the execution state. On the other systems it calls
+    /// what the head registered in <see cref="PlatformKeepAwake"/>: on iOS the automatic screen lock,
+    /// on the others nothing (on Android the foreground service keeps a stream alive).
     /// </summary>
     public static IKeepAwake ForThisProcess { get; } =
-        OperatingSystem.IsWindows() ? new KeepAwakeOwner(SetWindowsExecutionState) : new NoKeepAwake();
+        Create(OperatingSystem.IsWindows(), static () => PlatformKeepAwake.Current);
+
+    /// <param name="isWindows">Whether to use the Windows execution state.</param>
+    /// <param name="registered">
+    /// Reads what the head registered. Read at each call, so it does not matter which is first, the
+    /// first device or the registration.
+    /// </param>
+    internal static KeepAwakeOwner Create(bool isWindows, Func<Action<bool>?> registered) =>
+        new(isWindows ? SetWindowsExecutionState : keepAwake => registered()?.Invoke(keepAwake));
 
     public void Acquire() => Request(acquire: true);
 
@@ -151,18 +161,6 @@ internal sealed class KeepAwakeOwner : IKeepAwake, IDisposable
         AppLogger.Instance.Information(keepAwake
             ? "Preventing computer sleep during streaming."
             : "Allowing computer sleep after streaming.");
-    }
-
-    /// <summary>Every head but Windows: nothing to set.</summary>
-    private sealed class NoKeepAwake : IKeepAwake
-    {
-        public void Acquire()
-        {
-        }
-
-        public void Release()
-        {
-        }
     }
 }
 

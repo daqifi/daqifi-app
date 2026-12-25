@@ -9,7 +9,9 @@ Each run uses two real releases: **N-1** (installed first) and **N** (the update
 two gates:
 
 1. **Draft gate.** While N is still a **draft**, test it through a local feed: rows 1, 3 to 9 and
-   11 to 17. Publish N only when these rows pass.
+   11 to 17. Publish N only when these rows pass. If a row fails because of the app, do not
+   publish N: its tag cannot move, and a rebuild uses the code of the tag. Fix the app, give it a
+   new version, and start again with that one.
 2. **After publication.** Rows 2 and 10 need the published release: GitHub serves the release
    notes and the public feed only for a published release. Start from a **new** N-1 installation
    with `DAQIFI_UPDATE_FEED` unset, and record these rows in their own table. If one of them
@@ -19,7 +21,8 @@ two gates:
 flowchart LR
   A[N is a draft] --> B[Draft gate: local feed<br/>rows 1, 3-9, 11-17]
   B -->|all pass| C[Publish N]
-  B -->|a row fails| F[Fix, then build N again]
+  B -->|a row fails| F[Fix, then make a new version<br/>it is the next N]
+  F --> A
   C --> D[New N-1 install<br/>no DAQIFI_UPDATE_FEED]
   D --> E[After publication: GitHub<br/>rows 2 and 10]
   E -->|a row fails| G[Withdraw N:<br/>delete the release]
@@ -456,7 +459,10 @@ Do these only after N is published.
    (`[Environment]::GetEnvironmentVariable('DAQIFI_UPDATE_FEED', 'User')` and `'Machine'` both
    return nothing). Otherwise the app tests the local feed again.
 3. Stop the local feed process, so that a missed variable fails instead of passing.
-4. Start N-1 and wait until the update notification shows.
+4. Start N-1. If N is a pre-release, make sure that "Receive beta updates" is on (Settings →
+   UPDATES): the data folder keeps the choice of an earlier run. An N-1 before 4.0.2-beta.1 does
+   not have this switch, and must be a pre-release itself. Then wait until the update notification
+   shows.
 5. Row 2: `uia.ps1 -Press Settings`. Settings → UPDATES must show the release notes of N.
 6. Row 10: `uia.ps1 -Press 'Download update'`, wait for "is ready" (from GitHub this takes
    longer than from the local feed), and `uia.ps1 -Press 'Restart to update'`. Then do the
@@ -467,10 +473,12 @@ Do these only after N is published.
 
 Do this if a row after publication fails, or if users report that N breaks the update.
 
-- **Do not use the pre-release flag for this.** The app reads GitHub pre-releases when its own
-  version is a pre-release (`VelopackAppUpdateService`, `prerelease: IsPrerelease()`). A beta
-  release is a pre-release already, so the flag changes nothing for beta users. On a stable
-  release, the flag hides N only from stable copies; beta copies still find it.
+- **Do not use the pre-release flag for this.** The app reads GitHub pre-releases when "Receive
+  beta updates" is on in Settings. Until the user changes that switch, it is on in a copy whose
+  own version is a pre-release, and off in a stable copy (`UpdateChannel.ReceivesBetas`). Copies
+  before 4.0.2-beta.1 have no switch: only their own version counts. A beta
+  release is a pre-release already, so the flag changes nothing for these users. On a stable
+  release, the flag hides N only from copies with the switch off; the others still find it.
 - **Do not make the release a draft again.** Releases in this repository are immutable after
   publication, and GitHub refuses `gh release edit <tag> --draft=true` with "state cannot be
   changed when release is immutable" (tested on 2026-12-13 on `daqifi/homebrew-tap` with the same

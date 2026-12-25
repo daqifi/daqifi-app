@@ -49,6 +49,8 @@ public partial class AppDelegate : AvaloniaAppDelegate<App>
         // Background time for a running stream, so a short switch to another app does not
         // suspend it (#981).
         StreamingBackgroundTime.Attach();
+        // No automatic screen lock during a stream: a lock suspends the app.
+        AutomaticLock.Attach();
         return base.CustomizeAppBuilder(builder)
             .WithInterFont()
             .WithMonospaceFallback()

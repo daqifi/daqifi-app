@@ -214,6 +214,78 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
     }
     #endregion
 
+    #region A canceled upload
+    /// <summary>
+    /// A cancel after the CRC check comes too late: the firmware is installed. The dialog went back to
+    /// its start page with no word about it, as if nothing had been written.
+    /// </summary>
+    [Fact]
+    public async Task A_cancel_after_the_firmware_is_installed_says_that_it_is_installed()
+    {
+        var viewModel = CreateViewModel();
+        _updates.CancelPic32FlashWith(Pic32FlashCondition.ProgrammedNotConfirmed, () => viewModel.CancelUploadFirmwareCommand.Execute(null));
+
+        await UploadAsync(viewModel);
+
+        Assert.True(viewModel.IsUploadComplete);
+        Assert.Null(ShownErrorText(viewModel));
+        Assert.Contains("The new firmware was already installed", ShownCompletionTexts(viewModel).Last(), StringComparison.Ordinal);
+    }
+
+    /// <summary>A cancel after the erase leaves the board with no firmware, which the user must know.</summary>
+    [Theory]
+    [InlineData(Pic32FlashCondition.CleanBootloader, "has no firmware")]
+    [InlineData(Pic32FlashCondition.PossiblyHalfFlashed, "incomplete")]
+    public async Task A_cancel_after_the_erase_says_what_is_on_the_device(Pic32FlashCondition condition, string expected)
+    {
+        var viewModel = CreateViewModel();
+        _updates.CancelPic32FlashWith(condition, () => viewModel.CancelUploadFirmwareCommand.Execute(null));
+
+        await UploadAsync(viewModel);
+
+        Assert.False(viewModel.IsUploadComplete);
+        Assert.Contains(expected, ShownErrorText(viewModel) ?? string.Empty, StringComparison.Ordinal);
+        Assert.Empty(_logger.Errors);
+    }
+
+    /// <summary>
+    /// A cancel before the erase leaves the board as the dialog found it, in firmware mode and still in
+    /// the list, so there is nothing to tell.
+    /// </summary>
+    [Fact]
+    public async Task A_cancel_before_the_erase_shows_nothing()
+    {
+        var viewModel = CreateViewModel();
+        _updates.CancelPic32FlashWith(Pic32FlashCondition.NotChanged, () => viewModel.CancelUploadFirmwareCommand.Execute(null));
+
+        await UploadAsync(viewModel);
+
+        Assert.False(viewModel.IsUploadComplete);
+        Assert.Null(ShownErrorText(viewModel));
+    }
+
+    /// <summary>A timeout of the download is an OperationCanceledException too, but no user canceled.</summary>
+    [Fact]
+    public async Task A_download_that_times_out_is_a_failure_and_not_a_cancel()
+    {
+        var downloads = new FakeFirmwareDownloadService
+        {
+            OnFirmwareDownload = () => throw new TaskCanceledException("The request timed out.", new TimeoutException()),
+        };
+        var viewModel = new FirmwareDialogViewModel(
+            hidDeviceName: "DAQiFi Bootloader", firmwareDownloadService: downloads, firmwareUpdateService: _updates, appLogger: _logger)
+        {
+            SelectedFirmware = new FirmwareOption { DeviceModel = "DAQiFi", Version = "3.9.1" },
+        };
+
+        await UploadAsync(viewModel);
+
+        Assert.Equal(1, downloads.LatestFirmwareDownloadCount);
+        Assert.Equal("Sorry, something went wrong uploading the firmware.  :(", ShownErrorText(viewModel));
+        Assert.Equal(0, _updates.Pic32FlashCount);
+    }
+    #endregion
+
     #region Both rules: the log level
     /// <summary>
     /// A genuine failure is an Error (a Sentry event) with Core's guidance beside it. An installed

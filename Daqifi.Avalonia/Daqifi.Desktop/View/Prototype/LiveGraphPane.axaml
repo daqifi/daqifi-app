@@ -441,7 +441,7 @@
                                     Command="{Binding Plotter.PauseCommand}"
                                     IsVisible="{Binding !Plotter.IsPaused}"
                                     AutomationProperties.Name="Pause live graph"
-                                    ToolTip.Tip="Pause: hold the view to inspect it (samples keep recording)">
+                                    ToolTip.Tip="Pause: hold the view to inspect it. The stream and any recording continue.">
                                 <i:Icon Value="mdi-pause"
                                         FontSize="14"
                                         Foreground="{DynamicResource TextSecondary}"/>

@@ -34,11 +34,21 @@ public sealed class HidBootloaderDiscovery : IBootloaderDiscovery, IDisposable
     private readonly object _sync = new();
 
     private ContinuousDeviceFinder? _finder;
+    private IDeviceFinder? _passFinder;
     private bool _disposed;
     #endregion
 
+    /// <summary>Makes the finder that lists the bootloaders of one pass. A test gives its own.</summary>
+    internal Func<IDeviceFinder> CreateFinder { get; init; } = () => new HidDeviceFinder();
+
+    /// <summary>The pause between passes. A test makes it shorter.</summary>
+    internal TimeSpan PollInterval { get; init; } = DefaultPollInterval;
+
     /// <inheritdoc />
     public event EventHandler<BootloaderDiscoveredEventArgs>? BootloaderDiscovered;
+
+    /// <inheritdoc />
+    public event EventHandler<string>? BootloaderLost;
 
     /// <summary>Creates the discovery source.</summary>
     /// <param name="logger">Application logger for diagnostics.</param>
@@ -58,12 +68,18 @@ public sealed class HidBootloaderDiscovery : IBootloaderDiscovery, IDisposable
                 return;
             }
 
+            // The event of the finder inside: it comes on each pass for each board that is plugged in.
+            // ContinuousDeviceFinder reports a board once, so a board that the watcher could not open
+            // at that moment was not reported again until somebody unplugged it.
+            var passFinder = CreateFinder();
+            passFinder.DeviceDiscovered += OnDeviceDiscovered;
             var finder = new ContinuousDeviceFinder(
-                new HidDeviceFinder(),
-                new ContinuousDiscoveryOptions { Interval = DefaultPollInterval });
-            finder.DeviceDiscovered += OnDeviceDiscovered;
+                passFinder,
+                new ContinuousDiscoveryOptions { Interval = PollInterval });
+            finder.DeviceLost += OnDeviceLost;
             finder.ScanError += OnScanError;
             _finder = finder;
+            _passFinder = passFinder;
             finder.Start();
         }
     }
@@ -73,18 +89,22 @@ public sealed class HidBootloaderDiscovery : IBootloaderDiscovery, IDisposable
     public void Stop()
     {
         ContinuousDeviceFinder? finder;
+        IDeviceFinder? passFinder;
         lock (_sync)
         {
             finder = _finder;
+            passFinder = _passFinder;
             _finder = null;
+            _passFinder = null;
         }
 
-        if (finder == null)
+        if (finder == null || passFinder == null)
         {
             return;
         }
 
-        finder.DeviceDiscovered -= OnDeviceDiscovered;
+        passFinder.DeviceDiscovered -= OnDeviceDiscovered;
+        finder.DeviceLost -= OnDeviceLost;
         finder.ScanError -= OnScanError;
 
         // Block (bounded by the finder's own pass timeout) until the scan loop has actually exited — not
@@ -125,6 +145,14 @@ public sealed class HidBootloaderDiscovery : IBootloaderDiscovery, IDisposable
         catch (Exception ex)
         {
             _logger.Error(ex, "Error handling bootloader discovery");
+        }
+    }
+
+    private void OnDeviceLost(object? sender, DeviceLostEventArgs e)
+    {
+        if (e.DeviceInfo.DevicePath is { Length: > 0 } path)
+        {
+            BootloaderLost?.Invoke(this, path);
         }
     }
 
