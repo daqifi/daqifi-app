@@ -1,4 +1,5 @@
 using Daqifi.Core.Device;
+using Daqifi.Desktop.Channel;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 
 namespace Daqifi.Desktop.Device;
@@ -133,6 +134,13 @@ public abstract partial class AbstractStreamingDevice
                 Volatile.Write(ref _silentReconnectPending, 1);
                 AppLogger.Information(
                     $"DAQiFi device {DisplayIdentifier} closed its idle connection; reconnecting one time.");
+                UiThread.RunOrPost(() =>
+                {
+                    foreach (var pin in DataChannels.OfType<DigitalChannel>())
+                    {
+                        pin.KeepPwmThroughReconnect();
+                    }
+                });
                 return true;
             }
 
@@ -159,6 +167,10 @@ public abstract partial class AbstractStreamingDevice
             {
                 HydrateDeviceMetadata(coreDevice.Metadata);
             }
+
+            // On the UI thread, so that no change by the user comes between the read of a pin and its
+            // command.
+            UiThread.RunOrPost(() => _digitalOutputs.SendAgain([.. DataChannels.OfType<DigitalChannel>()]));
 
             RaiseIsConnectedChanged();
         }

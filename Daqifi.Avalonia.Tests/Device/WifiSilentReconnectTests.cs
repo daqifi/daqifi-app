@@ -3,8 +3,11 @@ using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device;
+using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
+using Google.Protobuf;
 using Xunit;
+using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 using WifiStreamingDevice = Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice;
 
@@ -193,6 +196,206 @@ public class WifiSilentReconnectTests
             device.Disconnect();
         }
     }
+
+    #region The outputs after a hidden reconnect
+
+    /// <summary>
+    /// The board keeps a PWM output on when it loses its console, and Core records it as off. The app
+    /// showed it as off after the reconnect, and its OFF then sent nothing, while the pin was driven.
+    /// </summary>
+    [Fact]
+    public async Task A_pwm_output_still_shows_on_after_a_hidden_reconnect_and_can_be_switched_off()
+    {
+        var transport = ScriptedReplyTransport.Board(BoardStatus());
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var pin = Pin(device, 0);
+            pin.IsPwmEnabled = true;
+            pin.PwmDutyCyclePercent = 30;
+
+            var after = await DropAndReconnect(device, transport);
+
+            Assert.True(pin.IsPwmEnabled);
+            Assert.Equal(30, pin.PwmDutyCyclePercent);
+            Assert.Equal(ChannelDirection.Output, pin.Direction);
+            Assert.True(pin.IsOutput);
+
+            pin.IsPwmEnabled = false;
+
+            await Sent(after, "PWM:CHannel:ENable 0,0");
+            // A board that restarted has PWM off. The app must not start the output again on its own.
+            Assert.DoesNotContain("PWM:CHannel:ENable 0,1", after());
+            Assert.False(pin.IsPwmEnabled);
+            Assert.False(pin.IsOutput);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>An OFF during the attempt is not sent, so it must not show as done.</summary>
+    [Fact]
+    public async Task A_pwm_off_during_the_hidden_attempt_stays_on_until_it_can_be_sent()
+    {
+        var transport = ScriptedReplyTransport.Board(BoardStatus());
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var pin = Pin(device, 0);
+            pin.IsPwmEnabled = true;
+
+            var after = await DropAndReconnect(device, transport, () =>
+            {
+                pin.IsPwmEnabled = false;
+                Assert.True(pin.IsPwmEnabled);
+                device.PwmFrequencyHz = 2000;
+            });
+
+            Assert.True(pin.IsPwmEnabled);
+            await Sent(after, "PWM:CHannel:FREQuency 0,2000");
+            Assert.DoesNotContain("PWM:CHannel:ENable 0,0", after());
+            pin.IsPwmEnabled = false;
+            await Sent(after, "PWM:CHannel:ENable 0,0");
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>
+    /// An output level that the user sets during the attempt is not sent. The tile kept the new level,
+    /// and the pin the old one.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_output_level_set_during_the_hidden_attempt_reaches_the_board(bool level)
+    {
+        var status = BoardStatus();
+        var transport = ScriptedReplyTransport.Board(status);
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var pin = Pin(device, 1);
+            pin.IsOutput = true;
+            pin.IsDigitalOn = true;
+            pin.IsDigitalOn = !level;
+            status.DigitalPortDir = Outputs(1);
+
+            var after = await DropAndReconnect(device, transport, () => pin.IsDigitalOn = level);
+
+            Assert.Equal(level, pin.IsDigitalOn);
+            Assert.True(pin.IsOutput);
+            await Sent(after, $"DIO:PORt:STATe 1,{(level ? 1 : 0)}");
+            Assert.Single(after(), command => command.StartsWith("DIO:PORt:STATe", StringComparison.Ordinal));
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>
+    /// A command that was written just before the drop can be lost. The board still has the pin as an
+    /// input, and the drawer kept OUTPUT while the tile moved to the inputs.
+    /// </summary>
+    [Fact]
+    public async Task A_direction_that_the_board_does_not_have_does_not_show_after_a_hidden_reconnect()
+    {
+        var status = BoardStatus();
+        status.DigitalPortDir = Outputs();
+        var transport = ScriptedReplyTransport.Board(status);
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var pin = Pin(device, 1);
+            pin.IsOutput = true;
+
+            var after = await DropAndReconnect(device, transport);
+
+            Assert.Equal(ChannelDirection.Input, pin.Direction);
+            Assert.False(pin.IsOutput);
+
+            pin.IsDigitalOn = true;
+            await Sent(after, "DIO:PORt:STATe 1,1");
+            Assert.DoesNotContain(after(), command => command.StartsWith("DIO:PORt:DIRection", StringComparison.Ordinal));
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>A PWM OFF that was written just before the drop can be lost, and the pin then still runs.</summary>
+    [Fact]
+    public async Task A_pwm_off_is_sent_again_after_a_hidden_reconnect()
+    {
+        var transport = ScriptedReplyTransport.Board(BoardStatus());
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var pin = Pin(device, 0);
+            pin.IsPwmEnabled = true;
+            pin.IsPwmEnabled = false;
+
+            var after = await DropAndReconnect(device, transport);
+
+            Assert.False(pin.IsPwmEnabled);
+            await Sent(after, "PWM:CHannel:ENable 0,0");
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    private static DigitalChannel Pin(ScriptedWifiDevice device, int index) =>
+        device.DataChannels.OfType<DigitalChannel>().Single(pin => pin.Index == index);
+
+    /// <summary>
+    /// The board closes the console once it has every command sent so far, and Core reconnects.
+    /// <paramref name="meanwhile"/> runs before the attempt, which Core starts one second after the
+    /// drop. Returns the commands sent since the drop.
+    /// </summary>
+    private static async Task<Func<IReadOnlyList<string>>> DropAndReconnect(
+        ScriptedWifiDevice device, ScriptedReplyTransport transport, Action? meanwhile = null)
+    {
+        // Core writes in order, so the board has the test's commands once it has this one. The last of
+        // them is no such sign: the same command can be in the list two times.
+        const string marker = "TEST:MARKer";
+        device.Core.Send(new ScpiMessage(marker));
+        await Sent(() => transport.Commands, marker);
+        var reconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        device.Core.Reconnected += (_, _) => reconnected.TrySetResult();
+        var before = transport.Commands.Count;
+
+        transport.Disconnect();
+        meanwhile?.Invoke();
+
+        await reconnected.Task.WaitAsync(HangCeiling);
+        return () => transport.Commands.Skip(before).ToArray();
+    }
+
+    /// <summary>Core writes a command on another thread, some time after the call.</summary>
+    private static Task Sent(Func<IReadOnlyList<string>> commands, string command) =>
+        Eventually.True(() => commands().Contains(command), saw: () => string.Join(" | ", commands()));
+
+    /// <summary>The direction bits of a status, where a set bit is an input.</summary>
+    private static ByteString Outputs(params int[] pins)
+    {
+        var inputs = pins.Aggregate(0xFFFF, (bits, pin) => bits & ~(1 << pin));
+        return ByteString.CopyFrom((byte)inputs, (byte)(inputs >> 8));
+    }
+
+    #endregion
 
     [Fact]
     public void A_drop_while_streaming_is_reported_at_once_and_core_does_not_reconnect()
