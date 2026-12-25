@@ -77,7 +77,9 @@ public sealed class RecordingConverterTests : IDisposable
         var rows = Export(2).GetAsyncEnumerator();
         for (var i = 0; i < 10; i++) { Assert.True(await rows.MoveNextAsync()); }
         Assert.Equal(ConversionResult.Converted, Convert(2));
-        await PurgeEnds();
+
+        // Not the end of the purge: it can wait for the export.
+        for (var i = 0; i < 600 && ReadRows(2).Count > 0; i++) { await Task.Delay(100); }
         Assert.Empty(ReadRows(2));
         var read = 10;
         while (await rows.MoveNextAsync()) { read++; }
