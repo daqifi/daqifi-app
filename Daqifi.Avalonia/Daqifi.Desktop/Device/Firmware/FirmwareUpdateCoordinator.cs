@@ -4,6 +4,7 @@
 // the correspondence map.
 
 using System.IO;
+using Daqifi.Core.Channel;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.Network;
 using Daqifi.Core.Firmware;
@@ -363,6 +364,10 @@ public class FirmwareUpdateCoordinator
                 return;
             }
 
+            // Core puts the values of the first status after the restart in the same channels.
+            var nameBeforeUpdate = serialStreamingDevice.FriendlyName;
+            var calibratedBeforeUpdate = UsesCalibration(coreDevice);
+
             // For an auto-update, download into a LOCAL variable rather than the bound
             // FirmwareFilePath property. Writing the downloaded path back into the property
             // would make the NEXT in-session update look like a manual upload (isManualUpload
@@ -398,6 +403,13 @@ public class FirmwareUpdateCoordinator
                 _host.UploadFirmwareProgress = Math.Clamp((int)Math.Round(report.PercentComplete), 0, 100);
                 _host.FirmwareUpdateStatusText = FirmwareUpdateMessages.DescribeState(report.State);
             });
+
+            // The SD card pane can have started before this run took the device. It starts nothing after
+            // that, so this is the last word.
+            if (_host.RefusedDuringSdCardTransfer())
+            {
+                return;
+            }
 
             // Suspend the watcher's HID discovery for just the PIC32 flash: the connected device reboots
             // into the bootloader here, and the watcher must not grab it out from under this flasher.
@@ -504,11 +516,18 @@ public class FirmwareUpdateCoordinator
 
             // One name for the device in the dialog and in the notification (issues #644, #816).
             var deviceName = DeviceLabels.For(serialStreamingDevice);
+            // Without a status after the restart, Core still has the calibration and the name from before.
+            var statusRead = networkAfterUpdate != null;
             var wifiText = FirmwareUpdateMessages.WifiSettingsAfterUpdate(
-                deviceName, networkBeforeUpdate, networkAfterUpdate);
+                deviceName, networkBeforeUpdate, networkAfterUpdate,
+                calibrationErased: statusRead && calibratedBeforeUpdate ? !UsesCalibration(coreDevice) : null,
+                erasedName: statusRead && string.IsNullOrWhiteSpace(coreDevice.Metadata.FriendlyName) ? nameBeforeUpdate : null);
             if (wifiText != null)
             {
-                NotifyWifiSettingsAfterUpdate(serialStreamingDevice, wifiText);
+                // The button is for a change of the WiFi settings, or when it is not known.
+                var offersWifiSettings = FirmwareUpdateMessages.WifiSettingsAfterUpdate(
+                    deviceName, networkBeforeUpdate, networkAfterUpdate) != null;
+                NotifySettingsAfterUpdate(serialStreamingDevice, wifiText, offersWifiSettings);
             }
 
             // The device and both versions (issue #570), then what the user must do next (issues
@@ -922,7 +941,7 @@ public class FirmwareUpdateCoordinator
     }
 
     /// <summary>
-    /// Tells the user, after a successful write, what happened to the WiFi settings of the device
+    /// Tells the user, after a successful write, what happened to the settings of the device
     /// (issues #564 and #644). The success dialog says it too, but that dialog closes and the status
     /// line is hidden once the run ends, so a notification is the one place this outlives the run. A
     /// device that was set to join a site network comes back as its own access point and WiFi
@@ -934,16 +953,16 @@ public class FirmwareUpdateCoordinator
     /// </para>
     /// <para>
     /// Owned by the device's serial. A second update replaces this notification of the same device
-    /// instead of adding a second one beside it, so the list never shows two texts about the WiFi
+    /// instead of adding a second one beside it, so the list never shows two texts about the
     /// settings of one device that disagree.
     /// </para>
     /// </summary>
-    private void NotifyWifiSettingsAfterUpdate(SerialStreamingDevice serialStreamingDevice, string message)
+    private void NotifySettingsAfterUpdate(SerialStreamingDevice serialStreamingDevice, string message, bool offersWifiSettings)
     {
         var serial = serialStreamingDevice.DeviceSerialNo;
 
         foreach (var earlier in _host.Notifications
-                     .Where(notification => IsWifiSettingsNotice(notification)
+                     .Where(notification => notification.IsSettingsAfterUpdate
                                             && DeviceSerials.SameDevice(notification.DeviceSerialNo, serial))
                      .ToList())
         {
@@ -954,14 +973,20 @@ public class FirmwareUpdateCoordinator
         {
             Message = message,
             DeviceSerialNo = serial,
-            ActionText = FirmwareUpdateMessages.OpenWifiSettingsActionText,
-            Action = new CommunityToolkit.Mvvm.Input.RelayCommand(() => _host.ShowNetworkSection(serialStreamingDevice)),
+            IsSettingsAfterUpdate = true,
+            ActionText = offersWifiSettings ? FirmwareUpdateMessages.OpenWifiSettingsActionText : null,
+            Action = offersWifiSettings
+                ? new CommunityToolkit.Mvvm.Input.RelayCommand(() => _host.ShowNetworkSection(serialStreamingDevice))
+                : null,
         });
     }
 
-    /// <summary>Whether <paramref name="notification"/> is one that <see cref="NotifyWifiSettingsAfterUpdate"/> made.</summary>
-    private static bool IsWifiSettingsNotice(Notifications notification) =>
-        notification.ActionText == FirmwareUpdateMessages.OpenWifiSettingsActionText;
+    /// <summary>
+    /// Whether an analog input has a slope or an offset. A device with no calibration, or with an
+    /// erased one, reports slope 1 and offset 0 for each input.
+    /// </summary>
+    private static bool UsesCalibration(DaqifiDevice device) =>
+        device.Channels.OfType<IAnalogChannel>().Any(input => input.CalibrationSlope != 1 || input.CalibrationOffset != 0);
 
     /// <summary>
     /// The WiFi mode and SSID in <paramref name="metadata"/>, or <c>null</c> when it holds neither.
@@ -1523,7 +1548,13 @@ public class FirmwareUpdateCoordinator
         // FirmwareFailureClassifier.Report holds that decision, the log levels and the text. The
         // bootloader dialog (FirmwareDialogViewModel) calls the same method, so the two windows cannot
         // drift apart (issue #672).
-        var report = FirmwareFailureClassifier.Report(exception, _appLogger);
+        //
+        // Core says "re-run the firmware update". After the erase, the device and its UPDATE button are
+        // no longer in this window, so say where. The bootloader dialog is that place already.
+        var nextStep = exception.FlashCondition is Pic32FlashCondition.CleanBootloader or Pic32FlashCondition.PossiblyHalfFlashed
+            ? FirmwareUpdateMessages.InstallAgainFromFirmwareTab
+            : null;
+        var report = FirmwareFailureClassifier.Report(exception, _appLogger, nextStep);
 
         // Set only on the genuine-failure path. The flag is the host's "something went wrong"
         // state (UploadFirmwareAsync clears it at the start of every run), and raising it for an

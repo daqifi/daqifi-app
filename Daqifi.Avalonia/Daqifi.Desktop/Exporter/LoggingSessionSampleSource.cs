@@ -281,7 +281,7 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     /// last check of the token and the start of the query was lost, and the query ran to its end
     /// (#1300).
     /// </remarks>
-    private sealed class StopQueryOnCancel : IDisposable
+    internal sealed class StopQueryOnCancel : IDisposable
     {
         /// <summary>
         /// How many steps of its program SQLite runs between two looks at the token: about a
@@ -343,6 +343,13 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         // A value that no export can write, from a damaged row, is no offset.
         return minutes is >= -14 * 60 and <= 14 * 60 ? TimeSpan.FromMinutes(minutes.Value) : null;
     }
+
+    /// <summary>
+    /// The one UTC offset that an export gives each time of the session: the one that the session stores, or, when that
+    /// is not known, the one <paramref name="localZone"/> has at the first time. Null for a session with no valid time.
+    /// </summary>
+    internal TimeSpan? UtcOffsetAtStart(TimeZoneInfo localZone) =>
+        RecordedUtcOffset() ?? (FirstTimestampTicks() is { } ticks ? localZone.GetUtcOffset(new DateTime(ticks)) : null);
 
     /// <summary>
     /// The first time of the session that is a valid clock reading, or null when it has none. The
