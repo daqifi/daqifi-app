@@ -70,47 +70,53 @@ Two profiles exist on the signing account `daqifisigning`:
 | `daqifi-public-trust` | trusted by Windows. What a real release uses. |
 | `daqifi-public-trust-test` | signed by a root Windows does **not** trust. Exercises the pipeline without a real signature. |
 
-`SIGNING_CERT_PROFILE` starts on the **test** profile deliberately, so the first run through
-proves OIDC, the certificate profile and vpk's signing path without putting a real signature on
-an unproven pipeline. A stable tag is refused while it is set that way, so the worst case is a
-failed run and not a bad release. Prereleases are allowed either profile.
+`SIGNING_CERT_PROFILE` is `daqifi-public-trust` since 2026-12-02: v4.0.1-beta.2 was the first
+release signed with it, and v4.0.1 the first stable one. Before that it was the **test** profile, so
+that the first run proved OIDC, the certificate profile and vpk's signing path without a real
+signature. The test profile can prove a changed pipeline in the same way. A stable tag is refused
+while it is set that way, so the worst case is a failed run and not a bad release. Prereleases are
+allowed either profile.
 
-Flip it once a run has signed successfully **and** the `release` environment is protected (next
-section):
+Set the production profile again once a run has signed successfully **and** the `release`
+environment is protected (next section):
 
 ```
 gh variable set SIGNING_CERT_PROFILE -R daqifi/daqifi-app --env release --body daqifi-public-trust
 ```
 
-### Protect the `release` environment before the flip
+### Protect the `release` environment
 
 The federated credential trusts any job that names `environment: release` in this repository.
-Without protection on the environment, that includes a workflow on any branch: a person or a
-token with write access can push a branch with a changed workflow, dispatch it, and sign any
-file. The smoke test for #755 did exactly that from a feature branch. With the test profile this
-is harmless, because Windows does not trust that signature. With the production profile, the
-same run makes a file that Windows trusts as `DAQiFi, LLC`.
+Without protection on the environment, that includes a workflow on any branch: a person or a token
+with write access can push a branch with a changed workflow, dispatch it, and sign any file. The
+smoke test for #755 did exactly that from a feature branch, before the environment was protected.
+With the test profile this is harmless, because Windows does not trust that signature. With the
+production profile, the same run makes a file that Windows trusts as `DAQiFi, LLC`.
 
 Pull requests from forks cannot do this: GitHub gives them no OIDC token and no environment
 secrets. The risk is a branch in this repository, from a person, an automation or a leaked token
 with write access.
 
-Before the flip, set these on the `release` environment (Settings → Environments → release):
+These settings close that gap. The first three are set (read with `gh api` on 2026-12-24); keep
+them:
 
-- **Deployment branches and tags:** selected only, `main` and the tag pattern `v*`. A workflow on
-  any other branch then cannot get the token. Dispatch a rebuild with `--ref main`. This does not
-  stop a person with write access from pushing a NEW `v*` tag on changed code: the tag runs the
-  workflow from that code. Only required reviewers close that gap.
-- **Tag ruleset** for `refs/tags/v*`: block update and deletion, so that a release tag cannot be
-  moved to other code after it is pushed. This also enforces "one attempt per tag".
-- **Required reviewers** (optional): a person approves each Windows signing run. This is the only
-  setting that also stops a leaked admin token, if "Prevent self-review" is on and "Allow
+- **Deployment branches and tags** (Settings → Environments → release): selected only, `main` and
+  the tag pattern `v*`. A workflow on any other branch then cannot get the token. Dispatch a
+  rebuild with `--ref main`.
+- **Tag ruleset "release tag creation"** for `refs/tags/v*`: only a repository admin can push a
+  NEW `v*` tag. A tag runs the workflow from the code of the tag, so without this rule a person
+  with write access could sign changed code.
+- **Tag ruleset "release tags"** for `refs/tags/v*`: block update and deletion, so that a release
+  tag cannot be moved to other code after it is pushed. This also enforces "one attempt per tag".
+- **Required reviewers** (optional, not set): a person approves each Windows signing run. This is
+  the only setting that also stops a leaked admin token, if "Prevent self-review" is on and "Allow
   administrators to bypass" is off. It adds one approval to each release.
 
 Check the result:
 
 ```
 gh api repos/daqifi/daqifi-app/environments/release -q '{deployment_branch_policy, protection_rules, can_admins_bypass}'
+gh api repos/daqifi/daqifi-app/rulesets -q '.[] | [.id, .name, .target, .enforcement]'
 ```
 
 ## Publishing
@@ -124,6 +130,13 @@ packages the updater compares wrongly and a Sentry release under the wrong name.
 
 Only these suffixes exist, and their order is the order the in-app updater uses:
 `-alpha.N`, `-beta.N`, `-rc.N`, then the bare stable version. Anything else the run refuses.
+
+Only a repository admin can push the tag (see "Protect the `release` environment").
+
+A change of `DaqifiAppVersion` also changes the parity captures that show the version: the settings
+drawer on the desktop and some phone screens. The macOS check of that pull request fails until they
+are recorded again. [`tools/parity-audit/README.md`](../tools/parity-audit/README.md) says how, and
+its notes on #757 and #766 show it for two version changes.
 
 ### 1a. Record the start profile of the Android app again, if it is old
 
@@ -154,6 +167,11 @@ recording or the graph, record the profile again also when the number is low.
 The README of the tool has the steps:
 [`tools/android-startup-profile/README.md`](../tools/android-startup-profile/README.md). Merge the
 new profile into `main` before you make the tag.
+
+Before you build the bundle, raise `ApplicationVersion` in
+`Daqifi.Avalonia.Android/Daqifi.Avalonia.Android.csproj`. It is Play's versionCode, and Play refuses
+a number that it already has. [`tools/play/README.md`](../tools/play/README.md) says how to build and
+upload the bundle, and lists each number that was used.
 
 ### 1b. Test the iOS build on a real iPhone
 
@@ -292,9 +310,11 @@ with no Windows MSI on purpose must first go on the host's ignore list (see
 Then the two rows of `RUNBOOK-updates.md` that only a published release can exercise (rows 2
 and 10). Start them from an installed version that is **eligible** for the new release:
 
-- A published **prerelease**: start from an older prerelease, for example `4.0.1-beta.1` for
-  `4.0.1-beta.2`. A stable installation reads stable releases only, so it never offers a
-  prerelease, and the rows would fail although the release is good.
+- A published **prerelease**: start from an older prerelease, for example `4.0.2-beta.1` for
+  `4.1.0-beta.1`, and make sure that "Receive beta updates" is on (Settings → UPDATES). With the
+  switch off, as it is in a stable copy until the user turns it on, the app never offers a
+  prerelease, and the rows would fail although the release is good. Versions before 4.0.2-beta.1
+  do not have the switch: there, only a prerelease copy reads prereleases.
 - A published **stable** release: start from the previous stable release, or from a prerelease
   of it.
 
@@ -308,11 +328,12 @@ fails the run instead:
 > Release vX is already published, so its files are not replaced: a failed upload would break the
 > live update feed. Ship the correction as a new version; nothing was uploaded.
 
-This is deliberate. A half-finished upload over a live release leaves users' update feed pointing
-at files that do not exist. **The correction for a bad published release is a new version**, not a
-re-run — and withdrawing the bad one is in `RUNBOOK-updates.md`. Immutable releases make this a
-GitHub rule too: GitHub refuses to change the files of a published release, and a tag name that
-an immutable release used can never be used again, even after the release is deleted.
+This is deliberate. A half-finished upload over a live release leaves users' update feed pointing at
+files that do not exist. **The correction for a bad published release is a new version**, not a
+re-run — and withdrawing the bad one is in `RUNBOOK-updates.md`. The same is true for a draft with a
+fault in the app: the tag cannot move, and a rebuild uses the code of the tag. Immutable releases
+make this a GitHub rule too: GitHub refuses to change the files of a published release, and a tag
+name that an immutable release used can never be used again, even after the release is deleted.
 
 Two related refusals, both recoverable:
 
@@ -321,20 +342,17 @@ Two related refusals, both recoverable:
 | `has prerelease=X, but the tag says prerelease=Y` | tick or untick the release's "Set as a pre-release" box, re-run |
 | `PACK_ID changed from Daqifi.App` | revert it. Changing it strands every installed copy on its current version |
 
-## Before the first stable signed release
+## Still open after the first stable signed release
 
-- [ ] #755 merged, so the pipeline signs at all
-- [ ] one prerelease run signed with the test profile, log read
-- [ ] the `release` environment limited to `main` and `v*` tags, and `v*` tags protected from
-      update and deletion (see "Protect the `release` environment before the flip")
-- [ ] `SIGNING_CERT_PROFILE` flipped to `daqifi-public-trust`
-- [ ] one prerelease run signed with the production profile, and a downloaded MSI whose
-      `Get-AuthenticodeSignature` reports `Status` `Valid` and the signer `DAQiFi, LLC` on a clean
-      Windows machine (#342)
-- [ ] `RUNBOOK-updates.md` run for that pair of releases (#352)
-- [ ] WinGet: first submission by hand; set `WINGET_TOKEN` only after it is merged (installer/winget/README.md)
-- [ ] macOS: one prerelease run whose macOS job passed; a downloaded zip that opens on a clean Mac
-      with no right-click → Open; and an update from that release to the next one (#350)
+v4.0.1 (2026-12-02) was the first stable release with the production signature, and
+`RUNBOOK-updates.md` has its update test. These points are open:
+
+- [ ] `RUNBOOK-updates.md`: the rows that no run has passed yet (#352)
+- [ ] WinGet: the first submission, made by hand, is not merged yet
+      ([winget-pkgs#496171](https://github.com/microsoft/winget-pkgs/pull/496171)). Set
+      `WINGET_TOKEN` only after that (installer/winget/README.md)
+- [ ] macOS: a downloaded zip that opens on a clean Mac with no right-click → Open, and an update
+      from one tagged release to the next one (#350)
 
 SmartScreen is worth one sentence of expectation management: a trusted signature removes
 "Unknown publisher", it does not remove the SmartScreen prompt. Reputation accrues with download

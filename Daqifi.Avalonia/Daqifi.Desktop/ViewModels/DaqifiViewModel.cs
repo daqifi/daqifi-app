@@ -1465,6 +1465,20 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     }
 
     /// <summary>
+    /// Refuses a firmware command while the SD card pane is busy, and says why. The pane is in the main
+    /// window and does not cover the drawer, so UPDATE can be reached during an import.
+    /// </summary>
+    public bool RefusedDuringSdCardTransfer(string title, string message)
+    {
+        if (!IsSdCardTransferRunning) return false;
+        ReportLoggingProblem(title, message);
+        return true;
+    }
+
+    /// <summary>True while the SD card pane lists the files of a card, or imports one or all of them.</summary>
+    private bool IsSdCardTransferRunning => DeviceLogsViewModel?.IsBusy == true;
+
+    /// <summary>
     /// Tells the commands and the drawer that read <see cref="IsDeviceSetupLockedByRun"/> to read it
     /// again. Called for every announcement of <see cref="IsLogging"/> and of
     /// <see cref="IsStartingRun"/>, which is the only place both are seen to change.
@@ -2810,7 +2824,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         Task<long?>? save)
     {
         var state = new DeviceLostNotice.State(reason, outcome, sessionName, null, ReconnectsOnReplug: false,
-            IsWifi: dropped?.ConnectionType == ConnectionType.Wifi);
+            IsWifi: dropped?.ConnectionType == ConnectionType.Wifi,
+            OtherProgram: (dropped as AbstractStreamingDevice)?.LostToOtherProgram ?? OtherProgramUse.None);
         var notice = new ErrorDialogViewModel(string.Empty, DeviceLostNotice.Title) { IsWarning = true };
         void Show(DeviceLostNotice.State next)
         {
@@ -2940,7 +2955,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
         // The SD card pane lives in the main window, so the window count below cannot see it. Its
         // busy flag covers listing the card's files and importing one or all of them.
-        if (DeviceLogsViewModel?.IsBusy == true)
+        if (IsSdCardTransferRunning)
         {
             return UpdateBlocker.SdCardTransfer;
         }

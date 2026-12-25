@@ -17,7 +17,8 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// reply function gets each command as the device sees it (one line, trimmed) and returns the bytes
 /// the device sends back, or <c>null</c> for no answer. <see cref="Board"/> scripts the connect
 /// conversation of a board. The transport is its own stream: a read waits for an answer, and
-/// reports end-of-stream only after disposal.
+/// reports end-of-stream only after disposal, or after a new connect: the read of the old connection
+/// must not take an answer that belongs to the new one.
 /// </remarks>
 internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stream, IStreamTransport
 {
@@ -26,11 +27,12 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     private readonly List<string> _commands = [];
     private readonly Queue<byte> _answers = new();
     private bool _closed;
+    private int _connection;
     private bool _failsWrites;
     private volatile Task<int>? _asyncRead;
 
     /// <summary>
-    /// A board that has an empty error queue and answers a status request with
+    /// A board that does not stream, has an empty error queue, and answers a status request with
     /// <paramref name="status"/>, or does not answer it when <paramref name="status"/> is null.
     /// </summary>
     public static ScriptedReplyTransport Board(DaqifiOutMessage? status)
@@ -40,6 +42,7 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
         var statusQuery = ScpiMessageProducer.GetDeviceInfo.Data.Trim();
         return new ScriptedReplyTransport(command =>
             command == errorQuery ? Encoding.ASCII.GetBytes("0,\"No error\"\r\n")
+            : command == "SYSTem:StreamData?" ? Encoding.ASCII.GetBytes("0\r\n")
             : command == errorCountQuery ? Encoding.ASCII.GetBytes("0\r\n")
             : command == statusQuery && status != null ? Delimited(status)
             : null);
@@ -134,9 +137,15 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     {
         lock (_gate)
         {
-            while (_answers.Count == 0 && !_closed)
+            var connection = _connection;
+            while (_answers.Count == 0 && !_closed && connection == _connection)
             {
                 Monitor.Wait(_gate);
+            }
+
+            if (connection != _connection)
+            {
+                return 0;
             }
 
             var read = 0;
@@ -211,6 +220,15 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
         }
 
         IsConnected = connected;
+        if (connected)
+        {
+            lock (_gate)
+            {
+                _connection++;
+                Monitor.PulseAll(_gate);
+            }
+        }
+
         StatusChanged?.Invoke(this, new TransportStatusEventArgs(connected, ConnectionInfo));
     }
 

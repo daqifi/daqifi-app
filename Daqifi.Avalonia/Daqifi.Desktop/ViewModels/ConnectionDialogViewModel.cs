@@ -974,6 +974,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
             ? $"{identity.Message} Wait until the search finds your device again, and then click Connect."
         : WifiNoAnswer.IsConnectFailure(device) ? $"{WifiNoAnswer.Problem} {WifiNoAnswer.Recovery}"
         : WifiNoAnswer.ClosedAtOnce(device) ? $"The device accepts one connection at a time. {WifiNoAnswer.ClosedRecovery}"
+        : device is DaqifiStreamingDevice wifi && WifiNoAnswer.AnsweredProblem(wifi.LastConnectError) is { } problem
+            ? $"{problem} {WifiNoAnswer.AnsweredRecovery}"
         : null;
 
     /// <summary>Shows "Connecting to <paramref name="target"/>…" until the returned notice is disposed (#1134).</summary>

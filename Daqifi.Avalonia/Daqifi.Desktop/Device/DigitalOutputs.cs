@@ -59,6 +59,7 @@ internal sealed class DigitalOutputs(
 
     public void SetOutputValue(IChannel channel, double value)
     {
+        (channel as DigitalChannel)?.NoteOutputLevel();
         var pin = Send(channel, "drive output", (coreDevice, corePin) => coreDevice.SetDioValue(corePin, value >= 0.5));
 
         // Core sends in order, so a parked PWM disable handed over before this goes out first, and
@@ -106,9 +107,53 @@ internal sealed class DigitalOutputs(
                 coreDevice.SetPwmEnabled(corePin, enabled);
             }) is { } pin)
         {
+            pin.NotePwmCommand(enabled);
             parkedCommands.Follow([pin], nameof(DigitalChannel.IsPwmEnabled),
                 p => p.CoreChannel.IsPwmEnabled == enabled,
                 _ => pin.OnPwmCommandLanded(enabled, outputCommandsBefore));
+        }
+    }
+
+    /// <summary>
+    /// Makes the board and the screen agree after a reconnect that the user did not see. The board
+    /// keeps its outputs, but a command from around the drop can be lost, so this sends again what the
+    /// app shows.
+    /// </summary>
+    /// <remarks>
+    /// It never sends PWM ON. The board can have restarted in the meantime, for example because a
+    /// person cut its power to stop a motor, and Core does not report that. The app then shows PWM as
+    /// on until the user switches it off. A level does not drive a pin that the board has as an input,
+    /// which each pin is after a restart.
+    /// </remarks>
+    public void SendAgain(IReadOnlyList<DigitalChannel> pins)
+    {
+        foreach (var pin in pins)
+        {
+            if (pin.IsPwmKeptOn)
+            {
+                SetPwmDutyCycle(pin, pin.PwmDutyCyclePercent);
+            }
+            else
+            {
+                if (pin.CanRepeatPwmOff)
+                {
+                    SetPwmEnabled(pin, false);
+                }
+
+                if (pin.HasOutputLevel)
+                {
+                    SetOutputValue(pin, pin.IsDigitalOn ? 1 : 0);
+                }
+            }
+
+            // The status of the new connection can have changed the direction.
+            pin.RefreshCommandedState();
+        }
+
+        if (pins.Any(pin => pin.IsPwmKeptOn))
+        {
+            execute("set PWM frequency", $"device {deviceName()}",
+                coreDevice => coreDevice.SetPwmFrequency(_pwmFrequencyHz));
         }
     }
 

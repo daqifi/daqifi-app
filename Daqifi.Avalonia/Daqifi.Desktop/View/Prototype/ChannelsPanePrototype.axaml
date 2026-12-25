@@ -892,7 +892,8 @@
                                                Foreground="{DynamicResource TextPrimary}"><Run Text="{Binding SelectedChannel.PwmDutyCyclePercent, Mode=OneWay}"/><Run Text=" %"/></TextBlock>
                                 </Grid>
                                 <!-- Delay=500 debounces SCPI writes while dragging (upstream parity). -->
-                                <Slider AutomationProperties.Name="PWM duty cycle" AutomationProperties.AutomationId="PwmDutyCycleSlider"
+                                <Slider x:Name="PwmDutyCycleSlider"
+                                        AutomationProperties.Name="PWM duty cycle" AutomationProperties.AutomationId="PwmDutyCycleSlider"
                                         Minimum="1" Maximum="100"
                                         IsSnapToTickEnabled="True"
                                         TickFrequency="1"
@@ -984,7 +985,7 @@
                                            FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0"
                                            Foreground="{DynamicResource StatusAmber}"
                                            IsVisible="{Binding SelectedChannel.IsScalingLocked}"/>
-                                <TextBlock Text="e.g. x * 2 + 1, x^2, sqrt(x)   (x = raw value)"
+                                <TextBlock Text="e.g. x * 2 + 1, x^2, sqrt(x)   (x = volts)"
                                            FontSize="10"
                                            Foreground="{DynamicResource TextTertiary}"
                                            TextWrapping="Wrap"
