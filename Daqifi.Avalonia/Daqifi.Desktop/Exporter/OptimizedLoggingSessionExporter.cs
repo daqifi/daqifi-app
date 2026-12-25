@@ -62,7 +62,7 @@ public class OptimizedLoggingSessionExporter
 
     #region Properties
     /// <summary>
-    /// The zone Core writes each absolute time and its UTC offset in (<see cref="CsvExportOptions.TimeZone"/>).
+    /// The zone of the stored clock readings of a session that does not store its UTC offset (<see cref="ZoneAtStart"/>).
     /// The machine's zone in the app. A test sets a fixed zone, so its result does not depend on the
     /// zone of the machine that runs it.
     /// </summary>
@@ -218,6 +218,9 @@ public class OptimizedLoggingSessionExporter
             return false;
         }
 
+        // Relative times need no zone, so the first time is not read for them.
+        var zone = relativeTime ? LocalZone : ZoneAtStart(source);
+
         CsvExportOptions Options() => new()
         {
             Delimiter = _delimiter,
@@ -226,7 +229,7 @@ public class OptimizedLoggingSessionExporter
             // (daqifi-core#1184), so the dialog's N goes to it unchanged. One row is the All Samples
             // export itself (issue #997).
             AverageWindow = averageWindow == 1 ? null : averageWindow,
-            TimeZone = LocalZone,
+            TimeZone = zone,
             ColumnHeader = CsvColumnHeaders.For(source.Channels, source.LoadDeviceMetadata(), source.ValueUnit),
         };
 
@@ -245,6 +248,29 @@ public class OptimizedLoggingSessionExporter
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// A zone with one UTC offset for every row of the file: the one that the session stores, or, when that is not
+    /// known, the one <see cref="LocalZone"/> has at the session's first time.
+    /// </summary>
+    /// <remarks>
+    /// A stored time is the clock reading of the start of the stream plus the time since then, so it
+    /// does not follow a daylight-saving change during the recording. Core looks up the offset of
+    /// each reading, which put every row after the change one hour off. With no stored offset, a file is wrong when this
+    /// computer is in another zone than at the recording, and for a recording that starts in the first pass of the
+    /// repeated autumn hour, which gets the offset of the second.
+    /// </remarks>
+    private TimeZoneInfo ZoneAtStart(LoggingSessionSampleSource source)
+    {
+        var known = source.RecordedUtcOffset()
+                    ?? (source.FirstTimestampTicks() is { } ticks ? LocalZone.GetUtcOffset(new DateTime(ticks)) : null);
+        if (known is not { } offset)
+        {
+            return LocalZone;
+        }
+
+        return TimeZoneInfo.CreateCustomTimeZone("Session start", offset, null, null);
     }
 
     /// <summary>

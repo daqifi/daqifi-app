@@ -4,6 +4,7 @@
 // the correspondence map.
 
 using System.IO;
+using Daqifi.Core.Channel;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.Network;
 using Daqifi.Core.Firmware;
@@ -56,6 +57,14 @@ public class FirmwareUpdateCoordinator
     private CancellationTokenSource? _firmwareUploadCts;
     private string _latestFirmwareVersion = string.Empty;
     private string _latestFirmwareTag = string.Empty;
+
+    /// <summary>
+    /// How far the last WiFi step got: <see cref="FirmwareUpdateState.Programming"/> when the flash tool
+    /// started, <see cref="FirmwareUpdateState.ReconnectingAfterFlash"/> when the module was written and
+    /// verified, <c>null</c> before both. A canceled flash says nothing about the module in its
+    /// exception, and Core's flash condition is about the main firmware only.
+    /// </summary>
+    private FirmwareUpdateState? _wifiFlashReached;
 
     /// <summary>
     /// The retry budget the app spends asking a WiFi module what firmware it carries. Shared with
@@ -308,6 +317,13 @@ public class FirmwareUpdateCoordinator
         // preamble used to run before opening the run therefore moved inside.
         var refreshReleasesAfterRun = false;
         var pic32Written = false;
+
+        // What a canceled flash left on the device. Core reports it only in the last state event of the
+        // run: the OperationCanceledException says nothing about it.
+        Pic32FlashCondition? endedFlashCondition = null;
+        void OnFlashStateChanged(object? sender, FirmwareUpdateStateChangedEventArgs e) =>
+            endedFlashCondition = e.FlashCondition;
+
         var cancellationToken = BeginUpload();
         try
         {
@@ -348,6 +364,10 @@ public class FirmwareUpdateCoordinator
                 return;
             }
 
+            // Core puts the values of the first status after the restart in the same channels.
+            var nameBeforeUpdate = serialStreamingDevice.FriendlyName;
+            var calibratedBeforeUpdate = UsesCalibration(coreDevice);
+
             // For an auto-update, download into a LOCAL variable rather than the bound
             // FirmwareFilePath property. Writing the downloaded path back into the property
             // would make the NEXT in-session update look like a manual upload (isManualUpload
@@ -384,6 +404,13 @@ public class FirmwareUpdateCoordinator
                 _host.FirmwareUpdateStatusText = FirmwareUpdateMessages.DescribeState(report.State);
             });
 
+            // The SD card pane can have started before this run took the device. It starts nothing after
+            // that, so this is the last word.
+            if (_host.RefusedDuringSdCardTransfer())
+            {
+                return;
+            }
+
             // Suspend the watcher's HID discovery for just the PIC32 flash: the connected device reboots
             // into the bootloader here, and the watcher must not grab it out from under this flasher.
             // Existing holds on OTHER sitting bootloaders stay alive.
@@ -394,6 +421,7 @@ public class FirmwareUpdateCoordinator
                 // future HID device path doesn't exist yet, but its physical USB location is stable
                 // across the mode transition (issue #655). Passing it lets Core's post-reboot bootloader
                 // search target the exact physical device even if another bootloader is sitting held.
+                _firmwareUpdateService.StateChanged += OnFlashStateChanged;
                 await _firmwareUpdateService.UpdateFirmwareAsync(
                     coreDevice,
                     effectiveFirmwarePath,
@@ -421,24 +449,54 @@ public class FirmwareUpdateCoordinator
                 reportedVersion = null;
             }
 
+            // The main firmware is installed by now, so a WiFi step that fails must not report the whole
+            // update as failed: the user then flashed the main firmware a second time. The run goes on
+            // and says at its end what is true of both. A failure that Core reports from the WiFi flash
+            // itself keeps its own text, with Core's recovery guidance. A timeout of the download is an
+            // OperationCanceledException too, so only the run's token says that the user canceled.
+            var wifiStepFailed = false;
+            var wifiStepCanceled = false;
             if (!isManualUpload)
             {
-                await UpdateWifiModuleAsync(serialStreamingDevice, cancellationToken);
+                try
+                {
+                    await UpdateWifiModuleAsync(serialStreamingDevice, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not FirmwareUpdateException
+                    && !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
+                {
+                    wifiStepFailed = true;
+                    _appLogger.Error(ex, "The WiFi module was not updated after the main firmware was installed");
+                    _appLogger.AddBreadcrumb("firmware", "WiFi firmware update failed", Common.Loggers.BreadcrumbLevel.Error);
+                }
+                // The user's Cancel stops this step only. The run goes on as after a failed step, without
+                // the error: the main firmware is installed, and the user must know that.
+                catch (OperationCanceledException)
+                {
+                    wifiStepCanceled = true;
+                    _host.FirmwareUpdateStatusText = "Firmware update canceled.";
+                    _appLogger.Warning("The WiFi module update was canceled by user after the main firmware was installed.");
+                    _appLogger.AddBreadcrumb("firmware", "WiFi firmware update cancelled", Common.Loggers.BreadcrumbLevel.Warning);
+                }
             }
 
             // Issue #642: the drawer kept WiFi settings that the update had erased. Read them again
             // now that the device has completed its start, and put what the device reports in the
             // drawer. Like the version read, a Cancel here does not cancel a run whose writes are
-            // complete: the settings are then unknown and the drawer keeps what it has.
-            _host.FirmwareUpdateStatusText = ReadingWifiSettingsStatus;
-            ReportedNetworkSettings? networkAfterUpdate;
-            try
+            // complete: the settings are then unknown and the drawer keeps what it has. A Cancel in the
+            // WiFi step leaves them unknown too: the user does not want to wait for another read.
+            ReportedNetworkSettings? networkAfterUpdate = null;
+            if (!wifiStepCanceled)
             {
-                networkAfterUpdate = await _readPostRestartNetworkSettings(coreDevice, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                networkAfterUpdate = null;
+                _host.FirmwareUpdateStatusText = ReadingWifiSettingsStatus;
+                try
+                {
+                    networkAfterUpdate = await _readPostRestartNetworkSettings(coreDevice, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Unknown.
+                }
             }
 
             if (networkAfterUpdate != null)
@@ -449,7 +507,7 @@ public class FirmwareUpdateCoordinator
             RecheckFirmwareAfterWrite(serialStreamingDevice, reportedVersion);
             refreshReleasesAfterRun = true;
 
-            _host.IsUploadComplete = true;
+            _host.IsUploadComplete = !wifiStepFailed && !wifiStepCanceled;
 
             // A full bar after the run reads as "something is still at 100 %" and invites a second
             // write of the same version (issue #570). The finished run is the dialog's to report.
@@ -458,32 +516,72 @@ public class FirmwareUpdateCoordinator
 
             // One name for the device in the dialog and in the notification (issues #644, #816).
             var deviceName = DeviceLabels.For(serialStreamingDevice);
+            // Without a status after the restart, Core still has the calibration and the name from before.
+            var statusRead = networkAfterUpdate != null;
             var wifiText = FirmwareUpdateMessages.WifiSettingsAfterUpdate(
-                deviceName, networkBeforeUpdate, networkAfterUpdate);
+                deviceName, networkBeforeUpdate, networkAfterUpdate,
+                calibrationErased: statusRead && calibratedBeforeUpdate ? !UsesCalibration(coreDevice) : null,
+                erasedName: statusRead && string.IsNullOrWhiteSpace(coreDevice.Metadata.FriendlyName) ? nameBeforeUpdate : null);
             if (wifiText != null)
             {
-                NotifyWifiSettingsAfterUpdate(serialStreamingDevice, wifiText);
+                // The button is for a change of the WiFi settings, or when it is not known.
+                var offersWifiSettings = FirmwareUpdateMessages.WifiSettingsAfterUpdate(
+                    deviceName, networkBeforeUpdate, networkAfterUpdate) != null;
+                NotifySettingsAfterUpdate(serialStreamingDevice, wifiText, offersWifiSettings);
             }
-
-            _appLogger.AddBreadcrumb("firmware", "Firmware update completed");
 
             // The device and both versions (issue #570), then what the user must do next (issues
             // #564 and #644) — nothing when the WiFi settings did not change.
-            var successText = FirmwareUpdateMessages.UpdateSucceeded(deviceName, previousVersion, reportedVersion);
-            _host.ShowFirmwareUpdateSucceeded(wifiText == null ? successText : successText + "\n\n" + wifiText);
+            var resultText = FirmwareUpdateMessages.UpdateSucceeded(deviceName, previousVersion, reportedVersion);
+            if (wifiStepFailed)
+            {
+                resultText += "\n\n" + FirmwareUpdateMessages.WifiModuleStepFailed;
+            }
+            else if (wifiStepCanceled)
+            {
+                resultText += "\n\n" + FirmwareUpdateMessages.WifiModuleStepCanceled(_wifiFlashReached);
+            }
+
+            if (wifiText != null)
+            {
+                resultText += "\n\n" + wifiText;
+            }
+
+            if (wifiStepFailed)
+            {
+                _host.HasErrorOccured = true;
+                _host.ShowFirmwareError(resultText);
+            }
+            else if (wifiStepCanceled)
+            {
+                // As for a canceled write below: a cancel is not a failure, so HasErrorOccured stays down.
+                _host.ShowFirmwareError(resultText);
+            }
+            else
+            {
+                _appLogger.AddBreadcrumb("firmware", "Firmware update completed");
+                _host.ShowFirmwareUpdateSucceeded(resultText);
+            }
         }
-        catch (OperationCanceledException)
+        // A timeout of the download is an OperationCanceledException too, but no user canceled.
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             _host.FirmwareUpdateStatusText = "Firmware update canceled.";
             _appLogger.Warning("Firmware update canceled by user.");
             _appLogger.AddBreadcrumb("firmware", "Firmware update cancelled", Common.Loggers.BreadcrumbLevel.Warning);
+
+            // The status line above goes away with the run. After Core has touched the device, the user
+            // must know what is on it. A cancel is not a failure, so HasErrorOccured stays down.
+            if (endedFlashCondition is { } condition)
+            {
+                _host.ShowFirmwareError(FirmwareUpdateMessages.UpdateCanceled(condition));
+            }
         }
         catch (FirmwareUpdateException ex)
         {
             HandleFirmwareUpdateException(ex);
         }
-        // Not after the write: a damaged WiFi package throws the same type, and by then the
-        // firmware on the device has changed.
+        // Not after the write: by then the firmware on the device has changed.
         catch (InvalidDataException ex) when (!pic32Written)
         {
             _host.HasErrorOccured = true;
@@ -498,6 +596,7 @@ public class FirmwareUpdateCoordinator
         }
         finally
         {
+            _firmwareUpdateService.StateChanged -= OnFlashStateChanged;
             EndUpload();
             _host.DeviceBeingUpdated = null;
 
@@ -842,7 +941,7 @@ public class FirmwareUpdateCoordinator
     }
 
     /// <summary>
-    /// Tells the user, after a successful write, what happened to the WiFi settings of the device
+    /// Tells the user, after a successful write, what happened to the settings of the device
     /// (issues #564 and #644). The success dialog says it too, but that dialog closes and the status
     /// line is hidden once the run ends, so a notification is the one place this outlives the run. A
     /// device that was set to join a site network comes back as its own access point and WiFi
@@ -854,16 +953,16 @@ public class FirmwareUpdateCoordinator
     /// </para>
     /// <para>
     /// Owned by the device's serial. A second update replaces this notification of the same device
-    /// instead of adding a second one beside it, so the list never shows two texts about the WiFi
+    /// instead of adding a second one beside it, so the list never shows two texts about the
     /// settings of one device that disagree.
     /// </para>
     /// </summary>
-    private void NotifyWifiSettingsAfterUpdate(SerialStreamingDevice serialStreamingDevice, string message)
+    private void NotifySettingsAfterUpdate(SerialStreamingDevice serialStreamingDevice, string message, bool offersWifiSettings)
     {
         var serial = serialStreamingDevice.DeviceSerialNo;
 
         foreach (var earlier in _host.Notifications
-                     .Where(notification => IsWifiSettingsNotice(notification)
+                     .Where(notification => notification.IsSettingsAfterUpdate
                                             && DeviceSerials.SameDevice(notification.DeviceSerialNo, serial))
                      .ToList())
         {
@@ -874,14 +973,20 @@ public class FirmwareUpdateCoordinator
         {
             Message = message,
             DeviceSerialNo = serial,
-            ActionText = FirmwareUpdateMessages.OpenWifiSettingsActionText,
-            Action = new CommunityToolkit.Mvvm.Input.RelayCommand(() => _host.ShowNetworkSection(serialStreamingDevice)),
+            IsSettingsAfterUpdate = true,
+            ActionText = offersWifiSettings ? FirmwareUpdateMessages.OpenWifiSettingsActionText : null,
+            Action = offersWifiSettings
+                ? new CommunityToolkit.Mvvm.Input.RelayCommand(() => _host.ShowNetworkSection(serialStreamingDevice))
+                : null,
         });
     }
 
-    /// <summary>Whether <paramref name="notification"/> is one that <see cref="NotifyWifiSettingsAfterUpdate"/> made.</summary>
-    private static bool IsWifiSettingsNotice(Notifications notification) =>
-        notification.ActionText == FirmwareUpdateMessages.OpenWifiSettingsActionText;
+    /// <summary>
+    /// Whether an analog input has a slope or an offset. A device with no calibration, or with an
+    /// erased one, reports slope 1 and offset 0 for each input.
+    /// </summary>
+    private static bool UsesCalibration(DaqifiDevice device) =>
+        device.Channels.OfType<IAnalogChannel>().Any(input => input.CalibrationSlope != 1 || input.CalibrationOffset != 0);
 
     /// <summary>
     /// The WiFi mode and SSID in <paramref name="metadata"/>, or <c>null</c> when it holds neither.
@@ -961,6 +1066,13 @@ public class FirmwareUpdateCoordinator
     }
 
     /// <summary>
+    /// True while Core works on the PIC32 flash, which includes the erase after a cancel. It does not
+    /// need the UI thread to become false, so a forced shutdown can wait for it there.
+    /// </summary>
+    internal bool IsFlashRunning => _firmwareUpdateService.CurrentState is not
+        (FirmwareUpdateState.Idle or FirmwareUpdateState.Complete or FirmwareUpdateState.Failed or FirmwareUpdateState.Recovered);
+
+    /// <summary>
     /// Opens a cancellable firmware run: adopts a fresh cancellation source and marks the host as
     /// uploading, in that order, so the Cancel button is never enabled over a source that does not
     /// exist yet. Returns the run's token — callers use the returned value rather than re-reading the
@@ -998,6 +1110,8 @@ public class FirmwareUpdateCoordinator
         CancellationToken cancellationToken,
         bool force = false)
     {
+        _wifiFlashReached = null;
+
         // Only the Nyquist family carries a separately-flashable WINC1500 module. ESP32 / unknown
         // devices integrate WiFi into the SoC and answer GETChipInfo? with non-version data, which must
         // never be read as "needs flash" — don't attempt an unsupported WiFi flash on them.
@@ -1224,6 +1338,13 @@ public class FirmwareUpdateCoordinator
         var portName = serialStreamingDevice.PortName;
 
         IFirmwareUpdateService wifiUpdateService = CreateWifiFirmwareUpdateService(portName);
+        wifiUpdateService.StateChanged += (_, e) =>
+        {
+            if (e.CurrentState is FirmwareUpdateState.Programming or FirmwareUpdateState.ReconnectingAfterFlash)
+            {
+                _wifiFlashReached = e.CurrentState;
+            }
+        };
         try
         {
             // Core verifies the flash from the WINC tool's own output (it throws if the success
@@ -1427,7 +1548,13 @@ public class FirmwareUpdateCoordinator
         // FirmwareFailureClassifier.Report holds that decision, the log levels and the text. The
         // bootloader dialog (FirmwareDialogViewModel) calls the same method, so the two windows cannot
         // drift apart (issue #672).
-        var report = FirmwareFailureClassifier.Report(exception, _appLogger);
+        //
+        // Core says "re-run the firmware update". After the erase, the device and its UPDATE button are
+        // no longer in this window, so say where. The bootloader dialog is that place already.
+        var nextStep = exception.FlashCondition is Pic32FlashCondition.CleanBootloader or Pic32FlashCondition.PossiblyHalfFlashed
+            ? FirmwareUpdateMessages.InstallAgainFromFirmwareTab
+            : null;
+        var report = FirmwareFailureClassifier.Report(exception, _appLogger, nextStep);
 
         // Set only on the genuine-failure path. The flag is the host's "something went wrong"
         // state (UploadFirmwareAsync clears it at the start of every run), and raising it for an

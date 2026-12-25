@@ -54,6 +54,28 @@ public class SdCardFailureClassifierTests
 
     #endregion
 
+    #region A busy card
+
+    /// <summary>
+    /// A download that was given up while a read hung holds the card until a new connect. Core uses
+    /// one type for that and for a log that runs, and the text only said "Stop logging, wait a
+    /// moment, and try again": no log runs, and no wait of that length helps.
+    /// </summary>
+    [Fact]
+    public void A_busy_card_names_the_reconnect_that_a_given_up_download_needs()
+    {
+        var failure = SdCardFailureClassifier.Classify(new SdCardBusyException(
+            "A previous SD card download is still in flight, or was abandoned after timing out."));
+
+        Assert.EndsWith("disconnect the device and connect it again.", failure.Guidance, StringComparison.Ordinal);
+        // The same type means a log that runs, too, and that needs no reconnect: the stop comes first.
+        Assert.Contains("stop the log", failure.Guidance, StringComparison.Ordinal);
+        Assert.True(failure.IsExpectedDeviceCondition);
+        Assert.True(failure.IsCardUnavailable);
+    }
+
+    #endregion
+
     #region A missing file is not a damaged card
 
     /// <summary>
@@ -532,6 +554,30 @@ public class SdCardFailureClassifierTests
         // and a retry adds a second session. So the sentence must not claim nothing was saved.
         Assert.Contains("incomplete import", guidance, StringComparison.Ordinal);
         Assert.Contains("import could not finish", guidance, StringComparison.Ordinal);
+    }
+
+    /// <summary>The phone has no "this computer", and it does not show the data folder of the app.</summary>
+    [Fact]
+    public void On_the_phone_a_storage_fault_names_the_phone()
+    {
+        foreach (var fault in new Exception[] { RealSqliteFull(), new SqliteException("disk I/O error", 10), DiskFullIOException() })
+        {
+            var failure = SdCardFailureClassifier.Classify(fault, onPhone: true);
+
+            Assert.Equal(failure, SdCardFailureClassifier.ClassifyLocalStorageFault(fault, onPhone: true));
+            foreach (var text in new[] { failure.StatusMessage, failure.Guidance })
+            {
+                Assert.Contains("this phone", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("computer", text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("disk", text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("folder", text, StringComparison.OrdinalIgnoreCase);
+            }
+
+            // Only the words differ, not what the failure is.
+            var onComputer = SdCardFailureClassifier.Classify(fault);
+            Assert.Equal(onComputer, failure with { StatusMessage = onComputer.StatusMessage, Guidance = onComputer.Guidance });
+            Storage_guidance_says_a_partial_session_may_remain(failure.Guidance);
+        }
     }
 
     [Fact]

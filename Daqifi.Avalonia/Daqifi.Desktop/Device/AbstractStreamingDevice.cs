@@ -728,6 +728,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // wrapper or from the dropped wrapper of an earlier connect. If that release does not end
         // in time, fail with a reason the user can retry rather than race the closing port.
         _connectionLost = false;
+        LostToOtherProgram = OtherProgramUse.None;
         if (!PendingReleaseOfThisEndpoint().Wait(ReleaseWaitBeforeConnect))
         {
             LastConnectError = new TimeoutException(
@@ -842,15 +843,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.Disconnect
     public virtual bool Disconnect()
     {
-        try
-        {
-            StopStreaming();
-        }
-        catch (Exception ex)
-        {
-            // A dead transport (e.g., USB unplugged mid-stream) must not abort teardown.
-            AppLogger.Warning(ex, $"Error stopping streaming while disconnecting DAQiFi device {DisplayIdentifier}");
-        }
+        StopStreamingBeforeTeardown();
 
         try
         {
@@ -872,6 +865,19 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             AppLogger.Error(ex, $"Error disconnecting from DAQiFi device {DisplayIdentifier}");
             return false;
+        }
+    }
+
+    private void StopStreamingBeforeTeardown()
+    {
+        try
+        {
+            StopStreaming();
+        }
+        catch (Exception ex)
+        {
+            // A dead transport (e.g., USB unplugged mid-stream) must not abort teardown.
+            AppLogger.Warning(ex, $"Error stopping streaming while disconnecting DAQiFi device {DisplayIdentifier}");
         }
     }
 
@@ -1317,6 +1323,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return;
         }
 
+        ReportConnectionLost(e.CurrentState == DeviceState.Lost ? "connection lost" : "connection failed");
+    }
+
+    /// <summary>Marks the connection as gone and tells the app why.</summary>
+    private void ReportConnectionLost(string reason)
+    {
         // Before ConnectionLost below: the teardown that event starts releases off the UI thread
         // (#890, see ReleaseConnectionPart).
         _connectionLost = true;
@@ -1325,8 +1337,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         RaiseIsConnectedChanged();
 
-        var reason = e.CurrentState == DeviceState.Lost ? "connection lost" : "connection failed";
-        AppLogger.Instance.Warning($"DAQiFi device {DisplayIdentifier} {reason} unexpectedly.");
+        AppLogger.Instance.Warning($"DAQiFi device {DisplayIdentifier} disconnected unexpectedly ({reason}).");
 
         // Raised last, and OUTSIDE the UI-thread marshal, on purpose. The subscriber that matters
         // (ConnectionManager) disposes this device's Core device and its transport, and it does its
@@ -2281,8 +2292,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         // Keep the computer awake once streaming has started, not before: a start refused above
         // (wrong mode, or a busy device, #547) holds nothing. Every path that ends the stream
-        // releases it — StopStreaming, OnConnectionLost and CleanupConnection (#696). On the
-        // heads other than Windows, KeepAwake does nothing.
+        // releases it — StopStreaming, OnConnectionLost and CleanupConnection (#696).
         if (IsStreaming)
         {
             AcquireKeepAwake();
@@ -3129,6 +3139,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.Reboot
     public void Reboot()
     {
+        // Firmware 3.10.0 and later refuse a reboot while the device streams.
+        StopStreamingBeforeTeardown();
         SendMessage(ScpiMessageProducer.RebootDevice);
         Disconnect();
     }

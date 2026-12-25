@@ -57,15 +57,16 @@ internal sealed class VelopackAppUpdateService : IAppUpdateService
     /// <summary>
     /// On an install for all users, first leaves a note that stops a copy that starts while the
     /// updater can still close it (#509), and does not install without it. See <see cref="PendingUpdateMarker"/>.
-    /// Once the updater has started, ends the Sentry session before the app exits. See <see cref="UpdaterHandOff"/>.
+    /// Once the updater has started, does <paramref name="beforeExit"/> and ends the Sentry session before the app exits. See <see cref="UpdaterHandOff"/>.
     /// </summary>
-    public void ApplyAndRestart(AppUpdateOffer offer)
+    public void ApplyAndRestart(AppUpdateOffer offer, Action beforeExit)
     {
         var target = PendingFor(offer).TargetFullRelease;
         PendingUpdateMarker.HandOver(_pendingNote, offer.Version, ApplyNeedsElevation, IsInstallInUseElsewhere,
             () => UpdaterHandOff.Run(
                 // What ApplyUpdatesAndRestart(target) does, with the app's own exit work between the two steps.
                 startUpdater: () => _manager.WaitExitThenApplyUpdates(target, silent: false, restart: true),
+                beforeExit: beforeExit,
                 closeLogging: Daqifi.Desktop.App.OnExit,
                 exit: () => Environment.Exit(0)));
     }

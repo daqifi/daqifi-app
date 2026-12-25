@@ -128,6 +128,13 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
                 manager.CurrentMode = LoggingMode.Stream;
             }
 
+            // The channel picker turns a channel off at the board only, so it can still be
+            // subscribed from the last recording. The new session would list it with no samples.
+            foreach (var old in manager.SubscribedChannels)
+            {
+                if (!old.IsActive && !channels.Contains(old)) { manager.Unsubscribe(old); }
+            }
+
             // Replacing, not plain Subscribe: after a disconnect and a reconnect to the same board,
             // the old connection's channel instances are still subscribed under the same serial
             // number and name, and Subscribe would then skip the new ones.
@@ -191,21 +198,18 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
     }
 
     /// <summary>
-    /// Waits for the writer to commit everything it holds, then counts the session's samples in
+    /// Waits for the writer to commit the session's samples, then counts them in
     /// SQLite — the same rows APP LOGS reads.
     /// </summary>
     private RecordingResult ConfirmCommitted(LoggingSession session, DatabaseLogger? writer)
     {
         try
         {
-            if (writer is not null)
+            // Only for this session: the next recording can have started, and its samples come all the time.
+            if (writer?.WaitForIdle(_commitWait, session.ID) == false)
             {
-                writer.WaitForIdle(_commitWait);
-                if (writer.HasUnsavedSamples)
-                {
-                    return new RecordingResult(session.Name, 0,
-                        "the samples are not written to the database yet. The app keeps trying while it is open");
-                }
+                return new RecordingResult(session.Name, 0,
+                    "the samples are not written to the database yet. The app keeps trying while it is open");
             }
 
             using var context = _contexts().CreateDbContext();

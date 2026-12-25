@@ -64,6 +64,24 @@ public class StorageMobilePivotRefreshTests
     }
 
     /// <summary>
+    /// The two halves share the phone's one <c>SessionStoreGate</c>, so a delete on IN THIS APP sees
+    /// an import that runs on SD CARD. <c>MobileDeleteAfterRefreshTests</c> has what the delete does.
+    /// </summary>
+    [Fact]
+    public void Both_halves_use_the_gate_of_the_phone()
+    {
+        Assert.Contains("new DeviceLogsViewModel(SessionStoreGate.Phone)", BodyOf("OnDeviceLogs"), StringComparison.Ordinal);
+        Assert.Matches(
+            @"public LoggedSessionsMobileViewModel\(\)\s*: this\([^{]*\bSessionStoreGate\.Phone\)",
+            BindingFacts.CodeOnly(BindingFacts.Source("Daqifi.Avalonia/Views/Mobile/LoggedSessionsMobileViewModel.cs")));
+    }
+
+    /// <summary>The SD CARD half is told that it is on a phone, so its texts do not name a computer.</summary>
+    [Fact]
+    public void The_sd_card_half_knows_that_it_is_on_a_phone() =>
+        Assert.Contains("IsOnPhone = true", BodyOf("OnDeviceLogs"), StringComparison.Ordinal);
+
+    /// <summary>
     /// The call has to be in the handler, not merely in the file. Pins that the method this guard
     /// reads is the pivot handler and that it is non-empty, so a rename or a gutted body fails
     /// loudly here instead of passing on a stray match elsewhere in the class.

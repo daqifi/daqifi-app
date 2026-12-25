@@ -156,6 +156,38 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
     }
 
     /// <summary>
+    /// The USB list's counterpart: a second click must not ask the duplicate-device question for A,
+    /// where Cancel leaves B untried and Switch drops the connection that works.
+    /// </summary>
+    [Fact]
+    public async Task A_usb_retry_after_a_partial_failure_does_not_connect_the_device_that_worked_again()
+    {
+        using var viewModel = CreateViewModel();
+        var a = new SerialStreamingDevice("COM-TEST-A", "Board A", "", "");
+        var b = new SerialStreamingDevice("COM-TEST-B", "Board B", "", "");
+        var attempted = new List<string>();
+        SetPrivateField(
+            viewModel.Value,
+            "_connectDevice",
+            (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(device =>
+            {
+                attempted.Add(device.Name);
+                var status = ReferenceEquals(device, a) ? DAQiFiConnectionStatus.Connected : DAQiFiConnectionStatus.Error;
+                return Task.FromResult(new ConnectionAttemptResult(device, status));
+            }));
+        viewModel.Value.AvailableSerialDevices.Add(a);
+        viewModel.Value.AvailableSerialDevices.Add(b);
+        viewModel.Value.SelectedSerialDevices.Add(a);
+        viewModel.Value.SelectedSerialDevices.Add(b);
+
+        await viewModel.Value.ConnectSerialCommand.ExecuteAsync(viewModel.Value.SelectedSerialDevices);
+        await viewModel.Value.ConnectSerialCommand.ExecuteAsync(viewModel.Value.SelectedSerialDevices);
+
+        Assert.Equal(["Board A", "Board B", "Board B"], attempted);
+        Assert.Equal([b], viewModel.Value.SelectedSerialDevices);
+    }
+
+    /// <summary>
     /// PR #1139 review: the list is kept across the restart after a failure, so when the restarted
     /// scan finds the same board at a new address, the row (and the retry) must use the new address.
     /// </summary>
@@ -317,15 +349,21 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
     [InlineData("closes", "The device accepts one connection at a time. Close any other app that " +
                           "uses the device. If none does, switch the device off and then on, wait 30 s, " +
                           "and connect again.")]
+    // It replied over this network, so the network is not the thing to look at.
+    [InlineData("answers", "The device answered but did not send a status that the app can read. " +
+                           "Connect again. If this occurs again, switch the device off and then on, " +
+                           "wait 30 s, and connect again.")]
     [InlineData("refuses", "Verify the device is powered on and reachable on this network.")]
     public async Task Manual_wifi_names_the_step_for_how_the_board_failed(string boardKind, string expectedStep)
     {
         using var silent = new SilentLoopbackBoard();
+        using var answering = new SilentLoopbackBoard("DAQiFi,Nyquist1,0,3.9.1");
         using var closing = new AcceptAndCloseListener();
         using var viewModel = CreateViewModel();
         var port = boardKind switch
         {
             "silent" => silent.Port,
+            "answers" => answering.Port,
             "closes" => closing.Port,
             _ => ClosedLoopbackPort(),
         };
@@ -336,7 +374,7 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
             {
                 var device = new DaqifiStreamingDevice(IPAddress.Loopback, port, "Manual IP Device")
                 {
-                    ChannelPopulationTimeout = boardKind == "silent" ? SilentLoopbackBoard.StatusWait : null,
+                    ChannelPopulationTimeout = boardKind is "silent" or "answers" ? SilentLoopbackBoard.StatusWait : null,
                 };
                 Assert.False(await Task.Run(device.Connect));
                 return new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Error);
@@ -483,6 +521,9 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
         SetPrivateField(viewModel, "_createMdnsFinder", (Func<IDeviceFinder?>)(static () => null));
         SetPrivateField(
             viewModel, "_recentWifiDevices", (Func<IReadOnlyList<RecentWifiDevice>>)(static () => []));
+        // One pass each: a row that a failed connect kept leaves the list after two passes with no board.
+        SetPrivateField(viewModel, "_serialScanInterval", TimeSpan.FromHours(1));
+        SetPrivateField(viewModel, "_wifiScanInterval", TimeSpan.FromHours(1));
         if (!realConnect)
         {
             ReplaceConnect(viewModel, DAQiFiConnectionStatus.Connected);

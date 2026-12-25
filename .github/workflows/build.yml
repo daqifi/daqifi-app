@@ -457,7 +457,7 @@ jobs:
       # when a check could not be attempted at all — export-readonly reports it when its
       # chmod-555 destination turns out to still be writable, which is what running as root
       # looks like — and a step that accepted it would report green for a job that measured
-      # nothing. There is no legitimate `not-run` in a healthy scripted run: all fourteen states
+      # nothing. There is no legitimate `not-run` in a healthy scripted run: all fifteen states
       # emit none.
       #
       # And each state's own row/check records are named below rather than the file merely
@@ -477,9 +477,10 @@ jobs:
       # row asserts wall-clock time as a precondition: the pane must unload within 250 ms of
       # the keystroke, inside the rename debounce, or the row has not tested what it names.
       # Four states sharing this runner's four cores pushed that to 268 ms and failed the
-      # row with the app behaving correctly (run 47931040472). It is the only state of the
-      # fourteen with a timing threshold (grep the rig for one before adding a state here),
-      # so it is the only one kept off a contended CPU.
+      # row with the app behaving correctly (run 47931040472). pending-drawer-value runs
+      # alone for the same reason: the drawer must close within its 500 ms delay. They are the
+      # only states of the fifteen with a timing threshold (grep the rig for one before adding a
+      # state here), so they are the only ones kept off a contended CPU.
       - name: Run the HeadlessBench --scripted states
         env:
           OUT: ${{ runner.temp }}/headlessbench
@@ -488,10 +489,11 @@ jobs:
           set -euo pipefail
           # Longest first (durations from the serial run above).
           parallel_states=(mode-change-mid-session session-list-keys session-10h
+                           rec-refused
                            first-live-trace session-id-reuse disconnect-mid-stream
                            drop-mid-stream legend-chip-trim name-refused sd-empty
                            sessions-500 export-readonly profile-names)
-          solo_states=(session-name-box)
+          solo_states=(session-name-box pending-drawer-value)
           states=("${parallel_states[@]}" "${solo_states[@]}")
           mkdir -p "${OUT}" "${LOGS}"
           export OUT LOGS
@@ -551,6 +553,7 @@ jobs:
               "session-name-box": [("LOGGED-NAME", "empty"), ("LOGGED-NAME", "works"), ("LOGGED-NAME", "commit"), ("LOGGED-NAME", "leave"), ("LOGGED-NAME", "pending")],
               "session-id-reuse": [("LOGGED-DEL", "reused"), ("LOGGED-DEL", "after-all"), ("LOGGED-DEL", "replaced")],
               "session-list-keys": [("LOGGED-KEYS", "search"), ("LOGGED-KEYS", "enter"), ("LOGGED-KEYS", "delete"), ("LOGGED-KEYS", "f2"), ("LOGGED-KEYS", "dates"), ("LOGGED-KEYS", "drawer"), ("LOGGED-KEYS", "layout")],
+              "pending-drawer-value": [("DEV-RATE", "pending"), ("CH-PWM", "pending")],
               "legend-chip-trim": [("LOGGED-LEGEND", "trim")],
               "first-live-trace": [("LIVE-FIRST", "works"), ("LIVE-FIRST", "start"), ("LIVE-FIRST", "choose")],
           }
@@ -561,6 +564,7 @@ jobs:
               ("LOGGED-LEGEND", "visibility"), ("GRAPH-IMAGE", "logged"), ("GRAPH-IMAGE", "filtered")
           ])
           required["first-live-trace"].append(("GRAPH-IMAGE", "live"))
+          required["rec-refused"] = [("REC-REFUSED", "idle"), ("REC-REFUSED", "preview")]
           root = pathlib.Path(sys.argv[1])
           failed = False
           for state, wanted in required.items():

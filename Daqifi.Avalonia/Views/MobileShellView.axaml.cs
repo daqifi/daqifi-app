@@ -179,6 +179,7 @@ public partial class MobileShellView : UserControl
         Plot.CaptionEndInset = RecRow.Bounds.Width > 0 ? RecRow.Bounds.Width + RecRow.Margin.Right + 8 : 0;
         // Many digital inputs at large text: the plot is higher then, and the page scrolls (#1313).
         Plot.MinHeight = Plot.LeastHeight;
+        if (ShellScroll.Viewport.Height > 0) { Plot.WindowHeight = ShellScroll.Viewport.Height; }
         Plot.InvalidateVisual();
         // The plot's legend and axes are known after a render, which no layout pass follows.
         FitStreamPlotFloor();
@@ -217,6 +218,9 @@ public partial class MobileShellView : UserControl
 
     /// <summary>The LIVE pill (#1230): the plot goes back to the moving trace.</summary>
     private void OnResumeLiveTapped(object? sender, RoutedEventArgs e) => Plot.ResumeLive();
+
+    /// <summary>Shows on Live Graph that the end of the process cut a recording (#1181).</summary>
+    internal void ShowCutRecording(string notice) => ViewModel.ShowCutRecording(notice);
 
     private void OnViewModelReplaced(MobileShellViewModel previous, MobileShellViewModel next)
     {
@@ -309,8 +313,10 @@ public partial class MobileShellView : UserControl
         // A lower plot that still leaves REC below the page gives the traces away for nothing.
         var room = Math.Floor(viewport - top.Y);
         // With no room the page scrolls. In a small window (#1302) the plot is then as high as the
-        // window, not 360 px, so that one scroll shows all of it when the legend permits.
-        var floor = Math.Min(room >= least ? room : Math.Max(least, viewport), PlotFloorMax);
+        // window, not 360 px, so that one scroll shows all of it. With analog inputs only, the legend gives
+        // way for that, so REC, the traces and the names that fit are on the screen together (#1351).
+        var scrolled = Plot.FitsWindow ? viewport : Math.Max(least, viewport);
+        var floor = Math.Min(room >= least ? room : scrolled, PlotFloorMax);
         if (Resources.TryGetValue(StreamPlotFloorKey, out var current) && current is double now && now == floor) { return; }
         Resources[StreamPlotFloorKey] = floor;
     }

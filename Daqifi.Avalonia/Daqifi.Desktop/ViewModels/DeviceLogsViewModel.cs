@@ -83,19 +83,32 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private bool IsIdle => !IsBusy;
 
     /// <summary>
-    /// Refuses a start that did not ask <see cref="IsIdle"/>, and says why. The buttons are off
-    /// then, so this is for a caller of the command itself.
+    /// Refuses a start, and says why: while the pane is busy, and during a firmware update, which
+    /// restarts the device. The update does the same check of <see cref="IsBusy"/>, and both run on
+    /// the UI thread, so they never run together.
     /// </summary>
     private async Task<bool> RefuseWhileBusy()
     {
-        if (!IsBusy) return false;
+        if (!IsBusy && !IsFirmwareUpdateRunning) return false;
 
         await ReportImportOutcome(new SdCardOutcome(
             "SD Card In Use",
-            "The app is busy with the SD card. Wait until it finishes, or cancel it, and then try again.",
+            IsBusy
+                ? "The app is busy with the SD card. Wait until it finishes, or cancel it, and then try again."
+                : LockedByFirmwareUpdateMessage,
             IsFailure: false));
         return true;
     }
+
+    /// <summary>Why the SD card cannot be used during a firmware update.</summary>
+    internal const string LockedByFirmwareUpdateMessage =
+        "A firmware update is running, and it restarts the device. Wait until it finishes, and then try again.";
+
+    /// <summary>True from the "yes" to an UPDATE or FLASH WIFI until that run ends, also when it fails.</summary>
+    private static bool IsFirmwareUpdateRunning => ConnectionManager.Instance.IsFirmwareUpdateInProgress;
+
+    /// <summary>A listing that waited for the update runs now.</summary>
+    private void OnFirmwareUpdateInProgressChanged(object? sender, EventArgs e) => UiThread.RunOrPost(RefreshIfStale);
 
     /// <summary>How much of a log has arrived from the card (#1252); null when that is not known.</summary>
     [ObservableProperty]
@@ -392,6 +405,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// </summary>
     public bool CanUseUsb { get; init; } = true;
 
+    /// <summary>True in the mobile pane: a text about the storage then names the phone, not a computer.</summary>
+    public bool IsOnPhone { get; init; }
+
     /// <summary>The mobile pane's no-device text: how the user can connect a device here.</summary>
     public string NoDeviceHint => CanUseUsb ? NoDeviceUsbHint : NoDeviceWifiOnlyHint;
 
@@ -514,8 +530,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     public DeviceLogsViewModel() : this(null, null) { }
 
     /// <summary>
-    /// The desktop shell's constructor: the pane's imports claim the shell's
-    /// <see cref="SessionStoreGate"/>, the one DELETE ALL claims too (#682).
+    /// The app's constructor: the pane's imports claim the app's one <see cref="SessionStoreGate"/>
+    /// (#682), the shell's on the desktop and <see cref="SessionStoreGate.Phone"/> on the phone.
     /// </summary>
     public DeviceLogsViewModel(SessionStoreGate sessionStore) : this(null, null, sessionStore: sessionStore) { }
 
@@ -536,7 +552,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         _logger = logger ?? AppLogger.Instance;
         _csvExporter = csvExporter ?? new SdCardCsvExporter();
         PickCsvFile = PickCsvFileAsync;
-        // A pane with no shell (the mobile head, a test) gets a gate of its own: nothing there purges.
+        // A pane with no gate (a test) gets one of its own.
         _sessionStore = sessionStore ?? new SessionStoreGate();
         _importerOverride = importer;
         _messageBoxService = messageBoxService ?? new AvaloniaMessageBoxService();
@@ -546,9 +562,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         DeviceFiles.CollectionChanged += OnDeviceFilesCollectionChanged;
 
         RefreshFilesCommand = new AsyncRelayCommand(
-            RefreshFilesAsync, () => CanAccessSdCard && !IsBusy && SelectedDevice is not { IsLoggingToSdCard: true });
+            async () =>
+            {
+                if (!await RefuseWhileBusy()) { await RefreshFilesAsync(); }
+            },
+            () => CanAccessSdCard && !IsBusy && SelectedDevice is not { IsLoggingToSdCard: true });
 
         ConnectionManager.Instance.PropertyChanged += OnConnectionManagerPropertyChanged;
+        ConnectionManager.Instance.FirmwareUpdateInProgressChanged += OnFirmwareUpdateInProgressChanged;
         try
         {
             UpdateConnectedDevices();
@@ -583,6 +604,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         _disposed = true;
 
         ConnectionManager.Instance.PropertyChanged -= OnConnectionManagerPropertyChanged;
+        ConnectionManager.Instance.FirmwareUpdateInProgressChanged -= OnFirmwareUpdateInProgressChanged;
         WatchSelectedDeviceConnectivity(null);
     }
 
@@ -826,11 +848,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// bus, and the device refuses a listing then anyway (<c>EnsureSdOperationsQuiesced</c>). The
     /// stop that ends the session marks the list stale again, so the refresh comes then. Not while
     /// another operation runs either — an import is a transfer on the same card; <see cref="EndBusy"/>
-    /// tries again when it ends.
+    /// tries again when it ends. The end of a firmware update does the same.
     /// </remarks>
     private void RefreshIfStale()
     {
-        if (_disposed || !_filesStale || !_isViewVisible || IsBusy || _isSaveDialogOpen || !CanAccessSdCard)
+        if (_disposed || !_filesStale || !_isViewVisible || IsBusy || IsFirmwareUpdateRunning || _isSaveDialogOpen || !CanAccessSdCard)
         {
             return;
         }
@@ -846,7 +868,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 var reason = SelectedDevice.IsLoggingToSdCard
                     ? SdOperationBlockedReason.SdCardLogging
                     : SdOperationBlockedReason.Streaming;
-                ApplyFailureState(SdCardFailureClassifier.Classify(new SdOperationBlockedException(reason), CanUseUsb));
+                ApplyFailureState(SdCardFailureClassifier.Classify(new SdOperationBlockedException(reason), CanUseUsb, IsOnPhone));
             }
 
             return;
@@ -984,7 +1006,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // Route every failure through the classifier: typed Core SD conditions (no card, wedged
             // subsystem, filesystem error) become expected device conditions (Warning, no Sentry) with
             // actionable guidance; anything else keeps the Error path.
-            var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb);
+            var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb, IsOnPhone);
             // Only paint the SD surface if this refresh's device is still the selected one AND is
             // still connected. The selection half mirrors the success path's post-await check and
             // HandleImportFailure, so a stale failure can't overwrite the current device's panel.
@@ -1471,7 +1493,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
                 // The full path where there is one (the desktop), so the user can find the file (#1318).
                 savedPath = written ? LocalPathOf(destination) : null;
-                report = SdCardImportReport.DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost);
+                report = SdCardImportReport.DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost, IsOnPhone);
             }
             catch (OperationCanceledException)
             {
@@ -1485,8 +1507,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 // As ImportFile: a device that went away was announced already (#890).
                 showDialog = device.IsConnected || !IsConnectionLoss(ex);
                 // The guidance of a storage fault speaks of an import and of the session it leaves.
-                var reason = SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { } storageFault
-                    ? $"{storageFault.StatusMessage} Make sure that the disk has free space, and export the file again."
+                var reason = SdCardFailureClassifier.ClassifyLocalStorageFault(ex, IsOnPhone) is { } storageFault
+                    ? $"{storageFault.StatusMessage} Make sure that the {(IsOnPhone ? "phone" : "disk")} has free space, and export the file again."
                     : classified.Guidance;
                 report = new SdCardOutcome(
                     "Export Failed", $"Could not export {file.DisplayName}.\n\n{reason}", IsFailure: true);
@@ -1528,6 +1550,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // Snapshot the device up front (see ImportFile).
         var device = SelectedDevice;
         if (file == null || device == null || !CanDeleteFile || ConfirmOverlay.IsOpen) return;
+        if (await RefuseWhileBusy()) return;
 
         ClearImportOutcome();
 
@@ -1545,7 +1568,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         // The answer arrives one turn of the UI thread after the click, so check the row once more.
         // Another device means other rows, so this covers a device change too.
-        if (!confirmed || IsBusy || !DeviceFiles.Contains(file)) return;
+        if (!confirmed || !DeviceFiles.Contains(file) || await RefuseWhileBusy()) return;
 
         SdCardOutcome? outcome;
 
@@ -1587,7 +1610,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb);
+            var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb, IsOnPhone);
             LogFailure(ex, failure, $"Error deleting {file.RelativePath} from device {device.DeviceSerialNo}");
 
             // The app did not send the delete.
@@ -1656,7 +1679,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            LogFailure(ex, SdCardFailureClassifier.Classify(ex, CanUseUsb),
+            LogFailure(ex, SdCardFailureClassifier.Classify(ex, CanUseUsb, IsOnPhone),
                 $"Failed to list the SD card after a delete that failed on device {device.DeviceSerialNo}");
             return null;
         }
@@ -1752,7 +1775,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.HandleImportFailure
     private SdCardFailure HandleImportFailure(Exception ex, string fileName, IStreamingDevice device)
     {
-        var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb);
+        var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb, IsOnPhone);
         // Only paint the card-wide SD panel for a DEVICE-WIDE failure (IsCardUnavailable) that is still
         // the selected device. A per-file failure (empty file, one corrupt file, a momentary stall) is
         // surfaced by the import summary dialog instead — painting the card-wide Error panel for it

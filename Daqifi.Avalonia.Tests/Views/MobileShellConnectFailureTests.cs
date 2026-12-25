@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Transport;
@@ -183,6 +184,31 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     }
 
     /// <summary>
+    /// A board that answers <c>*IDN?</c>, or sends data that the app cannot read, but no status. It
+    /// replied over this network, so the status must not say "no reply" and must not send the user to
+    /// look at the network.
+    /// </summary>
+    [Theory]
+    [InlineData("DAQiFi,Nyquist1,0,3.9.1")]
+    [InlineData("\u0001\u0002\u0003")]
+    public async Task A_board_that_answers_but_sends_no_status_does_not_get_network_advice(string reply)
+    {
+        using var board = new SilentLoopbackBoard(reply);
+        _shell.ChannelPopulationTimeout = SilentLoopbackBoard.StatusWait;
+        _shell.ManualIp = "127.0.0.1";
+        _shell.ManualPort = board.Port.ToString();
+
+        await _shell.ManualConnectCommand.ExecuteAsync(null);
+
+        Assert.False(_shell.IsConnected);
+        Assert.Equal(
+            $"Could not connect to 127.0.0.1:{board.Port}. The device answered but did not send a status " +
+            "that the app can read. Connect again. If this occurs again, switch the device off and then " +
+            "on, wait 30 s, and connect again.",
+            _shell.Status);
+    }
+
+    /// <summary>
     /// The tests of a silent board set a short wait. The app sets none, so it waits for Core's 8 s
     /// (<see cref="UsbStreamingDeviceConnectTests"/> spends them).
     /// </summary>
@@ -247,6 +273,47 @@ public sealed class MobileShellConnectFailureTests : IDisposable
         // Never the exception's own text, which is written for a developer (#1177).
         Assert.Equal("an unexpected error occurred", MobileFailureText.DescribeConnectFailure(new InvalidOperationException("Something odd")));
         Assert.Equal("no connection was made", MobileFailureText.DescribeConnectFailure(null));
+    }
+
+    /// <summary>
+    /// A failed connect by USB gave one text for every cause, "permission denied or transport error
+    /// (see device log)". Each cause now has its own, and none points to a log that the phone lacks.
+    /// </summary>
+    [Fact]
+    public void A_failed_USB_connect_gives_the_reason_and_a_next_step()
+    {
+        var refused = UsbConnectResult.PermissionRefused;
+        var timedOut = UsbConnectResult.Failed(new TimeoutException("No status in 8 s."));
+        var unknown = UsbConnectResult.Failed(null);
+
+        Assert.StartsWith("Could not connect by USB: the app is not allowed to use the device.", refused.Message, StringComparison.Ordinal);
+        Assert.StartsWith(
+            $"Could not connect by USB — {MobileFailureText.DescribeConnectFailure(new TimeoutException())}. ",
+            timedOut.Message, StringComparison.Ordinal);
+        Assert.StartsWith("Could not connect by USB — no connection was made. ", unknown.Message, StringComparison.Ordinal);
+        foreach (var result in new[] { refused, timedOut, unknown })
+        {
+            Assert.Null(result.Device);
+            Assert.Contains("Connect via USB", result.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("log", result.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("WiFi", result.Message, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    /// <summary>
+    /// The Android head has no unit tests, so this reads its source: no text sends the user to the
+    /// device log, and each failure of the connector uses a shared result.
+    /// </summary>
+    [Fact]
+    public void The_android_connector_does_not_point_to_a_device_log()
+    {
+        var connector = BindingFacts.Source("Daqifi.Avalonia.Android/Usb/AndroidUsbConnector.cs");
+        var builder = BindingFacts.Source("Daqifi.Avalonia.Android/Usb/UsbDeviceConnector.cs");
+
+        Assert.DoesNotContain("see device log", connector, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("return UsbConnectResult.PermissionRefused;", builder, StringComparison.Ordinal);
+        Assert.Contains("UsbConnectResult.Failed(usbDevice.LastConnectError)", builder, StringComparison.Ordinal);
+        Assert.Contains("return UsbConnectResult.Failed(ex);", builder, StringComparison.Ordinal);
     }
 
     /// <summary>A loopback listener that accepts each connection and closes it at once.</summary>

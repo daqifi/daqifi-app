@@ -119,20 +119,29 @@ internal sealed class CsvExportFile
 
         var labels = headers.Skip(1).Select(Unescape).ToList();
 
-        // The device label is in front of every header only when the channels come from two or more
-        // devices, so a single " · " in a channel name does not make a device of it.
-        var split = labels.Select(l => l.Split(CsvColumnHeaders.DeviceSeparator, 2)).ToList();
-        var multiDevice = split.All(parts => parts.Length == 2)
-                          && split.Select(parts => parts[0]).Distinct(StringComparer.Ordinal).Count() > 1;
-
+        var multiDevice = NameSeveralDevices(labels);
         var columns = new List<Column>(labels.Count);
-        for (var i = 0; i < labels.Count; i++)
+        foreach (var label in labels)
         {
-            var device = multiDevice ? split[i][0] : null;
-            columns.Add(ParseColumn(device, multiDevice ? split[i][1] : labels[i]));
+            var split = multiDevice ? label.Split(CsvColumnHeaders.DeviceSeparator, 2) : [label];
+            columns.Add(ParseColumn(
+                multiDevice ? CsvColumnHeaders.ReadSeparatorInName(split[0]) : null,
+                CsvColumnHeaders.ReadSeparatorInName(split[^1])));
         }
 
         return new CsvExportFile(delimiter, relative, KeepNamesApart(columns));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="labels"/>, the channel headers of a file, start with a device label. It
+    /// is in front of every header only when the channels come from two or more devices, so a single
+    /// " · " in a channel name does not make a device of it.
+    /// </summary>
+    internal static bool NameSeveralDevices(IReadOnlyCollection<string> labels)
+    {
+        var split = labels.Select(l => l.Split(CsvColumnHeaders.DeviceSeparator, 2)).ToList();
+        return split.All(parts => parts.Length == 2)
+               && split.Select(parts => parts[0]).Distinct(StringComparer.Ordinal).Count() > 1;
     }
 
     /// <summary>
@@ -326,11 +335,12 @@ internal sealed class CsvExportFile
     /// <param name="zone">The zone the app stores clock times in: the zone the export wrote them from.</param>
     /// <remarks>
     /// <para>The app stores a sample's time as a clock reading of this computer, and the export writes
-    /// that reading with the UTC offset its zone has at that reading. The first time of the file is
+    /// that reading with one UTC offset, the one its zone has at the start of the session. App 4.0.2
+    /// and earlier wrote each reading with the offset of that reading. The first time of the file is
     /// converted to a clock reading in <paramref name="zone"/>. Each later row keeps the distance of
     /// its clock reading from the first, and its offset is not used.</para>
     /// <para>So an export read back on the computer that wrote it gives the stored ticks again, also
-    /// where summer time starts or ends: there the export writes increasing clock readings with an
+    /// where summer time starts or ends: there the older export wrote increasing clock readings with an
     /// offset that changes by an hour, and a distance in UTC would add or remove that hour. A file with
     /// one offset (UTC, say) has the same distance in UTC and in clock readings, so its rows keep their
     /// distance in any zone. A file from another computer keeps the distances of the computer that

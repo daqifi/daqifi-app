@@ -209,6 +209,45 @@ public class ChannelScalingExpressionTests
         Assert.Equal(0.5, Push(Scaled("x / 2"), 1.0), precision: 10);
     }
 
+    // NCalc reads a whole number as a 32-bit integer, so a product or sum of whole numbers left of x
+    // wrapped above 2,147,483,647: 3600*1000*1000*x gave -694967296 for 1, with no error.
+    [Theory]
+    [InlineData("3600*1000*1000*x", 3600000000.0)]
+    [InlineData("60*60*24*365*100*x", 3153600000.0)]
+    [InlineData("x*(65536*32768)", 2147483648.0)]
+    [InlineData("2147483647+1+x", 2147483649.0)]
+    [InlineData("-2147483647-2+x", -2147483648.0)]
+    [InlineData("-(65536*32769)*x", -2147549184.0)]
+    [InlineData("9223372036854775807*2*x", 18446744073709551614.0)]
+    [InlineData("0x7FFFFFFF*2*x", 4294967294.0)]
+    [InlineData("max(65536*32768, x)", 2147483648.0)]
+    [InlineData("if(x > 0, 65536*32768, 0)", 2147483648.0)]
+    [InlineData("x > 0 ? 65536*32768 : 0", 2147483648.0)]
+    // The divisor wrapped to 0, so each sample was dropped.
+    [InlineData("8589934592*x/(65536*65536)", 2.0)]
+    public void Whole_numbers_do_not_wrap(string expression, double expected)
+    {
+        var channel = Scaled(expression);
+
+        Assert.True(channel.HasValidExpression, channel.ScaleExpressionError);
+        Assert.Equal(expected, Push(channel, 1.0));
+    }
+
+    [Theory]
+    [InlineData("x*(1/2)", 1.85)]
+    [InlineData("x*(7%4)", 11.1)]
+    [InlineData("x*3!", 22.2)]
+    [InlineData("x*(6&3)", 7.4)]
+    [InlineData("x*(1<<4)", 59.2)]
+    [InlineData("round(x*2, 0)", 7.0)]
+    [InlineData("if(2 in (1,2), x, 0)", 3.7)]
+    [InlineData("(x > 2)/10", 0.1)]
+    [InlineData("(x > 2)/(2*5)", 0.1)]
+    public void Whole_numbers_keep_their_other_operators(string expression, double expected)
+    {
+        Assert.Equal(expected, Push(Scaled(expression), 3.7), 10);
+    }
+
     // ---- What a user types: ^, lower-case functions, and a reason for each refusal (#1276) ---
     //
     // NCalc reads ^ as a bitwise XOR, so x^2 made 6 from 3.7 with no error. The app reads it as
