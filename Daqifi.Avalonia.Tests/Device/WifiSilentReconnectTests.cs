@@ -159,7 +159,8 @@ public class WifiSilentReconnectTests
                 [],
                 transport.Commands.Skip(before)
                     .Where(c => c is not StreamQuery && c != InterfaceQuery && c != StatusQuery && c != IdentityQuery));
-            lock (reasons) { Assert.Equal(["another program uses the board"], reasons); }
+            var reason = streamsTo == "2" ? "the board records to its SD card" : "another program uses the board";
+            lock (reasons) { Assert.Equal([reason], reasons); }
             Assert.False(device.IsConnected);
             Assert.False(core.IsConnected);
         }

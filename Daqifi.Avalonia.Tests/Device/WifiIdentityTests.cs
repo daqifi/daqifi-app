@@ -25,7 +25,7 @@ public class WifiIdentityTests
     [Theory]
     [InlineData(456, "A different device answered at this address.")]
     [InlineData(0, "The device did not confirm its serial number.")]
-    public async Task A_board_that_cannot_confirm_the_selected_serial_gets_only_the_status_query(
+    public async Task A_board_that_cannot_confirm_the_selected_serial_gets_only_questions(
         int actual, string message)
     {
         using var board = new LoopbackBoard(Status((ulong)actual));
@@ -39,7 +39,8 @@ public class WifiIdentityTests
         Assert.False(device.IsConnected);
         await board.ClientClosed.WaitAsync(TimeSpan.FromSeconds(60));
         Assert.NotEmpty(board.Commands);
-        Assert.All(board.Commands, command => Assert.Equal(StatusQuery, command));
+        Assert.All(board.Commands, command => Assert.True(
+            command == StatusQuery || ScriptedReplyTransport.IsConnectQuestion(command), command));
     }
 
     /// <summary>

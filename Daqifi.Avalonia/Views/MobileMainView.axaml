@@ -582,5 +582,10 @@
         </Grid>
       </Border>
     </Grid>
+
+    <!-- The question before a connect takes over a board that another program uses. Over the whole
+         shell, not over Live Graph: the user can change the tab while a connect runs. -->
+    <mobile:ConfirmQuestion x:Name="BoardInUseQuestion" Grid.ColumnSpan="2" Grid.RowSpan="3" ZIndex="50"
+                            DataContext="{Binding #StreamView.((v:MobileShellViewModel)DataContext).TakeOverQuestionOverlay}" />
   </Grid>
 </UserControl>

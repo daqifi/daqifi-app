@@ -424,14 +424,16 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
         await frames.WaitAsync(Patience);
         var before = link.Commands.Count;
         device.StopStreaming();
-        await Eventually.True(() => link.Commands.Count > before);
+        // Core asks who the board is before it sends the stop, so the first command is not the stop.
+        await Eventually.True(() => link.Commands.Skip(before).Contains(StopStream));
+        var start = link.Commands.Count;
         (_streams, _goesTo) = (taken ? 1 : 0, 1);
 
         var refusal = Record.Exception(device.InitializeStreaming);
 
         Assert.Equal(taken ? AbstractStreamingDevice.StartRefusedForAnotherProgram : null, refusal?.Message);
         Assert.Equal(!taken, device.IsStreaming);
-        Assert.Equal([StopStream, StreamStateQuestion], link.Commands.Skip(before).Take(2));
+        Assert.Equal(StreamStateQuestion, link.Commands.Skip(start).First());
     }
 
     /// <summary>

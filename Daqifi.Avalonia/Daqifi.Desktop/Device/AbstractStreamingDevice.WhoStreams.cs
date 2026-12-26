@@ -22,8 +22,11 @@ internal enum BoardStream
     /// </summary>
     ThisConnection,
 
-    /// <summary>The stream goes to the other link or to the SD card, or the board did not say where.</summary>
+    /// <summary>The stream goes to the other link, or the board did not say where.</summary>
     AnotherProgram,
+
+    /// <summary>The board records to its SD card. It does not say who started that.</summary>
+    SdCard,
 
     /// <summary>The board did not say whether it streams.</summary>
     NoClearAnswer
@@ -35,8 +38,9 @@ internal enum BoardStream
 /// <remarks>
 /// The board has one stream and one set of channels, and it obeys a start and a stop from any
 /// connection. A start while another program streams takes the stream away from that program, and
-/// the board keeps the channels of that program: its AI5 is then recorded here as AI0. In Core 2.4.0
-/// a start cannot ask. When Core asks (daqifi-core#1377), remove this file.
+/// the board keeps the channels of that program: its AI5 is then recorded here as AI0. Core
+/// asks only in StartStreamingAsync (daqifi-core#1377), and the app starts with StartStreaming, which
+/// cannot ask. When the app starts with StartStreamingAsync, the question of a start can go from here.
 /// </remarks>
 // Downstream-only: no upstream counterpart.
 public abstract partial class AbstractStreamingDevice
@@ -124,7 +128,7 @@ public abstract partial class AbstractStreamingDevice
 
         switch (stream)
         {
-            case BoardStream.AnotherProgram:
+            case BoardStream.AnotherProgram or BoardStream.SdCard:
                 throw new CaptureStartBlockedException(StartRefusedForAnotherProgram);
             case BoardStream.NoClearAnswer:
                 throw new CaptureStartBlockedException(StartRefusedWithoutAnswer);
@@ -193,7 +197,9 @@ public abstract partial class AbstractStreamingDevice
 
             var goesTo = await AskNumberAsync(coreDevice, ScpiMessageProducer.GetStreamInterface).ConfigureAwait(false);
             var ownLink = ConnectionType == ConnectionType.Usb ? StreamInterface.Usb : StreamInterface.Wifi;
-            return goesTo == (int)ownLink ? BoardStream.ThisConnection : BoardStream.AnotherProgram;
+            return goesTo == (int)ownLink ? BoardStream.ThisConnection
+                : goesTo == (int)StreamInterface.SdCard ? BoardStream.SdCard
+                : BoardStream.AnotherProgram;
         }).GetAwaiter().GetResult();
 
     /// <summary>

@@ -23,9 +23,11 @@ internal sealed class CapturingTransport : IStreamTransport
 
     /// <summary>
     /// A transport that records, and answers <c>SYSTem:StreamData?</c> with <c>0</c>, as a board that
-    /// does not stream: each live start asks this first. With <paramref name="answersErrorQueue"/>, it also answers
-    /// each <c>SYSTem:ERRor?</c> with <c>0,"No error"</c>: Core 2.1.0 empties the error queue before
-    /// some commands (an SD log start, for one) and fails the command when no answer comes.
+    /// does not stream: each live start asks this first. Core's question on a new connection gets the
+    /// same answer. With <paramref name="answersErrorQueue"/>, it also answers
+    /// each <c>SYSTem:ERRor?</c> with <c>0,"No error"</c>, and says who it is: Core empties the error
+    /// queue before some commands (an SD log start, for one), it sends <c>*IDN?</c> before it asks for
+    /// the stream, and it fails the command when no answer comes.
     /// With <paramref name="entersWifiBridge"/> as well, it goes quiet as a board does in the WiFi
     /// bridge: from a <c>LAN:APPLY</c> sent after <c>LAN:FWUpdate</c>, until the transparent-mode
     /// exit. Core 2.1.0 confirms the bridge by that silence (daqifi-core#879).
@@ -131,6 +133,7 @@ internal sealed class CapturingTransport : IStreamTransport
 internal sealed class CapturingStream(bool answersErrorQueue = false, bool entersWifiBridge = false) : Stream
 {
     private static readonly byte[] ErrorQuery = Command(ScpiMessageProducer.GetSystemError.Data);
+    private static readonly byte[] IdentityQuery = Command(ScpiMessageProducer.GetDeviceIdentity.Data);
     private static readonly byte[] StreamQuery = Command("SYSTem:StreamData?");
     private static readonly byte[] BridgeRequest = Command(ScpiMessageProducer.SetLanFirmwareUpdateMode.Data);
     private static readonly byte[] LanApply = Command(ScpiMessageProducer.ApplyNetworkLan.Data);
@@ -266,7 +269,15 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
                 Answer(NoError);
             }
 
-            if (!_inBridge && written.IndexOf(StreamQuery) >= 0)
+            if (!_inBridge && ScriptedReplyTransport.IsConnectQuestion(Encoding.ASCII.GetString(written)))
+            {
+                Answer(Encoding.ASCII.GetBytes(ScriptedReplyTransport.ConnectAnswer(null) + "\r\n"));
+            }
+            else if (answersErrorQueue && !_inBridge && written.IndexOf(IdentityQuery) >= 0)
+            {
+                Answer("DAQiFi,Nq1,7B,01-02\r\n"u8);
+            }
+            else if (!_inBridge && written.IndexOf(StreamQuery) >= 0)
             {
                 Answer("0\r\n"u8);
             }

@@ -10,7 +10,9 @@ using Daqifi.Desktop.Device.WiFiDevice;
 using Daqifi.Desktop.DialogService;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Models;
+using Daqifi.Desktop.Services;
 using Daqifi.Desktop.View;
+using Daqifi.Desktop.View.Dialogs;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -171,6 +173,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// the manual tabs' success path without a real device on a real port.
     /// </summary>
     private Func<IStreamingDevice, Task<ConnectionAttemptResult>> _connectDevice;
+
+    /// <summary>Asks the user before a take-over. A field for the same reason: a test has no window to ask in.</summary>
+    private Func<TakeOverQuestion, CancellationToken, Task<bool>> _askToTakeOver;
 
     private Func<string, bool> _isPortAvailable = IsPortAvailable;
 
@@ -463,7 +468,12 @@ public partial class ConnectionDialogViewModel : ObservableObject
         _dialogService = dialogService;
         _watcher = watcher;
         _connectionManager = connectionManager ?? ConnectionManager.Instance;
-        _connectDevice = device => _connectionManager.Connect(device);
+        _askToTakeOver = AskToTakeOverAsync;
+        _connectDevice = device =>
+        {
+            if (device is AbstractStreamingDevice board) { board.AskToTakeOver = _askToTakeOver; }
+            return _connectionManager.Connect(device);
+        };
         _connectedSerialPorts = () =>
             _connectionManager.ConnectedDevices
                 .OfType<SerialStreamingDevice>()
@@ -924,6 +934,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
         // Each device's own result, as ConnectSerialAsync reads it. Without this the dialog closed on
         // every failure and the device simply never appeared, with nothing on screen to say why (#1131).
+        var declined = false;
         foreach (var device in selectedDevices)
         {
             connecting.Show(DeviceLabels.ForDiscovery(device));
@@ -936,10 +947,14 @@ public partial class ConnectionDialogViewModel : ObservableObject
                 continue;
             }
 
-            if (!result.WasCancelledByUser)
+            if (result.WasCancelledByUser)
             {
-                WiFiConnectError = WiFiConnectErrorFor(result.Device);
+                // The user left this device out. The others were selected too.
+                declined = true;
+                continue;
             }
+
+            WiFiConnectError = WiFiConnectErrorFor(result.Device);
 
             // Restart the discovery drained above, and keep the list: the device that failed is the
             // one the user is most likely to try again.
@@ -947,7 +962,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
             return;
         }
 
-        RaiseCloseRequested();
+        // Nothing failed, so say nothing. But stay open: the user does not have each device that was selected.
+        if (declined) { ResumeWiFiDiscoveryKeepingDiscoveredDevices(); }
+        else { RaiseCloseRequested(); }
     }
 
     /// <summary>
@@ -970,7 +987,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// the board did not accept it.
     /// </summary>
     private static string? WiFiAcceptedErrorFor(IStreamingDevice device) =>
-        device is DaqifiStreamingDevice { LastConnectError: WifiIdentityException identity }
+        device is AbstractStreamingDevice { LastConnectError: BoardNotTakenException notTaken } ? notTaken.Message
+        : device is DaqifiStreamingDevice { LastConnectError: WifiIdentityException identity }
             ? $"{identity.Message} Wait until the search finds your device again, and then click Connect."
         : WifiNoAnswer.IsConnectFailure(device) ? $"{WifiNoAnswer.Problem} {WifiNoAnswer.Recovery}"
         : WifiNoAnswer.ClosedAtOnce(device) ? $"The device accepts one connection at a time. {WifiNoAnswer.ClosedRecovery}"
@@ -1027,6 +1045,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         // left streaming over WiFi returns a SCPI error when told to switch to USB), and without
         // this check the dialog closes silently with no feedback at all — the device simply never
         // appears in the device list.
+        var declined = false;
         foreach (var device in selectedDevices)
         {
             connecting.Show(DeviceLabels.ForDiscovery(device));
@@ -1040,10 +1059,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
             if (result.WasCancelledByUser)
             {
-                // The duplicate-device prompt was declined. Nothing failed, so say nothing — but
-                // don't close either, because the user did not ask for this device after all.
-                ResumeSerialDiscoveryKeepingDiscoveredDevices();
-                return;
+                // The user left this device out, as in ConnectAsync.
+                declined = true;
+                continue;
             }
 
             // Named off the result, not off the loop variable: the message and the outcome it
@@ -1063,7 +1081,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
             return;
         }
 
-        RaiseCloseRequested();
+        if (declined) { ResumeSerialDiscoveryKeepingDiscoveredDevices(); }
+        else { RaiseCloseRequested(); }
     }
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.ConnectManualSerialAsync
@@ -1162,6 +1181,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         Exception? error, string guess, IReadOnlyList<BusySerialPort> busyPorts) => error switch
     {
         SerialPortInUseException inUse => inUse.Message,
+        BoardNotTakenException notTaken => notTaken.Message,
         SerialPortConnectException { Reason: SerialPortConnectFailure.AccessDenied } denied
             when busyPorts.Any(port => port.PortName == denied.PortName && port.Reason == BusySerialPortReason.AccessDenied)
             => SerialPortPermission.Describe(denied.PortName),
@@ -1664,6 +1684,34 @@ public partial class ConnectionDialogViewModel : ObservableObject
     internal Task StopWiFiDiscoveryAsync() => _wifiScan.StopAsync();
 
     /// <summary>
+    /// The window for a dialog of this view model: the one that shows it, or else the main window.
+    /// Null without a desktop.
+    /// </summary>
+    private Window? FindOwnerWindow() =>
+        Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
+            ? desktop.Windows.FirstOrDefault(w => w.DataContext == this) ?? desktop.MainWindow
+            : null;
+
+    /// <summary>Asks before a connect takes over a board that is in use. Cancel is the default answer.</summary>
+    /// <remarks>
+    /// The question is modal to the connect dialog, so no second connect can start behind it.
+    /// </remarks>
+    private Task<bool> AskToTakeOverAsync(TakeOverQuestion question, CancellationToken linkLost) =>
+        TakeOverQuestion.AskOnUiThreadAsync(action => UiThread.Post(action), async () =>
+        {
+            if (linkLost.IsCancellationRequested || FindOwnerWindow() is not { } owner) { return false; }
+
+            var dialog = new MessageDialog(
+                question.Text, TakeOverQuestion.Title,
+                MessageBoxButton.OKCancel, MessageBoxImage.Question, okLabel: "Take Over");
+            await using var close = linkLost.Register(() => UiThread.Post(() =>
+            {
+                if (dialog.IsVisible) { dialog.Close(MessageBoxResult.Cancel); }
+            }));
+            return await dialog.ShowDialog<MessageBoxResult>(owner) == MessageBoxResult.OK;
+        });
+
+    /// <summary>
     /// Handles duplicate device detection by showing a dialog to the user
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.HandleDuplicateDevice
@@ -1683,16 +1731,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             var dialog = new DuplicateDeviceDialog();
             dialog.DataContext = duplicateDialogViewModel;
             
-            // Find the owner window — Avalonia dialogs require an owner; fall back to the
-            // main window when this VM isn't a window's DataContext.
-            if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
-            {
-                return DuplicateDeviceAction.Cancel;
-            }
-
-            var ownerWindow = desktop.Windows.FirstOrDefault(w => w.DataContext == this)
-                ?? desktop.MainWindow;
-            if (ownerWindow == null)
+            if (FindOwnerWindow() is not { } ownerWindow)
             {
                 return DuplicateDeviceAction.Cancel;
             }

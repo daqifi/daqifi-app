@@ -2910,7 +2910,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         var reconnects = dropped is not null && ReplugReconnector.Watch(
             dropped,
             reconnected => Show(state with { ReconnectedLabel = DeviceLabels.For(reconnected) }),
-            () => Show(state with { ReconnectsOnReplug = false }));
+            use => Show(state with { ReconnectsOnReplug = false, OtherProgram = use }));
         Show(state with { ReconnectsOnReplug = reconnects });
         _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, notice);
 

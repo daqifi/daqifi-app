@@ -150,6 +150,7 @@ public static class UsbDeviceConnector
         Context context,
         UsbManager manager,
         UsbDevice device,
+        Func<TakeOverQuestion, CancellationToken, Task<bool>> askToTakeOver,
         string? displayName = null,
         CancellationToken cancellationToken = default)
     {
@@ -173,7 +174,7 @@ public static class UsbDeviceConnector
                 : (device.ProductName ?? "DAQiFi USB");
 
             var transport = new AndroidUsbStreamTransport(manager, device);
-            usbDevice = new UsbStreamingDevice(transport, name);
+            usbDevice = new UsbStreamingDevice(transport, name) { AskToTakeOver = askToTakeOver };
 
             // Connect() blocks on Core init; keep it off the UI thread like the WiFi shell does.
             global::Android.Util.Log.Info("DaqifiUsb", $"UsbStreamingDevice.Connect starting for {name}…");
@@ -181,8 +182,10 @@ public static class UsbDeviceConnector
             global::Android.Util.Log.Info("DaqifiUsb", $"UsbStreamingDevice.Connect => {connected}");
             if (!connected)
             {
-                AppLogger.Instance.Warning($"Failed to connect USB device {name}");
-                var failed = UsbConnectResult.Failed(usbDevice.LastConnectError);
+                var failed = usbDevice.WasTakeOverDeclined
+                    ? UsbConnectResult.Declined
+                    : UsbConnectResult.Failed(usbDevice.LastConnectError);
+                if (!usbDevice.WasTakeOverDeclined) { AppLogger.Instance.Warning($"Failed to connect USB device {name}"); }
                 usbDevice.Disconnect();
                 usbDevice = null;
                 return failed;

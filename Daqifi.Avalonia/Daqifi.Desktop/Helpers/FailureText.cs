@@ -20,6 +20,14 @@ internal static class FailureText
         "An unexpected error occurred. Try again. If the problem continues, restart the app.";
 
     /// <summary>
+    /// The text for an operation on the SD card that Core refused, because the card can be used only
+    /// after the stream or the recording of the other program is stopped.
+    /// </summary>
+    internal const string SdCardInUseByAnotherProgram =
+        "Another program streams or records on the device, so the app did not use the SD card. Let that end, or " +
+        "stop it in that program, then try again.";
+
+    /// <summary>
     /// What went wrong and what the user can do. The caller says which operation failed, before this text.
     /// </summary>
     /// <remarks>
@@ -54,6 +62,12 @@ internal static class FailureText
                            "device and connect it again.";
                 case SdCardNotPresentException:
                     return "No SD card is installed in the device. Insert a card and try again.";
+                // Another program streams or records on the device. The texts of the base types below say
+                // to switch the device off or to connect again at once, and that ends its recording.
+                case DeviceInUseByOtherClientException:
+                    return AbstractStreamingDevice.StartRefusedForAnotherProgram;
+                case SdCardInUseByOtherClientException:
+                    return SdCardInUseByAnotherProgram;
                 // A log that starts or stops, a format, or a download. A download that was given up
                 // holds the card until a new connect.
                 case SdCardBusyException:

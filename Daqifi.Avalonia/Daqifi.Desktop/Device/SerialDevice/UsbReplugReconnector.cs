@@ -107,13 +107,13 @@ public sealed class UsbReplugReconnector
         string portName,
         DateTime deadline,
         Action<IStreamingDevice> onReconnected,
-        Action? onGaveUp)
+        Action<OtherProgramUse>? onGaveUp)
     {
         public string SerialNumber { get; } = serialNumber;
         public string PortName { get; } = portName;
         public DateTime Deadline { get; } = deadline;
         public Action<IStreamingDevice> OnReconnected { get; } = onReconnected;
-        public Action? OnGaveUp { get; } = onGaveUp;
+        public Action<OtherProgramUse>? OnGaveUp { get; } = onGaveUp;
 
         /// <summary>When the port was first seen back, for the time a reconnect takes (log only).</summary>
         public DateTime? PortBackAt { get; set; }
@@ -187,13 +187,14 @@ public sealed class UsbReplugReconnector
     /// </param>
     /// <param name="onGaveUp">
     /// Called on the UI thread when the watch ends without the board: the window ended, another
-    /// board came back on the port, or the loop failed.
+    /// board came back on the port, the board is in use, or the loop failed. It gets what the board said
+    /// about its use, for the case that it is in use.
     /// </param>
     /// <returns>
     /// False, and nothing is watched, for a device that is not on USB or that has no serial number
     /// or port name: without them the same board cannot be found again.
     /// </returns>
-    public bool Watch(IStreamingDevice dropped, Action<IStreamingDevice> onReconnected, Action? onGaveUp = null)
+    public bool Watch(IStreamingDevice dropped, Action<IStreamingDevice> onReconnected, Action<OtherProgramUse>? onGaveUp = null)
     {
         if (dropped is not SerialStreamingDevice serialDevice
             || string.IsNullOrWhiteSpace(serialDevice.DeviceSerialNo)
@@ -366,6 +367,18 @@ public sealed class UsbReplugReconnector
         var connecting = Stopwatch.StartNew();
         var result = await _connect(device);
         var connectMs = connecting.ElapsedMilliseconds;
+        if (device is AbstractStreamingDevice
+            {
+                LastConnectError: BoardNotTakenException { Use: OtherProgramUse.Known or OtherProgramUse.SdCard } inUse
+            })
+        {
+            // No user asked for this connect, so it must not end that stream or recording.
+            AppLogger.Instance.Information(
+                $"The USB port {watch.PortName} came back, but the device is in use: {inUse.Message} It is not connected.");
+            if (_watches.Remove(watch)) { GiveUp(watch, inUse.Use); }
+            return;
+        }
+
         if (result.Status != DAQiFiConnectionStatus.Connected)
         {
             // Every failed connect is retried until the window ends. That includes a connect that
@@ -420,11 +433,11 @@ public sealed class UsbReplugReconnector
         watch.OnReconnected(device);
     }
 
-    private static void GiveUp(PendingReplug watch)
+    private static void GiveUp(PendingReplug watch, OtherProgramUse use = OtherProgramUse.None)
     {
         try
         {
-            watch.OnGaveUp?.Invoke();
+            watch.OnGaveUp?.Invoke(use);
         }
         catch (Exception ex)
         {

@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Device;
 using System.Net;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Avalonia.Services;
@@ -598,7 +599,7 @@ public sealed class MobileShellDisconnectTests : IDisposable
 
         public bool IsDeviceAttached => true;
 
-        public Task<UsbConnectResult> ConnectAsync()
+        public Task<UsbConnectResult> ConnectAsync(Func<TakeOverQuestion, CancellationToken, Task<bool>> askToTakeOver)
         {
             Called.TrySetResult();
             return Result.Task;

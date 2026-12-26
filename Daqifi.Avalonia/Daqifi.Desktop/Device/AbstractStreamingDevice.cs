@@ -722,6 +722,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         LastConnectError = null;
         LastConnectOpenedLink = false;
+        // Now, and not at the question: that can come later, and the status of the board can change its name.
+        var boardName = TakeOverQuestion.NameOf(this);
 
         // A new session: its cleanup releases on the calling thread again (#890). And it must not
         // open the link while a release of the same endpoint still runs on the pool, from this
@@ -729,6 +731,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // in time, fail with a reason the user can retry rather than race the closing port.
         _connectionLost = false;
         LostToOtherProgram = OtherProgramUse.None;
+        WasTakeOverDeclined = false;
         _missedAnswer = false;
         if (!PendingReleaseOfThisEndpoint().Wait(ReleaseWaitBeforeConnect))
         {
@@ -761,6 +764,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             SubscribeCoreDeviceEvents(coreDevice);
 
             InitializeProtocolHandler();
+
+            // Nothing before this line changes the board. The initialization below stops any stream.
+            TakeBoardWithConsent(coreDevice, boardName);
 
             // Blocking on Core's async initialization is safe because Connect() is invoked
             // from Task.Run by ConnectionManager (see remarks).
@@ -795,6 +801,20 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // see (issue #843). Core keeps the console open (daqifi-core#1105).
             ArmSilentReconnect(coreDevice);
             return true;
+        }
+        catch (TakeOverDeclinedException)
+        {
+            WasTakeOverDeclined = true;
+            AppLogger.Information($"DAQiFi device {DisplayIdentifier} was not connected: the user left it to its present use.");
+            CleanupConnection();
+            return false;
+        }
+        catch (BoardNotTakenException ex)
+        {
+            LastConnectError = ex;
+            AppLogger.Warning($"DAQiFi device {DisplayIdentifier} was not connected: {ex.Message}");
+            CleanupConnection();
+            return false;
         }
         catch (Exception ex)
         {
