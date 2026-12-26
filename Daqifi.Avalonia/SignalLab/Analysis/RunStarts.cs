@@ -1,6 +1,7 @@
 namespace Daqifi.SignalLab.Analysis;
 
 /// <summary>Finds where the clock went back, or where the signal stood still for much longer than one interval.</summary>
+/// <remarks>Two samples at one time are no new run: some recordings have them.</remarks>
 public sealed class RunStarts
 {
     private long _last;
@@ -15,8 +16,9 @@ public sealed class RunStarts
     {
         var interval = tick - _last;
         var normal = _interval > 0 ? _interval : next - tick;
-        var isStart = _last != 0 && (interval <= 0 || (normal > 0 && interval > 20 * normal));
-        _interval = isStart || _last == 0 ? 0 : interval;
+        var isStart = _last != 0 && (interval < 0 || (normal > 0 && interval > 20 * normal));
+        if (isStart || _last == 0) { _interval = 0; }
+        else if (interval > 0) { _interval = interval; }
         _last = tick;
         return isStart;
     }

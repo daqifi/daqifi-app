@@ -30,13 +30,14 @@ Four rules hold the design together:
    exact to one sample.
 3. **The UI thread only draws.** The worker publishes a finished frame that does not change. The view
    draws the newest one and drops the others.
-4. **The computation knows nothing about the app.** It is in `SignalLab/Analysis`, with no Avalonia, no
+4. **A new scale is a new start.** Volts and scaled values of one channel are never in one result.
+5. **The computation knows nothing about the app.** It is in `SignalLab/Analysis`, with no Avalonia, no
    channel and no device types, so that a test can give it a known signal.
 
 ### The spectrum
 
 - Real FFT of 256 to 65,536 points. Windows: Hann (default), Blackman-Harris, flat top, rectangular.
-- Averaging: none, exponential (power), and peak hold.
+- Averaging: none, exponential (power), and peak hold. With peak hold, AC RMS is that of the newest frame.
 - An FFT needs samples at equal intervals. The device time of each sample gives the rate and shows a
   gap. A frame that contains a gap is not transformed: the view says how many samples it waits for.
 - A peak is interpolated between bins, so the readout is finer than the bin width.
@@ -56,6 +57,7 @@ Four rules hold the design together:
 - After an edge the signal must go back past the level by the hysteresis before the next one counts.
   Without a level the trigger uses the middle of the signal, and 5 % of its height as the hysteresis. It
   follows the signal while it waits, so it also finds a pulse after a flat line.
+- When samples are lost in a capture, its line has a gap there, and the frequency is of the longest part without one.
 - The time zero is the place where the signal meets the level, interpolated between two samples.
 - A capture never joins two runs, and it has only the channels of one device: two devices have two clocks.
 - When the signal fires faster than the user can see, some triggers are left out, but no picture is old.
@@ -96,19 +98,26 @@ Four rules hold the design together:
   plot are not enough: the plot of a long recording has only some of the samples, and a spectrum of
   those has frequencies that are not in the signal.
 - The spectrum is the mean of frames that overlap by a half (the method of Welch). A frame never goes
-  across a gap. When no part without a gap is long enough, the frames are shorter.
+  across a gap. When the parts between the gaps are too short, the frames are shorter, so that at least 80 % of the
+  samples are in the spectrum. A line in the lab says how many are not. The last frame of a part ends with
+  its last sample.
+- With the highest values and not the mean, AC RMS is still that of the signal. The highest values of the bins are of
+  many times, and no signal has them all.
 - On the phone the lab takes the place of the plot in the session viewer, and looks at the part that the
   plot showed.
 - The triggered capture finds **all** the triggers of the part, and two buttons go from one to the next. The
   search looks at each sample, in blocks, so the part can be as long as the recording. The rule is that of a
-  live capture, with two differences: the automatic level is the middle of the whole part, and a capture near
+  live capture, with two differences: the automatic level and hysteresis are of the whole part, so one spike
+  can hide a small signal until the user gives them, and a capture near
   the start or a gap is shorter, where a live one waits.
 - A line on the plot shows which trigger it is. When the user drags the level or zooms, the picture stays at
   the trigger that is nearest to the one that it showed.
 - The search keeps the first 100,000 triggers and says so when there are more.
 - The limits tool lists each time that the signal was past a level: when, for how long, and its farthest
   value. The rule is that of a live alarm, and the level starts as the one of the alarm of that channel. A
-  time ends at a gap, because nobody knows what the signal did there; the table shows it with `≥`. The table
+  time ends at a gap, because nobody knows what the signal did there; the table shows it with `≥`. A gap is more
+  than 20 times the usual interval. When a WiFi stream lost some samples, the lab takes it that the signal
+  stayed where it was: an hour past a limit is one line, and not one for each lost packet. The table
   has the first 10,000 times, and the sums are of all.
 - A bin has the same frequency in each frame. So when the sample rate changes in the part, the spectrum is of
   the rate that most of the samples have, and the lab says how many samples are left out.
@@ -211,7 +220,7 @@ Measured on 2026-12-23 with synthetic signals. **All the criteria pass.**
 | T1 | 100 % of 1,127,424 samples; 0.08 µs for a sample; 0 bytes in the steady state (8 kB one time, at the start); longest call for 1024 samples 9 ms |
 | T2 | median 0.3 ms for a redraw, 0.6 % of the time; the live graph redraws 8.1 times a second with the lab closed and 16.5 with it open |
 | T3 | 0.6 % of one core (3.2 % in an earlier run) |
-| T4 | the T1 numbers are at 16 channels x 3518 Hz. The UI thread with 4 math channels, 4 alarms, a recording and each tool at its largest setting: 95 % of its turns ≤ 11 ms, 20 to 25 % of the time, 28 redraws of the graph in a second. That is without the drawing itself |
+| T4 | the T1 numbers are at 16 channels x 3518 Hz. The UI thread with 4 math channels, 4 alarms, a recording and each tool at its largest setting: 95 % of its turns ≤ 13 ms, 26 % of the time (22 % with the lab closed), 28 redraws of the graph in a second. That is without the drawing itself |
 | R1 | 128,032 rows equal; the session has the 16 channels of the device only |
 | L1 | 15 spectra a second |
 | L2 | pass at 1440 x 900, 720 x 480, and on the phone at 384 x 800, 820 x 360 and 360 x 640; lowest contrast of a text token 4.57:1 |

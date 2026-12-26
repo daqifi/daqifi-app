@@ -99,6 +99,12 @@ public sealed class SignalLabEngine : ILogger, IDisposable
         foreach (var task in _tasks.OrderBy(t => t is MathTask ? 0 : 1)) { Try(task, t => t.EndRun(this)); }
     }
 
+    /// <summary>The samples of <paramref name="key"/> from before now are of no use any more.</summary>
+    public void Forget(SignalKey key)
+    {
+        if (_rings.TryGetValue(key, out var ring)) { ring.StartRun(); }
+    }
+
     /// <summary>Starts a task. The first one starts the worker thread.</summary>
     public void Add(LabTask task)
     {
@@ -109,7 +115,8 @@ public sealed class SignalLabEngine : ILogger, IDisposable
             _tasks = [.. _tasks, task];
             _wake.Set();
             if (_worker is not null) { return; }
-            _worker = new Thread(Work) { IsBackground = true, Name = "Signal lab", Priority = ThreadPriority.BelowNormal };
+            // Not a lower priority: the device thread waits for the lock of a ring, and this thread must get out of it at once.
+            _worker = new Thread(Work) { IsBackground = true, Name = "Signal lab" };
             _worker.Start();
         }
     }

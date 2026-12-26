@@ -15,7 +15,10 @@ public enum SpectrumAveraging
 
 /// <summary>How a spectrum is made.</summary>
 /// <param name="Length">Samples in a frame, a power of two. More samples give narrower bins and a slower answer.</param>
-/// <param name="AverageFrames">How many frames <see cref="SpectrumAveraging.Average"/> reaches back.</param>
+/// <param name="AverageFrames">
+/// How many frames <see cref="SpectrumAveraging.Average"/> reaches back. The mean and the RMS value reach back as far also with
+/// <see cref="SpectrumAveraging.PeakHold"/>.
+/// </param>
 public sealed record SpectrumSettings(
     int Length = 4096,
     WindowKind Window = WindowKind.Hann,
@@ -51,6 +54,7 @@ public sealed class SpectrumAnalyzer
     private readonly double[] _power;
     private readonly double[] _work;
     private double _dc;
+    private double _acPower;
     private double _rate;
     private long _samplesSeen;
 
@@ -102,32 +106,35 @@ public sealed class SpectrumAnalyzer
         Merge(mean, Math.Clamp(newSamples, 1, length));
 
         var peaks = FindPeaks(out var floor);
-        return new SpectrumFrame([.. _power], sampleRateHz, _window, _dc, peaks, Math.Sqrt(floor));
+        return new SpectrumFrame([.. _power], sampleRateHz, _window, _dc, Math.Sqrt(_acPower / _window.NoiseBandwidthBins), peaks, Math.Sqrt(floor));
     }
 
     private void Merge(double mean, int newSamples)
     {
         var first = _samplesSeen == 0;
         _samplesSeen = first ? Settings.Length : _samplesSeen + newSamples;
+        var acPower = 0.0;
+        for (var k = 1; k < _newest.Length; k++) { acPower += _newest[k]; }
         if (first || Settings.Averaging == SpectrumAveraging.None)
         {
             _newest.CopyTo(_power, 0);
-            _dc = mean;
+            (_dc, _acPower) = (mean, acPower);
             return;
         }
 
+        // A reach of one frame is the newest one, also when it has samples of the one before it.
+        // Else the plain mean of all the frames until there are enough, then the older ones fade.
+        var reach = Math.Min(_samplesSeen, (long)Settings.AverageFrames * Settings.Length);
+        var share = Settings.AverageFrames == 1 ? 1 : (double)newSamples / reach;
+        _dc += (mean - _dc) * share;
+        _acPower += (acPower - _acPower) * share;
         if (Settings.Averaging == SpectrumAveraging.PeakHold)
         {
             for (var k = 0; k < _power.Length; k++) { _power[k] = Math.Max(_power[k], _newest[k]); }
-            _dc = mean;
             return;
         }
 
-        // The plain mean of all the frames until there are enough, then the older ones fade.
-        var reach = Math.Min(_samplesSeen, (long)Settings.AverageFrames * Settings.Length);
-        var share = (double)newSamples / reach;
         for (var k = 0; k < _power.Length; k++) { _power[k] += (_newest[k] - _power[k]) * share; }
-        _dc += (mean - _dc) * share;
     }
 
     private SpectrumPeak[] FindPeaks(out double floor)
