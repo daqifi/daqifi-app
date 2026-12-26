@@ -213,7 +213,7 @@ public sealed class IncompleteImportReplacedTests : IDisposable
         Func<int, SdCardLogEntry, SdCardLogEntry>? change = null) =>
         new SdCardSessionImporter(_contexts).ImportSessionAsync(
             new SdCardLogSession(Path.GetFileName(path), created, deviceConfig: null, Entries(stops, unit, change ?? ((_, entry) => entry))), progress: null, CancellationToken.None,
-            new SdCardSessionImporter.ImportChannelHints(Source: new SdCardLogSource(serial, path)));
+            new SdCardSessionImporter.ImportChannelHints(Source: new SdCardLogSource(serial, path, Bytes: 1)));
 
     private static async IAsyncEnumerable<SdCardLogEntry> Entries(
         bool stops, SdCardAnalogValueUnit unit, Func<int, SdCardLogEntry, SdCardLogEntry> change)

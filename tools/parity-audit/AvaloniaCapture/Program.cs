@@ -2095,7 +2095,7 @@ internal static partial class AvaloniaCapture
         logs.DeviceFiles =
         [
             new Daqifi.Desktop.Models.SdCardFile { FileName = file, RelativePath = "P001/" + file, SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 12, 10, 24, 26) },
-            new Daqifi.Desktop.Models.SdCardFile { FileName = file, RelativePath = "P002/" + file, SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 12, 10, 24, 26) },
+            new Daqifi.Desktop.Models.SdCardFile { FileName = file, RelativePath = "P002/" + file, SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 12, 10, 24, 26), IsImported = true },
         ];
         Rect Bounds(Control control) => new(control.TranslatePoint(default, host) ?? default, control.Bounds.Size);
         string? PhoneQuestionProblem() => QuestionProblem(
@@ -2119,14 +2119,14 @@ internal static partial class AvaloniaCapture
                             .FirstOrDefault(b => b.IsEffectivelyVisible && b.Text == folder);
                         var whole = chip is not null && ShownText(chip) == folder
                             && chip.TextLayout.TextLines.All(l => !l.HasCollapsed && l.Width <= chip.Bounds.Width + 1);
-                        // Every chip of the row (folder, date, format, size) and every button must be
+                        // Every chip of the row (folder, date, format, size, IMPORTED on P002) and every button must be
                         // on the screen, and the buttons start below the chips: chips ran under the
                         // Import button and off the right edge before (review of PR #1189).
                         var row = (chip?.Parent as Control)?.Parent as Panel; // TextBlock, its chip, the row
                         var chips = row?.Children.OfType<Border>().Where(b => b.IsEffectivelyVisible).ToList() ?? [];
                         var buttons = row?.FindAncestorOfType<Grid>()?.GetVisualDescendants().OfType<Button>()
                             .Where(b => b.IsEffectivelyVisible).ToList() ?? [];
-                        var clear = chips.Count == 4 && buttons.Count == 3
+                        var clear = chips.Count == (folder == "P002" ? 5 : 4) && buttons.Count == 3
                                     && chips.All(c => Bounds(c).Right <= width)
                                     && buttons.All(b => Bounds(b).Left >= 0 && Bounds(b).Right <= width
                                                         && b.Bounds.Width >= 44 && b.Bounds.Height >= 36
@@ -2361,7 +2361,7 @@ internal static partial class AvaloniaCapture
         logs.DeviceFiles =
         [
             new() { FileName = "log_20261221_134625.bin", SizeInBytes = 1_072_693_248, CreatedDate = new DateTime(2026, 12, 21, 10, 46, 25) },
-            new() { FileName = "log_20261221_101500.bin", RelativePath = "P001/log_20261221_101500.bin", SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 21, 10, 15, 0) },
+            new() { FileName = "log_20261221_101500.bin", RelativePath = "P001/log_20261221_101500.bin", SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 21, 10, 15, 0), IsImported = true },
         ];
         var problems = new List<string>();
         foreach (var (width, height) in new[] { DesktopSize, minimum })

@@ -1,0 +1,454 @@
+using System.Text;
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Core.Device.SdCard;
+using Daqifi.Desktop;
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.Models;
+using Daqifi.Desktop.Services;
+using Daqifi.Desktop.ViewModels;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.ViewModels;
+
+/// <summary>
+/// The SD card list marks the logs that the app has a complete imported session of, and Import All leaves them
+/// out (#1286). A wrong mark is worse than none: the user can then delete the only copy of a log. These use the
+/// real importer and the app's own database.
+/// </summary>
+[Collection(ConnectionManagerSingletonCollection.Name)]
+public sealed class ImportedLogMarkTests : IDisposable
+{
+    private const string Serial = "nq-1286";
+    private const string FileA = "log_20261224_101500.csv";
+    private const string FileB = "log_20261224_111500.csv";
+    private const string FileC = "log_20261224_121500.csv";
+    private const string NoTime = "data.csv";
+    private static readonly DateTime StartA = new(2026, 12, 24, 10, 15, 0);
+
+    private readonly string _directory =
+        Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "imported-mark-" + Guid.NewGuid().ToString("N"));
+
+    private readonly MessageBoxes _messages = new();
+    private readonly RecordingAppLogger _log = new();
+    private readonly HashSet<int> _before;
+    private readonly List<string> _downloads = [];
+    private readonly HashSet<string> _damaged = [];
+    private readonly HashSet<string> _cut = [];
+    private readonly HashSet<string> _longer = [];
+    private bool _listsSizes = true;
+    private RecordingStreamingDevice? _device;
+    private DeviceLogsViewModel? _pane;
+
+    public ImportedLogMarkTests()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        Directory.CreateDirectory(_directory);
+        _before = [.. Stored().Select(s => s.ID)];
+    }
+
+    public void Dispose()
+    {
+        _pane?.Dispose();
+        if (_device != null) { ConnectionManager.Instance.UnregisterConnectedDevice(_device); }
+
+        // The app's own database is the store here, so a test takes its sessions out again.
+        foreach (var session in Stored()) { Delete(session); }
+        foreach (var session in LoggingManager.Instance.LoggingSessions.Where(s => !_before.Contains(s.ID)).ToList())
+        {
+            LoggingManager.Instance.LoggingSessions.Remove(session);
+        }
+
+        try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
+    }
+
+    [Theory]
+    [InlineData("complete", true)]
+    [InlineData("serial in capitals", true)]
+    [InlineData("failed", false)]
+    [InlineData("importing", false)]
+    [InlineData("another device", false)]
+    [InlineData("another folder", false)]
+    [InlineData("another start", false)]
+    [InlineData("from before the log was kept", false)]
+    [InlineData("raw counts", false)]
+    [InlineData("another size", false)]
+    [InlineData("from before the size was kept", false)]
+    public async Task Only_a_complete_session_of_the_same_log_marks_the_row(string kind, bool marked)
+    {
+        Store(new LoggingSession
+        {
+            Name = "SD Import",
+            SessionStart = kind == "another start" ? StartA.AddSeconds(1) : StartA,
+            AnalogValuesAreRawCounts = kind == "raw counts",
+            Status = kind switch
+            {
+                "failed" => SessionStatus.ImportFailed,
+                "importing" => SessionStatus.Importing,
+                _ => SessionStatus.Complete,
+            },
+            SourceDeviceSerial = kind switch
+            {
+                "serial in capitals" => Serial.ToUpperInvariant(),
+                "another device" => "335",
+                "from before the log was kept" => null,
+                _ => Serial,
+            },
+            SourceLogBytes = kind switch
+            {
+                "another size" => LogBytes - 1,
+                "from before the size was kept" => null,
+                _ => LogBytes,
+            },
+            SourceLogPath = kind switch
+            {
+                "another folder" => "P002/" + FileA,
+                "from before the log was kept" => null,
+                _ => "P001/" + FileA,
+            },
+        });
+
+        var vm = await Pane("P001/" + FileA, FileB);
+
+        Assert.Equal([marked, false], vm.DeviceFiles.Select(f => f.IsImported));
+    }
+
+    /// <summary>Two boards that state no serial can both have a log of this name.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData(DeviceSerials.NotStated)]
+    public void A_device_with_no_serial_has_no_known_logs(string serial)
+    {
+        Store(new LoggingSession { Name = "SD Import", SessionStart = StartA, SourceDeviceSerial = serial, SourceLogPath = FileA, SourceLogBytes = LogBytes });
+
+        Assert.Empty(new ImportedSessionStore(Contexts, _log).CompleteImportsFrom(serial));
+    }
+
+    [Fact]
+    public async Task The_mark_comes_with_the_import_and_goes_with_the_session()
+    {
+        var vm = await Pane(FileA, FileB);
+        Assert.DoesNotContain(vm.DeviceFiles, f => f.IsImported);
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+        Assert.Equal([true, false], vm.DeviceFiles.Select(f => f.IsImported));
+
+        // The user deletes the session in the other half of the pane and comes back.
+        vm.SetViewVisible(false);
+        Delete(Assert.Single(Stored()));
+        vm.SetViewVisible(true);
+        await vm.MarkImportedTask!;
+        Assert.DoesNotContain(vm.DeviceFiles, f => f.IsImported);
+    }
+
+    [Fact]
+    public async Task A_refresh_reads_the_marks_again()
+    {
+        var vm = await Pane(FileA);
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+        Delete(Assert.Single(Stored()));
+
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        Assert.False(Assert.Single(vm.DeviceFiles).IsImported);
+    }
+
+    /// <summary>
+    /// Review of PR #1599: the card can have more of a log than the app, under the same name and so with the same start. A user
+    /// who trusts the mark deletes the only copy of the new readings.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_log_that_got_another_size_after_the_import_loses_its_mark_and_Import_all_imports_it(bool changes)
+    {
+        var vm = await Pane(FileA);
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        Assert.True(Assert.Single(vm.DeviceFiles).IsImported);
+        Assert.Equal(LogBytes, Assert.Single(Stored()).SourceLogBytes);
+        _downloads.Clear();
+
+        if (changes) { _longer.Add(FileA); }
+        _device!.SdCardFiles = Listing(FileA);
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+        Assert.Equal(!changes, Assert.Single(vm.DeviceFiles).IsImported);
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        Assert.Equal(changes ? [FileA] : [], _downloads);
+        Assert.Equal(changes ? [2000L, 2002L] : [2000L], Stored().Select(s => s.SampleCount!.Value).Order());
+        Assert.True(Assert.Single(vm.DeviceFiles).IsImported);
+    }
+
+    /// <summary>Some firmware lists no sizes. The app then cannot know that the log is the one it has.</summary>
+    [Fact]
+    public async Task A_log_with_no_size_in_the_list_is_never_marked()
+    {
+        _listsSizes = false;
+        var vm = await Pane(FileA);
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal(SessionStatus.Complete, Assert.Single(Stored()).Status);
+        Assert.False(vm.DeviceFiles[0].IsImported);
+    }
+
+    [Fact]
+    public async Task Import_all_leaves_out_the_imported_logs_and_says_how_many()
+    {
+        var vm = await Pane(FileA, FileB, FileC);
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[1]);
+        _downloads.Clear();
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([FileA, FileC], _downloads);
+        Assert.Equal(3, Stored().Count);
+        Assert.Equal(("Import Complete", "Imported 2 of 2 files. Skipped 1 file that is already imported."), _messages.Shown[^1]);
+        Assert.All(vm.DeviceFiles, f => Assert.True(f.IsImported));
+    }
+
+    [Fact]
+    public async Task Import_all_with_nothing_left_downloads_nothing_and_says_so()
+    {
+        var vm = await Pane(FileA, FileB);
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        _downloads.Clear();
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Empty(_downloads);
+        Assert.Equal(2, Stored().Count);
+        Assert.Equal(
+            ("Nothing to Import", "All 2 files are already imported. To import a file again, use the Import button on its row."),
+            _messages.Shown[^1]);
+        Assert.Equal(_messages.Shown[^1].Text, vm.ImportOutcomeMessage);
+        Assert.False(vm.ImportOutcomeIsFailure);
+        Assert.False(vm.IsBusy);
+    }
+
+    [Fact]
+    public async Task Import_on_the_row_of_an_imported_log_imports_it_again()
+    {
+        var vm = await Pane(FileA);
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+
+        Assert.Equal([FileA, FileA], _downloads);
+        Assert.Equal(2, Stored().Count);
+        Assert.Equal("Import Complete", _messages.Shown[^1].Title);
+    }
+
+    /// <summary>The mark on the screen can be older than the delete of the session.</summary>
+    [Fact]
+    public async Task Import_all_asks_the_database_and_not_the_mark_on_the_screen()
+    {
+        var vm = await Pane(FileA);
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+        Delete(Assert.Single(Stored()));
+        Assert.True(vm.DeviceFiles[0].IsImported);
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([FileA, FileA], _downloads);
+        Assert.Single(Stored());
+    }
+
+    [Fact]
+    public async Task A_failed_import_is_not_marked_and_Import_all_tries_it_again()
+    {
+        _damaged.Add(FileA);
+        var vm = await Pane(FileA);
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        Assert.Equal(SessionStatus.ImportFailed, Assert.Single(Stored()).Status);
+        Assert.False(vm.DeviceFiles[0].IsImported);
+
+        _damaged.Clear();
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([FileA, FileA], _downloads);
+        Assert.Equal(SessionStatus.Complete, Assert.Single(Stored()).Status);
+        Assert.True(vm.DeviceFiles[0].IsImported);
+    }
+
+    /// <summary>The app tells the user to keep this log, so it must not look like one that can be deleted.</summary>
+    [Fact]
+    public async Task A_log_that_was_not_imported_completely_is_not_marked()
+    {
+        _cut.Add(FileA);
+        var vm = await Pane(FileA, FileB);
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.All(Stored(), s => Assert.Equal(SessionStatus.Complete, s.Status));
+        Assert.Equal([false, true], vm.DeviceFiles.Select(f => f.IsImported));
+        Assert.Contains("incomplete", string.Join(' ', _messages.Shown.Select(m => m.Title + m.Text)), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal([null, FileB], Stored().OrderBy(s => s.SessionStart).Select(s => s.SourceLogPath));
+    }
+
+    /// <summary>A later log can have the same name, so the app cannot know that it is imported.</summary>
+    [Fact]
+    public async Task A_log_with_no_time_in_its_name_is_never_marked()
+    {
+        var vm = await Pane(NoTime);
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        Assert.Equal(SessionStatus.Complete, Assert.Single(Stored()).Status);
+        Assert.False(vm.DeviceFiles[0].IsImported);
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([NoTime, NoTime], _downloads);
+    }
+
+    [Fact]
+    public async Task The_list_shows_also_when_the_marks_cannot_be_read()
+    {
+        var vm = await Pane(new BrokenDatabase(), FileA);
+
+        Assert.Equal(SdCardState.Ok, vm.SdCardState);
+        Assert.False(vm.DeviceFiles[0].IsImported);
+        Assert.Contains(_log.Warnings, w => w.Contains("already imported", StringComparison.Ordinal));
+        Assert.Empty(_log.Errors);
+    }
+
+    /// <summary>The session is deleted, and the mark on the screen is old. Its log on the card is the only copy.</summary>
+    [Fact]
+    public async Task Import_all_imports_a_marked_log_when_the_marks_cannot_be_read()
+    {
+        var database = new DatabaseThatCanFail();
+        var vm = await Pane(database, FileA);
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        Assert.True(vm.DeviceFiles[0].IsImported);
+        Delete(Assert.Single(Stored()));
+
+        database.Fails = 1;
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([FileA, FileA], _downloads);
+        Assert.Single(Stored());
+    }
+
+    private static IDbContextFactory<LoggingContext> Contexts =>
+        Daqifi.Desktop.App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
+
+    /// <summary>The sessions of this test in the database.</summary>
+    private List<LoggingSession> Stored()
+    {
+        using var context = Contexts.CreateDbContext();
+        return [.. context.Sessions.AsNoTracking().AsEnumerable().Where(s => _before?.Contains(s.ID) != true)];
+    }
+
+    private static void Store(LoggingSession session)
+    {
+        using var context = Contexts.CreateDbContext();
+        session.ID = SessionIdAllocator.NextSessionId(context);
+        context.Sessions.Add(session);
+        context.SaveChanges();
+    }
+
+    private static void Delete(LoggingSession session) =>
+        new SessionDataRepository(Contexts, new RecordingAppLogger()).DeleteSession(session);
+
+    private Task<DeviceLogsViewModel> Pane(params string[] paths) => Pane(Contexts, paths);
+
+    /// <summary>The device logs of a board that holds the logs <paramref name="paths"/>, on the desktop and on the phone.</summary>
+    private async Task<DeviceLogsViewModel> Pane(IDbContextFactory<LoggingContext> database, params string[] paths)
+    {
+        _device = new RecordingStreamingDevice(Serial)
+        {
+            SdCardFiles = Listing(paths),
+            SdCardConfiguration = new SdCardDeviceConfiguration
+            {
+                AnalogPortCount = 2,
+                DigitalPortCount = 0,
+                TimestampFrequencyHz = 50_000_000,
+                DeviceSerialNumber = Serial,
+                DevicePartNumber = "Nq1",
+                FirmwareVersion = "3.9.1",
+                CalibrationValues = Enumerable.Repeat((1.0, 0.0), 2).ToArray(),
+                FullScaleCount = 4096,
+                PortRange = Enumerable.Repeat(10.0, 2).ToArray(),
+                InternalScaleM = Enumerable.Repeat(1.0, 2).ToArray(),
+            },
+            OnDownload = (name, _) =>
+            {
+                _downloads.Add(name);
+                var file = Path.Combine(_directory, Guid.NewGuid().ToString("N") + ".csv");
+                File.WriteAllText(file, Log(damaged: _damaged.Contains(name), longer: _longer.Contains(name))[..^(_cut.Contains(name) ? 6 : 0)], Encoding.ASCII);
+                return Task.FromResult(new SdCardDownloadResult
+                {
+                    FileName = name, SizeInBytes = new FileInfo(file).Length, Duration = TimeSpan.Zero, FilePath = file,
+                });
+            },
+        };
+        ConnectionManager.Instance.RegisterConnectedDevice(_device);
+        var vm = _pane = new DeviceLogsViewModel(_log, importer: null, _messages) { Database = database };
+        vm.SetViewVisible(true);
+        if (vm.InitialRefreshTask != null) { await vm.InitialRefreshTask; }
+
+        // The order of the test, not newest first.
+        vm.DeviceFiles = [.. vm.DeviceFiles.OrderBy(f => f.CreatedDate)];
+        Assert.Equal(paths, vm.DeviceFiles.Select(f => f.RelativePath));
+        return vm;
+    }
+
+    /// <summary>What the board lists: the sizes that <see cref="Log"/> has when it is whole.</summary>
+    private List<SdCardFile> Listing(params string[] paths) => [.. paths.Select((path, i) => new SdCardFile
+    {
+        FileName = Path.GetFileName(path),
+        RelativePath = path,
+        // Core reads it from the name.
+        CreatedDate = path == NoTime ? DateTime.MinValue : StartA.AddHours(i),
+        SizeInBytes = _listsSizes ? Log(damaged: false, _longer.Contains(path)).Length : null,
+    })];
+
+    /// <summary>The size of a whole log.</summary>
+    private static long LogBytes { get; } = Log(damaged: false).Length;
+
+    /// <summary>
+    /// A log of 2 channels. A damaged one has a row that no board writes, after the first stored batch. A longer one has one row more.
+    /// </summary>
+    private static string Log(bool damaged, bool longer = false)
+    {
+        var csv = new StringBuilder("# Device: Nyquist 1\n# Timestamp Tick Rate: 50000000 Hz\nain0_ts,ain0_val,ain1_ts,ain1_val\n");
+        for (var i = 0; i < (longer ? 1001 : 1000); i++)
+        {
+            var ticks = (i + 1) * 4_200_000L;
+            csv.Append(ticks).Append(damaged && i == 700 ? ",0.123," : $",{i},").Append(ticks).Append(',').Append(i + 1).Append('\n');
+        }
+
+        return csv.ToString();
+    }
+
+    private sealed class BrokenDatabase : IDbContextFactory<LoggingContext>
+    {
+        public LoggingContext CreateDbContext() => throw new InvalidOperationException("The database cannot be opened.");
+    }
+
+    private sealed class DatabaseThatCanFail : IDbContextFactory<LoggingContext>
+    {
+        /// <summary>How many of the next reads fail.</summary>
+        internal int Fails { get; set; }
+
+        public LoggingContext CreateDbContext() =>
+            Fails-- > 0 ? throw new InvalidOperationException("The database is busy.") : Contexts.CreateDbContext();
+    }
+
+    /// <summary>Records each message box instead of a window.</summary>
+    private sealed class MessageBoxes : IMessageBoxService
+    {
+        internal List<(string Title, string Text)> Shown { get; } = [];
+
+        public Task<MessageBoxResult> ShowAsync(string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
+        {
+            Shown.Add((caption, messageBoxText));
+            return Task.FromResult(MessageBoxResult.OK);
+        }
+
+        public Task<MessageBoxResult> ShowWithActionAsync(string messageBoxText, string caption, string actionLabel, MessageBoxImage icon) =>
+            ShowAsync(messageBoxText, caption, MessageBoxButton.OK, icon);
+    }
+}

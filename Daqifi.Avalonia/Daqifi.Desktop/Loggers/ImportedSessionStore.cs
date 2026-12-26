@@ -11,7 +11,8 @@ namespace Daqifi.Desktop.Loggers;
 /// <summary>A log on the SD card of a device (#1209).</summary>
 /// <param name="DeviceSerial">The serial number of the device.</param>
 /// <param name="Path">The path on the card, <see cref="Models.SdCardFile.RelativePath"/>: two folders can hold logs of one name (#1085).</param>
-internal sealed record SdCardLogSource(string DeviceSerial, string Path);
+/// <param name="Bytes">The size of the downloaded log. The list of the card gives the same number, until the log changes (#1286).</param>
+internal sealed record SdCardLogSource(string DeviceSerial, string Path, long Bytes);
 
 /// <summary>
 /// The database side of an import, of an SD card log or of a CSV export: it makes the session row,
@@ -65,6 +66,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
             SessionStart = start,
             SourceDeviceSerial = source?.DeviceSerial,
             SourceLogPath = source?.Path,
+            SourceLogBytes = source?.Bytes,
             UtcOffsetMinutes = LoggingSession.ToOffsetMinutes(utcOffset),
 
             // Committed before a single sample is parsed, so from this moment until the import
@@ -97,6 +99,32 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
             .OrderByDescending(m => m.LoggingSessionID)
             .Select(m => m.DeviceLabel)
             .FirstOrDefault();
+    }
+
+    /// <summary>
+    /// The logs on the SD card of the device <paramref name="serial"/> that a complete session holds (#1286):
+    /// the path on the card, the time in the name, which is the start of the session, and the size. A log of another size
+    /// has readings that the session has not. A session from before the app kept the log or its size, and one of a log
+    /// with no time in its name, is not in it. Nor is one with
+    /// less than the card has: with raw counts, or with data left out (<see cref="Finish"/>). The user deletes
+    /// a log from the card when the app says that it is imported.
+    /// </summary>
+    internal IReadOnlySet<(string Path, DateTime Start, long Bytes)> CompleteImportsFrom(string serial)
+    {
+        // Two devices that state no serial are not known to be one device.
+        if (!DeviceSerials.NamesADevice(serial))
+        {
+            return new HashSet<(string Path, DateTime Start, long Bytes)>();
+        }
+
+        using var context = loggingContext.CreateDbContext();
+        return context.Sessions
+            .Where(s => s.Status == SessionStatus.Complete && !s.AnalogValuesAreRawCounts && s.SourceLogPath != null && s.SourceLogBytes != null)
+            .Select(s => new { s.SourceDeviceSerial, s.SourceLogPath, s.SessionStart, s.SourceLogBytes })
+            .AsEnumerable()
+            .Where(s => DeviceSerials.SameDevice(s.SourceDeviceSerial, serial))
+            .Select(s => (s.SourceLogPath!, s.SessionStart, s.SourceLogBytes!.Value))
+            .ToHashSet();
     }
 
     /// <summary>Commits <paramref name="batch"/> and what it changes in the session, in one transaction.</summary>
@@ -225,12 +253,13 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
     /// </param>
     /// <param name="name">The name the session keeps.</param>
     /// <param name="rawCounts">Whether its analog values are raw ADC counts, not volts (#801).</param>
+    /// <param name="leftOutData">The log has data that the session has not. The row then does not name the log (#1286).</param>
     /// <returns>
     /// <c>false</c> when the row was gone or the database refused the write. The caller must then not
     /// report a finished import: the row still says <see cref="SessionStatus.Importing"/>, which the
     /// next launch flags as failed.
     /// </returns>
-    internal bool Finish(LoggingSession session, long samples, SessionStatus status, string name, bool rawCounts)
+    internal bool Finish(LoggingSession session, long samples, SessionStatus status, string name, bool rawCounts, bool leftOutData = false)
     {
         try
         {
@@ -243,7 +272,8 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
                     .SetProperty(s => s.SampleCount, samples)
                     .SetProperty(s => s.Status, status)
                     .SetProperty(s => s.Name, name)
-                    .SetProperty(s => s.AnalogValuesAreRawCounts, rawCounts)) > 0;
+                    .SetProperty(s => s.AnalogValuesAreRawCounts, rawCounts)
+                    .SetProperty(s => s.SourceLogPath, s => leftOutData ? null : s.SourceLogPath)) > 0;
 
             if (!recorded)
             {
