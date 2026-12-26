@@ -190,18 +190,18 @@ public sealed class MobileShellPlotFeedTests : IDisposable
         var lab = _shell.SignalLab;
         lab.IsOpen = true;
         for (var i = 0; i < 400; i++) { Publish(i); }
-        Assert.True(SpinWait.SpinUntil(() => { lab.Refresh(); return lab.HasFrame; }, TimeSpan.FromSeconds(10)));
+        Assert.True(SpinWait.SpinUntil(() => { lab.Refresh(); return lab.Spectrum.HasResult; }, TimeSpan.FromSeconds(10)));
 
         _shell.StreamToggleCommand.Execute(null);
         Assert.False(_shell.IsStreaming);
-        Assert.True(lab.HasFrame);
+        Assert.True(lab.Spectrum.HasResult);
         _shell.StreamToggleCommand.Execute(null);
         Assert.True(_shell.IsStreaming, $"Streaming did not start ({_shell.Status}).");
-        Assert.False(lab.HasFrame);
+        Assert.False(lab.Spectrum.HasResult);
         for (var i = 1000; i < 1025; i++) { Publish(i); }
-        Assert.True(SpinWait.SpinUntil(() => { lab.Refresh(); return lab.Message.Contains("It has 25."); }, TimeSpan.FromSeconds(10)));
-        Assert.False(lab.HasFrame);
-        Assert.True(lab.IsFilling);
+        Assert.True(SpinWait.SpinUntil(() => { lab.Refresh(); return lab.Spectrum.Message.Contains("It has 25."); }, TimeSpan.FromSeconds(10)));
+        Assert.False(lab.Spectrum.HasResult);
+        Assert.True(lab.Spectrum.IsFilling);
     }
 
     private void Publish(int sampleNumber) =>

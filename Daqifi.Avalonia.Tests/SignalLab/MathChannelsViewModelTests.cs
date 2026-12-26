@@ -164,16 +164,19 @@ public sealed class MathChannelsViewModelTests : IDisposable
             using (var first = new SignalLabViewModel(_engine, store: store))
             {
                 first.SetChannels(_channels);
-                first.Window = SignalLabViewModel.WindowChoices[2];
-                first.IsDecibels = false;
+                first.Spectrum.Window = SpectrumViewModel.WindowChoices[2];
+                first.Spectrum.IsDecibels = false;
+                first.IsHistogram = true;
+                first.Histogram.Span = HistogramViewModel.SpanChoices[2];
                 first.Math.BeginAdd();
                 first.Math.EditFormula = "AI0 - AI1";
                 first.Math.SaveCommand.Execute(null);
             }
 
             using var second = new SignalLabViewModel(_engine, store: store);
-            Assert.Equal(WindowKind.FlatTop, second.Window.Value);
-            Assert.False(second.IsDecibels);
+            Assert.Equal(WindowKind.FlatTop, second.Spectrum.Window.Value);
+            Assert.False(second.Spectrum.IsDecibels);
+            Assert.Equal((LabTool.Histogram, 60), (second.Tool, second.Histogram.Span.Value));
             var channel = Assert.Single(second.Math.Channels);
             Assert.Equal(("M1", "AI0 - AI1"), (channel.Name, channel.Formula));
 

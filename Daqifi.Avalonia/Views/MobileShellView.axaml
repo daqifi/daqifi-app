@@ -886,7 +886,7 @@
 				</views:LivePlot>
 				<!-- The spectrum takes the place of the trace. The margin is the height of the REC row. -->
 				<Panel IsVisible="{Binding IsStreaming}">
-					<lab:SpectrumPhoneView DataContext="{Binding SignalLab}" IsVisible="{Binding IsOpen}"
+					<lab:LabPhoneView DataContext="{Binding SignalLab}" IsVisible="{Binding IsOpen}"
 					                       MinHeight="200" Margin="0,0,0,48" />
 					<!-- The trace shows the no-data warning in its strip. The spectrum hides the trace. -->
 					<Panel IsVisible="{Binding SignalLab.IsOpen}" Margin="16,0,16,48">
