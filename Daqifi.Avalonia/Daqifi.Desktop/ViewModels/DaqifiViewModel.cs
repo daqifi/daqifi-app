@@ -425,8 +425,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// device moves either rate.
     /// <para>
     /// The device holds what it is given to its own 1..<c>MaxStreamingFrequency</c> range, so the
-    /// value read back is not always the one written; the setter announces unconditionally so a
-    /// control that sent a rate the device would not take is told what it got instead.
+    /// value read back is not always the one written; the setter announces unconditionally. That does
+    /// not move a two-way control back to a rate that it already had: a number box does it with
+    /// <see cref="Daqifi.Avalonia.Views.KeptNumber"/>.
     /// </para>
     /// </remarks>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SelectedStreamingFrequency
@@ -443,7 +444,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             // device that's still logging from a previous desktop session.
             // No dialog (issue #773): the drawer disables its FREQUENCY control and says why while
             // logging, so this guard is a safety net, not the user's answer. A refused write is
-            // announced so a control that sent it moves back to the rate the device holds.
+            // announced too.
             if (IsLogging)
             {
                 OnPropertyChanged();

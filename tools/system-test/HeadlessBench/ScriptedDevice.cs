@@ -266,7 +266,21 @@ internal sealed class ScriptedDevice : IStreamingDevice
 
     public string IpAddress { get; set; } = string.Empty;
 
-    public int StreamingFrequency { get; set; } = 1;
+    /// <summary>Held to the range of the device, and announced when it changes, as <c>StreamRate</c> does.</summary>
+    public int StreamingFrequency
+    {
+        get => _streamingFrequency;
+        set
+        {
+            var held = Math.Clamp(value, 1, MaxStreamingFrequency);
+            if (_streamingFrequency == held) { return; }
+            _streamingFrequency = held;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(RunningStreamingFrequency));
+        }
+    }
+
+    private int _streamingFrequency = 1;
 
     public int RunningStreamingFrequency => StreamingFrequency;
 

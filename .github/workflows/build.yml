@@ -493,6 +493,7 @@ jobs:
                            first-live-trace session-id-reuse disconnect-mid-stream
                            phone-pwm-frequency
                            drop-mid-stream legend-chip-trim name-refused sd-empty
+                           number-box-kept-value
                            sessions-500 export-readonly profile-names)
           solo_states=(session-name-box pending-drawer-value)
           states=("${parallel_states[@]}" "${solo_states[@]}")
@@ -558,6 +559,7 @@ jobs:
               "legend-chip-trim": [("LOGGED-LEGEND", "trim")],
               "first-live-trace": [("LIVE-FIRST", "works"), ("LIVE-FIRST", "start"), ("LIVE-FIRST", "choose")],
           }
+          required["number-box-kept-value"] = [("NUMBER-BOX", "limit"), ("NUMBER-BOX", "ways-out")]
           # The shell drawer shares this populated session list with the pane's own checks.
           required["session-list-keys"].append(("LOGGED-KEYS", "drawer-focus"))
           required["phone-pwm-frequency"] = [("PHONE-PWM", "typing")]
