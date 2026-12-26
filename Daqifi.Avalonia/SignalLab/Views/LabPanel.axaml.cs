@@ -3,20 +3,20 @@ using Avalonia.Controls;
 
 namespace Daqifi.SignalLab.Views;
 
-/// <summary>The spectrum of one live channel, below the live graph.</summary>
-public partial class SpectrumPanel : UserControl
+/// <summary>The signal lab below the live graph.</summary>
+public partial class LabPanel : UserControl
 {
     /// <summary>The least height of the panel, and what it leaves for the graph above it.</summary>
     private const double LeastHeight = 150;
     private const double LeastGraphHeight = 140;
 
-    /// <summary>A narrower panel shows no list of peaks: they have labels on the curve too.</summary>
-    private const double WidthForPeakList = 620;
-    private const double WidthForReadouts = 700;
+    /// <summary>A narrower panel shows icons only in its header, or no numbers there.</summary>
+    private const double WidthForNames = 620;
+    private const double WidthForReadouts = 900;
 
     private double _wantedHeight = 280;
 
-    public SpectrumPanel()
+    public LabPanel()
     {
         InitializeComponent();
         LabPoll.Attach(this);
@@ -31,7 +31,7 @@ public partial class SpectrumPanel : UserControl
     {
         base.OnPropertyChanged(change);
         if (change.Property != BoundsProperty) { return; }
-        PeakList.IsVisible = Bounds.Width >= WidthForPeakList;
+        Classes.Set("compact", Bounds.Width < WidthForNames);
         Readouts.IsVisible = Bounds.Width >= WidthForReadouts;
     }
 

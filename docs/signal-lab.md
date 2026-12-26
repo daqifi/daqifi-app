@@ -37,7 +37,15 @@ Four rules hold the design together:
   gap. A frame that contains a gap is not transformed: the view says how many samples it waits for.
 - A peak is interpolated between bins, so the readout is finer than the bin width.
 
-### Slow signals
+### The histogram and the statistics
+
+- They look at the last 1, 10 or 60 seconds. Mean, standard deviation, RMS, minimum, maximum and
+  peak-to-peak are of the same samples as the bars.
+- A bin is a whole number of converter steps wide. With other widths a flat signal looks like a comb.
+- The white curve is the normal distribution with the same mean and deviation. Bars that leave the curve
+  show that the variation is more than noise.
+
+### Signals that are too slow for the frame
 
 - A frame with only some cycles of a sine cannot tell that sine from DC. What comes out depends on where in
   its cycle the frame starts. So a peak below bin 3 (bin 4 with Blackman-Harris, bin 5 with flat top) has no

@@ -11,12 +11,14 @@ namespace Daqifi.SignalLab;
 public sealed record SignalLabSettings
 {
     public bool IsOpen { get; init; }
+    public LabTool Tool { get; init; }
     public WindowKind Window { get; init; }
     public int Length { get; init; } = new SpectrumSettings().Length;
     public SpectrumAveraging Averaging { get; init; }
     public int AverageFrames { get; init; } = 1;
     public bool IsDecibels { get; init; } = true;
     public bool IsLogFrequency { get; init; }
+    public int HistogramSeconds { get; init; } = 10;
     public IReadOnlyList<MathDefinition> Math { get; init; } = [];
 }
 
