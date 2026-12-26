@@ -171,6 +171,55 @@ public sealed class SdCardImportDeviceDisconnectTests : IDisposable
 
     #endregion
 
+    #region The log on the card
+
+    /// <summary>
+    /// INV-IMP-1 (model/slices/import-log.md): the log on the card can be the only copy, so an import
+    /// never asks the board to delete it. Not after a complete import, a cancel or a log that is cut at its end.
+    /// </summary>
+    [Theory]
+    [InlineData("complete")]
+    [InlineData("cancelled")]
+    [InlineData("damaged")]
+    public async Task An_import_never_deletes_the_log_on_the_card(string end)
+    {
+        var device = Nyquist();
+        var deleted = new List<string>();
+        device.OnDelete = name =>
+        {
+            deleted.Add(name);
+            return Task.CompletedTask;
+        };
+        using var cts = new CancellationTokenSource();
+        device.OnDownload = (name, _) =>
+        {
+            var result = WriteLog(name);
+            if (end == "cancelled") { cts.Cancel(); }
+            if (end == "damaged") { File.WriteAllBytes(result.FilePath!, File.ReadAllBytes(result.FilePath!)[..^3]); }
+            return Task.FromResult(result);
+        };
+
+        SdCardImportResult? imported = null;
+        var failure = await Record.ExceptionAsync(async () =>
+            imported = await Importer().ImportFromDeviceAsync(device, FileName, progress: null, cts.Token));
+
+        // Each case ended in its own way, so none of them passes only because the import did not run.
+        if (end == "cancelled")
+        {
+            Assert.IsAssignableFrom<OperationCanceledException>(failure);
+        }
+        else
+        {
+            Assert.Null(failure);
+            Assert.True(imported!.SessionPersisted);
+            Assert.Equal(end == "damaged", imported.HasIncompleteData);
+        }
+
+        Assert.Empty(deleted);
+    }
+
+    #endregion
+
     #region Helpers
 
     /// <summary>
