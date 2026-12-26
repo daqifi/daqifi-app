@@ -27,6 +27,8 @@ using Daqifi.Desktop.ViewModels;
 // Usage:
 //   HeadlessBench --port /dev/cu.usbmodemNNNN --out <run-dir> [--rate 100] [--seconds 5]
 //   HeadlessBench --scripted <state> --out <run-dir>          (T1; no board — see ScriptedStates.cs)
+//   HeadlessBench --scripted signal-lab --draw-nothing --out <run-dir>   (the time of the app without that of the drawing)
+//   HeadlessBench --window <look|maximum> --out <run-dir>     (a real window, no board — see RealWindow.cs)
 //   HeadlessBench --list                                      (the names of the --scripted states)
 //   DAQIFI_RESTORE_NAME=<name> HeadlessBench --port ... --out ...   (repair; see RunRestoreName)
 //   HeadlessBench --port ... --out ... --fw-update <file.hex|latest> [--fw-expect <ver>] --dry-run
@@ -45,6 +47,10 @@ internal static partial class HeadlessBench
     private static int _rate = 100;
     private static int _seconds = 5;
     private static string? _scripted;
+
+    /// <summary>The time of the UI thread is then that of the app alone. The software drawing of the rig takes much more, and a
+    /// real window has it on another thread and on the graphics chip.</summary>
+    private static bool _drawNothing;
     private static string? _restoreName;
 
     /// <summary>How long the app took to start, with the load of the stored sessions.</summary>
@@ -81,6 +87,8 @@ internal static partial class HeadlessBench
             return 2;
         }
 
+        if (_window is not null) { return RunRealWindow(); }
+
         // The database a --scripted state needs has to exist BEFORE the app boots: the one caller
         // of LoggingManager.ReloadPersistedLoggingSessions is DaqifiViewModel's one-time init,
         // which runs inside SetupWithLifetime below. Seeding afterwards would be the rig putting
@@ -116,7 +124,7 @@ internal static partial class HeadlessBench
             AppBuilder.Configure<Daqifi.Avalonia.App>()
                 .UseSkia()
                 .UseHarfBuzz()
-                .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
+                .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = _drawNothing })
                 .SetupWithLifetime(lifetime);
             _boot = boot.Elapsed;
             Console.WriteLine("[OK]   app boot");
@@ -182,6 +190,8 @@ internal static partial class HeadlessBench
                     case "--rate": _rate = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                     case "--seconds": _seconds = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                     case "--scripted": _scripted = Next(); break;
+                    case "--draw-nothing": _drawNothing = true; break;
+                    case "--window": _window = Next(); break;
                     case "--all-ai": _allAi = true; break;
                     case "--hold-ui": _holdUiSeconds = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                     case "--hold-reader": _holdReaderSeconds = int.Parse(Next(), CultureInfo.InvariantCulture); break;
@@ -205,6 +215,13 @@ internal static partial class HeadlessBench
         // with the reason, not with whichever generic rule happens to trip first.
         if (CheckFirmwareArgs() is { } firmwareRefusal) { Console.WriteLine(firmwareRefusal); return false; }
         if (_restoreName is not null && _scripted is not null) { Console.WriteLine("DAQIFI_RESTORE_NAME repairs a real board; it cannot be combined with --scripted"); return false; }
+        if (_window is not null)
+        {
+            if (_window is "look" or "maximum" && _scripted is null && _port == "") { return true; }
+            Console.WriteLine("--window needs look or maximum, and goes with no --port and no --scripted");
+            return false;
+        }
+
         if (_scripted is null && string.IsNullOrEmpty(_port)) { Console.WriteLine("--port <serial port> or --scripted <state> is required"); return false; }
         // A typo'd state is a bad argument, and it has to be rejected HERE: past this point the
         // next thing that would notice is the seed, and by then the run directory has been written
