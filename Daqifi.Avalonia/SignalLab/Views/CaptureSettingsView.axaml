@@ -30,13 +30,13 @@
         <Grid ColumnDefinitions="*,*" ColumnSpacing="8" Margin="0,8,0,0">
             <StackPanel Spacing="6">
                 <TextBlock Text="LEVEL" Classes="readoutLabel"/>
-                <TextBox Text="{Binding LevelText, UpdateSourceTrigger=LostFocus}" labviews:EnterKey.Applies="True" PlaceholderText="Auto"
+                <TextBox Text="{Binding LevelText, UpdateSourceTrigger=LostFocus}" labviews:EnterKey.Used="{Binding LevelText, Mode=OneWay}" labviews:EnterKey.Applies="True" PlaceholderText="Auto"
                          AutomationProperties.AutomationId="TriggerLevel" AutomationProperties.Name="Trigger level"
                          FontFamily="{DynamicResource MonoFontFamily}" FontSize="{DynamicResource FontSizeSmall}"/>
             </StackPanel>
             <StackPanel Grid.Column="1" Spacing="6">
                 <TextBlock Text="HYSTERESIS" Classes="readoutLabel"/>
-                <TextBox Text="{Binding HysteresisText, UpdateSourceTrigger=LostFocus}" labviews:EnterKey.Applies="True" PlaceholderText="Auto"
+                <TextBox Text="{Binding HysteresisText, UpdateSourceTrigger=LostFocus}" labviews:EnterKey.Used="{Binding HysteresisText, Mode=OneWay}" labviews:EnterKey.Applies="True" PlaceholderText="Auto"
                          AutomationProperties.Name="Trigger hysteresis"
                          FontFamily="{DynamicResource MonoFontFamily}" FontSize="{DynamicResource FontSizeSmall}"/>
             </StackPanel>

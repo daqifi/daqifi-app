@@ -96,6 +96,12 @@ public sealed partial class MathChannelsViewModel : ObservableObject
     /// <summary>A channel was added, changed, removed, started or stopped.</summary>
     public event Action? Changed;
 
+    /// <summary>The user deleted a channel with this key.</summary>
+    public event Action<SignalKey>? Deleted;
+
+    /// <summary>How many alarms look at a math channel. They go with it.</summary>
+    internal Func<SignalKey, int> AlarmsOf { get; set; } = static _ => 0;
+
     public ObservableCollection<MathChannelViewModel> Channels { get; } = [];
 
     /// <summary>The names that a formula can use, as the user must write them.</summary>
@@ -139,6 +145,18 @@ public sealed partial class MathChannelsViewModel : ObservableObject
     [ObservableProperty]
     private bool _isEditing;
 
+    /// <summary>The first push on Delete asks, the second one deletes.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DeleteText))]
+    private bool _isAskingDelete;
+
+    public string DeleteText => !IsAskingDelete ? "Delete" : (_edited is null ? 0 : AlarmsOf(KeyOf(_edited))) switch
+    {
+        0 => "Delete it?",
+        1 => "Delete it and its alarm?",
+        var count => $"Delete it and its {count} alarms?",
+    };
+
     public bool HasEditError => EditError.Length > 0;
 
     /// <summary>The channels that are on now.</summary>
@@ -181,7 +199,8 @@ public sealed partial class MathChannelsViewModel : ObservableObject
             }
 
             channel.Value = channel.Task?.Latest is { } sample ? LabFormat.Value(sample.Value, string.Empty) : MathChannelViewModel.NoValue;
-            if (channel.Task is { } task) { channel.Problem = task is { Computed: 0, Rejected: > 0 } ? "The formula has no result for these values." : string.Empty; }
+            if (channel.Task is { } task) { channel.Problem = task.HasFailed ? "It stopped because of an error."
+                : task is { Computed: 0, Rejected: > 0 } ? "The formula has no result for these values." : string.Empty; }
         }
 
         ShowEditResult();
@@ -199,7 +218,7 @@ public sealed partial class MathChannelsViewModel : ObservableObject
     public void BeginAdd()
     {
         _edited = null;
-        IsEditing = false;
+        IsEditing = IsAskingDelete = false;
         EditName = Enumerable.Range(1, int.MaxValue).Select(n => $"M{n}").First(name => NameError(name, null) is null);
         EditFormula = string.Empty;
         EditDevice = AnyDevice;
@@ -211,6 +230,7 @@ public sealed partial class MathChannelsViewModel : ObservableObject
     {
         _edited = channel;
         IsEditing = true;
+        IsAskingDelete = false;
         EditName = channel.Name;
         EditFormula = channel.Formula;
         EditDevice = EditDevices.FirstOrDefault(d => d.Value == channel.Definition.Device) ?? AnyDevice;
@@ -234,9 +254,12 @@ public sealed partial class MathChannelsViewModel : ObservableObject
         }
         else
         {
-            var last = channel.Output ?? new SignalKey(channel.Definition.Device, channel.Name);
+            var next = channel.Definition with { Name = output.Name, Formula = EditFormula.Trim(), Device = output.DeviceSerial };
+            // The same formula again would take its trace off the graph.
+            if (next == channel.Definition) { return; }
+            var last = KeyOf(channel);
             Stop(channel);
-            channel.Definition = channel.Definition with { Name = output.Name, Formula = EditFormula.Trim(), Device = output.DeviceSerial };
+            channel.Definition = next;
             if (last != output) { Renamed?.Invoke(last, output); }
         }
 
@@ -245,15 +268,27 @@ public sealed partial class MathChannelsViewModel : ObservableObject
         Changed?.Invoke();
     }
 
-    /// <summary>Removes the channel that is in the editor.</summary>
+    private static SignalKey KeyOf(MathChannelViewModel channel) =>
+        channel.Output ?? new SignalKey(channel.Definition.Device, channel.Name);
+
+    /// <summary>Removes the channel that is in the editor, and its alarms.</summary>
     [RelayCommand]
     private void Delete()
     {
         if (_edited is not { } channel) { return; }
+        if (!IsAskingDelete)
+        {
+            IsAskingDelete = true;
+            return;
+        }
+
+        IsAskingDelete = false;
+        var key = KeyOf(channel);
         Stop(channel);
         Channels.Remove(channel);
         _edited = null;
         OnPropertyChanged(nameof(CanShow));
+        Deleted?.Invoke(key);
         Changed?.Invoke();
     }
 

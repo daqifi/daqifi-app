@@ -492,6 +492,20 @@
 		<Style Selector="Button.plotPill:focus-visible /template/ Border#Pill">
 			<Setter Property="BorderBrush" Value="{DynamicResource TextPrimary}"/>
 		</Style>
+		<Style Selector="lab|AlarmNotices">
+			<Setter Property="VerticalAlignment" Value="Bottom"/>
+			<Setter Property="Margin" Value="8,8,8,46"/>
+		</Style>
+		<!-- With no trace: over the text of the empty card, which starts below its top. -->
+		<Style Selector="lab|AlarmNotices.onCard">
+			<Setter Property="VerticalAlignment" Value="Top"/>
+			<Setter Property="Margin" Value="8"/>
+		</Style>
+		<!-- The lab with no device, for a capture that the user kept: it needs the room of a plot. -->
+		<Style Selector="views|MobileShellView Panel.plotArea.noDevice.labOpen:not(.firstUse)">
+			<Setter Property="IsVisible" Value="True"/>
+			<Setter Property="MinHeight" Value="360"/>
+		</Style>
 		<Style Selector="Button.alarmPill.active">
 			<Setter Property="Foreground" Value="{DynamicResource StatusRed}"/>
 		</Style>
@@ -874,7 +888,7 @@
 
 			<!-- Keep the Live Graph placeholder (#10) unless a short screen needs its
 			     space for discovery (#1049). The live plot always shows while streaming. -->
-			<Panel x:Name="PlotArea" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}" Classes.firstUse="{Binding IsFirstUse}">
+			<Panel x:Name="PlotArea" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}" Classes.labOpen="{Binding SignalLab.IsOpen}" Classes.firstUse="{Binding IsFirstUse}">
 				<!-- The plot draws its own text, so it takes the sizes from the tokens that follow the
 				     Android font size (#865). -->
 				<views:LivePlot x:Name="Plot"
@@ -887,8 +901,9 @@
 						</MultiBinding>
 					</views:LivePlot.IsVisible>
 				</views:LivePlot>
-				<!-- The spectrum takes the place of the trace. The margin is the height of the REC row. -->
-				<Panel IsVisible="{Binding IsStreaming}">
+				<!-- The lab takes the place of the trace. It stays when the stream stops: the user looks at the last
+				     result, or at a capture that was kept. The margin is the height of the REC row. -->
+				<Panel>
 					<lab:LabPhoneView DataContext="{Binding SignalLab}" IsVisible="{Binding IsOpen}"
 					                       MinHeight="200" Margin="0,0,0,48" />
 					<!-- The trace shows the no-data warning in its strip. The spectrum hides the trace. -->
@@ -902,9 +917,10 @@
 						</Border>
 					</Panel>
 				</Panel>
-				<!-- The alarms, over the trace or the lab and above the REC row. -->
-				<Panel IsVisible="{Binding IsStreaming}">
-					<lab:AlarmNotices DataContext="{Binding SignalLab.Alarms}" VerticalAlignment="Bottom" Margin="8,8,8,46" />
+				<!-- The alarms, over the trace or the lab and above the REC row. Also after the stream: the user
+				     must see one that came in the last second of a test. -->
+				<Panel ZIndex="2">
+					<lab:AlarmNotices DataContext="{Binding SignalLab.Alarms}" Classes.onCard="{Binding #EmptyCard.IsVisible}" />
 				</Panel>
 				<!-- REC (#597), at the right of the plot's bottom strip, beside the sample count. The
 				     legend strip is along the top, and nothing covers the traces (#796). During a stream
@@ -916,7 +932,7 @@
 				<!-- A DockPanel: REC gets its width before the result pill, so the pill's text ends in an
 				     ellipsis in a small window and does not move REC off the screen (#1302). -->
 				<!-- PlotPillRow: the tools before REC show only when there is room for them too. -->
-				<views:PlotPillRow x:Name="RecRow" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,0">
+				<views:PlotPillRow x:Name="RecRow" ZIndex="1" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,4,0">
 				<views:PlotPillRow.Contents>
 					<!-- LIVE, REC with its time, the result, and the text size. -->
 					<MultiBinding StringFormat="{}{0} {1} {2} {3} {4}">
@@ -930,7 +946,7 @@
 				<Panel>
 				<Panel Classes="labPillHost" Classes.on="{Binding SignalLab.IsOpen}"
 				       Classes.noData="{Binding StallWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-					<Button x:Name="AlarmsPill" Classes="plotPill alarmPill" IsVisible="{Binding IsStreaming}" Margin="0,0,6,0"
+					<Button x:Name="AlarmsPill" Classes="plotPill alarmPill" IsVisible="{Binding IsConnected}" Margin="0,0,6,0"
 					        Classes.active="{Binding SignalLab.Alarms.IsAnyActive}"
 					        AutomationProperties.Name="Alarms">
 						<i:Icon Value="mdi-bell-outline" FontSize="16" />
@@ -946,9 +962,17 @@
 				<Panel Classes="labPillHost" Classes.on="{Binding SignalLab.IsOpen}"
 				       Classes.noData="{Binding StallWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
 					<Button Classes="plotPill labPill" Classes.on="{Binding SignalLab.IsOpen}"
-					        IsVisible="{Binding IsStreaming}" Margin="0,0,6,0"
-					        Click="OnSpectrumTapped"
-					        AutomationProperties.Name="Spectrum">
+					        Margin="0,0,6,0"
+					        Click="OnLabTapped"
+					        AutomationProperties.Name="Signal lab">
+						<!-- With no device only the way to the kept captures, and the way back. -->
+						<Button.IsVisible>
+							<MultiBinding Converter="{x:Static BoolConverters.Or}">
+								<Binding Path="IsConnected" />
+								<Binding Path="SignalLab.IsOpen" />
+								<Binding Path="SignalLab.Capture.Kept.HasAny" />
+							</MultiBinding>
+						</Button.IsVisible>
 						<i:Icon Value="mdi-chart-bell-curve" FontSize="16" />
 					</Button>
 				</Panel>
@@ -1033,10 +1057,15 @@
 				     Graph. The card is the page colour, not SurfaceRaised: the badge is SurfaceRaised,
 				     and on a card of its own colour it did not show. No button: Scan for devices is on
 				     this screen already. -->
-				<Border IsVisible="{Binding !IsStreaming}"
-				        Background="{DynamicResource Surface}"
+				<Border x:Name="EmptyCard" Background="{DynamicResource Surface}"
 				        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
 				        CornerRadius="12">
+					<Border.IsVisible>
+						<MultiBinding Converter="{x:Static BoolConverters.And}">
+							<Binding Path="!IsStreaming" />
+							<Binding Path="!SignalLab.IsOpen" />
+						</MultiBinding>
+					</Border.IsVisible>
 					<!-- At least as high as the first-use steps were, so that the IP row does not move
 					     when a scan hides them and brings them back (#783, #1270). -->
 					<Panel Classes="cardBody" MinHeight="{Binding #FirstUseSteps.Bounds.Height}">

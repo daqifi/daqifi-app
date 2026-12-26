@@ -189,6 +189,154 @@ public sealed class SignalLabViewModelTests : IDisposable
         _lab.SetChannels([]);
         Assert.Null(_lab.SelectedSignal);
         Assert.False(_lab.HasSignal);
+
+        // The board comes back after a break.
+        _lab.SetChannels(_channels);
+        Assert.Equal("AI2", _lab.SelectedSignal!.Name);
+    }
+
+    [Fact]
+    public void Selection_AndItsLevel_StayOnAMathChannel_ThatGetsAnotherFormulaAndName()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsCapture = true;
+        _lab.IsOpen = true;
+        AddMath("AI0 - AI1");
+        _lab.SelectedSignal = _lab.Signals.Single(s => s.Name == "M1");
+        _lab.Capture.LevelText = "1.5";
+
+        _lab.Math.BeginEdit(_lab.Math.Channels[0]);
+        _lab.Math.EditFormula = "AI0 - AI2";
+        _lab.Math.SaveCommand.Execute(null);
+        Assert.Equal(("M1", 1.5), (_lab.SelectedSignal!.Name, _lab.Capture.Level));
+
+        _lab.Math.BeginEdit(_lab.Math.Channels[0]);
+        _lab.Math.EditName = "Power";
+        _lab.Math.SaveCommand.Execute(null);
+        Assert.Equal("Power", _lab.SelectedSignal!.Name);
+    }
+
+    [Fact]
+    public void DeletedMathChannel_AsksForItsAlarmsToo_AndTakesThemWithIt()
+    {
+        _lab.SetChannels(_channels);
+        AddMath("AI0 - AI1");
+        foreach (var name in new[] { "M1", "AI0" })
+        {
+            _lab.Alarms.BeginAdd(_lab.Signals.Single(s => s.Name == name));
+            _lab.Alarms.EditLevel = "3";
+            _lab.Alarms.SaveCommand.Execute(null);
+        }
+
+        _lab.Math.BeginEdit(_lab.Math.Channels[0]);
+        _lab.Math.DeleteCommand.Execute(null);
+        Assert.Equal("Delete it and its alarm?", _lab.Math.DeleteText);
+        Assert.Single(_lab.Math.Channels);
+        _lab.Math.DeleteCommand.Execute(null);
+        Assert.Empty(_lab.Math.Channels);
+        Assert.Equal("AI0", Assert.Single(_lab.Alarms.Alarms).Name);
+    }
+
+    /// <summary>The user looks at another tool, or closes the lab, and comes back to the picture. So does a board that was away.</summary>
+    [Theory]
+    [InlineData("tool")]
+    [InlineData("panel")]
+    [InlineData("board")]
+    public void SingleCapture_IsStillThere_WhenTheUserComesBack(string way)
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        _lab.IsCapture = true;
+        _lab.Capture.Mode = CaptureViewModel.ModeChoices.First(c => c.Value == TriggerMode.Single);
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(5000, 1000, 50, 2));
+        Eventually(() => _lab.Capture.Status == "DONE");
+        var picture = _lab.Capture.Capture;
+
+        if (way == "tool") { _lab.IsHistogram = true; }
+        else if (way == "panel") { _lab.IsOpen = false; }
+        else { _lab.SetChannels([]); }
+
+        _lab.Refresh();
+        if (way == "tool") { _lab.IsCapture = true; }
+        else if (way == "panel") { _lab.IsOpen = true; }
+        else { _lab.SetChannels(_channels); }
+
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(5000, 1000, 50, 3), from: 100_000_000);
+        for (var i = 0; i < 10; i++)
+        {
+            _lab.Refresh();
+            Thread.Sleep(20);
+        }
+
+        Assert.Same(picture, _lab.Capture.Capture);
+        Assert.Equal(("HELD", false), (_lab.Capture.Status, _lab.Capture.IsRunning));
+
+        // Another channel is another question.
+        _lab.SelectedSignal = _lab.Signals[1];
+        Assert.False(_lab.Capture.HasResult);
+    }
+
+    /// <summary>The lab goes to another channel when the one of the picture goes away. The user did not ask for that.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SingleCapture_Stays_WhenOnlyItsChannelGoesAway(bool comesBack)
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        _lab.IsCapture = true;
+        _lab.SelectedSignal = _lab.Signals[1];
+        _lab.Capture.LevelText = "0.5";
+        _lab.Capture.Mode = CaptureViewModel.ModeChoices.First(c => c.Value == TriggerMode.Single);
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(5000, 1000, 50, 2));
+        Eventually(() => _lab.Capture.Status == "DONE");
+        var picture = _lab.Capture.Capture;
+
+        _lab.SetChannels([_channels[0], _channels[2]]);
+        _lab.Refresh();
+        Assert.Equal("AI0", _lab.SelectedSignal!.Name);
+        Assert.Same(picture, _lab.Capture.Capture);
+        Assert.Equal("HELD", _lab.Capture.Status);
+        if (comesBack)
+        {
+            _lab.SetChannels(_channels);
+            _lab.Refresh();
+            Assert.Equal("AI1", _lab.SelectedSignal!.Name);
+            Assert.Same(picture, _lab.Capture.Capture);
+            Assert.Equal(0.5, _lab.Capture.Level);
+            return;
+        }
+
+        // The user goes on with the channel that is there. The level was one of the other channel.
+        _lab.Capture.ToggleRunCommand.Execute(null);
+        Assert.False(_lab.Capture.HasResult);
+        Assert.Null(_lab.Capture.Level);
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(5000, 1000, 50, 3), from: 100_000_000);
+        Eventually(() => _lab.Capture.Status == "DONE");
+        picture = _lab.Capture.Capture;
+        Assert.Equal("AI0", picture!.Source.Name);
+
+        // The first channel comes back. That must not take the new picture away.
+        _lab.SetChannels(_channels);
+        _lab.Refresh();
+        Assert.Equal("AI1", _lab.SelectedSignal!.Name);
+        Assert.Same(picture, _lab.Capture.Capture);
+        Assert.Equal("HELD", _lab.Capture.Status);
+    }
+
+    [Fact]
+    public void CaptureWithNoPicture_SaysWhatItWaitsFor()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        _lab.IsCapture = true;
+        _lab.Capture.Mode = CaptureViewModel.ModeChoices.First(c => c.Value == TriggerMode.Normal);
+        _lab.Capture.LevelText = "100";
+        Assert.StartsWith("Start the stream", _lab.Capture.Message);
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(100, 1000, 50, 2));
+        Eventually(() => _lab.Capture.Message == "A capture needs 1,000 samples.");
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(3000, 1000, 50, 2), from: 1_000_000 + 100 * 10_000);
+        Eventually(() => _lab.Capture.Message == "It waits for a trigger.");
     }
 
     [Fact]
@@ -407,7 +555,7 @@ public sealed class SignalLabViewModelTests : IDisposable
         Assert.Equal(new PeakLine("< 0.73 Hz", "—"), Assert.Single(_lab.Spectrum.Peaks));
         Assert.StartsWith("≈", _lab.Spectrum.Dc);
         Assert.StartsWith("≈", _lab.Spectrum.AcRms);
-        Assert.Contains("longer length", _lab.Spectrum.SlowHint);
+        Assert.Contains("more samples in a frame", _lab.Spectrum.SlowHint);
     }
 
     [Fact]
@@ -420,6 +568,13 @@ public sealed class SignalLabViewModelTests : IDisposable
         Assert.Equal(new PeakLine("> 499.27 Hz", "—"), Assert.Single(_lab.Spectrum.Peaks));
         Assert.StartsWith("≈", _lab.Spectrum.AcRms);
         Assert.Contains("above 499.27 Hz", _lab.Spectrum.SlowHint);
+    }
+
+    private void AddMath(string formula)
+    {
+        _lab.Math.BeginAdd();
+        _lab.Math.EditFormula = formula;
+        _lab.Math.SaveCommand.Execute(null);
     }
 
     private void Send(SignalKey key, double[] values, long from = 1_000_000)
