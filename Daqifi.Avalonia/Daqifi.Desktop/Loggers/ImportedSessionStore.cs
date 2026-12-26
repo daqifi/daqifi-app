@@ -27,6 +27,9 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
     /// <summary>How the end of an import reaches the session object, which a view shows.</summary>
     internal UiThread UiThread { get; init; } = UiThread.App;
 
+    /// <summary>Whether an import is stored in chunks (<see cref="SampleStorage"/>).</summary>
+    internal Func<bool> NewRecordingsInChunks { get; init; } = () => Models.DaqifiSettings.Instance.CompactRecordings;
+
     /// <summary>
     /// Marks an import as running until the result is disposed. While it is held, no copy of the app's
     /// startup cleanup flags the <see cref="SessionStatus.Importing"/> row of the import as abandoned
@@ -125,8 +128,9 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
             ReplaceChannelList(context, channelList);
         }
 
-        context.InsertSamples(batch);
+        var inChunks = SampleStorage.Insert(context, batch, NewRecordingsInChunks());
         transaction.Commit();
+        SampleStorage.AfterCommit(context, inChunks, logger);
     }
 
     /// <summary>
