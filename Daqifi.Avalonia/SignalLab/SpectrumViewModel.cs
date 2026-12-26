@@ -123,6 +123,15 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
 
     internal SpectrumSettings Settings => new(Length.Value, Window.Value, Averaging.Value.Mode, Averaging.Value.Frames);
 
+    /// <summary>Goes back to the settings that the user had for a recording.</summary>
+    internal void Restore(RecordedLabState state)
+    {
+        Window = WindowChoices.FirstOrDefault(c => c.Value == state.Window, Window);
+        IsPeakHold = state.IsPeakHold;
+        IsDecibels = state.IsDecibels;
+        IsLogFrequency = state.IsLogFrequency;
+    }
+
     /// <summary>Shows the spectrum of a recording, or <paramref name="message"/> when there is none.</summary>
     internal void ShowRecorded(SpectrumFrame? frame, string message = "")
     {
