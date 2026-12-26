@@ -57,7 +57,8 @@ not wait for the UI thread. If it waits, the buffer of the board overflows and s
 | 6. Desktop plot: put the sample in a queue, then draw on a timer | `PlotLogger`, `LivePointBuffers` | device, then UI |
 | 7. Phone plot: add the sample to a ring buffer, then draw on a timer | `MobileShellViewModel`, `ChannelSeries`, `LivePlot` | device, then UI |
 | 8. Database: put the sample in a queue, then write in batches | `DatabaseLogger`, `SessionSampleWriter` | device, then a writer thread |
-| 9. Export: read the database in time order and write the CSV | `LoggingSessionSampleSource`, `OptimizedLoggingSessionExporter` | pool |
+| 9. Signal lab: copy the value to a ring buffer, then compute on a worker thread | `SignalLabEngine`, `SampleRing` | device, then the lab's thread |
+| 10. Export: read the database in time order and write the CSV | `LoggingSessionSampleSource`, `OptimizedLoggingSessionExporter` | pool |
 
 Rules that are easy to break:
 
@@ -234,6 +235,7 @@ missing part is there:
 | X | Start here |
 | --- | --- |
 | The live graph | `PlotLogger`, `LiveGraphPane.axaml` (desktop), `LivePlot`, `ChannelSeries` (phone) |
+| The spectrum of a live channel | `SignalLabViewModel`, `SpectrumPlot`, `SpectrumAnalyzer`; design in `docs/signal-lab.md` |
 | The graph of a recorded session | `DatabaseLogger` (desktop), `LoggedSessionsMobileViewModel` (phone) |
 | The list of recorded sessions: search, show, export, delete | `LoggedDataViewModel`, `LoggingSessionListViewModel` (desktop), `LoggedSessionsMobileViewModel` (phone) |
 | Start, stop and record; the logging mode | `LoggingRun`, `LoggingDevices`, `LoggingManager`, `MobileShellViewModel` |
