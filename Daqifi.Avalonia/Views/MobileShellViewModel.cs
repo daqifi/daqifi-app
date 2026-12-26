@@ -1930,12 +1930,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         // Never throws: a device that is gone does not confirm.
         var confirmed = await device.ConfirmSdCardLoggingStoppedAsync(cancellationToken).ConfigureAwait(false);
+        var shortLog = confirmed ? await device.FindShortSdLogAsync(cancellationToken).ConfigureAwait(false) : null;
         PostToUiThread(() =>
         {
             if (cancellationToken.IsCancellationRequested || !ReferenceEquals(_connected, device)) { return; }
-            Status = confirmed
-                ? "Logging stopped. To get the log, open Logged Data, DAQiFi SD CARD."
-                : DaqifiViewModel.SdCardNotConfirmedNotice;
+            Status = !confirmed ? DaqifiViewModel.SdCardNotConfirmedNotice
+                : shortLog is { } log ? DaqifiViewModel.ShortSdCardLogNotice(log)
+                : "Logging stopped. To get the log, open Logged Data, DAQiFi SD CARD.";
         });
     }
 
