@@ -62,12 +62,12 @@
                         </StackPanel>
                         <StackPanel Grid.Column="1" Spacing="4">
                             <TextBlock Text="LEVEL" Classes="readoutLabel"/>
-                            <TextBox Text="{Binding LevelText, UpdateSourceTrigger=LostFocus}" PlaceholderText="3.0"
+                            <TextBox Text="{Binding LevelText, UpdateSourceTrigger=LostFocus}" labviews:EnterKey.Used="{Binding LevelText, Mode=OneWay}" PlaceholderText="3.0"
                                      AutomationProperties.AutomationId="LimitLevel" AutomationProperties.Name="Level of the limit"/>
                         </StackPanel>
                         <StackPanel Grid.Column="2" Spacing="4" ToolTip.Tip="How far the value must come back before the time ends">
                             <TextBlock Text="HYSTERESIS" Classes="readoutLabel"/>
-                            <TextBox Text="{Binding HysteresisText, UpdateSourceTrigger=LostFocus}" PlaceholderText="0"
+                            <TextBox Text="{Binding HysteresisText, UpdateSourceTrigger=LostFocus}" labviews:EnterKey.Used="{Binding HysteresisText, Mode=OneWay}" PlaceholderText="0"
                                      AutomationProperties.Name="Hysteresis of the limit"/>
                         </StackPanel>
                     </Grid>

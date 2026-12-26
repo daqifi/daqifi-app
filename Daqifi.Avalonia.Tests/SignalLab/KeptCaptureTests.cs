@@ -141,6 +141,52 @@ public sealed class KeptCaptureTests : IDisposable
     }
 
     [Fact]
+    public async Task Keep_ShowsThatItIsDone_AndDoesNotKeepOneCaptureTwoTimes()
+    {
+        var view = NewView([]);
+        view.ShowKept(Example());
+        view.IsKept = false;
+        Assert.False(view.Kept.IsShownKept);
+        Assert.False(view.Kept.HasAny);
+
+        await view.Kept.KeepCommand.ExecuteAsync(null);
+        Assert.Equal((true, true), (view.Kept.IsShownKept, view.Kept.HasAny));
+        Assert.False(view.Kept.KeepCommand.CanExecute(null));
+        await view.Kept.KeepCommand.ExecuteAsync(null);
+        Assert.Single(_library.List());
+
+        var row = view.Kept.Items[0];
+        await view.Kept.DeleteCommand.ExecuteAsync(row);
+        await view.Kept.DeleteCommand.ExecuteAsync(row);
+        Assert.Equal((false, false), (view.Kept.IsShownKept, view.Kept.HasAny));
+        Assert.True(view.Kept.KeepCommand.CanExecute(null));
+    }
+
+    /// <summary>Two copies of the app have one folder.</summary>
+    [Fact]
+    public async Task List_IsReadAgainEachTimeItShows()
+    {
+        var older = _library.Keep(Example(triggerTicks: Trigger - 2));
+        var view = NewView([]);
+        Assert.True(view.Kept.HasAny);
+        await view.Kept.LoadCommand.ExecuteAsync(null);
+        await view.Kept.OpenCommand.ExecuteAsync(view.Kept.Items[0]);
+
+        var newer = _library.Keep(Example());
+        var between = _library.Keep(Example(triggerTicks: Trigger - 1));
+        await view.Kept.LoadCommand.ExecuteAsync(null);
+        Assert.Equal([newer.Path, between.Path, older.Path], view.Kept.Items.Select(i => i.Kept.Path));
+        Assert.True(view.IsKept);
+
+        _library.Delete(older);
+        await view.Kept.LoadCommand.ExecuteAsync(null);
+        Assert.Equal([newer.Path, between.Path], view.Kept.Items.Select(i => i.Kept.Path));
+        // Its picture stays, and the user can keep it again.
+        Assert.False(view.IsKept);
+        Assert.True(view.Kept.CanKeep);
+    }
+
+    [Fact]
     public async Task Keep_SaysWhenItCannot()
     {
         await File.WriteAllTextAsync(_folder, "a file in the place of the folder");

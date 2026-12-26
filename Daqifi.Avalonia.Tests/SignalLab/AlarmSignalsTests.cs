@@ -207,6 +207,7 @@ public sealed class AlarmSignalsTests : IDisposable
         Send(4);
         alarms.BeginEditCommand.Execute(alarms.Alarms[0]);
         alarms.DeleteCommand.Execute(null);
+        alarms.DeleteCommand.Execute(null);
         Assert.Equal(["withdraw 1"], _signaler.Calls);
 
         void Send(params double[] values)

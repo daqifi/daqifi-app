@@ -138,6 +138,7 @@ public sealed class MathChannelsViewModelTests : IDisposable
 
         _math.BeginEdit(channel);
         _math.DeleteCommand.Execute(null);
+        _math.DeleteCommand.Execute(null);
         Assert.Empty(_math.Channels);
         Assert.False(_engine.IsCollecting);
         Assert.Single(_traces.Removed);
@@ -185,13 +186,57 @@ public sealed class MathChannelsViewModelTests : IDisposable
             second.SetChannels(_channels);
             Assert.Equal(["AI0", "AI1", "AI2", "M1"], second.Signals.Select(s => s.Name));
 
-            File.WriteAllText(path, "{ not json");
-            Assert.True(store.Load().IsDecibels);
         }
         finally
         {
             File.Delete(path);
         }
+    }
+
+    /// <summary>The next save would write over all the alarms and the math channels of the user.</summary>
+    [Fact]
+    public void DamagedSettings_GoToAnotherName_AndSettingsThatAreLocked_AreNotWrittenOver()
+    {
+        var folder = Directory.CreateTempSubdirectory("daqifi-lab-").FullName;
+        try
+        {
+            var path = Path.Combine(folder, "SignalLab.json");
+            File.WriteAllText(path, "{ not json");
+            var store = new SignalLabSettingsStore(path);
+            Assert.True(store.Load().IsDecibels);
+            store.Save(new SignalLabSettings { IsDecibels = false });
+            Assert.False(store.Load().IsDecibels);
+            Assert.Equal("{ not json", File.ReadAllText(Assert.Single(Directory.GetFiles(folder, "*.corrupt-*"))));
+
+            File.Delete(path);
+            File.WriteAllText(path, "{ \"IsDecibels\": false }");
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                store = new SignalLabSettingsStore(path);
+                Assert.True(store.Load().IsDecibels);
+            }
+
+            store.Save(new SignalLabSettings());
+            Assert.Equal("{ \"IsDecibels\": false }", File.ReadAllText(path));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SaveWithNoChange_LeavesTheTrace()
+    {
+        _math.SetChannels(_channels);
+        _math.BeginAdd();
+        _math.EditFormula = "AI0 - AI1";
+        _math.SaveCommand.Execute(null);
+        var task = _math.Channels[0].Task;
+        _math.BeginEdit(_math.Channels[0]);
+        _math.SaveCommand.Execute(null);
+        Assert.Same(task, _math.Channels[0].Task);
+        Assert.Empty(_traces.Removed);
     }
 
     [Fact]
@@ -246,6 +291,7 @@ public sealed class MathChannelsViewModelTests : IDisposable
         _math.ToggleVisibleCommand.Execute(channel);
         Assert.False(_traces.Visible[output]);
         _math.BeginEdit(channel);
+        _math.DeleteCommand.Execute(null);
         _math.DeleteCommand.Execute(null);
         Assert.Equal([output], _traces.Removed);
     }

@@ -170,6 +170,7 @@ public sealed class SignalLabEngine : ILogger, IDisposable
         catch (Exception ex)
         {
             // One bad task must not stop the others, and must not write this at each cycle.
+            task.HasFailed = true;
             task.Stop();
             AppLogger.Instance.Error(ex, $"The signal lab stopped a task: {task.GetType().Name}");
         }
@@ -207,8 +208,12 @@ public sealed class SignalLabEngine : ILogger, IDisposable
 public abstract class LabTask
 {
     private volatile bool _stopped;
+    private volatile bool _hasFailed;
 
     protected bool IsStopped => _stopped;
+
+    /// <summary>An error stopped it. What shows its results must say so.</summary>
+    internal bool HasFailed { get => _hasFailed; set => _hasFailed = value; }
 
     /// <summary>
     /// The time stamp before which the task does no work. The worker does not sleep before that: samples can
