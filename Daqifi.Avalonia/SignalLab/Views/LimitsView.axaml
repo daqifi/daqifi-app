@@ -1,0 +1,119 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:DataType="lab:LimitsViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.LimitsView">
+
+    <!-- The times that a recorded signal was past a limit: the limit, the sums, and one row for each time. The
+         limit and the sums are at the left of a wide view and above the rows in a narrow one. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <Style Selector="StackPanel.stat">
+            <Setter Property="Spacing" Value="2"/>
+            <Setter Property="Margin" Value="0,0,8,8"/>
+        </Style>
+        <Style Selector="TextBox">
+            <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+            <Setter Property="MinWidth" Value="0"/>
+        </Style>
+        <Style Selector="TextBlock.number">
+            <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+            <Setter Property="TextAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="TextBlock.title">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeMicro}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextTertiary}"/>
+            <Setter Property="TextAlignment" Value="Right"/>
+        </Style>
+        <!-- In a wide window the numbers of a row stay near each other. -->
+        <Style Selector="labviews|LimitsView.wide Grid.columns">
+            <Setter Property="Width" Value="420"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+        </Style>
+        <Style Selector="ListBoxItem">
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="MinHeight" Value="26"/>
+        </Style>
+        <!-- A finger needs more room than a pointer. -->
+        <Style Selector="labviews|LimitsView.touch ListBoxItem">
+            <Setter Property="MinHeight" Value="44"/>
+        </Style>
+    </UserControl.Styles>
+
+    <DockPanel>
+        <Border x:Name="Side" DockPanel.Dock="Left" BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,0,1,0" Padding="16,10,8,4">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="10" Margin="0,0,8,0">
+                    <Grid ColumnDefinitions="Auto,*,*" ColumnSpacing="6">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="WHEN" Classes="readoutLabel"/>
+                            <ComboBox ItemsSource="{x:Static lab:LimitsViewModel.KindChoices}" SelectedItem="{Binding Kind, Mode=TwoWay}"
+                                      Width="86" Padding="8,0,0,0" FontSize="{DynamicResource FontSizeSmall}"
+                                      AutomationProperties.AutomationId="LimitKind" AutomationProperties.Name="Above or below the level"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock Text="LEVEL" Classes="readoutLabel"/>
+                            <TextBox Text="{Binding LevelText, UpdateSourceTrigger=LostFocus}" PlaceholderText="3.0"
+                                     AutomationProperties.AutomationId="LimitLevel" AutomationProperties.Name="Level of the limit"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Spacing="4" ToolTip.Tip="How far the value must come back before the time ends">
+                            <TextBlock Text="HYSTERESIS" Classes="readoutLabel"/>
+                            <TextBox Text="{Binding HysteresisText, UpdateSourceTrigger=LostFocus}" PlaceholderText="0"
+                                     AutomationProperties.Name="Hysteresis of the limit"/>
+                        </StackPanel>
+                    </Grid>
+                    <UniformGrid x:Name="Sums" Columns="2" IsVisible="{Binding HasRows}" AutomationProperties.Name="Sums">
+                        <StackPanel Classes="stat">
+                            <TextBlock Text="TIMES" Classes="readoutLabel"/>
+                            <TextBlock Text="{Binding Count}" Classes="readoutValue" AutomationProperties.AutomationId="LimitCount"/>
+                        </StackPanel>
+                        <StackPanel Classes="stat">
+                            <TextBlock Text="IN ALL" Classes="readoutLabel"/>
+                            <TextBlock Text="{Binding Total}" Classes="readoutValue"/>
+                        </StackPanel>
+                        <StackPanel Classes="stat">
+                            <TextBlock Text="LONGEST" Classes="readoutLabel"/>
+                            <TextBlock Text="{Binding Longest}" Classes="readoutValue"/>
+                        </StackPanel>
+                        <StackPanel Classes="stat">
+                            <TextBlock Text="{Binding FarthestTitle}" Classes="readoutLabel"/>
+                            <TextBlock Text="{Binding Farthest}" Classes="readoutValue"/>
+                        </StackPanel>
+                    </UniformGrid>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
+        <Panel>
+            <DockPanel IsVisible="{Binding HasRows}">
+                <Grid DockPanel.Dock="Top" ColumnDefinitions="5*,6*,5*" ColumnSpacing="8" Classes="columns" Margin="4,10,20,4">
+                    <TextBlock Text="START" Classes="title"/>
+                    <TextBlock Grid.Column="1" Text="DURATION" Classes="title"/>
+                    <TextBlock Grid.Column="2" Text="{Binding FarthestTitle}" Classes="title"/>
+                </Grid>
+                <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected, Mode=TwoWay}" Background="Transparent"
+                         AutomationProperties.AutomationId="LimitRows" AutomationProperties.Name="The times past the limit">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="lab:LimitRow">
+                            <Grid ColumnDefinitions="5*,6*,5*" ColumnSpacing="8" Classes="columns" Margin="4,0,20,0">
+                                <TextBlock Text="{Binding Start}" Classes="number"/>
+                                <TextBlock Grid.Column="1" Text="{Binding Duration}" Classes="number"/>
+                                <TextBlock Grid.Column="2" Text="{Binding Extreme}" Classes="number"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+            <TextBlock Text="{Binding Message}" IsVisible="{Binding !HasRows}" Classes="emptyBody" Margin="16,0"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Panel>
+    </DockPanel>
+</UserControl>

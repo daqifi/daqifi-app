@@ -87,6 +87,8 @@
                                         IsVisible="{Binding $parent[labviews:RecordedLabPhoneView].((lab:RecordedLabViewModel)DataContext).IsHistogram, FallbackValue=False}"/>
                 <labviews:CaptureView DataContext="{Binding Capture}"
                                       IsVisible="{Binding $parent[labviews:RecordedLabPhoneView].((lab:RecordedLabViewModel)DataContext).IsCapture, FallbackValue=False}"/>
+                <labviews:LimitsView Classes="touch" DataContext="{Binding Limits}"
+                                     IsVisible="{Binding $parent[labviews:RecordedLabPhoneView].((lab:RecordedLabViewModel)DataContext).IsLimits, FallbackValue=False}"/>
                 <ProgressBar IsIndeterminate="{Binding IsBusy}" IsVisible="{Binding IsBusy}" Height="2" MinHeight="2" MinWidth="0"
                              VerticalAlignment="Top" Background="Transparent" Foreground="{DynamicResource Accent}" BorderThickness="0"/>
             </Panel>

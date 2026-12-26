@@ -79,8 +79,8 @@ Four rules hold the design together:
 
 ### A recording
 
-- The lab below the plot of a recording has the spectrum, the histogram and the triggers. It looks at the
-  part that the plot shows, or at the part between the cursors.
+- The lab below the plot of a recording has the spectrum, the histogram, the triggers and the limits. It
+  looks at the part that the plot shows, or at the part between the cursors.
 - It reads each sample of that part from the database, up to 1,048,576 of one channel. The points of the
   plot are not enough: the plot of a long recording has only some of the samples, and a spectrum of
   those has frequencies that are not in the signal.
@@ -95,6 +95,10 @@ Four rules hold the design together:
 - A line on the plot shows which trigger it is. When the user drags the level or zooms, the picture stays at
   the trigger that is nearest to the one that it showed.
 - The search keeps the first 100,000 triggers and says so when there are more.
+- The limits tool lists each time that the signal was past a level: when, for how long, and its farthest
+  value. The rule is that of a live alarm, and the level starts as the one of the alarm of that channel. A
+  time ends at a gap, because nobody knows what the signal did there; the table shows it with `≥`. The table
+  has the first 10,000 times, and the sums are of all.
 - A bin has the same frequency in each frame. So when the sample rate changes in the part, the spectrum is of
   the rate that most of the samples have, and the lab says how many samples are left out.
 - When a part has more samples than the lab reads, a line in the lab says which ones are in the result.
