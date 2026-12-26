@@ -68,6 +68,15 @@
                                     <TextBlock Classes="toolName" Text="HISTOGRAM"/>
                                 </StackPanel>
                             </RadioButton>
+                            <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="LabTool"
+                                         IsChecked="{Binding IsCapture, Mode=TwoWay}"
+                                         AutomationProperties.AutomationId="LabCapture" AutomationProperties.Name="Triggered capture"
+                                         ToolTip.Tip="A piece of the signal around a trigger">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <i:Icon Value="mdi-pulse" FontSize="13"/>
+                                    <TextBlock Classes="toolName" Text="CAPTURE"/>
+                                </StackPanel>
+                            </RadioButton>
                         </StackPanel>
                     </Border>
 
@@ -109,6 +118,31 @@
                                   AutomationProperties.Name="How much of the signal is counted"
                                   FontSize="{DynamicResource FontSizeSmall}"
                                   MinHeight="28" Padding="10,0,0,0" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="8" DataContext="{Binding Capture}"
+                                    IsVisible="{Binding $parent[labviews:LabPanel].((lab:SignalLabViewModel)DataContext).IsCapture, FallbackValue=False}">
+                            <Button Theme="{StaticResource PillButton}" Padding="10,6" VerticalAlignment="Center"
+                                    AutomationProperties.AutomationId="CaptureSettings"
+                                    AutomationProperties.Name="Trigger settings">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <i:Icon Value="{Binding Icon}" FontSize="13" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding Summary}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <Button.Flyout>
+                                    <Flyout Placement="TopEdgeAlignedLeft">
+                                        <labviews:CaptureSettingsView Width="260"/>
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                            <Button Theme="{DynamicResource PlotIconButton}" Command="{Binding ToggleRunCommand}"
+                                    AutomationProperties.AutomationId="CaptureRun"
+                                    AutomationProperties.Name="Hold the capture, or go on"
+                                    ToolTip.Tip="Hold the capture, or go on">
+                                <Panel>
+                                    <i:Icon Value="mdi-pause" FontSize="15" Foreground="{DynamicResource TextSecondary}" IsVisible="{Binding IsRunning}"/>
+                                    <i:Icon Value="mdi-play" FontSize="15" Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding !IsRunning}"/>
+                                </Panel>
+                            </Button>
+                        </StackPanel>
                     </Panel>
 
                     <Panel x:Name="Readouts" Grid.Column="3" HorizontalAlignment="Right" Margin="12,0">
@@ -131,6 +165,13 @@
                                 <TextBlock Text="{Binding Count}" Classes="readoutValue"/>
                             </StackPanel>
                         </Panel>
+                        <Panel DataContext="{Binding Capture}"
+                               IsVisible="{Binding $parent[labviews:LabPanel].((lab:SignalLabViewModel)DataContext).IsCapture, FallbackValue=False}">
+                            <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasResult}">
+                                <TextBlock Text="{Binding Status}" Classes="readoutLabel"/>
+                                <TextBlock Text="{Binding Duration}" Classes="readoutValue"/>
+                            </StackPanel>
+                        </Panel>
                     </Panel>
 
                     <Button Grid.Column="4"
@@ -149,6 +190,8 @@
                                        IsVisible="{Binding $parent[labviews:LabPanel].((lab:SignalLabViewModel)DataContext).IsSpectrum, FallbackValue=False}"/>
                 <labviews:HistogramView DataContext="{Binding Histogram}"
                                         IsVisible="{Binding $parent[labviews:LabPanel].((lab:SignalLabViewModel)DataContext).IsHistogram, FallbackValue=False}"/>
+                <labviews:CaptureView DataContext="{Binding Capture}"
+                                      IsVisible="{Binding $parent[labviews:LabPanel].((lab:SignalLabViewModel)DataContext).IsCapture, FallbackValue=False}"/>
             </Panel>
 
             <!-- The top edge: drag it to change the height. -->

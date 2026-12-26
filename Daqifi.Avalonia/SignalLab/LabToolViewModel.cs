@@ -11,6 +11,7 @@ public abstract partial class LabToolViewModel(SignalLabEngine engine, Func<long
     private LabTask? _task;
     private SignalKey _key;
     private long _nextReadoutAt;
+    private object? _lastSource;
 
     /// <summary>The signal that the tool looks at, or null while the tool does not show.</summary>
     [ObservableProperty]
@@ -36,6 +37,12 @@ public abstract partial class LabToolViewModel(SignalLabEngine engine, Func<long
     /// <summary>Starts to look at <paramref name="signal"/>, or stops for null. A tool that does not show computes nothing.</summary>
     public void Show(LabSignal? signal)
     {
+        if (signal is not null)
+        {
+            if (_lastSource is not null && _lastSource != signal.Source) { OnOtherSignal(); }
+            _lastSource = signal.Source;
+        }
+
         Signal = signal;
         Restart();
     }
@@ -59,6 +66,11 @@ public abstract partial class LabToolViewModel(SignalLabEngine engine, Func<long
     /// <summary>The stream starts, before its first sample. The result of the last stream goes.</summary>
     public virtual void StartRun() => Restart(isNewRun: true);
 
+    /// <summary>The user chose another signal. A setting that belongs to one signal goes here.</summary>
+    protected virtual void OnOtherSignal()
+    {
+    }
+
     protected abstract LabTask CreateTask(SignalKey key);
 
     /// <summary>Shows the newest result of <paramref name="task"/>. Returns whether the numbers changed.</summary>
@@ -76,7 +88,8 @@ public abstract partial class LabToolViewModel(SignalLabEngine engine, Func<long
 
     protected void Save() => Changed?.Invoke();
 
-    private void Restart(bool isNewRun = false)
+    /// <summary>Starts the task again with the settings of now.</summary>
+    protected void Restart(bool isNewRun = false)
     {
         var old = _task;
         var sameSignal = old is not null && Signal is not null && _key == Signal.Key;

@@ -9,6 +9,7 @@ using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
+using Daqifi.SignalLab;
 using Daqifi.SignalLab.Views;
 
 // --scripted signal-lab-look: no board. Three channels with signals that look like real ones, and the
@@ -109,16 +110,35 @@ internal static partial class HeadlessBench
             Step(1, "LAB-LOOK", "histogram", FitsInWindow(main, out where) && lab.Histogram.Histogram is { Step: > 0.0012 and < 0.00123 },
                 $"{lab.Histogram.Count} samples, step {lab.Histogram.Histogram?.Step * 1000:F3} mV; {where}", histogram, 0);
 
+            Press(main, "LabCapture");
+            lab.SelectedSignal = lab.Signals[0];
+            lab.Capture.Samples = CaptureViewModel.SamplesChoices[1];
+            PumpFor(TimeSpan.FromSeconds(1.5));
+            var capture = Capture(main, "lab-8-capture");
+            Step(1, "LAB-LOOK", "capture", FitsInWindow(main, out where) && lab.Capture is { Status: "TRIGGERED", Frequency: ['2', '9', '.', '4' or '5', ..] },
+                $"{lab.Capture.Status}, {lab.Capture.Frequency}; {where}", capture, 0);
+            var settings = new CaptureSettingsView { DataContext = lab.Capture, Width = 260 };
+            var settingsHost = new Window { Width = 300, Height = 420, Content = settings };
+            settingsHost.Show();
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            Capture(settingsHost, "lab-9-capture-settings");
+            settingsHost.Close();
+            CheckLongestCapture();
+
             main.Width = main.MinWidth;
             main.Height = main.MinHeight;
             PumpFor(TimeSpan.FromSeconds(1));
+            Capture(main, "lab-6-smallest-capture");
+            var captureFits = FitsInWindow(main, out var whereCapture);
+            Press(main, "LabHistogram");
+            PumpFor(TimeSpan.FromSeconds(1));
             var small = Capture(main, "lab-6-smallest");
-            var bothFit = FitsInWindow(main, out where);
+            var bothFit = captureFits & FitsInWindow(main, out where);
             Press(main, "LabSpectrum");
             PumpFor(TimeSpan.FromSeconds(1));
             var smallSpectrum = Capture(main, "lab-6-smallest-spectrum");
             bothFit &= FitsInWindow(main, out var whereSpectrum);
-            Step(1, "LAB-LOOK", "smallest", bothFit, $"histogram: {where}; spectrum: {whereSpectrum}", small ?? smallSpectrum, 0);
+            Step(1, "LAB-LOOK", "smallest", bothFit, $"capture: {whereCapture}; histogram: {where}; spectrum: {whereSpectrum}", small ?? smallSpectrum, 0);
         }
         finally
         {
@@ -183,6 +203,12 @@ internal static partial class HeadlessBench
             shell.SignalLab.SelectedSignal = shell.SignalLab.Signals[3];
             shown = PumpUntil(() => shell.SignalLab.Histogram.HasResult, TimeSpan.FromSeconds(10));
             CheckPhoneSizes("histogram-");
+            shell.SignalLab.SelectedSignal = shell.SignalLab.Signals[0];
+            shell.SignalLab.Capture.Samples = CaptureViewModel.SamplesChoices[1];
+            shell.SignalLab.IsCapture = true;
+            Feed(7000, 9000);
+            shown = PumpUntil(() => shell.SignalLab.Capture is { HasResult: true, Frequency.Length: > 0 }, TimeSpan.FromSeconds(10));
+            CheckPhoneSizes("capture-");
 
             void CheckPhoneSizes(string tool)
             {
@@ -279,5 +305,28 @@ internal static partial class HeadlessBench
             .Select(c => c is TextBlock text ? $"\"{text.Text}\"" : c.GetType().Name).ToList();
         message = $"panel {panel.Bounds.Width:F0} x {panel.Bounds.Height:F0} in a window of {room.Width:F0} x {room.Height:F0}; outside: {(outside.Count == 0 ? "nothing" : string.Join(", ", outside))}";
         return outside.Count == 0;
+    }
+
+    /// <summary>The longest capture of 16 channels: the most that one picture has to draw.</summary>
+    private static void CheckLongestCapture()
+    {
+        const int Samples = 20_000;
+        double[] seconds = [.. Enumerable.Range(0, Samples).Select(n => (n - 5000) / 1000.0)];
+        var traces = Enumerable.Range(0, 16).Select(channel => new CaptureTrace(new SignalKey("SN", $"AI{channel}"), seconds,
+            [.. seconds.Select(t => Math.Sin(t * (20 + channel * 40)) + channel * 0.1)])).ToList();
+        var plot = new CapturePlot { Unit = "V", Capture = new Capture(traces[0].Signal, 0, true, 0, 0.1, traces) };
+        var window = new Window { Width = 1200, Height = 300, Content = plot };
+        window.Show();
+        var times = new List<double>();
+        for (var i = 0; i < 20; i++)
+        {
+            plot.InvalidateVisual();
+            PumpFor(TimeSpan.FromMilliseconds(20));
+            times.Add(plot.LastRenderMs);
+        }
+
+        window.Close();
+        times.Sort();
+        Step(1, "LAB-LOOK", "longest-capture", times[10] < 8, $"16 x {Samples} samples: a picture takes {times[10]:F2} ms (median)", null, 0);
     }
 }
