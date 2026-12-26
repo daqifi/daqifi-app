@@ -809,6 +809,15 @@ internal static partial class HeadlessBench
             var rows = RowsOfTheLists(host);
             Step(1, "LAB-LOOK", $"phone-recorded-lists-{session.ID}", rows.Count > 1 && rows.All(h => h >= 44),
                 $"the rows of the {rows.Count} lists are {string.Join(", ", rows)} high", null, 0);
+            viewer.Lab.Limits.Selected = viewer.Lab.Limits.Rows[^1];
+            PumpFor(TimeSpan.FromMilliseconds(200));
+            Capture(host, $"lab-phone-recorded-limits-selected-{session.ID}");
+            Press(host, "LabShowOnPlot");
+            PumpFor(TimeSpan.FromMilliseconds(400));
+            var marker = host.GetVisualDescendants().OfType<PlotMarker>().Single();
+            Step(1, "LAB-LOOK", $"phone-recorded-mark-{session.ID}", !viewer.Lab.IsOpen && marker.IsEffectivelyVisible && double.IsFinite(marker.At),
+                $"the mark is at {marker.At:F0} ms", Capture(host, $"lab-phone-recorded-mark-{session.ID}"), 0);
+            Press(host, "ViewerLabButton");
             viewer.Lab.IsSpectrum = true;
             Step(1, "LAB-LOOK", $"phone-recorded-{session.ID}", isDone && isWhole && peak.StartsWith("29.5", StringComparison.Ordinal),
                 $"{range}; the largest peak is at {peak}", shot, 0);
