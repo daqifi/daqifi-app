@@ -1,0 +1,89 @@
+# Signal lab: design
+
+The signal lab lets a user examine a signal in the app: spectrum, histogram, statistics, math
+channels, cursors, triggered capture and alarms. This document says how it works, what it must
+achieve, and what was measured. The pass criteria were written before the code.
+
+## How it fits in the app
+
+```mermaid
+flowchart LR
+  DEV["Device thread"] -- "ILogger.Log: copy one value" --> RING["SampleRing for each channel"]
+  DEV --> REC["LoggingManager, database (no change)"]
+  RING --> WORK["Lab worker thread"]
+  WORK --> MATH["Math channels"] --> RING
+  WORK --> RES["Spectrum, histogram, trigger, alarms"]
+  RES -- "one finished frame" --> UI["UI thread: draw only"]
+  MATH -- "computed samples" --> PLOT["Live graph"]
+```
+
+Four rules hold the design together:
+
+1. **The device thread only copies.** The lab is one more `ILogger`. For a sample it writes a value
+   and a time to a ring buffer. It makes no object, does no maths, and never waits for the UI thread.
+2. **One worker thread does the maths.** Spectra, histograms, math channels, triggers and alarms all
+   read the rings. The rings keep the past, so a trigger that is found some milliseconds late is still
+   exact to one sample.
+3. **The UI thread only draws.** The worker publishes a finished frame that does not change. The view
+   draws the newest one and drops the others.
+4. **The computation knows nothing about the app.** It is in `SignalLab/Analysis`, with no Avalonia, no
+   channel and no device types, so that a test can give it a known signal.
+
+### The spectrum
+
+- Real FFT of 256 to 65,536 points. Windows: Hann (default), Blackman-Harris, flat top, rectangular.
+- Averaging: none, exponential (power), and peak hold.
+- An FFT needs samples at equal intervals. The device time of each sample gives the rate and shows a
+  gap. A frame that contains a gap is not transformed: the view says how many samples it waits for.
+- A peak is interpolated between bins, so the readout is finer than the bin width.
+
+### Slow signals
+
+- A frame with only some cycles of a sine cannot tell that sine from DC. What comes out depends on where in
+  its cycle the frame starts. So a peak below bin 3 (bin 4 with Blackman-Harris, bin 5 with flat top) has no
+  frequency and no amplitude: the app shows it as "slower than" that limit. A longer frame measures it.
+
+### Math channels
+
+- The text of a math channel uses the same reader as the SCALING box (`ScaleExpressionReader`), so
+  `^`, `pi`, the functions and the error messages are the same. The names are the channels: `AI0 - AI1`.
+- A name means the value after the scale expression of that channel: what the graph shows.
+- All the inputs of one math channel are on one device. Two devices have two clocks, and a difference
+  between them would look correct and be wrong.
+- **A math channel is not recorded.** The recording keeps the real channels, and the app can compute the
+  math channel again from them. A wrong formula can then be corrected after the test. The UI says this.
+
+### What was there before
+
+- `ScaleExpressionReader`: used again, with more than one name.
+- `ILogger`, `PlotLogger.Log`: used as they are. The math samples go into the live graph through them.
+- "Trigger" and "Cursor" in the code are database triggers and mouse pointers. There was no triggered
+  capture and no measurement cursor.
+- `VisibleRangeStats` has minimum, maximum and mean of logged data. It has no RMS.
+
+## Pass criteria of the proof of concept
+
+Written on 2026-12-23, before the code. All measurements are Release builds on one Mac with no board.
+"Load" is 16 analog channels at 1 kHz from a thread that stands in for the device.
+
+| No. | What | Pass if |
+| --- | --- | --- |
+| N1 | FFT against a direct DFT, random input | largest difference ≤ 1e-9 of the largest value |
+| N2 | Sine in the centre of a bin, each window | amplitude error ≤ 0.1 % |
+| N3 | Sine between two bins, any position | Hann: frequency error ≤ 0.05 bin and amplitude error ≤ 1 %. Flat top: amplitude error ≤ 0.2 % |
+| N4 | Two sines, 1 V and 1 mV, Blackman-Harris | the small one is found, and is correct to 0.5 dB |
+| N5 | White noise, 200 averages | power in the band correct to 3 % |
+| N6 | `AI0 - AI1` and `sqrt(AI0^2 + AI1^2)` | one output for each frame, the same time, error ≤ 1e-12 |
+| T1 | Load, device thread | 100 % of the samples reach the lab. Mean cost ≤ 1 µs for a sample, 0 bytes of memory. No call over 50 ms |
+| T2 | Load, UI thread, with the spectrum open | the lab's own work: median ≤ 3 ms for a redraw and ≤ 10 % of the time. The live graph keeps ≥ 90 % of its redraw rate |
+| T3 | Load, worker | ≤ 15 % of one core |
+| T4 | The limit of the board, 16 channels at 3518 Hz | 100 % of the samples reach the lab |
+| R1 | The same input recorded with the lab off and with it on | the same rows, values and times in the database, and no math channel in it |
+| L1 | Spectrum response | ≥ 10 frames in a second with 4096 points at 1 kHz |
+| L2 | Look: desktop at 1440 x 900 and at the minimum size, phone upright and on its side | nothing is cut off or covered; text uses the design tokens (contrast ≥ 4.5:1) |
+
+If one fails, the work stops, and this document says which number and what must change.
+
+## Results
+
+Not measured yet.
