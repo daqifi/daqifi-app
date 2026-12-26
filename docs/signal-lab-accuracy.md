@@ -39,7 +39,15 @@ converter, the amplifier and the clock of the board comes on top of it.
 | Amplitude | 1 nV | 1.00000 nV | 1 nV | < 1e-19 V | 1 % |
 | AC RMS | noise of 0.5 V, 200 frames | 0.5006 V | 0.5 V | 0.12 % | 1.5 % |
 | Peaks | a constant, 0 V to 1,000,000 V | none | none | | |
-| Recording, mean of frames | tone and noise with two gaps | 13 frames | numpy.fft | < 1e-9 V | 1e-9 V |
+| THD | 1 V with 10, 3 and 1 mV at 2, 3 and 5 times its frequency, 0.5 mV of noise | 1.047 % | 1.049 %, the signal | 0.002 % | 0.01 % |
+| THD | square, to the tenth harmonic | 42.88 % | 42.88 %, Fourier integral | 0.004 % | 0.43 % |
+| THD | sine with noise and no harmonic | none found | none | | |
+| SNR | the first signal, 3 windows | 63.1 to 63.2 dB | 63.1 dB, IEEE 1057 sine fit | 0.16 dB | 0.5 dB |
+| SNR | 1 V, 12 / 16 bits | 66.08 / 84.03 dB | 66.05 / 84.11 dB, step / √12 | 0.1 dB | 0.5 dB |
+| SNR | noise of 10 mV, 1 / 16 frames | 37.22 / 37.04 dB | 37.02 / 37.01 dB, IEEE 1057 sine fit | 0.2 dB | 0.5 dB |
+| A small harmonic | 10 mV in noise of 50 mV, 64 frames | 9.91 mV | 10 mV | 0.9 % | 3 % |
+| THD + noise | the first signal, in dB below the peak | 39.58 dB | 39.57 dB | 0.02 dB | 0.1 dB |
+| Recording, mean of frames | tone and noise with two gaps | 16 frames | numpy.fft | < 1e-9 V | 1e-9 V |
 | Recording at two rates | 6000 samples at 1 kHz, 4000 at 500 Hz | 77.70000 Hz | 77.7 Hz | < 1e-8 Hz | 0.05 Hz |
 | Sample rate | 3518 Hz | 3518.0001 Hz | 3518 Hz | 0.0001 Hz | 0.0003 Hz |
 | Sample rate | 1 kHz, times with 30 % jitter | 999.984 Hz | 1000 Hz | 0.016 Hz | 0.073 Hz |

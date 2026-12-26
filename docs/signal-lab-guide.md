@@ -22,6 +22,7 @@ device, the button is there when you have kept captures. The button with the bel
 | Your question | Tool |
 | --- | --- |
 | Which frequencies are in the signal? Is there hum of 50 or 60 Hz? | Spectrum |
+| How pure is this sine? | Spectrum: THD and SNR |
 | How much noise is there? What is the mean and the RMS value? | Histogram |
 | What did the signal do when it went through a level? | Capture |
 | How long is it from here to there? What is the difference? | Cursors |
@@ -36,6 +37,10 @@ device, the button is there when you have kept captures. The button with the bel
   It takes more time to fill.
 - `< 0.7 Hz` in the list means: there is something slower than that. Use more samples in a frame to measure it.
   `>` before a frequency means that it is too near to half of the sample rate: use a higher rate.
+- Under the list is how pure the largest peak is. **THD** has its harmonics from the second to the tenth, which `×2`,
+  `×3` and so on mark in the list. **SNR** compares the peak with all that is no harmonic of it, another tone too.
+  `< 0.1 %` means: no harmonic stands out, and all of them together are less than that. `—` means that the
+  window hides the noise: use Hann or Blackman-Harris. Averaging makes both numbers steadier.
 - `dB` shows small and large peaks together. Press it for a linear scale.
 - Point at the curve to read one place. For the height of a peak use the list: it is more exact than the pointer.
 
