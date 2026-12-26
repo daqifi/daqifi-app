@@ -19,7 +19,10 @@
 
     <Panel>
         <StackPanel Spacing="8" IsVisible="{Binding !IsEditorOpen}">
-            <TextBlock Text="ALARMS" Classes="readoutLabel"/>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="ALARMS" Classes="readoutLabel"/>
+                <labviews:BetaMark/>
+            </StackPanel>
             <TextBlock Text="An alarm shows a notice when a signal goes past a level."
                        IsVisible="{Binding !Alarms.Count}"
                        FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
