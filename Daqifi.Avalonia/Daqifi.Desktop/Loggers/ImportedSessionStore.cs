@@ -204,12 +204,21 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
     }
 
     /// <summary>Writes <paramref name="metadata"/> over the row a batch of the same import wrote before, if any.</summary>
+    /// <remarks>
+    /// It changes the row and does not delete it: the database refuses to delete the device row of a compact
+    /// recording, because an older version of the app would do that (<see cref="SampleChunkStore"/>).
+    /// </remarks>
     private static void ReplaceChannelList(LoggingContext context, SessionDeviceMetadata metadata)
     {
-        context.SessionDeviceMetadata
-            .Where(m => m.LoggingSessionID == metadata.LoggingSessionID && m.DeviceSerialNo == metadata.DeviceSerialNo)
-            .ExecuteDelete();
-        context.SessionDeviceMetadata.Add(metadata);
+        if (context.SessionDeviceMetadata.Find(metadata.LoggingSessionID, metadata.DeviceSerialNo) is { } stored)
+        {
+            context.Entry(stored).CurrentValues.SetValues(metadata);
+        }
+        else
+        {
+            context.SessionDeviceMetadata.Add(metadata);
+        }
+
         context.SaveChanges();
     }
 
