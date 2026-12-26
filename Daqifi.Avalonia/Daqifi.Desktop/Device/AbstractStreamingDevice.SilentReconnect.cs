@@ -266,7 +266,7 @@ public abstract partial class AbstractStreamingDevice
         }
     }}
 
-/// <summary>What a lost connection says about another program on the same board.</summary>
+/// <summary>What a lost connection, or the question before a reboot, says about another program on the same board.</summary>
 public enum OtherProgramUse
 {
     /// <summary>The loss says nothing about another program.</summary>
@@ -276,5 +276,8 @@ public enum OtherProgramUse
     Possible,
 
     /// <summary>The board said that it streams, and not that the stream goes to this app.</summary>
-    Known
+    Known,
+
+    /// <summary>The stream of this app runs, and the reboot would end it. That does not say that nobody else uses the board.</summary>
+    OwnStream
 }

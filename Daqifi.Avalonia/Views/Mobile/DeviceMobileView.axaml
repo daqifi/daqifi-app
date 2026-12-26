@@ -259,7 +259,7 @@
                         view:BusyCover.IsQuestion="True">
               <TextBlock FontSize="{DynamicResource FontSizeBody}" Foreground="{DynamicResource TextPrimary}"
                          TextWrapping="Wrap"
-                         Text="Reboot the device? The app disconnects from it. Connect again when it has restarted." />
+                         Text="{Binding RebootQuestion}" />
               <StackPanel Orientation="Horizontal" Spacing="10">
                 <Button Theme="{StaticResource PillButton}" Content="Cancel" IsCancel="True"
                         MinHeight="44" Padding="24,0" FontSize="{DynamicResource FontSizeSmall}"
