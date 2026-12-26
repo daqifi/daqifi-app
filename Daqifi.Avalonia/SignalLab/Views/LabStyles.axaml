@@ -1,5 +1,6 @@
 <Styles xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:i="https://github.com/projektanker/icons.avalonia">
     <!-- What the views of the signal lab share. -->
     <Style Selector="TextBlock.readoutLabel">
         <Setter Property="FontSize" Value="{DynamicResource FontSizeMicro}"/>
@@ -20,5 +21,12 @@
         <Setter Property="CornerRadius" Value="4"/>
         <Setter Property="Padding" Value="1"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <!-- An icon button that is on or off. -->
+    <Style Selector="i|Icon.tool">
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+    </Style>
+    <Style Selector="i|Icon.tool.on">
+        <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
     </Style>
 </Styles>

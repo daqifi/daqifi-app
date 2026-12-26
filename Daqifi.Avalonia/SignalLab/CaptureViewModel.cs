@@ -1,7 +1,9 @@
 using System.Globalization;
+using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.SignalLab.Analysis;
+using OxyPlot;
 
 namespace Daqifi.SignalLab;
 
@@ -10,6 +12,7 @@ public sealed partial class CaptureViewModel : LabToolViewModel
 {
     private readonly Func<IEnumerable<LabSignal>> _signals;
     private Capture? _readCapture;
+    private (CaptureTrace Trace, DataPoint[] Points)? _measured;
     private bool _isHeldFromLastRun;
 
     /// <param name="signals">All the signals of the lab. A capture has the others too.</param>
@@ -17,6 +20,7 @@ public sealed partial class CaptureViewModel : LabToolViewModel
         : base(engine, nowMs)
     {
         _signals = signals;
+        Cursors = new CursorsViewModel(CursorSources, secondsPerUnit: 1);
         _kind = KindChoices.FirstOrDefault(c => c.Value == settings.TriggerKind, KindChoices[0]);
         _mode = ModeChoices.FirstOrDefault(c => c.Value == settings.TriggerMode, ModeChoices[0]);
         _samples = SamplesChoices.FirstOrDefault(c => c.Value == settings.CaptureSamples, SamplesChoices[3]);
@@ -93,6 +97,9 @@ public sealed partial class CaptureViewModel : LabToolViewModel
     [ObservableProperty] private string _minimum = string.Empty;
     [ObservableProperty] private string _maximum = string.Empty;
     [ObservableProperty] private string _duration = string.Empty;
+
+    /// <summary>Two cursors on the capture.</summary>
+    public CursorsViewModel Cursors { get; }
 
     public override bool HasResult => Capture is not null;
 
@@ -221,6 +228,17 @@ public sealed partial class CaptureViewModel : LabToolViewModel
     {
         Level = null;
         Hysteresis = null;
+    }
+
+    private IReadOnlyList<CursorSource> CursorSources()
+    {
+        if (Capture is not { SourceTrace: var trace }) { return []; }
+        if (!ReferenceEquals(trace, _measured?.Trace))
+        {
+            _measured = (trace, [.. trace.Seconds.Zip(trace.Values, (seconds, value) => new DataPoint(seconds, value))]);
+        }
+
+        return [new CursorSource(Signal?.Name ?? string.Empty, Signal?.Color ?? Brushes.White, Unit, _measured.Value.Points)];
     }
 
     private static string Written(double? value) => value?.ToString("G6", CultureInfo.CurrentCulture) ?? string.Empty;

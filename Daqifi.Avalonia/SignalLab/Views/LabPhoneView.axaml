@@ -86,6 +86,12 @@
                             IsVisible="{Binding $parent[labviews:LabPhoneView].((lab:SignalLabViewModel)DataContext).IsCapture, FallbackValue=False}">
                     <Button Background="Transparent" BorderThickness="0"
                             MinWidth="44" MinHeight="44" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                            Command="{Binding Cursors.ToggleCommand}"
+                            AutomationProperties.AutomationId="CaptureCursors" AutomationProperties.Name="Cursors">
+                        <i:Icon Value="mdi-ruler" FontSize="18" Classes="tool" Classes.on="{Binding Cursors.IsOn}"/>
+                    </Button>
+                    <Button Background="Transparent" BorderThickness="0"
+                            MinWidth="44" MinHeight="44" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                             Command="{Binding ToggleRunCommand}"
                             AutomationProperties.Name="Hold the capture, or go on">
                         <Panel>

@@ -11,7 +11,7 @@ namespace Daqifi.SignalLab.Views;
 /// Draws one <see cref="Capture"/>: the signal of the trigger in front, the other signals behind it, the
 /// trigger, and its level. The user drags the level.
 /// </summary>
-public sealed class CapturePlot : LabPlot
+public sealed class CapturePlot : LabPlot, ICursorSurface
 {
     public static readonly StyledProperty<Capture?> CaptureProperty = AvaloniaProperty.Register<CapturePlot, Capture?>(nameof(Capture));
     public static readonly StyledProperty<IReadOnlyList<LabSignal>?> SignalsProperty = AvaloniaProperty.Register<CapturePlot, IReadOnlyList<LabSignal>?>(nameof(Signals));
@@ -42,6 +42,13 @@ public sealed class CapturePlot : LabPlot
 
     /// <summary>The colour of the trigger and its level.</summary>
     public IBrush? Accent { get => GetValue(AccentProperty); set => SetValue(AccentProperty, value); }
+
+    /// <inheritdoc />
+    public event Action? PictureChanged;
+
+    Rect ICursorSurface.Area => Capture is null ? default : _area;
+
+    (double From, double To) ICursorSurface.Range => Capture is { SourceTrace.Seconds: var seconds } ? (seconds[0], seconds[^1]) : default;
 
     private double ShownLevel => _dragged ?? Level ?? Capture?.Level ?? double.NaN;
 
@@ -84,6 +91,7 @@ public sealed class CapturePlot : LabPlot
 
         DrawLevel(context);
         DrawReadout(context, source, X, from, to);
+        PictureChanged?.Invoke();
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
