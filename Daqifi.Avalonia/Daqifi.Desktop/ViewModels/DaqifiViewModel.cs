@@ -607,7 +607,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                     LoggingManager.Instance.AddLogger(_signalLabEngine);
                     SignalLab = new SignalLabViewModel(_signalLabEngine, Plotter, SignalLabSettingsStore.CreateDefault());
                     SignalLab.SetChannels(ActiveInputChannels);
-                    AlarmsInBell.Show(SignalLab.Alarms, _notificationCenter, line => _appLogger.Information(line));
+                    AlarmsInBell.Show(SignalLab.Alarms, _notificationCenter.NewSlot, line => _appLogger.Information(line));
 
                     // Database logging
                     DbLogger = new DatabaseLogger(GetLoggingContextFactory());

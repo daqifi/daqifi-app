@@ -114,6 +114,13 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     private readonly SignalLabSettingsStore? _store;
     private IReadOnlyList<IChannel> _channels = [];
 
+    /// <summary>The signal that the user chose. It can be off for a time, and comes back.</summary>
+    private SignalKey? _chosen;
+    private bool _isSyncing;
+
+    /// <summary>False when the lab selected the signal: the one of the user went away, or came back.</summary>
+    private bool _isSelectedByUser;
+
     /// <param name="engine">The engine that gets the samples of the app.</param>
     /// <param name="traces">The live graph, for the math channels.</param>
     /// <param name="store">Where the settings are kept, or null to keep nothing.</param>
@@ -145,7 +152,13 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
             SyncSignals();
             Save();
         };
-        Math.Renamed += Alarms.Rename;
+        Math.Renamed += (last, next) =>
+        {
+            if (_chosen == last) { _chosen = next; }
+            Alarms.Rename(last, next);
+        };
+        Math.AlarmsOf = Alarms.CountOf;
+        Math.Deleted += Alarms.DeleteOf;
         Alarms.Changed += Save;
         Alarms.Signaling.Changed += Save;
         // This one can write it: the user took the permission for notifications away, and the system can say so at once.
@@ -220,6 +233,22 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
 
     private void SyncSignals()
     {
+        // What the box and this method select now is not the choice of the user.
+        _isSyncing = true;
+        try
+        {
+            SyncSignalList();
+        }
+        finally
+        {
+            _isSyncing = false;
+        }
+
+        Alarms.Sync();
+    }
+
+    private void SyncSignalList()
+    {
         var wanted = _channels.Where(c => c.IsAnalog).Select(c => new LabSignal(c))
             .Concat(Math.Channels.Where(m => m.Task is not null).Select(m => new LabSignal(m, m.Task!))).ToList();
         // One at a time, not a new list: the box that shows them would lose its selection, and with it the spectrum.
@@ -235,8 +264,8 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
             else if (at != i) { Signals.Move(at, i); }
         }
 
-        if (SelectedSignal is null || !Signals.Contains(SelectedSignal)) { SelectedSignal = Signals.FirstOrDefault(); }
-        Alarms.Sync();
+        if (Signals.FirstOrDefault(s => s.Identity == _chosen) is { } chosen) { SelectedSignal = chosen; }
+        else if (SelectedSignal is null || !Signals.Contains(SelectedSignal)) { SelectedSignal = Signals.FirstOrDefault(); }
     }
 
     private void Save() => _store?.Save(new SignalLabSettings
@@ -265,7 +294,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     {
         ForgetOldScales();
         Math.Refresh();
-        Alarms.CheckKeys();
+        Alarms.CheckTasks();
     }
 
     /// <summary>
@@ -297,7 +326,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
-        foreach (var tool in Tools) { tool.Show(null); }
+        foreach (var tool in Tools) { tool.Hide(); }
         Alarms.Signaling.CloseAll();
     }
 
@@ -313,7 +342,12 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         Save();
     }
 
-    partial void OnSelectedSignalChanged(LabSignal? value) => ShowCurrent();
+    partial void OnSelectedSignalChanged(LabSignal? value)
+    {
+        _isSelectedByUser = !_isSyncing;
+        if (_isSelectedByUser && value is not null) { _chosen = value.Identity; }
+        ShowCurrent();
+    }
 
     private void Choose(LabTool tool, bool isChosen)
     {
@@ -323,10 +357,10 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     private void ShowCurrent()
     {
         // The new one first: the engine forgets its samples when it has no task.
-        Current.Show(IsOpen ? SelectedSignal : null);
+        if (IsOpen) { Current.Show(SelectedSignal, _isSelectedByUser); }
         foreach (var tool in Tools)
         {
-            if (tool != Current) { tool.Show(null); }
+            if (!IsOpen || tool != Current) { tool.Hide(); }
         }
     }
 }

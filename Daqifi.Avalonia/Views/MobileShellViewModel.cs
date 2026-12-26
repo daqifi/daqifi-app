@@ -2987,6 +2987,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         IsStreaming = false;
         IsLoggingToDevice = false;
         IsConnected = false;
+        // The scan and its messages need the place. The lab then lets go of the channels of this device.
+        SignalLab.IsOpen = false;
+        SignalLab.SetChannels([]);
         ConnectedDeviceName = "";
         ConnectedDeviceDetail = "";
         CloseDeviceSheet();

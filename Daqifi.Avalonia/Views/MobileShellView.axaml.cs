@@ -216,10 +216,10 @@ public partial class MobileShellView : UserControl
         if (saved) { RaiseEvent(new RoutedEventArgs(OpenLoggedDataRequestedEvent)); }
     }
 
-    /// <summary>The spectrum pill: the spectrum takes the place of the trace, or gives it back.</summary>
-    private void OnSpectrumTapped(object? sender, RoutedEventArgs e)
+    /// <summary>The pill of the signal lab: the lab takes the place of the trace, or gives it back.</summary>
+    private void OnLabTapped(object? sender, RoutedEventArgs e)
     {
-        // A held trace would keep its LIVE pill beside the spectrum, where it does nothing.
+        // A held trace would keep its LIVE pill beside the lab, where it does nothing.
         Plot.ResumeLive();
         (DataContext as MobileShellViewModel)?.SignalLab.ToggleOpenCommand.Execute(null);
     }
