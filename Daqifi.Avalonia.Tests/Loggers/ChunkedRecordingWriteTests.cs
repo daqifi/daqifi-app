@@ -126,6 +126,27 @@ public sealed class ChunkedRecordingWriteTests : IDisposable
     }
 
     /// <summary>
+    /// The recording goes on, with one warning. The small chunks are not packed while the damaged one is among the newest,
+    /// and then they are again.
+    /// </summary>
+    [Fact]
+    public void A_chunk_that_gets_damaged_during_a_recording_costs_only_its_samples()
+    {
+        using var writer = new SessionSampleWriter(_contexts, _logger, () => true);
+        Add(writer, 1, 100);
+        using var context = _contexts.CreateDbContext();
+        context.Database.ExecuteSqlRaw("UPDATE SampleChunks SET Data = zeroblob(length(Data))");
+        for (var i = 1; i < 200; i++) { Add(writer, 1, 100); }
+
+        Assert.Empty(_logger.Errors);
+        Assert.Contains("were not packed", Assert.Single(_logger.Warnings), StringComparison.Ordinal);
+        Assert.InRange(context.Database.SqlQueryRaw<long>("SELECT COUNT(*) AS Value FROM SampleChunks").Single(), 2, 5 * SampleChunkStore.MaxSmallChunks);
+        Assert.Throws<InvalidDataException>(() => ReadChunks(1));
+        context.Database.ExecuteSqlRaw("DELETE FROM SampleChunks WHERE ID = (SELECT MIN(ID) FROM SampleChunks)");
+        Assert.Equal(Enumerable.Range(100, 19_900).Select(i => (double)i), ReadChunks(1));
+    }
+
+    /// <summary>
     /// The process ends at a random moment of a recording. Then each sample that the writer reported as stored is
     /// there, no sample is missing before the last one, and the next process adds more.
     /// </summary>

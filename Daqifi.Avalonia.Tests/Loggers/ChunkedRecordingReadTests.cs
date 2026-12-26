@@ -50,6 +50,7 @@ public sealed class ChunkedRecordingReadTests : IDisposable
         ["one time for all"] = () => Device("S1", 0, 50, 2),
         ["no serial"] = () => Device("", 10_000, 500, 2, "Nq1"),
         ["two devices"] = () => Device("S1", 10_000, 3000, 3).Zip(Device("S2", 7_000, 3000, 3)).SelectMany(p => new[] { p.First, p.Second }),
+        ["two devices, the second with an earlier clock"] = () => Device("S1", 10_000, 3000, 3).Zip(Device("S2", 10_000, 3000, 3)).SelectMany(p => new[] { p.First, Copy(p.Second, later: -5000) }),
         ["a gap"] = () => Device("S1", 10_000, 3000, 2).Select((s, i) => i > 2500 ? Copy(s, later: 30_000_000) : s),
         ["a new color"] = () => Device("S1", 10_000, 3000, 2).Select((s, i) => i > 2500 ? Copy(s, color: "#FF00FF00") : s),
         ["a clock that goes back"] = () => Device("S1", 10_000, 3000, 2).Select((s, i) => i > 2500 ? Copy(s, later: -9_000_000) : s),
@@ -57,6 +58,19 @@ public sealed class ChunkedRecordingReadTests : IDisposable
         ["a peak at a time that comes two times"] = () => Device("S1", 10_000, 3000, 1).SelectMany((s, i) => i == 0 ? new[] { s, Copy(s, higher: 50), Copy(s, higher: -50) } : [s]),
         ["one time two times"] = () => Device("S1", 10_000, 3000, 2).SelectMany((s, i) => i % 700 < 2 ? new[] { s, Copy(s, higher: 0.25) } : [s]),
     };
+
+    /// <summary>SQLite stores -0 as 0 in a row. An export of a chunk must not say "-0".</summary>
+    [Fact]
+    public void Minus_zero_is_zero_in_the_two_formats()
+    {
+        Store([new() { TimestampTicks = Start, ChannelName = "AI0", DeviceSerialNo = "S1", DeviceName = "", Color = "#FF000000", Value = -0.0 }]);
+
+        foreach (var id in new[] { Rows, Chunks })
+        {
+            var point = Assert.Single(Assert.Single(_repository.LoadInitialSession(id).Points).Value);
+            Assert.False(double.IsNegative(point.Y));
+        }
+    }
 
     [Theory]
     [MemberData(nameof(Recordings))]
@@ -228,6 +242,81 @@ public sealed class ChunkedRecordingReadTests : IDisposable
             }
         });
         Assert.Equal(100, read);
+    }
+
+    /// <summary>What a damaged index does: chunks that are not found. The recording must not look complete and be shorter.</summary>
+    [Theory]
+    [InlineData("SampleChunks WHERE LoggingSessionID = 2", true)]
+    [InlineData("SampleChunks WHERE LoggingSessionID = 2", false)]
+    [InlineData("SampleChunks WHERE ID = (SELECT MAX(ID) FROM SampleChunks)", true)]
+    [InlineData("ChunkedChannels WHERE LoggingSessionID = 2", true)]
+    public void A_recording_with_a_chunk_that_is_not_found_is_an_error(string lost, bool hasCount)
+    {
+        Store(Makers["one device"]());
+        Run($"UPDATE Sessions SET SampleCount = {(hasCount ? 12_000 : "NULL")} WHERE ID = {Chunks}");
+        Assert.NotEmpty(Export(Chunks, false, 1));
+        Run($"DELETE FROM {lost}");
+        // Without its channels, and with no list of them in the metadata, the export finds nothing and says so.
+        if (lost.StartsWith("ChunkedChannels", StringComparison.Ordinal))
+        {
+            var exporter = new OptimizedLoggingSessionExporter(_contexts);
+            Assert.False(exporter.ExportLoggingSession(
+                new LoggingSession { ID = Chunks }, Path.Combine(_directory, "2.csv"), false, null!, CancellationToken.None, 0, 1));
+        }
+        else
+        {
+            Assert.Throws<InvalidDataException>(() => Export(Chunks, false, 1));
+        }
+
+        Assert.Throws<InvalidDataException>(() => _repository.LoadInitialSession(Chunks));
+        Assert.Empty(Directory.GetFiles(_directory, "*.csv"));
+    }
+
+    /// <summary>
+    /// A conversion leaves the rows to a purge, which goes in batches. When the list of the channels is damaged meanwhile,
+    /// the rows that are left are not the recording.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_rows_that_a_purge_did_not_remove_yet_are_not_the_recording(bool hasCount)
+    {
+        var samples = Store(Device("S1", 10_000, 12_800, 4));
+        Run($"UPDATE Sessions SET SampleCount = {(hasCount ? samples.Count : "NULL")} WHERE ID = {Chunks}");
+        using (var context = _contexts.CreateDbContext())
+        {
+            context.Database.OpenConnection();
+            using (var transaction = context.Database.BeginTransaction())
+            {
+                context.InsertSamples(samples);
+                transaction.Commit();
+            }
+
+            Assert.Equal(DeletedSamplePurge.BatchSize, DeletedSamplePurge.DeleteBatch(context.Database.GetDbConnection(), Chunks));
+        }
+
+        var rows = Export(Rows, false, 1);
+        Assert.Equal(rows, Export(Chunks, false, 1));
+
+        Run($"DELETE FROM ChunkedChannels WHERE LoggingSessionID = {Chunks}");
+
+        Assert.Throws<InvalidDataException>(() => Export(Chunks, false, 1));
+        Assert.Empty(Directory.GetFiles(_directory, "*.csv"));
+        Assert.Throws<InvalidDataException>(() => _repository.LoadInitialSession(Chunks));
+        Assert.Equal(rows, Export(Rows, false, 1));
+    }
+
+    /// <summary>The start of the app deletes empty recordings. One whose list of channels is damaged is not empty.</summary>
+    [Fact]
+    public void A_recording_without_its_channels_stays_in_the_list()
+    {
+        Store(Makers["one device"]());
+        Run($"UPDATE Sessions SET SampleCount = 12000 WHERE ID = {Chunks}");
+        Run($"DELETE FROM ChunkedChannels WHERE LoggingSessionID = {Chunks}");
+
+        var manager = new LoggingManager(_contexts, Path.Combine(_directory, "profiles.xml"));
+        Assert.Equal([Rows, Chunks], manager.LoadPersistedLoggingSessions().Select(s => s.ID));
+        Assert.Equal([Rows, Chunks], manager.GetLoggingSessionsSnapshot().Select(s => s.ID));
     }
 
     [Fact]
