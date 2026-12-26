@@ -1,0 +1,116 @@
+using System.Net;
+using System.Net.Sockets;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.VisualTree;
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.ViewModels;
+using Daqifi.SignalLab;
+using Daqifi.SignalLab.Views;
+
+// --scripted signal-lab-link: no board. The app connects by IP to the SimulatedBoard, which runs in this process, so the
+// samples come through the real link and the real decoder. It shows what a property of the board does to the lab.
+
+internal static partial class HeadlessBench
+{
+    private static void RunSignalLabLinkRow(Window main, DaqifiViewModel shell)
+    {
+        var lab = shell.SignalLab ?? throw new InvalidOperationException("the shell has no signal lab");
+        var behaviour = new SimulatedBoard.Behaviour(SameHz: 50);
+        using var listener = new TcpListener(IPAddress.Loopback, BoardPort);
+        listener.Start();
+        new Thread(() => SimulatedBoard.Serve(listener, () => behaviour, static _ => { })) { IsBackground = true, Name = "simulated boards" }.Start();
+        try
+        {
+            var device = ConnectSimulated(shell);
+            device.StreamingFrequency = LabRateHz;
+            using (var pane = new ChannelsPaneViewModel())
+            {
+                Pump();
+                foreach (var channel in device.DataChannels.Where(c => c.PhysicalName is "AI0" or "AI4" or "AI8").ToArray())
+                {
+                    pane.ToggleChannelCommand.Execute(FindTile(pane, channel));
+                }
+
+                Pump();
+            }
+
+            shell.SelectedIndex = LiveGraphTabIndex;
+            shell.Plotter.TimeWindow = shell.Plotter.TimeWindows.First(w => w.Seconds == 5);
+            foreach (var formula in (string[])["AI0 - AI4", "AI4 - AI8"])
+            {
+                lab.Math.BeginAdd();
+                lab.Math.EditFormula = formula;
+                lab.Math.SaveCommand.Execute(null);
+            }
+
+            lab.IsOpen = true;
+            CheckSampleMoments(main, shell, lab, late => behaviour = behaviour with { IsScanLate = late });
+        }
+        finally
+        {
+            StopAndDisconnect(shell);
+            listener.Stop();
+        }
+    }
+
+    /// <summary>The same sine on three inputs: AI0 is scanned, AI4 and AI8 have a converter each.</summary>
+    private static void CheckSampleMoments(Window main, DaqifiViewModel shell, SignalLabViewModel lab, Action<bool> setScanLate)
+    {
+        foreach (var isLate in (bool[])[false, true])
+        {
+            setScanLate(isLate);
+            MustStartSimulated(shell);
+            var mixed = LargestPeakOf(lab, "M1");
+            var shot = Capture(main, isLate ? "link-scan-late" : "link-scan-in-time");
+            var onTheTick = LargestPeakOf(lab, "M2");
+            // One sample before the tick, and 12 us after it: 2 sin(pi x 50 Hz x 0.988 ms).
+            var expected = isLate ? 0.309 : 0;
+            Step(1, "LAB-LINK", isLate ? "scan-late" : "scan-in-time", Math.Abs(mixed - expected) < 0.003 && onTheTick < 0.003,
+                $"50 Hz of 1 V on AI0, AI4 and AI8 at {LabRateHz} Hz: AI0 - AI4 has {mixed:F4} V, AI4 - AI8 has {onTheTick:F4} V", shot, 0);
+            StopSimulated(shell);
+        }
+
+        Press(main, "AddMathChannel");
+        Pump();
+        lab.Math.EditFormula = "AI0 - AI4";
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        var box = main.GetVisualDescendants().OfType<MathChannelsView>().First();
+        var editor = EditorOf(box);
+        Step(1, "LAB-LINK", "note", lab.Math.EditTimingNote.StartsWith("AI0 can be one sample older than AI4", StringComparison.Ordinal),
+            lab.Math.EditTimingNote, editor is null ? null : CaptureVisual(editor, "link-math-note"), 0);
+        box.CloseEditor();
+        lab.Tool = LabTool.Spectrum;
+        Pump();
+        var settings = main.GetVisualDescendants().OfType<Button>().First(b => AutomationProperties.GetAutomationId(b) == "SpectrumSettings");
+        var flyout = (Flyout)settings.Flyout!;
+        flyout.ShowAt(settings);
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        var view = (SpectrumSettingsView)flyout.Content!;
+        var screen = main.Bounds.Height;
+        Step(1, "LAB-LINK", "settings", view.IsEffectivelyVisible && view.Bounds.Height < screen, $"the settings are {view.Bounds.Height:F0} px high in a window of {screen:F0} px",
+            CaptureVisual(view, "link-settings"), 0);
+        flyout.Hide();
+    }
+
+    private static void MustStartSimulated(DaqifiViewModel shell)
+    {
+        if (!StartSimulated(shell)) { throw new InvalidOperationException("no sample came from the simulated board in 20 s"); }
+    }
+
+    /// <summary>The height of the largest peak of a full frame, or 0 when there is no peak.</summary>
+    private static double LargestPeakOf(SignalLabViewModel lab, string signal)
+    {
+        lab.Tool = LabTool.Spectrum;
+        lab.SelectedSignal = lab.Signals.Single(s => s.Name == signal);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        if (!PumpUntil(() => lab.Spectrum is { IsFilling: false, Frame: not null }, TimeSpan.FromSeconds(15)))
+        {
+            throw new InvalidOperationException($"the spectrum of {signal} is not full after 15 s");
+        }
+
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        return lab.Spectrum.Frame!.Peaks.Where(p => p.IsMeasured).Select(p => p.Amplitude).DefaultIfEmpty().Max();
+    }
+}

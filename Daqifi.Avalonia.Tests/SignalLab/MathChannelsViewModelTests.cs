@@ -59,6 +59,23 @@ public sealed class MathChannelsViewModelTests : IDisposable
         Assert.False(_math.SaveCommand.CanExecute(null));
     }
 
+    [Theory]
+    [InlineData("Nq1", "AI0 - AI4", "AI0 can be one sample older than AI4, so the result is wrong for a fast signal.")]
+    [InlineData("nq1", "AI4 * AI8 / AI15", "AI15 can be one sample older than AI4, so the result is wrong for a fast signal.")]
+    [InlineData("Nq1", "AI4 - AI8", "")]
+    [InlineData("Nq1", "AI0 - AI15", "")]
+    [InlineData("Nq1", "AI0 * 2", "")]
+    [InlineData("Nq1", "AI0 - ", "")]
+    [InlineData("Nq3", "AI0 - AI4", "")]
+    public void InputsOfTwoMoments_GiveANote(string board, string formula, string note)
+    {
+        _math.SetChannels([.. new[] { 0, 4, 8, 15 }.Select(i => new AnalogChannel(_device, new CoreAnalogChannel(i)) { Name = $"AI{i}", DeviceName = board })]);
+        _math.BeginAdd();
+        _math.EditFormula = formula;
+        Assert.StartsWith(note, _math.EditTimingNote);
+        Assert.Equal(note.Length == 0, _math.EditTimingNote.Length == 0);
+    }
+
     [Fact]
     public void BlankFormula_IsNotAnError_AndCannotBeSaved()
     {

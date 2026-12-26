@@ -13,7 +13,7 @@ internal static partial class HeadlessBench
 
     private static void RunSimulatedBoardRow(Window main, DaqifiViewModel shell)
     {
-        new Thread(() => SimulatedBoard.Run(BoardPort.ToString())) { IsBackground = true, Name = "simulated boards" }.Start();
+        new Thread(() => SimulatedBoard.Run(BoardPort.ToString(), [])) { IsBackground = true, Name = "simulated boards" }.Start();
         PumpFor(TimeSpan.FromSeconds(1));
         try
         {
