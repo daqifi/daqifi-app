@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Channel;
@@ -51,6 +52,11 @@ public sealed class LabSignal
         Color = color;
     }
 
+    /// <summary>A signal of a capture that the user kept.</summary>
+    internal LabSignal(CaptureSignal signal)
+        : this(signal.Key, global::Avalonia.Media.Color.TryParse(signal.Color, out var color) ? new ImmutableSolidColorBrush(color) : Brushes.LightGray, signal.Unit) =>
+        _name = () => signal.Name;
+
     /// <summary>What the signal is made from. The same source is the same signal.</summary>
     public object Source { get; }
 
@@ -95,8 +101,10 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     /// <param name="traces">The live graph, for the math channels.</param>
     /// <param name="store">Where the settings are kept, or null to keep nothing.</param>
     /// <param name="nowMs">A clock, for tests.</param>
+    /// <param name="library">Where the captures are kept that the user keeps.</param>
     public SignalLabViewModel(
-        SignalLabEngine engine, IMathTraces? traces = null, SignalLabSettingsStore? store = null, Func<long>? nowMs = null)
+        SignalLabEngine engine, IMathTraces? traces = null, SignalLabSettingsStore? store = null, Func<long>? nowMs = null,
+        CaptureLibrary? library = null)
     {
         Engine = engine;
         nowMs ??= () => Environment.TickCount64;
@@ -104,7 +112,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         Math = new MathChannelsViewModel(engine, traces);
         Spectrum = new SpectrumViewModel(engine, settings, nowMs);
         Histogram = new HistogramViewModel(engine, settings, nowMs);
-        Capture = new CaptureViewModel(engine, settings, nowMs, () => Signals);
+        Capture = new CaptureViewModel(engine, settings, nowMs, () => Signals, library ?? CaptureLibrary.CreateDefault());
         Alarms = new AlarmsViewModel(engine, Signals);
         Tool = settings.Tool;
         IsOpen = settings.IsOpen;

@@ -16,10 +16,15 @@ public sealed partial class CaptureViewModel : LabToolViewModel
     private bool _isHeldFromLastRun;
 
     /// <param name="signals">All the signals of the lab. A capture has the others too.</param>
-    public CaptureViewModel(SignalLabEngine engine, SignalLabSettings settings, Func<long> nowMs, Func<IEnumerable<LabSignal>> signals)
+    /// <param name="library">Where the user keeps captures.</param>
+    /// <param name="export">Writes a capture to a file, for tests. It returns what went wrong, or null.</param>
+    public CaptureViewModel(
+        SignalLabEngine engine, SignalLabSettings settings, Func<long> nowMs, Func<IEnumerable<LabSignal>> signals,
+        CaptureLibrary library, Func<NamedCapture, Task<string?>>? export = null)
         : base(engine, nowMs)
     {
         _signals = signals;
+        Kept = new KeptCapturesViewModel(library, this, export ?? CaptureExport.RunAsync);
         Cursors = new CursorsViewModel(CursorSources, secondsPerUnit: 1);
         _kind = KindChoices.FirstOrDefault(c => c.Value == settings.TriggerKind, KindChoices[0]);
         _mode = ModeChoices.FirstOrDefault(c => c.Value == settings.TriggerMode, ModeChoices[0]);
@@ -78,6 +83,11 @@ public sealed partial class CaptureViewModel : LabToolViewModel
     [NotifyPropertyChangedFor(nameof(IsRunning), nameof(Status))]
     private bool _isHeld;
 
+    /// <summary>The picture is one that the user kept, and not of this stream.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Status))]
+    private bool _isKept;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsRunning), nameof(Status))]
     private CaptureState? _state;
@@ -90,6 +100,13 @@ public sealed partial class CaptureViewModel : LabToolViewModel
     [ObservableProperty]
     private IReadOnlyList<LabSignal> _traces = [];
 
+    /// <summary>The colour and the unit of the signal in front. A kept capture has its own.</summary>
+    [ObservableProperty]
+    private IBrush? _sourceColor;
+
+    [ObservableProperty]
+    private string _sourceUnit = string.Empty;
+
     [ObservableProperty] private string _frequency = string.Empty;
     [ObservableProperty] private string _peakToPeak = string.Empty;
     [ObservableProperty] private string _rms = string.Empty;
@@ -100,6 +117,12 @@ public sealed partial class CaptureViewModel : LabToolViewModel
 
     /// <summary>Two cursors on the capture.</summary>
     public CursorsViewModel Cursors { get; }
+
+    /// <summary>The captures that the user keeps, and the export.</summary>
+    public KeptCapturesViewModel Kept { get; }
+
+    /// <summary>What the view shows now, for a file. Null when there is nothing.</summary>
+    internal NamedCapture? Shown => Capture is { } capture ? NamedCapture.Of(capture, Traces) : null;
 
     public override bool HasResult => Capture is not null;
 
@@ -125,7 +148,7 @@ public sealed partial class CaptureViewModel : LabToolViewModel
     /// <summary>Whether a new capture can come. The button starts and stops it.</summary>
     public bool IsRunning => !IsHeld && State?.Status != CaptureStatus.Done;
 
-    public string Status => IsHeld ? "HELD" : State switch
+    public string Status => IsKept ? "KEPT" : IsHeld ? "HELD" : State switch
     {
         null or { Status: CaptureStatus.Filling } => "FILLING",
         { Status: CaptureStatus.Done } => "DONE",
@@ -158,8 +181,21 @@ public sealed partial class CaptureViewModel : LabToolViewModel
         }
 
         IsHeld = false;
-        if (State?.Status == CaptureStatus.Done || _isHeldFromLastRun) { Restart(isNewRun: _isHeldFromLastRun); }
+        // A capture of another time must not look like one of this stream.
+        var isOld = _isHeldFromLastRun || IsKept;
+        IsKept = false;
+        if (State?.Status == CaptureStatus.Done || isOld) { Restart(isNewRun: isOld); }
         _isHeldFromLastRun = false;
+    }
+
+    /// <summary>Shows a capture that the user kept. The button goes back to the stream.</summary>
+    internal void ShowKept(NamedCapture kept)
+    {
+        IsHeld = IsKept = true;
+        Traces = [.. kept.Signals.Select(s => new LabSignal(s))];
+        (SourceColor, SourceUnit) = (Traces[0].Color, Traces[0].Unit);
+        Capture = kept.Capture;
+        Measure(kept.Capture);
     }
 
     [RelayCommand]
@@ -186,30 +222,40 @@ public sealed partial class CaptureViewModel : LabToolViewModel
 
         if (State.Newest is not { } newest) { return false; }
         Traces = [.. _signals()];
+        (SourceColor, SourceUnit) = (Signal!.Color, Unit);
         Capture = newest;
         if (!withNumbers || ReferenceEquals(newest, _readCapture)) { return false; }
-        _readCapture = newest;
-        var trace = newest.SourceTrace;
+        Measure(newest);
+        return true;
+    }
+
+    private void Measure(Capture capture)
+    {
+        _readCapture = capture;
+        var trace = capture.SourceTrace;
         var statistics = SampleStatistics.Of(trace.Values);
         // Not the level of the trigger: the user can put that near the top of the signal.
         var frequency = CycleTiming.Frequency(trace.Seconds, trace.Values, (statistics.Minimum + statistics.Maximum) / 2, statistics.PeakToPeak / 5);
         Frequency = double.IsNaN(frequency) ? "—" : LabFormat.Frequency(frequency, frequency / 100);
-        PeakToPeak = LabFormat.Value(statistics.PeakToPeak, Unit);
-        Rms = LabFormat.Value(statistics.Rms, Unit);
-        Mean = LabFormat.Value(statistics.Mean, Unit);
-        Minimum = LabFormat.Value(statistics.Minimum, Unit);
-        Maximum = LabFormat.Value(statistics.Maximum, Unit);
+        PeakToPeak = LabFormat.Value(statistics.PeakToPeak, SourceUnit);
+        Rms = LabFormat.Value(statistics.Rms, SourceUnit);
+        Mean = LabFormat.Value(statistics.Mean, SourceUnit);
+        Minimum = LabFormat.Value(statistics.Minimum, SourceUnit);
+        Maximum = LabFormat.Value(statistics.Maximum, SourceUnit);
         Duration = LabFormat.Seconds(trace.Seconds[^1] - trace.Seconds[0]);
-        return true;
     }
 
     protected override void Clear()
     {
         Capture = _readCapture = null;
         State = null;
-        IsHeld = false;
+        IsHeld = IsKept = false;
         Frequency = PeakToPeak = Rms = Mean = Minimum = Maximum = Duration = string.Empty;
     }
+
+    partial void OnCaptureChanged(Capture? value) => Kept.OnShownChanged();
+
+    partial void OnIsKeptChanged(bool value) => Kept.OnShownChanged();
 
     partial void OnLevelChanged(double? value) => Restart();
 
@@ -238,7 +284,8 @@ public sealed partial class CaptureViewModel : LabToolViewModel
             _measured = (trace, [.. trace.Seconds.Zip(trace.Values, (seconds, value) => new DataPoint(seconds, value))]);
         }
 
-        return [new CursorSource(Signal?.Name ?? string.Empty, Signal?.Color ?? Brushes.White, Unit, _measured.Value.Points)];
+        var source = Traces.FirstOrDefault(s => s.Key == trace.Signal);
+        return [new CursorSource(source?.Name ?? string.Empty, SourceColor ?? Brushes.White, SourceUnit, _measured.Value.Points)];
     }
 
     private static string Written(double? value) => value?.ToString("G6", CultureInfo.CurrentCulture) ?? string.Empty;
