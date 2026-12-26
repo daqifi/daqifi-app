@@ -106,7 +106,8 @@ public sealed class SpectrumAnalyzer
         Merge(mean, Math.Clamp(newSamples, 1, length));
 
         var peaks = FindPeaks(out var floor);
-        return new SpectrumFrame([.. _power], sampleRateHz, _window, _dc, Math.Sqrt(_acPower / _window.NoiseBandwidthBins), peaks, Math.Sqrt(floor));
+        var harmonics = Settings.Averaging == SpectrumAveraging.PeakHold ? null : Harmonics.Of(_power, _window, sampleRateHz / length, peaks, floor);
+        return new SpectrumFrame([.. _power], sampleRateHz, _window, _dc, Math.Sqrt(_acPower / _window.NoiseBandwidthBins), peaks, Math.Sqrt(floor), harmonics);
     }
 
     private void Merge(double mean, int newSamples)
@@ -197,10 +198,14 @@ public sealed class SpectrumAnalyzer
 
     private SpectrumPeak Interpolate(int bin)
     {
-        var side = _power[bin + 1] > _power[bin - 1] ? 1 : -1;
-        var offset = _window.OffsetFromRatio(Math.Sqrt(_power[bin + side] / _power[bin]));
-        return new SpectrumPeak(
-            (bin + side * offset) * _rate / Settings.Length,
-            Math.Sqrt(_power[bin]) / _window.Lobe(offset));
+        var offset = OffsetOf(_power, _window, bin);
+        return new SpectrumPeak((bin + offset) * _rate / Settings.Length, Math.Sqrt(_power[bin]) / _window.Lobe(offset));
+    }
+
+    /// <summary>How far, in bins, the sine is from <paramref name="bin"/>, which is higher than the two beside it.</summary>
+    internal static double OffsetOf(double[] power, WindowFunction window, int bin)
+    {
+        var side = power[bin + 1] > power[bin - 1] ? 1 : -1;
+        return side * window.OffsetFromRatio(Math.Sqrt(power[bin + side] / power[bin]));
     }
 }
