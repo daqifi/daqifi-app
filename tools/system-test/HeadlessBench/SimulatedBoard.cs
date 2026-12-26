@@ -20,18 +20,35 @@ using Google.Protobuf;
 /// </remarks>
 internal static class SimulatedBoard
 {
+    /// <summary>What the board does. The next start of the stream uses it.</summary>
+    /// <param name="IsScanLate">The scanned inputs have the value of the scan before, as the firmware reads them.</param>
+    /// <param name="SameHz">All the inputs have one sine of this frequency, 1 V high around 2.5 V. Null: each has its own signal.</param>
+    internal sealed record Behaviour(bool IsScanLate = false, double? SameHz = null);
+
     private const uint ClockHz = 50_000_000;
     private const int Channels = 16;
     private const int Steps = 4095;
     private const float Range = 5;
 
-    public static int Run(string port)
+    /// <summary>The inputs that one converter measures one after another, in that order. The other ones, AI4, AI8, AI10, AI12
+    /// and AI14, have a converter each: NQ1BoardConfig.c and docs/ADC_HW_SEMANTICS.md of the firmware, v3.10.0.</summary>
+    private static readonly int[] ScanOrder = [9, 11, 13, 15, 0, 1, 2, 3, 7, 6, 5];
+
+    /// <summary>From the tick to the moment that the first scanned input is measured: 102 steps of 119 ns.</summary>
+    private const double FirstScanSeconds = 12.143e-6;
+
+    /// <summary>From one scanned input to the next one: 116 steps of 119 ns.</summary>
+    private const double EachScanSeconds = 13.810e-6;
+
+    public static int Run(string port, string[] options)
     {
         if (!int.TryParse(port, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number is < 1 or > 65535)
         {
             Console.WriteLine("--board needs a TCP port, for example 9760");
             return 2;
         }
+
+        if (Read(options) is not { } behaviour) { return 2; }
 
         using var listener = new TcpListener(IPAddress.Loopback, number);
         try { listener.Start(); }
@@ -42,18 +59,64 @@ internal static class SimulatedBoard
         }
 
         Console.WriteLine($"a simulated board is at 127.0.0.1:{number}. Ctrl+C stops it.");
+        Serve(listener, () => behaviour, Console.WriteLine);
+        return 0;
+    }
+
+    /// <summary>Waits for one app after another. It ends when <paramref name="listener"/> stops.</summary>
+    internal static void Serve(TcpListener listener, Func<Behaviour> behaviour, Action<string> log)
+    {
         while (true)
         {
-            using var client = listener.AcceptTcpClient();
-            client.NoDelay = true;
-            Console.WriteLine("connected");
-            using (var link = new Link(client.GetStream())) { link.Serve(); }
-            Console.WriteLine("disconnected");
+            TcpClient client;
+            try { client = listener.AcceptTcpClient(); }
+            catch (Exception ex) when (ex is SocketException or ObjectDisposedException or InvalidOperationException) { return; }
+            using (client)
+            {
+                client.NoDelay = true;
+                log("connected");
+                using (var link = new Link(client.GetStream(), behaviour, log)) { link.Serve(); }
+                log("disconnected");
+            }
         }
     }
 
+    private static Behaviour? Read(string[] options)
+    {
+        var behaviour = new Behaviour();
+        for (var i = 0; i < options.Length; i++)
+        {
+            switch (options[i])
+            {
+                case "--scan-late": behaviour = behaviour with { IsScanLate = true }; break;
+                case "--same" when TryNumber(options, ++i, out var hz) && hz > 0: behaviour = behaviour with { SameHz = hz }; break;
+                default:
+                    Console.WriteLine("after the port, --board knows: --scan-late, --same <Hz>");
+                    return null;
+            }
+        }
+
+        return behaviour;
+    }
+
+    private static bool TryNumber(string[] options, int index, out double number)
+    {
+        number = 0;
+        return index < options.Length && double.TryParse(options[index], NumberStyles.Float, CultureInfo.InvariantCulture, out number);
+    }
+
+    /// <summary>The moment that the value of <paramref name="channel"/> in the frame of <paramref name="tick"/> is from.</summary>
+    private static double MeasuredAt(int channel, long tick, int rate, uint enabled, bool isScanLate)
+    {
+        var position = Array.IndexOf(ScanOrder, channel);
+        if (!isScanLate || position < 0) { return tick / (double)rate; }
+        // The frame is made before the scan of its tick is done, so it has the values of the scan before.
+        var before = ScanOrder.Take(position).Count(c => (enabled >> c & 1) != 0);
+        return (tick - 1) / (double)rate + FirstScanSeconds + before * EachScanSeconds;
+    }
+
     /// <summary>One app that is connected.</summary>
-    private sealed class Link(NetworkStream stream) : IDisposable
+    private sealed class Link(NetworkStream stream, Func<Behaviour> behaviour, Action<string> log) : IDisposable
     {
         private readonly Lock _sending = new();
         private volatile uint _enabled;
@@ -67,7 +130,7 @@ internal static class SimulatedBoard
                 while (lines.ReadLine() is { } line)
                 {
                     var command = line.Trim();
-                    Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {command}");
+                    log($"{DateTime.Now:HH:mm:ss.fff} {command}");
                     Answer(command);
                 }
             }
@@ -114,6 +177,7 @@ internal static class SimulatedBoard
         {
             var clock = Stopwatch.StartNew();
             var sent = 0L;
+            var how = behaviour();
             try
             {
                 while (!stop.IsCancellationRequested)
@@ -122,9 +186,11 @@ internal static class SimulatedBoard
                     for (var due = (long)(clock.Elapsed.TotalSeconds * rate); sent < due; sent++)
                     {
                         var frame = new DaqifiOutMessage { MsgTimeStamp = (uint)(ClockHz + sent * ClockHz / rate) };
+                        var enabled = _enabled;
                         for (var channel = 0; channel < Channels; channel++)
                         {
-                            if ((_enabled >> channel & 1) != 0) { frame.AnalogInData.Add(Counts(channel, sent / (double)rate)); }
+                            if ((enabled >> channel & 1) == 0) { continue; }
+                            frame.AnalogInData.Add(Counts(channel, MeasuredAt(channel, sent, rate, enabled, how.IsScanLate), how.SameHz));
                         }
 
                         frame.WriteDelimitedTo(frames);
@@ -146,10 +212,11 @@ internal static class SimulatedBoard
         }
     }
 
-    private static int Counts(int channel, double seconds)
+    private static int Counts(int channel, double seconds, double? sameHz)
     {
         var volts = channel switch
         {
+            _ when sameHz is { } hz => 2.5 + Math.Sin(2 * Math.PI * hz * seconds),
             < 4 => HeadlessBench.LookValue(channel, seconds),
             4 => seconds % 10 < 1 ? 3 : 1,
             _ => 2.5 + Math.Sin(2 * Math.PI * channel * seconds),

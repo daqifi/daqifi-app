@@ -10,7 +10,7 @@ near 0. That hid an error of up to 6.4 µs in the times of a capture: a `double`
 of 12.8 µs.
 
 All the signals are computed, not measured. The table is about the arithmetic of the app. The error of the
-converter, the amplifier and the clock of the board comes on top of it.
+converter, the amplifier and the clock of the board comes on top of it. So does [the moment of a sample](#the-moment-of-a-sample).
 
 ## Results
 
@@ -125,3 +125,33 @@ The standard deviation divides by n − 1. For one sample the app shows 0.
 - The curve of the normal distribution and the places of lines and labels on the screen: read, not measured.
 - Recordings of more points than the plot holds, whose numbers have a `≈`.
 - A real board.
+
+## The moment of a sample
+
+All the values of one frame have one time. On a Nyquist 1 they are not all from that time. This comes from reading the
+firmware (v3.10.0) and [its own description](https://github.com/daqifi/daqifi-nyquist-firmware/blob/v3.10.0/docs/ADC_HW_SEMANTICS.md).
+It was not measured on a board: [step 5 of the board test](signal-lab-board-test.md) does that.
+
+- **AI4, AI8, AI10, AI12 and AI14** have a converter each. They measure on the tick, and their values are in the frame of
+  that tick.
+- **The other inputs** share one converter. It measures them after the tick, one after another: the first one 12 µs after it, and
+  each one that is on 14 µs after the one before. The board makes the frame while this goes on, so the frame has their
+  values of the tick before.
+
+| Two inputs with the same signal | Time between them | Left of 5 Hz | Left of 50 Hz | Left of 200 Hz |
+| --- | --- | --- | --- | --- |
+| Two of the five | 0 | 0 | 0 | 0 |
+| Two of the others, next to each other in the scan | 0.014 ms | 0.04 % | 0.4 % | 1.7 % |
+| Two of the others, the farthest apart (AI9 and AI5, all 16 on) | 0.138 ms | 0.4 % | 4.3 % | 17 % |
+| One of each, at 4,000 Hz | up to 0.24 ms | 0.7 % | 7.5 % | 30 % |
+| One of each, at 1,000 Hz | up to 0.99 ms | 3.1 % | 31 % | 116 % |
+| One of each, at 500 Hz | up to 1.99 ms | 6.2 % | 61 % | 190 % |
+
+"Left" is the largest value of the difference, as a part of the amplitude of the signal. For a sine of f Hz and a time of T it is
+2 sin(π f T).
+
+It changes no result of one channel: a spectrum, a histogram or an alarm uses only samples with equal steps between them.
+It changes a math channel or a comparison of two channels, and the time of a capture by up to one sample.
+
+`HeadlessBench --board 9760 --scan-late --same 50` is a simulated board that does this. With it, `AI0 - AI4` has a peak of 0.309 V
+for a signal of 1 V at 1,000 Hz, and `AI4 - AI8` has none.
