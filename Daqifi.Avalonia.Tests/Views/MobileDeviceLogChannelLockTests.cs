@@ -26,7 +26,7 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// </summary>
 /// <remarks>
 /// The real shell, sheet and Channels tab (with the shell as its host, as on the phone) over the
-/// app's device wrapper and a real Core device on a transport that answers only the error count. The app
+/// app's device wrapper and a real Core device on a transport that answers only the error queue and the counters. The app
 /// services are set up, because the run state is the process-wide <see cref="LoggingManager"/>.
 /// The device half of the start is replaced through <see cref="MobileShellViewModel.RunDeviceStart"/>,
 /// because a real start waits for the device to answer.
@@ -41,6 +41,9 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
     /// <summary>What the board answers to the question after a stop: how many errors it has.</summary>
     private volatile string _errorCount = "0";
 
+    /// <summary>How many sample times the board counted. Null: it does not say.</summary>
+    private long? _timerTicks;
+
     private readonly CoreStreamingDevice _core;
     private readonly ShellTestDevice _device;
     private readonly MobileShellViewModel _shell = new() { ChannelSets = new() };
@@ -50,8 +53,13 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
     {
         Daqifi.Desktop.App.InitializeMobile();
         var countQuery = ScpiMessageProducer.GetSystemErrorCount.Data.Trim();
+        var statsQuery = ScpiMessageProducer.GetStreamStats.Data.Trim();
+        var errorQuery = ScpiMessageProducer.GetSystemError.Data.Trim();
         _transport = new ScriptedReplyTransport(command =>
-            command == countQuery ? Encoding.ASCII.GetBytes(_errorCount + "\r\n") : null)
+            command == countQuery ? Encoding.ASCII.GetBytes(_errorCount + "\r\n")
+            : command == errorQuery ? Encoding.ASCII.GetBytes("0,\"No error\"\r\n")
+            : command == statsQuery && _timerTicks is { } ticks ? Encoding.ASCII.GetBytes($"TimerISRCalls={ticks}\r\nSampleLossPercent=0\r\n")
+            : null)
         {
             IsUsbConnection = true,
         };
@@ -317,6 +325,21 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
         _shell.StreamToggleCommand.Execute(null);
 
         await Eventually.True(() => _shell.Status == DaqifiViewModel.SdCardNotConfirmedNotice, saw: () => _shell.Status);
+    }
+
+    /// <summary>A full card, or a card that was taken out: the device ended the log long before the stop.</summary>
+    [Fact]
+    public async Task A_log_that_the_device_ended_by_itself_is_not_reported_as_a_normal_stop()
+    {
+        var clock = new ManualClock();
+        _device.SdLogClock = clock;
+        StartLogFromTheSheet(() => _device.StartSdCardLogging());
+        _timerTicks = 2 * 3600L * _device.RunningStreamingFrequency;
+        clock.Advance(TimeSpan.FromHours(8));
+
+        _shell.StreamToggleCommand.Execute(null);
+
+        await Eventually.True(() => _shell.Status == DaqifiViewModel.ShortSdCardLogNotice(new ShortSdLog(TimeSpan.FromHours(2))), saw: () => _shell.Status);
     }
 
     /// <summary>The answer about the last log must not replace what the next start says.</summary>

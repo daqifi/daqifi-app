@@ -1884,6 +1884,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
             // The Core package resumes StartSdCardLoggingAsync continuations on the caller's
             // synchronization context. Running it on the thread pool prevents UI deadlocks.
+            var askedAt = SdLogClock.GetTimestamp();
             var recording = Task.Run(() => coreDevice.StartSdCardLoggingAsync(format: SdCardLogFormat)).GetAwaiter().GetResult();
 
             // The log does not say which channels it holds (daqifi-nyquist-firmware#1377), so the
@@ -1904,6 +1905,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
             IsLoggingToSdCard = coreDevice.IsLoggingToSdCard;
             IsStreaming = true; // We're streaming to SD card
+            _sdLogStart = (askedAt, SdLogClock.GetTimestamp());
+            _stoppedSdLog = null;
             AppLogger.Information($"Enabled SD card logging for device {DeviceSerialNo}");
             OnPropertyChanged(nameof(IsLoggingToSdCard));
             OnPropertyChanged(nameof(IsStreaming));
@@ -1958,7 +1961,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         try
         {
             var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
+            var run = _sdLogStart is { } start
+                ? new SdLogRun(start.AskedAt, SdLogClock.GetElapsedTime(start.RunsSince), RunningStreamingFrequency)
+                : (SdLogRun?)null;
             coreDevice.StopSdCardLoggingAsync().GetAwaiter().GetResult();
+            _stoppedSdLog = run;
+            _sdLogStart = null;
 
             IsLoggingToSdCard = false;
             IsStreaming = false;
@@ -2024,6 +2032,54 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             }
 
             return false;
+        }
+    }
+
+    /// <summary>The clock of <see cref="SdLogRun.Elapsed"/>.</summary>
+    internal TimeProvider SdLogClock { get; set; } = ClockThroughSleep.Default;
+
+    /// <summary>
+    /// When this app sent the start of the log that runs now, and when the device had accepted it.
+    /// Null for a log that ran already.
+    /// </summary>
+    private (long AskedAt, long RunsSince)? _sdLogStart;
+
+    /// <summary>The last log that this app started and stopped.</summary>
+    private SdLogRun? _stoppedSdLog;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Asked after the stop, so it cannot disturb the log: the device keeps its counters until the
+    /// next start. Firmware before 3.5.0 does not have them, and it does not end a log by itself.
+    /// </remarks>
+    public async Task<ShortSdLog?> FindShortSdLogAsync(CancellationToken cancellationToken)
+    {
+        if (_stoppedSdLog is not { } run) { return null; }
+
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(SdStopConfirmationLimit);
+            var stats = await GetConnectedCoreDevice(CoreDeviceForSd).GetStreamStatsAsync(limit.Token).ConfigureAwait(false);
+            ulong? cardBytes = stats.Values.TryGetValue("SdBytesWritten", out var bytes) ? bytes : null;
+            var shortLog = run.FindShortLog(stats.TimerIsrCalls, cardBytes, SdLogClock.GetElapsedTime(run.AskedAt));
+            if (shortLog is not null)
+            {
+                AppLogger.Warning(
+                    $"The SD card log of device {DeviceSerialNo} can be shorter than its recording: {run.Elapsed} at {run.RateHz} Hz, " +
+                    $"but since its last start the device counted {stats.TimerIsrCalls} sample times and wrote {cardBytes} bytes to the card.");
+            }
+
+            return shortLog;
+        }
+        catch (Exception ex)
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                AppLogger.Information($"Device {DeviceSerialNo} did not say how long it logged to its SD card: {ex.Message}");
+            }
+
+            return null;
         }
     }
 
