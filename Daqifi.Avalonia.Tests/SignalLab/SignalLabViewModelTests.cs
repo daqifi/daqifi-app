@@ -355,6 +355,18 @@ public sealed class SignalLabViewModelTests : IDisposable
         Assert.Contains("longer length", _lab.Spectrum.SlowHint);
     }
 
+    [Fact]
+    public void SignalThatIsTooFast_HasALimit_AndNoNumbers()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(4096, 1000, 499.8, 1));
+        Eventually(() => _lab.Spectrum.Frame?.Power.Count == 2049 && _lab.Spectrum.Peaks.Count > 0);
+        Assert.Equal(new PeakLine("> 499.27 Hz", "—"), Assert.Single(_lab.Spectrum.Peaks));
+        Assert.StartsWith("≈", _lab.Spectrum.AcRms);
+        Assert.Contains("above 499.27 Hz", _lab.Spectrum.SlowHint);
+    }
+
     private void Send(SignalKey key, double[] values, long from = 1_000_000)
     {
         for (var n = 0; n < values.Length; n++)

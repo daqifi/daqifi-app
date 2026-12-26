@@ -74,7 +74,8 @@ public sealed class WindowFunction
 
     /// <summary>
     /// The lowest bin that a sine can be measured in. Below it, the lobe of the sine lies over the one at its
-    /// negative frequency and over 0 Hz, and what comes out depends on where in its cycle the frame starts.
+    /// negative frequency and over 0 Hz, and what comes out depends on where in its cycle the frame starts. The
+    /// same number of bins below half of the sample rate is the highest one.
     /// </summary>
     /// <remarks>From the largest errors at any phase: at this bin 0.005 bin and 0.1 %, one bin lower up to 1 bin and 40 %.
     /// Without a window the side lobes are high everywhere, so there it is 2 % and gets better slowly.</remarks>

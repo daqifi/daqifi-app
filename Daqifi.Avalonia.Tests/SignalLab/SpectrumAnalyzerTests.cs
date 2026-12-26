@@ -128,6 +128,25 @@ public class SpectrumAnalyzerTests
         Assert.Equal(1.2, frame.Dc, 0.01);
     }
 
+    /// <summary>
+    /// Near half of the rate a sine lies over its mirror image. This gave no peak at all, or one that was up to
+    /// 1.5 bins and 85 % wrong.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Windows))]
+    public void SineNearHalfOfTheRate_IsMarkedAsTooFast(WindowKind kind)
+    {
+        const int length = 1024;
+        for (var phase = 0.0; phase < Math.PI; phase += Math.PI / 8)
+        {
+            var frame = Analyze(new SpectrumSettings(length, kind), Signals.Sine(length, Rate, 511.3 * Rate / length, 1, phase));
+            var peak = frame.Peaks[0];
+            Assert.True(peak.IsTooFast);
+            Assert.False(peak.IsMeasured);
+            Assert.True(frame.HighestHz < 511.3 * frame.BinWidthHz);
+        }
+    }
+
     [Fact]
     public void SmallSineNextToALargeOne_IsFoundWithBlackmanHarris()
     {
