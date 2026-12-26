@@ -9,8 +9,22 @@ using Daqifi.SignalLab.Analysis;
 
 namespace Daqifi.SignalLab;
 
+/// <summary>The tools of the lab for a recording. The settings file has these names.</summary>
+public enum RecordedTool
+{
+    Spectrum,
+    Histogram,
+    Capture,
+}
+
+/// <summary>A tool in the list of the phone.</summary>
+public sealed record RecordedToolChoice(RecordedTool Tool, string Name, string Icon)
+{
+    public override string ToString() => Name;
+}
+
 /// <summary>
-/// The spectrum and the histogram of the part of a recording that the plot shows, or that is between the
+/// The spectrum, the histogram and the triggers of the part of a recording that the plot shows, or that is between the
 /// cursors. It reads each sample of that part, not the points of the plot: a plot of a long recording has
 /// only some of them, and a spectrum of those is wrong.
 /// </summary>
@@ -26,20 +40,35 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     private IRecording? _recording;
     private (long From, long To) _part;
     private CancellationTokenSource? _work;
-    private (IRecording Recording, SignalKey Signal, long From, long To, RecordedSamples Samples)? _last;
+    private (Part Part, RecordedSamples Samples)? _last;
+
+    /// <summary>One signal in one part of a recording.</summary>
+    private sealed record Part(IRecording Recording, SignalKey Signal, long From, long To);
 
     /// <param name="post">Runs an action on the UI thread, for tests. The default is the dispatcher.</param>
-    public RecordedLabViewModel(Action<Action>? post = null)
+    /// <param name="library">Where the captures are kept that the user keeps.</param>
+    public RecordedLabViewModel(Action<Action>? post = null, CaptureLibrary? library = null)
     {
         _post = post ?? (action => Dispatcher.UIThread.Post(action));
         Spectrum = new SpectrumViewModel(null, new SignalLabSettings(), static () => 0);
         Histogram = new HistogramViewModel(null, new SignalLabSettings(), static () => 0);
+        Capture = new CaptureViewModel(null, new SignalLabSettings(), static () => 0, () => Signals, library ?? CaptureLibrary.CreateDefault());
         Spectrum.Changed += Compute;
+        Capture.Changed += Compute;
     }
+
+    public static IReadOnlyList<RecordedToolChoice> ToolChoices { get; } =
+    [
+        new(RecordedTool.Spectrum, "Spectrum", "mdi-chart-bell-curve"),
+        new(RecordedTool.Histogram, "Histogram", "mdi-chart-histogram"),
+        new(RecordedTool.Capture, "Triggered capture", "mdi-pulse"),
+    ];
 
     public SpectrumViewModel Spectrum { get; }
 
     public HistogramViewModel Histogram { get; }
+
+    public CaptureViewModel Capture { get; }
 
     /// <summary>The analog channels of the recording.</summary>
     public ObservableCollection<LabSignal> Signals { get; } = [];
@@ -53,8 +82,14 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     private bool _isOpen;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsHistogram))]
-    private bool _isSpectrum = true;
+    [NotifyPropertyChangedFor(nameof(SelectedTool), nameof(IsSpectrum), nameof(IsHistogram), nameof(IsCapture))]
+    private RecordedTool _tool;
+
+    public RecordedToolChoice SelectedTool
+    {
+        get => ToolChoices.First(c => c.Tool == Tool);
+        set { if (value is not null) { Tool = value.Tool; } }
+    }
 
     /// <summary>It reads the samples now. The last picture stays.</summary>
     [ObservableProperty]
@@ -74,8 +109,19 @@ public sealed partial class RecordedLabViewModel : ObservableObject
 
     public bool HasSignal => SelectedSignal is not null;
 
-    /// <summary>For the button. A button that goes off changes nothing: the other one goes on.</summary>
-    public bool IsHistogram { get => !IsSpectrum; set => IsSpectrum = !value; }
+    /// <summary>For the buttons that change the tool. A button that goes off changes nothing: another one goes on.</summary>
+    public bool IsSpectrum { get => Tool == RecordedTool.Spectrum; set => Choose(RecordedTool.Spectrum, value); }
+
+    public bool IsHistogram { get => Tool == RecordedTool.Histogram; set => Choose(RecordedTool.Histogram, value); }
+
+    public bool IsCapture { get => Tool == RecordedTool.Capture; set => Choose(RecordedTool.Capture, value); }
+
+    /// <summary>The place that the tool shows a detail of, on the time axis of the plot in milliseconds. NaN when there is none.</summary>
+    [ObservableProperty]
+    private double _markerAt = double.NaN;
+
+    /// <summary>The time of 0 on the time axis of the plot.</summary>
+    private long _origin;
 
     /// <summary>The channel that the user looked at. Between two recordings there is a moment with no recording.</summary>
     private SignalKey? _wanted;
@@ -90,6 +136,8 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         _wanted = SelectedSignal?.Identity ?? _wanted;
         _recording = recording;
         _last = null;
+        _lastStatistics = null;
+        ForgetTriggers();
         _part = default;
         Signals.Clear();
         foreach (var signal in signals) { Signals.Add(signal); }
@@ -107,6 +155,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     public void SetRange(DateTime first, double from, double to)
     {
         if (!double.IsFinite(from) || !double.IsFinite(to)) { return; }
+        _origin = first.Ticks;
         // Nothing is before the first sample, and a wide empty view must not go past the last time there is.
         var most = (DateTime.MaxValue - first).TotalMilliseconds;
         SetRange(TicksAt(from), TicksAt(to));
@@ -125,14 +174,30 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     [RelayCommand]
     private void ToggleOpen() => IsOpen = !IsOpen;
 
-    partial void OnIsOpenChanged(bool value) => Compute();
+    partial void OnIsOpenChanged(bool value)
+    {
+        if (!value) { MarkerAt = double.NaN; }
+        Compute();
+    }
 
-    partial void OnIsSpectrumChanged(bool value) => Compute();
+    partial void OnToolChanged(RecordedTool value)
+    {
+        Range = RangeHint = Warning = string.Empty;
+        MarkerAt = double.NaN;
+        Compute();
+    }
+
+    private void Choose(RecordedTool tool, bool isChosen)
+    {
+        if (isChosen) { Tool = tool; }
+    }
 
     partial void OnSelectedSignalChanged(LabSignal? value)
     {
         Spectrum.Show(value);
         Histogram.Show(value);
+        Capture.Show(value);
+        ForgetTriggers();
         Range = RangeHint = Warning = string.Empty;
         Compute();
     }
@@ -149,51 +214,65 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     {
         Stop();
         if (!IsOpen || SelectedSignal is not { } signal || _recording is not { } recording || _part.To <= _part.From) { return; }
+        var part = new Part(recording, signal.Identity, _part.From, _part.To);
+        if (Tool == RecordedTool.Capture)
+        {
+            FindTriggers(part);
+            return;
+        }
 
-        var work = _work = new CancellationTokenSource();
-        var token = work.Token;
-        var (from, to) = _part;
-        var key = signal.Identity;
-        var known = _last is { } last && last.Recording == recording && last.Signal == key && last.From == from && last.To == to ? last.Samples : null;
+        var known = _last is { } last && last.Part == part ? last.Samples : null;
         var settings = Spectrum.Settings;
         var isSpectrum = IsSpectrum;
+        Run(isFast: known is not null, token =>
+        {
+            if ((known ?? recording.Read(part.Signal, part.From, part.To, MostSamples, token)) is not { } samples) { return ShowGone; }
+            var spectrum = isSpectrum ? RecordedSpectrum.Of(samples.Values, samples.Ticks, settings, token) : null;
+            var histogram = isSpectrum ? null : Analysis.Histogram.Build(samples.Values);
+            return () =>
+            {
+                _last = (part, samples);
+                ShowResult(samples, spectrum, histogram, isSpectrum);
+            };
+        });
+    }
+
+    /// <summary>Runs <paramref name="work"/> on another thread, and what it returns on the UI thread, unless something newer came.</summary>
+    /// <param name="isFast">It reads nothing, so it need not wait for the end of a drag.</param>
+    private void Run(bool isFast, Func<CancellationToken, Action> work)
+    {
+        Stop();
+        var source = _work = new CancellationTokenSource();
+        var token = source.Token;
         IsBusy = true;
         Work = Task.Run(async () =>
         {
+            Action show;
             try
             {
-                if (known is null) { await Task.Delay(Settle, token).ConfigureAwait(false); }
-                if ((known ?? recording.Read(key, from, to, MostSamples, token)) is not { } samples)
-                {
-                    Finish(() => ShowNothing("This recording is not in the app any more."));
-                    return;
-                }
-
-                var spectrum = isSpectrum ? RecordedSpectrum.Of(samples.Values, samples.Ticks, settings, token) : null;
-                var histogram = isSpectrum ? null : Analysis.Histogram.Build(samples.Values);
-                Finish(() =>
-                {
-                    _last = (recording, key, from, to, samples);
-                    ShowResult(samples, spectrum, histogram, isSpectrum);
-                });
+                if (!isFast) { await Task.Delay(Settle, token).ConfigureAwait(false); }
+                show = work(token);
             }
             catch (OperationCanceledException)
             {
+                return;
             }
             catch (Exception ex)
             {
                 AppLogger.Instance.Error(ex, "The signal lab could not read a recording");
-                Finish(() => ShowNothing("The samples could not be read. Close the panel and open it again."));
+                show = () => ShowNothing("The samples could not be read. Close the panel and open it again.");
             }
-        }, CancellationToken.None);
 
-        void Finish(Action show) => _post(() =>
-        {
-            if (token.IsCancellationRequested) { return; }
-            IsBusy = false;
-            show();
-        });
+            _post(() =>
+            {
+                if (token.IsCancellationRequested) { return; }
+                IsBusy = false;
+                show();
+            });
+        }, CancellationToken.None);
     }
+
+    private void ShowGone() => ShowNothing("This recording is not in the app any more.");
 
     private void ShowResult(RecordedSamples samples, RecordedSpectrum? spectrum, Histogram? histogram, bool isSpectrum)
     {
@@ -208,7 +287,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         if (isSpectrum) { Spectrum.ShowRecorded(spectrum!.Frame); }
         else { Histogram.ShowRecorded(histogram!); }
         var seconds = (samples.Ticks[^1] - samples.Ticks[0]) / (double)TimeSpan.TicksPerSecond;
-        Range = $"{samples.Values.Length.ToString("N0", CultureInfo.CurrentCulture)} · {LabFormat.Duration(seconds)}";
+        Range = RangeOf(samples.Values.Length, samples.Ticks[0], samples.Ticks[^1]);
         RangeHint = spectrum is null ? string.Empty
             : $"{(Spectrum.IsPeakHold ? "The highest values" : "Mean")} of {spectrum.Frames.ToString("N0", CultureInfo.CurrentCulture)} frames";
         var warnings = new List<string>();
@@ -221,10 +300,15 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         Warning = string.Join(' ', warnings);
     }
 
+    private static string RangeOf(long count, long firstTicks, long lastTicks) =>
+        $"{count.ToString("N0", CultureInfo.CurrentCulture)} · {LabFormat.Duration((lastTicks - firstTicks) / (double)TimeSpan.TicksPerSecond)}";
+
     private void ShowNothing(string message)
     {
         Range = RangeHint = Warning = string.Empty;
         Spectrum.ShowRecorded(null, message);
         Histogram.ShowRecorded(null, message);
+        Capture.ShowRecorded(null, message);
+        ForgetTriggers();
     }
 }

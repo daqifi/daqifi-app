@@ -19,7 +19,7 @@ public sealed partial class CaptureViewModel : LabToolViewModel
     /// <param name="library">Where the user keeps captures.</param>
     /// <param name="export">Writes a capture to a file, for tests. It returns what went wrong, or null.</param>
     public CaptureViewModel(
-        SignalLabEngine engine, SignalLabSettings settings, Func<long> nowMs, Func<IEnumerable<LabSignal>> signals,
+        SignalLabEngine? engine, SignalLabSettings settings, Func<long> nowMs, Func<IEnumerable<LabSignal>> signals,
         CaptureLibrary library, Func<NamedCapture, Task<string?>>? export = null)
         : base(engine, nowMs)
     {
@@ -201,11 +201,32 @@ public sealed partial class CaptureViewModel : LabToolViewModel
     [RelayCommand]
     private void UseAutoLevel() => Level = null;
 
-    protected override LabTask CreateTask(SignalKey key)
+    internal CaptureSettings Settings
     {
-        var before = Samples.Value * Before.Value / 100;
-        return new CaptureTask(key, _signals().Select(s => s.Key), new CaptureSettings(
-            Kind.Value, Mode.Value, Level, Hysteresis, before, Samples.Value - before));
+        get
+        {
+            var before = Samples.Value * Before.Value / 100;
+            return new CaptureSettings(Kind.Value, Mode.Value, Level, Hysteresis, before, Samples.Value - before);
+        }
+    }
+
+    protected override LabTask CreateTask(SignalKey key) => new CaptureTask(key, _signals().Select(s => s.Key), Settings);
+
+    /// <summary>Shows a capture of a recording, or <paramref name="message"/> when there is none.</summary>
+    internal void ShowRecorded(Capture? capture, string message = "")
+    {
+        Message = message;
+        if (capture is null)
+        {
+            Clear();
+            return;
+        }
+
+        IsKept = false;
+        Traces = [.. _signals()];
+        (SourceColor, SourceUnit) = (Signal?.Color, Unit);
+        Capture = capture;
+        Measure(capture);
     }
 
     protected override bool Take(LabTask task, bool withNumbers)
@@ -257,9 +278,16 @@ public sealed partial class CaptureViewModel : LabToolViewModel
 
     partial void OnIsKeptChanged(bool value) => Kept.OnShownChanged();
 
-    partial void OnLevelChanged(double? value) => Restart();
+    // A level is of one signal, so it is not kept. A recording is searched again with it.
+    partial void OnLevelChanged(double? value) => RestartForLevel();
 
-    partial void OnHysteresisChanged(double? value) => Restart();
+    partial void OnHysteresisChanged(double? value) => RestartForLevel();
+
+    private void RestartForLevel()
+    {
+        if (IsRecorded) { Save(); }
+        else { Restart(); }
+    }
 
     partial void OnKindChanged(LabChoice<TriggerKind> value) => RestartAndSave();
 

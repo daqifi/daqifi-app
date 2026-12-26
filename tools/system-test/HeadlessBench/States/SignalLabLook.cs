@@ -398,13 +398,15 @@ internal static partial class HeadlessBench
     private static bool FitsInWindow<TPanel>(Window main, out string message) where TPanel : DockedPanel
     {
         var panel = main.GetVisualDescendants().OfType<TPanel>().First();
-        var room = new Rect(main.Bounds.Size);
+        var window = new Rect(main.Bounds.Size);
+        // What is outside of the panel is cut off, also when the window is wider. A list that scrolls can be longer.
+        var room = window.Intersect(new Rect(panel.Bounds.Size).TransformToAABB(panel.TransformToVisual(main)!.Value));
         var outside = panel.GetVisualDescendants().OfType<Control>().Prepend(panel)
             .Where(c => c.IsEffectivelyVisible && c is TextBlock or Button or ComboBox or RadioButton or LabPlot or DockedPanel)
             .Where(c => c.Bounds.Width > 0 && c.TransformToVisual(main) is { } place
-                && !room.Inflate(0.5).Contains(new Rect(c.Bounds.Size).TransformToAABB(place)))
+                && !(c.FindAncestorOfType<ScrollViewer>() is null ? room : window).Inflate(0.5).Contains(new Rect(c.Bounds.Size).TransformToAABB(place)))
             .Select(c => c is TextBlock text ? $"\"{text.Text}\"" : c.GetType().Name).ToList();
-        message = $"panel {panel.Bounds.Width:F0} x {panel.Bounds.Height:F0} in a window of {room.Width:F0} x {room.Height:F0}; outside: {(outside.Count == 0 ? "nothing" : string.Join(", ", outside))}";
+        message = $"panel {panel.Bounds.Width:F0} x {panel.Bounds.Height:F0} in a window of {window.Width:F0} x {window.Height:F0}; outside: {(outside.Count == 0 ? "nothing" : string.Join(", ", outside))}";
         return outside.Count == 0;
     }
 
@@ -532,11 +534,20 @@ internal static partial class HeadlessBench
         shot = Capture(main, $"lab-12-recorded-histogram-{id}");
         Step(1, "LAB-LOOK", $"recorded-histogram-{id}", isDone && lab.Histogram.Count == expected.ToString("N0"),
             $"{lab.Histogram.Count} samples, mean {lab.Histogram.Mean}, RMS {lab.Histogram.Rms}", shot, 0);
+        CheckRecordedTriggers(main, lab, id, expected);
         lab.IsSpectrum = true;
         PumpFor(TimeSpan.FromMilliseconds(300));
         if (id != 1) { return; }
         main.Width = main.MinWidth;
         main.Height = main.MinHeight;
+        PumpFor(TimeSpan.FromMilliseconds(400));
+        lab.IsCapture = true;
+        PumpUntil(() => !lab.IsBusy, TimeSpan.FromSeconds(30));
+        PumpFor(TimeSpan.FromMilliseconds(400));
+        Step(1, "LAB-LOOK", "recorded-triggers-smallest", FitsInWindow<RecordedLabPanel>(main, out var triggerFit), triggerFit,
+            Capture(main, "lab-14-recorded-triggers-smallest"), 0);
+        lab.IsSpectrum = true;
+        PumpUntil(() => !lab.IsBusy, TimeSpan.FromSeconds(30));
         PumpFor(TimeSpan.FromMilliseconds(400));
         shot = Capture(main, "lab-12-recorded-smallest");
         shell.DbLogger.Lab.Warning = "This is only the first 1048.6 s of the part. Zoom in on the rest to include it.";
@@ -547,6 +558,29 @@ internal static partial class HeadlessBench
         main.Width = 1440;
         main.Height = 900;
         PumpFor(TimeSpan.FromMilliseconds(300));
+    }
+
+    /// <summary>Each cycle of the pump is a trigger. The step goes to the next one, and the plot shows where that is.</summary>
+    private static void CheckRecordedTriggers(Window main, RecordedLabViewModel lab, int id, long samples)
+    {
+        var clock = Stopwatch.StartNew();
+        lab.IsCapture = true;
+        var isDone = PumpUntil(() => lab.Capture.HasResult && !lab.IsBusy, TimeSpan.FromSeconds(30));
+        var search = clock.ElapsedMilliseconds;
+        for (var n = 0; n < 9; n++) { Press(main, "NextTrigger"); }
+        PumpUntil(() => !lab.IsBusy, TimeSpan.FromSeconds(30));
+        clock.Restart();
+        Press(main, "NextTrigger");
+        isDone &= PumpUntil(() => !lab.IsBusy, TimeSpan.FromSeconds(30));
+        var step = clock.ElapsedMilliseconds;
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        var shot = Capture(main, $"lab-14-recorded-triggers-{id}");
+        // The pump turns at 29.5 Hz.
+        var expected = samples / (double)LabRateHz * 29.5;
+        var count = double.Parse(lab.TriggerPosition.Split('/')[^1], System.Globalization.NumberStyles.Number);
+        Step(1, "LAB-LOOK", $"recorded-triggers-{id}",
+            isDone && lab.TriggerPosition.StartsWith("11 /", StringComparison.Ordinal) && Math.Abs(count - expected) <= 2 && double.IsFinite(lab.MarkerAt),
+            $"{lab.TriggerPosition} of about {expected:F0}; the search took {search} ms and a step {step} ms", shot, 0);
     }
 
     /// <summary>The same in the session viewer of the phone. The lab takes the place of the plot.</summary>
@@ -567,15 +601,20 @@ internal static partial class HeadlessBench
             PumpFor(TimeSpan.FromMilliseconds(300));
             var shot = Capture(host, $"lab-phone-recorded-spectrum-{session.ID}");
             var expected = (session.SampleCount ?? 0) / 3;
-            var isWhole = viewer.Lab.Range.StartsWith(expected.ToString("N0"), StringComparison.Ordinal);
+            var range = viewer.Lab.Range;
+            var isWhole = range.StartsWith(expected.ToString("N0"), StringComparison.Ordinal);
             var peak = viewer.Lab.Spectrum.Peaks.FirstOrDefault()?.Frequency ?? "";
             viewer.Lab.IsHistogram = true;
             isDone &= PumpUntil(() => viewer.Lab.Histogram.HasResult && !viewer.Lab.IsBusy, TimeSpan.FromSeconds(30));
             PumpFor(TimeSpan.FromMilliseconds(300));
             Capture(host, $"lab-phone-recorded-histogram-{session.ID}");
+            viewer.Lab.IsCapture = true;
+            isDone &= PumpUntil(() => viewer.Lab.Capture.HasResult && !viewer.Lab.IsBusy, TimeSpan.FromSeconds(30));
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            Capture(host, $"lab-phone-recorded-triggers-{session.ID}");
             viewer.Lab.IsSpectrum = true;
             Step(1, "LAB-LOOK", $"phone-recorded-{session.ID}", isDone && isWhole && peak.StartsWith("29.5", StringComparison.Ordinal),
-                $"{viewer.Lab.Range}; the largest peak is at {peak}", shot, 0);
+                $"{range}; the largest peak is at {peak}", shot, 0);
         }
 
         (host.Width, host.Height) = (740, 340);
@@ -584,10 +623,10 @@ internal static partial class HeadlessBench
         viewer.Lab.Warning = "This is only the first 1048.6 s of the part. Zoom in on the rest to include it.";
         foreach (var (width, height) in new[] { (740, 340), (384, 800), (320, 568) })
         {
-            foreach (var isSpectrum in new[] { true, false })
+            foreach (var tool in Enum.GetValues<RecordedTool>())
             {
                 (host.Width, host.Height) = (width, height);
-                viewer.Lab.IsSpectrum = isSpectrum;
+                viewer.Lab.Tool = tool;
                 PumpUntil(() => !viewer.Lab.IsBusy, TimeSpan.FromSeconds(30));
                 // The result of the computation takes the text away.
                 viewer.Lab.Warning = "This is only the first 1048.6 s of the part. Zoom in on the rest to include it.";
@@ -595,7 +634,6 @@ internal static partial class HeadlessBench
                 var text = host.GetVisualDescendants().OfType<TextBlock>().Single(t => AutomationProperties.GetAutomationId(t) == "RecordedLabWarning");
                 var place = new Rect(text.Bounds.Size).TransformToAABB(text.TransformToVisual(host)!.Value);
                 var plot = host.GetVisualDescendants().OfType<LabPlot>().First(p => p.IsEffectivelyVisible);
-                var tool = isSpectrum ? "spectrum" : "histogram";
                 Step(1, "LAB-LOOK", $"phone-recorded-warning-{width}x{height}-{tool}",
                     text.IsEffectivelyVisible && new Rect(host.Bounds.Size).Contains(place) && plot.Bounds.Height >= 80,
                     $"the text is {place.Width:F0} x {place.Height:F0}, the plot is {plot.Bounds.Height:F0} high",
