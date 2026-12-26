@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+<labviews:DockedPanel xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:lab="using:Daqifi.SignalLab"
@@ -10,12 +10,12 @@
     <!-- The signal lab (docs/signal-lab.md): one signal, and one tool that looks at it. The desktop shows
          it below the live graph; the user drags its top edge to change the height. -->
 
-    <UserControl.Styles>
+    <labviews:DockedPanel.Styles>
         <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
         <Style Selector="labviews|LabPanel.compact TextBlock.toolName">
             <Setter Property="IsVisible" Value="False"/>
         </Style>
-    </UserControl.Styles>
+    </labviews:DockedPanel.Styles>
 
     <Border Background="{DynamicResource Surface}"
             BorderBrush="{DynamicResource BorderDim}"
@@ -214,4 +214,4 @@
             </Thumb>
         </Grid>
     </Border>
-</UserControl>
+</labviews:DockedPanel>
