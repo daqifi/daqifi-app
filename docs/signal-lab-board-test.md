@@ -99,3 +99,8 @@ generator, and not from the lab. Write down both numbers.
 ## What to write down
 
 The model and firmware of the board, the version of the app, the system of the computer, and each box that has no mark.
+
+## When the test has passed
+
+The app marks the signal lab as Beta because this test was not done yet. When each box has its mark on a real board, change
+`BetaMark.Meaning` in the app and "What Beta means here" in the [user guide](signal-lab-guide.md).

@@ -550,8 +550,8 @@
                         <Button Theme="{StaticResource PlotIconButton}"
                                 Command="{Binding SignalLab.ToggleOpenCommand}"
                                 AutomationProperties.AutomationId="SignalLabButton"
-                                AutomationProperties.Name="Signal lab"
-                                ToolTip.Tip="Signal lab: spectrum (FFT), histogram and statistics of a channel">
+                                AutomationProperties.Name="Signal lab (Beta)"
+                                ToolTip.Tip="Signal lab (Beta): spectrum (FFT), histogram and statistics of a channel">
                             <i:Icon Value="mdi-chart-bell-curve"
                                     FontSize="14"
                                     Classes="tool"

@@ -274,6 +274,8 @@ internal static partial class HeadlessBench
             PumpFor(TimeSpan.FromSeconds(1));
             var smallSpectrum = Capture(main, "lab-6-smallest-spectrum");
             bothFit &= FitsInWindow(main, out var whereSpectrum);
+            CheckHeaderWidths<LabPanel>(main, "header", "LabSignal", tool => Press(main, "Lab" + tool), ["Spectrum", "Histogram", "Capture"],
+                [LabPanel.WidthForNames, LabPanel.WidthForBeta, LabPanel.WidthForReadouts]);
             Step(1, "LAB-LOOK", "smallest", bothFit, $"capture: {whereCapture}; histogram: {where}; spectrum: {whereSpectrum}", small ?? smallSpectrum, 0);
         }
         finally
@@ -329,6 +331,8 @@ internal static partial class HeadlessBench
             shell.ConnectedDeviceName = "Nyquist 1 E898";
             shell.ConnectedDeviceDetail = "FW 3.9.1  •  192.168.1.30";
             shell.IsConnected = true;
+            // The rate of the samples below. The picker must say the same as the spectrum.
+            shell.SampleRate = LabRateHz;
             shell.IsStreaming = true;
             foreach (var channel in channels)
             {
@@ -443,8 +447,9 @@ internal static partial class HeadlessBench
                     var place = new Rect(lab.Bounds.Size).TransformToAABB(lab.TransformToVisual(host)!.Value);
                     var plot = lab.GetVisualDescendants().OfType<LabPlot>().Single(p => p.IsEffectivelyVisible);
                     var fits = lab.IsEffectivelyVisible && new Rect(host.Bounds.Size).Contains(place) && plot.Bounds.Height >= 100;
-                    Step(1, "LAB-LOOK", $"phone-{tool}{name}", shown && fits,
-                        $"{width} x {height}: the lab is {place.Width:F0} x {place.Height:F0} at {place.X:F0}, {place.Y:F0}; its plot is {plot.Bounds.Height:F0} px high",
+                    var beta = BetaMarkOf(lab, out var isMarked);
+                    Step(1, "LAB-LOOK", $"phone-{tool}{name}", shown && fits && isMarked,
+                        $"{width} x {height}: the lab is {place.Width:F0} x {place.Height:F0} at {place.X:F0}, {place.Y:F0}; its plot is {plot.Bounds.Height:F0} px high; {beta}",
                         Capture(host, $"lab-phone-{tool}{name}"), 0);
                 }
             }
@@ -528,11 +533,67 @@ internal static partial class HeadlessBench
         var room = window.Intersect(new Rect(panel.Bounds.Size).TransformToAABB(panel.TransformToVisual(main)!.Value));
         var outside = panel.GetVisualDescendants().OfType<Control>().Prepend(panel)
             .Where(c => c.IsEffectivelyVisible && c is TextBlock or Button or ComboBox or RadioButton or LabPlot or DockedPanel)
+            .Where(c => c.FindAncestorOfType<BetaMark>() is null)
             .Where(c => c.Bounds.Width > 0 && c.TransformToVisual(main) is { } place
                 && !(c.FindAncestorOfType<ScrollViewer>() is null ? room : window).Inflate(0.5).Contains(new Rect(c.Bounds.Size).TransformToAABB(place)))
             .Select(c => c is TextBlock text ? $"\"{text.Text}\"" : c.GetType().Name).ToList();
-        message = $"panel {panel.Bounds.Width:F0} x {panel.Bounds.Height:F0} in a window of {window.Width:F0} x {window.Height:F0}; outside: {(outside.Count == 0 ? "nothing" : string.Join(", ", outside))}";
-        return outside.Count == 0;
+        message = $"panel {panel.Bounds.Width:F0} x {panel.Bounds.Height:F0} in a window of {window.Width:F0} x {window.Height:F0}; outside: {(outside.Count == 0 ? "nothing" : string.Join(", ", outside))}; {BetaMarkOf(panel, out var isMarked)}";
+        return outside.Count == 0 && isMarked;
+    }
+
+    /// <summary>
+    /// The header where its layout changes: at each of these widths of the panel and one pixel below it, with the
+    /// longest name of a channel too. The row must fit there with each tool.
+    /// </summary>
+    private static void CheckHeaderWidths<TPanel>(Window main, string name, string channelBox, Action<string> choose, string[] tools, double[] widths) where TPanel : DockedPanel
+    {
+        var panel = main.GetVisualDescendants().OfType<TPanel>().First();
+        var box = panel.GetVisualDescendants().OfType<ComboBox>().Single(c => AutomationProperties.GetAutomationId(c) == channelBox);
+        var beside = main.Bounds.Width - panel.Bounds.Width;
+        foreach (var tool in tools)
+        {
+            choose(tool);
+            PumpFor(TimeSpan.FromSeconds(1));
+            var bad = new List<string>();
+            // The longest name of a setting there too, whatever it is now.
+            var settings = panel.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("settingName")).ToList();
+            foreach (var text in settings) { text.MinWidth = text.MaxWidth; }
+            foreach (var width in widths.SelectMany(w => new[] { w - 1, w }))
+            {
+                foreach (var isLongName in new[] { false, true })
+                {
+                    box.MinWidth = 0;
+                    main.Width = beside + width;
+                    PumpFor(TimeSpan.FromMilliseconds(200));
+                    box.MinWidth = isLongName ? box.MaxWidth : 0;
+                    PumpFor(TimeSpan.FromMilliseconds(100));
+                    if (Math.Abs(panel.Bounds.Width - width) > 0.5) { bad.Add($"the panel is {panel.Bounds.Width:F0} wide, not {width:F0}"); }
+                    if (!FitsInWindow<TPanel>(main, out var where)) { bad.Add($"{width:F0}{(isLongName ? " with a long name" : "")}: {where}"); }
+                    if (isLongName) { Capture(main, $"{name}-{tool}-{width:F0}"); }
+                }
+            }
+
+            box.MinWidth = 0;
+            foreach (var text in settings) { text.MinWidth = 0; }
+            Step(1, "LAB-LOOK", $"{name}-{tool}", bad.Count == 0, bad.Count == 0 ? $"the header fits at {string.Join(", ", widths)} px and one below each" : string.Join(" | ", bad), null, 0);
+        }
+    }
+
+    /// <summary>The lab says that it is a beta version: one mark, in the view (which cuts off the rest), which covers nothing, and which a screen reader can say.</summary>
+    private static string BetaMarkOf(Control view, out bool isRight)
+    {
+        isRight = false;
+        if (view.GetVisualDescendants().OfType<BetaMark>().Where(m => m.IsEffectivelyVisible).ToList() is not [var mark]) { return "not one Beta mark"; }
+        var place = PlaceIn(mark);
+        var covered = view.GetVisualDescendants().OfType<Control>()
+            .Where(c => c.IsEffectivelyVisible && (c is TextBlock or ComboBox || c.GetType().Name == "Icon") && !mark.IsVisualAncestorOf(c))
+            .Where(c => PlaceIn(c).Deflate(0.5).Intersects(place)).Select(c => c is TextBlock text ? $"\"{text.Text}\"" : c.GetType().Name).ToList();
+        var peer = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(mark);
+        var said = string.Join(" ", peer.GetChildren().Where(c => c.IsContentElement()).Prepend(peer).Select(c => c.GetName()));
+        isRight = covered.Count == 0 && said == BetaMark.Meaning && peer.IsContentElement() && new Rect(view.Bounds.Size).Inflate(0.5).Contains(place);
+        return $"the Beta mark is {place.Width:F0} x {place.Height:F0} at {place.X:F0}, {place.Y:F0}, covers {(covered.Count == 0 ? "nothing" : string.Join(", ", covered))}, and says \"{said}\"";
+
+        Rect PlaceIn(Visual visual) => new Rect(visual.Bounds.Size).TransformToAABB(visual.TransformToVisual(view)!.Value);
     }
 
     /// <summary>
@@ -628,6 +689,10 @@ internal static partial class HeadlessBench
         Capture(main, "lab-15-alarm-refused");
         (main.Width, main.Height) = (main.MinWidth, main.MinHeight);
         PumpFor(TimeSpan.FromMilliseconds(500));
+        var beta = BetaMarkOf(main.GetVisualDescendants().OfType<AlarmsView>().First(), out var isMarked);
+        var betaOfMath = BetaMarkOf(main.GetVisualDescendants().OfType<MathChannelsView>().First(), out var isMathMarked);
+        var sideWidth = main.GetVisualDescendants().OfType<AlarmsView>().First().Bounds.Width;
+        Step(1, "LAB-LOOK", "side-panel-beta", isMarked && isMathMarked && sideWidth <= 180, $"{sideWidth:F0} wide; alarms: {beta}; math: {betaOfMath}", null, 0);
         Step(1, "LAB-LOOK", "alarm-refused", !signaling.IsNotificationOn && signaling.HasProblem, signaling.Problem, Capture(main, "lab-15-alarm-refused-smallest"), 0);
         (main.Width, main.Height) = (1440, 900);
         LookSignaler.IsAllowed = true;
@@ -795,6 +860,13 @@ internal static partial class HeadlessBench
         Step(1, "LAB-LOOK", "recorded-warning", FitsInWindow<RecordedLabPanel>(main, out var warningFit), warningFit, Capture(main, "lab-14-recorded-warning"), 0);
         shell.DbLogger.Lab.Warning = string.Empty;
         Step(1, "LAB-LOOK", "recorded-smallest", FitsInWindow<RecordedLabPanel>(main, out var fit), fit, shot, 0);
+        CheckHeaderWidths<RecordedLabPanel>(main, "recorded-header", "RecordedLabSignal", tool =>
+            {
+                // Not the buttons: the smallest panel has a list in their place.
+                (lab.IsCapture, lab.IsLimits, lab.IsHistogram, lab.IsSpectrum) = (tool == "Capture", tool == "Limits", tool == "Histogram", tool == "Spectrum");
+                PumpUntil(() => !lab.IsBusy, TimeSpan.FromSeconds(30));
+            }, ["Capture", "Limits", "Histogram", "Spectrum"],
+            [RecordedLabPanel.WidthForNames, RecordedLabPanel.WidthForBeta, RecordedLabPanel.WidthForReadouts, RecordedLabPanel.WidthForLevels, RecordedLabPanel.WidthForBin]);
         main.Width = 1440;
         main.Height = 900;
         PumpFor(TimeSpan.FromMilliseconds(300));
@@ -958,9 +1030,10 @@ internal static partial class HeadlessBench
                 Control plot = tool == RecordedTool.Limits
                     ? host.GetVisualDescendants().OfType<ListBox>().First(l => AutomationProperties.GetAutomationId(l) == "LimitRows")
                     : host.GetVisualDescendants().OfType<LabPlot>().First(p => p.IsEffectivelyVisible);
+                var beta = BetaMarkOf(host.GetVisualDescendants().OfType<RecordedLabPhoneView>().Single(), out var isMarked);
                 Step(1, "LAB-LOOK", $"phone-recorded-warning-{width}x{height}-{tool}",
-                    text.IsEffectivelyVisible && new Rect(host.Bounds.Size).Contains(place) && plot.Bounds.Height >= 80,
-                    $"the text is {place.Width:F0} x {place.Height:F0}, the plot is {plot.Bounds.Height:F0} high",
+                    isMarked && text.IsEffectivelyVisible && new Rect(host.Bounds.Size).Contains(place) && plot.Bounds.Height >= 80,
+                    $"the text is {place.Width:F0} x {place.Height:F0}, the plot is {plot.Bounds.Height:F0} high; {beta}",
                     Capture(host, $"lab-phone-recorded-warning-{width}x{height}-{tool}"), 0);
             }
         }

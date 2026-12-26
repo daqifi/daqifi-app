@@ -964,7 +964,7 @@
 					<Button Classes="plotPill labPill" Classes.on="{Binding SignalLab.IsOpen}"
 					        Margin="0,0,6,0"
 					        Click="OnLabTapped"
-					        AutomationProperties.Name="Signal lab">
+					        AutomationProperties.Name="Signal lab (Beta)">
 						<!-- With no device only the way to the kept captures, and the way back. -->
 						<Button.IsVisible>
 							<MultiBinding Converter="{x:Static BoolConverters.Or}">

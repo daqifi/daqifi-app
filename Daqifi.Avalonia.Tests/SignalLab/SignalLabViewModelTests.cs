@@ -173,6 +173,30 @@ public sealed class SignalLabViewModelTests : IDisposable
         Eventually(() => _lab.Capture is { HasResult: true, Capture.IsTriggered: true } && _lab.Capture.Maximum.StartsWith('3'));
     }
 
+    /// <summary>
+    /// A new rate starts the stream again. The spectrum of 1000 Hz must not stay beside the rate of 100 Hz until the
+    /// slow stream has filled a frame, and the new one ends at 50 Hz.
+    /// </summary>
+    [Fact]
+    public void Spectrum_AfterANewRate_IsOfTheNewRateOnly()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(5000, 1000, 180, 2));
+        Eventually(() => _lab.Spectrum.Frame is { SampleRateHz: > 990 and < 1010 });
+
+        _lab.StartRun();
+        Assert.False(_lab.Spectrum.HasResult);
+        Assert.Empty(_lab.Spectrum.Peaks);
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(100, 100, 10, 2), from: 100_000_000, rate: 100);
+        Eventually(() => _lab.Spectrum.Message.Contains("It has 100", StringComparison.Ordinal));
+        Assert.False(_lab.Spectrum.HasResult);
+
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(1000, 100, 10, 2), from: 110_000_000, rate: 100);
+        Eventually(() => _lab.Spectrum.Frame is { SampleRateHz: > 99 and < 101 });
+        Eventually(() => _lab.Spectrum.Peaks is [{ Frequency: ['1', '0', '.', ..] }, ..]);
+    }
+
     [Fact]
     public void Selection_StaysOnItsChannel_WhenAnotherOneIsTurnedOff()
     {
@@ -577,14 +601,14 @@ public sealed class SignalLabViewModelTests : IDisposable
         _lab.Math.SaveCommand.Execute(null);
     }
 
-    private void Send(SignalKey key, double[] values, long from = 1_000_000)
+    private void Send(SignalKey key, double[] values, long from = 1_000_000, int rate = 1000)
     {
         for (var n = 0; n < values.Length; n++)
         {
             _engine.Log(new DataSample
             {
                 DeviceSerialNo = key.DeviceSerial, ChannelName = key.Name, Value = values[n],
-                TimestampTicks = from + n * TimeSpan.TicksPerSecond / 1000,
+                TimestampTicks = from + n * TimeSpan.TicksPerSecond / rate,
             });
         }
     }
