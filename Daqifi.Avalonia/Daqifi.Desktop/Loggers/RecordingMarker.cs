@@ -88,7 +88,7 @@ internal static class RecordingMarker
             {
                 // The list counts it too, but not while another window is open.
                 var samples = session.SampleCount
-                              ?? context.Samples.LongCount(sample => sample.LoggingSessionID == session.ID);
+                              ?? SampleChunkStore.CountSamples(context, session.ID);
                 if (samples > 0)
                 {
                     var notice = Describe(session.Name, samples);

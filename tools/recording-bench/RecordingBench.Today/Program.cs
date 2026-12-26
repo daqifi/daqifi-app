@@ -13,7 +13,9 @@ using static RecordingBench.Measure;
 // usage: <typical|scaled|wide|random> <minutes> [export|long]
 // "long" is for one hour: one exact picture, an export, and no wait for the purge, which takes 20 minutes.
 const string Serial = "9090539562006014104";
-const string Id = "A";
+// RECORDING_BENCH_COMPACT=1 stores in the compact format, as the app does with its setting on.
+var inChunks = Environment.GetEnvironmentVariable("RECORDING_BENCH_COMPACT") == "1";
+var Id = inChunks ? "app-compact" : "A";
 var set = args[0];
 var minutes = double.Parse(args[1], CultureInfo.InvariantCulture);
 var root = Environment.GetEnvironmentVariable("RECORDING_BENCH_DIR") ?? throw new InvalidOperationException("Set RECORDING_BENCH_DIR.");
@@ -134,8 +136,9 @@ finally
         using (var context = contexts.CreateDbContext())
         {
             using var transaction = context.Database.BeginTransaction();
-            context.InsertSamples(rows);
+            var chunked = SampleStorage.Insert(context, rows, inChunks);
             transaction.Commit();
+            SampleStorage.AfterCommit(context, chunked, logger);
         }
 
         commits?.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);

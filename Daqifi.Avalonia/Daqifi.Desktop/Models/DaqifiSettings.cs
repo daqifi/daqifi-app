@@ -539,6 +539,14 @@ public class DaqifiSettings
         }
     }
 
+    /// <summary>
+    /// Whether new recordings and imports are stored in the compact format (<c>SampleChunkStore</c>). False
+    /// until someone writes <c>&lt;CompactRecordings&gt;true&lt;/CompactRecordings&gt;</c> into the settings file: the
+    /// format is a trial, so no part of the app offers it. A recording stays readable with either value.
+    /// </summary>
+    /// <remarks>Downstream addition, so no <c>@port</c> marker.</remarks>
+    internal bool CompactRecordings { get; private set; }
+
     private void RaiseIfChanged(string previous)
     {
         if (_csvDelimiter != previous)
@@ -601,6 +609,7 @@ public class DaqifiSettings
             LoadStreamingFrequencies(settings);
             LoadRecentWifiDevices(settings);
             LoadReceiveBetaUpdates(settings);
+            CompactRecordings = bool.TryParse(settings?.Element(CompactRecordingsElement)?.Value, out var compact) && compact;
             LoadChannelSettings(settings);
         }
         catch (Exception ex) when (IsUnreadableContent(ex))
@@ -908,6 +917,8 @@ public class DaqifiSettings
 
     private const string ReceiveBetaUpdatesElement = "ReceiveBetaUpdates";
 
+    private const string CompactRecordingsElement = "CompactRecordings";
+
     /// <summary>
     /// Reads the name, scaling and colour of each input (issue #999) from a settings file's root
     /// element. A file from an earlier build has none, which is not damage. An entry without a
@@ -1144,6 +1155,7 @@ public class DaqifiSettings
             StreamingFrequenciesToXml(),
             RecentWifiDevicesToXml(),
             ReceiveBetaUpdatesToXml(),
+            CompactRecordings ? new XElement(CompactRecordingsElement, true) : null,
             ChannelSettingsToXml());
 
     private static XElement DelimiterToXml(string delimiter, bool chosenByUser) =>
