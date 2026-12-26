@@ -256,18 +256,7 @@ public sealed class ChunkedRecordingReadTests : IDisposable
         Run($"UPDATE Sessions SET SampleCount = {(hasCount ? 12_000 : "NULL")} WHERE ID = {Chunks}");
         Assert.NotEmpty(Export(Chunks, false, 1));
         Run($"DELETE FROM {lost}");
-        // Without its channels, and with no list of them in the metadata, the export finds nothing and says so.
-        if (lost.StartsWith("ChunkedChannels", StringComparison.Ordinal))
-        {
-            var exporter = new OptimizedLoggingSessionExporter(_contexts);
-            Assert.False(exporter.ExportLoggingSession(
-                new LoggingSession { ID = Chunks }, Path.Combine(_directory, "2.csv"), false, null!, CancellationToken.None, 0, 1));
-        }
-        else
-        {
-            Assert.Throws<InvalidDataException>(() => Export(Chunks, false, 1));
-        }
-
+        Assert.Throws<InvalidDataException>(() => Export(Chunks, false, 1));
         Assert.Throws<InvalidDataException>(() => _repository.LoadInitialSession(Chunks));
         Assert.Empty(Directory.GetFiles(_directory, "*.csv"));
     }
@@ -336,8 +325,8 @@ public sealed class ChunkedRecordingReadTests : IDisposable
         using (var context = _contexts.CreateDbContext())
         {
             context.Sessions.Add(new LoggingSession(3, "Empty"));
-            // A crash left it with no count, and then an older build saved the count of its rows: 0.
-            context.Sessions.Add(new LoggingSession(4, "Counted by an older build") { SampleCount = 0 });
+            // A crash left it with no count, and then an older build saved the count of its rows: 1.
+            context.Sessions.Add(new LoggingSession(4, "Counted by an older build") { SampleCount = 1 });
             context.SaveChanges();
         }
 
@@ -363,7 +352,7 @@ public sealed class ChunkedRecordingReadTests : IDisposable
 
         Assert.Equal([Rows], context.Sessions.AsNoTracking().Select(s => s.ID));
         Assert.Equal(0, context.SessionDeviceMetadata.Count(m => m.LoggingSessionID == Chunks));
-        Assert.Equal(12_000, context.Samples.Count());
+        Assert.Equal(12_000, context.Samples.Count(s => s.LoggingSessionID == Rows)); // the marker of the other one goes later
         Assert.Empty(SampleChunkStore.ReadSessionIds(context));
         Assert.Empty(SampleChunkStore.ReadTotals(context.Database.GetDbConnection()));
     }

@@ -317,7 +317,7 @@ public sealed class IncompleteImportReplacedTests : IDisposable
     private long StoredReadings(int id)
     {
         using var context = _contexts.CreateDbContext();
-        return SamplesOf(id) + SampleChunkStore.ReadTotals(context.Database.GetDbConnection(), id).GetValueOrDefault(id).Rows;
+        return SampleChunkStore.CountSamples(context, id);
     }
 
     private static async Task WaitFor(Func<bool> done)
