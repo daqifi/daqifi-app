@@ -1,4 +1,6 @@
+using System.Xml.Linq;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.Models;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
@@ -21,7 +23,8 @@ public sealed class MobileDatabasePreparationTests : IDisposable
 
     public void Dispose()
     {
-        // The preparation starts the removal of deleted sessions' samples in the background.
+        // The preparation starts these in the background.
+        OldRecordings.Stop(DatabasePath);
         DeletedSamplePurge.Stop(DatabasePath);
         try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort */ }
     }
@@ -74,6 +77,37 @@ public sealed class MobileDatabasePreparationTests : IDisposable
 
         Assert.Equal(2L, StorageTestData.AutoVacuum(DatabasePath));
         Assert.InRange(StorageTestData.FileBytes(DatabasePath), 1, 1_000_000);
+    }
+
+    /// <summary>
+    /// The start-up asks for both: the space of an earlier version (#1039), and the conversion of the old
+    /// recordings, which is off until the settings file has both settings.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Start_up_gives_the_space_back_and_starts_the_conversion_only_when_it_is_on(bool isOn)
+    {
+        var contexts = MigratedContexts();
+        InsertSessionWithOneSample(contexts, id: 9, SessionStatus.Complete);
+        StorageTestData.Execute(DatabasePath, "UPDATE Sessions SET SampleCount = 1; CREATE TABLE Gone (Data BLOB); INSERT INTO Gone VALUES (zeroblob(20000000)); DROP TABLE Gone;");
+        var settingsPath = Path.Combine(_directory, "DAQifiConfiguration.xml");
+        _ = new DaqifiSettings(settingsPath) { CsvDelimiter = ";" }; // writes the file
+        var xml = XElement.Load(settingsPath);
+        xml.Add(new XElement("CompactRecordings", isOn), new XElement("ConvertOldRecordings", isOn));
+        xml.Save(settingsPath);
+
+        Daqifi.Desktop.App.PrepareMobileDatabase(contexts, DatabasePath, new DaqifiSettings(settingsPath));
+        await DeletedSamplePurge.Request(contexts, new RecordingAppLogger()).WaitAsync(TimeSpan.FromMinutes(1));
+
+        Assert.Equal(2L, StorageTestData.AutoVacuum(DatabasePath));
+        Assert.InRange(StorageTestData.FileBytes(DatabasePath), 1, 1_000_000);
+
+        // A second start changes nothing while the first one runs, so it asks only when the start-up did not start it.
+        var asked = new TaskCompletionSource();
+        _ = OldRecordings.Start(contexts, new RecordingAppLogger(), () => { asked.TrySetResult(); return true; }, TimeSpan.Zero);
+        var first = await Task.WhenAny(asked.Task, Task.Delay(isOn ? TimeSpan.FromSeconds(1) : TimeSpan.FromMinutes(1)));
+        Assert.Equal(!isOn, first == asked.Task);
     }
 
     private IDbContextFactory<LoggingContext> MigratedContexts()
