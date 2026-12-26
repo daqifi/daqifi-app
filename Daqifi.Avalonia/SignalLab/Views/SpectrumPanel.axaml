@@ -1,0 +1,216 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:DataType="lab:SignalLabViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.SpectrumPanel">
+
+    <!-- The spectrum of one live channel (docs/signal-lab.md). The desktop shows it below the live
+         graph; the user drags its top edge to change the height. -->
+
+    <UserControl.Styles>
+        <Style Selector="TextBlock.readoutLabel">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeMicro}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextTertiary}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="TextBlock.readoutValue">
+            <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Border.segments">
+            <Setter Property="Background" Value="{DynamicResource Surface}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderDim}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="Padding" Value="1"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Border Background="{DynamicResource Surface}"
+            BorderBrush="{DynamicResource BorderDim}"
+            BorderThickness="0,1,0,0">
+        <Grid RowDefinitions="Auto,*">
+
+            <!-- Header: the signal, how to show it, and the numbers that are always useful. -->
+            <Border Background="{DynamicResource SurfaceRaised}"
+                    BorderBrush="{DynamicResource BorderDim}"
+                    BorderThickness="0,0,0,1"
+                    Padding="16,6,8,6">
+                <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto">
+                    <ComboBox Grid.Column="0"
+                              ItemsSource="{Binding Signals}"
+                              SelectedItem="{Binding SelectedSignal, Mode=TwoWay}"
+                              IsVisible="{Binding HasSignal}"
+                              AutomationProperties.AutomationId="SpectrumSignal"
+                              AutomationProperties.Name="Channel of the spectrum"
+                              FontSize="{DynamicResource FontSizeSmall}"
+                              MinHeight="28" Padding="10,0,0,0"
+                              MaxWidth="180"
+                              VerticalAlignment="Center">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="lab:LabSignal">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Ellipse Width="8" Height="8" Fill="{Binding Color}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" MaxWidth="120" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+
+                    <Border Grid.Column="1" Classes="segments" Margin="10,0,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="SpectrumValues"
+                                         Content="dB" IsChecked="{Binding IsDecibels, Mode=TwoWay}"
+                                         AutomationProperties.Name="Show decibels"/>
+                            <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="SpectrumValues"
+                                         Content="LINEAR" IsChecked="{Binding !IsDecibels, Mode=TwoWay}"
+                                         AutomationProperties.Name="Show amplitude"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Button Grid.Column="2"
+                            Theme="{StaticResource PillButton}"
+                            Padding="10,6" Margin="8,0,0,0"
+                            VerticalAlignment="Center"
+                            AutomationProperties.AutomationId="SpectrumSettings"
+                            AutomationProperties.Name="Spectrum settings">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <i:Icon Value="mdi-tune-variant" FontSize="13" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding Window}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <Button.Flyout>
+                            <Flyout Placement="TopEdgeAlignedLeft">
+                                <StackPanel Width="230" Spacing="6">
+                                    <TextBlock Text="WINDOW" Classes="readoutLabel"/>
+                                    <ComboBox ItemsSource="{x:Static lab:SignalLabViewModel.WindowChoices}"
+                                              SelectedItem="{Binding Window, Mode=TwoWay}"
+                                              AutomationProperties.Name="Window"
+                                              FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>
+                                    <TextBlock Text="{Binding WindowHint}"
+                                               FontSize="{DynamicResource FontSizeFootnote}"
+                                               Foreground="{DynamicResource TextSecondary}"
+                                               TextWrapping="Wrap"/>
+                                    <TextBlock Text="SAMPLES IN A FRAME" Classes="readoutLabel" Margin="0,8,0,0"/>
+                                    <ComboBox ItemsSource="{x:Static lab:SignalLabViewModel.LengthChoices}"
+                                              SelectedItem="{Binding Length, Mode=TwoWay}"
+                                              AutomationProperties.Name="Samples in a frame"
+                                              FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>
+                                    <TextBlock Text="More samples show finer detail and take longer to fill."
+                                               FontSize="{DynamicResource FontSizeFootnote}"
+                                               Foreground="{DynamicResource TextSecondary}"
+                                               TextWrapping="Wrap"/>
+                                    <TextBlock Text="AVERAGING" Classes="readoutLabel" Margin="0,8,0,0"/>
+                                    <ComboBox ItemsSource="{x:Static lab:SignalLabViewModel.AveragingChoices}"
+                                              SelectedItem="{Binding Averaging, Mode=TwoWay}"
+                                              AutomationProperties.Name="Averaging"
+                                              FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>
+                                    <CheckBox Content="Logarithmic frequency"
+                                              IsChecked="{Binding IsLogFrequency, Mode=TwoWay}"
+                                              FontSize="{DynamicResource FontSizeSmall}" Margin="0,8,0,0"/>
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+
+                    <StackPanel x:Name="Readouts" Grid.Column="3"
+                                Orientation="Horizontal" Spacing="8"
+                                HorizontalAlignment="Right" Margin="12,0"
+                                IsVisible="{Binding HasFrame}">
+                        <TextBlock Text="AC RMS" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding AcRms}" Classes="readoutValue"/>
+                        <TextBlock Text="DC" Classes="readoutLabel" Margin="8,0,0,0"/>
+                        <TextBlock Text="{Binding Dc}" Classes="readoutValue"/>
+                        <TextBlock Text="BIN" Classes="readoutLabel" Margin="8,0,0,0"
+                                   ToolTip.Tip="The width of one bin, and the time that one frame takes"/>
+                        <TextBlock Text="{Binding Resolution}" Classes="readoutValue"/>
+                    </StackPanel>
+
+                    <Button Grid.Column="4"
+                            Theme="{DynamicResource PlotIconButton}"
+                            Command="{Binding ToggleOpenCommand}"
+                            VerticalAlignment="Center"
+                            AutomationProperties.Name="Close the spectrum"
+                            ToolTip.Tip="Close the spectrum">
+                        <i:Icon Value="mdi-close" FontSize="14" Foreground="{DynamicResource TextSecondary}"/>
+                    </Button>
+                </Grid>
+            </Border>
+
+            <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
+                <labviews:SpectrumPlot x:Name="Plot"
+                                       Frame="{Binding Frame}"
+                                       Trace="{Binding SelectedSignal.Color, FallbackValue={x:Null}}"
+                                       Unit="{Binding SelectedSignal.Unit, FallbackValue=''}"
+                                       IsDecibels="{Binding IsDecibels}"
+                                       IsLogFrequency="{Binding IsLogFrequency}"
+                                       Text="{DynamicResource TextPrimary}"
+                                       AxisText="{DynamicResource TextSecondary}"
+                                       Grid="{DynamicResource BorderDim}"
+                                       Chip="{DynamicResource SurfaceActive}"/>
+
+                <!-- A long frame takes seconds to fill. The picture gets finer in that time. -->
+                <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,30"
+                        Background="{DynamicResource SurfaceActive}" CornerRadius="3" Padding="10,5"
+                        IsHitTestVisible="False"
+                        IsVisible="{Binding IsFilling}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Collecting samples" FontSize="{DynamicResource FontSizeFootnote}"
+                                   Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
+                        <ProgressBar Value="{Binding Progress}" Minimum="0" Maximum="1"
+                                     Width="90" MinWidth="0" Height="3" MinHeight="3"
+                                     Foreground="{DynamicResource Accent}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock Text="{Binding Message}"
+                           IsVisible="{Binding !HasFrame}"
+                           Classes="emptyBody"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+
+                <Border x:Name="PeakList" Grid.Column="1"
+                        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1,0,0,0"
+                        Width="190" Padding="14,10"
+                        IsVisible="{Binding HasFrame}">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="PEAKS" Classes="readoutLabel"/>
+                        <ItemsControl ItemsSource="{Binding Peaks}" AutomationProperties.Name="Largest peaks">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="lab:PeakLine">
+                                    <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,4">
+                                        <TextBlock Text="{Binding Frequency}" Classes="readoutValue"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Amplitude}" Classes="readoutValue"
+                                                   Foreground="{DynamicResource TextSecondary}"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="{Binding SlowHint}" TextWrapping="Wrap"
+                                   IsVisible="{Binding SlowHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                   FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- The top edge: drag it to change the height. -->
+            <Thumb x:Name="TopEdge"
+                   Grid.RowSpan="2"
+                   Height="8" Margin="0,-4,0,0"
+                   VerticalAlignment="Top"
+                   Cursor="SizeNorthSouth"
+                   AutomationProperties.Name="Height of the spectrum panel">
+                <Thumb.Template>
+                    <ControlTemplate>
+                        <Border Background="Transparent"/>
+                    </ControlTemplate>
+                </Thumb.Template>
+            </Thumb>
+        </Grid>
+    </Border>
+</UserControl>
