@@ -394,6 +394,11 @@
                 <Setter Property="Margin" Value="0"/>
             </Style>
         </ContainerQuery>
+        <!-- With the signal lab in a short window the plot needs the height of the overview. -->
+        <Style Selector="Grid#PlotArea.besideLab oxy|PlotView#OverviewPlot">
+            <Setter Property="MaxHeight" Value="0"/>
+            <Setter Property="Margin" Value="0"/>
+        </Style>
 
     </UserControl.Styles>
 
@@ -465,7 +470,7 @@
                       Container.Sizing="WidthAndHeight"
                       IsVisible="{Binding LoggedData.HasLoggingSessions}">
 
-                    <Grid Grid.Column="0" RowDefinitions="Auto,*,Auto,Auto,Auto">
+                    <Grid Grid.Column="0" RowDefinitions="Auto,*,Auto,Auto,Auto,Auto">
 
                         <!-- Session header strip: shown while a session is OPEN, which is not the
                              same question as whether it had anything to plot (#262). Keyed on
@@ -626,6 +631,16 @@
                                                 FontSize="14"
                                                 Classes="tool"
                                                 Classes.on="{Binding DbLogger.Cursors.IsOn, FallbackValue=False}"/>
+                                    </Button>
+                                    <Button Theme="{StaticResource PlotIconButton}"
+                                            Command="{Binding DbLogger.Lab.ToggleOpenCommand}"
+                                            AutomationProperties.AutomationId="RecordedLabButton"
+                                            AutomationProperties.Name="Signal lab"
+                                            ToolTip.Tip="Signal lab: the spectrum and the histogram of what the plot shows">
+                                        <i:Icon Value="mdi-chart-bell-curve"
+                                                FontSize="14"
+                                                Classes="tool"
+                                                Classes.on="{Binding DbLogger.Lab.IsOpen, FallbackValue=False}"/>
                                     </Button>
                                     <Button AutomationProperties.Name="Save as image" Theme="{StaticResource PlotIconButton}"
                                             Command="{Binding DbLogger.SaveGraphCommand}"
@@ -793,6 +808,15 @@
                                       Height="80"
                                       IsVisible="{Binding DbLogger.HasVisibleChannels}"/>
 
+                        <lab:RecordedLabPanel Grid.Row="5" x:Name="RecordedLab" DataContext="{Binding DbLogger.Lab}">
+                            <lab:RecordedLabPanel.IsVisible>
+                                <MultiBinding Converter="{StaticResource BoolAndToVis}">
+                                    <Binding Path="$parent[UserControl].DataContext.DbLogger.HasSessionData"/>
+                                    <Binding Path="IsOpen"/>
+                                </MultiBinding>
+                            </lab:RecordedLabPanel.IsVisible>
+                        </lab:RecordedLabPanel>
+
                         <lab:CursorStrip Grid.Row="4" DataContext="{Binding DbLogger.Cursors}" IsVisible="{Binding IsOn}"/>
 
                         <!-- Visible-range statistics: min / max / mean / peak-to-peak of each shown
@@ -814,6 +838,8 @@
                                 <MultiBinding Converter="{StaticResource BoolAndToVis}">
                                     <Binding Path="DbLogger.HasVisibleChannels"/>
                                     <Binding Path="!DbLogger.Cursors.IsOn"/>
+                                    <!-- The lab needs the room, and its histogram has more numbers. -->
+                                    <Binding Path="!DbLogger.Lab.IsOpen"/>
                                 </MultiBinding>
                             </Border.IsVisible>
                             <StackPanel>
@@ -1011,7 +1037,7 @@
                            IsVisible="{Binding LoggedData.HasLoggingSessions}"/>
 
                 <!-- ── Session list ── -->
-                <Grid Grid.Row="2" RowDefinitions="Auto,*">
+                <Grid Grid.Row="2" x:Name="SessionListArea" RowDefinitions="Auto,*">
                     <!-- Search: filters the list by name and by the date the row shows, on each
                          keystroke. Escape or the × empties it; Down moves to the list. -->
                     <Border Grid.Row="0"

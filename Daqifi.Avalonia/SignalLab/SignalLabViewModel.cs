@@ -40,6 +40,17 @@ public sealed class LabSignal
         Color = channel.Color;
     }
 
+    /// <summary>A channel of a recording. Its key is the one that the samples have.</summary>
+    public LabSignal(SignalKey key, IBrush color, string unit)
+    {
+        Source = key;
+        Identity = key;
+        _key = () => key;
+        _name = () => key.Name;
+        _unit = () => unit;
+        Color = color;
+    }
+
     /// <summary>What the signal is made from. The same source is the same signal.</summary>
     public object Source { get; }
 
