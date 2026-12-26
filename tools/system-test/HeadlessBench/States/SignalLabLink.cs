@@ -14,9 +14,6 @@ using Daqifi.SignalLab.Views;
 
 internal static partial class HeadlessBench
 {
-    /// <summary>The port that the app uses for an address with no port.</summary>
-    private const int BoardPort = 9760;
-
     private static void RunSignalLabLinkRow(Window main, DaqifiViewModel shell)
     {
         var lab = shell.SignalLab ?? throw new InvalidOperationException("the shell has no signal lab");
@@ -64,7 +61,7 @@ internal static partial class HeadlessBench
         foreach (var isLate in (bool[])[false, true])
         {
             setScanLate(isLate);
-            StartSimulated(shell);
+            MustStartSimulated(shell);
             var mixed = LargestPeakOf(lab, "M1");
             var shot = Capture(main, isLate ? "link-scan-late" : "link-scan-in-time");
             var onTheTick = LargestPeakOf(lab, "M2");
@@ -97,28 +94,9 @@ internal static partial class HeadlessBench
         flyout.Hide();
     }
 
-    private static IStreamingDevice ConnectSimulated(DaqifiViewModel shell)
+    private static void MustStartSimulated(DaqifiViewModel shell)
     {
-        var connecting = new ConnectionDialogViewModel { ManualIpAddress = "127.0.0.1" }.ConnectManualWifiCommand.ExecuteAsync(null);
-        return PumpUntil(() => connecting.IsCompleted && shell.ConnectedDevices.Count > 0, TimeSpan.FromSeconds(30))
-            ? shell.ConnectedDevices[0]
-            : throw new InvalidOperationException("the app did not connect to the simulated board in 30 s");
-    }
-
-    private static void StartSimulated(DaqifiViewModel shell)
-    {
-        shell.StartLiveViewCommand.Execute(null);
-        if (!PumpUntil(() => shell.ConnectedDevices[0].DataChannels.Any(c => c.ActiveSample is not null) && LoggingManager.Instance.Active, TimeSpan.FromSeconds(20)))
-        {
-            throw new InvalidOperationException("no sample came from the simulated board in 20 s");
-        }
-    }
-
-    private static void StopSimulated(DaqifiViewModel shell)
-    {
-        shell.IsLogging = false;
-        PumpUntil(() => !LoggingManager.Instance.Active, TimeSpan.FromSeconds(10));
-        PumpFor(TimeSpan.FromSeconds(1));
+        if (!StartSimulated(shell)) { throw new InvalidOperationException("no sample came from the simulated board in 20 s"); }
     }
 
     /// <summary>The height of the largest peak of a full frame, or 0 when there is no peak.</summary>
