@@ -3448,8 +3448,8 @@ internal static partial class AvaloniaCapture
         public void InvalidateCache() { }
     }
 
-    // The export dialog's own declared size (ExportDialog.axaml: Width 560, Height 390).
-    private static readonly (int Width, int Height) ExportDialogSize = (560, 390);
+    // The size the export dialog opens with for one session (ExportDialog.axaml: Width 560, and a form of 448 in a margin of 16).
+    private static readonly (int Width, int Height) ExportDialogSize = (560, 480);
 
     /// <summary>
     /// The export dialog's real view-model over a fixed session id, with a fixed destination path.

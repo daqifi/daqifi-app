@@ -73,6 +73,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// their own database instead of the app's.</summary>
     internal Func<OptimizedLoggingSessionExporter> NewExporter { get; set; } = static () => new OptimizedLoggingSessionExporter();
 
+    /// <summary>Keeps the computer or the phone awake during an export or a share. Settable for the tests.</summary>
+    internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
+
     public ObservableCollection<LoggingSession> Sessions { get; } = new();
 
     [ObservableProperty]
@@ -600,6 +603,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
                 using (file)
                 {
+                    using var awake = KeepAwake.Hold();
                     // One exporter for the operation captures the CSV delimiter ONCE (its ctor
                     // reads DaqifiSettings.CsvDelimiter), so toggling the delimiter in Settings
                     // mid-export can't change it under us.
@@ -637,6 +641,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
                 using (folder)
                 {
+                    using var awake = KeepAwake.Hold();
                     // One exporter for the WHOLE batch captures the CSV delimiter once (its ctor
                     // reads DaqifiSettings.CsvDelimiter), so toggling the delimiter in Settings
                     // mid-"Export all" can't produce a folder of mixed-delimiter CSVs.
@@ -713,6 +718,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             string? path;
             try
             {
+                using var awake = KeepAwake.Hold(); // Not during the share sheet.
                 var exporter = NewExporter();
                 var progress = BusyProgress(PreparingToShare, cancellationToken);
                 var directory = sharer.ShareDirectory;
