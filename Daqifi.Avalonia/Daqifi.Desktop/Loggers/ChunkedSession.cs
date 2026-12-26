@@ -55,9 +55,6 @@ internal sealed class ChunkedSession : IDisposable
     {
         _connection = connection;
         _ownsSnapshot = ownsSnapshot;
-        Channels = ChunkedChannel.ReadAll(connection, sessionId);
-        for (var i = 0; i < Channels.Count; i++) { _indexOfId[Channels[i].Id] = i; }
-
         using var command = SampleChunkStore.Command(
             connection,
             $"SELECT ID, Stream, Rows, FirstTicks, LastTicks FROM {SampleChunkStore.ChunkTable} WHERE LoggingSessionID = @session",
@@ -69,18 +66,39 @@ internal sealed class ChunkedSession : IDisposable
         }
 
         _chunks.Sort((a, b) => (a.FirstTicks, a.Id).CompareTo((b.FirstTicks, b.Id)));
+        // Of two devices, the one with the earlier time comes first, as in a recording in rows.
+        var firstOfStream = _chunks.GroupBy(chunk => chunk.Stream).ToDictionary(stream => stream.Key, stream => stream.First().FirstTicks);
+        Channels = [.. ChunkedChannel.ReadAll(connection, sessionId).OrderBy(channel => firstOfStream.GetValueOrDefault(channel.Stream, long.MaxValue))];
+        for (var i = 0; i < Channels.Count; i++) { _indexOfId[Channels[i].Id] = i; }
+
         Rows = _chunks.Sum(chunk => chunk.Rows);
         FirstTicks = _chunks.Count == 0 ? 0 : _chunks[0].FirstTicks;
         LastTicks = _chunks.Count == 0 ? 0 : _chunks.Max(chunk => chunk.LastTicks);
+
+        // A damaged index can hide chunks, and a shorter recording looks complete. A commit writes the channels with the first
+        // chunk, and the count is saved after the last one.
+        using var count = SampleChunkStore.Command(connection, "SELECT SampleCount FROM Sessions WHERE ID = @session", ("@session", sessionId));
+        if (_chunks.Count == 0 || Rows < (count.ExecuteScalar() as long? ?? 0))
+        {
+            throw NotFound(sessionId);
+        }
     }
+
+    private static InvalidDataException NotFound(int sessionId) =>
+        new($"Some samples of recording {sessionId} cannot be found. The database is damaged.");
 
     /// <summary>
     /// The recording, or null when its samples are not in this store. It uses the snapshot of
     /// <paramref name="connection"/> when it has one, or else starts one.
     /// </summary>
+    /// <exception cref="InvalidDataException">Some samples cannot be found.</exception>
     internal static ChunkedSession? TryOpen(DbConnection connection, int sessionId)
     {
-        if (!SampleChunkStore.Holds(connection, sessionId)) { return null; }
+        if (!SampleChunkStore.Holds(connection, sessionId))
+        {
+            // Also when the list of the channels is damaged. The caller then reads the rows, and must not show a recording with none.
+            return SampleChunkStore.IsLost(connection, sessionId) ? throw NotFound(sessionId) : null;
+        }
 
         var sqlite = (SqliteConnection)connection;
         var ownsSnapshot = raw.sqlite3_get_autocommit(sqlite.Handle) != 0;

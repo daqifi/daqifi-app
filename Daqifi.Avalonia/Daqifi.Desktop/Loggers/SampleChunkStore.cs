@@ -42,7 +42,7 @@ internal static class SampleChunkStore
     /// <summary>How many small chunks one device can have before some of them become one.</summary>
     internal const int MaxSmallChunks = 16;
 
-    // Stream: the number of the device in the recording, from 0. A chunk has the rows of one device, whose
+    // Stream: the number of the device in the recording. A chunk has the rows of one device, whose
     // times have one step, and not a mix of two clocks.
     // AUTOINCREMENT: the ID gives the order of rows with one time, so a deleted one must not come again.
     private const string Schema =
@@ -75,6 +75,24 @@ internal static class SampleChunkStore
         if (!Exists(connection)) { return false; }
         using var command = Command(
             connection, $"SELECT EXISTS (SELECT 1 FROM {ChannelTable} WHERE LoggingSessionID = @session)", ("@session", sessionId));
+        return command.ExecuteScalar() is long and not 0;
+    }
+
+    /// <summary>
+    /// Whether samples of a recording that <see cref="Holds"/> does not find are missing. Either its chunks are there and their
+    /// channels are not, and then rows of it are only what a purge has not removed yet. Or it has a count of samples and no rows.
+    /// </summary>
+    internal static bool IsLost(DbConnection connection, int sessionId)
+    {
+        if (!Exists(connection)) { return false; }
+        using var command = Command(
+            connection,
+            // The channels again: a conversion can have ended since Holds.
+            $"SELECT NOT EXISTS (SELECT 1 FROM {ChannelTable} WHERE LoggingSessionID = @session) " +
+            $"AND (EXISTS (SELECT 1 FROM {ChunkTable} WHERE LoggingSessionID = @session) " +
+            "OR (EXISTS (SELECT 1 FROM Sessions WHERE ID = @session AND SampleCount > 0) " +
+            "AND NOT EXISTS (SELECT 1 FROM Samples WHERE LoggingSessionID = @session)))",
+            ("@session", sessionId));
         return command.ExecuteScalar() is long and not 0;
     }
 
@@ -112,7 +130,7 @@ internal static class SampleChunkStore
         }
     }
 
-    /// <summary>The IDs of the recordings in this store.</summary>
+    /// <summary>The IDs of the recordings in this store, also of one whose channels are lost: the start of the app deletes an empty recording.</summary>
     internal static List<int> ReadSessionIds(LoggingContext context)
     {
         context.Database.OpenConnection();
@@ -121,7 +139,10 @@ internal static class SampleChunkStore
             var connection = context.Database.GetDbConnection();
             var ids = new List<int>();
             if (!Exists(connection)) { return ids; }
-            using var command = Command(connection, $"SELECT DISTINCT LoggingSessionID FROM {ChannelTable} WHERE LoggingSessionID >= 0");
+            using var command = Command(
+                connection,
+                $"SELECT LoggingSessionID FROM {ChannelTable} WHERE LoggingSessionID >= 0 " +
+                $"UNION SELECT LoggingSessionID FROM {ChunkTable} WHERE LoggingSessionID >= 0");
             using var reader = command.ExecuteReader();
             while (reader.Read()) { ids.Add(reader.GetInt32(0)); }
             return ids;
@@ -170,7 +191,8 @@ internal static class SampleChunkStore
 
             var (id, stream) = channels.Of(sample);
             if (!streams.TryGetValue(stream, out var rows)) { streams[stream] = rows = []; }
-            rows.Add((sample.TimestampTicks, id, sample.Value));
+            // SQLite stores -0 as 0 in a row. An export must not say "-0" in only one of the formats.
+            rows.Add((sample.TimestampTicks, id, sample.Value + 0.0));
         }
 
         var encoder = new SampleChunkEncoder();
@@ -333,6 +355,7 @@ internal static class SampleChunkStore
     /// </summary>
     internal static (long Chunks, long Rows, long LastId) CopyState(DbConnection connection, int sessionId)
     {
+        if (!Exists(connection)) { return default; }
         using var command = Command(
             connection, $"SELECT COUNT(*), COALESCE(SUM(Rows), 0), COALESCE(MAX(ID), 0) FROM {ChunkTable} WHERE LoggingSessionID = @copy",
             ("@copy", CopyId(sessionId)));
@@ -353,12 +376,35 @@ internal static class SampleChunkStore
         transaction.Commit();
     }
 
+    /// <summary>Removes each copy that a conversion left, for when nothing goes on with them.</summary>
+    internal static void DeleteCopies(DbConnection connection)
+    {
+        if (!Exists(connection)) { return; }
+        using (var any = Command(connection, $"SELECT EXISTS (SELECT 1 FROM {ChannelTable} WHERE LoggingSessionID < 0)"))
+        {
+            if (any.ExecuteScalar() is not (long and not 0)) { return; }
+        }
+
+        using var transaction = connection.BeginTransaction();
+        Run(connection, $"DELETE FROM {ChannelTable} WHERE LoggingSessionID < 0; DELETE FROM {ChunkTable} WHERE LoggingSessionID < 0");
+        transaction.Commit();
+    }
+
     /// <summary>Makes the copy the recording, in the caller's transaction.</summary>
-    internal static void UseCopy(DbConnection connection, int sessionId) =>
+    /// <remarks>
+    /// SQLite writes only the first page of a row whose size stays the same. The numbers 0 and 1 have no byte in a row, and
+    /// their copies, -1 and -2, have one. All bytes of the recording would then be written again, with the write lock:
+    /// 7 s for 0.5 GB. So the stream of these two recordings gets the byte: 0 and 1 (no byte) become 2 and 3 (one byte), and
+    /// 2, 3 and so on (one byte) become 128, 129 and so on (two bytes).
+    /// </remarks>
+    internal static void UseCopy(DbConnection connection, int sessionId)
+    {
+        var more = sessionId > 1 ? "0" : "CASE WHEN Stream <= 1 THEN 2 ELSE 126 END";
         Run(connection,
-            $"UPDATE {ChannelTable} SET LoggingSessionID = @session WHERE LoggingSessionID = @copy; " +
-            $"UPDATE {ChunkTable} SET LoggingSessionID = @session WHERE LoggingSessionID = @copy",
+            $"UPDATE {ChannelTable} SET LoggingSessionID = @session, Stream = Stream + {more} WHERE LoggingSessionID = @copy; " +
+            $"UPDATE {ChunkTable} SET LoggingSessionID = @session, Stream = Stream + {more} WHERE LoggingSessionID = @copy",
             ("@session", sessionId), ("@copy", CopyId(sessionId)));
+    }
 
     internal static DbCommand Command(DbConnection connection, string sql, params ReadOnlySpan<(string Name, object Value)> parameters)
     {
@@ -421,7 +467,7 @@ internal static class SampleChunkStore
         {
             if (!_streams.TryGetValue((label.DeviceSerialNo, label.DeviceName), out var stream))
             {
-                _streams[(label.DeviceSerialNo, label.DeviceName)] = stream = _streams.Count;
+                _streams[(label.DeviceSerialNo, label.DeviceName)] = stream = _streams.Values.DefaultIfEmpty(-1).Max() + 1;
             }
 
             using var command = Command(
