@@ -1,7 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:lab="using:Daqifi.SignalLab"
-             x:DataType="lab:SignalLabViewModel"
+             x:DataType="lab:SpectrumViewModel"
              x:CompileBindings="True"
              x:Class="Daqifi.SignalLab.Views.SpectrumSettingsView">
 
@@ -13,7 +13,7 @@
 
     <StackPanel Spacing="6">
         <TextBlock Text="WINDOW" Classes="readoutLabel"/>
-        <ComboBox ItemsSource="{x:Static lab:SignalLabViewModel.WindowChoices}"
+        <ComboBox ItemsSource="{x:Static lab:SpectrumViewModel.WindowChoices}"
                   SelectedItem="{Binding Window, Mode=TwoWay}"
                   AutomationProperties.Name="Window"
                   FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>
@@ -22,7 +22,7 @@
                    Foreground="{DynamicResource TextSecondary}"
                    TextWrapping="Wrap"/>
         <TextBlock Text="SAMPLES IN A FRAME" Classes="readoutLabel" Margin="0,8,0,0"/>
-        <ComboBox ItemsSource="{x:Static lab:SignalLabViewModel.LengthChoices}"
+        <ComboBox ItemsSource="{x:Static lab:SpectrumViewModel.LengthChoices}"
                   SelectedItem="{Binding Length, Mode=TwoWay}"
                   AutomationProperties.Name="Samples in a frame"
                   FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>
@@ -31,7 +31,7 @@
                    Foreground="{DynamicResource TextSecondary}"
                    TextWrapping="Wrap"/>
         <TextBlock Text="AVERAGING" Classes="readoutLabel" Margin="0,8,0,0"/>
-        <ComboBox ItemsSource="{x:Static lab:SignalLabViewModel.AveragingChoices}"
+        <ComboBox ItemsSource="{x:Static lab:SpectrumViewModel.AveragingChoices}"
                   SelectedItem="{Binding Averaging, Mode=TwoWay}"
                   AutomationProperties.Name="Averaging"
                   FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>

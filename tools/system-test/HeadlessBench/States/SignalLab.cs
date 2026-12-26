@@ -196,8 +196,8 @@ internal static partial class HeadlessBench
         var lab = shell.SignalLab!;
         var plot = main.GetVisualDescendants().OfType<SpectrumPlot>().FirstOrDefault(p => p.IsEffectivelyVisible);
         var spectra = 0;
-        System.ComponentModel.PropertyChangedEventHandler countSpectrum = (_, e) => { if (e.PropertyName == nameof(lab.Frame)) { spectra++; } };
-        lab.PropertyChanged += countSpectrum;
+        System.ComponentModel.PropertyChangedEventHandler countSpectrum = (_, e) => { if (e.PropertyName == nameof(lab.Spectrum.Frame)) { spectra++; } };
+        lab.Spectrum.PropertyChanged += countSpectrum;
         var work = new List<double>();
         var drawn = plot?.RenderCount ?? 0;
         var busy = lab.Engine.BusyTime;
@@ -224,7 +224,7 @@ internal static partial class HeadlessBench
 #pragma warning disable CS0618
         shell.Plotter.PlotModel.Updated -= countRedraw;
 #pragma warning restore CS0618
-        lab.PropertyChanged -= countSpectrum;
+        lab.Spectrum.PropertyChanged -= countSpectrum;
         shell.IsLogging = false;
         PumpUntil(() => !LoggingManager.Instance.Active, TimeSpan.FromSeconds(20));
         PumpFor(TimeSpan.FromSeconds(1));

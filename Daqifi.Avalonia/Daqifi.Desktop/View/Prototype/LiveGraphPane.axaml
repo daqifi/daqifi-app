@@ -533,9 +533,9 @@
 
                         <Button Theme="{StaticResource PlotIconButton}"
                                 Command="{Binding SignalLab.ToggleOpenCommand}"
-                                AutomationProperties.AutomationId="SpectrumButton"
-                                AutomationProperties.Name="Spectrum"
-                                ToolTip.Tip="Spectrum: the frequencies in a channel (FFT)">
+                                AutomationProperties.AutomationId="SignalLabButton"
+                                AutomationProperties.Name="Signal lab"
+                                ToolTip.Tip="Signal lab: spectrum (FFT), histogram and statistics of a channel">
                             <i:Icon Value="mdi-chart-bell-curve"
                                     FontSize="14"
                                     Classes="labIcon"
@@ -636,7 +636,7 @@
         <!-- ── Main content area ── -->
         <Grid Grid.Row="1" ColumnDefinitions="*,Auto" RowDefinitions="*,Auto">
 
-            <lab:SpectrumPanel Grid.Row="1"
+            <lab:LabPanel Grid.Row="1"
                                DataContext="{Binding SignalLab}"
                                IsVisible="{Binding IsOpen, FallbackValue=False}"/>
 
