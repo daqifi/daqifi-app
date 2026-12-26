@@ -4,6 +4,7 @@ using Daqifi.Core.Device;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -70,6 +71,21 @@ public class SdCardFailureClassifierTests
         Assert.EndsWith("disconnect the device and connect it again.", failure.Guidance, StringComparison.Ordinal);
         // The same type means a log that runs, too, and that needs no reconnect: the stop comes first.
         Assert.Contains("stop the log", failure.Guidance, StringComparison.Ordinal);
+        Assert.True(failure.IsExpectedDeviceCondition);
+        Assert.True(failure.IsCardUnavailable);
+    }
+
+    /// <summary>
+    /// The advice for a busy card, a new connect, can end the recording of the other program. The type
+    /// for another program derives from the type for a busy card, so its own arm must win.
+    /// </summary>
+    [Fact]
+    public void A_card_that_another_program_uses_does_not_advise_a_new_connect()
+    {
+        var failure = SdCardFailureClassifier.Classify(new SdCardInUseByOtherClientException());
+
+        Assert.Equal(FailureText.SdCardInUseByAnotherProgram, failure.Guidance);
+        Assert.DoesNotContain("connect", failure.Guidance, StringComparison.Ordinal);
         Assert.True(failure.IsExpectedDeviceCondition);
         Assert.True(failure.IsCardUnavailable);
     }

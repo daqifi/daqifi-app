@@ -44,6 +44,9 @@ public sealed class FailureTextTests
         ("Unconfirmed, an answer that cannot be read", Made("Unconfirmed", Command, "?"), NotConfirmed),
         // Core knows that this command had no effect, but it says so only in its message.
         ("Contradicted", Made("Contradicted", Command, "reports that it is not streaming", "0"), NotConfirmed),
+        // Core says this only in its message too. Only StartStreamingAsync gives it, and the app does not
+        // use that: it asks the board itself and says StartRefusedWithoutAnswer.
+        ("StreamOwnerUnknown", Made("StreamOwnerUnknown", Command), NotConfirmed),
         ("NotSent, the error queue did not answer", Made("NotSent", Command, new TimeoutException("queue")), NotSent),
         ("NotSent, too many commands wait", Made("NotSent", Command, new InvalidOperationException("backlog")), NotSent),
         ("a refusal at the connect", new ScpiInitializationErrorException("init", [Refusal], Refusal), Refused),
@@ -52,6 +55,11 @@ public sealed class FailureTextTests
 
         ("the card is busy", new SdCardBusyException([]), CardBusy),
         ("a download holds the card", new SdCardBusyException("A previous SD card download is still in flight"), CardBusy),
+        ("another program uses the card", new SdCardInUseByOtherClientException(),
+            "Another program streams or records on the device, so the app did not use the SD card. Let that end, or stop " +
+            "it in that program, then try again."),
+        ("another program streams, so a start was not sent", new DeviceInUseByOtherClientException(Command),
+            AbstractStreamingDevice.StartRefusedForAnotherProgram),
         ("no card", new SdCardNotPresentException([]), "No SD card is installed in the device. Insert a card and try again."),
         ("not by USB", new SdCardRequiresUsbException("usb"), "Logging to the SD card works only when the device is connected by USB."),
         ("the log start is refused", new SdCardLogStartRefusedException("log.bin", [Refusal]),
@@ -93,7 +101,7 @@ public sealed class FailureTextTests
             .GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
             .Where(method => method.ReturnType == typeof(DeviceCommandFailedException))
             .Select(method => method.Name);
-        Assert.Equal(["Contradicted", "NotSent", "Unconfirmed"], factories.Order());
+        Assert.Equal(["Contradicted", "NotSent", "StreamOwnerUnknown", "Unconfirmed"], factories.Order());
     }
 
     /// <summary>

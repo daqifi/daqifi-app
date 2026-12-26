@@ -54,12 +54,12 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
         Daqifi.Desktop.App.InitializeMobile();
         var countQuery = ScpiMessageProducer.GetSystemErrorCount.Data.Trim();
         var statsQuery = ScpiMessageProducer.GetStreamStats.Data.Trim();
-        var errorQuery = ScpiMessageProducer.GetSystemError.Data.Trim();
+        // Core asks whose stream the board runs before it starts a log, so the board answers that too.
+        var board = ScriptedReplyTransport.Board(null);
         _transport = new ScriptedReplyTransport(command =>
             command == countQuery ? Encoding.ASCII.GetBytes(_errorCount + "\r\n")
-            : command == errorQuery ? Encoding.ASCII.GetBytes("0,\"No error\"\r\n")
             : command == statsQuery && _timerTicks is { } ticks ? Encoding.ASCII.GetBytes($"TimerISRCalls={ticks}\r\nSampleLossPercent=0\r\n")
-            : null)
+            : board.ReplyFor(command))
         {
             IsUsbConnection = true,
         };
