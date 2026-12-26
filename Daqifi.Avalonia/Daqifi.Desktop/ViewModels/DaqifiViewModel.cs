@@ -191,30 +191,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
     private readonly NotificationCenter _notificationCenter = new();
 
-    /// <summary>
-    /// Gives each alarm of the signal lab one place in the notifications, so the bell shows it on every tab
-    /// and an alarm that goes on and off does not fill the list. To close it here closes it on the graph too.
-    /// </summary>
-    private void ShowAlarmsInNotifications(AlarmsViewModel alarms)
-    {
-        var slots = new Dictionary<AlarmViewModel, NotificationCenter.Slot>();
-        alarms.Raised += alarm =>
-        {
-            if (!slots.TryGetValue(alarm, out var slot)) { slots[alarm] = slot = _notificationCenter.NewSlot(); }
-            // No device: the user must see it also after the device is gone.
-            slot.Show(new Notifications
-            {
-                Message = $"Alarm at {alarm.State.RaisedAt:T}: {alarm.Name} went {alarm.LimitInText}.",
-                Dismiss = new RelayCommand(() => alarms.DismissCommand.Execute(alarm)),
-            });
-            _appLogger.Information($"Alarm: {alarm.Limit}.");
-        };
-        alarms.Closed += alarm =>
-        {
-            if (slots.Remove(alarm, out var slot)) { slot.Show(null); }
-        };
-    }
-
     internal PreviousVersionImportOffer PreviousVersionImportOffer { get; }
 
     /// <summary>
@@ -631,7 +607,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                     LoggingManager.Instance.AddLogger(_signalLabEngine);
                     SignalLab = new SignalLabViewModel(_signalLabEngine, Plotter, SignalLabSettingsStore.CreateDefault());
                     SignalLab.SetChannels(ActiveInputChannels);
-                    ShowAlarmsInNotifications(SignalLab.Alarms);
+                    AlarmsInBell.Show(SignalLab.Alarms, _notificationCenter, line => _appLogger.Information(line));
 
                     // Database logging
                     DbLogger = new DatabaseLogger(GetLoggingContextFactory());
