@@ -1,0 +1,177 @@
+using System.Collections.Concurrent;
+using Daqifi.Desktop.Channel;
+using Daqifi.SignalLab;
+using Daqifi.SignalLab.Analysis;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.SignalLab;
+
+/// <summary>The lab from <c>ILogger.Log</c> to its results, with its real worker thread (docs/signal-lab.md, N6).</summary>
+[Collection(Signals.SignalLabWorker)]
+public class SignalLabEngineTests
+{
+    private const string Serial = "SN1";
+    private const long Period = TimeSpan.TicksPerSecond / 1000;
+
+    [Theory]
+    [InlineData("AI0 - AI1")]
+    [InlineData("sqrt(AI0^2 + AI1^2)")]
+    public void MathChannel_HasOneExactValueForEachFrame(string text)
+    {
+        using var engine = new SignalLabEngine();
+        var results = new ConcurrentQueue<DataSample>();
+        engine.MathSampleReady = results.Enqueue;
+        engine.Add(Math2(text));
+
+        const int frames = 5000;
+        var a = Signals.Noise(frames, 1, seed: 1);
+        var b = Signals.Noise(frames, 1, seed: 2);
+        for (var n = 0; n < frames; n++)
+        {
+            Send(engine, "AI0", n, a[n]);
+            Send(engine, "AI1", n, b[n]);
+        }
+
+        Eventually(() => results.Count == frames);
+        var n2 = 0;
+        foreach (var sample in results)
+        {
+            var expected = text == "AI0 - AI1" ? a[n2] - b[n2] : Math.Sqrt(a[n2] * a[n2] + b[n2] * b[n2]);
+            Assert.Equal(expected, sample.Value, 1e-12);
+            Assert.Equal(TimeOf(n2), sample.TimestampTicks);
+            Assert.Equal("M1", sample.ChannelName);
+            n2++;
+        }
+    }
+
+    [Fact]
+    public void MathChannel_LeavesOutAFrameWithoutAllItsInputs()
+    {
+        using var engine = new SignalLabEngine();
+        var results = new ConcurrentQueue<DataSample>();
+        engine.MathSampleReady = results.Enqueue;
+        engine.Add(Math2("AI0 + AI1"));
+
+        // AI0 has frames 0, 1, 3, 4 and AI1 has frames 1, 2, 3, 4.
+        foreach (var n in new[] { 0, 1, 3, 4 }) { Send(engine, "AI0", n, n); }
+        foreach (var n in new[] { 1, 2, 3, 4 }) { Send(engine, "AI1", n, n); }
+
+        Eventually(() => results.Count == 3);
+        Assert.Equal([2.0, 6.0, 8.0], results.Select(s => s.Value));
+    }
+
+    [Fact]
+    public void MathChannel_CountsTheFramesWithNoResult()
+    {
+        using var engine = new SignalLabEngine();
+        Assert.True(MathExpression.TryRead("sqrt(AI0)", ["AI0"], out var expression, out _));
+        var task = new MathTask(new SignalKey(Serial, "M1"), expression!, [new SignalKey(Serial, "AI0")], "#FFFFFFFF");
+        engine.Add(task);
+        for (var n = 0; n < 10; n++) { Send(engine, "AI0", n, n % 2 == 0 ? 4 : -4); }
+
+        Eventually(() => task.Computed == 5 && task.Rejected == 5);
+        Assert.Equal(2, task.Latest!.Value);
+    }
+
+    [Fact]
+    public void RemovedMathChannel_GivesNoMoreValues()
+    {
+        using var engine = new SignalLabEngine();
+        var count = 0;
+        engine.MathSampleReady = _ => Interlocked.Increment(ref count);
+        var task = Math2("AI0 - AI1");
+        engine.Add(task);
+        engine.Add(new SpectrumTask(new SignalKey(Serial, "AI0"), new SpectrumSettings(256)));
+        for (var n = 0; n < 2000; n++)
+        {
+            Send(engine, "AI0", n, 1);
+            Send(engine, "AI1", n, 1);
+        }
+
+        engine.Remove(task);
+        var after = Volatile.Read(ref count);
+        for (var n = 2000; n < 4000; n++)
+        {
+            Send(engine, "AI0", n, 1);
+            Send(engine, "AI1", n, 1);
+        }
+
+        Thread.Sleep(5 * SignalLabEngine.CycleMs);
+        Assert.Equal(after, Volatile.Read(ref count));
+    }
+
+    [Fact]
+    public void MathChannel_RefusesInputsOfTwoDevices()
+    {
+        Assert.True(MathExpression.TryRead("AI0 - AI1", ["AI0", "AI1"], out var expression, out _));
+        Assert.Throws<ArgumentException>(() => new MathTask(
+            new SignalKey(Serial, "M1"), expression!, [new SignalKey(Serial, "AI0"), new SignalKey("SN2", "AI1")], "#FFFFFFFF"));
+    }
+
+    [Fact]
+    public void Spectrum_IsRoughAtOnce_ThenHasTheChosenLength()
+    {
+        using var engine = new SignalLabEngine();
+        var task = new SpectrumTask(new SignalKey(Serial, "AI0"), new SpectrumSettings(4096));
+        engine.Add(task);
+        var signal = Signals.Sine(5000, 1000, 50, 2);
+
+        for (var n = 0; n < 600; n++) { Send(engine, "AI0", n, signal[n]); }
+        Eventually(() => task.State.Frame is not null && task.State.Collected == 600);
+        Assert.True(task.State.IsFilling);
+        Assert.Equal(257, task.State.Frame!.Power.Count);
+
+        for (var n = 600; n < 5000; n++) { Send(engine, "AI0", n, signal[n]); }
+        Eventually(() => !task.State.IsFilling && task.State.Frame!.Power.Count == 2049);
+        var peak = task.State.Frame!.Peaks[0];
+        Assert.Equal(50, peak.FrequencyHz, 0.01);
+        Assert.Equal(2, peak.Amplitude, 0.02);
+    }
+
+    [Fact]
+    public void Spectrum_DoesNotUseSamplesFromBeforeAGap()
+    {
+        using var engine = new SignalLabEngine();
+        for (var n = 0; n < 10; n++) { Send(engine, "AI0", n, 1); }
+        Assert.False(engine.IsCollecting);
+
+        var task = new SpectrumTask(new SignalKey(Serial, "AI0"), new SpectrumSettings(1024));
+        engine.Add(task);
+        for (var n = 0; n < 1000; n++) { Send(engine, "AI0", n, 100); }
+        for (var n = 1500; n < 1900; n++) { Send(engine, "AI0", n, 1); }
+
+        Eventually(() => task.State.Collected == 400);
+        Eventually(() => task.State.Frame is { Dc: < 1.0001 and > 0.9999 });
+    }
+
+    [Fact]
+    public void Log_MakesNoObject()
+    {
+        using var engine = new SignalLabEngine();
+        engine.Add(new SpectrumTask(new SignalKey(Serial, "Other"), new SpectrumSettings(256)));
+        var sample = Sample("AI0", 1, 1);
+        engine.Log(sample);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var n = 0; n < 10_000; n++) { engine.Log(sample); }
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    private static MathTask Math2(string text)
+    {
+        Assert.True(MathExpression.TryRead(text, ["AI0", "AI1"], out var expression, out var error), error);
+        return new MathTask(new SignalKey(Serial, "M1"), expression!,
+            [new SignalKey(Serial, "AI0"), new SignalKey(Serial, "AI1")], "#FFFFFFFF");
+    }
+
+    private static long TimeOf(int frame) => 1_000_000 + frame * Period;
+
+    private static DataSample Sample(string channel, int frame, double value) =>
+        new() { DeviceSerialNo = Serial, ChannelName = channel, TimestampTicks = TimeOf(frame), Value = value };
+
+    private static void Send(SignalLabEngine engine, string channel, int frame, double value) =>
+        engine.Log(Sample(channel, frame, value));
+
+    private static void Eventually(Func<bool> condition) =>
+        Assert.True(SpinWait.SpinUntil(condition, TimeSpan.FromSeconds(10)), "The lab did not get there in 10 s.");
+}

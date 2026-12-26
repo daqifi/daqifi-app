@@ -1,0 +1,46 @@
+using System.Globalization;
+
+namespace Daqifi.SignalLab;
+
+/// <summary>How the lab writes numbers: enough digits to be useful, and no more than are true.</summary>
+public static class LabFormat
+{
+    private static readonly (double Factor, string Prefix)[] Prefixes = [(1, ""), (1e-3, "m"), (1e-6, "µ"), (1e-9, "n")];
+
+    /// <summary>A frequency, with the digits that a bin of <paramref name="binWidthHz"/> can tell apart.</summary>
+    public static string Frequency(double hz, double binWidthHz)
+    {
+        var (value, unit) = Math.Abs(hz) >= 1000 ? (hz / 1000, "kHz") : (hz, "Hz");
+        // A peak is between two bins, and its place is good to about a tenth of one.
+        var step = binWidthHz / 10 * (unit == "kHz" ? 1e-3 : 1);
+        var digits = step > 0 ? Math.Clamp((int)Math.Ceiling(-Math.Log10(step)), 0, 4) : 0;
+        return $"{value.ToString("F" + digits, CultureInfo.CurrentCulture)} {unit}";
+    }
+
+    /// <summary>A value with four digits: <c>1.234 V</c>, <c>12.34 mV</c>. A value with no unit gets no prefix.</summary>
+    public static string Value(double value, string unit)
+    {
+        if (!double.IsFinite(value)) { return "—"; }
+        var size = Math.Abs(value);
+        var (factor, prefix) = (1.0, string.Empty);
+        if (unit.Length > 0 && size > 0)
+        {
+            (factor, prefix) = Prefixes.FirstOrDefault(p => size >= p.Factor * 0.99995, Prefixes[^1]);
+        }
+
+        var scaled = value / factor;
+        var whole = Math.Abs(scaled) < 1 ? 1 : (int)Math.Floor(Math.Log10(Math.Abs(scaled)) + 1e-5) + 1;
+        var text = whole > 6
+            ? scaled.ToString("0.###E+0", CultureInfo.CurrentCulture)
+            : scaled.ToString("F" + Math.Clamp(4 - whole, 0, 3), CultureInfo.CurrentCulture);
+        return unit.Length == 0 ? text : $"{text} {prefix}{unit}";
+    }
+
+    /// <summary>A value that can be wrong by <paramref name="doubt"/>. It gets a sign when that is more than the digits hide.</summary>
+    public static string Value(double value, string unit, double doubt) =>
+        (doubt > 0.001 * Math.Abs(value) ? "≈" : string.Empty) + Value(value, unit);
+
+    public static string Seconds(double seconds) => seconds < 1
+        ? $"{(seconds * 1000).ToString("F0", CultureInfo.CurrentCulture)} ms"
+        : $"{seconds.ToString(seconds < 10 ? "F1" : "F0", CultureInfo.CurrentCulture)} s";
+}
