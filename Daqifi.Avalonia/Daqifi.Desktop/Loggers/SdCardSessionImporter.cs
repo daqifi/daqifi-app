@@ -75,18 +75,22 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// Test seam: constructs an importer with a shortened download stall timeout so the watchdog
     /// can be exercised without a 90-second unit test, and optionally a logger other than
     /// <see cref="AppLogger.Instance"/> so a test can see which level an outcome was logged at,
-    /// and optionally a channel store other than <see cref="SdCardLogChannelStore.Default"/>.
+    /// and optionally a channel store other than <see cref="SdCardLogChannelStore.Default"/>, and optionally
+    /// the format of the stored samples other than the one of the settings.
     /// </summary>
     internal SdCardSessionImporter(
         IDbContextFactory<LoggingContext> loggingContext,
         TimeSpan downloadStallTimeout,
         IAppLogger? logger = null,
-        SdCardLogChannelStore? channelStore = null)
+        SdCardLogChannelStore? channelStore = null,
+        Func<bool>? newRecordingsInChunks = null)
     {
         _logger = logger ?? AppLogger.Instance;
         _downloader = new SdCardFileDownloader(_logger, downloadStallTimeout);
         _channelStore = channelStore ?? SdCardLogChannelStore.Default;
-        _sessions = new ImportedSessionStore(loggingContext, _logger);
+        _sessions = newRecordingsInChunks is null
+            ? new ImportedSessionStore(loggingContext, _logger)
+            : new ImportedSessionStore(loggingContext, _logger) { NewRecordingsInChunks = newRecordingsInChunks };
         _loggingContext = loggingContext;
     }
 
