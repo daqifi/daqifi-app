@@ -115,6 +115,7 @@ reused directory also mixes two runs' PNGs and two runs' databases.
 | `--draw-nothing` | with `--scripted signal-lab`: the time of the UI thread is then that of the app alone. The software drawing of the rig takes most of the time, and a real window does it on the graphics chip. There are no pictures | off |
 | `--window look` | opens the app in a real window, with a fake device that sends four signals while the stream is on. For a person who tries the app; it ends when the window closes. The data folder is `<out>/appdata`. The display must be on | — |
 | `--window maximum` | the same with 16 channels at 3518 Hz, recorded: prints for each tool of the signal lab how often the screen gets a picture and how long a click waits, measures each one for `--seconds`, and closes (`RealWindow.cs`) | — |
+| `--board <port>` | alone: a simulated Nyquist 1 on a TCP port of this computer, with known signals. The real app connects to it by IP at `127.0.0.1`, also in the iOS simulator; an Android device needs `adb reverse tcp:9760 tcp:9760` (`SimulatedBoard.cs`) | — |
 | `--scripted <state>` | T1 mode — runs one row against a seeded database or a fake device, no board (see below) | — |
 | `--fw-update <file.hex\|latest>` | `FW-UPDATE` mode — drives the app's firmware update on the board (see below) | — |
 | `--fw-expect <version>` | the version a `.hex` carries; required with a file, refused with `latest` | — |
