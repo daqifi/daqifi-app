@@ -102,6 +102,9 @@ partial class LoggingContextModelSnapshot : ModelSnapshot
                 b.Property<string>("SourceDeviceSerial")
                     .HasColumnType("TEXT");
 
+                b.Property<long?>("SourceLogBytes")
+                    .HasColumnType("INTEGER");
+
                 b.Property<string>("SourceLogPath")
                     .HasColumnType("TEXT");
 

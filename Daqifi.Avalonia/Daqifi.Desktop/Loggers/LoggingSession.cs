@@ -144,6 +144,12 @@ public class LoggingSession : ObservableObject
     /// </summary>
     public string? SourceLogPath { get; set; }
 
+    /// <summary>
+    /// How many bytes that log had when it was imported. The log on the card can have got more since then, or be another one
+    /// with the same name. Null when <see cref="SourceLogPath"/> is, or for an import before this was kept. Downstream addition (#1286).
+    /// </summary>
+    public long? SourceLogBytes { get; set; }
+
     /// <summary>The serial number of the device whose SD card <see cref="SourceLogPath"/> is on. Downstream addition (#1209).</summary>
     public string? SourceDeviceSerial { get; set; }
 
