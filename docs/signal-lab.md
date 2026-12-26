@@ -76,6 +76,9 @@ Four rules hold the design together:
   and amber after that. It stays until the user closes it, with the farthest value, the time and the count.
 - An alarm uses one entry in the notifications, however many times it comes.
 - An alarm on a channel that is off waits for the channel. The alarms are kept between runs of the app.
+- An alarm can also make a sound and show a notification of the operating system. Both are off by default.
+  `AlarmSignals` lets out at most one sound in 5 s, and one notification for an alarm until the user closes
+  its notice, only while the app is not in front. Each platform does the rest through `IAlarmSignaler`.
 
 ### A recording
 

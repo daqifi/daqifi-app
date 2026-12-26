@@ -122,10 +122,11 @@
                                     IsVisible="{Binding $parent[labviews:LabPanel].((lab:SignalLabViewModel)DataContext).IsCapture, FallbackValue=False}">
                             <Button Theme="{StaticResource PillButton}" Padding="10,6" VerticalAlignment="Center"
                                     AutomationProperties.AutomationId="CaptureSettings"
-                                    AutomationProperties.Name="Trigger settings">
+                                    AutomationProperties.Name="Trigger settings"
+                                    ToolTip.Tip="{Binding Summary, StringFormat='Trigger settings: {0}'}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <i:Icon Value="{Binding Icon}" FontSize="13" VerticalAlignment="Center"/>
-                                    <TextBlock Text="{Binding Summary}" VerticalAlignment="Center"/>
+                                    <TextBlock Classes="toolName" Text="{Binding Summary}" VerticalAlignment="Center"/>
                                 </StackPanel>
                                 <Button.Flyout>
                                     <Flyout Placement="TopEdgeAlignedLeft">

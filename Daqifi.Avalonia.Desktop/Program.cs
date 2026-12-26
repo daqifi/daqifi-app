@@ -44,6 +44,8 @@ internal static class Program
 
         if (OperatingSystem.IsMacOS()) { MacDisplay.WaitUntilOn(); }
 
+        // Before the views: the alarms of the signal lab show a switch only for what is here.
+        AlarmSignaler.Current = DesktopAlarmSignaler.Create();
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 
