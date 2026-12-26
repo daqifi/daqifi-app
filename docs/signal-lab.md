@@ -88,4 +88,24 @@ If one fails, the work stops, and this document says which number and what must 
 
 ## Results
 
-Not measured yet.
+Measured on 2026-12-23 with synthetic signals. **All the criteria pass.**
+
+| No. | Result |
+| --- | --- |
+| N1 to N6 | pass; each one is a unit test (`Daqifi.Avalonia.Tests/SignalLab`) |
+| T1 | 100 % of 1,127,424 samples; 0.08 µs for a sample; 0 bytes in the steady state (8 kB one time, at the start); longest call for 1024 samples 9 ms |
+| T2 | median 0.3 ms for a redraw, 0.6 % of the time; the live graph redraws 8.1 times a second with the lab closed and 16.5 with it open |
+| T3 | 0.6 % of one core (3.2 % in an earlier run) |
+| T4 | the T1 numbers are at 16 channels x 3518 Hz |
+| R1 | 128,032 rows equal; the session has the 16 channels of the device only |
+| L1 | 15 spectra a second |
+| L2 | pass at 1440 x 900, 720 x 480, and on the phone at 384 x 800, 820 x 360 and 360 x 640; lowest contrast of a text token 4.57:1 |
+
+To measure again: the states `signal-lab` and `signal-lab-look` of `tools/system-test/HeadlessBench`.
+
+What these numbers do not show:
+
+- The bench has no real window. It draws in memory and sets its own pace, so the redraw rates compare
+  "lab open" with "lab closed", and are not the rate on a screen. T2 says that the lab does not slow the
+  graph, not that it makes the graph faster.
+- No board and no phone took part. The phone view was drawn at phone sizes on a Mac.

@@ -1,0 +1,76 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:DataType="lab:SignalLabViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.SpectrumPhoneView">
+
+    <!-- The spectrum on the phone. It takes the place of the live trace, and the REC row of the shell
+         stays below it. All targets are 44 px. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+    </UserControl.Styles>
+
+    <Border Background="{DynamicResource Surface}"
+            BorderBrush="{DynamicResource BorderDim}" BorderThickness="1" CornerRadius="12"
+            ClipToBounds="True">
+        <Grid RowDefinitions="Auto,*">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="8,6,4,0">
+                <ComboBox ItemsSource="{Binding Signals}"
+                          SelectedItem="{Binding SelectedSignal, Mode=TwoWay}"
+                          IsVisible="{Binding HasSignal}"
+                          AutomationProperties.Name="Channel of the spectrum"
+                          FontSize="{DynamicResource FontSizeCaption}"
+                          MinHeight="44" MaxWidth="150">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="lab:LabSignal">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Ellipse Width="9" Height="9" Fill="{Binding Color}" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" MaxWidth="90" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+                <StackPanel Grid.Column="1" Margin="12,0,4,0" VerticalAlignment="Center" IsVisible="{Binding HasFrame}">
+                    <TextBlock Text="AC RMS" Classes="readoutLabel"/>
+                    <TextBlock Text="{Binding AcRms}" Classes="readoutValue" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+                <Button Grid.Column="2" Background="Transparent" BorderThickness="0"
+                        MinWidth="52" MinHeight="44" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                        Command="{Binding ToggleDecibelsCommand}"
+                        AutomationProperties.Name="Change between decibels and amplitude">
+                    <TextBlock Text="{Binding ValueScale}"
+                               FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimary}"/>
+                </Button>
+                <Button Grid.Column="3" Background="Transparent" BorderThickness="0"
+                        MinWidth="44" MinHeight="44" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                        AutomationProperties.Name="Spectrum settings">
+                    <i:Icon Value="mdi-tune-variant" FontSize="18" Foreground="{DynamicResource TextPrimary}"/>
+                    <Button.Flyout>
+                        <Flyout Placement="BottomEdgeAlignedRight">
+                            <labviews:SpectrumSettingsView Width="260"/>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+            </Grid>
+            <labviews:SpectrumPlot Grid.Row="1" Margin="0,2,0,0"
+                                   Frame="{Binding Frame}"
+                                   Trace="{Binding SelectedSignal.Color, FallbackValue={x:Null}}"
+                                   Unit="{Binding SelectedSignal.Unit, FallbackValue=''}"
+                                   IsDecibels="{Binding IsDecibels}"
+                                   IsLogFrequency="{Binding IsLogFrequency}"
+                                   Text="{DynamicResource TextPrimary}"
+                                   AxisText="{DynamicResource TextSecondary}"
+                                   Grid="{DynamicResource BorderDim}"
+                                   Chip="{DynamicResource SurfaceActive}"/>
+            <TextBlock Grid.Row="1" Text="{Binding Message}"
+                       IsVisible="{Binding !HasFrame}"
+                       Classes="emptyBody" Margin="16,0"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Grid>
+    </Border>
+</UserControl>
