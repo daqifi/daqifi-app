@@ -14,7 +14,7 @@ public sealed record ChannelSamples(long[] Ticks, double[] Values, bool IsCut);
 
 /// <summary>
 /// Reads one channel of a recording in a time range, for a calculation that needs each sample. Use it instead of the
-/// tables: it knows how a recording is stored.
+/// tables: it knows how a recording is stored (rows of <c>Samples</c>, or <see cref="SampleChunkStore"/>).
 /// </summary>
 public sealed class ChannelRangeReader(IDbContextFactory<LoggingContext> contexts)
 {
@@ -44,7 +44,11 @@ public sealed class ChannelRangeReader(IDbContextFactory<LoggingContext> context
             var connection = (SqliteConnection)context.Database.GetDbConnection();
             // A delete removes the recording first and its samples later, and its number is used again.
             using var snapshot = SessionDataRepository.TryBeginSessionSnapshot(connection, session.ID, session.RecordingId);
-            return snapshot is null ? null : ReadRows(connection, session.ID, deviceSerialNo, channelName, fromTicks, toTicks, most, cancellationToken);
+            if (snapshot is null) { return null; }
+            using var chunked = ChunkedSession.TryOpen(connection, session.ID);
+            return chunked is not null
+                ? chunked.ReadChannel(deviceSerialNo, channelName, fromTicks, toTicks, most, cancellationToken)
+                : ReadRows(connection, session.ID, deviceSerialNo, channelName, fromTicks, toTicks, most, cancellationToken);
         }
         catch (SqliteException ex) when (cancellationToken.IsCancellationRequested)
         {

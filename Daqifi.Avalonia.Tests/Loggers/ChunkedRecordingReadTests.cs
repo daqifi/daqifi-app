@@ -153,6 +153,47 @@ public sealed class ChunkedRecordingReadTests : IDisposable
         }
     }
 
+    [Theory]
+    [MemberData(nameof(Recordings))]
+    public void One_channel_in_a_range_is_the_same(string recording)
+    {
+        var samples = Store(Makers[recording]());
+        var reader = new ChannelRangeReader(_contexts);
+        using var context = _contexts.CreateDbContext();
+        var sessions = context.Sessions.AsNoTracking().ToDictionary(s => s.ID);
+        var random = new Random(5);
+        foreach (var (device, channel) in samples.Select(s => (s.DeviceSerialNo, s.ChannelName)).Distinct().Append(("none", "AI0")).ToList())
+        {
+            for (var n = 0; n < 12; n++)
+            {
+                var from = n < 3 ? long.MinValue : samples[random.Next(samples.Count)].TimestampTicks + random.Next(-1, 2);
+                var to = n % 3 == 0 ? long.MaxValue : samples[random.Next(samples.Count)].TimestampTicks + random.Next(-1, 2);
+                var most = n % 4 == 0 ? int.MaxValue : 1 + random.Next(samples.Count);
+                var rows = reader.Read(sessions[Rows], device, channel, from, to, most, default)!;
+                var chunks = reader.Read(sessions[Chunks], device, channel, from, to, most, default)!;
+                Assert.Equal(rows.Ticks, chunks.Ticks);
+                Assert.Equal(rows.Values, chunks.Values);
+                Assert.Equal(rows.IsCut, chunks.IsCut);
+            }
+        }
+    }
+
+    [Fact]
+    public void One_channel_of_a_recording_that_is_deleted_or_damaged_or_cancelled()
+    {
+        Store(Makers["one device"]());
+        var reader = new ChannelRangeReader(_contexts);
+        LoggingSession session;
+        using (var context = _contexts.CreateDbContext()) { session = context.Sessions.AsNoTracking().Single(s => s.ID == Chunks); }
+        Assert.Throws<OperationCanceledException>(
+            () => reader.Read(session, "S1", "AI0", long.MinValue, long.MaxValue, 10, new CancellationToken(true)));
+        Run("UPDATE SampleChunks SET Data = zeroblob(length(Data)) WHERE ID = (SELECT MAX(ID) FROM SampleChunks)");
+        Assert.Equal(10, reader.Read(session, "S1", "AI0", long.MinValue, long.MaxValue, 10, default)!.Ticks.Length);
+        Assert.Throws<InvalidDataException>(() => reader.Read(session, "S1", "AI0", long.MinValue, long.MaxValue, 100_000, default));
+        _repository.DeleteSession(session);
+        Assert.Null(reader.Read(session, "S1", "AI0", long.MinValue, long.MaxValue, 10, default));
+    }
+
     /// <summary>A file has the UTC offset of the start of its recording, also after a daylight-saving change (#1488).</summary>
     [Theory]
     [InlineData(3, 8)]
