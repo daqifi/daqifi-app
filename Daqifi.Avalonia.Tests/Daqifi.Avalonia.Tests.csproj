@@ -53,9 +53,10 @@
 
   <ItemGroup>
     <!-- Plain C# from the Android head (no Android types), compiled here by link so that the
-         share intent (#1019) and the save request (#1341) are pinned without a device. -->
+         share intent (#1019), the save request (#1341) and the USB stream are pinned without a device. -->
     <Compile Include="..\Daqifi.Avalonia.Android\Save\AndroidSaveRequestSpec.cs" Link="Linked\AndroidSaveRequestSpec.cs" />
     <Compile Include="..\Daqifi.Avalonia.Android\Share\AndroidShareIntentSpec.cs" Link="Linked\AndroidShareIntentSpec.cs" />
+    <Compile Include="..\Daqifi.Avalonia.Android\Usb\UsbCdcStream.cs" Link="Linked\UsbCdcStream.cs" />
   </ItemGroup>
 
   <ItemGroup>
