@@ -65,13 +65,7 @@ public sealed class HistogramPlot : LabPlot
         _shares.Reset();
     }
 
-    /// <summary>A number of the axis, with as many digits as the lines need to be different.</summary>
-    private string ValueName(double value, double step)
-    {
-        var (factor, prefix) = Unit.Length > 0 && Math.Max(Math.Abs(_values.Low), Math.Abs(_values.High)) < 0.1 ? (1000, "m") : (1, "");
-        var digits = Math.Clamp((int)Math.Ceiling(-Math.Log10(step * factor) - 1e-9), 0, 6);
-        return $"{(value * factor).ToString("F" + digits, CultureInfo.CurrentCulture)} {prefix}{Unit}".TrimEnd();
-    }
+    private string ValueName(double value, double step) => Numbers.Of(value, step, _values.Low, _values.High, Unit);
 
     private void DrawBars(DrawingContext context, Histogram histogram, Rect area, Func<double, double> x, Func<double, double> y)
     {

@@ -14,6 +14,9 @@ public sealed class HistogramTask(SignalKey signal, TimeSpan span) : LabTask
     /// <summary>60 s at the highest rate of one channel, with room to spare.</summary>
     private const int MostSamples = 1 << 20;
 
+    /// <summary>The room before the rate is known, so that the start of a fast signal is not lost.</summary>
+    private const int LeastSamples = 1 << 14;
+
     private double[] _values = [];
     private long[] _ticks = [];
     private long _seen;
@@ -54,7 +57,7 @@ public sealed class HistogramTask(SignalKey signal, TimeSpan span) : LabTask
         Span<double> values = stackalloc double[64];
         Span<long> ticks = stackalloc long[64];
         var timing = SampleTiming.Read(ticks[..ring.CopyNewest(values, ticks)]);
-        var needed = (int)Math.Clamp(timing.RateHz * span.TotalSeconds * 1.1, 1024, MostSamples);
+        var needed = (int)Math.Clamp(timing.RateHz * span.TotalSeconds * 1.1, LeastSamples, MostSamples);
         if (needed <= _values.Length) { return; }
         _values = new double[needed];
         _ticks = new long[needed];

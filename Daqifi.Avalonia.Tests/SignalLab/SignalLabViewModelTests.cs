@@ -43,6 +43,66 @@ public sealed class SignalLabViewModelTests : IDisposable
         Assert.False(_engine.IsCollecting);
     }
 
+    /// <summary>The capture has all the channels of the device, so it starts again when one goes on or off.</summary>
+    [Fact]
+    public void Capture_FollowsTheChannels()
+    {
+        _lab.SetChannels(_channels[..1]);
+        _lab.IsCapture = true;
+        _lab.IsOpen = true;
+        _lab.SetChannels(_channels);
+        _lab.Refresh();
+        for (var n = 0; n < 5000; n++)
+        {
+            foreach (var channel in _channels)
+            {
+                _engine.Log(new DataSample
+                {
+                    DeviceSerialNo = channel.DeviceSerialNo, ChannelName = channel.RecordedName, Value = System.Math.Sin(n / 50.0), TimestampTicks = 1_000_000 + n * 10_000L,
+                });
+            }
+        }
+
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            _now += 1000;
+            _lab.Refresh();
+            return _lab.Capture.Capture is not null;
+        }, TimeSpan.FromSeconds(10)));
+        Assert.Equal(3, _lab.Capture.Capture!.Traces.Count);
+    }
+
+    /// <summary>A picture that looks live goes with its stream. One that the user holds, or a single capture, stays.</summary>
+    [Theory]
+    [InlineData(TriggerMode.Auto, false, false)]
+    [InlineData(TriggerMode.Normal, false, false)]
+    [InlineData(TriggerMode.Normal, true, true)]
+    [InlineData(TriggerMode.Single, false, true)]
+    public void Capture_OfTheLastRun_StaysOnlyWhenItIsHeldOrDone(TriggerMode mode, bool isHeld, bool stays)
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsCapture = true;
+        _lab.Capture.Mode = CaptureViewModel.ModeChoices.First(c => c.Value == mode);
+        _lab.IsOpen = true;
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(5000, 1000, 10, 2));
+        Eventually(() => _lab.Capture is { HasResult: true, Capture.IsTriggered: true });
+        if (isHeld) { _lab.Capture.ToggleRunCommand.Execute(null); }
+
+        _lab.StartRun();
+        Assert.Equal(stays, _lab.Capture.HasResult);
+        _lab.Refresh();
+        Assert.Equal(stays, _lab.Capture.HasResult);
+        if (!stays) { return; }
+        Assert.False(_lab.Capture.IsRunning);
+        // The button goes on with the new stream.
+        _lab.Capture.ToggleRunCommand.Execute(null);
+        _lab.Refresh();
+        Assert.True(_lab.Capture.IsRunning);
+        Assert.Equal(!isHeld, _lab.Capture.HasResult);
+        Send(_lab.SelectedSignal!.Key, Signals.Sine(5000, 1000, 10, 3), from: 100_000_000);
+        Eventually(() => _lab.Capture is { HasResult: true, Capture.IsTriggered: true } && _lab.Capture.Maximum.StartsWith('3'));
+    }
+
     [Fact]
     public void Selection_StaysOnItsChannel_WhenAnotherOneIsTurnedOff()
     {
@@ -110,6 +170,56 @@ public sealed class SignalLabViewModelTests : IDisposable
         Assert.Equal("4.000 V", _lab.Histogram.PeakToPeak);
         Assert.Equal("-1.000 V", _lab.Histogram.Minimum);
         Assert.False(_lab.Spectrum.HasResult);
+    }
+
+    [Fact]
+    public void Capture_MeasuresTheSignal_AndHoldKeepsIt()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        _lab.IsCapture = true;
+        var wave = Signals.Sine(5000, 1000, 50, 2, dc: 1);
+        Send(_lab.SelectedSignal!.Key, wave);
+        Eventually(() => _lab.Capture.Frequency.Length > 0);
+        Assert.Equal("50.00 Hz", _lab.Capture.Frequency);
+        Assert.Equal("4.000 V", _lab.Capture.PeakToPeak);
+        Assert.Equal("TRIGGERED", _lab.Capture.Status);
+        Assert.Equal("Auto level", _lab.Capture.Summary);
+
+        _lab.Capture.ToggleRunCommand.Execute(null);
+        Assert.False(_lab.Capture.IsRunning);
+        Assert.Equal("HELD", _lab.Capture.Status);
+        var held = _lab.Capture.Capture;
+        Send(_lab.SelectedSignal!.Key, wave, 20_000_000 + 5000 * 10_000L);
+        for (var i = 0; i < 20; i++)
+        {
+            Thread.Sleep(10);
+            _lab.Refresh();
+        }
+
+        Assert.Same(held, _lab.Capture.Capture);
+    }
+
+    [Fact]
+    public void TriggerLevel_IsForgottenForAnotherSignal_AndAWrongNumberChangesNothing()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        _lab.IsCapture = true;
+        _lab.Capture.LevelText = "1.25";
+        Assert.Equal((1.25, "1.250 V"), (_lab.Capture.Level, _lab.Capture.Summary));
+        _lab.Capture.LevelText = "abc";
+        Assert.Equal(1.25, _lab.Capture.Level);
+
+        // Another tool and back is still the same signal.
+        _lab.IsSpectrum = true;
+        _lab.IsCapture = true;
+        Assert.Equal(1.25, _lab.Capture.Level);
+
+        _lab.SelectedSignal = _lab.Signals[1];
+        Assert.Null(_lab.Capture.Level);
+        _lab.Capture.LevelText = "";
+        Assert.Null(_lab.Capture.Level);
     }
 
     /// <summary>A tool that does not show must cost nothing, and a button that goes off must not choose a tool.</summary>

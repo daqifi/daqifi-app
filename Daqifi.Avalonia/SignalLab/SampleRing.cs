@@ -108,6 +108,45 @@ public sealed class SampleRing
         }
     }
 
+    /// <summary>Copies the samples from number <paramref name="position"/> on. False when some of them are gone or not there yet.</summary>
+    public bool TryCopyAt(long position, Span<double> values, Span<long> ticks)
+    {
+        lock (_gate)
+        {
+            if (position < _first || position + values.Length > _written) { return false; }
+            Copy(position, values.Length, values, ticks);
+            return true;
+        }
+    }
+
+    /// <summary>The time of the newest sample of this run, or null when there is none.</summary>
+    public long? NewestTicks
+    {
+        get { lock (_gate) { return _written == _first ? null : _ticks[(int)((_written - 1) & (_ticks.Length - 1))]; } }
+    }
+
+    /// <summary>
+    /// Copies the samples from <paramref name="fromTicks"/> to <paramref name="toTicks"/> of the newest run,
+    /// the oldest first. Returns how many there were.
+    /// </summary>
+    public int CopyBetween(long fromTicks, long toTicks, Span<double> values, Span<long> ticks)
+    {
+        lock (_gate)
+        {
+            var end = _written;
+            while (end > _first && TickAt(end - 1) > toTicks && (end == _written || TickAt(end - 1) < TickAt(end))) { end--; }
+            if (end == _first || TickAt(end - 1) > toTicks) { return 0; }
+            var start = end;
+            while (start > _first && end - start < values.Length && TickAt(start - 1) >= fromTicks
+                && (start == end || TickAt(start - 1) < TickAt(start))) { start--; }
+            var count = (int)(end - start);
+            Copy(start, count, values, ticks);
+            return count;
+        }
+
+        long TickAt(long position) => _ticks[(int)(position & (_ticks.Length - 1))];
+    }
+
     private void Copy(long from, int count, Span<double> values, Span<long> ticks)
     {
         var start = (int)(from & (_values.Length - 1));

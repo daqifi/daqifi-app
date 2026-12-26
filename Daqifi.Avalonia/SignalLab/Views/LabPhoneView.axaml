@@ -82,12 +82,36 @@
                           SelectedItem="{Binding Span, Mode=TwoWay}"
                           AutomationProperties.Name="How much of the signal is counted"
                           FontSize="{DynamicResource FontSizeCaption}" MinHeight="44"/>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" DataContext="{Binding Capture}"
+                            IsVisible="{Binding $parent[labviews:LabPhoneView].((lab:SignalLabViewModel)DataContext).IsCapture, FallbackValue=False}">
+                    <Button Background="Transparent" BorderThickness="0"
+                            MinWidth="44" MinHeight="44" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                            Command="{Binding ToggleRunCommand}"
+                            AutomationProperties.Name="Hold the capture, or go on">
+                        <Panel>
+                            <i:Icon Value="mdi-pause" FontSize="20" Foreground="{DynamicResource TextPrimary}" IsVisible="{Binding IsRunning}"/>
+                            <i:Icon Value="mdi-play" FontSize="20" Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding !IsRunning}"/>
+                        </Panel>
+                    </Button>
+                    <Button Background="Transparent" BorderThickness="0"
+                            MinWidth="44" MinHeight="44" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                            AutomationProperties.Name="Trigger settings">
+                        <i:Icon Value="mdi-tune-variant" FontSize="18" Foreground="{DynamicResource TextPrimary}"/>
+                        <Button.Flyout>
+                            <Flyout Placement="BottomEdgeAlignedRight">
+                                <ScrollViewer MaxHeight="420"><labviews:CaptureSettingsView Width="270"/></ScrollViewer>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                </StackPanel>
             </Grid>
             <Panel Grid.Row="1" Margin="0,2,0,0">
                 <labviews:SpectrumView DataContext="{Binding Spectrum}"
                                        IsVisible="{Binding $parent[labviews:LabPhoneView].((lab:SignalLabViewModel)DataContext).IsSpectrum, FallbackValue=False}"/>
                 <labviews:HistogramView DataContext="{Binding Histogram}"
                                         IsVisible="{Binding $parent[labviews:LabPhoneView].((lab:SignalLabViewModel)DataContext).IsHistogram, FallbackValue=False}"/>
+                <labviews:CaptureView DataContext="{Binding Capture}"
+                                      IsVisible="{Binding $parent[labviews:LabPhoneView].((lab:SignalLabViewModel)DataContext).IsCapture, FallbackValue=False}"/>
             </Panel>
         </Grid>
     </Border>
