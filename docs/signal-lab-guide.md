@@ -1,9 +1,14 @@
-# Signal lab: user guide
+# Signal lab (Beta): user guide
 
 The signal lab answers questions about a signal while you measure it, and after the test: which frequencies
 are in it, how much noise it has, what happened at one moment, and how many times it was too high.
 
 ![The spectrum below the live graph](images/signal-lab/spectrum.png)
+
+## What Beta means here
+
+The lab, the math channels and the alarms have the mark **BETA**. Beta: the numbers were checked against simulated signals.
+Results on a real board are still being confirmed. So compare an important result with another instrument.
 
 ## Open it
 
