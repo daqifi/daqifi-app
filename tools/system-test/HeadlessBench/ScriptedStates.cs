@@ -62,6 +62,8 @@ internal static partial class HeadlessBench
             RunSignalLabRow),
         new("signal-lab-look", "LAB-LOOK", "the signal lab in a large and in the smallest window, and the editor of a math channel",
             RunSignalLabLookRow, SeedSignalLabLook),
+        new("signal-lab-link", "LAB-LINK", "what the time of the samples of a board does to a math channel, over the real link",
+            RunSignalLabLinkRow),
     ];
 
     private static void RunScripted(Window main, DaqifiViewModel shell, ScriptedState state)

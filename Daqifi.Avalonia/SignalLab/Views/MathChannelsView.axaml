@@ -54,6 +54,12 @@
                                Foreground="{DynamicResource TextPrimary}"/>
                 </Panel>
 
+                <TextBlock Text="{Binding EditTimingNote}"
+                           IsVisible="{Binding EditTimingNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                           AutomationProperties.AutomationId="MathTimingNote"
+                           FontSize="{DynamicResource FontSizeFootnote}"
+                           Foreground="{DynamicResource StatusAmber}" TextWrapping="Wrap"/>
+
                 <ScrollViewer MaxHeight="88" HorizontalScrollBarVisibility="Disabled">
                     <ItemsControl ItemsSource="{Binding InputNames}">
                         <ItemsControl.ItemsPanel>
