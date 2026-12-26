@@ -14,9 +14,12 @@ internal sealed class ImportAllOutcome
     private readonly List<(string Notice, List<string> Files)> _notices = [];
     private readonly List<(string Name, bool Truncated, int Skipped)> _partialFiles = [];
 
-    /// <summary>How many files the batch started with.</summary>
+    /// <summary>How many files the batch started with, without <see cref="AlreadyImportedCount"/>.</summary>
     // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.TotalCount
     public int TotalCount { get; init; }
+
+    /// <summary>How many files of the list the batch left out, because the app has a complete session of each (#1286).</summary>
+    public int AlreadyImportedCount { get; init; }
 
     /// <summary>How many files imported successfully.</summary>
     // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.ImportedCount
