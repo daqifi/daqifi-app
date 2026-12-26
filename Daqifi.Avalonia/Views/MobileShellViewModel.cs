@@ -17,6 +17,7 @@ using Daqifi.Desktop.Device.WiFiDevice;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
+using Daqifi.SignalLab;
 using static Daqifi.Desktop.Channel.StreamedInputs;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 // Disambiguates our logger's level enum from the Sentry.BreadcrumbLevel that the
@@ -550,6 +551,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // Rolling per-channel buffers the LivePlot renders. Each one is drawn in its
     // channel's OWN colour — see SeriesColorArgb.
     public ObservableCollection<ChannelSeries> Series { get; } = [];
+
+    /// <summary>The spectrum, which can show in place of the live trace (docs/signal-lab.md).</summary>
+    public SignalLabViewModel SignalLab { get; } = new(new SignalLabEngine());
 
     /// <summary>
     /// The time between two samples of the stream, in seconds: the sample period of the plot's
@@ -1529,6 +1533,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         StopCountingSamples();
         Interlocked.Exchange(ref _totalSamples, 0);
         BeginCountingSamples(seriesByInput);
+        // Before the lab: a stream without a recording must not have two channels with one name either.
+        Daqifi.Desktop.Logger.LoggingManager.FixRecordedNames(inputs);
+        SignalLab.SetChannels(inputs);
+        SignalLab.StartRun();
 
         // Everything that arms the device is inside one try, so a failure anywhere in it lands on
         // the same cleanup: StopStream disarms counting and detaches every subscription.
@@ -2376,6 +2384,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 var start = Interlocked.CompareExchange(ref origin, ticks, long.MinValue);
                 if (start == long.MinValue) { start = ticks; }
                 series.Append(sample.Value, TimeSpan.FromTicks(ticks - start).TotalSeconds, sample.IsScaled);
+                SignalLab.Engine.Log(sample);
             };
             _sampleHandler = (_, _) =>
             {
@@ -2918,6 +2927,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // streaming, and a subscription that outlives this view-model would keep a channel —
         // and through it the device — reachable.
         StopCountingSamples();
+        SignalLab.Dispose();
+        SignalLab.Engine.Dispose();
         ClearChannelToggles();
         var connected = _connected;
         ForgetConnectedDevice();
