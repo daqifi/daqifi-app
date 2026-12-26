@@ -140,9 +140,13 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // app update waits on IsBusy (#503).
     private int _busyOperations;
 
+    /// <summary>Keeps the computer or the phone awake during an operation with the SD card. Settable for the tests.</summary>
+    internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
+
     internal void BeginBusy()
     {
         _busyOperations++;
+        KeepAwake.Acquire();
         IsBusy = true;
     }
 
@@ -211,7 +215,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     internal void EndBusy()
     {
-        if (_busyOperations > 0) { _busyOperations--; }
+        if (_busyOperations > 0)
+        {
+            _busyOperations--;
+            KeepAwake.Release();
+        }
+
         if (_busyOperations > 0) { return; }
 
         IsBusy = false;
@@ -315,8 +324,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// The session that the last single-file import made, which the outcome's Open session action
-    /// opens (#1214). Null after a failure, an Import All summary or an export, and when the notice
-    /// is dismissed.
+    /// opens (#1214). After a failure, the part of the log that is saved (#1478). Null when there is
+    /// none, after an Import All summary or an export, and when the notice is dismissed.
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanOpenImportedSession))]
@@ -1204,7 +1213,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
             if (result.SessionPersisted)
             {
-                AddImportedSession(result.Session);
+                AddImportedSession(result);
                 importedSession = result.Session;
             }
 
@@ -1225,7 +1234,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // sentence. Any other failure (a full disk, a bad file) keeps its dialog: the device
             // going away does not explain it.
             showDialog = device.IsConnected || !IsConnectionLoss(ex);
-            outcome = SdCardImportReport.DescribeImportFailure(file.DisplayName, failure);
+            var kept = KeptImport.AddToList(ex, UiThread, _logger);
+            importedSession = kept?.Session;
+            outcome = SdCardImportReport.DescribeImportFailure(file.DisplayName, failure, kept);
         }
         finally
         {
@@ -1314,7 +1325,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                         continue;
                     }
 
-                    AddImportedSession(result.Session);
+                    AddImportedSession(result);
 
                     // Imported, and still with something to say — readings that were NaN and had
                     // to be left out (#412). Not a skip (the file did import), so it gets its own
@@ -1340,6 +1351,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 catch (Exception ex)
                 {
                     var failure = HandleImportFailure(ex, file.RelativePath, device);
+                    if (KeptImport.AddToList(ex, UiThread, _logger) is { } kept)
+                    {
+                        outcome.KeptParts.Add((file.DisplayName, kept.Amount));
+                    }
 
                     // The SD subsystem is unusable, not just this one file — every remaining file
                     // would fail the same multi-second way, so stop rather than grinding through them.
@@ -1768,9 +1783,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     }
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.AddImportedSession
-    private void AddImportedSession(LoggingSession session) =>
+    private void AddImportedSession(SdCardImportResult result) =>
         // Waits: the report that follows offers the user this session, so the list must have it.
-        UiThread.Invoke(() => LoggingManager.Instance.AddImportedSession(session));
+        UiThread.Invoke(() => LoggingManager.Instance.AddImportedSession(result.Session, result.ReplacedSessions));
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.HandleImportFailure
     private SdCardFailure HandleImportFailure(Exception ex, string fileName, IStreamingDevice device)

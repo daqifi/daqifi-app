@@ -28,6 +28,14 @@ internal static class ChildProcessEntry
                 Console.WriteLine(AppDataPaths.TestExportPath ?? "no export path");
                 return 0;
 
+            case ChildProcess.RecordInChunks:
+                Loggers.ChunkedRecordingWriteTests.RecordWithoutEnd(args[1]);
+                return 0;
+
+            case ChildProcess.ConvertRecording:
+                Loggers.RecordingConverterTests.ConvertInAProcessOfItsOwn(args[1], int.Parse(args[2]));
+                return 0;
+
             default:
                 return 2;
         }

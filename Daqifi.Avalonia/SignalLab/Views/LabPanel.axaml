@@ -1,0 +1,228 @@
+<labviews:DockedPanel xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:DataType="lab:SignalLabViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.LabPanel">
+
+    <!-- The signal lab (docs/signal-lab.md): one signal, and one tool that looks at it. The desktop shows
+         it below the live graph; the user drags its top edge to change the height. -->
+
+    <labviews:DockedPanel.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <Style Selector="labviews|LabPanel.compact TextBlock.toolName">
+            <Setter Property="IsVisible" Value="False"/>
+        </Style>
+    </labviews:DockedPanel.Styles>
+
+    <Border Background="{DynamicResource Surface}"
+            BorderBrush="{DynamicResource BorderDim}"
+            BorderThickness="0,1,0,0">
+        <Grid RowDefinitions="Auto,*">
+
+            <!-- Header: the signal, how to show it, and the numbers that are always useful. -->
+            <Border Background="{DynamicResource SurfaceRaised}"
+                    BorderBrush="{DynamicResource BorderDim}"
+                    BorderThickness="0,0,0,1"
+                    Padding="16,6,8,6">
+                <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" x:Name="Header">
+                    <ComboBox Grid.Column="0"
+                              ItemsSource="{Binding Signals}"
+                              SelectedItem="{Binding SelectedSignal, Mode=TwoWay}"
+                              IsVisible="{Binding HasSignal}"
+                              AutomationProperties.AutomationId="LabSignal"
+                              AutomationProperties.Name="Channel of the signal lab"
+                              FontSize="{DynamicResource FontSizeSmall}"
+                              MinHeight="28" Padding="10,0,0,0"
+                              MaxWidth="180"
+                              VerticalAlignment="Center">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="lab:LabSignal">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Ellipse Width="8" Height="8" Fill="{Binding Color}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" MaxWidth="120" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+
+                    <Border Grid.Column="1" Classes="segments" Margin="10,0,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="LabTool"
+                                         IsChecked="{Binding IsSpectrum, Mode=TwoWay}"
+                                         AutomationProperties.AutomationId="LabSpectrum" AutomationProperties.Name="Spectrum"
+                                         ToolTip.Tip="The frequencies in the signal">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <i:Icon Value="mdi-chart-bell-curve" FontSize="13"/>
+                                    <TextBlock Classes="toolName" Text="SPECTRUM"/>
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="LabTool"
+                                         IsChecked="{Binding IsHistogram, Mode=TwoWay}"
+                                         AutomationProperties.AutomationId="LabHistogram" AutomationProperties.Name="Histogram"
+                                         ToolTip.Tip="How often each value occurs, and the statistics">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <i:Icon Value="mdi-chart-histogram" FontSize="13"/>
+                                    <TextBlock Classes="toolName" Text="HISTOGRAM"/>
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="LabTool"
+                                         IsChecked="{Binding IsCapture, Mode=TwoWay}"
+                                         AutomationProperties.AutomationId="LabCapture" AutomationProperties.Name="Triggered capture"
+                                         ToolTip.Tip="A piece of the signal around a trigger">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <i:Icon Value="mdi-pulse" FontSize="13"/>
+                                    <TextBlock Classes="toolName" Text="CAPTURE"/>
+                                </StackPanel>
+                            </RadioButton>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- What the tool can be told. -->
+                    <Panel Grid.Column="2" Margin="10,0,0,0">
+                        <StackPanel Orientation="Horizontal" Spacing="8" DataContext="{Binding Spectrum}"
+                                    IsVisible="{Binding $parent[labviews:LabPanel].((lab:SignalLabViewModel)DataContext).IsSpectrum, FallbackValue=False}">
+                            <Border Classes="segments">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="SpectrumValues"
+                                                 Content="dB" IsChecked="{Binding IsDecibels, Mode=TwoWay}"
+                                                 AutomationProperties.Name="Show decibels"/>
+                                    <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="SpectrumValues"
+                                                 Content="LINEAR" IsChecked="{Binding !IsDecibels, Mode=TwoWay}"
+                                                 AutomationProperties.Name="Show amplitude"/>
+                                </StackPanel>
+                            </Border>
+                            <Button Theme="{StaticResource PillButton}"
+                                    Padding="10,6"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.AutomationId="SpectrumSettings"
+                                    AutomationProperties.Name="Spectrum settings">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <i:Icon Value="mdi-tune-variant" FontSize="13" VerticalAlignment="Center"/>
+                                    <TextBlock Classes="toolName" Text="{Binding Window}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <Button.Flyout>
+                                    <Flyout Placement="TopEdgeAlignedLeft">
+                                        <labviews:SpectrumSettingsView Width="230"/>
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                        </StackPanel>
+                        <ComboBox DataContext="{Binding Histogram}"
+                                  IsVisible="{Binding $parent[labviews:LabPanel].((lab:SignalLabViewModel)DataContext).IsHistogram, FallbackValue=False}"
+                                  ItemsSource="{x:Static lab:HistogramViewModel.SpanChoices}"
+                                  SelectedItem="{Binding Span, Mode=TwoWay}"
+                                  AutomationProperties.AutomationId="HistogramSpan"
+                                  AutomationProperties.Name="How much of the signal is counted"
+                                  FontSize="{DynamicResource FontSizeSmall}"
+                                  MinHeight="28" Padding="10,0,0,0" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Spacing="8" DataContext="{Binding Capture}"
+                                    IsVisible="{Binding $parent[labviews:LabPanel].((lab:SignalLabViewModel)DataContext).IsCapture, FallbackValue=False}">
+                            <Button Theme="{StaticResource PillButton}" Padding="10,6" VerticalAlignment="Center"
+                                    AutomationProperties.AutomationId="CaptureSettings"
+                                    AutomationProperties.Name="Trigger settings"
+                                    ToolTip.Tip="{Binding Summary, StringFormat='Trigger settings: {0}'}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <i:Icon Value="{Binding Icon}" FontSize="13" VerticalAlignment="Center"/>
+                                    <TextBlock Classes="toolName" Text="{Binding Summary}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <Button.Flyout>
+                                    <Flyout Placement="TopEdgeAlignedLeft">
+                                        <labviews:CaptureSettingsView Width="260"/>
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                            <Button Theme="{DynamicResource PlotIconButton}" Command="{Binding Cursors.ToggleCommand}"
+                                    AutomationProperties.AutomationId="CaptureCursors" AutomationProperties.Name="Cursors"
+                                    ToolTip.Tip="Cursors: measure the time and the value between two places">
+                                <i:Icon Value="mdi-ruler" FontSize="15" Classes="tool" Classes.on="{Binding Cursors.IsOn}"/>
+                            </Button>
+                            <Button Theme="{DynamicResource PlotIconButton}"
+                                    AutomationProperties.AutomationId="CaptureKept" AutomationProperties.Name="Keep or export the capture"
+                                    ToolTip.Tip="Keep or export this capture, and see the kept ones">
+                                <i:Icon Value="mdi-bookmark-outline" FontSize="15" Classes="tool" Classes.on="{Binding IsKept}"/>
+                                <Button.Flyout>
+                                    <Flyout Placement="TopEdgeAlignedLeft">
+                                        <labviews:KeptCapturesView Width="270" DataContext="{Binding Kept}"/>
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                            <Button Theme="{DynamicResource PlotIconButton}" Command="{Binding ToggleRunCommand}"
+                                    AutomationProperties.AutomationId="CaptureRun"
+                                    AutomationProperties.Name="Hold the capture, or go on"
+                                    ToolTip.Tip="Hold the capture, or go on">
+                                <Panel>
+                                    <i:Icon Value="mdi-pause" FontSize="15" Foreground="{DynamicResource TextSecondary}" IsVisible="{Binding IsRunning}"/>
+                                    <i:Icon Value="mdi-play" FontSize="15" Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding !IsRunning}"/>
+                                </Panel>
+                            </Button>
+                        </StackPanel>
+                    </Panel>
+
+                    <Panel x:Name="Readouts" Grid.Column="3" HorizontalAlignment="Right" Margin="12,0">
+                        <Panel DataContext="{Binding Spectrum}"
+                               IsVisible="{Binding $parent[labviews:LabPanel].((lab:SignalLabViewModel)DataContext).IsSpectrum, FallbackValue=False}">
+                            <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasResult}">
+                                <TextBlock Text="AC RMS" Classes="readoutLabel"/>
+                                <TextBlock Text="{Binding AcRms}" Classes="readoutValue"/>
+                                <TextBlock Text="DC" Classes="readoutLabel" Margin="8,0,0,0"/>
+                                <TextBlock Text="{Binding Dc}" Classes="readoutValue"/>
+                                <TextBlock Text="BIN" Classes="readoutLabel" Margin="8,0,0,0"
+                                           ToolTip.Tip="The width of one bin, and the time that one frame takes"/>
+                                <TextBlock Text="{Binding Resolution}" Classes="readoutValue"/>
+                            </StackPanel>
+                        </Panel>
+                        <Panel DataContext="{Binding Histogram}"
+                               IsVisible="{Binding $parent[labviews:LabPanel].((lab:SignalLabViewModel)DataContext).IsHistogram, FallbackValue=False}">
+                            <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasResult}">
+                                <TextBlock Text="SAMPLES" Classes="readoutLabel"/>
+                                <TextBlock Text="{Binding Count}" Classes="readoutValue"/>
+                            </StackPanel>
+                        </Panel>
+                        <Panel DataContext="{Binding Capture}"
+                               IsVisible="{Binding $parent[labviews:LabPanel].((lab:SignalLabViewModel)DataContext).IsCapture, FallbackValue=False}">
+                            <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasResult}">
+                                <TextBlock Text="{Binding Status}" Classes="readoutLabel"/>
+                                <TextBlock Text="{Binding Duration}" Classes="readoutValue"/>
+                            </StackPanel>
+                        </Panel>
+                    </Panel>
+
+                    <Button Grid.Column="4"
+                            Theme="{DynamicResource PlotIconButton}"
+                            Command="{Binding ToggleOpenCommand}"
+                            VerticalAlignment="Center"
+                            AutomationProperties.Name="Close the signal lab"
+                            ToolTip.Tip="Close the signal lab">
+                        <i:Icon Value="mdi-close" FontSize="14" Foreground="{DynamicResource TextSecondary}"/>
+                    </Button>
+                </Grid>
+            </Border>
+
+            <Panel Grid.Row="1">
+                <labviews:SpectrumView DataContext="{Binding Spectrum}"
+                                       IsVisible="{Binding $parent[labviews:LabPanel].((lab:SignalLabViewModel)DataContext).IsSpectrum, FallbackValue=False}"/>
+                <labviews:HistogramView DataContext="{Binding Histogram}"
+                                        IsVisible="{Binding $parent[labviews:LabPanel].((lab:SignalLabViewModel)DataContext).IsHistogram, FallbackValue=False}"/>
+                <labviews:CaptureView DataContext="{Binding Capture}"
+                                      IsVisible="{Binding $parent[labviews:LabPanel].((lab:SignalLabViewModel)DataContext).IsCapture, FallbackValue=False}"/>
+            </Panel>
+
+            <!-- The top edge: drag it to change the height. -->
+            <Thumb x:Name="TopEdge"
+                   Grid.RowSpan="2"
+                   Height="8" Margin="0,-4,0,0"
+                   VerticalAlignment="Top"
+                   Cursor="SizeNorthSouth"
+                   AutomationProperties.Name="Height of the signal lab">
+                <Thumb.Template>
+                    <ControlTemplate>
+                        <Border Background="Transparent"/>
+                    </ControlTemplate>
+                </Thumb.Template>
+            </Thumb>
+        </Grid>
+    </Border>
+</labviews:DockedPanel>

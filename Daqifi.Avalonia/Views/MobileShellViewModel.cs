@@ -17,6 +17,7 @@ using Daqifi.Desktop.Device.WiFiDevice;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
+using Daqifi.SignalLab;
 using static Daqifi.Desktop.Channel.StreamedInputs;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 // Disambiguates our logger's level enum from the Sentry.BreadcrumbLevel that the
@@ -552,6 +553,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // Rolling per-channel buffers the LivePlot renders. Each one is drawn in its
     // channel's OWN colour — see SeriesColorArgb.
     public ObservableCollection<ChannelSeries> Series { get; } = [];
+
+    /// <summary>The spectrum, which can show in place of the live trace (docs/signal-lab.md).</summary>
+    public SignalLabViewModel SignalLab { get; } =
+        new(new SignalLabEngine(), store: SignalLabSettingsStore.CreateDefault()) { IsOpen = false };
 
     /// <summary>
     /// The time between two samples of the stream, in seconds: the sample period of the plot's
@@ -1540,18 +1545,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         AppLogger.Instance.AddBreadcrumb(
             "ui", $"Tapped Start streaming — {inputs.Count} channel(s) at {rate} Hz");
 
-        // Power the acquisition subsystem before streaming — the documented DAQiFi handshake
-        // (power on + channel enable + start). Our Core connect uses InitializeDevice=false,
-        // which can skip the power-on step, so a device that associated but never powered its
-        // ADC front-end streams NO data (matching the bench "streaming yields no data"
-        // symptom). Idempotent to re-send.
-        try { device.TurnDeviceOn(); }
-        catch (Exception ex)
-        {
-            // InitializeStreaming still gates on IsStreaming.
-            AppLogger.Instance.Warning(ex, "Mobile: the power-on before the stream start failed");
-        }
-
         // One series per selected input, keyed by its type and INDEX, not by instance: enabling
         // channels makes the device re-sync DataChannels with fresh instances, and the render tick
         // re-subscribes the CURRENT ones (see CountSamplesFrom). Not by name either: the user can
@@ -1568,6 +1561,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         StopCountingSamples();
         Interlocked.Exchange(ref _totalSamples, 0);
         BeginCountingSamples(seriesByInput);
+        // Before the lab: a stream without a recording must not have two channels with one name either.
+        Daqifi.Desktop.Logger.LoggingManager.FixRecordedNames(inputs);
+        SignalLab.SetChannels(inputs);
+        SignalLab.StartRun();
 
         // Everything that arms the device is inside one try, so a failure anywhere in it lands on
         // the same cleanup: StopStream disarms counting and detaches every subscription.
@@ -1694,6 +1691,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         ClearRecordingOutcome();
         _recordingStartedDuringStream = true;
+        // The recording gave a channel that was renamed during the stream its new name.
+        SignalLab.RefreshAlways();
         // A stream that has delivered nothing yet makes the recording wait for its first sample,
         // as a recording that starts with the stream does (#1069).
         IsWaitingForFirstSample = _hasPublishedSample?.Invoke() != true;
@@ -1845,13 +1844,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         var rate = _requestedRate;
         AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Start logging to device — {inputs} channel(s) at {rate} Hz");
-        // The power-on that a stream start sends too, for a device connected without it.
-        try { device.TurnDeviceOn(); }
-        catch (Exception ex)
-        {
-            // The start reports a device that cannot log.
-            AppLogger.Instance.Warning(ex, "Mobile: the power-on before the log start failed");
-        }
         _ = StartDeviceLogAsync(device, rate, inputs);
     }
 
@@ -1976,12 +1968,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         // Never throws: a device that is gone does not confirm.
         var confirmed = await device.ConfirmSdCardLoggingStoppedAsync(cancellationToken).ConfigureAwait(false);
+        var shortLog = confirmed ? await device.FindShortSdLogAsync(cancellationToken).ConfigureAwait(false) : null;
         PostToUiThread(() =>
         {
             if (cancellationToken.IsCancellationRequested || !ReferenceEquals(_connected, device)) { return; }
-            Status = confirmed
-                ? "Logging stopped. To get the log, open Logged Data, DAQiFi SD CARD."
-                : DaqifiViewModel.SdCardNotConfirmedNotice;
+            Status = !confirmed ? DaqifiViewModel.SdCardNotConfirmedNotice
+                : shortLog is { } log ? DaqifiViewModel.ShortSdCardLogNotice(log)
+                : "Logging stopped. To get the log, open Logged Data, DAQiFi SD CARD.";
         });
     }
 
@@ -2172,6 +2165,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         IsWaitingForFirstSample = value && IsRecording && _hasPublishedSample?.Invoke() != true;
         if (!value)
         {
+            SignalLab.EndRun();
             // Put the requested rate back, in case something wrote the device rate during the
             // stream, so the device and the request agree again until the next start.
             if (_connected is { } device)
@@ -2421,6 +2415,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 var start = Interlocked.CompareExchange(ref origin, ticks, long.MinValue);
                 if (start == long.MinValue) { start = ticks; }
                 series.Append(sample.Value, TimeSpan.FromTicks(ticks - start).TotalSeconds, sample.IsScaled);
+                SignalLab.Engine.Log(sample);
             };
             _sampleHandler = (_, _) =>
             {
@@ -2965,6 +2960,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // streaming, and a subscription that outlives this view-model would keep a channel —
         // and through it the device — reachable.
         StopCountingSamples();
+        SignalLab.Dispose();
+        SignalLab.Engine.Dispose();
         ClearChannelToggles();
         var connected = _connected;
         ForgetConnectedDevice();

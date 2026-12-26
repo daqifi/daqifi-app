@@ -1,0 +1,71 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:lab="using:Daqifi.SignalLab"
+             x:DataType="lab:AlarmsViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.AlarmEditor">
+
+    <!-- One alarm: which signal, which side of the level, and how far it must come back. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <Style Selector="ComboBox">
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+        </Style>
+        <Style Selector="TextBox">
+            <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+        </Style>
+    </UserControl.Styles>
+
+    <StackPanel Spacing="6">
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+            <StackPanel Spacing="6">
+                <TextBlock Text="SIGNAL" Classes="readoutLabel"/>
+                <ComboBox ItemsSource="{Binding Signals}" SelectedItem="{Binding EditSignal, Mode=TwoWay}" PlaceholderText="Channel off"
+                          AutomationProperties.AutomationId="AlarmSignal" AutomationProperties.Name="Signal of the alarm">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="lab:LabSignal">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Ellipse Width="8" Height="8" Fill="{Binding Color}" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding Name}" MaxWidth="110" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="6">
+                <TextBlock Text="ALARM WHEN" Classes="readoutLabel"/>
+                <ComboBox ItemsSource="{x:Static lab:AlarmsViewModel.KindChoices}" SelectedItem="{Binding EditKind, Mode=TwoWay}"
+                          AutomationProperties.Name="Alarm when the value is above or below the level"/>
+            </StackPanel>
+        </Grid>
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="8" Margin="0,6,0,0">
+            <StackPanel Spacing="6">
+                <TextBlock Text="LEVEL" Classes="readoutLabel"/>
+                <TextBox x:Name="LevelBox" Text="{Binding EditLevel, Mode=TwoWay}" PlaceholderText="3.0"
+                         AutomationProperties.AutomationId="AlarmLevel" AutomationProperties.Name="Alarm level"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="6">
+                <TextBlock Text="HYSTERESIS" Classes="readoutLabel"/>
+                <TextBox Text="{Binding EditHysteresis, Mode=TwoWay}" PlaceholderText="0"
+                         AutomationProperties.Name="Alarm hysteresis"/>
+            </StackPanel>
+        </Grid>
+        <Panel MinHeight="30">
+            <TextBlock Text="{Binding EditError}" IsVisible="{Binding HasEditError}"
+                       FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource StatusAmber}" TextWrapping="Wrap"/>
+            <TextBlock Text="The hysteresis is how far the value must come back before the alarm ends."
+                       IsVisible="{Binding !HasEditError}"
+                       FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
+        </Panel>
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="0,4,0,0">
+            <Button Theme="{StaticResource DangerPillButton}" Content="Delete" IsVisible="{Binding IsEditing}"
+                    AutomationProperties.AutomationId="AlarmDelete" Command="{Binding DeleteCommand}"/>
+            <Button Grid.Column="2" Theme="{StaticResource PillButton}" Content="Cancel" Command="{Binding CloseEditorCommand}"/>
+            <Button Grid.Column="3" Theme="{StaticResource AccentPillButton}" Content="Save" IsDefault="True"
+                    AutomationProperties.AutomationId="AlarmSave" Command="{Binding SaveCommand}"/>
+        </Grid>
+    </StackPanel>
+</UserControl>

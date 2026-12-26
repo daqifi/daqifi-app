@@ -1,0 +1,76 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:lab="using:Daqifi.SignalLab"
+             x:DataType="lab:CursorsViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.CursorStrip">
+
+    <!-- The numbers of the two cursors, below the plot: the time between them, and one row for each line. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <Style Selector="TextBlock.number">
+            <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+            <Setter Property="TextAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="TextBlock.title">
+            <Setter Property="FontSize" Value="9"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextTertiary}"/>
+            <Setter Property="TextAlignment" Value="Right"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Border BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,1,0,0" Background="{DynamicResource Surface}" Padding="16,8,12,8">
+        <DockPanel>
+            <DockPanel DockPanel.Dock="Top">
+                <Button DockPanel.Dock="Right" Theme="{DynamicResource PlotIconButton}" Command="{Binding ToggleCommand}"
+                        AutomationProperties.Name="Close the cursors" ToolTip.Tip="Close the cursors">
+                    <i:Icon Value="mdi-close" FontSize="14" Foreground="{DynamicResource TextSecondary}"/>
+                </Button>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="A TO B" Classes="readoutLabel"/>
+                    <TextBlock Text="{Binding DeltaTime}" Classes="readoutValue" AutomationProperties.AutomationId="CursorDeltaTime"/>
+                    <TextBlock Text="1 / TIME" Classes="readoutLabel" Margin="12,0,0,0"/>
+                    <TextBlock Text="{Binding Rate}" Classes="readoutValue"/>
+                </StackPanel>
+            </DockPanel>
+
+            <Grid x:Name="Titles" DockPanel.Dock="Top" HorizontalAlignment="Left" ColumnDefinitions="*,*,*,*,*,*,*" Margin="0,4,0,2">
+                <TextBlock Grid.Column="1" Text="AT A" Classes="title"/>
+                <TextBlock Grid.Column="2" Text="AT B" Classes="title"/>
+                <TextBlock Grid.Column="3" Text="B - A" Classes="title"/>
+                <TextBlock Grid.Column="4" Text="MEAN" Classes="title"/>
+                <TextBlock Grid.Column="5" Text="RMS" Classes="title"/>
+                <TextBlock Grid.Column="6" Text="PEAK-PEAK" Classes="title"/>
+            </Grid>
+
+            <ScrollViewer x:Name="RowsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl x:Name="Table" HorizontalAlignment="Left" ItemsSource="{Binding Rows}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Height="18" ColumnDefinitions="*,*,*,*,*,*,*"
+                                  Background="Transparent" ToolTip.Tip="{Binding Hint}">
+                                <DockPanel>
+                                    <Rectangle Width="3" Height="12" Margin="0,0,8,0" RadiusX="1" RadiusY="1" Fill="{Binding Color}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding Name}" FontSize="11" Foreground="{DynamicResource TextSecondary}"
+                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <TextBlock Grid.Column="1" Text="{Binding A}" Classes="number"/>
+                                <TextBlock Grid.Column="2" Text="{Binding B}" Classes="number"/>
+                                <TextBlock Grid.Column="3" Text="{Binding Delta}" Classes="number"/>
+                                <TextBlock Grid.Column="4" Text="{Binding Mean}" Classes="number"/>
+                                <TextBlock Grid.Column="5" Text="{Binding Rms}" Classes="number"/>
+                                <TextBlock Grid.Column="6" Text="{Binding PeakToPeak}" Classes="number"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </DockPanel>
+    </Border>
+</UserControl>

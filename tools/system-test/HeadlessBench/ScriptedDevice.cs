@@ -197,9 +197,17 @@ internal sealed class ScriptedDevice : IStreamingDevice
     /// <c>OnChannelUpdated</c> and therefore what feeds <c>LoggingManager</c>, the live plot and the
     /// database writer, then by sending the frame's device message, which ends the frame. The
     /// database takes a frame only at that end (#1037).</summary>
-    public void PushSample(IChannel channel, DateTime timestamp, double value)
+    public void PushSample(IChannel channel, DateTime timestamp, double value) => PushFrame([channel], timestamp, [value]);
+
+    /// <summary>Delivers one frame, as <see cref="PushSample"/> does: a reading for each of
+    /// <paramref name="channels"/>, all with one time, then the device message that ends the frame.</summary>
+    public void PushFrame(IReadOnlyList<IChannel> channels, DateTime timestamp, ReadOnlySpan<double> values)
     {
-        channel.ActiveSample = new DataSample(this, channel, timestamp, value);
+        for (var i = 0; i < channels.Count; i++)
+        {
+            channels[i].ActiveSample = new DataSample(this, channels[i], timestamp, values[i]);
+        }
+
         LoggingManager.Instance.HandleDeviceMessage(this, new DeviceMessage
         {
             DeviceName = Name,

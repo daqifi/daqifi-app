@@ -1,0 +1,66 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:i="https://github.com/projektanker/icons.avalonia">
+    <!-- What the views of the signal lab share. -->
+    <Style Selector="TextBlock.readoutLabel">
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeMicro}"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextTertiary}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="TextBlock.readoutValue">
+        <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Border.segments">
+        <Setter Property="Background" Value="{DynamicResource Surface}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderDim}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="4"/>
+        <Setter Property="Padding" Value="1"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <!-- An icon button that is on or off. -->
+    <Style Selector="i|Icon.tool">
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+    </Style>
+    <Style Selector="i|Icon.tool.on">
+        <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+    </Style>
+    <!-- The two switches of the alarms on the phone. -->
+    <Style Selector="Button.signalSwitch">
+        <Setter Property="Padding" Value="12,7"/>
+        <Setter Property="MinHeight" Value="40"/>
+        <Setter Property="Margin" Value="4,0"/>
+    </Style>
+    <Style Selector="Button.signalSwitch.on">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+    </Style>
+
+    <!-- A button that is only an icon, for the desktop and the phone. -->
+    <Style Selector="Button.labIcon">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="{TemplateBinding Background}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                    <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="MinWidth" Value="30"/>
+        <Setter Property="MinHeight" Value="30"/>
+    </Style>
+    <Style Selector="Button.labIcon:pointerover">
+        <Setter Property="Background" Value="{DynamicResource SurfaceHover}"/>
+    </Style>
+    <Style Selector="Button.labIcon:pressed">
+        <Setter Property="Background" Value="{DynamicResource BorderDim}"/>
+    </Style>
+    <Style Selector="Button.labIcon:disabled">
+        <Setter Property="Opacity" Value="0.3"/>
+    </Style>
+</Styles>

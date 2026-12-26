@@ -920,7 +920,7 @@ internal static partial class AvaloniaCapture
 
     // ---- Mobile: the landscape session plot gets most of the width too (#1201) ----
     //
-    // With the title and three text buttons (Reset zoom, Share, Close) in the side column, the
+    // With the title and three text buttons (Reset zoom, Share, Close; the lab has a fourth one now) in the side column, the
     // header made that column as wide as its limit, the title wrapped, and the plot got about 40%
     // of the width. With the viewer of the check below open on its 16 channels, at small Android,
     // A16, iPhone Pro, iPhone Pro Max and iPad mini landscape sizes and with a short and a long
@@ -987,7 +987,7 @@ internal static partial class AvaloniaCapture
                 var share = plot.Bounds.Width / list.Bounds.Width;
                 var lines = title.TextLayout.TextLines.Count;
                 var buttons = header.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToList();
-                var targets = buttons.Count == 3 && buttons.All(b => b.Bounds is { Width: >= 44, Height: >= 44 });
+                var targets = buttons.Count == 4 && buttons.All(b => b.Bounds is { Width: >= 44, Height: >= 44 });
                 // The 16 channels fit in the column: no chip is cut at its edge.
                 var chipsFit = legend.Extent.Width <= legend.Viewport.Width + 0.5;
                 // The view rounds the layout to whole pixels, so the plot may be up to 1 dp short of 60%.
@@ -1012,7 +1012,7 @@ internal static partial class AvaloniaCapture
         if (!ok) { _failed = true; }
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", results)} " +
                           $"(expected a plot of at least {MinimumLandscapeSessionPlotWidthShare:P0} of the width, " +
-                          "a one-line title, 3 buttons of 44 x 44 or more, every chip in view, the whole rate left of the buttons)");
+                          "a one-line title, 4 buttons of 44 x 44 or more, every chip in view, the whole rate left of the buttons)");
     }
 
     // ---- Mobile: the Logged Data session plot gets most of a landscape screen (#1021) ----
@@ -2414,6 +2414,15 @@ internal static partial class AvaloniaCapture
             CreatedDate = new DateTime(2026, 12, 21, 10, i, 25),
         })];
         var sessions = Enumerable.Range(1, 60).Select(i => new LoggingSession { ID = -i, Name = $"Session {i}" }).ToList();
+        // The names and rates of two devices are longer than a row at the minimum size (#662).
+        sessions[0].SampleCount = 123_456_789;
+        sessions[0].Duration = TimeSpan.FromSeconds(37_230);
+        sessions[0].Status = SessionStatus.ImportFailed;
+        sessions[0].GapCount = 3;
+        sessions[0].DeviceMetadata = [.. new[] { 3500, 7000 }.Select((hz, i) => new SessionDeviceMetadata
+        {
+            DeviceSerialNo = $"SERIAL-{i}", DeviceName = "Nq1", DeviceLabel = $"Temperature rig {i + 1}", SamplingFrequencyHz = hz,
+        })];
         foreach (var session in sessions) { vm.LoggedData.LoggingSessions.Add(session); }
 
         var problems = new List<string>();
@@ -2432,7 +2441,13 @@ internal static partial class AvaloniaCapture
                     problems.Add($"{listId} {problem} at {width}x{height}");
                 }
 
-                if (!deviceLogs) { continue; }
+                if (!deviceLogs)
+                {
+                    problems.AddRange(new[] { "INCOMPLETE IMPORT", "GAPS" }.Where(chip => !ChipShowsInTheFirstRow(main, chip))
+                        .Select(chip => $"the chip {chip} is cut or hidden at {width}x{height}"));
+                    continue;
+                }
+
                 main.MouseMove(centre, RawInputModifiers.None);
                 main.MouseDown(centre, MouseButton.Left, RawInputModifiers.None);
                 main.MouseUp(centre, MouseButton.Left, RawInputModifiers.None);
@@ -2450,7 +2465,19 @@ internal static partial class AvaloniaCapture
         Resize(main, DesktopSize.Width, DesktopSize.Height);
         if (problems.Count > 0) { _failed = true; }
         Console.WriteLine($"[{(problems.Count == 0 ? "OK" : "FAIL")}]{(problems.Count == 0 ? "  " : "")} {name}: " +
-                          (problems.Count == 0 ? "the expanded bar is beside the buttons of both lists" : string.Join("; ", problems)));
+                          (problems.Count == 0 ? "the expanded bar is beside the buttons of both lists, and the warnings of a session show" : string.Join("; ", problems)));
+    }
+
+    /// <summary>Whether the first session has this chip, and all of it is to the left of the buttons of the row.</summary>
+    private static bool ChipShowsInTheFirstRow(Window main, string chip)
+    {
+        var list = main.GetVisualDescendants().OfType<Control>().First(c => AutomationProperties.GetAutomationId(c) == "LoggedSessionList");
+        var text = list.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.IsEffectivelyVisible && t.Text == chip);
+        var buttons = list.GetVisualDescendants().OfType<Button>().First(b => AutomationProperties.GetName(b) == "Session settings");
+        return text?.FindAncestorOfType<Border>() is { } border
+            && border.TranslatePoint(new Point(border.Bounds.Width, 0), main) is { } right
+            && buttons.TranslatePoint(default, main) is { } left
+            && right.X <= left.X;
     }
 
     /// <summary>Expands the vertical scroll bar of a list and says which button of the second row it
@@ -3421,8 +3448,8 @@ internal static partial class AvaloniaCapture
         public void InvalidateCache() { }
     }
 
-    // The export dialog's own declared size (ExportDialog.axaml: Width 560, Height 390).
-    private static readonly (int Width, int Height) ExportDialogSize = (560, 390);
+    // The size the export dialog opens with for one session (ExportDialog.axaml: Width 560, and a form of 448 in a margin of 16).
+    private static readonly (int Width, int Height) ExportDialogSize = (560, 480);
 
     /// <summary>
     /// The export dialog's real view-model over a fixed session id, with a fixed destination path.

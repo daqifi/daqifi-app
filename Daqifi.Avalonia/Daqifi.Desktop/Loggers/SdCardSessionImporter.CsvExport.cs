@@ -211,7 +211,10 @@ public partial class SdCardSessionImporter
                     $"CSV import of '{fileName}' failed after {written} samples; " +
                     $"session {session.ID} keeps them and is flagged as an incomplete import");
                 StoreRates(session, fileName, clocks);
-                _sessions.Finish(session, written, SessionStatus.ImportFailed, session.Name, RawCounts(file));
+                if (_sessions.Finish(session, written, SessionStatus.ImportFailed, session.Name, RawCounts(file)))
+                {
+                    KeptImport.Record(ex, session, written);
+                }
             }
 
             throw;

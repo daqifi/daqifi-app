@@ -38,8 +38,9 @@ internal enum BoardStream
 /// <remarks>
 /// The board has one stream and one set of channels, and it obeys a start and a stop from any
 /// connection. A start while another program streams takes the stream away from that program, and
-/// the board keeps the channels of that program: its AI5 is then recorded here as AI0. In Core 2.4.0
-/// a start cannot ask. When Core asks (daqifi-core#1377), remove this file.
+/// the board keeps the channels of that program: its AI5 is then recorded here as AI0. Core
+/// asks only in StartStreamingAsync (daqifi-core#1377), and the app starts with StartStreaming, which
+/// cannot ask. When the app starts with StartStreamingAsync, the question of a start can go from here.
 /// </remarks>
 // Downstream-only: no upstream counterpart.
 public abstract partial class AbstractStreamingDevice

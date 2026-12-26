@@ -8,6 +8,7 @@ using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.View;
+using Daqifi.SignalLab;
 using OxyPlot;
 using OxyPlot.Annotations;
 using OxyPlot.Axes;
@@ -42,6 +43,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     private readonly Dictionary<(string deviceSerial, string channelName), LineSeries> _minimapSeries = new();
 
     private DateTime? _firstTime;
+
+    /// <summary>The session that <see cref="Lab"/> knows.</summary>
+    private LoggingSession? _labSession;
     private readonly AppLogger _appLogger = AppLogger.Instance;
     private readonly IDbContextFactory<LoggingContext> _loggingContext;
     private readonly PlotModelFactory _plotModelFactory;
@@ -238,6 +242,46 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     }
     #endregion
 
+    #region Cursors
+    /// <summary>Two cursors that measure the open session.</summary>
+    public CursorsViewModel Cursors { get; }
+
+    /// <summary>The spectrum and the histogram of the open session.</summary>
+    public RecordedLabViewModel Lab { get; } = new();
+
+    /// <summary>The lab looks at what is between the cursors, or at what the plot shows without them.</summary>
+    private void ShowInLab()
+    {
+        if (CurrentSession is not { } session || _firstTime is not { } first) { return; }
+        if (_labSession != session)
+        {
+            _labSession = session;
+            Lab.SetRecording(new DatabaseRecording(session, _loggingContext), RecordedLabViewModel.SignalsOf(LegendItems));
+        }
+
+        var timeAxis = PlotModel.Axes.First(a => a.Key == PlotModelFactory.TIME_AXIS_KEY);
+        var (from, to) = Cursors is { IsOn: true, A: var a, B: var b } && double.IsFinite(a) && double.IsFinite(b)
+            ? (Math.Min(a, b), Math.Max(a, b))
+            : (timeAxis.ActualMinimum, timeAxis.ActualMaximum);
+        Lab.SetRange(first, from, to);
+    }
+
+    /// <summary>The shown lines, with every recorded sample of a session that is held in full (see <see cref="ComputeVisibleStats"/>).</summary>
+    private IReadOnlyList<CursorSource> CursorSources() => [.. LegendItems.Where(item => item.IsVisible).Select(CursorSourceOf)];
+
+    private CursorSource CursorSourceOf(LoggedSeriesLegendItem item)
+    {
+        var key = item.ActualSeries.Tag is ValueTuple<string, string> tag ? tag : default;
+        var all = _sessionPointsComplete ? _allSessionPoints.GetValueOrDefault(key) : null;
+        var unit = item.Unit is null or RecordedChannel.DIGITAL_UNIT ? string.Empty : item.Unit;
+        return new CursorSource(item.ChannelName, CursorSource.BrushOf(item.SeriesColor), unit,
+            all ?? item.ActualSeries.ItemsSource as IReadOnlyList<DataPoint> ?? [], IsExact: all is not null)
+        {
+            MeanBetween = all is null && _plottedMeans?.GetValueOrDefault(key) is { } means ? (from, to) => PartMean.Over(means, from, to) : null,
+        };
+    }
+    #endregion
+
     #region Visible-range statistics
     /// <summary>
     /// The unit the statistics write for raw ADC counts (#801), one time in each row: after each
@@ -285,6 +329,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 ? ComputeVisibleStats(item.ActualSeries, xMin, xMax) with { Unit = item.Unit }
                 : VisibleRangeStats.Empty;
         }
+
+        ShowInLab();
     }
 
     private VisibleRangeStats ComputeVisibleStats(LineSeries series, double xMin, double xMax)
@@ -320,6 +366,11 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     public DatabaseLogger(IDbContextFactory<LoggingContext> loggingContext)
     {
         _loggingContext = loggingContext;
+        Cursors = new CursorsViewModel(CursorSources, secondsPerUnit: 1 / ElapsedTimeFormat.MS_PER_SECOND);
+        Cursors.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(Cursors.A) or nameof(Cursors.B) or nameof(Cursors.IsOn)) { ShowInLab(); }
+        };
 
         // Pure OxyPlot construction (axes, theme, minimap model + annotations, series) lives in
         // PlotModelFactory (issue #592). The logger keeps every live mutation: the axis subscription
@@ -425,6 +476,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     {
         UiThread.Invoke(() =>
         {
+            Cursors.IsOn = false;
+            _labSession = null;
+            Lab.SetRecording(null, []);
             _firstTime = null;
             _lastViewportMin = double.NaN;
             _lastViewportMax = double.NaN;
@@ -945,6 +999,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.DiscardPendingBatch
     public void DiscardPendingBatch() => _sampleWriter.DiscardPendingBatch();
 
+    /// <summary>Keeps the computer or the phone awake during the save of a recording that ended. Settable for the tests.</summary>
+    internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
+
     /// <summary>
     /// Blocks until the buffered samples have been flushed to the database, or
     /// the timeout elapses. Used by <c>LoggingManager</c> when finalizing a
@@ -953,7 +1010,11 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// drained at the moment Active flipped to false.
     /// </summary>
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.WaitForIdle
-    public bool WaitForIdle(TimeSpan timeout, int? sessionId = null) => _sampleWriter.WaitForIdle(timeout, sessionId);
+    public bool WaitForIdle(TimeSpan timeout, int? sessionId = null)
+    {
+        using var awake = KeepAwake.Hold();
+        return _sampleWriter.WaitForIdle(timeout, sessionId);
+    }
 
     /// <inheritdoc cref="SessionSampleWriter.HasUnsavedSamples"/>
     public bool HasUnsavedSamples => _sampleWriter.HasUnsavedSamples;

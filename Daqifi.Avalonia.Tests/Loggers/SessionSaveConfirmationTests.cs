@@ -1,3 +1,4 @@
+using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
@@ -127,6 +128,38 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         NewWindow().LoadPersistedLoggingSessions();
 
         Assert.Equal(3, StoredCount(session.ID));
+    }
+
+    /// <summary>
+    /// The stream has ended, so its request to keep the computer awake has too. The wait for the save
+    /// holds one of its own, also when the writer cannot commit in time.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_wait_for_the_save_keeps_the_computer_awake(bool fails)
+    {
+        var keepAwake = new RecordingKeepAwake();
+        _writer.KeepAwake = keepAwake;
+        _writer.SuspendConsumer();
+        if (!fails) { _manager.SessionSaveWait = TimeSpan.FromSeconds(30); }
+        _manager.IsPreview = false;
+        _manager.Active = true;
+        Sample(1);
+
+        _manager.Active = false; // STOP
+        Assert.True(SpinWait.SpinUntil(() => keepAwake.Acquired == 1, TimeSpan.FromSeconds(10)), "The save made no request.");
+        if (!fails)
+        {
+            Assert.Equal(1, keepAwake.Held);
+            _writer.ResumeConsumer();
+        }
+
+        var saved = await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(fails ? null : 1L, saved);
+        Assert.Equal(0, keepAwake.Held);
+        if (fails) { _writer.ResumeConsumer(); }
     }
 
     /// <summary>

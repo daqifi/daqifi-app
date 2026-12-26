@@ -6,6 +6,7 @@
 using System.Globalization;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile; // MobileAboutViewModel.SupportUri: one support page for both heads
+using Daqifi.SignalLab;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Configuration;
@@ -162,11 +163,18 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     internal const int LEGEND_VALUE_INTERVAL_MS = 250;
 
     /// <summary>
-    /// The clock <see cref="LoggingElapsed"/> is measured with. Monotonic, so a wall-clock change
-    /// during a run cannot move it. A seam only so the tests can drive time; nothing in the app
-    /// assigns it.
+    /// The clock <see cref="LoggingElapsed"/> is measured with during a stream. Monotonic, so a
+    /// wall-clock change during a run cannot move it. A seam only so the tests can drive time;
+    /// nothing in the app assigns it.
     /// </summary>
     internal TimeProvider LoggingClock = TimeProvider.System;
+
+    /// <summary>
+    /// The same for a log to the SD card. The device logs on while the computer sleeps, so this
+    /// clock counts the sleep too, as the one that finds a log that ended early
+    /// (<see cref="AbstractStreamingDevice.SdLogClock"/>).
+    /// </summary>
+    internal TimeProvider SdLogClock = ClockThroughSleep.Default;
     #endregion
 
     #region Properties
@@ -182,6 +190,30 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     public ObservableCollection<Notifications> NotificationList => _notificationCenter.Notices;
 
     private readonly NotificationCenter _notificationCenter = new();
+
+    /// <summary>
+    /// Gives each alarm of the signal lab one place in the notifications, so the bell shows it on every tab
+    /// and an alarm that goes on and off does not fill the list. To close it here closes it on the graph too.
+    /// </summary>
+    private void ShowAlarmsInNotifications(AlarmsViewModel alarms)
+    {
+        var slots = new Dictionary<AlarmViewModel, NotificationCenter.Slot>();
+        alarms.Raised += alarm =>
+        {
+            if (!slots.TryGetValue(alarm, out var slot)) { slots[alarm] = slot = _notificationCenter.NewSlot(); }
+            // No device: the user must see it also after the device is gone.
+            slot.Show(new Notifications
+            {
+                Message = $"Alarm at {alarm.State.RaisedAt:T}: {alarm.Name} went {alarm.LimitInText}.",
+                Dismiss = new RelayCommand(() => alarms.DismissCommand.Execute(alarm)),
+            });
+            _appLogger.Information($"Alarm: {alarm.Limit}.");
+        };
+        alarms.Closed += alarm =>
+        {
+            if (slots.Remove(alarm, out var slot)) { slot.Show(null); }
+        };
+    }
 
     internal PreviousVersionImportOffer PreviousVersionImportOffer { get; }
 
@@ -219,8 +251,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// The Live Graph legend's rows: <see cref="ActiveInputChannels"/>, each with its live value.
     /// </summary>
     public ObservableCollection<LegendChannelViewModel> LegendChannels { get; } = [];
+    private SignalLabEngine? _signalLabEngine;
+
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.Plotter
     public PlotLogger Plotter { get; private set; }
+
+    /// <summary>The spectrum panel of the Live Graph (docs/signal-lab.md). Null until the app has started.</summary>
+    public SignalLabViewModel? SignalLab { get; internal set; }
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DbLogger
     public DatabaseLogger DbLogger { get; internal set; }
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SummaryLogger
@@ -590,9 +627,16 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                     Plotter.PropertyChanged += OnPlotChanged;
                     LoggingManager.Instance.AddLogger(Plotter);
 
+                    _signalLabEngine = new SignalLabEngine();
+                    LoggingManager.Instance.AddLogger(_signalLabEngine);
+                    SignalLab = new SignalLabViewModel(_signalLabEngine, Plotter, SignalLabSettingsStore.CreateDefault());
+                    SignalLab.SetChannels(ActiveInputChannels);
+                    ShowAlarmsInNotifications(SignalLab.Alarms);
+
                     // Database logging
                     DbLogger = new DatabaseLogger(GetLoggingContextFactory());
                     DbLogger.RecordingGone += LoggedData.OnPlottedRecordingGone;
+                    LoggingManager.Instance.RecordingReplaced += LoggedData.OnRecordingReplaced;
                     LoggingManager.Instance.AddLogger(DbLogger);
 
                     // Device Logs View Model
@@ -649,6 +693,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
                     // #1181: a recording that a crash cut looks like any other in the list.
                     RecordingMarker.ReportCut(GetLoggingContextFactory(), AddAppNotification);
+
+                    // After the list above, which writes on this thread: lets the purge that App started
+                    // rewrite a database from before #1039, when nothing writes.
+                    _ = DeletedSamplePurge.Request(GetLoggingContextFactory(), _appLogger,
+                        new DeletedSamplePurge.IdleStore(_sessionStore, () => LoggingManager.IsAppWritingSession));
 
                     // Firewall configuration requires administrator rights. Only attempt it
                     // on an elevated, non-test launch (production). Un-elevated runs (the UI
@@ -2411,6 +2460,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         {
             row.RefreshValue();
         }
+
+        SignalLab?.RefreshAlways();
     }
 
     private void StopLegendValueTimer()
@@ -2467,9 +2518,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         if (active && _loggingElapsedTimer == null)
         {
             _elapsedCountsStream = Run.IsOn && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
+            if (_elapsedCountsStream) { SignalLab?.StartRun(); }
             // The plot can still hold the last run's trace here, so the wait ends on the plot's next
             // change to "has data" and not on what it holds now.
-            _runClock = new RunClock(LoggingClock, waitForSample: _elapsedCountsStream);
+            _runClock = new RunClock(_elapsedCountsStream ? LoggingClock : SdLogClock, waitForSample: _elapsedCountsStream);
             _elapsedCountsRecording = IsRecording;
             // Here, before the start commands the devices (ShowRunOn announces IsLogging first).
             _stallWatch = _elapsedCountsStream ? new StreamStallWatch(LoggingClock, ConnectedDevices) : null;
@@ -2508,6 +2560,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                 OnPropertyChanged(nameof(LastStreamStopTime));
             }
             StopLoggingElapsedTimer();
+            // A run that could not start. A run that the user stops still gives samples here: see NotifyStreamingStopped.
+            if (!LoggingManager.Instance.Active) { SignalLab?.EndRun(); }
             _stallWatch = null;
             _streamIsSilent = false;
             StreamStallMessage = "";
@@ -2619,6 +2673,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             if (Plotter != null) { row.RefreshTraceStyle(Plotter); }
             LegendChannels.Add(row);
         }
+
+        SignalLab?.SetChannels(ActiveInputChannels);
     }
 
     private void OnPlotChanged(object? sender, PropertyChangedEventArgs args)
@@ -3266,7 +3322,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         // e.g. in non-window-init construction paths.)
         ConnectionManager.Instance.PropertyChanged -= UpdateUi;
         LoggingManager.Instance.PropertyChanged -= UpdateUi;
+        LoggingManager.Instance.RecordingReplaced -= LoggedData.OnRecordingReplaced;
         if (Plotter != null) { Plotter.PropertyChanged -= OnPlotChanged; }
+        SignalLab?.Dispose();
+        _signalLabEngine?.Dispose();
         UnwatchChannelDirections();
         AbstractChannel.ScaleResultsRejected -= OnScaleResultsRejected;
         AbstractStreamingDevice.StreamGapDetected -= OnStreamGapDetected;

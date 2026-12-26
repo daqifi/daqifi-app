@@ -36,8 +36,20 @@ internal static class SdCardImportReport
     }
 
     /// <summary>Words an import that threw.</summary>
-    internal static SdCardOutcome DescribeImportFailure(string fileName, SdCardFailure failure) =>
-        new("Import Failed", $"Could not import {fileName}.\n\n{failure.Guidance}", IsFailure: true);
+    /// <param name="fileName">The log on the card.</param>
+    /// <param name="failure">Why it failed.</param>
+    /// <param name="kept">The part of the log that is in the list of sessions now, or <c>null</c>.</param>
+    internal static SdCardOutcome DescribeImportFailure(string fileName, SdCardFailure failure, KeptImport? kept = null) =>
+        new("Import Failed", $"Could not import {(kept is null ? "" : "all of ")}{fileName}.\n\n{WithKeptPart(failure.Guidance, kept)}", IsFailure: true);
+
+    /// <summary>
+    /// <paramref name="message"/> and, when a part of the log is saved, how much and where (#1478). It does not say
+    /// that the part is the start of the log: the digital channels of a log can be written after all its other samples.
+    /// </summary>
+    internal static string WithKeptPart(string message, KeptImport? kept) => kept is null
+        ? message
+        : $"A part of this log is saved ({kept.Amount}). It is in Logged Data, marked as an incomplete import.\n\n"
+          + message.Replace(SdCardFailureClassifier.SAMPLES_MAY_REMAIN, string.Empty, StringComparison.Ordinal);
 
     /// <summary>Words a CSV export that did not throw (#334).</summary>
     /// <param name="fileName">The log on the card.</param>
@@ -180,6 +192,12 @@ internal static class SdCardImportReport
             paragraphs.Add($"Skipped {outcome.SkippedFiles.Count} file(s). You can retry any of them on their own from the file list." +
                            Listed(outcome.SkippedFiles, outcome.SkippedFiles.Count));
             paragraphs.AddRange(outcome.SkipGuidance);
+        }
+
+        if (outcome.KeptParts.Count > 0)
+        {
+            paragraphs.Add("A part of each of these logs is saved. It is in Logged Data, marked as an incomplete import." +
+                           Listed(outcome.KeptParts.Select(part => $"{part.Name} — {part.Amount}"), outcome.KeptParts.Count));
         }
 
         paragraphs.AddRange(outcome.Notices.Select(note => note.Notice + Listed(note.Files, note.Files.Count)));

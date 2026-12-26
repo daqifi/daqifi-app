@@ -629,6 +629,47 @@ public class WifiSilentReconnectTests
         }
     }
 
+    /// <summary>
+    /// A board that restarted has its analog inputs off and says so in its status. Core then switches
+    /// them on again. The tiles showed them as off, and a tap to switch one on switched it off.
+    /// </summary>
+    [Fact]
+    public async Task An_analog_input_that_core_switches_on_again_after_a_restart_shows_on()
+    {
+        var status = BoardStatus();
+        var transport = ScriptedReplyTransport.Board(status);
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var input = device.DataChannels.OfType<AnalogChannel>().Single(channel => channel.Index == 0);
+            device.AddChannel(input);
+            Assert.True(input.IsActive);
+            // What a tile shows: the value that it read at the last notification.
+            var shown = input.IsActive;
+            var wasOff = false;
+            input.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(IChannel.IsActive))
+                {
+                    shown = input.IsActive;
+                    wasOff |= !shown;
+                }
+            };
+            status.AnalogInPortEnabled = ByteString.CopyFrom(0, 0);
+
+            await DropAndReconnect(device, transport);
+
+            await Eventually.True(() => shown, saw: () => $"tile={shown}, input={input.IsActive}");
+            Assert.True(input.IsActive);
+            Assert.True(wasOff, "The status of the restarted board did not switch the input off.");
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
     private static int StatusRequests(ScriptedReplyTransport transport) =>
         transport.Commands.Count(command => command == StatusQuery);
 

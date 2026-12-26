@@ -1,0 +1,81 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:DataType="lab:AlarmsViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.AlarmList">
+
+    <!-- The alarms, one row each. A click turns an alarm off or on, and the pencil opens its editor. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <Style Selector="Button.alarmRow">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        </Style>
+        <Style Selector="Button.alarmRow:pointerover">
+            <Setter Property="Background" Value="{DynamicResource SurfaceHover}"/>
+        </Style>
+        <!-- A finger needs more room than a pointer. -->
+        <Style Selector="labviews|AlarmsPhoneView Button.labIcon">
+            <Setter Property="MinWidth" Value="40"/>
+            <Setter Property="MinHeight" Value="40"/>
+        </Style>
+        <Style Selector="Grid.off">
+            <Setter Property="Opacity" Value="0.4"/>
+        </Style>
+        <Style Selector="i|Icon.bell">
+            <Setter Property="Foreground" Value="{DynamicResource TextTertiary}"/>
+        </Style>
+        <Style Selector="i|Icon.bell.past">
+            <Setter Property="Foreground" Value="{DynamicResource StatusAmber}"/>
+        </Style>
+        <Style Selector="i|Icon.bell.active">
+            <Setter Property="Foreground" Value="{DynamicResource StatusRed}"/>
+        </Style>
+    </UserControl.Styles>
+
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+        <ItemsControl ItemsSource="{Binding Alarms}">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="lab:AlarmViewModel">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <Button Classes="alarmRow" Padding="14,6,2,6"
+                                Command="{Binding $parent[ItemsControl].((lab:AlarmsViewModel)DataContext).ToggleCommand}"
+                                CommandParameter="{Binding}"
+                                AutomationProperties.Name="{Binding Title}"
+                                ToolTip.Tip="{Binding ToolTipText}">
+                            <Grid ColumnDefinitions="Auto,*" Classes.off="{Binding !IsOn}">
+                                <i:Icon Value="mdi-bell-outline" FontSize="15" Margin="0,0,10,0" VerticalAlignment="Center"
+                                        Classes="bell" Classes.past="{Binding IsPast}" Classes.active="{Binding IsActive}"/>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Name}" FontSize="{DynamicResource FontSizeSmall}"
+                                               Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding Limit}" FontSize="{DynamicResource FontSizeMicro}"
+                                               Foreground="{DynamicResource TextTertiary}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Grid>
+                        </Button>
+                        <Button Grid.Column="1" Classes="labIcon" Margin="0,0,6,0" VerticalAlignment="Center"
+                                Command="{Binding $parent[ItemsControl].((lab:AlarmsViewModel)DataContext).BeginEditCommand}"
+                                CommandParameter="{Binding}"
+                                AutomationProperties.Name="{Binding Name, StringFormat='Change the alarm of {0}'}"
+                                ToolTip.Tip="Change the alarm">
+                            <i:Icon Value="mdi-pencil-outline" FontSize="13" Foreground="{DynamicResource TextSecondary}"/>
+                        </Button>
+                    </Grid>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </ScrollViewer>
+</UserControl>

@@ -6,6 +6,7 @@
              xmlns:conv="using:Daqifi.Desktop.Converters"
              xmlns:oxycore="using:OxyPlot"
              xmlns:views="using:Daqifi.Avalonia.Views"
+             xmlns:lab="using:Daqifi.SignalLab.Views"
              x:DataType="vm:DaqifiViewModel"
              x:CompileBindings="True"
              x:Class="Daqifi.Desktop.View.Prototype.LiveGraphPane">
@@ -157,6 +158,8 @@
 
     <UserControl.Styles>
 
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+
         <!-- REC OFF/ON label beside the record switch (upstream's LOGGING ON/OFF DataTrigger on
              IsLogging; since #845 it follows IsRecording, because the stream can run without a
              recording). Keep the UIA Name in sync with the displayed Text so the state is exposed
@@ -221,6 +224,9 @@
                 <Setter Property="(Grid.Row)" Value="1"/>
                 <Setter Property="(Grid.ColumnSpan)" Value="3"/>
                 <Setter Property="Margin" Value="0,0,0,10"/>
+            </Style>
+            <Style Selector="TextBlock.followHint">
+                <Setter Property="IsVisible" Value="False"/>
             </Style>
         </ContainerQuery>
 
@@ -455,7 +461,14 @@
                                     <i:Icon Value="mdi-play"
                                             FontSize="14"
                                             Foreground="{DynamicResource StatusAmber}"/>
-                                    <TextBlock Text="Paused — click to follow live"
+                                    <TextBlock Text="Paused"
+                                               FontSize="11"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource StatusAmber}"
+                                               VerticalAlignment="Center"/>
+                                    <!-- A narrow header has no room for it: the tooltip says it too. -->
+                                    <TextBlock Text="— click to follow live"
+                                               Classes="followHint"
                                                FontSize="11"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource StatusAmber}"
@@ -523,6 +536,27 @@
                                    Fill="{DynamicResource BorderDim}"
                                    VerticalAlignment="Center"/>
 
+                        <Button Theme="{StaticResource PlotIconButton}"
+                                Command="{Binding Plotter.Cursors.ToggleCommand}"
+                                IsEnabled="{Binding Plotter.HasPlotData, FallbackValue=False}"
+                                AutomationProperties.AutomationId="LiveCursorsButton"
+                                AutomationProperties.Name="Cursors"
+                                ToolTip.Tip="Cursors: measure the time and the values between two places">
+                            <i:Icon Value="mdi-ruler"
+                                    FontSize="14"
+                                    Classes="tool"
+                                    Classes.on="{Binding Plotter.Cursors.IsOn, FallbackValue=False}"/>
+                        </Button>
+                        <Button Theme="{StaticResource PlotIconButton}"
+                                Command="{Binding SignalLab.ToggleOpenCommand}"
+                                AutomationProperties.AutomationId="SignalLabButton"
+                                AutomationProperties.Name="Signal lab"
+                                ToolTip.Tip="Signal lab: spectrum (FFT), histogram and statistics of a channel">
+                            <i:Icon Value="mdi-chart-bell-curve"
+                                    FontSize="14"
+                                    Classes="tool"
+                                    Classes.on="{Binding SignalLab.IsOpen, FallbackValue=False}"/>
+                        </Button>
                         <Button Theme="{StaticResource PlotIconButton}"
                                 Command="{Binding Plotter.SaveLiveGraphCommand}"
                                 CommandParameter="{Binding}"
@@ -616,10 +650,16 @@
         </Border>
 
         <!-- ── Main content area ── -->
-        <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto" RowDefinitions="*,Auto">
+
+            <lab:LabPanel Grid.Row="1"
+                               DataContext="{Binding SignalLab}"
+                               IsVisible="{Binding IsOpen, FallbackValue=False}"/>
 
             <!-- Plot area -->
-            <Grid Grid.Column="0">
+            <Grid Grid.Column="0" RowDefinitions="*,Auto">
+                <lab:CursorStrip Grid.Row="1" DataContext="{Binding Plotter.Cursors}" IsVisible="{Binding IsOn}"/>
+
                 <!-- Chart host (hal: chart_plot_host). Drawn only when the plot holds a point
                      and the device is not logging to its own SD card (#616). With no point
                      OxyPlot falls back to its default 0 to 100 range, and the pane drew a
@@ -663,6 +703,15 @@
                         </ControlTemplate>
                     </oxy:PlotView.DefaultTrackerTemplate>
                 </oxy:PlotView>
+
+                <!-- Two cursors that measure the lines. Only the cursors take the pointer: the plot below keeps
+                     its gestures. -->
+                <lab:CursorOverlay Plot="{Binding #DataLog}"
+                                   Cursors="{Binding Plotter.Cursors}"
+                                   IsVisible="{Binding Plotter.Cursors.IsOn}"
+                                   Line="{DynamicResource TextPrimary}"
+                                   OnLine="{DynamicResource Surface}"
+                                   AutomationProperties.Name="Cursors. The arrow keys move the last one."/>
 
                 <!-- Empty state: the plot holds no point AND the device is not logging to its
                      SD card (that state has its own panel below). The app-wide
@@ -787,6 +836,9 @@
                             VerticalAlignment="Top"
                             Margin="16,12"
                             Spacing="8">
+                <lab:AlarmNotices DataContext="{Binding SignalLab.Alarms}" HorizontalAlignment="Center"
+                                  MinWidth="300" MaxWidth="560"/>
+
                 <!-- No data from a streaming device (#1152). Over the top of the plot: the trace
                      stays, because the "time ago" axis counts back from the newest sample and so a
                      stopped stream still fills the window. -->
@@ -983,12 +1035,20 @@
 
             <!-- ── Channel legend sidebar ── -->
             <Border Grid.Column="1"
+                    Grid.RowSpan="2"
                     Background="{DynamicResource SurfaceRaised}"
                     BorderBrush="{DynamicResource BorderDim}"
                     BorderThickness="1,0,0,0"
                     MinWidth="180"
                     MaxWidth="220">
-                <Grid RowDefinitions="Auto,*">
+                <Grid RowDefinitions="Auto,*,Auto,Auto">
+
+                    <lab:AlarmsView Grid.Row="3"
+                                    DataContext="{Binding SignalLab.Alarms}"
+                                    IsVisible="{Binding CanShow, FallbackValue=False}"/>
+                    <lab:MathChannelsView Grid.Row="2"
+                                          DataContext="{Binding SignalLab.Math}"
+                                          IsVisible="{Binding CanShow, FallbackValue=False}"/>
 
                     <!-- Sidebar header -->
                     <Border Grid.Row="0"

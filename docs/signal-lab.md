@@ -1,0 +1,192 @@
+# Signal lab: design
+
+The signal lab lets a user examine a signal in the app: spectrum, histogram, statistics, math
+channels, cursors, triggered capture and alarms. This document says how it works, what it must
+achieve, and what was measured. The pass criteria were written before the code.
+
+## How it fits in the app
+
+```mermaid
+flowchart LR
+  DEV["Device thread"] -- "ILogger.Log: copy one value" --> RING["SampleRing for each channel"]
+  DEV --> REC["LoggingManager, database (no change)"]
+  RING --> WORK["Lab worker thread"]
+  WORK --> MATH["Math channels"] --> RING
+  WORK --> RES["Spectrum, histogram, trigger, alarms"]
+  RES -- "one finished frame" --> UI["UI thread: draw only"]
+  MATH -- "computed samples" --> PLOT["Live graph"]
+```
+
+Four rules hold the design together:
+
+1. **The device thread only copies.** The lab is one more `ILogger`. For a sample it writes a value
+   and a time to a ring buffer. It makes no object, does no maths, and never waits for the UI thread.
+2. **One worker thread does the maths.** Spectra, histograms, math channels, triggers and alarms all
+   read the rings. The rings keep the past, so a trigger that is found some milliseconds late is still
+   exact to one sample.
+3. **The UI thread only draws.** The worker publishes a finished frame that does not change. The view
+   draws the newest one and drops the others.
+4. **The computation knows nothing about the app.** It is in `SignalLab/Analysis`, with no Avalonia, no
+   channel and no device types, so that a test can give it a known signal.
+
+### The spectrum
+
+- Real FFT of 256 to 65,536 points. Windows: Hann (default), Blackman-Harris, flat top, rectangular.
+- Averaging: none, exponential (power), and peak hold.
+- An FFT needs samples at equal intervals. The device time of each sample gives the rate and shows a
+  gap. A frame that contains a gap is not transformed: the view says how many samples it waits for.
+- A peak is interpolated between bins, so the readout is finer than the bin width.
+
+### The histogram and the statistics
+
+- They look at the last 1, 10 or 60 seconds. Mean, standard deviation, RMS, minimum, maximum and
+  peak-to-peak are of the same samples as the bars.
+- A bin is a whole number of converter steps wide. With other widths a flat signal looks like a comb.
+- The white curve is the normal distribution with the same mean and deviation. Bars that leave the curve
+  show that the variation is more than noise.
+
+### The triggered capture
+
+- The detector looks at each sample, so an edge is not lost. The rings hold the past, so the samples from
+  before the trigger are there when it fires.
+- After an edge the signal must go back past the level by the hysteresis before the next one counts.
+  Without a level the trigger uses the middle of the signal, and 5 % of its height as the hysteresis. It
+  follows the signal while it waits, so it also finds a pulse after a flat line.
+- The time zero is the place where the signal meets the level, interpolated between two samples.
+- A capture never joins two runs, and it has only the channels of one device: two devices have two clocks.
+- When the signal fires faster than the user can see, some triggers are left out, but no picture is old.
+- The user can keep a capture, or write it to a CSV file. A kept capture is one file in the folder `Captures` of
+  the app data, with the names, colours and units that it had. It opens also when its channels are off, says
+  KEPT, and the play button goes back to the stream.
+
+### The cursors
+
+- One overlay (`CursorOverlay`) serves the live graph, the plot of a recording, and a capture. It lies over
+  the plot, so a drag draws two lines and not the plot again. Only the lines take the pointer.
+- A cursor goes to the nearest sample. So the time and the values are of the same samples.
+- On the live graph the cursors hold the picture, as Pause does. Follow live takes them away.
+- A long recording is not held in full. Its numbers have a `≈`, as the statistics of the visible range do.
+
+### The alarms
+
+- An alarm has a level, a side (above or below) and a hysteresis. It looks at each sample, so a pulse of
+  one sample raises it. It ends when the value came back past the level by the hysteresis.
+- The alarms work in each stream, also while the panel is closed and while another tab shows.
+- The notice is over the live graph and in the notifications. It is red while the signal is past the level
+  and amber after that. It stays until the user closes it, with the farthest value, the time and the count.
+- An alarm uses one entry in the notifications, however many times it comes.
+- An alarm on a channel that is off waits for the channel. The alarms are kept between runs of the app.
+- An alarm can also make a sound and show a notification of the operating system. Both are off by default.
+  `AlarmSignals` lets out at most one sound in 5 s, and one notification for an alarm until the user closes
+  its notice, only while the app is not in front. Each platform does the rest through `IAlarmSignaler`.
+
+### A recording
+
+- The lab below the plot of a recording has the spectrum, the histogram, the triggers and the limits. It
+  looks at the part that the plot shows, or at the part between the cursors.
+- It reads each sample of that part from the database, up to 1,048,576 of one channel. The points of the
+  plot are not enough: the plot of a long recording has only some of the samples, and a spectrum of
+  those has frequencies that are not in the signal.
+- The spectrum is the mean of frames that overlap by a half (the method of Welch). A frame never goes
+  across a gap. When no part without a gap is long enough, the frames are shorter.
+- On the phone the lab takes the place of the plot in the session viewer, and looks at the part that the
+  plot showed.
+- The triggered capture finds **all** the triggers of the part, and two buttons go from one to the next. The
+  search looks at each sample, in blocks, so the part can be as long as the recording. The rule is that of a
+  live capture, with two differences: the automatic level is the middle of the whole part, and a capture near
+  the start or a gap is shorter, where a live one waits.
+- A line on the plot shows which trigger it is. When the user drags the level or zooms, the picture stays at
+  the trigger that is nearest to the one that it showed.
+- The search keeps the first 100,000 triggers and says so when there are more.
+- The limits tool lists each time that the signal was past a level: when, for how long, and its farthest
+  value. The rule is that of a live alarm, and the level starts as the one of the alarm of that channel. A
+  time ends at a gap, because nobody knows what the signal did there; the table shows it with `≥`. The table
+  has the first 10,000 times, and the sums are of all.
+- A bin has the same frequency in each frame. So when the sample rate changes in the part, the spectrum is of
+  the rate that most of the samples have, and the lab says how many samples are left out.
+- When a part has more samples than the lab reads, a line in the lab says which ones are in the result.
+- The lab shows a recording again as the user left it: the tool, the channel, the trigger, the limit and the
+  settings of the spectrum. `SignalLabRecordings.json` has the last 200 recordings. It is not in the database:
+  to look at a recording does not change it. The part of the plot and the cursors are not kept. A new recording
+  starts with the last settings, without the levels of another channel.
+- `IRecording` is the only place that knows how a recording is stored. It reads the rows of the range. A
+  recording with no rows is read as the export reads it, which knows each format but starts at the first
+  sample.
+
+### Signals that are too slow for the frame
+
+- A frame with only some cycles of a sine cannot tell that sine from DC. What comes out depends on where in
+  its cycle the frame starts. So a peak below bin 3 (bin 4 with Blackman-Harris, bin 5 with flat top) has no
+  frequency and no amplitude: the app shows it as "slower than" that limit. A longer frame measures it.
+- The same is true near half of the sample rate, where a sine and its mirror image lie over each other. There
+  the app shows "faster than" a limit, which is the same number of bins from the end.
+
+### Math channels
+
+- The text of a math channel uses the same reader as the SCALING box (`ScaleExpressionReader`), so
+  `^`, `pi`, the functions and the error messages are the same. The names are the channels: `AI0 - AI1`.
+- A name means the value after the scale expression of that channel: what the graph shows.
+- All the inputs of one math channel are on one device. Two devices have two clocks, and a difference
+  between them would look correct and be wrong.
+- A math channel stays on its device while that one has a channel on. The editor has a box for the device
+  when there are two or more.
+- **A math channel is not recorded.** The recording keeps the real channels, and the app can compute the
+  math channel again from them. A wrong formula can then be corrected after the test. The UI says this.
+
+### What was there before
+
+- `ScaleExpressionReader`: used again, with more than one name.
+- `ILogger`, `PlotLogger.Log`: used as they are. The math samples go into the live graph through them.
+- "Trigger" and "Cursor" in the code are database triggers and mouse pointers. There was no triggered
+  capture and no measurement cursor.
+- `VisibleRangeStats` has minimum, maximum and mean of logged data. It has no RMS.
+
+## Pass criteria of the proof of concept
+
+Written on 2026-12-23, before the code. All measurements are Release builds on one Mac with no board.
+"Load" is 16 analog channels at 1 kHz from a thread that stands in for the device.
+
+| No. | What | Pass if |
+| --- | --- | --- |
+| N1 | FFT against a direct DFT, random input | largest difference ≤ 1e-9 of the largest value |
+| N2 | Sine in the centre of a bin, each window | amplitude error ≤ 0.1 % |
+| N3 | Sine between two bins, any position | Hann: frequency error ≤ 0.05 bin and amplitude error ≤ 1 %. Flat top: amplitude error ≤ 0.2 % |
+| N4 | Two sines, 1 V and 1 mV, Blackman-Harris | the small one is found, and is correct to 0.5 dB |
+| N5 | White noise, 200 averages | power in the band correct to 3 % |
+| N6 | `AI0 - AI1` and `sqrt(AI0^2 + AI1^2)` | one output for each frame, the same time, error ≤ 1e-12 |
+| T1 | Load, device thread | 100 % of the samples reach the lab. Mean cost ≤ 1 µs for a sample, 0 bytes of memory. No call over 50 ms |
+| T2 | Load, UI thread, with the spectrum open | the lab's own work: median ≤ 3 ms for a redraw and ≤ 10 % of the time. The live graph keeps ≥ 90 % of its redraw rate |
+| T3 | Load, worker | ≤ 15 % of one core |
+| T4 | The limit of the board, 16 channels at 3518 Hz | 100 % of the samples reach the lab |
+| R1 | The same input recorded with the lab off and with it on | the same rows, values and times in the database, and no math channel in it |
+| L1 | Spectrum response | ≥ 10 frames in a second with 4096 points at 1 kHz |
+| L2 | Look: desktop at 1440 x 900 and at the minimum size, phone upright and on its side | nothing is cut off or covered; text uses the design tokens (contrast ≥ 4.5:1) |
+
+If one fails, the work stops, and this document says which number and what must change.
+
+## Results
+
+Measured on 2026-12-23 with synthetic signals. **All the criteria pass.**
+
+| No. | Result |
+| --- | --- |
+| N1 to N6 | pass; each one is a unit test (`Daqifi.Avalonia.Tests/SignalLab`) |
+| T1 | 100 % of 1,127,424 samples; 0.08 µs for a sample; 0 bytes in the steady state (8 kB one time, at the start); longest call for 1024 samples 9 ms |
+| T2 | median 0.3 ms for a redraw, 0.6 % of the time; the live graph redraws 8.1 times a second with the lab closed and 16.5 with it open |
+| T3 | 0.6 % of one core (3.2 % in an earlier run) |
+| T4 | the T1 numbers are at 16 channels x 3518 Hz |
+| R1 | 128,032 rows equal; the session has the 16 channels of the device only |
+| L1 | 15 spectra a second |
+| L2 | pass at 1440 x 900, 720 x 480, and on the phone at 384 x 800, 820 x 360 and 360 x 640; lowest contrast of a text token 4.57:1 |
+
+Each number was also compared with a second calculation in numpy: [signal-lab-accuracy.md](signal-lab-accuracy.md)
+has the errors and the known limits.
+
+To measure again: the states `signal-lab` and `signal-lab-look` of `tools/system-test/HeadlessBench`.
+
+What these numbers do not show:
+
+- The bench has no real window. It draws in memory and sets its own pace, so the redraw rates compare
+  "lab open" with "lab closed", and are not the rate on a screen. T2 says that the lab does not slow the
+  graph, not that it makes the graph faster.
+- No board and no phone took part. The phone view was drawn at phone sizes on a Mac.

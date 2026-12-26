@@ -1188,6 +1188,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         coreDevice.ChannelsPopulated += OnCoreChannelsPopulated;
         coreDevice.MessageReceived += OnCoreMessageReceived;
         coreDevice.StateChanged += OnCoreStatusChanged;
+        coreDevice.Reconnected += OnCoreReconnected;
         coreDevice.GapDetected += OnCoreGapDetected;
         coreDevice.StreamFrameDiscarded += OnCoreStreamFrameDiscarded;
         coreDevice.StreamFrameDecoded += OnCoreStreamFrameDecoded;
@@ -1199,6 +1200,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         coreDevice.ChannelsPopulated -= OnCoreChannelsPopulated;
         coreDevice.MessageReceived -= OnCoreMessageReceived;
         coreDevice.StateChanged -= OnCoreStatusChanged;
+        coreDevice.Reconnected -= OnCoreReconnected;
         coreDevice.GapDetected -= OnCoreGapDetected;
         coreDevice.StreamFrameDiscarded -= OnCoreStreamFrameDiscarded;
         coreDevice.StreamFrameDecoded -= OnCoreStreamFrameDecoded;
@@ -1265,6 +1267,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// last started: about how long this session has no samples for.
     /// </summary>
     public TimeSpan StreamGapTime => _losses.GapTime;
+
+    /// <summary>The gaps since this object was made. A new stream does not reset them (<see cref="Logger.RecordingGaps"/>).</summary>
+    internal (long Gaps, TimeSpan Time) TotalGaps => _losses.Total;
 
     /// <summary>
     /// Ends the gap mark of the frame before, when Core holds back a frame (second review of PR
@@ -1883,6 +1888,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             SettleParkedCommands(coreDevice, busyDeadline);
 
             Rate.PrepareStart(coreDevice, busyDeadline);
+            TurnDeviceOn();
 
             // The board writes raw counts and does not know the scaling, so the record of the log
             // keeps the expressions that are on now (#1345). An expression that is refused is not
@@ -1899,6 +1905,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
             // The Core package resumes StartSdCardLoggingAsync continuations on the caller's
             // synchronization context. Running it on the thread pool prevents UI deadlocks.
+            var askedAt = SdLogClock.GetTimestamp();
             var recording = Task.Run(() => coreDevice.StartSdCardLoggingAsync(format: SdCardLogFormat)).GetAwaiter().GetResult();
 
             // The log does not say which channels it holds (daqifi-nyquist-firmware#1377), so the
@@ -1919,6 +1926,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
             IsLoggingToSdCard = coreDevice.IsLoggingToSdCard;
             IsStreaming = true; // We're streaming to SD card
+            _sdLogStart = (askedAt, SdLogClock.GetTimestamp());
+            _stoppedSdLog = null;
             AppLogger.Information($"Enabled SD card logging for device {DeviceSerialNo}");
             OnPropertyChanged(nameof(IsLoggingToSdCard));
             OnPropertyChanged(nameof(IsStreaming));
@@ -1973,7 +1982,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         try
         {
             var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
+            var run = _sdLogStart is { } start
+                ? new SdLogRun(start.AskedAt, SdLogClock.GetElapsedTime(start.RunsSince), RunningStreamingFrequency)
+                : (SdLogRun?)null;
             coreDevice.StopSdCardLoggingAsync().GetAwaiter().GetResult();
+            _stoppedSdLog = run;
+            _sdLogStart = null;
 
             IsLoggingToSdCard = false;
             IsStreaming = false;
@@ -2039,6 +2053,54 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             }
 
             return false;
+        }
+    }
+
+    /// <summary>The clock of <see cref="SdLogRun.Elapsed"/>.</summary>
+    internal TimeProvider SdLogClock { get; set; } = ClockThroughSleep.Default;
+
+    /// <summary>
+    /// When this app sent the start of the log that runs now, and when the device had accepted it.
+    /// Null for a log that ran already.
+    /// </summary>
+    private (long AskedAt, long RunsSince)? _sdLogStart;
+
+    /// <summary>The last log that this app started and stopped.</summary>
+    private SdLogRun? _stoppedSdLog;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Asked after the stop, so it cannot disturb the log: the device keeps its counters until the
+    /// next start. Firmware before 3.5.0 does not have them, and it does not end a log by itself.
+    /// </remarks>
+    public async Task<ShortSdLog?> FindShortSdLogAsync(CancellationToken cancellationToken)
+    {
+        if (_stoppedSdLog is not { } run) { return null; }
+
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(SdStopConfirmationLimit);
+            var stats = await GetConnectedCoreDevice(CoreDeviceForSd).GetStreamStatsAsync(limit.Token).ConfigureAwait(false);
+            ulong? cardBytes = stats.Values.TryGetValue("SdBytesWritten", out var bytes) ? bytes : null;
+            var shortLog = run.FindShortLog(stats.TimerIsrCalls, cardBytes, SdLogClock.GetElapsedTime(run.AskedAt));
+            if (shortLog is not null)
+            {
+                AppLogger.Warning(
+                    $"The SD card log of device {DeviceSerialNo} can be shorter than its recording: {run.Elapsed} at {run.RateHz} Hz, " +
+                    $"but since its last start the device counted {stats.TimerIsrCalls} sample times and wrote {cardBytes} bytes to the card.");
+            }
+
+            return shortLog;
+        }
+        catch (Exception ex)
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                AppLogger.Information($"Device {DeviceSerialNo} did not say how long it logged to its SD card: {ex.Message}");
+            }
+
+            return null;
         }
     }
 
@@ -2284,6 +2346,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             Rate.PrepareStart(coreStreamingDevice, busyDeadline);
         }
+        TurnDeviceOn();
 
         // A session must never anchor its time axis on prior-session data (issue #573). Core owns
         // that now: StartStreaming below re-anchors its timestamp reconstruction and re-arms its
@@ -3172,18 +3235,18 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     }
 
     /// <summary>
-    /// Powers the device's acquisition subsystem on. Idempotent: the device accepts it in any
-    /// state, and Core sends the same command during a connect that initializes the device.
+    /// Powers the device's acquisition subsystem on. Each start sends it, on the desktop and on the
+    /// phone. A device that is on already ignores it.
     /// </summary>
     /// <remarks>
-    /// Callers need this when the device was connected with Core's <c>InitializeDevice=false</c>,
-    /// which skips the power-on step — a board that associated but never powered its analog
-    /// front-end reports itself streaming and delivers no samples.
     /// <para>
-    /// Goes through <see cref="SendMessage"/> like every other command this class sends, so the
-    /// command text and its line terminator stay inside the device layer with the rest of the
-    /// SCPI. A caller that only knows it wants the device powered on does not have to know
-    /// either.
+    /// The button of the board puts it in standby. Over USB it stays connected then, so the app does
+    /// not notice, and the board refuses each start until something powers it on. A device that was
+    /// connected with Core's <c>InitializeDevice=false</c> can be off too: that skips the power-on.
+    /// </para>
+    /// <para>
+    /// The board needs up to about 1.3 s to wake up (firmware 3.5.0 to 3.10.0), and the start does not
+    /// wait for it. So the first start after a standby can still be refused, and the next one works.
     /// </para>
     /// </remarks>
     public void TurnDeviceOn()

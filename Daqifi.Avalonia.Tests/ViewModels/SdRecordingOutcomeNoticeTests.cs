@@ -27,7 +27,7 @@ public sealed class SdRecordingOutcomeNoticeTests : IDisposable
     {
         Daqifi.Desktop.App.InitializeMobile();
         LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
-        _viewModel = new DaqifiViewModel(new NullDialogService()) { LoggingClock = _clock };
+        _viewModel = new DaqifiViewModel(new NullDialogService()) { LoggingClock = _clock, SdLogClock = _clock };
         _viewModel.ConnectedDevices.Add(_device);
     }
 

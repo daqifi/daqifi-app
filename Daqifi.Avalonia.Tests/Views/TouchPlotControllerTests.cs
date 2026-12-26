@@ -392,7 +392,6 @@ public class TouchPlotControllerTests
         var reset = Assert.Single(root.Descendants(Avalonia + "Button"),
             b => (string?)b.Attribute(x + "Name") == "ResetZoomButton");
         Assert.Equal("OnResetZoom", (string?)reset.Attribute("Click"));
-        Assert.Equal("Reset zoom", (string?)reset.Attribute("Content"));
         Assert.Equal("Reset zoom", (string?)reset.Attribute("AutomationProperties.Name"));
         Assert.Equal("Reset zoom", (string?)reset.Attribute("ToolTip.Tip"));
         Assert.DoesNotContain(root.Descendants(Avalonia + "Button"),
