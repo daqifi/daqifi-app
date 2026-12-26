@@ -225,8 +225,9 @@ public sealed class ReferenceTests(ITestOutputHelper output)
         Compare("Limit", name, [new Check("events", 0, run.Count, 0, "counted")], _ => search.Count);
         Assert.Equal((run.Total, run.Longest), (search.TotalTicks, search.Longest?.Ticks ?? 0));
         Assert.Equal(run.Farthest ?? double.NaN, search.Farthest?.Extreme ?? double.NaN, 1e-12);
-        // The first ones and the last ones.
-        Assert.Equal(run.Events, search.Events.Take(4).Concat(search.Events.Skip(4).TakeLast(4)), (expected, actual) =>
+        // The first ones and the last ones. The clock of the numpy file starts at 1,000,000.
+        var shift = FirstTick - 1_000_000;
+        Assert.Equal(run.Events.Select(e => e with { FromTicks = e.FromTicks + shift, ToTicks = e.ToTicks + shift }), search.Events.Take(4).Concat(search.Events.Skip(4).TakeLast(4)), (expected, actual) =>
             expected with { Extreme = 0 } == actual with { Extreme = 0 } && Math.Abs(expected.Extreme - actual.Extreme) <= 1e-12);
     }
 
@@ -425,7 +426,8 @@ public sealed class ReferenceTests(ITestOutputHelper output)
         panel.Show(null);
     }
 
-    private const long FirstTick = 1_000_000;
+    /// <summary>A date of today. A double that holds such a time has steps of 12.8 µs, and a small number hides that.</summary>
+    private static readonly long FirstTick = new DateTime(2026, 12, 24).Ticks;
 
     private static void AssertShows(double value, string text, double part)
     {

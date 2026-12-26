@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
              x:DataType="lab:CaptureViewModel"
              x:CompileBindings="True"
              x:Class="Daqifi.SignalLab.Views.CaptureSettingsView">
@@ -29,13 +30,13 @@
         <Grid ColumnDefinitions="*,*" ColumnSpacing="8" Margin="0,8,0,0">
             <StackPanel Spacing="6">
                 <TextBlock Text="LEVEL" Classes="readoutLabel"/>
-                <TextBox Text="{Binding LevelText, UpdateSourceTrigger=LostFocus}" PlaceholderText="Auto"
+                <TextBox Text="{Binding LevelText, UpdateSourceTrigger=LostFocus}" labviews:EnterKey.Applies="True" PlaceholderText="Auto"
                          AutomationProperties.AutomationId="TriggerLevel" AutomationProperties.Name="Trigger level"
                          FontFamily="{DynamicResource MonoFontFamily}" FontSize="{DynamicResource FontSizeSmall}"/>
             </StackPanel>
             <StackPanel Grid.Column="1" Spacing="6">
                 <TextBlock Text="HYSTERESIS" Classes="readoutLabel"/>
-                <TextBox Text="{Binding HysteresisText, UpdateSourceTrigger=LostFocus}" PlaceholderText="Auto"
+                <TextBox Text="{Binding HysteresisText, UpdateSourceTrigger=LostFocus}" labviews:EnterKey.Applies="True" PlaceholderText="Auto"
                          AutomationProperties.Name="Trigger hysteresis"
                          FontFamily="{DynamicResource MonoFontFamily}" FontSize="{DynamicResource FontSizeSmall}"/>
             </StackPanel>
