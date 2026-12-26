@@ -29,4 +29,25 @@
     <Style Selector="i|Icon.tool.on">
         <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
     </Style>
+
+    <!-- A button that is only an icon, for the desktop and the phone. -->
+    <Style Selector="Button.labIcon">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="{TemplateBinding Background}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                    <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="MinWidth" Value="30"/>
+        <Setter Property="MinHeight" Value="30"/>
+    </Style>
+    <Style Selector="Button.labIcon:pointerover">
+        <Setter Property="Background" Value="{DynamicResource SurfaceHover}"/>
+    </Style>
+    <Style Selector="Button.labIcon:pressed">
+        <Setter Property="Background" Value="{DynamicResource BorderDim}"/>
+    </Style>
 </Styles>

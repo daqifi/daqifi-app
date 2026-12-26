@@ -95,7 +95,8 @@ public sealed class SignalLabEngine : ILogger, IDisposable
     /// </summary>
     public void EndRun()
     {
-        foreach (var task in _tasks) { Try(task, t => t.EndRun(this)); }
+        // The math channels first: their last values can be past the limit of an alarm.
+        foreach (var task in _tasks.OrderBy(t => t is MathTask ? 0 : 1)) { Try(task, t => t.EndRun(this)); }
     }
 
     /// <summary>Starts a task. The first one starts the worker thread.</summary>

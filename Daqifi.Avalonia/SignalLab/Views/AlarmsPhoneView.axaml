@@ -1,0 +1,27 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:DataType="lab:AlarmsViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.AlarmsPhoneView">
+
+    <!-- The alarms on the phone: the content of a flyout. The editor takes the place of the list. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+    </UserControl.Styles>
+
+    <Panel>
+        <StackPanel Spacing="8" IsVisible="{Binding !IsEditorOpen}">
+            <TextBlock Text="ALARMS" Classes="readoutLabel"/>
+            <TextBlock Text="An alarm shows a notice when a signal goes past a level."
+                       IsVisible="{Binding !Alarms.Count}"
+                       FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
+            <labviews:AlarmList MaxHeight="240" Margin="-14,0,-6,0"/>
+            <Button Theme="{StaticResource AccentPillButton}" Content="Add an alarm" HorizontalAlignment="Center" MinHeight="40"
+                    AutomationProperties.AutomationId="AddAlarm" Command="{Binding AddNewCommand}"/>
+        </StackPanel>
+        <labviews:AlarmEditor IsVisible="{Binding IsEditorOpen}"/>
+    </Panel>
+</UserControl>

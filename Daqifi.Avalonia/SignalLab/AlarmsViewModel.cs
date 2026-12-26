@@ -1,0 +1,399 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using Avalonia.Media;
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Daqifi.SignalLab.Analysis;
+
+namespace Daqifi.SignalLab;
+
+/// <summary>What the app keeps of an alarm between runs.</summary>
+/// <param name="Signal">The device, and the name of the channel that does not change when the user renames it.</param>
+/// <param name="Name">The name to show while the channel is off.</param>
+public sealed record AlarmDefinition(SignalKey Signal, string Name, AlarmKind Kind, double Level, double Hysteresis = 0, bool IsOn = true);
+
+/// <summary>One alarm: its row in the list, and its line in the notice while the user has not closed that.</summary>
+public sealed partial class AlarmViewModel(AlarmDefinition definition) : ObservableObject
+{
+    private int _seen;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsOn), nameof(Limit), nameof(Title), nameof(ToolTipText))]
+    private AlarmDefinition _definition = definition;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsActive), nameof(IsShown), nameof(Title), nameof(Detail), nameof(IsPast))]
+    private AlarmState _state = AlarmState.Quiet;
+
+    /// <summary>The signal that it looks at, or null while the channel is off.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Name), nameof(Color), nameof(Limit), nameof(IsWaiting), nameof(Title), nameof(ToolTipText))]
+    private LabSignal? _signal;
+
+    public bool IsOn => Definition.IsOn;
+
+    public string Name => Signal?.Name ?? Definition.Name;
+
+    public IBrush Color => Signal?.Color ?? Brushes.Transparent;
+
+    /// <summary>The channel is off, so the alarm waits for it.</summary>
+    public bool IsWaiting => Signal is null;
+
+    public string Limit => $"{(Definition.Kind == AlarmKind.Above ? "Above" : "Below")} {Written(Definition.Level)}";
+
+    /// <summary><see cref="Limit"/> in a sentence. The unit keeps its capitals.</summary>
+    public string LimitInText => char.ToLowerInvariant(Limit[0]) + Limit[1..];
+
+    public bool IsActive => State.IsActive;
+
+    /// <summary>It is over, and the user has not closed its notice.</summary>
+    public bool IsPast => IsShown && !IsActive;
+
+    /// <summary>Whether it was raised after the user closed its notice the last time.</summary>
+    public bool IsShown => State.Count > _seen;
+
+    /// <summary>The line of the notice.</summary>
+    public string Title => $"{Name} {(IsActive ? "is" : "was")} {LimitInText}";
+
+    public string Detail
+    {
+        get
+        {
+            if (State.RaisedAt is not { } raised) { return string.Empty; }
+            var extreme = $"{(Definition.Kind == AlarmKind.Above ? "Highest" : "Lowest")} {Written(State.Extreme)}";
+            var time = State.EndedAt is { } ended && ended.ToString("T") != raised.ToString("T") ? $"{raised:T} to {ended:T}" : IsActive ? $"since {raised:T}" : $"{raised:T}";
+            var times = State.Count - _seen;
+            return $"{extreme}  ·  {time}{(times > 1 ? $"  ·  {times.ToString("N0", CultureInfo.CurrentCulture)} times" : "")}";
+        }
+    }
+
+    public string ToolTipText => $"Alarm: {Name} {LimitInText}\n"
+        + (IsWaiting ? "It waits: the channel is off." : IsOn ? "Click to turn it off" : "It is off. Click to turn it on");
+
+    internal AlarmTask? Task { get; set; }
+
+    internal SignalKey TaskKey { get; set; }
+
+    /// <summary>The count of the tasks before this one. Each task starts at zero.</summary>
+    internal int CountBefore { get; set; }
+
+    /// <summary>Takes the state of the task. True when the signal went past the limit since the last time.</summary>
+    internal bool TakeState()
+    {
+        if (Task?.State is not { Count: > 0 } state) { return false; }
+        state = state with { Count = CountBefore + state.Count };
+        if (state == State) { return false; }
+        var isRaised = state.Count > State.Count;
+        State = state;
+        return isRaised;
+    }
+
+    internal void Close()
+    {
+        _seen = State.Count;
+        Task?.ForgetExtreme();
+        OnPropertyChanged(nameof(IsShown));
+        OnPropertyChanged(nameof(IsPast));
+        OnPropertyChanged(nameof(Detail));
+    }
+
+    internal void Forget()
+    {
+        _seen = 0;
+        State = AlarmState.Quiet;
+    }
+
+    private string Written(double value) => LabFormat.Value(value, Signal?.Unit ?? string.Empty);
+}
+
+/// <summary>
+/// The alarms of the app and the editor for one of them. An alarm looks at its signal during each stream,
+/// also while the panel of the lab is closed.
+/// </summary>
+/// <param name="post">Runs an action on the UI thread, for tests. The default is the dispatcher.</param>
+public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCollection<LabSignal> signals, Action<Action>? post = null) : ObservableObject
+{
+    private readonly Action<Action> _post = post ?? (action => Dispatcher.UIThread.Post(action));
+    private AlarmViewModel? _edited;
+    private int _isRefreshQueued;
+
+    public static IReadOnlyList<LabChoice<AlarmKind>> KindChoices { get; } =
+    [
+        new(AlarmKind.Above, "Above"),
+        new(AlarmKind.Below, "Below"),
+    ];
+
+    /// <summary>An alarm was added, changed or removed.</summary>
+    public event Action? Changed;
+
+    /// <summary>A signal went past its limit. On the UI thread.</summary>
+    public event Action<AlarmViewModel>? Raised;
+
+    /// <summary>The user closed the notice of an alarm, or the alarm is gone.</summary>
+    public event Action<AlarmViewModel>? Closed;
+
+    public ObservableCollection<AlarmViewModel> Alarms { get; } = [];
+
+    /// <summary>The alarms that the user has not seen, the newest first.</summary>
+    public ObservableCollection<AlarmViewModel> Notices { get; } = [];
+
+    /// <summary>The signals that an alarm can look at.</summary>
+    public ObservableCollection<LabSignal> Signals { get; } = signals;
+
+    public bool HasNotices => Notices.Count > 0;
+
+    /// <summary>Whether a signal is past its limit now.</summary>
+    public bool IsAnyActive => Notices.Any(a => a.IsActive);
+
+    public bool CanShow => Signals.Count > 0 || Alarms.Count > 0;
+
+    /// <summary>The editor shows in the place of the list, where there is no room for a flyout.</summary>
+    [ObservableProperty]
+    private bool _isEditorOpen;
+
+    [ObservableProperty]
+    private LabSignal? _editSignal;
+
+    [ObservableProperty]
+    private LabChoice<AlarmKind> _editKind = KindChoices[0];
+
+    [ObservableProperty]
+    private string _editLevel = string.Empty;
+
+    [ObservableProperty]
+    private string _editHysteresis = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasEditError))]
+    private string _editError = string.Empty;
+
+    /// <summary>Whether the editor changes an alarm, and does not make a new one.</summary>
+    [ObservableProperty]
+    private bool _isEditing;
+
+    public bool HasEditError => EditError.Length > 0;
+
+    public void Load(IEnumerable<AlarmDefinition> definitions)
+    {
+        foreach (var definition in definitions) { Alarms.Add(new AlarmViewModel(definition)); }
+        Sync();
+    }
+
+    /// <summary>The channels changed, or one has another name.</summary>
+    public void Sync()
+    {
+        foreach (var alarm in Alarms)
+        {
+            var signal = Signals.FirstOrDefault(s => s.Identity == alarm.Definition.Signal);
+            if (alarm.Signal != signal) { alarm.Signal = signal; }
+            if (signal is null || !alarm.IsOn) { Stop(alarm); }
+            else if (alarm.Task is null || alarm.TaskKey != signal.Key) { Start(alarm, signal.Key); }
+        }
+
+        OnPropertyChanged(nameof(CanShow));
+    }
+
+    /// <summary>A math channel has another name. Its alarms go with it.</summary>
+    public void Rename(SignalKey last, SignalKey next)
+    {
+        foreach (var alarm in Alarms.Where(a => a.Definition.Signal == last))
+        {
+            alarm.Definition = alarm.Definition with { Signal = next, Name = next.Name };
+        }
+    }
+
+    /// <summary>Looks if a signal has another key: the start of a run gives one after the user renamed the channel.</summary>
+    public void CheckKeys()
+    {
+        if (Alarms.Any(a => a.Task is not null && a.TaskKey != a.Signal?.Key)) { Sync(); }
+    }
+
+    /// <summary>The stream stopped: a signal without samples is not past its limit now.</summary>
+    public void EndRun()
+    {
+        engine.EndRun();
+        Refresh();
+    }
+
+    /// <summary>Takes what the worker thread found.</summary>
+    public void Refresh()
+    {
+        Interlocked.Exchange(ref _isRefreshQueued, 0);
+        foreach (var alarm in Alarms.ToList())
+        {
+            if (alarm.TakeState()) { Show(alarm); }
+        }
+
+        TellNotices();
+    }
+
+    /// <summary>Opens the editor for a new alarm on <paramref name="signal"/>.</summary>
+    public void BeginAdd(LabSignal? signal = null)
+    {
+        _edited = null;
+        IsEditing = false;
+        EditSignal = signal ?? Signals.FirstOrDefault();
+        EditKind = KindChoices[0];
+        EditLevel = EditHysteresis = string.Empty;
+        EditError = string.Empty;
+        IsEditorOpen = true;
+    }
+
+    /// <summary>Opens the editor for <paramref name="alarm"/>.</summary>
+    [RelayCommand]
+    private void BeginEdit(AlarmViewModel alarm)
+    {
+        _edited = alarm;
+        IsEditing = true;
+        // Null while the channel is off. Then the alarm stays on its channel, unless the user chooses another one.
+        EditSignal = alarm.Signal;
+        EditKind = KindChoices.First(c => c.Value == alarm.Definition.Kind);
+        EditLevel = alarm.Definition.Level.ToString("G10", CultureInfo.CurrentCulture);
+        EditHysteresis = alarm.Definition.Hysteresis == 0 ? string.Empty : alarm.Definition.Hysteresis.ToString("G10", CultureInfo.CurrentCulture);
+        EditError = string.Empty;
+        IsEditorOpen = true;
+    }
+
+    [RelayCommand]
+    private void AddNew() => BeginAdd();
+
+    [RelayCommand]
+    private void CloseEditor() => IsEditorOpen = false;
+
+    /// <summary>Saves what is in the editor. When it cannot, <see cref="EditError"/> says why and the editor stays.</summary>
+    [RelayCommand]
+    private void Save()
+    {
+        var (signal, name) = EditSignal is { } chosen ? (chosen.Identity, chosen.Name) : (_edited?.Definition.Signal, _edited?.Definition.Name);
+        if (signal is null || name is null)
+        {
+            EditError = "TURN ON THE CHANNEL FIRST";
+            return;
+        }
+
+        if (!TryRead(EditLevel, out var level))
+        {
+            EditError = "GIVE THE LEVEL AS A NUMBER";
+            return;
+        }
+
+        var hysteresis = 0.0;
+        if (!string.IsNullOrWhiteSpace(EditHysteresis) && (!TryRead(EditHysteresis, out hysteresis) || hysteresis < 0))
+        {
+            EditError = "GIVE THE HYSTERESIS AS A NUMBER, 0 OR MORE";
+            return;
+        }
+
+        var definition = new AlarmDefinition(signal.Value, name, EditKind.Value, level, hysteresis, _edited?.IsOn ?? true);
+        if (_edited is { } edited)
+        {
+            // It is another alarm now, so what the old one saw is over.
+            Stop(edited);
+            Dismiss(edited);
+            edited.Forget();
+            edited.Definition = definition;
+        }
+        else
+        {
+            // The editor stays on it: a second click must not add it again.
+            _edited = new AlarmViewModel(definition);
+            IsEditing = true;
+            Alarms.Add(_edited);
+        }
+
+        EditError = string.Empty;
+        IsEditorOpen = false;
+        Sync();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Removes the alarm that is in the editor.</summary>
+    [RelayCommand]
+    private void Delete()
+    {
+        IsEditorOpen = false;
+        if (_edited is not { } alarm) { return; }
+        _edited = null;
+        Stop(alarm);
+        Dismiss(alarm);
+        Alarms.Remove(alarm);
+        OnPropertyChanged(nameof(CanShow));
+        Changed?.Invoke();
+    }
+
+    [RelayCommand]
+    private void Toggle(AlarmViewModel alarm)
+    {
+        alarm.Definition = alarm.Definition with { IsOn = !alarm.IsOn };
+        if (!alarm.IsOn)
+        {
+            Stop(alarm);
+            Dismiss(alarm);
+        }
+
+        Sync();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Closes the notice of an alarm. The next time that the signal goes past the limit it comes again.</summary>
+    [RelayCommand]
+    private void Dismiss(AlarmViewModel alarm)
+    {
+        alarm.Close();
+        Notices.Remove(alarm);
+        Closed?.Invoke(alarm);
+        TellNotices();
+    }
+
+    [RelayCommand]
+    private void DismissAll()
+    {
+        foreach (var alarm in Notices.ToList()) { Dismiss(alarm); }
+    }
+
+    partial void OnEditLevelChanged(string value) => EditError = string.Empty;
+
+    partial void OnEditHysteresisChanged(string value) => EditError = string.Empty;
+
+    private void Start(AlarmViewModel alarm, SignalKey key)
+    {
+        Stop(alarm);
+        alarm.CountBefore = alarm.State.Count;
+        alarm.TaskKey = key;
+        alarm.Task = new AlarmTask(key, new AlarmDetector(alarm.Definition.Kind, alarm.Definition.Level, alarm.Definition.Hysteresis,
+            alarm.IsShown ? alarm.State.Extreme : double.NaN), QueueRefresh);
+        engine.Add(alarm.Task);
+    }
+
+    private void Stop(AlarmViewModel alarm)
+    {
+        if (alarm.Task is not { } task) { return; }
+        task.EndRun();
+        if (alarm.TakeState()) { Show(alarm); }
+        engine.Remove(task);
+        alarm.Task = null;
+        TellNotices();
+    }
+
+    private void Show(AlarmViewModel alarm)
+    {
+        if (!Notices.Contains(alarm)) { Notices.Insert(0, alarm); }
+        Raised?.Invoke(alarm);
+    }
+
+    private void TellNotices()
+    {
+        OnPropertyChanged(nameof(HasNotices));
+        OnPropertyChanged(nameof(IsAnyActive));
+    }
+
+    private void QueueRefresh()
+    {
+        // One is enough, however many alarms change before the UI thread comes to it.
+        if (Interlocked.Exchange(ref _isRefreshQueued, 1) == 0) { _post(Refresh); }
+    }
+
+    private static bool TryRead(string text, out double value) =>
+        double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out value) && double.IsFinite(value);
+}
