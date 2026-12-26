@@ -83,6 +83,9 @@ Four rules hold the design together:
   those has frequencies that are not in the signal.
 - The spectrum is the mean of frames that overlap by a half (the method of Welch). A frame never goes
   across a gap. When no part without a gap is long enough, the frames are shorter.
+- On the phone the lab takes the place of the plot in the session viewer, and looks at the part that the
+  plot showed.
+
 - A bin has the same frequency in each frame. So when the sample rate changes in the part, the spectrum is of
   the rate that most of the samples have, and the lab says how many samples are left out.
 - When a part has more samples than the lab reads, a line in the lab says which ones are in the result.
