@@ -16,8 +16,8 @@ public sealed class NewestMigrationModelTests
     [Fact]
     public void The_newest_migration_has_the_columns_of_the_snapshot()
     {
-        var options = new DbContextOptionsBuilder<LoggingContext>().UseSqlite("Data Source=:memory:").Options;
-        using var context = new LoggingContext(options);
+        // Only the models are read, so no database is opened.
+        using var context = TestDatabase.Contexts("not-opened.db").CreateDbContext();
         var migrations = context.GetService<IMigrationsAssembly>();
         var newest = migrations.CreateMigration(migrations.Migrations.Last().Value, context.Database.ProviderName!);
 
