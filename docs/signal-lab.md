@@ -4,6 +4,10 @@ The signal lab lets a user examine a signal in the app: spectrum, histogram, sta
 channels, cursors, triggered capture and alarms. This document says how it works, what it must
 achieve, and what was measured. The pass criteria were written before the code.
 
+For a person who uses it: [the user guide](signal-lab-guide.md). To try it on a board:
+[a test of 15 minutes](signal-lab-board-test.md). Not built yet, and waiting for a decision:
+[math channels in a recording](signal-lab-recorded-math.md).
+
 ## How it fits in the app
 
 ```mermaid
@@ -136,6 +140,36 @@ Four rules hold the design together:
   when there are two or more.
 - **A math channel is not recorded.** The recording keeps the real channels, and the app can compute the
   math channel again from them. A wrong formula can then be corrected after the test. The UI says this.
+
+#### Why a math channel has one device
+
+A difference between two boards would look correct and be wrong, for two reasons that the app cannot see:
+
+- **The start.** The first sample of a board gets the clock of the computer when its message arrives. Each later
+  sample is counted from there with the clock of the board. So the two time axes differ by the difference of the
+  two arrival times. Over USB that is some milliseconds. Over WiFi it can be much more.
+- **The drift.** Nothing aligns the two clocks after the start. Two crystals that differ by 50 parts in a million
+  are 3 ms apart after a minute and 180 ms after an hour. (50 is an example. It was not measured on two boards.)
+
+What that does to a difference of two equal sines of amplitude A and frequency f, with an error t in the time:
+the result is not 0, it is a sine of amplitude `2 A sin(pi f t)`.
+
+| Signal | 1 ms | 5 ms | 50 ms |
+| --- | --- | --- | --- |
+| 0.1 Hz | 0.06 % | 0.3 % | 3 % |
+| 1 Hz | 0.6 % | 3 % | 31 % |
+| 50 Hz | 31 % | 141 % | 200 % |
+
+So it is useful only for signals that change in seconds, such as temperatures.
+
+To do it correctly, one of these is necessary:
+
+1. Both boards see one shared edge at the start and again at the end. The app finds it in each stream and
+   corrects the start and the drift. This needs a wire and no change of the firmware.
+2. The boards share a clock or a start signal. This needs the firmware and the hardware.
+
+Then the samples of one board are interpolated at the times of the other one, because the boards do not
+sample at the same moments.
 
 ### What was there before
 
