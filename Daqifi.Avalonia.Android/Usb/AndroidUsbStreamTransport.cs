@@ -41,11 +41,6 @@ public sealed class AndroidUsbStreamTransport : IStreamTransport
     private const int SetControlLineState = 0x22;
     private const int DtrRtsAsserted = 0x0003; // bit0 = DTR, bit1 = RTS
 
-    // Per-call bulk-IN timeout. The Core StreamMessageConsumer treats a 0-byte read as
-    // "no data, wait briefly" (not EOF), so a finite timeout that returns 0 on no-data
-    // keeps its read loop responsive without blocking teardown.
-    private const int BulkReadTimeoutMs = 200;
-    private const int BulkWriteTimeoutMs = 2000;
     private const int ControlTransferTimeoutMs = 2000;
 
     private readonly UsbManager _manager;
@@ -57,7 +52,7 @@ public sealed class AndroidUsbStreamTransport : IStreamTransport
     private UsbEndpoint? _bulkIn;
     private UsbEndpoint? _bulkOut;
     private UsbCdcStream? _stream;
-    private bool _connected;
+    private volatile bool _connected; // the reader or the writer clears it when the board goes away
     private bool _disposed;
 
     /// <summary>
@@ -111,6 +106,9 @@ public sealed class AndroidUsbStreamTransport : IStreamTransport
             return;
         }
 
+        // After a lost link the dead connection stays open until here or a disconnect.
+        SafeTeardown();
+
         try
         {
             // Locate the CDC DATA interface + its bulk IN/OUT endpoints, and the
@@ -144,7 +142,12 @@ public sealed class AndroidUsbStreamTransport : IStreamTransport
 
             AssertDtr(connection);
 
-            _stream = new UsbCdcStream(connection, _bulkIn, _bulkOut);
+            var (bulkIn, bulkOut) = (_bulkIn, _bulkOut);
+            _stream = new UsbCdcStream(
+                (buffer, offset, count, timeoutMs) => connection.BulkTransfer(bulkIn, buffer, offset, count, timeoutMs),
+                (buffer, offset, count, timeoutMs) => connection.BulkTransfer(bulkOut, buffer, offset, count, timeoutMs),
+                IsDeviceAttached,
+                OnLinkLost);
             _connected = true;
             L("transport connected");
             OnStatusChanged(true, null);
@@ -173,13 +176,38 @@ public sealed class AndroidUsbStreamTransport : IStreamTransport
 
     private void DisconnectCore()
     {
+        // After a lost link the connection is still open, and the loss is already reported.
+        var wasConnected = _connected;
+        SafeTeardown();
+        if (wasConnected)
+        {
+            OnStatusChanged(false, null);
+        }
+    }
+
+    /// <summary>
+    /// True while Android lists the device. A board that was unplugged and plugged in again, or that
+    /// restarted, gets a new device name, so this is false for the device that this transport opened.
+    /// </summary>
+    private bool IsDeviceAttached() =>
+        _manager.DeviceList is not { } devices || devices.ContainsKey(_device.DeviceName);
+
+    /// <summary>
+    /// The board is gone (the cable is out). Reads as closed first and then says so, which is how
+    /// Core learns of a lost connection. The USB connection stays open: this runs on Core's reader
+    /// or writer thread, and the other one can be in a transfer on it. The disconnect that follows
+    /// stops both and closes it.
+    /// </summary>
+    private void OnLinkLost(Exception error)
+    {
         if (!_connected)
         {
             return;
         }
 
-        SafeTeardown();
-        OnStatusChanged(false, null);
+        _connected = false;
+        L($"link lost: {error.Message}");
+        OnStatusChanged(false, error);
     }
 
     /// <inheritdoc />
@@ -306,6 +334,7 @@ public sealed class AndroidUsbStreamTransport : IStreamTransport
     private void SafeTeardown()
     {
         _connected = false;
+        _stream?.Dispose(); // ends an SD card read that still waits
         _stream = null;
 
         var connection = _connection;
@@ -352,72 +381,5 @@ public sealed class AndroidUsbStreamTransport : IStreamTransport
         {
             throw new ObjectDisposedException(nameof(AndroidUsbStreamTransport));
         }
-    }
-
-    /// <summary>
-    /// A <see cref="Stream"/> adapter over the CDC bulk endpoints. Reads drain the bulk-IN
-    /// endpoint; writes push to the bulk-OUT endpoint. A read that times out with no data
-    /// returns 0 (the Core consumer treats that as "wait", not EOF).
-    /// </summary>
-    private sealed class UsbCdcStream : Stream
-    {
-        private readonly UsbDeviceConnection _connection;
-        private readonly UsbEndpoint _in;
-        private readonly UsbEndpoint _out;
-
-        public UsbCdcStream(UsbDeviceConnection connection, UsbEndpoint bulkIn, UsbEndpoint bulkOut)
-        {
-            _connection = connection;
-            _in = bulkIn;
-            _out = bulkOut;
-        }
-
-        public override bool CanRead => true;
-        public override bool CanWrite => true;
-        public override bool CanSeek => false;
-        public override long Length => throw new NotSupportedException();
-        public override long Position
-        {
-            get => throw new NotSupportedException();
-            set => throw new NotSupportedException();
-        }
-
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            ArgumentNullException.ThrowIfNull(buffer);
-            var transferred = _connection.BulkTransfer(_in, buffer, offset, count, BulkReadTimeoutMs);
-            // Negative => timeout / no data / transient error: report 0 so the consumer waits
-            // and retries rather than treating it as end-of-stream.
-            return transferred > 0 ? transferred : 0;
-        }
-
-        public override void Write(byte[] buffer, int offset, int count)
-        {
-            ArgumentNullException.ThrowIfNull(buffer);
-
-            // Bulk writes can transfer partially; loop until the whole slice is sent.
-            var remaining = count;
-            var position = offset;
-            while (remaining > 0)
-            {
-                var transferred = _connection.BulkTransfer(_out, buffer, position, remaining, BulkWriteTimeoutMs);
-                if (transferred <= 0)
-                {
-                    throw new IOException(
-                        $"USB bulk-OUT transfer failed (returned {transferred}) with {remaining} of {count} bytes unsent.");
-                }
-
-                position += transferred;
-                remaining -= transferred;
-            }
-        }
-
-        public override void Flush()
-        {
-            // Bulk transfers are issued synchronously in Write; nothing is buffered here.
-        }
-
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
     }
 }
