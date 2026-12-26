@@ -109,7 +109,7 @@ public sealed class CaptureLibrary(string folder)
         var header = JsonSerializer.Deserialize(reader.ReadString(), CaptureJson.Default.KeptCaptureHeader);
         // A later version of the app can write a file that this one does not know.
         return header is { Version: Version, Signals.Count: > 0 } && header.Counts?.Count == header.Signals.Count
-            && header.Counts.All(c => c is >= 2 and <= MostSamples)
+            && header.Counts.All(c => c is >= 1 and <= MostSamples)
             && header.TriggerTicks >= 0 && header.TriggerTicks <= DateTime.MaxValue.Ticks
             ? header
             : throw new InvalidDataException("The header is not one of this version.");

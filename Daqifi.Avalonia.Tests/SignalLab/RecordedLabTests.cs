@@ -98,7 +98,7 @@ public sealed class RecordedLabTests : IDisposable
     [Fact]
     public async Task Lab_ReadsOnce_AndComputesAgainForAnotherSetting()
     {
-        var recording = new FakeRecording(Signals.Sine(10_000, Rate, 50, 2));
+        var recording = new ArrayRecording(Signals.Sine(10_000, Rate, 50, 2));
         var lab = Lab(recording);
         lab.SetRange(T0, T0 + 5 * TimeSpan.TicksPerSecond);
         await lab.Work;
@@ -128,7 +128,7 @@ public sealed class RecordedLabTests : IDisposable
     [Fact]
     public async Task Lab_ReadsOnlyTheLastRange()
     {
-        var recording = new FakeRecording(Signals.Sine(10_000, Rate, 50, 2));
+        var recording = new ArrayRecording(Signals.Sine(10_000, Rate, 50, 2));
         var lab = Lab(recording);
         lab.IsOpen = true;
         for (var n = 1; n <= 50; n++) { lab.SetRange(T0, T0 + n * TimeSpan.TicksPerSecond / 10); }
@@ -140,7 +140,7 @@ public sealed class RecordedLabTests : IDisposable
     [Fact]
     public async Task Lab_SaysWhyThereIsNothing()
     {
-        var lab = Lab(new FakeRecording(new double[1000]));
+        var lab = Lab(new ArrayRecording(new double[1000]));
         lab.IsOpen = true;
         lab.SetRange(T0, T0 + TimeSpan.TicksPerSecond / 10);
         await lab.Work;
@@ -155,19 +155,19 @@ public sealed class RecordedLabTests : IDisposable
     [Fact]
     public async Task Lab_ForgetsTheOldRecording_AndKeepsTheChannel()
     {
-        var lab = Lab(new FakeRecording(Signals.Sine(5000, Rate, 50, 2)));
+        var lab = Lab(new ArrayRecording(Signals.Sine(5000, Rate, 50, 2)));
         lab.SelectedSignal = lab.Signals[1];
         lab.IsOpen = true;
         lab.SetRange(T0, T0 + TimeSpan.TicksPerSecond);
         await lab.Work;
         Assert.True(lab.Spectrum.HasResult);
-        lab.SetRecording(new FakeRecording([1]), Channels());
+        lab.SetRecording(new ArrayRecording([1]), Channels());
         Assert.Equal("AI1", lab.SelectedSignal!.Name);
         Assert.False(lab.Spectrum.HasResult);
         Assert.Empty(lab.Range);
         lab.SetRecording(null, []);
         Assert.False(lab.HasSignal);
-        lab.SetRecording(new FakeRecording([1]), Channels());
+        lab.SetRecording(new ArrayRecording([1]), Channels());
         Assert.Equal("AI1", lab.SelectedSignal!.Name);
     }
 
@@ -187,7 +187,7 @@ public sealed class RecordedLabTests : IDisposable
         Assert.False(samples.IsCut);
 
         var (values, ticks) = (new List<double>(), new List<long>());
-        recording.ReadAsExport(Key, from, to, 100, values, ticks, CancellationToken.None);
+        recording.ReadAsExport(Key, from, to, 100, (at, value) => { ticks.Add(at); values.Add(value); }, CancellationToken.None);
         Assert.Equal(samples.Values, values);
         Assert.Equal(samples.Ticks, ticks);
 
@@ -195,6 +195,44 @@ public sealed class RecordedLabTests : IDisposable
         Assert.Equal([10, 11, 12, 13], cut.Values);
         Assert.True(cut.IsCut);
         Assert.Empty(recording.Read(new SignalKey("SN1", "AI7"), from, to, 100, CancellationToken.None)!.Values);
+
+        // The one that is not a number is next after these. It is no sample, so it must not hide that there are more.
+        cut = recording.Read(Key, from, to, 5, CancellationToken.None)!;
+        Assert.Equal([10, 11, 12, 13, 14], cut.Values);
+        Assert.True(cut.IsCut);
+        values.Clear();
+        recording.ReadAsExport(Key, from, to, 6, (_, value) => values.Add(value), CancellationToken.None);
+        Assert.Equal([10, 11, 12, 13, 14, 16], values);
+    }
+
+    /// <summary>A long part comes in blocks, with no sample lost or twice at the border of two blocks.</summary>
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1, 1)]
+    [InlineData(DatabaseRecording.BlockSize, 1)]
+    [InlineData(DatabaseRecording.BlockSize + 1, 2)]
+    [InlineData(2 * DatabaseRecording.BlockSize + 7, 3)]
+    public void Database_GivesAllSamplesOfAPart_InBlocks(int count, int blocks)
+    {
+        var path = Path.Combine(_folder, "DAQiFiDatabase.db");
+        Seed(path);
+        using (var connection = new SqliteConnection(TestDatabase.ConnectionString(path)))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 140000) " +
+                "INSERT INTO Samples (LoggingSessionID, ChannelName, DeviceName, DeviceSerialNo, Color, Type, Value, TimestampTicks) " +
+                $"SELECT 1, 'AI5', 'Nq1', 'SN1', '#FFD32F2F', 1, i, {T0} + i * 10 FROM n";
+            command.ExecuteNonQuery();
+        }
+
+        var recording = new DatabaseRecording(new LoggingSession(1, "Session").AsStored(path), TestDatabase.Contexts(path));
+        var taken = new List<RecordedSamples>();
+        Assert.True(recording.ReadAll(new SignalKey("SN1", "AI5"), T0, T0 + count * 10L - 1, taken.Add, CancellationToken.None));
+        Assert.Equal(blocks, taken.Count);
+        Assert.Equal(Enumerable.Range(0, count).Select(i => (double)i), taken.SelectMany(b => b.Values));
+        Assert.Equal(Enumerable.Range(0, count).Select(i => T0 + i * 10L), taken.SelectMany(b => b.Ticks));
     }
 
     [Fact]
@@ -241,8 +279,8 @@ public sealed class RecordedLabTests : IDisposable
     {
         var values = new double[RecordedLabViewModel.MostSamples + 5000];
         values[^10] = 9;
-        var lab = Lab(new FakeRecording(values));
-        lab.IsSpectrum = false;
+        var lab = Lab(new ArrayRecording(values));
+        lab.IsHistogram = true;
         lab.IsOpen = true;
         var end = T0 + values.Length * TimeSpan.TicksPerMillisecond;
         lab.SetRange(T0, end);
@@ -254,7 +292,7 @@ public sealed class RecordedLabTests : IDisposable
         await lab.Work;
         Assert.StartsWith("This is only the first 1048.6 s of the part.", lab.Warning);
 
-        lab.IsSpectrum = false;
+        lab.IsHistogram = true;
         lab.SetRange(end - 6000 * TimeSpan.TicksPerMillisecond, end);
         await lab.Work;
         Assert.Equal("9.000 V", lab.Histogram.Maximum);
@@ -287,27 +325,10 @@ public sealed class RecordedLabTests : IDisposable
     /// <summary>The results come on the thread that computes them: the tests wait for it.</summary>
     private static RecordedLabViewModel Lab(IRecording recording)
     {
-        var lab = new RecordedLabViewModel(action => action());
+        var lab = new RecordedLabViewModel(action => action(), new CaptureLibrary(Path.Combine(Path.GetTempPath(), "no-captures")));
         lab.SetRecording(recording, Channels());
         return lab;
     }
 
     private static long[] Times(int count) => [.. Enumerable.Range(0, count).Select(n => T0 + n * TimeSpan.TicksPerMillisecond)];
-
-    private sealed class FakeRecording(double[] values) : IRecording
-    {
-        private int _reads;
-
-        public int Reads => _reads;
-
-        public RecordedSamples? Read(SignalKey signal, long fromTicks, long toTicks, int most, CancellationToken cancellationToken)
-        {
-            Interlocked.Increment(ref _reads);
-            var ticks = Times(values.Length);
-            var at = Enumerable.Range(0, values.Length).Where(n => ticks[n] >= fromTicks && ticks[n] <= toTicks).ToArray();
-            var isCut = at.Length > most;
-            if (isCut) { at = at[..most]; }
-            return new RecordedSamples([.. at.Select(n => values[n])], [.. at.Select(n => ticks[n])], isCut);
-        }
-    }
 }
