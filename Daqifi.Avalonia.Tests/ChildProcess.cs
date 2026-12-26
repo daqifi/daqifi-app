@@ -10,6 +10,7 @@ internal static class ChildProcess
 
     /// <summary>Records without an end into the database file of the next argument (<c>ChunkedRecordingWriteTests</c>).</summary>
     public const string RecordInChunks = "record-in-chunks";
+    public const string ConvertRecording = "convert-recording";
 
     /// <param name="probe">The probe name, one of the constants here.</param>
     /// <param name="workingDirectory">The folder the child starts in.</param>
