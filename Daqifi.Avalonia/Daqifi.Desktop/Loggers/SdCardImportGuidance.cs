@@ -48,6 +48,10 @@ internal static class SdCardImportGuidance
     internal const string NaNReadingsLeftOut =
         "Some readings in the log were NaN (they had no numeric value) and were left out.";
 
+    /// <summary>The new session has all samples of the earlier one (#1209).</summary>
+    internal const string IncompleteImportReplaced =
+        "The earlier incomplete import of this log was removed.";
+
     /// <summary>A CSV export that was sorted, edited or joined after the export.</summary>
     internal const string RowsGoBackInTime =
         "Some rows of the file have an earlier time than the row before them. The app kept the times of "

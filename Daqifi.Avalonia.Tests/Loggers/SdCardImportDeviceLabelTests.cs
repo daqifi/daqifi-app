@@ -57,6 +57,10 @@ public sealed class SdCardImportDeviceLabelTests : IDisposable
         Assert.Equal(expected, RowOf(result.Session.ID).DeviceLabel);
         // The object that goes to the session list, too.
         Assert.Equal(expected, Assert.Single(result.Session.DeviceMetadata).ShownLabel);
+        // And the log it came from, so that a complete import can replace an incomplete one (#1209).
+        using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
+        var stored = context.Sessions.AsNoTracking().Single(s => s.ID == result.Session.ID);
+        Assert.Equal((Serial, FileName), (stored.SourceDeviceSerial, stored.SourceLogPath));
     }
 
     /// <summary>A disconnect during the download can take the name from the device object.</summary>

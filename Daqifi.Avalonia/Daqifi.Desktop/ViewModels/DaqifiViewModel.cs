@@ -593,6 +593,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                     // Database logging
                     DbLogger = new DatabaseLogger(GetLoggingContextFactory());
                     DbLogger.RecordingGone += LoggedData.OnPlottedRecordingGone;
+                    LoggingManager.Instance.RecordingReplaced += LoggedData.OnRecordingReplaced;
                     LoggingManager.Instance.AddLogger(DbLogger);
 
                     // Device Logs View Model
@@ -3234,6 +3235,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         // e.g. in non-window-init construction paths.)
         ConnectionManager.Instance.PropertyChanged -= UpdateUi;
         LoggingManager.Instance.PropertyChanged -= UpdateUi;
+        LoggingManager.Instance.RecordingReplaced -= LoggedData.OnRecordingReplaced;
         if (Plotter != null) { Plotter.PropertyChanged -= OnPlotChanged; }
         UnwatchChannelDirections();
         AbstractChannel.ScaleResultsRejected -= OnScaleResultsRejected;
