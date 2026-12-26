@@ -342,7 +342,8 @@ public sealed class QuitDuringRunTests : IDisposable
     /// </summary>
     private async Task<Task> AFirmwareUpdateIsWriting(string serial)
     {
-        var transport = new CapturingTransport();
+        // It answers that it does not stream, which the update asks before it writes.
+        var transport = ScriptedReplyTransport.Board(null);
         var core = new TestCoreDevice("core", transport, NullLogger.Instance);
         core.Connect();
         var device = new SerialStreamingDevice("COM-TEST-QUIT", core) { DeviceSerialNo = serial };
