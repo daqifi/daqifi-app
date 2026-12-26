@@ -112,7 +112,9 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
 /// also while the panel of the lab is closed.
 /// </summary>
 /// <param name="post">Runs an action on the UI thread, for tests. The default is the dispatcher.</param>
-public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCollection<LabSignal> signals, Action<Action>? post = null) : ObservableObject
+/// <param name="signaling">The sound and the notification of the system, or null for none.</param>
+public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCollection<LabSignal> signals, Action<Action>? post = null,
+    AlarmSignalsViewModel? signaling = null) : ObservableObject
 {
     private readonly Action<Action> _post = post ?? (action => Dispatcher.UIThread.Post(action));
     private AlarmViewModel? _edited;
@@ -134,6 +136,9 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     public event Action<AlarmViewModel>? Closed;
 
     public ObservableCollection<AlarmViewModel> Alarms { get; } = [];
+
+    /// <summary>What the alarms do outside of the app.</summary>
+    public AlarmSignalsViewModel Signaling { get; } = signaling ?? new AlarmSignalsViewModel();
 
     /// <summary>The alarms that the user has not seen, the newest first.</summary>
     public ObservableCollection<AlarmViewModel> Notices { get; } = [];
@@ -289,8 +294,7 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
         if (_edited is { } edited)
         {
             // It is another alarm now, so what the old one saw is over.
-            Stop(edited);
-            Dismiss(edited);
+            Drop(edited);
             edited.Forget();
             edited.Definition = definition;
         }
@@ -315,8 +319,7 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
         IsEditorOpen = false;
         if (_edited is not { } alarm) { return; }
         _edited = null;
-        Stop(alarm);
-        Dismiss(alarm);
+        Drop(alarm);
         Alarms.Remove(alarm);
         OnPropertyChanged(nameof(CanShow));
         Changed?.Invoke();
@@ -326,11 +329,7 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     private void Toggle(AlarmViewModel alarm)
     {
         alarm.Definition = alarm.Definition with { IsOn = !alarm.IsOn };
-        if (!alarm.IsOn)
-        {
-            Stop(alarm);
-            Dismiss(alarm);
-        }
+        if (!alarm.IsOn) { Drop(alarm); }
 
         Sync();
         Changed?.Invoke();
@@ -342,6 +341,7 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     {
         alarm.Close();
         Notices.Remove(alarm);
+        Signaling.Close(alarm);
         Closed?.Invoke(alarm);
         TellNotices();
     }
@@ -368,18 +368,33 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
 
     private void Stop(AlarmViewModel alarm)
     {
-        if (alarm.Task is not { } task) { return; }
+        if (End(alarm)) { Show(alarm); }
+        TellNotices();
+    }
+
+    /// <summary>The user turned the alarm off, changed it or removed it. What its last samples did is not news: no notice, and no sound.</summary>
+    private void Drop(AlarmViewModel alarm)
+    {
+        End(alarm);
+        Dismiss(alarm);
+    }
+
+    /// <summary>Ends the task of the alarm. True when its last samples raised the alarm.</summary>
+    private bool End(AlarmViewModel alarm)
+    {
+        if (alarm.Task is not { } task) { return false; }
         task.EndRun();
-        if (alarm.TakeState()) { Show(alarm); }
+        var isRaised = alarm.TakeState();
         engine.Remove(task);
         alarm.Task = null;
-        TellNotices();
+        return isRaised;
     }
 
     private void Show(AlarmViewModel alarm)
     {
         if (!Notices.Contains(alarm)) { Notices.Insert(0, alarm); }
         Raised?.Invoke(alarm);
+        Signaling.Raise(alarm);
     }
 
     private void TellNotices()

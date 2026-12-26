@@ -24,6 +24,8 @@ internal static partial class HeadlessBench
     /// <summary>Two recordings of the signals: one that the plot holds in full, and one that is too long for that.</summary>
     private static (int Sessions, long Samples) SeedSignalLabLook(LoggingContext db, DateTime start)
     {
+        // Here, because the app is not built yet: the alarms show a switch only for what is registered.
+        AlarmSignaler.Current = LookSignaler;
         const int Channels = 3;
         string[] colors = ["#FFEF5350", "#FF1E88E5", "#FF43A047"];
         var samples = 0L;
@@ -38,6 +40,31 @@ internal static partial class HeadlessBench
         }
 
         return (2, samples);
+    }
+
+    /// <summary>In the place of the platform. The rig makes no sound.</summary>
+    private static readonly SilentSignaler LookSignaler = new();
+
+    private sealed class SilentSignaler : IAlarmSignaler
+    {
+        public int Sounds { get; set; }
+        public int Notifications { get; set; }
+        public bool IsAllowed { get; set; } = true;
+        public bool CanPlaySound => true;
+        public bool CanNotify => true;
+        public bool IsAppInFront => false;
+        // The longest texts of the platforms.
+        public string NotificationHint => "The notification comes while the app is not on the screen. iOS stops the stream about 30 s after you leave the app, and then no alarm comes.";
+        public string RefusedText => "Allow the notifications of DAQiFi, and its category \"Alarms\", in the Android settings. Then turn this on again.";
+        public void PlaySound() => Sounds++;
+        public Task<bool> AskToNotifyAsync() => Task.FromResult(IsAllowed);
+        public void Withdraw(int id) => Notifications--;
+
+        public void Notify(int id, string title, string text, bool withSound)
+        {
+            Notifications++;
+            if (withSound) { Sounds++; }
+        }
     }
 
     private static double LookValue(int channel, long frame)
@@ -72,6 +99,7 @@ internal static partial class HeadlessBench
             lab.Alarms.DeleteCommand.Execute(null);
         }
 
+        TurnSignalsOff(lab.Alarms.Signaling);
         while (lab.Math.Channels.Count > 0)
         {
             lab.Math.BeginEdit(lab.Math.Channels[0]);
@@ -294,7 +322,7 @@ internal static partial class HeadlessBench
             alarms.SaveCommand.Execute(null);
             PumpFor(TimeSpan.FromMilliseconds(300));
             Capture(form, "lab-phone-alarm-list");
-            form.Close();
+            CheckAlarmSwitchesOnPhone(host, view, form, alarms);
             Feed(9000, 9600);
             var hasAlarm = PumpUntil(() => alarms.HasNotices, TimeSpan.FromSeconds(5));
             host.Width = 384;
@@ -479,9 +507,94 @@ internal static partial class HeadlessBench
         Capture(main, "lab-11-alarm-past");
         Step(1, "LAB-LOOK", "alarm", hasRefused && isActive && isPast && alarms.Notices.Count == 1 && shell.NotificationCount == before + 1,
             $"refused a text as the level: {hasRefused}; \"{title}\", then \"{alarms.Notices.FirstOrDefault()?.Title}\"; {alarms.Notices.Count} notice, {shell.NotificationCount - before} in the bell", shot ?? form, 0);
+        CheckAlarmSwitches(main, alarms);
         shell.NotificationList[^1].Dismiss?.Execute(null);
         Pump();
         Step(1, "LAB-LOOK", "alarm-dismiss", !alarms.HasNotices && shell.NotificationCount == before, "closed in the bell: it is gone from the graph too", null, 0);
+    }
+
+    /// <summary>The sound and the notification: off at first, on with a click, and off again when the system refuses.</summary>
+    private static void CheckAlarmSwitches(Window main, AlarmsViewModel alarms)
+    {
+        var signaling = alarms.Signaling;
+        var wereOff = !signaling.IsSoundOn && !signaling.IsNotificationOn && LookSignaler is { Sounds: 0, Notifications: 0 };
+        Press(main, "AlarmSound");
+        Press(main, "AlarmNotification");
+        var example = LookSignaler.Sounds;
+        var hasSignal = PumpUntil(() => LookSignaler is { Sounds: > 1, Notifications: 1 }, TimeSpan.FromSeconds(15));
+        Step(1, "LAB-LOOK", "alarm-signals", wereOff && example == 1 && hasSignal,
+            $"off at first: {wereOff}; {example} sound when it goes on; then {LookSignaler.Sounds - example} sound and {LookSignaler.Notifications} notification", Capture(main, "lab-15-alarm-signals"), 0);
+        LookSignaler.IsAllowed = false;
+        Press(main, "AlarmNotification");
+        Press(main, "AlarmNotification");
+        PumpUntil(() => signaling.HasProblem, TimeSpan.FromSeconds(5));
+        Capture(main, "lab-15-alarm-refused");
+        (main.Width, main.Height) = (main.MinWidth, main.MinHeight);
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        Step(1, "LAB-LOOK", "alarm-refused", !signaling.IsNotificationOn && signaling.HasProblem, signaling.Problem, Capture(main, "lab-15-alarm-refused-smallest"), 0);
+        (main.Width, main.Height) = (1440, 900);
+        LookSignaler.IsAllowed = true;
+        TurnSignalsOff(signaling);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+    }
+
+    private static void CheckAlarmSwitchesOnPhone(Window host, MobileShellView view, Window form, AlarmsViewModel alarms)
+    {
+        var signaling = alarms.Signaling;
+        TurnSignalsOff(signaling);
+        LookSignaler.IsAllowed = false;
+        signaling.ToggleNotificationCommand.Execute(null);
+        PumpUntil(() => signaling.HasProblem, TimeSpan.FromSeconds(5));
+        PumpFor(TimeSpan.FromMilliseconds(200));
+        Capture(form, "lab-phone-alarm-refused");
+        LookSignaler.IsAllowed = true;
+        signaling.ToggleNotificationCommand.Execute(null);
+        signaling.ToggleSoundCommand.Execute(null);
+        PumpFor(TimeSpan.FromMilliseconds(200));
+        Capture(form, "lab-phone-alarm-signals");
+        form.Close();
+
+        // The flyout itself, with a long list, also where the phone has the least height.
+        for (var i = 0; i < 5; i++)
+        {
+            alarms.BeginAdd(alarms.Signals[1]);
+            alarms.EditLevel = "90";
+            alarms.SaveCommand.Execute(null);
+        }
+
+        var bell = view.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AlarmsPill");
+        foreach (var (width, height, name) in new[] { (384, 800, "upright"), (820, 360, "side"), (320, 568, "small") })
+        {
+            (host.Width, host.Height) = (width, height);
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            bell.Flyout!.ShowAt(bell);
+            PumpFor(TimeSpan.FromMilliseconds(400));
+            var content = (Control)((Flyout)bell.Flyout).Content!;
+            var add = content.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetAutomationId(b) == "AddAlarm");
+            add.BringIntoView();
+            PumpFor(TimeSpan.FromMilliseconds(200));
+            var root = TopLevel.GetTopLevel(content)!;
+            var place = new Rect(add.Bounds.Size).TransformToAABB(add.TransformToVisual(root)!.Value);
+            Step(1, "LAB-LOOK", $"phone-alarm-flyout-{name}", new Rect(root.Bounds.Size).Contains(place),
+                $"{width} x {height}: the last button is at {place} of {root.Bounds.Size}", CaptureVisual(content, $"lab-phone-alarm-flyout-{name}"), 0);
+            Capture(host, $"lab-phone-alarm-flyout-host-{name}");
+            bell.Flyout.Hide();
+        }
+
+        while (alarms.Alarms.Count > 1)
+        {
+            alarms.BeginEditCommand.Execute(alarms.Alarms[^1]);
+            alarms.DeleteCommand.Execute(null);
+        }
+
+        TurnSignalsOff(signaling);
+        (LookSignaler.Sounds, LookSignaler.Notifications) = (0, 0);
+    }
+
+    private static void TurnSignalsOff(AlarmSignalsViewModel signaling)
+    {
+        if (signaling.IsSoundOn) { signaling.ToggleSoundCommand.Execute(null); }
+        if (signaling.IsNotificationOn) { signaling.ToggleNotificationCommand.Execute(null); }
     }
 
     /// <summary>The cursors on a recording: exact numbers for the short one, and estimates that say so for the long one.</summary>
