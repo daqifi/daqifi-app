@@ -24,6 +24,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
         new JsonSerializerOptions(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } })!;
 
     public static TheoryData<int, string> Spectra => Rows(Reference.Spectra, r => $"{r.Name}, {r.Signal}, {r.Window} {r.Length}");
+    public static TheoryData<int, string> Purity => Rows(Reference.Purity, r => $"{r.Name}, {r.Signal}, {r.Window} {r.Length}");
     public static TheoryData<int, string> Sweeps => Rows(Reference.Sweeps, r => $"{r.Window} {r.Name}");
     public static TheoryData<int, string> Recorded => Rows(Reference.Recorded, r => r.Name);
     public static TheoryData<int, string> Timings => Rows(Reference.Timings, r => r.Name);
@@ -42,6 +43,31 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     public void Spectrum(int index, string name)
     {
         var run = Reference.Spectra[index];
+        var frame = NewestFrame(run);
+        Compare("Spectrum", name, run.Checks, check => Read(frame, check));
+    }
+
+    [Theory]
+    [MemberData(nameof(Purity))]
+    public void HarmonicsAndNoise(int index, string name)
+    {
+        var run = Reference.Purity[index];
+        var harmonics = NewestFrame(run).Harmonics;
+        Compare("Harmonics", name, run.Checks, check => check.What switch
+        {
+            "hasHarmonics" => harmonics is null ? 0 : 1,
+            "thd" => harmonics!.Thd,
+            "snr" => harmonics!.SignalToNoise,
+            "sinad" => -20 * Math.Log10(harmonics!.ThdAndNoise),
+            "found" => harmonics!.Lines.Count(h => h.IsFound),
+            "isFound" => harmonics!.Lines[check.At - 2].IsFound ? 1 : 0,
+            "harmonic" => harmonics!.Lines[check.At - 2].Rms * Math.Sqrt(2),
+            _ => throw new ArgumentException(check.What),
+        });
+    }
+
+    private static SpectrumFrame NewestFrame(SpectrumRun run)
+    {
         var (values, _) = Make(run.Signal);
         var analyzer = new SpectrumAnalyzer(new SpectrumSettings(run.Length, run.Window, run.Averaging, run.Frames));
         SpectrumFrame frame = null!;
@@ -50,7 +76,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
             frame = analyzer.Add(values.AsSpan(start, run.Length), Reference.Signals[run.Signal].Rate, run.Hop);
         }
 
-        Compare("Spectrum", name, run.Checks, check => Read(frame, check));
+        return frame;
     }
 
     /// <summary>
@@ -569,7 +595,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     }
 
     private sealed record Fixture(
-        Dictionary<string, Signal> Signals, SpectrumRun[] Spectra, SweepRun[] Sweeps, RecordedRun[] Recorded, SimpleRun[] Timings, SimpleRun[] Statistics,
+        Dictionary<string, Signal> Signals, SpectrumRun[] Spectra, SpectrumRun[] Purity, SweepRun[] Sweeps, RecordedRun[] Recorded, SimpleRun[] Timings, SimpleRun[] Statistics,
         HistogramRun[] Histograms, CycleRun[] Cycles, EventRun[] Triggers, EventRun[] Alarms, LimitRun[] Limits, CursorRun[] Cursors, CaptureRun[] Captures, FormulaRuns Formulas);
 
     private sealed record Signal(
