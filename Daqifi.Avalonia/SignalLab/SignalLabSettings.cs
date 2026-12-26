@@ -15,6 +15,7 @@ public sealed record SignalLabSettings
     public int AverageFrames { get; init; } = 1;
     public bool IsDecibels { get; init; } = true;
     public bool IsLogFrequency { get; init; }
+    public bool IsOverTime { get; init; }
     public int HistogramSeconds { get; init; } = 10;
     public TriggerKind TriggerKind { get; init; }
     public TriggerMode TriggerMode { get; init; }

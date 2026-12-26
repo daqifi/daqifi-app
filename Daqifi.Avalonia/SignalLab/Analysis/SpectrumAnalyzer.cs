@@ -81,10 +81,25 @@ public sealed class SpectrumAnalyzer
     public SpectrumFrame Add(ReadOnlySpan<double> samples, double sampleRateHz, int newSamples)
     {
         var length = Settings.Length;
-        if (samples.Length != length) { throw new ArgumentException($"Needs {length} samples.", nameof(samples)); }
         // Another rate has other frequencies in the same bins. Two estimates of one rate differ by far less.
         if (Math.Abs(sampleRateHz - _rate) > _rate * 0.001) { Reset(); }
         _rate = sampleRateHz;
+        Merge(Transform(samples), Math.Clamp(newSamples, 1, length));
+
+        var peaks = FindPeaks(out var floor);
+        var harmonics = Settings.Averaging == SpectrumAveraging.PeakHold ? null : Harmonics.Of(_power, _window, sampleRateHz / length, peaks, floor);
+        return new SpectrumFrame([.. _power], sampleRateHz, _window, _dc, Math.Sqrt(_acPower / _window.NoiseBandwidthBins), peaks, Math.Sqrt(floor), harmonics);
+    }
+
+    /// <summary>The bins of the newest frame alone, without an average. The next frame changes them.</summary>
+    public ReadOnlySpan<double> NewestPower => _newest;
+
+    /// <summary>Makes <see cref="NewestPower"/> of <paramref name="samples"/>, and nothing else.</summary>
+    /// <returns>The mean, with the weights of the window.</returns>
+    public double Transform(ReadOnlySpan<double> samples)
+    {
+        var length = Settings.Length;
+        if (samples.Length != length) { throw new ArgumentException($"Needs {length} samples.", nameof(samples)); }
 
         // The mean with the weights of the window. Taking it away makes the bin at 0 Hz exactly 0, so a
         // large constant voltage does not leak into the low frequencies.
@@ -102,12 +117,7 @@ public sealed class SpectrumAnalyzer
         _newest[0] *= scale;
         _newest[^1] *= scale;
         for (var k = 1; k < _newest.Length - 1; k++) { _newest[k] *= 2 * scale; }
-
-        Merge(mean, Math.Clamp(newSamples, 1, length));
-
-        var peaks = FindPeaks(out var floor);
-        var harmonics = Settings.Averaging == SpectrumAveraging.PeakHold ? null : Harmonics.Of(_power, _window, sampleRateHz / length, peaks, floor);
-        return new SpectrumFrame([.. _power], sampleRateHz, _window, _dc, Math.Sqrt(_acPower / _window.NoiseBandwidthBins), peaks, Math.Sqrt(floor), harmonics);
+        return mean;
     }
 
     private void Merge(double mean, int newSamples)
