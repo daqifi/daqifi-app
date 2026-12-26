@@ -18,6 +18,7 @@ public sealed class IncompleteImportReplacedTests : IDisposable
 
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "replace-" + Guid.NewGuid().ToString("N"));
     private readonly IDbContextFactory<LoggingContext> _contexts;
+    private bool _inChunks;
 
     public IncompleteImportReplacedTests()
     {
@@ -49,6 +50,51 @@ public sealed class IncompleteImportReplacedTests : IDisposable
         // The samples go in the background.
         await WaitFor(() => SamplesOf(fragment.ID) == 0);
         Assert.Equal(result.SamplesImported, SamplesOf(result.Session.ID));
+    }
+
+    /// <summary>The setting can change between the import that stopped and the next one.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task The_format_of_the_samples_does_not_matter(bool fragmentInChunks, bool completeInChunks)
+    {
+        _inChunks = fragmentInChunks;
+        var fragment = await ImportThatStops(Path1);
+        Assert.Equal((fragmentInChunks, SdCardSessionImporter.BatchSize), (InChunks(fragment.ID), StoredReadings(fragment.ID)));
+
+        _inChunks = completeInChunks;
+        var result = await Import(Path1);
+
+        Assert.Equal(result.Session.ID, Assert.Single(Sessions()).ID);
+        Assert.Equal([fragment.ID], result.ReplacedSessions.Select(s => s.ID));
+        await WaitFor(() => StoredReadings(fragment.ID) == 0);
+        Assert.Equal((completeInChunks, result.SamplesImported), (InChunks(result.Session.ID), StoredReadings(result.Session.ID)));
+    }
+
+    /// <summary>The same rules as for rows: a reading that only the fragment has, or a count that is not its own, keeps it.</summary>
+    [Theory]
+    [InlineData(true, true, "value")]
+    [InlineData(true, false, "value")]
+    [InlineData(false, true, "value")]
+    [InlineData(true, true, "count")]
+    [InlineData(true, false, "count")]
+    [InlineData(false, true, "count")]
+    public async Task A_fragment_in_any_format_that_the_new_import_may_not_contain_stays(
+        bool fragmentInChunks, bool completeInChunks, string different)
+    {
+        _inChunks = fragmentInChunks;
+        var fragment = await ImportThatStops(Path1);
+        if (different == "count") { Change(fragment.ID, s => s.SampleCount++); }
+
+        _inChunks = completeInChunks;
+        var result = await Import(Path1, change: (i, entry) =>
+            different == "value" && i == 42 ? entry with { AnalogValues = [Math.BitIncrement(42.0)] } : entry);
+
+        Assert.True(result.SessionPersisted);
+        Assert.Equal([fragment.ID, result.Session.ID], Sessions().Select(s => s.ID));
+        Assert.Empty(result.ReplacedSessions);
+        Assert.Equal(SdCardSessionImporter.BatchSize, StoredReadings(fragment.ID));
     }
 
     /// <summary>The app ended during the import, so the row has no sample count.</summary>
@@ -143,12 +189,18 @@ public sealed class IncompleteImportReplacedTests : IDisposable
     }
 
     /// <summary>Entries with no time of their own are all at the start of the log, so only their order tells them apart.</summary>
-    [Fact]
-    public async Task A_fragment_with_equal_times_is_removed()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task A_fragment_with_equal_times_is_removed(bool fragmentInChunks, bool completeInChunks)
     {
+        _inChunks = fragmentInChunks;
         SdCardLogEntry AtStart(int i, SdCardLogEntry entry) => entry with { Timestamp = Start, AnalogValues = [i % 7] };
         await Assert.ThrowsAsync<InvalidDataException>(() => Import(Path1, Start, Serial, stops: true, SdCardAnalogValueUnit.Volts, AtStart));
 
+        _inChunks = completeInChunks;
         var result = await Import(Path1, change: AtStart);
 
         Assert.Single(result.ReplacedSessions);
@@ -211,7 +263,7 @@ public sealed class IncompleteImportReplacedTests : IDisposable
 
     private Task<SdCardImportResult> Import(string path, DateTime? created, string serial, bool stops, SdCardAnalogValueUnit unit,
         Func<int, SdCardLogEntry, SdCardLogEntry>? change = null) =>
-        new SdCardSessionImporter(_contexts).ImportSessionAsync(
+        new SdCardSessionImporter(_contexts, SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT, newRecordingsInChunks: () => _inChunks).ImportSessionAsync(
             new SdCardLogSession(Path.GetFileName(path), created, deviceConfig: null, Entries(stops, unit, change ?? ((_, entry) => entry))), progress: null, CancellationToken.None,
             new SdCardSessionImporter.ImportChannelHints(Source: new SdCardLogSource(serial, path, Bytes: 1)));
 
@@ -252,6 +304,20 @@ public sealed class IncompleteImportReplacedTests : IDisposable
     {
         using var context = _contexts.CreateDbContext();
         return context.Samples.LongCount(s => s.LoggingSessionID == id);
+    }
+
+    private bool InChunks(int id)
+    {
+        using var context = _contexts.CreateDbContext();
+        context.Database.OpenConnection();
+        return SampleChunkStore.Holds(context.Database.GetDbConnection(), id);
+    }
+
+    /// <summary>The samples of a recording in the two formats.</summary>
+    private long StoredReadings(int id)
+    {
+        using var context = _contexts.CreateDbContext();
+        return SampleChunkStore.CountSamples(context, id);
     }
 
     private static async Task WaitFor(Func<bool> done)

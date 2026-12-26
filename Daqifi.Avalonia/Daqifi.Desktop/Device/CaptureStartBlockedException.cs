@@ -11,4 +11,4 @@ namespace Daqifi.Desktop.Device;
 /// report an error (review of PR #1191). Derives from <see cref="InvalidOperationException"/>,
 /// the type the guard threw before, so a caller that catches that type is not changed.
 /// </remarks>
-public sealed class CaptureStartBlockedException(string message) : InvalidOperationException(message);
+public class CaptureStartBlockedException(string message) : InvalidOperationException(message);

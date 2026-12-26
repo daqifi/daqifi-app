@@ -22,7 +22,8 @@ internal sealed class CapturingTransport : IStreamTransport
     private readonly CapturingStream _stream;
 
     /// <summary>
-    /// A transport that only records. With <paramref name="answersErrorQueue"/>, it also answers
+    /// A transport that records, and answers <c>SYSTem:StreamData?</c> with <c>0</c>, as a board that
+    /// does not stream: each live start asks this first. With <paramref name="answersErrorQueue"/>, it also answers
     /// each <c>SYSTem:ERRor?</c> with <c>0,"No error"</c>: Core 2.1.0 empties the error queue before
     /// some commands (an SD log start, for one) and fails the command when no answer comes.
     /// With <paramref name="entersWifiBridge"/> as well, it goes quiet as a board does in the WiFi
@@ -124,12 +125,13 @@ internal sealed class CapturingTransport : IStreamTransport
 }
 
 /// <summary>
-/// Write-capturing, read-parking stream. Not a loopback: nothing written is ever read back,
-/// because no test using it needs the device to answer.
+/// Write-capturing, read-parking stream. Not a loopback: nothing written is ever read back. Only the
+/// answers that <see cref="CapturingTransport"/> describes can be read.
 /// </summary>
 internal sealed class CapturingStream(bool answersErrorQueue = false, bool entersWifiBridge = false) : Stream
 {
     private static readonly byte[] ErrorQuery = Command(ScpiMessageProducer.GetSystemError.Data);
+    private static readonly byte[] StreamQuery = Command("SYSTem:StreamData?");
     private static readonly byte[] BridgeRequest = Command(ScpiMessageProducer.SetLanFirmwareUpdateMode.Data);
     private static readonly byte[] LanApply = Command(ScpiMessageProducer.ApplyNetworkLan.Data);
     private static readonly byte[] BridgeExit = Command(ScpiMessageProducer.SetUsbTransparencyMode(false).Data);
@@ -261,14 +263,24 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
 
             if (answersErrorQueue && !_inBridge && written.IndexOf(ErrorQuery) >= 0)
             {
-                foreach (var b in NoError)
-                {
-                    _answers.Enqueue(b);
-                }
+                Answer(NoError);
+            }
 
-                _answerReady.Release();
+            if (!_inBridge && written.IndexOf(StreamQuery) >= 0)
+            {
+                Answer("0\r\n"u8);
             }
         }
+    }
+
+    private void Answer(ReadOnlySpan<byte> answer)
+    {
+        foreach (var b in answer)
+        {
+            _answers.Enqueue(b);
+        }
+
+        _answerReady.Release();
     }
 
     protected override void Dispose(bool disposing)

@@ -19,6 +19,16 @@ The current desktop release is
 [v4.0.2](https://github.com/daqifi/daqifi-app/releases/latest) (Windows MSIs for x64 and Arm64,
 macOS apps for Apple silicon and Intel, and a Linux AppImage).
 
+Get DAQiFi 4.0.2 from:
+
+- **iPhone and iPad:** [App Store](https://apps.apple.com/us/app/daqifi/id6841559442)
+- **Android:** [Google Play](https://play.google.com/store/apps/details?id=com.daqifi.app)
+- **Windows:** [Microsoft Store](https://apps.microsoft.com/detail/XPDL19FRBJTCHB), or the MSI
+  from the [release](https://github.com/daqifi/daqifi-app/releases/latest)
+- **macOS:** `brew install --cask daqifi/tap/daqifi`, or the zip from the release (see
+  "Installing on macOS")
+- **Linux:** the AppImage from the release (see "Installing on Linux")
+
 Maturity differs sharply by platform, so it is worth being specific:
 
 - **Windows / Android** — the most exercised. Discovery, connection, channel
@@ -30,8 +40,9 @@ Maturity differs sharply by platform, so it is worth being specific:
   When another program holds the port, the app refuses the connect and names that
   program; close it and connect again. Known limit: a device scan can still miss a
   board whose port another program holds (#885, waits on Core).
-- **iOS** — validated on a real iPhone on 2026-12-05 with TestFlight build 4.0.2. A scan
-  found two Nyquist boards in about 3 s after the user allowed the Local Network prompt.
+- **iOS** — on the App Store since 2026-12-11 (4.0.2). Validated on a real iPhone on
+  2026-12-05 with TestFlight build 4.0.2. A scan found two Nyquist boards in about 3 s
+  after the user allowed the Local Network prompt.
   The app connected, then streamed and recorded 16 channels at 100 Hz. One case is not
   tested yet: a user who dismisses or denies the Local Network prompt (#104).
 
@@ -277,7 +288,7 @@ one-time state that lives outside the repository and the refusals that are delib
 - `third_party/oxyplot-avalonia/` — a vendored build of OxyPlot's Avalonia bindings
   (MIT; see `third_party/oxyplot-avalonia/LICENSE` and `VENDORED.md` for why it is
   vendored rather than referenced)
-- `docs/` — runbooks and design notes. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the map of
+- `docs/` — runbooks and design notes. [docs/signal-lab-guide.md](docs/signal-lab-guide.md) is the user guide of the signal lab (Beta). [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the map of
   the code: what runs where, on which thread, and where to start a change
 - `tools/` — build and release tooling, including the parity-audit harness used to
   compare this app's UI against the upstream WPF app

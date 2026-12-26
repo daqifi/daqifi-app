@@ -1,0 +1,58 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:lab="using:Daqifi.SignalLab"
+             x:DataType="lab:SpectrumViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.SpectrumSettingsView">
+
+    <!-- How the spectrum is made: the content of a flyout on the desktop and on the phone. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+    </UserControl.Styles>
+
+    <StackPanel Spacing="6">
+        <TextBlock Text="WINDOW" Classes="readoutLabel"/>
+        <ComboBox ItemsSource="{x:Static lab:SpectrumViewModel.WindowChoices}"
+                  SelectedItem="{Binding Window, Mode=TwoWay}"
+                  AutomationProperties.Name="Window"
+                  FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>
+        <TextBlock Text="{Binding WindowHint}"
+                   FontSize="{DynamicResource FontSizeFootnote}"
+                   Foreground="{DynamicResource TextSecondary}"
+                   TextWrapping="Wrap"/>
+        <TextBlock Text="SAMPLES IN A FRAME" Classes="readoutLabel" Margin="0,8,0,0"/>
+        <ComboBox ItemsSource="{x:Static lab:SpectrumViewModel.LengthChoices}"
+                  SelectedItem="{Binding Length, Mode=TwoWay}"
+                  AutomationProperties.Name="Samples in a frame"
+                  FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>
+        <TextBlock Text="More samples show finer detail and take longer to fill." IsVisible="{Binding !IsRecorded}"
+                   FontSize="{DynamicResource FontSizeFootnote}"
+                   Foreground="{DynamicResource TextSecondary}"
+                   TextWrapping="Wrap"/>
+        <TextBlock Text="More samples show finer detail. The spectrum is the mean of all the frames." IsVisible="{Binding IsRecorded}"
+                   FontSize="{DynamicResource FontSizeFootnote}"
+                   Foreground="{DynamicResource TextSecondary}"
+                   TextWrapping="Wrap"/>
+        <TextBlock Text="A signal above half of the sample rate shows as a false peak. A true peak stays where it is at another rate."
+                   AutomationProperties.AutomationId="SpectrumFalsePeaks"
+                   FontSize="{DynamicResource FontSizeFootnote}"
+                   Foreground="{DynamicResource TextSecondary}"
+                   TextWrapping="Wrap" Margin="0,2,0,0"/>
+        <CheckBox Content="Highest value, not the mean" IsVisible="{Binding IsRecorded}"
+                  IsChecked="{Binding IsPeakHold, Mode=TwoWay}"
+                  FontSize="{DynamicResource FontSizeSmall}" Margin="0,8,0,0"/>
+        <TextBlock Text="AVERAGING" Classes="readoutLabel" Margin="0,8,0,0" IsVisible="{Binding !IsRecorded}"/>
+        <ComboBox ItemsSource="{x:Static lab:SpectrumViewModel.AveragingChoices}" IsVisible="{Binding !IsRecorded}"
+                  SelectedItem="{Binding Averaging, Mode=TwoWay}"
+                  AutomationProperties.Name="Averaging"
+                  FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>
+        <CheckBox Content="Show how it changes with time"
+                  IsChecked="{Binding IsOverTime, Mode=TwoWay}"
+                  AutomationProperties.AutomationId="SpectrumOverTime"
+                  FontSize="{DynamicResource FontSizeSmall}" Margin="0,8,0,0"/>
+        <CheckBox Content="Logarithmic frequency"
+                  IsChecked="{Binding IsLogFrequency, Mode=TwoWay}"
+                  FontSize="{DynamicResource FontSizeSmall}" Margin="0,8,0,0"/>
+    </StackPanel>
+</UserControl>

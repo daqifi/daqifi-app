@@ -250,6 +250,7 @@ public static class App
         // Goes on with the removal of deleted sessions' samples that a quit stopped (#1138). In the
         // background; never throws.
         DeletedSamplePurge.Request(ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>(), AppLogger.Instance);
+        OldRecordings.StartIfTurnedOn(ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>(), AppLogger.Instance);
 
         // The MainWindow ctor constructs DaqifiViewModel, whose one-time init is gated on the
         // host having started (upstream: Application.Current as App != null).
@@ -453,7 +454,8 @@ public static class App
     /// </summary>
     /// <param name="contexts">The contexts of the database, without the wait for this method.</param>
     /// <param name="databasePath">The database file: <see cref="DatabasePath"/> in the app.</param>
-    internal static void PrepareMobileDatabase(IDbContextFactory<LoggingContext> contexts, string databasePath)
+    /// <param name="settings">For a test. The app uses <see cref="Models.DaqifiSettings.Instance"/>.</param>
+    internal static void PrepareMobileDatabase(IDbContextFactory<LoggingContext> contexts, string databasePath, Models.DaqifiSettings? settings = null)
     {
         try
         {
@@ -494,6 +496,7 @@ public static class App
             DatabaseMigrator.EnableWriteAheadLog(databasePath);
             DeletedSamplePurge.Request(contexts, AppLogger.Instance,
                 new DeletedSamplePurge.IdleStore(SessionStoreGate.Phone, () => LoggingManager.IsAppWritingSession));
+            OldRecordings.StartIfTurnedOn(contexts, AppLogger.Instance, settings);
             StartupTimeline.Mark("database migrated");
         }
         catch (Exception ex)
@@ -590,6 +593,7 @@ public static class App
         try
         {
             SplashScreen = new SplashWindow();
+            MatchSplashToBackdrop(SplashScreen);
             SplashScreen.ShowAndWaitForPaint();
         }
         catch (Exception ex)
@@ -601,6 +605,30 @@ public static class App
         finally
         {
             desktop.ShutdownMode = shutdownMode;
+        }
+    }
+
+    /// <summary>
+    /// Lets the splash pick its logo for the desktop under it. A failure keeps the default logo:
+    /// it never costs the splash.
+    /// </summary>
+    private static void MatchSplashToBackdrop(SplashWindow splash)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            var luminance = splash.MatchBackdrop();
+            AppLogger.Instance.AddBreadcrumb("app", luminance is { } value
+                ? FormattableString.Invariant($"Splash backdrop luminance {value:0.000}")
+                : "Splash backdrop could not be measured");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, "Could not measure the splash backdrop");
         }
     }
 

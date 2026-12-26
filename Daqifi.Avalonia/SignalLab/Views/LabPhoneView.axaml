@@ -1,0 +1,137 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:DataType="lab:SignalLabViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.LabPhoneView">
+
+    <!-- The signal lab on the phone. It takes the place of the live trace, and the REC row of the shell
+         stays below it. All targets are 44 px. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <!-- A row of a list that opens is a target too. -->
+        <Style Selector="ComboBoxItem">
+            <Setter Property="MinHeight" Value="44"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Grid RowDefinitions="Auto,*">
+        <!-- On the top edge of the card: its last 6 px are in the margin above the boxes, also with a larger text. -->
+        <labviews:BetaMark ZIndex="1" HorizontalAlignment="Right" Margin="0,0,14,-7" IsHitTestVisible="False"/>
+        <Border Grid.Row="1" Background="{DynamicResource Surface}"
+                BorderBrush="{DynamicResource BorderDim}" BorderThickness="1" CornerRadius="12"
+                ClipToBounds="True">
+            <Grid RowDefinitions="Auto,*">
+                <Grid ColumnDefinitions="Auto,*,Auto" Margin="8,6,4,0">
+                    <ComboBox ItemsSource="{Binding Signals}"
+                              SelectedItem="{Binding SelectedSignal, Mode=TwoWay}"
+                              IsVisible="{Binding HasSignal}"
+                              AutomationProperties.Name="Channel of the signal lab"
+                              FontSize="{DynamicResource FontSizeCaption}"
+                              MinHeight="44" MaxWidth="150">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="lab:LabSignal">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Ellipse Width="9" Height="9" Fill="{Binding Color}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" MaxWidth="90" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <!-- The tool: an icon in the box, and its name in the list. -->
+                    <ComboBox Grid.Column="1" Margin="8,0,0,0" HorizontalAlignment="Left"
+                              ItemsSource="{x:Static lab:SignalLabViewModel.ToolChoices}"
+                              SelectedItem="{Binding SelectedTool, Mode=TwoWay}"
+                              AutomationProperties.Name="Tool of the signal lab"
+                              FontSize="{DynamicResource FontSizeCaption}"
+                              MinHeight="44">
+                        <ComboBox.SelectionBoxItemTemplate>
+                            <DataTemplate x:DataType="lab:LabToolChoice">
+                                <i:Icon Value="{Binding Icon}" FontSize="20" Foreground="{DynamicResource TextPrimary}"/>
+                            </DataTemplate>
+                        </ComboBox.SelectionBoxItemTemplate>
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="lab:LabToolChoice">
+                                <StackPanel Orientation="Horizontal" Spacing="10" MinHeight="32">
+                                    <i:Icon Value="{Binding Icon}" FontSize="18" Foreground="{DynamicResource TextPrimary}"/>
+                                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" DataContext="{Binding Spectrum}"
+                                IsVisible="{Binding $parent[labviews:LabPhoneView].((lab:SignalLabViewModel)DataContext).IsSpectrum, FallbackValue=False}">
+                        <Button Background="Transparent" BorderThickness="0"
+                                MinWidth="52" MinHeight="44" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                Command="{Binding NextViewCommand}"
+                                AutomationProperties.Name="Change between decibels, amplitude and time">
+                            <TextBlock Text="{Binding ViewName}"
+                                       FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimary}"/>
+                        </Button>
+                        <Button Background="Transparent" BorderThickness="0"
+                                MinWidth="44" MinHeight="44" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                AutomationProperties.Name="Spectrum settings">
+                            <i:Icon Value="mdi-tune-variant" FontSize="18" Foreground="{DynamicResource TextPrimary}"/>
+                            <Button.Flyout>
+                                <Flyout Placement="BottomEdgeAlignedRight">
+                                    <labviews:SpectrumSettingsView Width="260"/>
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+                    </StackPanel>
+                    <ComboBox Grid.Column="2" Margin="0,0,4,0" DataContext="{Binding Histogram}"
+                              IsVisible="{Binding $parent[labviews:LabPhoneView].((lab:SignalLabViewModel)DataContext).IsHistogram, FallbackValue=False}"
+                              ItemsSource="{x:Static lab:HistogramViewModel.SpanChoices}"
+                              SelectedItem="{Binding Span, Mode=TwoWay}"
+                              AutomationProperties.Name="How much of the signal is counted"
+                              FontSize="{DynamicResource FontSizeCaption}" MinHeight="44"/>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" DataContext="{Binding Capture}"
+                                IsVisible="{Binding $parent[labviews:LabPhoneView].((lab:SignalLabViewModel)DataContext).IsCapture, FallbackValue=False}">
+                        <Button Background="Transparent" BorderThickness="0"
+                                MinWidth="44" MinHeight="44" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                Command="{Binding Cursors.ToggleCommand}"
+                                AutomationProperties.AutomationId="CaptureCursors" AutomationProperties.Name="Cursors">
+                            <i:Icon Value="mdi-ruler" FontSize="18" Classes="tool" Classes.on="{Binding Cursors.IsOn}"/>
+                        </Button>
+                        <Button Background="Transparent" BorderThickness="0"
+                                MinWidth="44" MinHeight="44" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                Command="{Binding ToggleRunCommand}"
+                                AutomationProperties.Name="Hold the capture, or go on">
+                            <Panel>
+                                <i:Icon Value="mdi-pause" FontSize="20" Foreground="{DynamicResource TextPrimary}" IsVisible="{Binding IsRunning}"/>
+                                <i:Icon Value="mdi-play" FontSize="20" Foreground="{DynamicResource StatusGreen}" IsVisible="{Binding !IsRunning}"/>
+                            </Panel>
+                        </Button>
+                        <Button Background="Transparent" BorderThickness="0"
+                                MinWidth="44" MinHeight="44" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                AutomationProperties.Name="Trigger settings and kept captures">
+                            <i:Icon Value="mdi-tune-variant" FontSize="18" Foreground="{DynamicResource TextPrimary}"/>
+                            <Button.Flyout>
+                                <Flyout Placement="BottomEdgeAlignedRight">
+                                    <ScrollViewer MaxHeight="420">
+                                        <StackPanel Width="270" Spacing="14">
+                                            <labviews:KeptCapturesView DataContext="{Binding Kept}"/>
+                                            <labviews:CaptureSettingsView/>
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+                <Panel Grid.Row="1" Margin="0,2,0,0">
+                    <labviews:SpectrumView DataContext="{Binding Spectrum}"
+                                           IsVisible="{Binding $parent[labviews:LabPhoneView].((lab:SignalLabViewModel)DataContext).IsSpectrum, FallbackValue=False}"/>
+                    <labviews:HistogramView DataContext="{Binding Histogram}"
+                                            IsVisible="{Binding $parent[labviews:LabPhoneView].((lab:SignalLabViewModel)DataContext).IsHistogram, FallbackValue=False}"/>
+                    <labviews:CaptureView DataContext="{Binding Capture}"
+                                          IsVisible="{Binding $parent[labviews:LabPhoneView].((lab:SignalLabViewModel)DataContext).IsCapture, FallbackValue=False}"/>
+                </Panel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

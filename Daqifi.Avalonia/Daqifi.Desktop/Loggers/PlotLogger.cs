@@ -7,10 +7,12 @@ using Daqifi.Desktop.Channel;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
+using Daqifi.SignalLab;
 using OxyPlot;
 using OxyPlot.Axes;
 using OxyPlot.Series;
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using Avalonia;
@@ -22,7 +24,7 @@ using TickStyle = OxyPlot.Axes.TickStyle;
 namespace Daqifi.Desktop.Logger;
 
 // @port: Daqifi.Desktop.Logger.PlotLogger
-public partial class PlotLogger : ObservableObject, ILogger
+public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
 {
     #region Private Data
     private PlotModel _plotModel;
@@ -533,6 +535,8 @@ public partial class PlotLogger : ObservableObject, ILogger
 
     public PlotLogger()
     {
+        Cursors = new CursorsViewModel(CursorSources, secondsPerUnit: 1 / ElapsedTimeFormat.MS_PER_SECOND);
+        Cursors.PropertyChanged += OnCursorsChanged;
         PlotModel = new PlotModel();
 
         var analogAxis = new AnalogAxis
@@ -768,6 +772,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             seriesChanged = true;
         }
 
+        LoggedChannels[key].IsScaled |= dataSample.IsScaled;
         FirstTime ??= new DateTime(dataSample.TimestampTicks);
 
         // Ticks is 100 nanoseconds
@@ -833,6 +838,10 @@ public partial class PlotLogger : ObservableObject, ILogger
             newLineSeries.IsVisible = subscribedChannel.IsVisible;
             newLineSeries.LaneOrder = subscribedChannel.Index;
         }
+        else if (_hiddenMath.Contains(new SignalKey(DeviceSerialNo, channelName)))
+        {
+            newLineSeries.IsVisible = false;
+        }
 
         newLineSeries.YAxisKey = channelType switch
         {
@@ -850,6 +859,43 @@ public partial class PlotLogger : ObservableObject, ILogger
         LoggedChannels.Add(key, newLineSeries);
         PlotModel.Series.Add(newLineSeries);
         PlotModelFactory.LayOutValueAxes(PlotModel);
+    }
+
+    /// <summary>The math channels that the user hid. A real channel keeps this itself. Under <c>PlotModel.SyncRoot</c>.</summary>
+    private readonly HashSet<SignalKey> _hiddenMath = [];
+
+    /// <inheritdoc />
+    void IMathTraces.Show(SignalKey key, bool isVisible)
+    {
+        lock (PlotModel.SyncRoot)
+        {
+            if (isVisible) { _hiddenMath.Remove(key); }
+            else { _hiddenMath.Add(key); }
+            if (!LoggedChannels.TryGetValue((key.DeviceSerial, key.Name), out var series) || series.IsVisible == isVisible) { return; }
+            series.IsVisible = isVisible;
+            PlotModelFactory.LayOutValueAxes(PlotModel);
+            ApplyFollowWindowLocked();
+            PlotModel.InvalidatePlot(true);
+        }
+    }
+
+    /// <inheritdoc />
+    void IMathTraces.Remove(SignalKey key)
+    {
+        lock (PlotModel.SyncRoot)
+        {
+            // Values that still wait in the queue would make the trace again.
+            DrainPendingSamplesLocked(out _);
+            _hiddenMath.Remove(key);
+            var trace = (key.DeviceSerial, key.Name);
+            if (LoggedChannels.Remove(trace, out var series)) { PlotModel.Series.Remove(series); }
+            if (_sweepEchoes.Remove(trace, out var echo)) { PlotModel.Series.Remove(echo); }
+            _buffers.RemoveChannel(trace);
+            PlotModelFactory.LayOutValueAxes(PlotModel);
+            PlotModel.InvalidatePlot(true);
+        }
+
+        OnPropertyChanged(nameof(PlotModel));
     }
 
     private bool _firstRenderTickLogged;
@@ -1088,6 +1134,7 @@ public partial class PlotLogger : ObservableObject, ILogger
 
         if (wasPaused)
         {
+            Cursors.IsOn = false;
             OnPropertyChanged(nameof(IsPaused));
         }
 
@@ -1168,6 +1215,7 @@ public partial class PlotLogger : ObservableObject, ILogger
             ApplyFollowWindowLocked();
         }
 
+        Cursors.IsOn = false;
         PlotModel.InvalidatePlot(true);
         OnPropertyChanged(nameof(IsPaused));
     }
@@ -1175,6 +1223,37 @@ public partial class PlotLogger : ObservableObject, ILogger
     [RelayCommand]
     // @port: Daqifi.Desktop.Logger.PlotLogger.SaveLiveGraph
     private Task SaveLiveGraphAsync() => GraphImageSaver.SaveAsync(PlotModel, "Save Live Graph");
+    #endregion
+
+    #region Cursors
+    /// <summary>
+    /// Two cursors that measure the live graph. A picture that moves cannot be measured, so they hold it
+    /// as Pause does, and Follow live takes them away.
+    /// </summary>
+    public CursorsViewModel Cursors { get; }
+
+    private void OnCursorsChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(CursorsViewModel.IsOn) || !Cursors.IsOn) { return; }
+        // Before the first sample there is nothing to hold, and an empty copy would hide what comes.
+        if (!HasPlotData) { Cursors.IsOn = false; }
+        else if (!_isPaused) { EnterPause(freezeAxis: true); }
+    }
+
+    /// <summary>The lines on the screen. They draw a copy while the plot is held, so this needs no lock on the points.</summary>
+    private IReadOnlyList<CursorSource> CursorSources()
+    {
+        lock (PlotModel.SyncRoot)
+        {
+            return
+            [
+                .. LoggedChannels.Values
+                    .Where(line => line.IsVisible && line.ItemsSource is List<DataPoint> { Count: > 0 })
+                    .Select(line => new CursorSource(line.Title, CursorSource.BrushOf(line.Color),
+                        line.IsDigital || line.IsScaled ? string.Empty : "V", (List<DataPoint>)line.ItemsSource)),
+            ];
+        }
+    }
     #endregion
 
     #region Follow live and pause (issue #499)

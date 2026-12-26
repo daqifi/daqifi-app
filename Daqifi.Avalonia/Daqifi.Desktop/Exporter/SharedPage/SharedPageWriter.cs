@@ -140,7 +140,7 @@ public sealed class SharedPageWriter
         Stream output, Stream scratch, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
     {
         var total = progress == null ? null : await _source.GetSampleCountAsync(cancellationToken).ConfigureAwait(false);
-        await ReadAsync(scratch, total, progress, cancellationToken).ConfigureAwait(false);
+        await ReadAsync(scratch, long.MaxValue, total, progress, cancellationToken).ConfigureAwait(false);
         if (_rows == 0) { return null; }
 
         var written = new CountingStream(output);
@@ -151,9 +151,31 @@ public sealed class SharedPageWriter
         return new SharedPageResult(written.Count, _rows, _samples);
     }
 
+    /// <summary>
+    /// The size that the page will have, from its first parts and the sample count of the session. The
+    /// samples after them can be quieter or noisier, so this is only a guide; <see cref="WriteAsync"/>
+    /// holds the limit.
+    /// </summary>
+    /// <returns>The size in bytes, or null when the recording has no samples.</returns>
+    public async Task<long?> EstimateBytesAsync(int parts = 2, CancellationToken cancellationToken = default)
+    {
+        using var scratch = new MemoryStream();
+        await ReadAsync(scratch, (long)parts * SharedPageEncoder.ROWS_PER_PART, null, null, cancellationToken).ConfigureAwait(false);
+        if (_rows == 0) { return null; }
+
+        var total = Math.Max(await _source.GetSampleCountAsync(cancellationToken).ConfigureAwait(false) ?? 0, _samples);
+        using var page = new MemoryStream();
+        await WritePageAsync(page, new MemoryStream(), cancellationToken).ConfigureAwait(false);
+
+        // The viewer and the texts have one size. The parts and the overview grow with the samples.
+        var overview = (_bucketFirst.Count * 16L * (_channels.Count + 1) * 4 / 3) / 2;
+        var growing = scratch.Length + overview;
+        return page.Length - overview + (long)(growing * ((double)total / _samples));
+    }
+
     #region Reading
     private async Task ReadAsync(
-        Stream scratch, long? total, IProgress<int>? progress, CancellationToken cancellationToken)
+        Stream scratch, long maxRows, long? total, IProgress<int>? progress, CancellationToken cancellationToken)
     {
         var columns = new Dictionary<string, int>(StringComparer.Ordinal);
         var keys = new string[_channels.Count];
@@ -176,6 +198,7 @@ public sealed class SharedPageWriter
             if (sample.TimestampTicks != current)
             {
                 if (_rowsInPart == SharedPageEncoder.ROWS_PER_PART) { FlushPart(scratch); }
+                if (_rows == maxRows) { break; }
 
                 StartRow(sample.TimestampTicks);
                 current = sample.TimestampTicks;

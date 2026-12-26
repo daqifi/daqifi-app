@@ -39,6 +39,9 @@ public sealed record SharedPageOptions
     /// list of received pieces for each new piece: 3 s for 112 MB, 12 s for 224 MB and 34 s for 373 MB.
     /// </summary>
     public const long DEFAULT_MAX_BYTES = 120_000_000;
+
+    /// <summary>Many mail services refuse a message with more than this attached.</summary>
+    public const long MAIL_BYTES = 18_000_000;
 }
 
 /// <summary>The recording does not fit in one page of <see cref="SharedPageOptions.MaxBytes"/>.</summary>
@@ -51,6 +54,9 @@ public sealed class SharedPageNotPossibleException(string reason) : IOException(
     /// <summary>The reason, in a sentence for the user.</summary>
     public string Reason { get; } = reason;
 }
+
+/// <summary>The recording has a name that the user did not see before the export (<see cref="SharedPageContents.Covers"/>).</summary>
+public sealed class SharedPageNotShownException() : IOException("The recording has a name that the list of the contents did not show.");
 
 /// <summary>What <see cref="SharedPageWriter"/> wrote.</summary>
 public sealed record SharedPageResult(long Bytes, long Rows, long Samples);

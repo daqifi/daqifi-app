@@ -52,7 +52,7 @@ internal sealed class DigitalOutputs(
                     coreDevice => coreDevice.SetPwmFrequency(clamped));
             }
 
-            // Always, so that the text box goes back from a value that was not taken.
+            // Always, also when nothing changed. KeptNumber puts the text of the box right.
             frequencyChanged();
         }
     }
@@ -69,9 +69,24 @@ internal sealed class DigitalOutputs(
 
     public void SetDirection(IChannel channel, ChannelDirection direction)
     {
-        if (Send(channel, "set direction",
-                (coreDevice, corePin) => coreDevice.SetDioDirection(corePin, direction)) is { } pin)
+        if (Send(channel, "set direction", (coreDevice, corePin) =>
+            {
+                if (direction == ChannelDirection.Output)
+                {
+                    // The board keeps the last level of a pin while it is an input, also when the app
+                    // disconnects, and drives it as soon as the pin is an output. So the level that the
+                    // app shows goes first.
+                    coreDevice.SetDioValue(corePin, channel.IsDigitalOn);
+                }
+
+                coreDevice.SetDioDirection(corePin, direction);
+            }) is { } pin)
         {
+            if (direction == ChannelDirection.Output)
+            {
+                pin.NoteOutputCommand();
+            }
+
             parkedCommands.Follow([pin], nameof(DigitalChannel.Direction),
                 p => p.CoreChannel.Direction == direction, _ => pin.RefreshCommandedState());
         }

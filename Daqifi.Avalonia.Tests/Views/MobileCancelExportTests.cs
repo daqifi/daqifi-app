@@ -2,6 +2,7 @@ using System.Reflection;
 using Avalonia;
 using Avalonia.Platform.Storage;
 using Daqifi.Avalonia.Services;
+using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Exporter;
@@ -152,6 +153,61 @@ public sealed class MobileCancelExportTests : IDisposable
         Assert.Equal("Export cancelled. 1 of 3 sessions are in the folder picked as Run 1.csv.", appLogs.StatusMessage);
         AssertTheReadStopped();
         AssertIdle(appLogs);
+    }
+
+    /// <summary>
+    /// An export or a share holds the phone awake while it writes, and not while a picker or the share
+    /// sheet waits for the user. A cancel and a database that cannot be read end it too.
+    /// </summary>
+    [Theory]
+    [InlineData("export", "complete")]
+    [InlineData("export", "cancel")]
+    [InlineData("export", "failure")]
+    [InlineData("export all", "complete")]
+    [InlineData("export all", "cancel")]
+    [InlineData("export all", "failure")]
+    [InlineData("share", "complete")]
+    [InlineData("share", "cancel")]
+    [InlineData("share", "failure")]
+    public async Task An_export_keeps_the_phone_awake_only_while_it_writes(string operation, string end)
+    {
+        var session = Seed(1, "Run");
+        var folder = Directory.CreateDirectory(Path.Combine(_root, "picked")).FullName;
+        var appLogs = Open();
+        appLogs.Sessions.Add(session);
+        var keepAwake = new RecordingKeepAwake();
+        appLogs.KeepAwake = keepAwake;
+        var writing = new List<int>();
+        var waiting = new List<int>();
+        appLogs.NewExporter = () => NewExporter(new ActOnContext(_contexts, () =>
+        {
+            writing.Add(keepAwake.Held);
+            if (end == "cancel") { appLogs.CancelBusyCommand.Execute(null); }
+            if (end == "failure") { throw new InvalidOperationException("the database cannot be read"); }
+        }));
+        _sharer.OnShare = () => waiting.Add(keepAwake.Held);
+        appLogs.SaveFileResolver = _ =>
+        {
+            waiting.Add(keepAwake.Held);
+            return Task.FromResult<IStorageFile?>(PickedFile(Path.Combine(folder, "Run.csv")));
+        };
+        appLogs.SaveFolderResolver = () =>
+        {
+            waiting.Add(keepAwake.Held);
+            return Task.FromResult<IStorageFolder?>(PickedFolder(folder));
+        };
+
+        await Inline(() => operation switch
+        {
+            "export" => appLogs.ExportSessionCommand.ExecuteAsync(session),
+            "export all" => appLogs.ExportAllCommand.ExecuteAsync(null),
+            _ => appLogs.ShareSessionCommand.ExecuteAsync(session),
+        });
+
+        Assert.NotEmpty(writing);
+        Assert.All(writing, held => Assert.Equal(1, held));
+        Assert.All(waiting, held => Assert.Equal(0, held));
+        Assert.Equal(0, keepAwake.Held);
     }
 
     [Fact]

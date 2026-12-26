@@ -55,7 +55,15 @@ public partial class DaqifiViewModel
 
     void ILoggingRunHost.ReportLoggingCouldNotStart(string message) => ReportLoggingCouldNotStart(message);
 
+    // The alarms and the math channels must know a new name before the first sample.
+    void ILoggingRunHost.OnRunOpened() => SignalLab?.RefreshAlways();
+
     void ILoggingRunHost.RefreshCanToggleLogging() => RefreshCanToggleLogging();
 
-    void ILoggingRunHost.NotifyStreamingStopped() => DeviceLogsViewModel?.NotifyStreamingStopped();
+    void ILoggingRunHost.NotifyStreamingStopped()
+    {
+        DeviceLogsViewModel?.NotifyStreamingStopped();
+        // Here, not when IsLogging changes: after that one more sample can come and raise an alarm that never ends.
+        SignalLab?.EndRun();
+    }
 }

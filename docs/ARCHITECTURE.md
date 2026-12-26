@@ -57,7 +57,8 @@ not wait for the UI thread. If it waits, the buffer of the board overflows and s
 | 6. Desktop plot: put the sample in a queue, then draw on a timer | `PlotLogger`, `LivePointBuffers` | device, then UI |
 | 7. Phone plot: add the sample to a ring buffer, then draw on a timer | `MobileShellViewModel`, `ChannelSeries`, `LivePlot` | device, then UI |
 | 8. Database: put the sample in a queue, then write in batches | `DatabaseLogger`, `SessionSampleWriter` | device, then a writer thread |
-| 9. Export: read the database in time order and write the CSV | `LoggingSessionSampleSource`, `OptimizedLoggingSessionExporter` | pool |
+| 9. Signal lab: copy the value to a ring buffer, then compute on a worker thread | `SignalLabEngine`, `SampleRing` | device, then the lab's thread |
+| 10. Export: read the database in time order and write the CSV | `LoggingSessionSampleSource`, `OptimizedLoggingSessionExporter` | pool |
 
 Rules that are easy to break:
 
@@ -149,7 +150,7 @@ folder in the local application data of the user.
 | `DAQifiConfiguration.xml` | `DaqifiSettings`: rates, recent WiFi boards, channel settings |
 | `DAQifiProfilesConfiguration.xml` | `ProfileLibrary`, `ProfileXmlStore` |
 | `SdCardLogChannels.txt` | `SdCardLogChannelStore` |
-| `LiveGraphSettings.txt`, `ExportChoices.xml`, `ManualConnection.xml`, `window-placement.json` | the class with the same purpose |
+| `LiveGraphSettings.txt`, `ExportChoices.xml`, `ManualConnection.xml`, `window-placement.json`, `SignalLab.json` | the class with the same purpose |
 | `Logs/DAQifiAppLog.log` | `AppLogger` |
 
 **Set `DAQIFI_DATA_DIR` to an empty folder when you run the app for a test.** Use a full path.
@@ -236,6 +237,11 @@ missing part is there:
 | X | Start here |
 | --- | --- |
 | The live graph | `PlotLogger`, `LiveGraphPane.axaml` (desktop), `LivePlot`, `ChannelSeries` (phone) |
+| A tool of the signal lab | `LabToolViewModel` and its two subclasses, `LabTask`, `LabPlot`; design in `docs/signal-lab.md` |
+| The measurement cursors on any plot | `CursorsViewModel`, `CursorOverlay`, `CursorStrip`; the lines come from `PlotLogger.CursorSources` and `DatabaseLogger.CursorSources` |
+| The alarms and their notice | `AlarmDetector`, `AlarmTask`, `AlarmsViewModel`, `AlarmNotices` |
+| The spectrum and the histogram of a recording | `RecordedLabViewModel`, `RecordedSpectrum`, `IRecording`, `RecordedLabPanel`, `RecordedLabPhoneView` |
+| A math channel | `MathTask`, `MathChannelsViewModel`, `ScaleExpressionReader` |
 | The graph of a recorded session | `DatabaseLogger` (desktop), `LoggedSessionsMobileViewModel` (phone) |
 | The list of recorded sessions: search, show, export, delete | `LoggedDataViewModel`, `LoggingSessionListViewModel` (desktop), `LoggedSessionsMobileViewModel` (phone) |
 | Start, stop and record; the logging mode | `LoggingRun`, `LoggingDevices`, `LoggingManager`, `MobileShellViewModel` |

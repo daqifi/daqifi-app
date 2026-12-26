@@ -115,9 +115,12 @@ public sealed class SdCardLogFileImportTests : IDisposable
         var store = ((ILoggingSessionListHost)_shell.LoggedData).SessionStore;
         var finish = new TaskCompletionSource<SdCardImportResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         _shell.LoggedData.FileImport.ImportFile = (_, _, _) => finish.Task;
+        var keepAwake = new RecordingKeepAwake();
+        _shell.LoggedData.FileImport.KeepAwake = keepAwake;
 
         var import = _shell.LoggedData.ImportLogFileAsync(Path.Combine(_directory, "long.bin"));
 
+        Assert.Equal(1, keepAwake.Held);
         Assert.True(_shell.LoggedData.IsLoggedDataBusy);
         Assert.Equal("Importing long.bin...", _shell.LoggedData.LoggedDataBusyReason);
         Assert.True(store.IsImportRunning);
@@ -127,6 +130,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
         await import;
 
         AssertIdle();
+        Assert.Equal(0, keepAwake.Held);
         Assert.False(store.IsImportRunning);
     }
 

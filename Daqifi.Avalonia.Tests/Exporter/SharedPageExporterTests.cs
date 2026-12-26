@@ -86,7 +86,7 @@ public sealed class SharedPageExporterTests : IDisposable
         await cancel.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new SharedPageExporter(_contexts)
-            .ExportAsync(Seed("Pump test"), Path.Combine(_root, "a.html"), false, false, null, cancel.Token));
+            .ExportAsync(Seed("Pump test"), Path.Combine(_root, "a.html"), false, false, cancellationToken: cancel.Token));
 
         Assert.Empty(Files);
     }

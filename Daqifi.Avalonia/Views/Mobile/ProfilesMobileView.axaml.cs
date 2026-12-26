@@ -39,12 +39,14 @@ public partial class ProfilesMobileView : UserControl
         {
             _vm.PropertyChanged -= OnViewModelChanged;
             _vm.DrawerTopRequested -= OnDrawerTopRequested;
+            _vm.DrawerValuesNeeded -= WriteTypedRate;
         }
         _vm = DataContext as ProfilesPaneViewModel;
         if (_vm is not null)
         {
             _vm.PropertyChanged += OnViewModelChanged;
             _vm.DrawerTopRequested += OnDrawerTopRequested;
+            _vm.DrawerValuesNeeded += WriteTypedRate;
         }
         ApplyLayout();
     }
@@ -60,6 +62,8 @@ public partial class ProfilesMobileView : UserControl
             ApplyLayout();
         }
     }
+
+    private void WriteTypedRate() => KeptNumber.Write(this);
 
     /// <summary>
     /// The editor is below the whole list. With many profiles it opened off the screen, and with it the

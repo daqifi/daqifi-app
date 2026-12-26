@@ -33,6 +33,8 @@ namespace Daqifi.Desktop.Logger;
 /// session row in the snapshot it reads the samples in
 /// (<see cref="SessionDataRepository.TryBeginSessionSnapshot"/>), so it never sees a part of a
 /// session.</para>
+/// <para><b>Converted recordings.</b> <see cref="RecordingConverter"/> also records an ID here. That session has its
+/// row, and its samples are in <see cref="SampleChunkStore"/>, so its rows of <c>Samples</c> go too.</para>
 /// <para><b>Restart.</b> The records are in the database: the start-up calls <see cref="Request"/>,
 /// so a purge that a quit stopped goes on at the next start. A batch that a quit cuts rolls back.</para>
 /// <para><b>Space (#1039).</b> The end of each pass gives the free pages back in small steps, and cuts
@@ -295,7 +297,7 @@ internal static class DeletedSamplePurge
         {
             // A row with the ID: the session is not deleted, so its samples stay. The record stays
             // too, and does no harm: it goes when that session is deleted and purged.
-            if (stopped() || SessionRowExists(connection, sessionId)) { continue; }
+            if (stopped() || (SessionRowExists(connection, sessionId) && !SampleChunkStore.Holds(connection, sessionId))) { continue; }
 
             var stopwatch = Stopwatch.StartNew();
             long removed = 0;
@@ -314,7 +316,7 @@ internal static class DeletedSamplePurge
             using (var done = connection.CreateCommand())
             {
                 done.CommandText = $"DELETE FROM {PendingTable} WHERE LoggingSessionID = @id " +
-                                   "AND NOT EXISTS (SELECT 1 FROM Samples WHERE LoggingSessionID = @id)";
+                                   $"AND NOT EXISTS (SELECT 1 FROM Samples WHERE LoggingSessionID = @id AND {NotKeptMarker})";
                 SessionDataRepository.AddParameter(done, "@id", sessionId);
                 done.ExecuteNonQuery();
             }
@@ -345,16 +347,24 @@ internal static class DeletedSamplePurge
         return command.ExecuteScalar() is long exists && exists != 0;
     }
 
+    /// <summary>The marker of a recording in <see cref="SampleChunkStore"/> stays while the recording is there.</summary>
+    private const string NotKeptMarker =
+        $"(ChannelName <> '{SampleChunkStore.MarkerChannel}' OR NOT EXISTS (SELECT 1 FROM Sessions WHERE ID = @id))";
+
     /// <summary>
     /// Deletes up to <see cref="BatchSize"/> samples of <paramref name="sessionId"/>, only while no
-    /// session row has that ID. The check and the delete are one statement, so one write lock.
+    /// session row has that ID, or while the session has its samples in <see cref="SampleChunkStore"/>. The check and the
+    /// delete are one statement, so one write lock.
     /// </summary>
     internal static int DeleteBatch(DbConnection connection, int sessionId)
     {
+        var orInChunks = SampleChunkStore.Exists(connection)
+            ? $" OR EXISTS (SELECT 1 FROM {SampleChunkStore.ChannelTable} WHERE LoggingSessionID = @id)"
+            : "";
         using var command = connection.CreateCommand();
         command.CommandText =
-            "DELETE FROM Samples WHERE ID IN (SELECT ID FROM Samples WHERE LoggingSessionID = @id LIMIT @limit) " +
-            "AND NOT EXISTS (SELECT 1 FROM Sessions WHERE ID = @id)";
+            $"DELETE FROM Samples WHERE ID IN (SELECT ID FROM Samples WHERE LoggingSessionID = @id AND {NotKeptMarker} LIMIT @limit) " +
+            $"AND (NOT EXISTS (SELECT 1 FROM Sessions WHERE ID = @id){orInChunks})";
         SessionDataRepository.AddParameter(command, "@id", sessionId);
         SessionDataRepository.AddParameter(command, "@limit", BatchSize);
         return command.ExecuteNonQuery();

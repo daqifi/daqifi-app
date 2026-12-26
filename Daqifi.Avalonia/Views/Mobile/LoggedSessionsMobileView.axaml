@@ -6,6 +6,7 @@
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
              xmlns:view="using:Daqifi.Desktop.View"
              xmlns:views="using:Daqifi.Avalonia.Views"
+             xmlns:lab="using:Daqifi.SignalLab.Views"
              x:Class="Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileView"
              x:DataType="mobile:LoggedSessionsMobileViewModel"
              x:CompileBindings="True">
@@ -21,6 +22,7 @@
        template declares anything: their scopes are inferred from Sessions and ViewerChannels, and
        the row buttons' $parent[ItemsControl].DataContext reaches back out to the view model. -->
   <UserControl.Styles>
+    <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
     <!-- The session viewer's layout (#1021). In portrait the title, the channel chips and the plot
          are three rows, one above the other. On a wide (landscape) view the chips go into a column
          at the right of the plot, and the header (the title and the buttons) is one line on top of
@@ -385,8 +387,18 @@
             <Button x:Name="ResetZoomButton" Theme="{StaticResource PillButton}"
                     AutomationProperties.Name="Reset zoom"
                     Click="OnResetZoom"
+                    IsVisible="{Binding !ViewerHasStatus}" IsEnabled="{Binding !Lab.IsOpen}"
+                    MinWidth="44" ToolTip.Tip="Reset zoom">
+              <i:Icon Value="mdi-crosshairs" FontSize="16" />
+            </Button>
+            <Button Theme="{StaticResource PillButton}"
+                    AutomationProperties.AutomationId="ViewerLabButton"
+                    AutomationProperties.Name="Signal lab (Beta)"
+                    Command="{Binding ToggleViewerLabCommand}"
                     IsVisible="{Binding !ViewerHasStatus}"
-                    Content="Reset zoom" ToolTip.Tip="Reset zoom" />
+                    MinWidth="44">
+              <i:Icon Value="mdi-chart-bell-curve" FontSize="16" Classes="tool" Classes.on="{Binding Lab.IsOpen}" />
+            </Button>
             <Button Theme="{StaticResource PillButton}"
                     AutomationProperties.Name="Share session"
                     Command="{Binding ShareViewedSessionCommand}"
@@ -475,6 +487,9 @@
               </ControlTemplate>
             </oxy:PlotView.DefaultTrackerTemplate>
           </oxy:PlotView>
+          <!-- The trigger, or the time past a limit, that the user wants to see here from the signal lab. -->
+          <lab:PlotMarker Plot="{Binding #SessionPlot}" At="{Binding Lab.MarkerAt}" To="{Binding Lab.MarkerTo}"
+                          Line="{DynamicResource Accent}" IsVisible="{Binding !ViewerHasStatus}" />
           <!-- The plot shows a part of a long session while the viewer reads every sample, as the desktop says it. -->
           <ProgressBar IsIndeterminate="{Binding IsViewerRefining}" IsVisible="{Binding IsViewerRefining}"
                        AutomationProperties.Name="Reading all samples"
@@ -488,6 +503,8 @@
                        TextAlignment="Center" Foreground="{DynamicResource TextSecondary}"
                        FontSize="{DynamicResource FontSizeBody}" />
           </StackPanel>
+          <!-- The spectrum and the histogram of what the plot shows, in its place. The same button goes back. -->
+          <lab:RecordedLabPhoneView DataContext="{Binding Lab}" IsVisible="{Binding IsOpen}" />
           <!-- Every channel is hidden: cover the empty axes and say how to bring one back, as the
                desktop does (#1063). -->
           <Border IsVisible="{Binding ViewerAllChannelsHidden}" Background="{DynamicResource Surface}">

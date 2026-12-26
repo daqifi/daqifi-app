@@ -197,9 +197,17 @@ internal sealed class ScriptedDevice : IStreamingDevice
     /// <c>OnChannelUpdated</c> and therefore what feeds <c>LoggingManager</c>, the live plot and the
     /// database writer, then by sending the frame's device message, which ends the frame. The
     /// database takes a frame only at that end (#1037).</summary>
-    public void PushSample(IChannel channel, DateTime timestamp, double value)
+    public void PushSample(IChannel channel, DateTime timestamp, double value) => PushFrame([channel], timestamp, [value]);
+
+    /// <summary>Delivers one frame, as <see cref="PushSample"/> does: a reading for each of
+    /// <paramref name="channels"/>, all with one time, then the device message that ends the frame.</summary>
+    public void PushFrame(IReadOnlyList<IChannel> channels, DateTime timestamp, ReadOnlySpan<double> values)
     {
-        channel.ActiveSample = new DataSample(this, channel, timestamp, value);
+        for (var i = 0; i < channels.Count; i++)
+        {
+            channels[i].ActiveSample = new DataSample(this, channels[i], timestamp, values[i]);
+        }
+
         LoggingManager.Instance.HandleDeviceMessage(this, new DeviceMessage
         {
             DeviceName = Name,
@@ -258,7 +266,21 @@ internal sealed class ScriptedDevice : IStreamingDevice
 
     public string IpAddress { get; set; } = string.Empty;
 
-    public int StreamingFrequency { get; set; } = 1;
+    /// <summary>Held to the range of the device, and announced when it changes, as <c>StreamRate</c> does.</summary>
+    public int StreamingFrequency
+    {
+        get => _streamingFrequency;
+        set
+        {
+            var held = Math.Clamp(value, 1, MaxStreamingFrequency);
+            if (_streamingFrequency == held) { return; }
+            _streamingFrequency = held;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(RunningStreamingFrequency));
+        }
+    }
+
+    private int _streamingFrequency = 1;
 
     public int RunningStreamingFrequency => StreamingFrequency;
 
@@ -293,7 +315,26 @@ internal sealed class ScriptedDevice : IStreamingDevice
     /// <c>name-refused</c> asserts this stays empty.</summary>
     public List<string> FriendlyNameWrites { get; } = [];
 
-    public int PwmFrequencyHz { get; set; }
+    /// <summary>Holds what it is given to the real range, and announces it, as <c>DigitalOutputs</c> does.</summary>
+    public int PwmFrequencyHz
+    {
+        get => _pwmFrequencyHz;
+        set
+        {
+            var held = Math.Clamp(value, PwmFrequencyFloorHz, Daqifi.Core.Device.DaqifiStreamingDevice.MaximumPwmFrequencyHz);
+            if (_pwmFrequencyHz != held)
+            {
+                _pwmFrequencyHz = held;
+                PwmFrequencyWrites.Add(held);
+            }
+            OnPropertyChanged();
+        }
+    }
+
+    private int _pwmFrequencyHz = Daqifi.Core.Device.DaqifiStreamingDevice.DefaultPwmFrequencyHz;
+
+    /// <summary>Every PWM frequency that a real device would have sent to the board.</summary>
+    public List<int> PwmFrequencyWrites { get; } = [];
 
     public int PwmFrequencyFloorHz => Daqifi.Core.Device.DaqifiStreamingDevice.MinimumPwmFrequencyHz;
 

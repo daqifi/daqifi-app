@@ -28,6 +28,9 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
     /// <summary>How the end of an import reaches the session object, which a view shows.</summary>
     internal UiThread UiThread { get; init; } = UiThread.App;
 
+    /// <summary>Whether an import is stored in chunks (<see cref="SampleStorage"/>).</summary>
+    internal Func<bool> NewRecordingsInChunks { get; init; } = () => Models.DaqifiSettings.Instance.CompactRecordings;
+
     /// <summary>
     /// Marks an import as running until the result is disposed. While it is held, no copy of the app's
     /// startup cleanup flags the <see cref="SessionStatus.Importing"/> row of the import as abandoned
@@ -153,8 +156,9 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
             ReplaceChannelList(context, channelList);
         }
 
-        context.InsertSamples(batch);
+        var inChunks = SampleStorage.Insert(context, batch, NewRecordingsInChunks());
         transaction.Commit();
+        SampleStorage.AfterCommit(context, inChunks, logger);
     }
 
     /// <summary>
@@ -228,12 +232,21 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
     }
 
     /// <summary>Writes <paramref name="metadata"/> over the row a batch of the same import wrote before, if any.</summary>
+    /// <remarks>
+    /// It changes the row and does not delete it: the database refuses to delete the device row of a compact
+    /// recording, because an older version of the app would do that (<see cref="SampleChunkStore"/>).
+    /// </remarks>
     private static void ReplaceChannelList(LoggingContext context, SessionDeviceMetadata metadata)
     {
-        context.SessionDeviceMetadata
-            .Where(m => m.LoggingSessionID == metadata.LoggingSessionID && m.DeviceSerialNo == metadata.DeviceSerialNo)
-            .ExecuteDelete();
-        context.SessionDeviceMetadata.Add(metadata);
+        if (context.SessionDeviceMetadata.Find(metadata.LoggingSessionID, metadata.DeviceSerialNo) is { } stored)
+        {
+            context.Entry(stored).CurrentValues.SetValues(metadata);
+        }
+        else
+        {
+            context.SessionDeviceMetadata.Add(metadata);
+        }
+
         context.SaveChanges();
     }
 
@@ -343,7 +356,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
                 incomplete = [.. context.Sessions.AsNoTracking()
                     .Where(s => s.ID != complete.ID && s.Status == SessionStatus.ImportFailed
                         && s.SourceLogPath == complete.SourceLogPath && s.SessionStart == complete.SessionStart)
-                    .AsEnumerable()
+                    .ToList() // No open reader while the comparison takes its own snapshot.
                     .Where(s => DeviceSerials.SameDevice(s.SourceDeviceSerial, complete.SourceDeviceSerial)
                         && s.AnalogValuesAreRawCounts == rawCounts
                         && HoldsEverySampleOf(context, complete.ID, s, ct))];
@@ -375,15 +388,20 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
     /// </summary>
     /// <remarks>
     /// Both are read one time, in the order of the index, so the memory that this needs does not grow with the log.
-    /// Two imports of one log store its samples in the same order. A part with another number of rows than its stored
+    /// Two imports of one log store its samples in the same order, also when one is in chunks and the other is in rows
+    /// (<see cref="SampleStorage"/>): the setting can change between them. A part with another number of rows than its stored
     /// count, or with none, is not compared: the rows that this finds are then not all of its data.
     /// </remarks>
     private static bool HoldsEverySampleOf(LoggingContext context, int wholeId, LoggingSession part, CancellationToken ct)
     {
-        using var whole = Rows(wholeId).GetEnumerator();
+        // One snapshot for both when at least one is in chunks. The enumerators end before it.
+        context.Database.OpenConnection();
+        using var wholeChunks = ChunkedSession.TryOpen(context.Database.GetDbConnection(), wholeId);
+        using var partChunks = ChunkedSession.TryOpen(context.Database.GetDbConnection(), part.ID);
+        using var whole = Readings(wholeId, wholeChunks).GetEnumerator();
         long stored = 0;
         long read = 0;
-        foreach (var row in Rows(part.ID))
+        foreach (var row in Readings(part.ID, partChunks))
         {
             stored++;
             do
@@ -396,7 +414,19 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
 
         return stored > 0 && (part.SampleCount is null || part.SampleCount == stored);
 
-        IEnumerable<(long Ticks, double Value, ChannelType Type, string Channel, string Device)> Rows(int id) => context.Samples
+        IEnumerable<(long Ticks, double Value, ChannelType Type, string Channel, string Device)> Readings(int id, ChunkedSession? chunks) =>
+            chunks is null ? Rows(id) : Chunks(chunks);
+
+        static IEnumerable<(long, double, ChannelType, string, string)> Chunks(ChunkedSession session)
+        {
+            for (var rows = session.ReadRows(); rows.Read();)
+            {
+                var label = session.Channels[rows.Channel].Label;
+                yield return (rows.Ticks, rows.Value, label.Type, label.ChannelName, label.DeviceSerialNo);
+            }
+        }
+
+        IEnumerable<(long, double, ChannelType, string, string)> Rows(int id) => context.Samples
             .AsNoTracking()
             .Where(s => s.LoggingSessionID == id)
             .OrderBy(s => s.TimestampTicks).ThenBy(s => s.ID)
@@ -421,6 +451,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
             using var context = loggingContext.CreateDbContext();
             using var transaction = context.Database.BeginTransaction();
 
+            SampleChunkStore.Delete(context.Database.GetDbConnection(), session.ID);
             context.Samples.Where(s => s.LoggingSessionID == session.ID).ExecuteDelete();
             context.SessionDeviceMetadata.Where(m => m.LoggingSessionID == session.ID).ExecuteDelete();
             context.Sessions.Where(s => s.ID == session.ID).ExecuteDelete();

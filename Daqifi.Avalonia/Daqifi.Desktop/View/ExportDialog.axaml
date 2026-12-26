@@ -5,7 +5,7 @@
         x:Class="Daqifi.Desktop.View.ExportDialog"
         x:DataType="vm:ExportDialogViewModel"
         x:CompileBindings="True"
-        Title="Export Logging Session" CanResize="False" Height="390" Width="560"
+        Title="Export Logging Session" CanResize="False" SizeToContent="Height" Width="560"
         Background="{StaticResource Surface}">
     <!--
         Ported from the MahApps MetroWindow original: GlowBrush dropped;
@@ -34,10 +34,16 @@
         for one — a ContentControl.ContentTemplate or a resource-dictionary template infers
         nothing and is AVLN2000 even with correct member names.
     -->
-    <Grid Margin="16" Background="{StaticResource Surface}">
+    <Window.Styles>
+        <!-- The height of the CSV form, so that the window keeps its size while it exports. Export All has no file type. -->
+        <Style Selector="Grid.form"><Setter Property="MinHeight" Value="358"/></Style>
+        <Style Selector="Grid.form.fileType"><Setter Property="MinHeight" Value="448"/></Style>
+    </Window.Styles>
+
+    <Grid Margin="16" Classes="form" Classes.fileType="{Binding CanExportAsPage}" Background="{StaticResource Surface}">
 
         <!-- ══════════════════════════════ Configure ══════════════════════════════ -->
-        <Grid IsVisible="{Binding IsConfiguring}" RowDefinitions="Auto,Auto,Auto,*,Auto">
+        <Grid IsVisible="{Binding IsConfiguring}" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto">
 
             <!-- Export Location -->
             <HeaderedContentControl Grid.Row="0" Header="Export location" Theme="{StaticResource DarkGroupBox}">
@@ -51,8 +57,35 @@
                 </Grid>
             </HeaderedContentControl>
 
+            <!-- File Type: only for one session. The page has all samples and its own clock, so the two groups below are for a CSV file. -->
+            <HeaderedContentControl Grid.Row="1" Header="File type" Theme="{StaticResource DarkGroupBox}" IsVisible="{Binding CanExportAsPage}">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton Content="CSV file, for a spreadsheet" IsChecked="{Binding !ExportAsPage, Mode=OneWay}"/>
+                    <RadioButton Content="Web page, to send to somebody" IsChecked="{Binding ExportAsPage}" Margin="24,0,0,0"/>
+                </StackPanel>
+            </HeaderedContentControl>
+
+            <!-- What the web page tells the person who gets it. All of it is text of the recording or of this app. -->
+            <HeaderedContentControl Grid.Row="2" Grid.RowSpan="3" Header="What the file contains" Theme="{StaticResource DarkGroupBox}"
+                                    VerticalAlignment="Top" IsVisible="{Binding ExportAsPage}">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="{Binding PageContents}" TextWrapping="Wrap" FontSize="12" LineHeight="18" Foreground="{StaticResource TextPrimary}"/>
+                    <CheckBox IsChecked="{Binding PageIncludesBoard}" AutomationProperties.Name="{Binding PageBoardChoice}">
+                        <TextBlock Text="{Binding PageBoardChoice}" TextWrapping="Wrap" FontSize="12"/>
+                    </CheckBox>
+                    <TextBlock Text="{Binding PageLeavesOut}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource TextSecondary}"
+                               IsVisible="{Binding PageLeavesOut, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                    <TextBlock Text="{Binding PageNameWarning}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource StatusAmber}"
+                               IsVisible="{Binding PageNameWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                    <TextBlock Text="{Binding PageSize}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource TextPrimary}"
+                               IsVisible="{Binding PageSize, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                    <TextBlock Text="{Binding PageTooLong}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource StatusRed}"
+                               IsVisible="{Binding IsPageTooLong}"/>
+                </StackPanel>
+            </HeaderedContentControl>
+
             <!-- Export Type -->
-            <HeaderedContentControl Grid.Row="1" Header="Export type" Theme="{StaticResource DarkGroupBox}">
+            <HeaderedContentControl Grid.Row="2" Header="Export type" Theme="{StaticResource DarkGroupBox}" IsVisible="{Binding !ExportAsPage}">
                 <Grid ColumnDefinitions="Auto,Auto" RowDefinitions="Auto,Auto,Auto">
                     <RadioButton Grid.Column="0" Grid.Row="0" Content="All samples" IsChecked="{Binding ExportAllSelected}" Margin="0,0,0,8"/>
                     <RadioButton Grid.Column="0" Grid.Row="1" Content="Average every &quot;N&quot; samples" IsChecked="{Binding ExportAverageSelected}" VerticalAlignment="Center"/>
@@ -83,7 +116,7 @@
             </HeaderedContentControl>
 
             <!-- Timestamp Format -->
-            <HeaderedContentControl Grid.Row="2" Header="Timestamp format" Theme="{StaticResource DarkGroupBox}">
+            <HeaderedContentControl Grid.Row="3" Header="Timestamp format" Theme="{StaticResource DarkGroupBox}" IsVisible="{Binding !ExportAsPage}">
                 <StackPanel Orientation="Horizontal">
                     <RadioButton Content="Absolute time" IsChecked="True"/>
                     <RadioButton Content="Relative time" IsChecked="{Binding ExportRelativeTime}" Margin="24,0,0,0"/>
@@ -91,7 +124,7 @@
             </HeaderedContentControl>
 
             <!-- Actions -->
-            <DockPanel Grid.Row="4" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <DockPanel Grid.Row="5" HorizontalAlignment="Right" Margin="0,8,0,0">
                 <!--
                     Return exports and Escape closes. Only while this form shows: Avalonia ignores the
                     keys for a button that is not effectively visible, as these are in the other states.

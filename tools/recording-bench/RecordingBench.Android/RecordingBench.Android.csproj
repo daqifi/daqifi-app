@@ -22,6 +22,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../../Daqifi.Avalonia/Daqifi.Desktop/Loggers/SampleChunkCodec.cs" Link="SampleChunkCodec.cs" />
     <Compile Include="../RecordingBench/*.cs" Exclude="../RecordingBench/Program.cs" />
     <PackageReference Include="Daqifi.Core" Version="2.4.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />

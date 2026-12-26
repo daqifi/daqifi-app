@@ -6,6 +6,7 @@
 using System.Globalization;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile; // MobileAboutViewModel.SupportUri: one support page for both heads
+using Daqifi.SignalLab;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Configuration;
@@ -162,11 +163,18 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     internal const int LEGEND_VALUE_INTERVAL_MS = 250;
 
     /// <summary>
-    /// The clock <see cref="LoggingElapsed"/> is measured with. Monotonic, so a wall-clock change
-    /// during a run cannot move it. A seam only so the tests can drive time; nothing in the app
-    /// assigns it.
+    /// The clock <see cref="LoggingElapsed"/> is measured with during a stream. Monotonic, so a
+    /// wall-clock change during a run cannot move it. A seam only so the tests can drive time;
+    /// nothing in the app assigns it.
     /// </summary>
     internal TimeProvider LoggingClock = TimeProvider.System;
+
+    /// <summary>
+    /// The same for a log to the SD card. The device logs on while the computer sleeps, so this
+    /// clock counts the sleep too, as the one that finds a log that ended early
+    /// (<see cref="AbstractStreamingDevice.SdLogClock"/>).
+    /// </summary>
+    internal TimeProvider SdLogClock = ClockThroughSleep.Default;
     #endregion
 
     #region Properties
@@ -219,8 +227,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// The Live Graph legend's rows: <see cref="ActiveInputChannels"/>, each with its live value.
     /// </summary>
     public ObservableCollection<LegendChannelViewModel> LegendChannels { get; } = [];
+    private SignalLabEngine? _signalLabEngine;
+
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.Plotter
     public PlotLogger Plotter { get; private set; }
+
+    /// <summary>The spectrum panel of the Live Graph (docs/signal-lab.md). Null until the app has started.</summary>
+    public SignalLabViewModel? SignalLab { get; internal set; }
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DbLogger
     public DatabaseLogger DbLogger { get; internal set; }
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SummaryLogger
@@ -412,8 +425,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// device moves either rate.
     /// <para>
     /// The device holds what it is given to its own 1..<c>MaxStreamingFrequency</c> range, so the
-    /// value read back is not always the one written; the setter announces unconditionally so a
-    /// control that sent a rate the device would not take is told what it got instead.
+    /// value read back is not always the one written; the setter announces unconditionally. That does
+    /// not move a two-way control back to a rate that it already had: a number box does it with
+    /// <see cref="Daqifi.Avalonia.Views.KeptNumber"/>.
     /// </para>
     /// </remarks>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SelectedStreamingFrequency
@@ -430,7 +444,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             // device that's still logging from a previous desktop session.
             // No dialog (issue #773): the drawer disables its FREQUENCY control and says why while
             // logging, so this guard is a safety net, not the user's answer. A refused write is
-            // announced so a control that sent it moves back to the rate the device holds.
+            // announced too.
             if (IsLogging)
             {
                 OnPropertyChanged();
@@ -589,6 +603,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                     Plotter = new PlotLogger(LiveGraphSettingsStore.CreateDefault());
                     Plotter.PropertyChanged += OnPlotChanged;
                     LoggingManager.Instance.AddLogger(Plotter);
+
+                    _signalLabEngine = new SignalLabEngine();
+                    LoggingManager.Instance.AddLogger(_signalLabEngine);
+                    SignalLab = new SignalLabViewModel(_signalLabEngine, Plotter, SignalLabSettingsStore.CreateDefault());
+                    SignalLab.SetChannels(ActiveInputChannels);
+                    AlarmsInBell.Show(SignalLab.Alarms, _notificationCenter.NewSlot, line => _appLogger.Information(line));
 
                     // Database logging
                     DbLogger = new DatabaseLogger(GetLoggingContextFactory());
@@ -1767,18 +1787,43 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.RebootDevice
-    private void RebootDevice(IStreamingDevice? deviceToReboot)
+    private async Task RebootDevice(IStreamingDevice? deviceToReboot)
     {
-        if (deviceToReboot == null)
+        if (deviceToReboot == null || IsRebootRefusedByUpdate(deviceToReboot))
         {
             return;
         }
 
-        // Issue #538: leave a device in a firmware update untouched — its channels, the
-        // selection the update reads after the write, and its connection.
-        if (ConnectionManager.Instance.IsDeviceBeingUpdated(deviceToReboot))
+        var wasConnected = ConnectionManager.Instance.ConnectedDevices.Contains(deviceToReboot);
+        if (deviceToReboot is AbstractStreamingDevice board)
         {
-            _appLogger.Warning($"Ignoring reboot of {deviceToReboot.Name}: a firmware update is in progress on it.");
+            var otherProgram = await board.AskOtherProgramUseAsync();
+            var question = otherProgram switch
+            {
+                OtherProgramUse.OwnStream => AbstractStreamingDevice.RebootEndsOwnStreamQuestion(IsRecording),
+                OtherProgramUse.Possible => AbstractStreamingDevice.RebootWithoutAnswerQuestion,
+                _ => null
+            };
+            if (question is not null
+                && (await ShowMessage("Reboot", question, MessageBoxButton.YesNo) != MessageBoxResult.Yes
+                    || IsRebootRefusedByUpdate(deviceToReboot)))
+            {
+                return;
+            }
+
+            if (otherProgram == OtherProgramUse.Known
+                || (otherProgram == OtherProgramUse.OwnStream && await board.IsTakenByAnotherProgramAsync()))
+            {
+                _appLogger.Warning($"No reboot of {deviceToReboot.Name}: it streams or logs for another program.");
+                await ShowMessage("Reboot", board.WhyInUse("The device did not reboot."), MessageBoxButton.OK);
+                return;
+            }
+        }
+
+        // During the question an update can have started, and the device can have gone.
+        if (IsRebootRefusedByUpdate(deviceToReboot)
+            || (wasConnected && !ConnectionManager.Instance.ConnectedDevices.Contains(deviceToReboot)))
+        {
             return;
         }
 
@@ -1792,6 +1837,18 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         {
             SelectedDevice = null;
         }
+    }
+
+    /// <summary>
+    /// Issue #538: leave a device in a firmware update untouched — its channels, the selection the
+    /// update reads after the write, and its connection.
+    /// </summary>
+    private bool IsRebootRefusedByUpdate(IStreamingDevice device)
+    {
+        if (!ConnectionManager.Instance.IsDeviceBeingUpdated(device)) { return false; }
+
+        _appLogger.Warning($"Ignoring reboot of {device.Name}: a firmware update is in progress on it.");
+        return true;
     }
 
     [RelayCommand]
@@ -2380,6 +2437,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         {
             row.RefreshValue();
         }
+
+        SignalLab?.RefreshAlways();
     }
 
     private void StopLegendValueTimer()
@@ -2436,9 +2495,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         if (active && _loggingElapsedTimer == null)
         {
             _elapsedCountsStream = Run.IsOn && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
+            if (_elapsedCountsStream) { SignalLab?.StartRun(); }
             // The plot can still hold the last run's trace here, so the wait ends on the plot's next
             // change to "has data" and not on what it holds now.
-            _runClock = new RunClock(LoggingClock, waitForSample: _elapsedCountsStream);
+            _runClock = new RunClock(_elapsedCountsStream ? LoggingClock : SdLogClock, waitForSample: _elapsedCountsStream);
             _elapsedCountsRecording = IsRecording;
             // Here, before the start commands the devices (ShowRunOn announces IsLogging first).
             _stallWatch = _elapsedCountsStream ? new StreamStallWatch(LoggingClock, ConnectedDevices) : null;
@@ -2477,6 +2537,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                 OnPropertyChanged(nameof(LastStreamStopTime));
             }
             StopLoggingElapsedTimer();
+            // A run that could not start. A run that the user stops still gives samples here: see NotifyStreamingStopped.
+            if (!LoggingManager.Instance.Active) { SignalLab?.EndRun(); }
             _stallWatch = null;
             _streamIsSilent = false;
             StreamStallMessage = "";
@@ -2588,6 +2650,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             if (Plotter != null) { row.RefreshTraceStyle(Plotter); }
             LegendChannels.Add(row);
         }
+
+        SignalLab?.SetChannels(ActiveInputChannels);
     }
 
     private void OnPlotChanged(object? sender, PropertyChangedEventArgs args)
@@ -3237,6 +3301,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         LoggingManager.Instance.PropertyChanged -= UpdateUi;
         LoggingManager.Instance.RecordingReplaced -= LoggedData.OnRecordingReplaced;
         if (Plotter != null) { Plotter.PropertyChanged -= OnPlotChanged; }
+        SignalLab?.Dispose();
+        _signalLabEngine?.Dispose();
         UnwatchChannelDirections();
         AbstractChannel.ScaleResultsRejected -= OnScaleResultsRejected;
         AbstractStreamingDevice.StreamGapDetected -= OnStreamGapDetected;
