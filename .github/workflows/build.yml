@@ -489,7 +489,7 @@ jobs:
           set -euo pipefail
           # Longest first (durations from the serial run above).
           parallel_states=(mode-change-mid-session session-list-keys session-10h
-                           rec-refused
+                           rec-refused simulated-board
                            first-live-trace session-id-reuse disconnect-mid-stream
                            drop-mid-stream legend-chip-trim name-refused sd-empty
                            sessions-500 export-readonly profile-names)
@@ -564,6 +564,7 @@ jobs:
               ("LOGGED-LEGEND", "visibility"), ("GRAPH-IMAGE", "logged"), ("GRAPH-IMAGE", "filtered")
           ])
           required["first-live-trace"].append(("GRAPH-IMAGE", "live"))
+          required["simulated-board"] = [("SIM-BOARD", check) for check in ("start", "stop", "restart")]
           required["rec-refused"] = [("REC-REFUSED", "idle"), ("REC-REFUSED", "preview")]
           root = pathlib.Path(sys.argv[1])
           failed = False

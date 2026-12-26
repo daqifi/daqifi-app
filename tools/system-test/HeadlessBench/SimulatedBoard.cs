@@ -87,6 +87,9 @@ internal static class SimulatedBoard
                 case "SYSTEM:ERROR?": Send("0,\"No error\"\r\n"u8.ToArray()); break;
                 case "SYSTEM:ERROR:COUNT?": Send("0\r\n"u8.ToArray()); break;
                 case "SYSTEM:SYSINFOPB?": Send(Framed(Status())); break;
+                // The app asks these before a start: does the board stream, and to which link? 1 is WiFi, as this link is.
+                case "SYSTEM:STREAMDATA?" or "SYSTEM:STREAM:DATA?": Send(_run is null ? "0\r\n"u8.ToArray() : "1\r\n"u8.ToArray()); break;
+                case "SYSTEM:STREAM:INTERFACE?": Send("1\r\n"u8.ToArray()); break;
                 case "ENABLE:VOLTAGE:DC" when parts.Length == 2 && uint.TryParse(parts[1], out var mask): _enabled = mask; break;
                 case "SYSTEM:STARTSTREAMDATA" when parts.Length == 2 && int.TryParse(parts[1], out var rate) && rate > 0: Start(rate); break;
                 case "SYSTEM:STOPSTREAMDATA": Stop(); break;
