@@ -9,7 +9,7 @@ public sealed partial class HistogramViewModel : LabToolViewModel
 {
     private Histogram? _readHistogram;
 
-    public HistogramViewModel(SignalLabEngine engine, SignalLabSettings settings, Func<long> nowMs) : base(engine, nowMs) =>
+    public HistogramViewModel(SignalLabEngine? engine, SignalLabSettings settings, Func<long> nowMs) : base(engine, nowMs) =>
         _span = SpanChoices.FirstOrDefault(c => c.Value == settings.HistogramSeconds, SpanChoices[1]);
 
     public static IReadOnlyList<LabChoice<int>> SpanChoices { get; } = [new(1, "Last 1 s"), new(10, "Last 10 s"), new(60, "Last 60 s")];
@@ -41,6 +41,26 @@ public sealed partial class HistogramViewModel : LabToolViewModel
         if (((HistogramTask)task).Newest is not { } newest) { return false; }
         Histogram = newest;
         if (!withNumbers || ReferenceEquals(newest, _readHistogram)) { return false; }
+        ShowNumbers(newest);
+        return true;
+    }
+
+    /// <summary>Shows the histogram of a recording, or <paramref name="message"/> when there is none.</summary>
+    internal void ShowRecorded(Histogram? histogram, string message = "")
+    {
+        Message = message;
+        if (histogram is null)
+        {
+            Clear();
+            return;
+        }
+
+        Histogram = histogram;
+        ShowNumbers(histogram);
+    }
+
+    private void ShowNumbers(Histogram newest)
+    {
         _readHistogram = newest;
         var statistics = newest.Statistics;
         Mean = LabFormat.Value(statistics.Mean, Unit);
@@ -50,7 +70,6 @@ public sealed partial class HistogramViewModel : LabToolViewModel
         Maximum = LabFormat.Value(statistics.Maximum, Unit);
         PeakToPeak = LabFormat.Value(statistics.PeakToPeak, Unit);
         Count = statistics.Count.ToString("N0", CultureInfo.CurrentCulture);
-        return true;
     }
 
     protected override void Clear()
