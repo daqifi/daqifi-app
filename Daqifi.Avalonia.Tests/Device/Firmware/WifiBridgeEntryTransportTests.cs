@@ -243,7 +243,7 @@ public sealed class WifiBridgeEntryTransportTests(WifiBridgeEntryTransportTests.
         {
             _coreDevice = new TestCoreDevice("core", Transport, NullLogger.Instance);
             _coreDevice.Connect();
-            Device = new SerialStreamingDevice("COM-TEST-582", _coreDevice);
+            Device = new SerialStreamingDevice("COM-TEST-582", _coreDevice) { DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1 };
             Device.Metadata = Device.Metadata with { Capabilities = Device.Metadata.Capabilities with { HasWincWifiModule = true } };
         }
 

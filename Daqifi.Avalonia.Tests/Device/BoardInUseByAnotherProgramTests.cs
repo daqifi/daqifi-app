@@ -531,6 +531,7 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
     private async Task<(FirmwareUpdateCoordinator, AskedHost, FakeFirmwareUpdateService)> NewUpdateAsync(
         SerialStreamingDevice device, bool yes)
     {
+        device.DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1;
         var file = Path.Combine(_directory, "firmware.hex");
         await File.WriteAllTextAsync(file, ":00000001FF");
         var host = new AskedHost(yes, OnUserQuestion) { SelectedDevice = device, FirmwareFilePath = file };

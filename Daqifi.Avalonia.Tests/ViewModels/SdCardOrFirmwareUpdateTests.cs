@@ -46,7 +46,10 @@ public sealed class SdCardOrFirmwareUpdateTests : IDisposable
         _downloads = new HeldDownloads(_directory);
         _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
         _core.Connect();
-        _device = new SerialStreamingDevice("COM-TEST-SD", _core) { DeviceSerialNo = "SN-SD", DeviceVersion = "3.8.0" };
+        _device = new SerialStreamingDevice("COM-TEST-SD", _core)
+        {
+            DeviceSerialNo = "SN-SD", DeviceVersion = "3.8.0", DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1
+        };
         _device.Metadata = _device.Metadata with
         {
             Capabilities = _device.Metadata.Capabilities with { HasWincWifiModule = true },

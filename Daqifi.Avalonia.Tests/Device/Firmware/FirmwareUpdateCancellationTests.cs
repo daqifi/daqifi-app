@@ -245,7 +245,7 @@ public class FirmwareUpdateCancellationTests : IDisposable
         var transport = new Daqifi.Avalonia.Tests.Device.CapturingTransport();
         var core = new TestCoreDevice("core", transport, NullLogger.Instance);
         core.Connect();
-        var device = new SerialStreamingDevice("COM-TEST-409", core);
+        var device = new SerialStreamingDevice("COM-TEST-409", core) { DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1 };
         device.Metadata = device.Metadata with { Capabilities = device.Metadata.Capabilities with { HasWincWifiModule = true } };
         return new WireHarness(transport, core, device);
     }
@@ -275,7 +275,7 @@ public class FirmwareUpdateCancellationTests : IDisposable
     /// </summary>
     private static SerialStreamingDevice WincDevice()
     {
-        var device = new SerialStreamingDevice("COM-TEST-234");
+        var device = new SerialStreamingDevice("COM-TEST-234") { DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1 };
         device.Metadata = device.Metadata with { Capabilities = device.Metadata.Capabilities with { HasWincWifiModule = true } };
         return device;
     }

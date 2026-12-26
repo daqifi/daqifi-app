@@ -80,7 +80,7 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
 
         _core = new StatusReplyingCoreDevice(_transport);
         _core.Connect();
-        _device = new SerialStreamingDevice("COM-TEST-566", _core);
+        _device = new SerialStreamingDevice("COM-TEST-566", _core) { DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1 };
 
         _host.SelectedDevice = _device;
         _host.SetConnectedDevices(_device);

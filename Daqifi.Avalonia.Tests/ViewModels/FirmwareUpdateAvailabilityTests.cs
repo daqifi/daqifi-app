@@ -580,6 +580,80 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
     }
     #endregion
 
+    #region A board that is not a Nyquist (issue #1634)
+    /// <summary>The drawer shows what is installed and why there is no update, and no control that starts one.</summary>
+    [Fact]
+    public void A_board_of_another_type_gets_no_update_control_in_the_drawer()
+    {
+        var shell = new DaqifiViewModel(new NullDialogService());
+        var pane = Track(new DevicesPaneViewModel(shell));
+        var other = OutdatedFirmwareNotificationTests.OtherBoard("9090539562006014105", "0.1");
+        // Another board's check has supplied the newest release.
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(other));
+
+        Assert.False(pane.SelectedDeviceSupportsFirmwareUpdate);
+        Assert.False(pane.SelectedDeviceHasFirmwareUpdate);
+        Assert.Equal("Installed 0.1.", pane.FirmwareStatusText);
+        Assert.Equal(FirmwareUpdateCoordinator.NotANyquistMessage, pane.FirmwareUpdateUnavailableText);
+        Assert.Null(pane.FirmwareReleaseNotesUri);
+    }
+
+    /// <summary>The control: a Nyquist keeps its update control, and one on WiFi keeps its own reason.</summary>
+    [Fact]
+    public void A_Nyquist_keeps_the_update_control()
+    {
+        var (_, pane, _) = DrawerOpenOn("3.8.0", outdated: true);
+
+        Assert.True(pane.SelectedDeviceSupportsFirmwareUpdate);
+        Assert.Equal("Firmware updates require a USB connection.", pane.FirmwareUpdateUnavailableText);
+    }
+
+    /// <summary>The status that names the board can arrive while the drawer is open.</summary>
+    [Fact]
+    public void An_open_drawer_follows_a_board_whose_type_becomes_known()
+    {
+        var shell = new DaqifiViewModel(new NullDialogService());
+        var pane = Track(new DevicesPaneViewModel(shell));
+        var device = Nq1("9090539562006014104", "3.8.0");
+        device.DeviceType = Daqifi.Core.Device.DeviceType.Unknown;
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+        Assert.False(pane.SelectedDeviceSupportsFirmwareUpdate);
+        var announced = new List<string?>();
+        pane.PropertyChanged += (_, e) => announced.Add(e.PropertyName);
+
+        device.DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1;
+
+        Assert.True(pane.SelectedDeviceSupportsFirmwareUpdate);
+        Assert.Contains(nameof(DevicesPaneViewModel.SelectedDeviceSupportsFirmwareUpdate), announced);
+        Assert.Contains(nameof(DevicesPaneViewModel.FirmwareUpdateUnavailableText), announced);
+        Assert.Contains(nameof(DevicesPaneViewModel.FirmwareReleaseNotesUri), announced);
+    }
+
+    /// <summary>The flag that a connect sets from the known release follows the same rule.</summary>
+    [Fact]
+    public async Task A_connect_does_not_mark_a_board_of_another_type_as_outdated()
+    {
+        var other = OutdatedFirmwareNotificationTests.OtherBoard("9090539562006014105", "0.1");
+        var nyquist = Nq1("9090539562006014104", "3.8.0");
+        var shell = new DaqifiViewModel(
+            new NullDialogService(),
+            new FakeFirmwareUpdateService { RefuseFlashes = true },
+            new FakeFirmwareDownloadService { LatestRelease = OutdatedFirmwareNotificationTests.Release(3, 9, 0) });
+        // The check needs one connected device to look the release up.
+        Register(nyquist);
+        await shell.Firmware.RefreshFirmwareUpdatesAsync();
+        nyquist.IsFirmwareOutdated = false;
+
+        shell.Firmware.MarkIfOutdated(other);
+        shell.Firmware.MarkIfOutdated(nyquist);
+
+        Assert.False(other.IsFirmwareOutdated);
+        Assert.True(nyquist.IsFirmwareOutdated);
+    }
+    #endregion
+
     #region Helpers
     /// <summary>
     /// The shell as the firmware host, with its device list replaced. The shell's own list is
@@ -631,6 +705,7 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
     {
         var device = new SerialStreamingDevice("COM-TEST-569", "DAQiFi Nq1", serial, firmwareVersion);
         device.Metadata = device.Metadata with { PartNumber = "Nq1" };
+        device.DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1;
         return device;
     }
 

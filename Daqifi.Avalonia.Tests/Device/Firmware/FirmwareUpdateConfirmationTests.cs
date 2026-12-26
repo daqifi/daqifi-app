@@ -46,6 +46,7 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
             DeviceSerialNo = "SN564",
             DeviceVersion = "3.8.0",
             FriendlyName = "Bench Nq1",
+            DeviceType = DeviceType.Nyquist1,
         };
         _host.SelectedDevice = _device;
         _host.FirmwareFilePath = FirmwareFile();
@@ -106,6 +107,28 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         Assert.Empty(_host.Notifications);
         Assert.Equal(0, _host.SucceededCount);
         Assert.Equal(selectedFile, _host.FirmwareFilePath);
+    }
+
+    /// <summary>
+    /// Issue #1634: the write is for the processor of the Nyquist. For another board neither the
+    /// newest release nor a chosen file goes to the device, and the user is told why.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_board_that_is_not_a_Nyquist_is_never_written(bool fromFile)
+    {
+        _device.DeviceType = DeviceType.Unknown;
+        _downloads.Releases.Add(Release("3.9.0"));
+        if (!fromFile) { _host.FirmwareFilePath = string.Empty; }
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Equal(0, _updates.Pic32FlashCount);
+        Assert.Equal(0, _host.PromptCount);
+        Assert.Equal(0, _downloads.DownloadCount);
+        Assert.False(_host.FlagWasEverRaised);
+        Assert.Equal(FirmwareUpdateCoordinator.NotANyquistMessage, Assert.Single(_host.ErrorMessages));
     }
 
     /// <summary>The ticket's second verification: a confirm starts the write, once.</summary>

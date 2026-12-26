@@ -439,7 +439,53 @@ public class OutdatedFirmwareNotificationTests : IDisposable
     }
     #endregion
 
+    #region A board that is not a Nyquist (issue #1634)
+    /// <summary>
+    /// The releases are for the processor of the Nyquist. A lower version number of another board
+    /// says nothing about them, so the check must not call that board outdated.
+    /// </summary>
+    [Fact]
+    public async Task A_board_of_another_type_with_a_low_version_is_offered_nothing()
+    {
+        var other = OtherBoard("9090539562006014105", "0.1");
+        var nyquist = Nq1("9090539562006014104", "3.8.0");
+        _host.SetConnectedDevices(other, nyquist);
+
+        await CreateCoordinator().RefreshFirmwareUpdatesAsync();
+
+        Assert.False(other.IsFirmwareOutdated);
+        // The control: the same check still finds the Nyquist.
+        Assert.True(nyquist.IsFirmwareOutdated);
+        Assert.Equal(nyquist.DeviceSerialNo, Assert.Single(_host.Notifications).DeviceSerialNo);
+    }
+
+    [Theory]
+    [InlineData(Daqifi.Core.Device.DeviceType.Nyquist1)]
+    [InlineData(Daqifi.Core.Device.DeviceType.Nyquist2)]
+    [InlineData(Daqifi.Core.Device.DeviceType.Nyquist3)]
+    public async Task Each_Nyquist_is_offered_the_newest_release(Daqifi.Core.Device.DeviceType type)
+    {
+        var device = Nq1("9090539562006014104", "3.8.0");
+        device.DeviceType = type;
+        _host.SetConnectedDevices(device);
+
+        await CreateCoordinator().RefreshFirmwareUpdatesAsync();
+
+        Assert.True(device.IsFirmwareOutdated);
+        Assert.Single(_host.Notifications);
+    }
+    #endregion
+
     #region Helpers
+    /// <summary>A DAQiFi-compatible board with another processor, as daqifi-desktop#825 reported it.</summary>
+    internal static SerialStreamingDevice OtherBoard(string serial, string firmwareVersion)
+    {
+        var device = new SerialStreamingDevice("COM-TEST-1634", "DAQiFi ESP32-S3", serial, firmwareVersion);
+        device.Metadata = device.Metadata with { PartNumber = "ESP32-S3" };
+        device.DeviceType = Daqifi.Core.Device.DeviceTypeDetector.DetectFromPartNumber("ESP32-S3");
+        return device;
+    }
+
     private Notifications NoticeFor(DesktopStreamingDevice device) =>
         _host.Notifications.Single(n => n.IsFirmwareUpdate && n.DeviceSerialNo == device.DeviceSerialNo);
 

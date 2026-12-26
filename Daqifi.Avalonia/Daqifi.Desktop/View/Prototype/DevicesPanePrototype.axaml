@@ -1253,14 +1253,15 @@
                                 </StackPanel>
                             </StackPanel>
 
-                            <!-- WiFi: informational message -->
+                            <!-- WiFi, or a board that is not a Nyquist: why there is no update here -->
                             <Border Background="#2A1A0A"
                                     BorderBrush="{DynamicResource StatusAmber}"
                                     BorderThickness="1"
                                     CornerRadius="3"
                                     Padding="12,10"
                                     IsVisible="{Binding !SelectedDeviceSupportsFirmwareUpdate}">
-                                <TextBlock Text="Firmware updates require a USB connection."
+                                <TextBlock Text="{Binding FirmwareUpdateUnavailableText}"
+                                           AutomationProperties.AutomationId="FirmwareUpdateUnavailable"
                                            FontSize="11"
                                            Foreground="{DynamicResource StatusAmber}"
                                            TextWrapping="Wrap"/>
