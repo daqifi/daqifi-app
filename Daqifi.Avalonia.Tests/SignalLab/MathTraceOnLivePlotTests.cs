@@ -44,6 +44,21 @@ public sealed class MathTraceOnLivePlotTests
         Assert.True(trace.IsVisible);
     }
 
+    /// <summary>The cursors hold the picture. Before the first sample there is no picture.</summary>
+    [Fact]
+    public void Cursors_stay_off_until_there_is_a_sample()
+    {
+        _plot.Cursors.ToggleCommand.Execute(null);
+        Assert.False(_plot.Cursors.IsOn);
+        Assert.False(_plot.IsPaused);
+
+        Send(1);
+        _plot.DrainPendingSamples();
+        _plot.Cursors.ToggleCommand.Execute(null);
+        Assert.True(_plot.Cursors.IsOn);
+        Assert.True(_plot.IsPaused);
+    }
+
     /// <summary>The saved choice arrives before the first value of a stream.</summary>
     [Fact]
     public void A_trace_hidden_before_its_first_value_stays_hidden()

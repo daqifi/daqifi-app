@@ -42,6 +42,23 @@ public static class LabFormat
         return unit.Length == 0 ? text : $"{text} {prefix}{unit}";
     }
 
+    /// <summary>A measured time with five digits: <c>120.35 ms</c>, <c>1.2035 s</c>.</summary>
+    public static string Duration(double seconds)
+    {
+        var size = Math.Abs(seconds);
+        var (factor, unit) = size is >= 1 or 0 ? (1.0, "s") : size >= 1e-3 ? (1e3, "ms") : (1e6, "µs");
+        return $"{Digits(seconds * factor, 5)} {unit}";
+    }
+
+    /// <summary>A measured frequency with four digits: <c>8.313 Hz</c>, <c>1.250 kHz</c>.</summary>
+    public static string Rate(double hz) => hz >= 1000 ? $"{Digits(hz / 1000, 4)} kHz" : $"{Digits(hz, 4)} Hz";
+
+    private static string Digits(double value, int digits)
+    {
+        var whole = value == 0 ? 1 : (int)Math.Floor(Math.Log10(Math.Abs(value)) + 1e-9) + 1;
+        return value.ToString("F" + Math.Clamp(digits - whole, 0, 6), CultureInfo.CurrentCulture);
+    }
+
     /// <summary>A value that can be wrong by <paramref name="doubt"/>. It gets a sign when that is more than the digits hide.</summary>
     public static string Value(double value, string unit, double doubt) =>
         (doubt > 0.001 * Math.Abs(value) ? "≈" : string.Empty) + Value(value, unit);

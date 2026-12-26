@@ -56,6 +56,14 @@ Four rules hold the design together:
 - A capture never joins two runs, and it has only the channels of one device: two devices have two clocks.
 - When the signal fires faster than the user can see, some triggers are left out, but no picture is old.
 
+### The cursors
+
+- One overlay (`CursorOverlay`) serves the live graph, the plot of a recording, and a capture. It lies over
+  the plot, so a drag draws two lines and not the plot again. Only the lines take the pointer.
+- A cursor goes to the nearest sample. So the time and the values are of the same samples.
+- On the live graph the cursors hold the picture, as Pause does. Follow live takes them away.
+- A long recording is not held in full. Its numbers have a `≈`, as the statistics of the visible range do.
+
 ### Signals that are too slow for the frame
 
 - A frame with only some cycles of a sine cannot tell that sine from DC. What comes out depends on where in

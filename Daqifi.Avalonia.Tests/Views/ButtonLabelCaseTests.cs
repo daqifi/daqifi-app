@@ -39,10 +39,10 @@ public class ButtonLabelCaseTests
     private static readonly HashSet<string> LinkLabels = ["Click here", "Learn more"];
 
     /// <summary>
-    /// Sentences, not commands: the Live Graph's paused notice is a status line that also takes a
+    /// Sentences, not commands: the Live Graph's paused notice (two texts) is a status line that also takes a
     /// click, so it reads as a sentence.
     /// </summary>
-    private static readonly HashSet<string> StatusTexts = ["Paused — click to follow live"];
+    private static readonly HashSet<string> StatusTexts = ["Paused", "— click to follow live"];
 
     /// <summary>
     /// The one command label left in sentence case. The phone's device bar puts Disconnect beside the

@@ -22,7 +22,8 @@
                 Padding="14,10,6,2"
                 IsVisible="{Binding HasResult}">
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <UniformGrid x:Name="StatisticsGrid" Columns="2" VerticalAlignment="Top" AutomationProperties.Name="Measurements">
+                <Panel>
+                    <UniformGrid x:Name="SummaryGrid" IsVisible="{Binding !Cursors.IsOn}" Columns="2" VerticalAlignment="Top" AutomationProperties.Name="Measurements">
                     <StackPanel Classes="stat">
                         <TextBlock Text="FREQUENCY" Classes="readoutLabel"/>
                         <TextBlock Text="{Binding Frequency}" Classes="readoutValue"/>
@@ -48,11 +49,38 @@
                         <TextBlock Text="{Binding Maximum}" Classes="readoutValue"/>
                     </StackPanel>
                 </UniformGrid>
+                    <UniformGrid x:Name="CursorGrid" IsVisible="{Binding Cursors.IsOn}" Columns="2" VerticalAlignment="Top" AutomationProperties.Name="Between the cursors">
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="A TO B" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Cursors.DeltaTime, FallbackValue=—}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="1 / TIME" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Cursors.Rate, FallbackValue=—}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="B - A" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Cursors.First.Delta, FallbackValue=—}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="PEAK-PEAK" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Cursors.First.PeakToPeak, FallbackValue=—}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="RMS" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Cursors.First.Rms, FallbackValue=—}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="MEAN" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Cursors.First.Mean, FallbackValue=—}" Classes="readoutValue"/>
+                    </StackPanel>
+                    </UniformGrid>
+                </Panel>
             </ScrollViewer>
         </Border>
 
         <Panel>
-            <labviews:CapturePlot Capture="{Binding Capture}"
+            <labviews:CapturePlot x:Name="Plot" Capture="{Binding Capture}"
                                Signals="{Binding Traces}"
                                Level="{Binding Level, Mode=TwoWay}"
                                Accent="{DynamicResource Accent}"
@@ -62,6 +90,9 @@
                                AxisText="{DynamicResource TextSecondary}"
                                Grid="{DynamicResource BorderDim}"
                                Chip="{DynamicResource SurfaceActive}"/>
+            <labviews:CursorOverlay Plot="{Binding #Plot}" Cursors="{Binding Cursors}" IsVisible="{Binding Cursors.IsOn}"
+                                    Line="{DynamicResource TextPrimary}" OnLine="{DynamicResource Surface}"
+                                    AutomationProperties.Name="Cursors. The arrow keys move the last one."/>
             <TextBlock Text="{Binding Message}"
                        IsVisible="{Binding !HasResult}"
                        Classes="emptyBody" Margin="16,0"

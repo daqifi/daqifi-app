@@ -133,6 +133,11 @@
                                     </Flyout>
                                 </Button.Flyout>
                             </Button>
+                            <Button Theme="{DynamicResource PlotIconButton}" Command="{Binding Cursors.ToggleCommand}"
+                                    AutomationProperties.AutomationId="CaptureCursors" AutomationProperties.Name="Cursors"
+                                    ToolTip.Tip="Cursors: measure the time and the value between two places">
+                                <i:Icon Value="mdi-ruler" FontSize="15" Classes="tool" Classes.on="{Binding Cursors.IsOn}"/>
+                            </Button>
                             <Button Theme="{DynamicResource PlotIconButton}" Command="{Binding ToggleRunCommand}"
                                     AutomationProperties.AutomationId="CaptureRun"
                                     AutomationProperties.Name="Hold the capture, or go on"

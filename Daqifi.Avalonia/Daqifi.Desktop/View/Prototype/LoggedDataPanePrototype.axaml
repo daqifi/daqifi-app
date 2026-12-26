@@ -9,6 +9,7 @@
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:oxycore="using:OxyPlot"
              xmlns:views="using:Daqifi.Avalonia.Views"
+             xmlns:lab="using:Daqifi.SignalLab.Views"
              x:DataType="vm:DaqifiViewModel"
              x:CompileBindings="True">
 
@@ -247,6 +248,7 @@
     </UserControl.Resources>
 
     <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
 
         <Style Selector="TextBlock.sectionLabel">
             <Setter Property="FontSize" Value="11"/>
@@ -615,6 +617,16 @@
                                         <i:Icon Value="mdi-crosshairs" FontSize="14"
                                                 Foreground="{DynamicResource TextSecondary}"/>
                                     </Button>
+                                    <Button Theme="{StaticResource PlotIconButton}"
+                                            Command="{Binding DbLogger.Cursors.ToggleCommand}"
+                                            AutomationProperties.AutomationId="LoggedCursorsButton"
+                                            AutomationProperties.Name="Cursors"
+                                            ToolTip.Tip="Cursors: measure the time and the values between two places">
+                                        <i:Icon Value="mdi-ruler"
+                                                FontSize="14"
+                                                Classes="tool"
+                                                Classes.on="{Binding DbLogger.Cursors.IsOn, FallbackValue=False}"/>
+                                    </Button>
                                     <Button AutomationProperties.Name="Save as image" Theme="{StaticResource PlotIconButton}"
                                             Command="{Binding DbLogger.SaveGraphCommand}"
                                             CommandParameter="{Binding}"
@@ -632,7 +644,7 @@
                              "0 to 100 V" grid. #251 made this view always visible because the
                              region was a blank rectangle with no copy; the empty state below now
                              fills that region with the app-wide design instead. -->
-                        <oxy:PlotView Grid.Row="1"
+                        <oxy:PlotView Grid.Row="1" x:Name="SessionPlot"
                                       Model="{Binding DbLogger.PlotModel}"
                                       Background="{DynamicResource Surface}"
                                       Margin="16,8,16,0"
@@ -663,6 +675,15 @@
                                 </ControlTemplate>
                             </oxy:PlotView.DefaultTrackerTemplate>
                         </oxy:PlotView>
+
+                        <!-- Two cursors that measure the lines. Only the cursors take the pointer: the plot below keeps
+                             its gestures. -->
+                        <lab:CursorOverlay Plot="{Binding #SessionPlot}"
+                                           Cursors="{Binding DbLogger.Cursors}" Grid.Row="1" Margin="16,8,16,0"
+                                           IsVisible="{Binding DbLogger.Cursors.IsOn}"
+                                           Line="{DynamicResource TextPrimary}"
+                                           OnLine="{DynamicResource Surface}"
+                                           AutomationProperties.Name="Cursors. The arrow keys move the last one."/>
 
                         <!--
                             UIA hook for the logged-data viewer (mirrors the PlotStatsText /
@@ -772,6 +793,8 @@
                                       Height="80"
                                       IsVisible="{Binding DbLogger.HasVisibleChannels}"/>
 
+                        <lab:CursorStrip Grid.Row="4" DataContext="{Binding DbLogger.Cursors}" IsVisible="{Binding IsOn}"/>
+
                         <!-- Visible-range statistics: min / max / mean / peak-to-peak of each shown
                              channel over the time range on screen, recomputed by DatabaseLogger after
                              each pan or zoom settles. A strip rather than the legend, because the
@@ -785,8 +808,14 @@
                                 BorderBrush="{DynamicResource BorderDim}"
                                 BorderThickness="1"
                                 CornerRadius="6"
-                                ClipToBounds="True"
-                                IsVisible="{Binding DbLogger.HasVisibleChannels}">
+                                ClipToBounds="True">
+                            <Border.IsVisible>
+                                <!-- The numbers of the cursors take this place while they show. -->
+                                <MultiBinding Converter="{StaticResource BoolAndToVis}">
+                                    <Binding Path="DbLogger.HasVisibleChannels"/>
+                                    <Binding Path="!DbLogger.Cursors.IsOn"/>
+                                </MultiBinding>
+                            </Border.IsVisible>
                             <StackPanel>
                                 <Button Theme="{StaticResource TransparentHitButton}"
                                         Command="{Binding DbLogger.ToggleStatsPanelCommand}"

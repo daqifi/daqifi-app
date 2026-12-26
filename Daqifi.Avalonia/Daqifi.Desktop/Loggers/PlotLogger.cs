@@ -12,6 +12,7 @@ using OxyPlot;
 using OxyPlot.Axes;
 using OxyPlot.Series;
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using Avalonia;
@@ -534,6 +535,8 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
 
     public PlotLogger()
     {
+        Cursors = new CursorsViewModel(CursorSources, secondsPerUnit: 1 / ElapsedTimeFormat.MS_PER_SECOND);
+        Cursors.PropertyChanged += OnCursorsChanged;
         PlotModel = new PlotModel();
 
         var analogAxis = new AnalogAxis
@@ -769,6 +772,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
             seriesChanged = true;
         }
 
+        LoggedChannels[key].IsScaled |= dataSample.IsScaled;
         FirstTime ??= new DateTime(dataSample.TimestampTicks);
 
         // Ticks is 100 nanoseconds
@@ -1130,6 +1134,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
 
         if (wasPaused)
         {
+            Cursors.IsOn = false;
             OnPropertyChanged(nameof(IsPaused));
         }
 
@@ -1210,6 +1215,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
             ApplyFollowWindowLocked();
         }
 
+        Cursors.IsOn = false;
         PlotModel.InvalidatePlot(true);
         OnPropertyChanged(nameof(IsPaused));
     }
@@ -1217,6 +1223,37 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
     [RelayCommand]
     // @port: Daqifi.Desktop.Logger.PlotLogger.SaveLiveGraph
     private Task SaveLiveGraphAsync() => GraphImageSaver.SaveAsync(PlotModel, "Save Live Graph");
+    #endregion
+
+    #region Cursors
+    /// <summary>
+    /// Two cursors that measure the live graph. A picture that moves cannot be measured, so they hold it
+    /// as Pause does, and Follow live takes them away.
+    /// </summary>
+    public CursorsViewModel Cursors { get; }
+
+    private void OnCursorsChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(CursorsViewModel.IsOn) || !Cursors.IsOn) { return; }
+        // Before the first sample there is nothing to hold, and an empty copy would hide what comes.
+        if (!HasPlotData) { Cursors.IsOn = false; }
+        else if (!_isPaused) { EnterPause(freezeAxis: true); }
+    }
+
+    /// <summary>The lines on the screen. They draw a copy while the plot is held, so this needs no lock on the points.</summary>
+    private IReadOnlyList<CursorSource> CursorSources()
+    {
+        lock (PlotModel.SyncRoot)
+        {
+            return
+            [
+                .. LoggedChannels.Values
+                    .Where(line => line.IsVisible && line.ItemsSource is List<DataPoint> { Count: > 0 })
+                    .Select(line => new CursorSource(line.Title, CursorSource.BrushOf(line.Color),
+                        line.IsDigital || line.IsScaled ? string.Empty : "V", (List<DataPoint>)line.ItemsSource)),
+            ];
+        }
+    }
     #endregion
 
     #region Follow live and pause (issue #499)
