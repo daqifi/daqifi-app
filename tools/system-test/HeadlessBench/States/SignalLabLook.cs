@@ -13,6 +13,7 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using Daqifi.SignalLab;
+using Daqifi.SignalLab.Analysis;
 using Daqifi.SignalLab.Views;
 
 // --scripted signal-lab-look: no board. Three channels with signals that look like real ones, and the
@@ -88,6 +89,57 @@ internal static partial class HeadlessBench
         return Math.Round(value * 4096 / 5) * 5 / 4096;
     }
 
+    private static bool HasNewestColumn(Spectrogram? spectrogram)
+    {
+        if (spectrogram is null) { return false; }
+        var cells = new float[spectrogram.Columns * Spectrogram.Rows];
+        spectrogram.Copy(cells);
+        return !float.IsNaN(cells[^1]);
+    }
+
+    /// <summary>
+    /// A machine that starts and stops: its speed and two harmonics go up and down, through a resonance at 140 Hz. A bearing
+    /// knocks four times in a second. Some samples are missing.
+    /// </summary>
+    private static void LookAtOverTime()
+    {
+        const int rate = 1000, seconds = 120;
+        var values = new List<double>();
+        var ticks = new List<long>();
+        var (random, turns) = (new Random(1), 0.0);
+        for (var n = 0; n < rate * seconds; n++)
+        {
+            var t = n / (double)rate;
+            var hz = 5 + 55 * Math.Clamp(Math.Min((t - 5) / 35, (115 - t) / 25), 0, 1);
+            turns += hz / rate;
+            double Order(int order, double height)
+            {
+                var near = 1 + 8 / (1 + Math.Pow((order * hz - 140) / 6, 2));
+                return height * near * Math.Sin(2 * Math.PI * order * turns);
+            }
+
+            var knock = 0.15 * Math.Exp(-t * 4 % 1 * 25) * Math.Sin(2 * Math.PI * 380 * t);
+            if (t is >= 78 and < 81) { continue; }
+            values.Add(2.5 + Order(1, 0.5) + Order(2, 0.06) + Order(3, 0.03) + 0.01 * Math.Sin(2 * Math.PI * 60 * t) + (t is > 45 and < 85 ? knock : 0) + 0.004 * (random.NextDouble() - 0.5));
+            ticks.Add(1_000_000_000 + n * TimeSpan.TicksPerSecond / rate);
+        }
+
+        foreach (var (name, width, height, isLog) in new[] { ("wide", 1100, 340, false), ("log", 1100, 340, true), ("phone", 344, 380, false) })
+        {
+            var clock = Stopwatch.StartNew();
+            var result = RecordedSpectrum.Of(values.ToArray(), ticks.ToArray(), new SpectrumSettings(1024), columns: 600)!;
+            var elapsed = clock.ElapsedMilliseconds;
+            var plot = new SpectrogramPlot { Spectrogram = result.OverTime, Origin = ticks[0], Unit = "V", IsLogFrequency = isLog };
+            var host = new Window { Width = width, Height = height, Content = plot };
+            host.Show();
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            if (name == "log") { host.MouseMove(new Point(470, 120)); PumpFor(TimeSpan.FromMilliseconds(100)); }
+            var shot = Capture(host, $"lab-17-machine-{name}");
+            Step(1, "LAB-LOOK", $"over-time-{name}", plot.RenderCount > 0, $"{elapsed} ms to compute, {plot.LastRenderMs:F1} ms to draw", shot, 0);
+            host.Close();
+        }
+    }
+
     private static void RunSignalLabLookRow(Window main, DaqifiViewModel shell)
     {
         var lab = shell.SignalLab ?? throw new InvalidOperationException("the shell has no signal lab");
@@ -135,6 +187,14 @@ internal static partial class HeadlessBench
             var full = Capture(main, "lab-1-spectrum");
             var fits = FitsInWindow(main, out var where);
             Step(1, "LAB-LOOK", "open", fits && lab.Spectrum.HasResult && lab.Spectrum.Peaks.Count >= 3, $"{lab.Spectrum.Peaks.Count} peaks; {where}", full, 0);
+
+            Press(main, "LabPanelOverTime");
+            PumpFor(TimeSpan.FromSeconds(2));
+            var overTime = Capture(main, "lab-17-over-time");
+            Step(1, "LAB-LOOK", "over-time", FitsInWindow(main, out where) && lab.Spectrum.IsOverTime && HasNewestColumn(lab.Spectrum.OverTime)
+                && main.GetVisualDescendants().OfType<SpectrogramPlot>().Any(p => p.IsEffectivelyVisible && p.RenderCount > 5), where, overTime, 0);
+            lab.Spectrum.IsDecibelCurve = true;
+            LookAtOverTime();
 
             Press(main, "AddMathChannel");
             Pump();
@@ -694,6 +754,14 @@ internal static partial class HeadlessBench
         var peak = lab.Spectrum.Peaks.FirstOrDefault()?.Frequency ?? "";
         Step(1, "LAB-LOOK", $"recorded-spectrum-{id}", isDone && whole.Range.StartsWith(expected.ToString("N0"), StringComparison.Ordinal) && peak.StartsWith("29.5", StringComparison.Ordinal),
             $"between the cursors {between.Range} in {between.ElapsedMilliseconds} ms; all {whole.Range} in {whole.ElapsedMilliseconds} ms; the largest peak is at {peak}", shot, 0);
+        clock.Restart();
+        Press(main, "RecordedLabPanelOverTime");
+        isDone = PumpUntil(() => lab.Spectrum.OverTime is not null && !lab.IsBusy, TimeSpan.FromSeconds(30));
+        var elapsed = clock.ElapsedMilliseconds;
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        shot = Capture(main, $"lab-17-recorded-over-time-{id}");
+        Step(1, "LAB-LOOK", $"recorded-over-time-{id}", isDone && lab.Spectrum.IsOverTime, $"{whole.Range} in {elapsed} ms", shot, 0);
+        lab.Spectrum.IsDecibelCurve = true;
         lab.IsHistogram = true;
         isDone = PumpUntil(() => lab.Histogram.HasResult && !lab.IsBusy, TimeSpan.FromSeconds(30));
         PumpFor(TimeSpan.FromMilliseconds(300));
@@ -831,6 +899,12 @@ internal static partial class HeadlessBench
             var range = viewer.Lab.Range;
             var isWhole = range.StartsWith(expected.ToString("N0"), StringComparison.Ordinal);
             var peak = viewer.Lab.Spectrum.Peaks.FirstOrDefault()?.Frequency ?? "";
+            viewer.Lab.Spectrum.NextViewCommand.Execute(null);
+            viewer.Lab.Spectrum.NextViewCommand.Execute(null);
+            isDone &= PumpUntil(() => viewer.Lab.Spectrum.OverTime is not null && !viewer.Lab.IsBusy, TimeSpan.FromSeconds(30));
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            Capture(host, $"lab-phone-recorded-over-time-{session.ID}");
+            viewer.Lab.Spectrum.NextViewCommand.Execute(null);
             viewer.Lab.IsHistogram = true;
             isDone &= PumpUntil(() => viewer.Lab.Histogram.HasResult && !viewer.Lab.IsBusy, TimeSpan.FromSeconds(30));
             PumpFor(TimeSpan.FromMilliseconds(300));

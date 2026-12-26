@@ -9,6 +9,7 @@ Run:  /usr/bin/python3 tools/signal-lab/reference.py
 """
 import json
 import math
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -36,8 +37,9 @@ def gaussian(seed, count):
     return np.sqrt(-2 * np.log(1 - u[0::2])) * np.cos(2 * np.pi * u[1::2])
 
 
-def sine(a, f, phase=0.1):
-    return {"kind": "sine", "a": a, "f": f, "phase": phase}
+def sine(a, f, phase=0.1, slope=0.0):
+    """`slope` is in Hz for each second."""
+    return {"kind": "sine", "a": a, "f": f, "phase": phase, **({"slope": slope} if slope else {})}
 
 
 def shape(kind, a, f, phase=0.1):
@@ -80,7 +82,7 @@ def make(name):
         elif p["kind"] == "spike":
             x[p["at"]] += p["a"]
         else:
-            cycles = p["f"] * t + p["phase"]
+            cycles = p["f"] * t + p["phase"] + p.get("slope", 0) / 2 * t * t
             part = cycles - np.floor(cycles)
             x += p["a"] * {
                 "sine": lambda: np.sin(2 * np.pi * cycles),
@@ -418,6 +420,41 @@ def recorded():
     OUTPUT["recorded"] = runs
 
 
+def over_time():
+    """The spectrum over time: 256 rows for the frequency, and in each cell the highest power of its frames and bins."""
+    runs = []
+    rows, length, columns = 256, 512, 100
+
+    # A tone that goes from 50 Hz to 250 Hz in 100 s, with 5 s that are missing.
+    SIGNALS["chirp"] = signal(100_000, sine(1, 50, slope=2), noise(0.001, 15), missing=[[60_000, 5000]])
+    x, ticks = make("chirp")
+    # The edges of the columns are at round device times, so the clock must start where ReferenceTests.FirstTick is.
+    ticks += (datetime(2026, 12, 24) - datetime(1, 1, 1)).days * 24 * 3600 * TICKS - 1_000_000
+    width = (ticks[-1] - ticks[0]) // (columns - 1) + 1
+    cells = {}
+    hop = min(length // 2, int(width / TICKS * 1000))
+    for first, end in [(0, 60_000), (60_000, 95_000)]:
+        for start in range(first, end - length + 1, hop):
+            power, _ = spectrum(x[start:start + length], "Hann")
+            column = ticks[start + length // 2] // width
+            row = np.minimum(np.arange(len(power)) * rows // (len(power) - 1), rows - 1)
+            best = np.zeros(rows)
+            np.maximum.at(best, row, power)
+            cells[column] = np.maximum(cells.get(column, 0), best)
+    last = ticks[-1] // width
+    checks = []
+    for at in [2, 30, 58, 70, 97]:
+        column = last - columns + 1 + at
+        hz = 50 + 2 * ((column + 0.5) * width - ticks[0]) / TICKS
+        checks.append(check("ridge", hz, 1000 / 2 / rows + 2 * width / TICKS / 2, "the frequency of the tone then: a row, and half of what it moves in a column", at))
+        for row in [1, int(np.argmax(cells[column])), 200, rows - 1]:
+            checks.append(check("cell", 10 * math.log10(cells[column][row]), 1e-4, EXACT + ", kept with 7 digits", at * rows + row))
+    checks.append(check("empty", 1, 0, "the samples are missing", 63))
+    checks.append(check("empty", 0, 0, "there are samples", 58))
+    runs.append(dict(name="tone that rises", signal="chirp", window="Hann", length=length, columns=columns, checks=checks))
+    OUTPUT["overTime"] = runs
+
+
 def timings():
     runs = []
 
@@ -645,7 +682,7 @@ def formulas():
 
 def main():
     with np.errstate(all="ignore"):
-        for group in [spectra, purity, sweeps, recorded, timings, statistics, histograms, cycles, triggers, limits, cursors, captures, formulas]:
+        for group in [spectra, purity, sweeps, recorded, over_time, timings, statistics, histograms, cycles, triggers, limits, cursors, captures, formulas]:
             group()
     text = json.dumps(dict(signals=SIGNALS, **OUTPUT), indent=None, separators=(",", ":"), allow_nan=False)
     # One run on a line, so that a change shows in a diff.

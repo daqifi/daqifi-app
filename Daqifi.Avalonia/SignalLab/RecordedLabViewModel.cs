@@ -34,6 +34,9 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     /// <summary>The most samples that are read: 17 minutes at 1 kHz.</summary>
     internal const int MostSamples = 1 << 20;
 
+    /// <summary>The columns of the spectrum over time: more than most plots have pixels for would only cost time.</summary>
+    private const int ColumnsOverTime = 600;
+
     /// <summary>The wait before a read, so that a drag of a cursor makes one read and not one for each step.</summary>
     private static readonly TimeSpan Settle = TimeSpan.FromMilliseconds(120);
 
@@ -284,11 +287,12 @@ public sealed partial class RecordedLabViewModel : ObservableObject
 
         var known = _last is { } last && last.Part == part ? last.Samples : null;
         var settings = Spectrum.Settings;
+        var columns = Spectrum.IsOverTime ? ColumnsOverTime : 0;
         var isSpectrum = IsSpectrum;
         Run(isFast: known is not null, token =>
         {
             if ((known ?? recording.Read(part.Signal, part.From, part.To, MostSamples, token)) is not { } samples) { return ShowGone; }
-            var spectrum = isSpectrum ? RecordedSpectrum.Of(samples.Values, samples.Ticks, settings, token) : null;
+            var spectrum = isSpectrum ? RecordedSpectrum.Of(samples.Values, samples.Ticks, settings, token, columns) : null;
             var histogram = isSpectrum ? null : Analysis.Histogram.Build(samples.Values);
             return () =>
             {
@@ -345,7 +349,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
             return;
         }
 
-        if (isSpectrum) { Spectrum.ShowRecorded(spectrum!.Frame); }
+        if (isSpectrum) { Spectrum.ShowRecorded(spectrum!.Frame, overTime: spectrum.OverTime, origin: _origin); }
         else { Histogram.ShowRecorded(histogram!); }
         var seconds = (samples.Ticks[^1] - samples.Ticks[0]) / (double)TimeSpan.TicksPerSecond;
         Range = RangeOf(samples.Values.Length, samples.Ticks[0], samples.Ticks[^1]);

@@ -46,6 +46,11 @@ Five rules hold the design together:
   one bin from that place. Another tone near it is part of the noise. When none does, THD is an
   upper limit. The noise is all the rest: the bins under a tone get the noise of the bins beside them. A harmonic above
   half of the rate folds back to another frequency, and is in the noise. With peak hold there are no such numbers.
+- `Spectrogram` keeps how the spectrum changes: 600 columns of 50 ms for live samples, or 600 columns for the part of a
+  recording. A cell has the highest power of its frames and bins, not the mean, so a short sound stays. The frames are without
+  the average. A frame is at the time of its middle, so with 4,096 samples at 1 kHz the newest column is 2 s old. A live signal
+  gets at most 20 frames in a second: at a high rate with a short frame, what is between two frames does not show. A recording
+  has no such holes.
 
 ### The histogram and the statistics
 

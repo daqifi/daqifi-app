@@ -104,11 +104,16 @@
                             <Border Classes="segments">
                                 <StackPanel Orientation="Horizontal">
                                     <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="RecordedSpectrumValues"
-                                                 Content="dB" IsChecked="{Binding IsDecibels, Mode=TwoWay}"
+                                                 Content="dB" IsChecked="{Binding IsDecibelCurve, Mode=TwoWay}"
                                                  AutomationProperties.Name="Show decibels"/>
                                     <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="RecordedSpectrumValues"
-                                                 Content="LINEAR" IsChecked="{Binding !IsDecibels, Mode=TwoWay}"
+                                                 Content="LINEAR" IsChecked="{Binding IsLinearCurve, Mode=TwoWay}"
                                                  AutomationProperties.Name="Show amplitude"/>
+                                    <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="RecordedSpectrumValues"
+                                                 Content="TIME" IsChecked="{Binding IsOverTime, Mode=TwoWay}"
+                                                 AutomationProperties.AutomationId="RecordedLabPanelOverTime"
+                                                 AutomationProperties.Name="Show how the spectrum changes with time"
+                                                 ToolTip.Tip="How the spectrum changes with time"/>
                                 </StackPanel>
                             </Border>
                             <Button Theme="{StaticResource PillButton}"
@@ -181,14 +186,18 @@
                         <Panel DataContext="{Binding Spectrum}"
                                IsVisible="{Binding $parent[labviews:RecordedLabPanel].((lab:RecordedLabViewModel)DataContext).IsSpectrum, FallbackValue=False}">
                             <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasResult}">
-                                <TextBlock Text="AC RMS" Classes="readoutLabel"/>
-                                <TextBlock Text="{Binding AcRms}" Classes="readoutValue"/>
-                                <TextBlock Text="DC" Classes="readoutLabel" Margin="8,0,0,0"/>
-                                <TextBlock Text="{Binding Dc}" Classes="readoutValue"/>
-                                <TextBlock Text="BIN" Classes="readoutLabel" Margin="8,0,0,0"
-                                           ToolTip.Tip="The width of one bin, and the time that one frame takes"/>
-                                <TextBlock Text="{Binding Resolution}" Classes="readoutValue"/>
-                                <TextBlock Text="SAMPLES" Classes="readoutLabel" Margin="8,0,0,0"/>
+                                <StackPanel x:Name="Levels" Orientation="Horizontal" Spacing="8" Margin="0,0,8,0">
+                                    <TextBlock Text="AC RMS" Classes="readoutLabel"/>
+                                    <TextBlock Text="{Binding AcRms}" Classes="readoutValue"/>
+                                    <TextBlock Text="DC" Classes="readoutLabel" Margin="8,0,0,0"/>
+                                    <TextBlock Text="{Binding Dc}" Classes="readoutValue"/>
+                                </StackPanel>
+                                <StackPanel x:Name="Bin" Orientation="Horizontal" Spacing="8" Margin="0,0,8,0">
+                                    <TextBlock Text="BIN" Classes="readoutLabel"
+                                               ToolTip.Tip="The width of one bin, and the time that one frame takes"/>
+                                    <TextBlock Text="{Binding Resolution}" Classes="readoutValue"/>
+                                </StackPanel>
+                                <TextBlock Text="SAMPLES" Classes="readoutLabel"/>
                                 <TextBlock Classes="readoutValue"
                                            Text="{Binding $parent[labviews:RecordedLabPanel].((lab:RecordedLabViewModel)DataContext).Range}"
                                            ToolTip.Tip="{Binding $parent[labviews:RecordedLabPanel].((lab:RecordedLabViewModel)DataContext).RangeHint}"/>

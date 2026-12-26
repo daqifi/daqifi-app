@@ -27,6 +27,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     public static TheoryData<int, string> Purity => Rows(Reference.Purity, r => $"{r.Name}, {r.Signal}, {r.Window} {r.Length}");
     public static TheoryData<int, string> Sweeps => Rows(Reference.Sweeps, r => $"{r.Window} {r.Name}");
     public static TheoryData<int, string> Recorded => Rows(Reference.Recorded, r => r.Name);
+    public static TheoryData<int, string> OverTime => Rows(Reference.OverTime, r => r.Name);
     public static TheoryData<int, string> Timings => Rows(Reference.Timings, r => r.Name);
     public static TheoryData<int, string> Statistics => Rows(Reference.Statistics, r => r.Name);
     public static TheoryData<int, string> Histograms => Rows(Reference.Histograms, r => r.Name);
@@ -136,6 +137,26 @@ public sealed class ReferenceTests(ITestOutputHelper output)
             "rate" => result.Frame.SampleRateHz,
             _ => Read(result.Frame, check),
         });
+    }
+
+    [Theory]
+    [MemberData(nameof(OverTime))]
+    public void SpectrumOverTime(int index, string name)
+    {
+        var run = Reference.OverTime[index];
+        var (values, ticks) = Make(run.Signal);
+        var spectrogram = RecordedSpectrum.Of(values, ticks, new SpectrumSettings(run.Length, run.Window), columns: run.Columns)!.OverTime!;
+        var cells = new float[run.Columns * Spectrogram.Rows];
+        var (_, maximumHz) = spectrogram.Copy(cells);
+        Compare("Spectrum over time", name, run.Checks, check => check.What switch
+        {
+            "ridge" => (Column(check.At).IndexOf(cells.Skip(check.At * Spectrogram.Rows).Take(Spectrogram.Rows).Max()) + 0.5) * maximumHz / Spectrogram.Rows,
+            "empty" => float.IsNaN(Column(check.At)[0]) ? 1 : 0,
+            "cell" => cells[check.At],
+            _ => throw new ArgumentException(check.What),
+        });
+
+        Span<float> Column(int column) => cells.AsSpan(column * Spectrogram.Rows, Spectrogram.Rows);
     }
 
     [Theory]
@@ -550,7 +571,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
             var uniform = part.Kind == "noise" ? Uniform(part.Seed, 2 * times.Length) : [];
             for (var n = 0; n < times.Length; n++)
             {
-                var cycles = part.F * times[n] + part.Phase;
+                var cycles = part.F * times[n] + part.Phase + part.Slope / 2 * times[n] * times[n];
                 var place = cycles - Math.Floor(cycles);
                 values[n] += part.A * part.Kind switch
                 {
@@ -595,13 +616,13 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     }
 
     private sealed record Fixture(
-        Dictionary<string, Signal> Signals, SpectrumRun[] Spectra, SpectrumRun[] Purity, SweepRun[] Sweeps, RecordedRun[] Recorded, SimpleRun[] Timings, SimpleRun[] Statistics,
+        Dictionary<string, Signal> Signals, SpectrumRun[] Spectra, SpectrumRun[] Purity, SweepRun[] Sweeps, RecordedRun[] Recorded, OverTimeRun[] OverTime, SimpleRun[] Timings, SimpleRun[] Statistics,
         HistogramRun[] Histograms, CycleRun[] Cycles, EventRun[] Triggers, EventRun[] Alarms, LimitRun[] Limits, CursorRun[] Cursors, CaptureRun[] Captures, FormulaRuns Formulas);
 
     private sealed record Signal(
         int Count, double Rate, Part[] Parts, double Dc = 0, double Clip = 0, double Step = 0, int[][]? Missing = null, double Jitter = 0, double[]? Then = null);
 
-    private sealed record Part(string Kind, double A, double F = 0, double Phase = 0, ulong Seed = 0, int At = 0);
+    private sealed record Part(string Kind, double A, double F = 0, double Phase = 0, ulong Seed = 0, int At = 0, double Slope = 0);
 
     /// <param name="Limit">The largest error that is still right. <paramref name="Why"/> says where it comes from.</param>
     private sealed record Check(string What, int At, double Expected, double Limit, string Why);
@@ -612,6 +633,8 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     private sealed record SweepRun(string Name, WindowKind Window, int Length, double First, double Last, int Lowest, int Steps, int Phases, Check[] Checks);
 
     private sealed record RecordedRun(string Name, string Signal, WindowKind Window, int Length, bool Hold, Check[] Checks);
+
+    private sealed record OverTimeRun(string Name, string Signal, WindowKind Window, int Length, int Columns, Check[] Checks);
 
     private sealed record SimpleRun(string Name, string Signal, Check[] Checks);
 
