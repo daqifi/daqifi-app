@@ -85,6 +85,15 @@
                                     <TextBlock Classes="toolName" Text="CAPTURE"/>
                                 </StackPanel>
                             </RadioButton>
+                            <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="RecordedLabTool"
+                                         IsChecked="{Binding IsLimits, Mode=TwoWay}"
+                                         AutomationProperties.AutomationId="RecordedLabLimits" AutomationProperties.Name="Limits"
+                                         ToolTip.Tip="Find each time that the signal was past a limit">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <i:Icon Value="mdi-format-vertical-align-top" FontSize="13"/>
+                                    <TextBlock Classes="toolName" Text="LIMITS"/>
+                                </StackPanel>
+                            </RadioButton>
                         </StackPanel>
                     </Border>
 
@@ -223,6 +232,8 @@
                                         IsVisible="{Binding $parent[labviews:RecordedLabPanel].((lab:RecordedLabViewModel)DataContext).IsHistogram, FallbackValue=False}"/>
                 <labviews:CaptureView DataContext="{Binding Capture}"
                                       IsVisible="{Binding $parent[labviews:RecordedLabPanel].((lab:RecordedLabViewModel)DataContext).IsCapture, FallbackValue=False}"/>
+                <labviews:LimitsView DataContext="{Binding Limits}"
+                                     IsVisible="{Binding $parent[labviews:RecordedLabPanel].((lab:RecordedLabViewModel)DataContext).IsLimits, FallbackValue=False}"/>
                 <ProgressBar IsIndeterminate="{Binding IsBusy}" IsVisible="{Binding IsBusy}" Height="2" MinHeight="2" MinWidth="0"
                              VerticalAlignment="Top" Background="Transparent" Foreground="{DynamicResource Accent}" BorderThickness="0"/>
             </Panel>

@@ -104,7 +104,8 @@ public sealed partial class RecordedLabViewModel
     {
         Capture.ShowRecorded(capture);
         _shownTicks = capture.TriggerTicks;
-        MarkerAt = (capture.TriggerTicks - _origin) / (double)TimeSpan.TicksPerMillisecond;
+        MarkerTo = double.NaN;
+        MarkerAt = PlaceOf(capture.TriggerTicks);
         TellTriggers();
     }
 
@@ -113,7 +114,7 @@ public sealed partial class RecordedLabViewModel
         _found = null;
         _triggerIndex = 0;
         _shownTicks = null;
-        MarkerAt = double.NaN;
+        Unmark();
         TellTriggers();
     }
 
