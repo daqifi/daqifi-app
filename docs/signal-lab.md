@@ -65,7 +65,11 @@ Four rules hold the design together:
   the plot, so a drag draws two lines and not the plot again. Only the lines take the pointer.
 - A cursor goes to the nearest sample. So the time and the values are of the same samples.
 - On the live graph the cursors hold the picture, as Pause does. Follow live takes them away.
-- A long recording is not held in full. Its numbers have a `≈`, as the statistics of the visible range do.
+- A long recording is not held in full. The numbers start with a `≈`, from the points of the plot. A and B have it only where the plot has no sample at the cursor.
+  When the cursors rest, the app reads all the samples between them, one line after the other, and the `≈` goes away.
+  A new place of a cursor stops that read. Each line reads the rows of the part once, at about 9 million rows in a
+  second on a Mac. So all 16 lines of 1 hour at 1 kHz need about 2 minutes (an estimate), and 10 minutes with 4 lines
+  about 1 second.
 
 ### The alarms
 
