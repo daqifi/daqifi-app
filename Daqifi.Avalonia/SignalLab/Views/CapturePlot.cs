@@ -16,6 +16,7 @@ public sealed class CapturePlot : LabPlot, ICursorSurface
     public static readonly StyledProperty<Capture?> CaptureProperty = AvaloniaProperty.Register<CapturePlot, Capture?>(nameof(Capture));
     public static readonly StyledProperty<IReadOnlyList<LabSignal>?> SignalsProperty = AvaloniaProperty.Register<CapturePlot, IReadOnlyList<LabSignal>?>(nameof(Signals));
     public static readonly StyledProperty<double?> LevelProperty = AvaloniaProperty.Register<CapturePlot, double?>(nameof(Level), defaultBindingMode: global::Avalonia.Data.BindingMode.TwoWay);
+    public static readonly StyledProperty<bool> IsKeptProperty = AvaloniaProperty.Register<CapturePlot, bool>(nameof(IsKept));
     public static readonly StyledProperty<IBrush?> AccentProperty = AvaloniaProperty.Register<CapturePlot, IBrush?>(nameof(Accent), Brushes.DeepSkyBlue);
 
     /// <summary>How close a finger or the pointer must be to the level to take it.</summary>
@@ -28,7 +29,7 @@ public sealed class CapturePlot : LabPlot, ICursorSurface
 
     static CapturePlot()
     {
-        AffectsRender<CapturePlot>(CaptureProperty, SignalsProperty, LevelProperty, AccentProperty);
+        AffectsRender<CapturePlot>(CaptureProperty, SignalsProperty, LevelProperty, IsKeptProperty, AccentProperty);
         TraceProperty.Changed.AddClassHandler<CapturePlot>((plot, _) => plot._range.Reset());
     }
 
@@ -40,6 +41,11 @@ public sealed class CapturePlot : LabPlot, ICursorSurface
     /// <summary>The level that the user chose, or null for the one of the capture.</summary>
     public double? Level { get => GetValue(LevelProperty); set => SetValue(LevelProperty, value); }
 
+    /// <summary>The capture is not of this stream. Its level is the one that it had, and the user cannot change it.</summary>
+    public bool IsKept { get => GetValue(IsKeptProperty); set => SetValue(IsKeptProperty, value); }
+
+    private double? ChosenLevel => IsKept ? null : Level;
+
     /// <summary>The colour of the trigger and its level.</summary>
     public IBrush? Accent { get => GetValue(AccentProperty); set => SetValue(AccentProperty, value); }
 
@@ -50,7 +56,7 @@ public sealed class CapturePlot : LabPlot, ICursorSurface
 
     (double From, double To) ICursorSurface.Range => Capture is { SourceTrace.Seconds: var seconds } ? (seconds[0], seconds[^1]) : default;
 
-    private double ShownLevel => _dragged ?? Level ?? Capture?.Level ?? double.NaN;
+    private double ShownLevel => _dragged ?? ChosenLevel ?? Capture?.Level ?? double.NaN;
 
     private double ValueAt(double y) => _range.Low + (_range.High - _range.Low) * (_area.Bottom - y) / _area.Height;
 
@@ -142,7 +148,7 @@ public sealed class CapturePlot : LabPlot, ICursorSurface
         SetCurrentValue(LevelProperty, Math.Round(level / digit) * digit);
     }
 
-    private bool IsOnLevel(Point at) => at.X >= _area.Left && Math.Abs(at.Y - LevelY()) <= GrabDistance;
+    private bool IsOnLevel(Point at) => !IsKept && at.X >= _area.Left && Math.Abs(at.Y - LevelY()) <= GrabDistance;
 
     /// <summary>A level outside of the picture is at its edge, so the user can still take it.</summary>
     private double LevelY() => Math.Clamp(YOf(ShownLevel), _area.Top, _area.Bottom);
@@ -150,7 +156,7 @@ public sealed class CapturePlot : LabPlot, ICursorSurface
     private void FitRange(CaptureTrace source)
     {
         var (low, high) = (source.Values.Min(), source.Values.Max());
-        if (Level is { } level) { (low, high) = (Math.Min(low, level), Math.Max(high, level)); }
+        if (ChosenLevel is { } level) { (low, high) = (Math.Min(low, level), Math.Max(high, level)); }
         var span = high - low;
         if (span <= 0) { span = Math.Max(1e-3, Math.Abs(high) / 100); }
         var step = AxisScale.Step(span * 1.1, 8);

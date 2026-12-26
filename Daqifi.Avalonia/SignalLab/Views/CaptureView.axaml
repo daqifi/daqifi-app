@@ -82,10 +82,10 @@
         <Panel>
             <labviews:CapturePlot x:Name="Plot" Capture="{Binding Capture}"
                                Signals="{Binding Traces}"
-                               Level="{Binding Level, Mode=TwoWay}"
+                               Level="{Binding Level, Mode=TwoWay}" IsKept="{Binding IsKept}"
                                Accent="{DynamicResource Accent}"
-                               Trace="{Binding Signal.Color, FallbackValue={x:Null}}"
-                               Unit="{Binding Unit}"
+                               Trace="{Binding SourceColor}"
+                               Unit="{Binding SourceUnit}"
                                Text="{DynamicResource TextPrimary}"
                                AxisText="{DynamicResource TextSecondary}"
                                Grid="{DynamicResource BorderDim}"
