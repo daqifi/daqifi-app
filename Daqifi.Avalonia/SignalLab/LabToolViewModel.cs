@@ -43,7 +43,7 @@ public abstract partial class LabToolViewModel(SignalLabEngine? engine, Func<lon
     {
         if (signal is not null)
         {
-            if (_lastSource is not null && _lastSource != signal.Source) { OnOtherSignal(); }
+            if (_lastSource is not null && !_lastSource.Equals(signal.Source)) { OnOtherSignal(); }
             _lastSource = signal.Source;
         }
 
