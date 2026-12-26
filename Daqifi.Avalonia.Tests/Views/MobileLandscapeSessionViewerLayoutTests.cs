@@ -163,7 +163,7 @@ public class MobileLandscapeSessionViewerLayoutTests
         var actions = WithClass(root, "StackPanel", "viewerActions");
 
         Assert.Equal("36", Setter(root, "StackPanel.viewerActions > Button", "MinHeight"));
-        Assert.Equal(3, actions.Elements(Avalonia + "Button").Count());
+        Assert.Equal(4, actions.Elements(Avalonia + "Button").Count());
         Assert.All(actions.Elements(Avalonia + "Button"), b => Assert.Null(b.Attribute("MinHeight")));
     }
 

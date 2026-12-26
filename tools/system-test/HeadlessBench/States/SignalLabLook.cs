@@ -189,6 +189,7 @@ internal static partial class HeadlessBench
             lab.IsOpen = false;
             EndScriptedRow(shell, "LAB-LOOK", device);
             CheckLoggedCursors(main, shell);
+            CheckRecordedLabOnPhone(shell.LoggedData.LoggingSessions);
         }
     }
 
@@ -519,6 +520,66 @@ internal static partial class HeadlessBench
         main.Width = 1440;
         main.Height = 900;
         PumpFor(TimeSpan.FromMilliseconds(300));
+    }
+
+    /// <summary>The same in the session viewer of the phone. The lab takes the place of the plot.</summary>
+    private static void CheckRecordedLabOnPhone(IEnumerable<LoggingSession> sessions)
+    {
+        var viewer = new LoggedSessionsMobileViewModel();
+        var view = new LoggedSessionsMobileView { DataContext = viewer };
+        var host = new Window { Width = 384, Height = 700, Content = view };
+        host.Show();
+        foreach (var session in sessions.OrderBy(s => s.ID).ToList())
+        {
+            var opening = viewer.ViewSessionCommand.ExecuteAsync(session);
+            PumpUntil(() => opening.IsCompleted, TimeSpan.FromSeconds(60));
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            Capture(host, $"lab-phone-recorded-plot-{session.ID}");
+            Press(host, "ViewerLabButton");
+            var isDone = PumpUntil(() => viewer.Lab.Spectrum.HasResult && !viewer.Lab.IsBusy, TimeSpan.FromSeconds(30));
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            var shot = Capture(host, $"lab-phone-recorded-spectrum-{session.ID}");
+            var expected = (session.SampleCount ?? 0) / 3;
+            var isWhole = viewer.Lab.Range.StartsWith(expected.ToString("N0"), StringComparison.Ordinal);
+            var peak = viewer.Lab.Spectrum.Peaks.FirstOrDefault()?.Frequency ?? "";
+            viewer.Lab.IsHistogram = true;
+            isDone &= PumpUntil(() => viewer.Lab.Histogram.HasResult && !viewer.Lab.IsBusy, TimeSpan.FromSeconds(30));
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            Capture(host, $"lab-phone-recorded-histogram-{session.ID}");
+            viewer.Lab.IsSpectrum = true;
+            Step(1, "LAB-LOOK", $"phone-recorded-{session.ID}", isDone && isWhole && peak.StartsWith("29.5", StringComparison.Ordinal),
+                $"{viewer.Lab.Range}; the largest peak is at {peak}", shot, 0);
+        }
+
+        (host.Width, host.Height) = (740, 340);
+        PumpFor(TimeSpan.FromMilliseconds(400));
+        Capture(host, "lab-phone-recorded-side");
+        viewer.Lab.Warning = "This is only the first 1048.6 s of the part. Zoom in on the rest to include it.";
+        foreach (var (width, height) in new[] { (740, 340), (384, 800), (320, 568) })
+        {
+            foreach (var isSpectrum in new[] { true, false })
+            {
+                (host.Width, host.Height) = (width, height);
+                viewer.Lab.IsSpectrum = isSpectrum;
+                PumpUntil(() => !viewer.Lab.IsBusy, TimeSpan.FromSeconds(30));
+                // The result of the computation takes the text away.
+                viewer.Lab.Warning = "This is only the first 1048.6 s of the part. Zoom in on the rest to include it.";
+                PumpFor(TimeSpan.FromMilliseconds(400));
+                var text = host.GetVisualDescendants().OfType<TextBlock>().Single(t => AutomationProperties.GetAutomationId(t) == "RecordedLabWarning");
+                var place = new Rect(text.Bounds.Size).TransformToAABB(text.TransformToVisual(host)!.Value);
+                var plot = host.GetVisualDescendants().OfType<LabPlot>().First(p => p.IsEffectivelyVisible);
+                var tool = isSpectrum ? "spectrum" : "histogram";
+                Step(1, "LAB-LOOK", $"phone-recorded-warning-{width}x{height}-{tool}",
+                    text.IsEffectivelyVisible && new Rect(host.Bounds.Size).Contains(place) && plot.Bounds.Height >= 80,
+                    $"the text is {place.Width:F0} x {place.Height:F0}, the plot is {plot.Bounds.Height:F0} high",
+                    Capture(host, $"lab-phone-recorded-warning-{width}x{height}-{tool}"), 0);
+            }
+        }
+
+        viewer.CloseViewerCommand.Execute(null);
+        Pump();
+        Step(1, "LAB-LOOK", "phone-recorded-close", !viewer.Lab.IsOpen && !viewer.Lab.HasSignal, "to close the viewer closes the lab", null, 0);
+        host.Close();
     }
 
     /// <summary>The longest capture of 16 channels: the most that one picture has to draw.</summary>
