@@ -178,6 +178,13 @@ public sealed class CapturePlot : LabPlot, ICursorSurface
             var i = 1;
             while (i < trace.Values.Length)
             {
+                // A line through a gap would be a signal that nobody measured.
+                if (trace.Seconds[i] - trace.Seconds[i - 1] > trace.LongestInterval)
+                {
+                    path.EndFigure(isClosed: false);
+                    path.BeginFigure(At(i), isFilled: false);
+                }
+
                 var column = Math.Floor(x(trace.Seconds[i]));
                 var end = Columns.EndOf(trace.Seconds, i, trace.Seconds[i] + (column + 1 - x(trace.Seconds[i])) / columnsPerSecond);
                 var (lowest, highest) = Columns.Extremes(trace.Values, i, end);

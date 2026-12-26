@@ -19,7 +19,7 @@ public readonly record struct SpectrumPeak(double FrequencyHz, double Rms, bool 
 /// <summary>One finished spectrum. It does not change, so any thread can read it.</summary>
 public sealed class SpectrumFrame
 {
-    internal SpectrumFrame(double[] power, double sampleRateHz, WindowFunction window, double dc, SpectrumPeak[] peaks, double noiseFloor)
+    internal SpectrumFrame(double[] power, double sampleRateHz, WindowFunction window, double dc, double acRms, SpectrumPeak[] peaks, double noiseFloor)
     {
         Power = power;
         SampleRateHz = sampleRateHz;
@@ -27,6 +27,7 @@ public sealed class SpectrumFrame
         NoiseBandwidthBins = window.NoiseBandwidthBins;
         LowestHz = window.LowestBin * BinWidthHz;
         Dc = dc;
+        AcRms = acRms;
         Peaks = peaks;
         NoiseFloor = noiseFloor;
     }
@@ -57,6 +58,12 @@ public sealed class SpectrumFrame
 
     /// <summary>The mean value of the signal. It is not in <see cref="Power"/>, where it would hide low frequencies.</summary>
     public double Dc { get; }
+
+    /// <summary>
+    /// The RMS value of the signal without <see cref="Dc"/>. With <see cref="SpectrumAveraging.PeakHold"/> it is not the sum of
+    /// <see cref="Power"/>: the highest values of the bins are of many times, and no signal has all of them.
+    /// </summary>
+    public double AcRms { get; }
 
     /// <summary>The highest sines, the highest first.</summary>
     public IReadOnlyList<SpectrumPeak> Peaks { get; }

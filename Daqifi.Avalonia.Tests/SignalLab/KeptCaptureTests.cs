@@ -135,6 +135,9 @@ public sealed class KeptCaptureTests : IDisposable
         // Its picture stays, and it can be kept again.
         Assert.Equal("HELD", view.Status);
         Assert.True(view.Kept.KeepCommand.CanExecute(null));
+        // It is still of another day: it goes when the user goes back to the stream.
+        view.ToggleRunCommand.Execute(null);
+        Assert.False(view.HasResult);
     }
 
     [Fact]
