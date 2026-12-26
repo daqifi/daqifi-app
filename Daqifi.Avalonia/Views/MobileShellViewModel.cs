@@ -2035,11 +2035,27 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// REBOOT in the Device sheet, after the user confirmed it (#628). The device restarts and
     /// drops the connection, so the shell lets go of it the way Disconnect does, and the device's
     /// own <see cref="AbstractStreamingDevice.Reboot"/> sends the command and closes the link.
-    /// Returns null, or why the reboot was refused.
+    /// Returns null, or why the reboot was refused. That is
+    /// <see cref="AbstractStreamingDevice.RebootWithoutAnswerQuestion"/> when the board gave no clear
+    /// answer: the caller asks it, and calls again with <paramref name="withoutAnswer"/>.
     /// </summary>
-    internal string? RebootConnectedDevice()
+    /// <param name="withoutAnswer">True when the user said yes to that question.</param>
+    internal async Task<string?> RebootConnectedDeviceAsync(bool withoutAnswer = false)
     {
         if (_connected is not { } device) { return null; }
+        if (IsDeviceSetupLockedByRun) { return RebootLockedByRunMessage; }
+        if (!withoutAnswer)
+        {
+            switch (await device.AskOtherProgramUseAsync())
+            {
+                case OtherProgramUse.Known: return device.WhyInUse("The device did not reboot.");
+                case OtherProgramUse.Possible: return AbstractStreamingDevice.RebootWithoutAnswerQuestion;
+                case OtherProgramUse.OwnStream: return RebootLockedByRunMessage;
+            }
+        }
+
+        // During the question the device can have gone, and a run can have started.
+        if (!ReferenceEquals(_connected, device)) { return null; }
         if (IsDeviceSetupLockedByRun) { return RebootLockedByRunMessage; }
 
         var name = device.ShortLabel;
