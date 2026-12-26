@@ -646,8 +646,8 @@ internal sealed class SampleChunkDecoder
         return ticks;
     }
 
-    /// <summary>Adds each row, in their order.</summary>
-    public void AddRowsTo(List<(long Ticks, int Channel, double Value)> rows)
+    /// <summary>Adds each row, in their order. Only those of <paramref name="only"/> when <see cref="Decode"/> had it.</summary>
+    public void AddRowsTo(List<(long Ticks, int Channel, double Value)> rows, int[]? only = null)
     {
         var next = new int[ChannelIds.Length];
         var frame = 0;
@@ -655,13 +655,19 @@ internal sealed class SampleChunkDecoder
         {
             for (var end = frame + frames; frame < end; frame++)
             {
-                foreach (var slot in Layouts[layout]) { rows.Add((_ticks[frame], ChannelIds[slot], _values[slot][next[slot]++])); }
+                foreach (var slot in Layouts[layout])
+                {
+                    if (only is not null && !only.Contains(ChannelIds[slot])) { continue; }
+                    rows.Add((_ticks[frame], ChannelIds[slot], _values[slot][next[slot]++]));
+                }
             }
         }
     }
 
+    /// <param name="bytes">The chunk.</param>
+    /// <param name="only">The channels to decode, or null for all. The others have no <see cref="Values"/>.</param>
     /// <exception cref="InvalidDataException">The bytes are not a chunk, or are damaged.</exception>
-    public void Decode(ReadOnlySpan<byte> bytes)
+    public void Decode(ReadOnlySpan<byte> bytes, int[]? only = null)
     {
         if (bytes.Length < 8 || BinaryPrimitives.ReadUInt32LittleEndian(bytes[^4..]) != SampleChunkEncoder.Crc(bytes[..^4]))
         {
@@ -706,6 +712,13 @@ internal sealed class SampleChunkDecoder
         if (_values.Length < channels) { Array.Resize(ref _values, channels); }
         for (var slot = 0; slot < channels; slot++)
         {
+            if (only is not null && !only.Contains(ChannelIds[slot]))
+            {
+                SkipColumn(ref source, _counts[slot]);
+                _counts[slot] = 0;
+                continue;
+            }
+
             if (_values[slot] is null || _values[slot].Length < _counts[slot]) { _values[slot] = new double[_counts[slot]]; }
             DecodeColumn(ref source, _values[slot].AsSpan(0, _counts[slot]));
         }
@@ -745,6 +758,46 @@ internal sealed class SampleChunkDecoder
         {
             var value = ticks[from - 1];
             for (var i = from; i < to; i++) { ticks[i] = value = unchecked(value + step); }
+        }
+    }
+
+    /// <summary>Goes past what <see cref="DecodeColumn"/> reads. The bytes do not say how long a column is.</summary>
+    private static void SkipColumn(ref ChunkByteSource source, int length)
+    {
+        switch (source.Byte())
+        {
+            case SampleChunkEncoder.Raw:
+                source.Take(length * 8);
+                return;
+            case SampleChunkEncoder.Constant:
+                source.Take(8);
+                return;
+            case SampleChunkEncoder.Single:
+                source.Take(length * 4);
+                return;
+            case SampleChunkEncoder.Table:
+                break;
+            default:
+                throw new InvalidDataException("A chunk has values of an unknown kind.");
+        }
+
+        var count = source.Count(length);
+        if (source.Byte() == 0) { source.Take(count * 8); }
+        else
+        {
+            source.Take(16);
+            for (var i = 1; i < count; i++)
+            {
+                source.VarUInt();
+                source.VarUInt();
+            }
+        }
+
+        source.Byte();
+        for (var from = 0; from < length; from += Block)
+        {
+            source.VarUInt();
+            source.Take((Math.Min(Block, length - from) * source.Byte() + 7) / 8);
         }
     }
 

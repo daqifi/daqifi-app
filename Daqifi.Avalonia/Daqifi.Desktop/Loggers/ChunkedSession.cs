@@ -201,6 +201,91 @@ internal sealed class ChunkedSession : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// The first samples of one channel from <paramref name="fromTicks"/> to <paramref name="toTicks"/> (included), in the order
+    /// of <see cref="ReadRows"/>. It decodes only the chunks of the range, and in them only this channel.
+    /// </summary>
+    internal ChannelSamples ReadChannel(
+        string deviceSerialNo, string channelName, long fromTicks, long toTicks, int most, CancellationToken cancellationToken)
+    {
+        // A channel whose color changed is two of them here.
+        var channels = Channels.Where(c => c.Label.DeviceSerialNo == deviceSerialNo && c.Label.ChannelName == channelName).ToList();
+        var ids = channels.Select(channel => channel.Id).ToArray();
+        var streams = channels.Select(channel => channel.Stream).ToHashSet();
+        var chunks = _chunks
+            .Where(chunk => streams.Contains(chunk.Stream) && chunk.LastTicks >= fromTicks && chunk.FirstTicks <= toTicks).ToList();
+        var ticks = new List<long>();
+        var values = new List<double>();
+        if (!FollowEachOther(chunks))
+        {
+            var wanted = Channels.Select(channel => channels.Contains(channel)).ToArray();
+            for (var rows = ReadRows(fromTicks, toTicks); ticks.Count <= most && rows.Read();)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (wanted[rows.Channel]) { ticks.Add(rows.Ticks); values.Add(rows.Value); }
+            }
+
+            return Cut();
+        }
+
+        var decoder = new SampleChunkDecoder();
+        var both = new List<(long Ticks, int Channel, double Value)>();
+        foreach (var chunk in chunks)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            decoder.Decode(SampleChunkStore.ReadChunk(_connection, chunk.Id) ?? throw Damaged(chunk.Id), ids);
+            var slot = Array.FindIndex(decoder.ChannelIds, id => ids.Contains(id));
+            if (slot < 0) { continue; }
+            if (decoder.ChannelIds.Count(id => ids.Contains(id)) == 1)
+            {
+                var times = decoder.TicksOf(slot);
+                var start = FirstAtOrAfter(times, fromTicks);
+                var end = toTicks == long.MaxValue ? times.Length : FirstAtOrAfter(times, toTicks + 1);
+                end = (int)Math.Min(end, start + (long)most + 1 - ticks.Count);
+                if (start < end)
+                {
+                    ticks.AddRange(times[start..end]);
+                    values.AddRange(decoder.Values(slot)[start..end]);
+                }
+            }
+            else
+            {
+                both.Clear();
+                decoder.AddRowsTo(both, ids);
+                foreach (var row in both)
+                {
+                    if (row.Ticks >= fromTicks && row.Ticks <= toTicks) { ticks.Add(row.Ticks); values.Add(row.Value); }
+                }
+            }
+
+            if (ticks.Count > most) { break; }
+        }
+
+        return Cut();
+
+        ChannelSamples Cut()
+        {
+            var isCut = ticks.Count > most;
+            if (isCut)
+            {
+                ticks.RemoveRange(most, ticks.Count - most);
+                values.RemoveRange(most, values.Count - most);
+            }
+
+            return new([.. ticks], [.. values], isCut);
+        }
+    }
+
+    private static bool FollowEachOther(List<Chunk> chunks)
+    {
+        for (var i = 1; i < chunks.Count; i++)
+        {
+            if ((chunks[i - 1].LastTicks, chunks[i - 1].Id).CompareTo((chunks[i].FirstTicks, chunks[i].Id)) > 0) { return false; }
+        }
+
+        return true;
+    }
+
     internal delegate void ColumnReader(int channel, ReadOnlySpan<long> ticks, ReadOnlySpan<double> values);
 
     /// <summary>
