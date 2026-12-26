@@ -7,11 +7,17 @@ using Daqifi.SignalLab.Analysis;
 namespace Daqifi.SignalLab;
 
 /// <summary>One line of the list of peaks.</summary>
-public sealed record PeakLine(string Frequency, string Amplitude)
+/// <param name="Order">"×2" when it is the second harmonic of the largest one, or an empty text.</param>
+public sealed record PeakLine(string Frequency, string Amplitude, string Order = "")
 {
     /// <summary>The line of <paramref name="peak"/>. One that is too slow or too fast for the frame has a limit and no numbers.</summary>
     public static PeakLine Of(SpectrumPeak peak, SpectrumFrame frame, string unit) =>
-        new(FrequencyOf(peak, frame), peak.IsMeasured ? LabFormat.Value(peak.Amplitude, unit) : "—");
+        new(FrequencyOf(peak, frame), peak.IsMeasured ? LabFormat.Value(peak.Amplitude, unit) : "—", OrderOf(peak, frame));
+
+    private static string OrderOf(SpectrumPeak peak, SpectrumFrame frame) =>
+        frame.Harmonics?.Lines.FirstOrDefault(h => h.IsFound && Math.Abs(h.FrequencyHz - peak.FrequencyHz) < frame.BinWidthHz) is { Order: > 0 } harmonic
+            ? $"×{harmonic.Order}"
+            : string.Empty;
 
     public static string FrequencyOf(SpectrumPeak peak, SpectrumFrame frame) =>
         peak.IsTooSlow ? $"< {LabFormat.Frequency(frame.LowestHz, frame.BinWidthHz)}"
@@ -98,6 +104,19 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     [ObservableProperty]
     private string _dc = string.Empty;
 
+    /// <summary>Total harmonic distortion of the largest peak, "&lt; 0.1 %" when it has no harmonic, or an empty text when the frame cannot tell.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPurity))]
+    private string _thd = string.Empty;
+
+    [ObservableProperty]
+    private string _thdAndNoise = string.Empty;
+
+    [ObservableProperty]
+    private string _signalToNoise = string.Empty;
+
+    public bool HasPurity => Thd.Length > 0;
+
     /// <summary>What to do when a part of the signal is too slow or too fast for the frame, or an empty text.</summary>
     [ObservableProperty]
     private string _slowHint = string.Empty;
@@ -177,7 +196,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
         Frame = _readFrame = null;
         IsFilling = false;
         Peaks.Clear();
-        Resolution = AcRms = Dc = SlowHint = string.Empty;
+        Resolution = AcRms = Dc = SlowHint = Thd = ThdAndNoise = SignalToNoise = string.Empty;
     }
 
     partial void OnWindowChanged(LabChoice<WindowKind> value) => RestartAndSave();
@@ -203,6 +222,10 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
         SlowHint = slowRms > 0 ? $"Use more samples in a frame to measure what is below {LabFormat.Frequency(frame.LowestHz, frame.BinWidthHz)}."
             : fastRms > 0 ? $"Use more samples in a frame to measure what is above {LabFormat.Frequency(frame.HighestHz, frame.BinWidthHz)}."
             : string.Empty;
+        var harmonics = frame.Harmonics;
+        ThdAndNoise = LabFormat.Percent(harmonics?.ThdAndNoise);
+        SignalToNoise = LabFormat.Decibels(harmonics?.SignalToNoise);
+        Thd = harmonics is { HasFound: false, Lines.Count: > 0 } ? $"< {LabFormat.Percent(Math.Max(harmonics.Thd, 1e-6), digits: 2)}" : LabFormat.Percent(harmonics?.Thd);
         for (var i = 0; i < frame.Peaks.Count; i++)
         {
             var line = PeakLine.Of(frame.Peaks[i], frame, Unit);

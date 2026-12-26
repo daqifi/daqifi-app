@@ -53,6 +53,13 @@ public static class LabFormat
     /// <summary>A measured frequency with four digits: <c>8.313 Hz</c>, <c>1.250 kHz</c>.</summary>
     public static string Rate(double hz) => hz >= 1000 ? $"{Digits(hz / 1000, 4)} kHz" : $"{Digits(hz, 4)} Hz";
 
+    /// <summary>A part of 1, in percent. An empty text when there is no number to show.</summary>
+    public static string Percent(double? part, int digits = 3) =>
+        part is not { } value ? string.Empty : double.IsFinite(value) ? $"{Digits(value * 100, digits)} %" : "—";
+
+    public static string Decibels(double? decibels) =>
+        decibels is not { } value ? string.Empty : double.IsFinite(value) ? $"{value.ToString("F1", CultureInfo.CurrentCulture)} dB" : "—";
+
     private static string Digits(double value, int digits)
     {
         var whole = value == 0 ? 1 : (int)Math.Floor(Math.Log10(Math.Abs(value)) + 1e-9) + 1;
