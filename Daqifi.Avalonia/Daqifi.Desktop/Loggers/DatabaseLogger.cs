@@ -256,22 +256,14 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         if (_labSession != session)
         {
             _labSession = session;
-            // The digital inputs have no spectrum that says something.
-            Lab.SetRecording(new DatabaseRecording(session, _loggingContext), LegendItems
-                .Where(item => item.ActualSeries.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY)
-                .Select(item => new LabSignal(new SignalKey(item.DeviceSerialNo, item.ChannelName), CursorSource.BrushOf(item.SeriesColor), item.Unit ?? string.Empty)));
+            Lab.SetRecording(new DatabaseRecording(session, _loggingContext), RecordedLabViewModel.SignalsOf(LegendItems));
         }
 
         var timeAxis = PlotModel.Axes.First(a => a.Key == PlotModelFactory.TIME_AXIS_KEY);
         var (from, to) = Cursors is { IsOn: true, A: var a, B: var b } && double.IsFinite(a) && double.IsFinite(b)
             ? (Math.Min(a, b), Math.Max(a, b))
             : (timeAxis.ActualMinimum, timeAxis.ActualMaximum);
-        if (!double.IsFinite(from) || !double.IsFinite(to)) { return; }
-        // Nothing is before the first sample, and a wide empty view must not go past the last time there is.
-        var most = (DateTime.MaxValue - first).TotalMilliseconds;
-        Lab.SetRange(TicksAt(Math.Clamp(from, 0, most)), TicksAt(Math.Clamp(to, 0, most)));
-
-        long TicksAt(double x) => first.Ticks + (long)(x * TimeSpan.TicksPerMillisecond);
+        Lab.SetRange(first, from, to);
     }
 
     /// <summary>The shown lines, with every recorded sample of a session that is held in full (see <see cref="ComputeVisibleStats"/>).</summary>
