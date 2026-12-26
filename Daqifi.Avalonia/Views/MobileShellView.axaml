@@ -492,6 +492,9 @@
 		<Style Selector="Button.plotPill:focus-visible /template/ Border#Pill">
 			<Setter Property="BorderBrush" Value="{DynamicResource TextPrimary}"/>
 		</Style>
+		<Style Selector="Button.alarmPill.active">
+			<Setter Property="Foreground" Value="{DynamicResource StatusRed}"/>
+		</Style>
 		<!-- The spectrum in place of the trace. -->
 		<Style Selector="Button.labPill.on">
 			<Setter Property="Foreground" Value="{DynamicResource Accent}"/>
@@ -899,6 +902,10 @@
 						</Border>
 					</Panel>
 				</Panel>
+				<!-- The alarms, over the trace or the lab and above the REC row. -->
+				<Panel IsVisible="{Binding IsStreaming}">
+					<lab:AlarmNotices DataContext="{Binding SignalLab.Alarms}" VerticalAlignment="Bottom" Margin="8,8,8,46" />
+				</Panel>
 				<!-- REC (#597), at the right of the plot's bottom strip, beside the sample count. The
 				     legend strip is along the top, and nothing covers the traces (#796). During a stream
 				     it is a button (#1144): a tap records the running stream from that moment, and a tap
@@ -920,6 +927,21 @@
 						<Binding Path="$parent[views:MobileShellView].BodyFontSize" />
 					</MultiBinding>
 				</views:PlotPillRow.Contents>
+				<Panel>
+				<Panel Classes="labPillHost" Classes.on="{Binding SignalLab.IsOpen}"
+				       Classes.noData="{Binding StallWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+					<Button x:Name="AlarmsPill" Classes="plotPill alarmPill" IsVisible="{Binding IsStreaming}" Margin="0,0,6,0"
+					        Classes.active="{Binding SignalLab.Alarms.IsAnyActive}"
+					        AutomationProperties.Name="Alarms">
+						<i:Icon Value="mdi-bell-outline" FontSize="16" />
+						<Button.Flyout>
+							<Flyout Placement="TopEdgeAlignedRight">
+								<lab:AlarmsPhoneView DataContext="{Binding SignalLab.Alarms}" Width="270" />
+							</Flyout>
+						</Button.Flyout>
+					</Button>
+				</Panel>
+				</Panel>
 				<Panel views:PlotPillRow.IsKept="{Binding SignalLab.IsOpen}">
 				<Panel Classes="labPillHost" Classes.on="{Binding SignalLab.IsOpen}"
 				       Classes.noData="{Binding StallWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">

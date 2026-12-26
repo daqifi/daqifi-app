@@ -1,0 +1,36 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:DataType="lab:AlarmsViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.AlarmsView">
+
+    <!-- The alarms at the bottom of the legend of the live graph. -->
+
+    <UserControl.Resources>
+        <Flyout x:Key="Editor" Placement="LeftEdgeAlignedBottom">
+            <labviews:AlarmEditor x:Name="EditorForm" Width="300"/>
+        </Flyout>
+    </UserControl.Resources>
+
+    <Border BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,1,0,0">
+        <DockPanel>
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="14,4,6,4">
+                <TextBlock Text="ALARMS"
+                           FontSize="{DynamicResource FontSizeMicro}" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
+                <Button x:Name="AddButton" Grid.Column="1"
+                        Theme="{DynamicResource PlotIconButton}"
+                        Command="{Binding AddNewCommand}"
+                        AutomationProperties.AutomationId="AddAlarm"
+                        AutomationProperties.Name="Add an alarm"
+                        ToolTip.Tip="Add an alarm: a notice when a signal goes past a level">
+                    <i:Icon Value="mdi-plus" FontSize="16" Foreground="{DynamicResource TextSecondary}"/>
+                </Button>
+            </Grid>
+            <labviews:AlarmList MaxHeight="150"/>
+        </DockPanel>
+    </Border>
+</UserControl>
