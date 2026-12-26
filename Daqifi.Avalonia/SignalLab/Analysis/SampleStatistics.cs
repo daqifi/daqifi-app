@@ -11,6 +11,20 @@ public readonly record struct SampleStatistics(int Count, double Mean, double De
 {
     public double PeakToPeak => Maximum - Minimum;
 
+    /// <summary>The statistics of two blocks together, so a recording that does not fit in memory is read in blocks.</summary>
+    public SampleStatistics With(SampleStatistics next)
+    {
+        if (Count == 0) { return next; }
+        if (next.Count == 0) { return this; }
+        double count = (double)Count + next.Count;
+        var difference = next.Mean - Mean;
+        var mean = Mean + difference * (next.Count / count);
+        var squares = Deviation * Deviation * (Count - 1) + next.Deviation * next.Deviation * (next.Count - 1)
+            + difference * difference * (Count / count) * next.Count;
+        return new SampleStatistics(checked(Count + next.Count), mean, Math.Sqrt(squares / (count - 1)), Math.Sqrt(mean * mean + squares / count),
+            Math.Min(Minimum, next.Minimum), Math.Max(Maximum, next.Maximum));
+    }
+
     /// <summary>
     /// Reads <paramref name="values"/> in two passes. The second pass works with the differences from the
     /// mean, so a small noise on a large DC value keeps its digits.

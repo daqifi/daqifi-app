@@ -33,8 +33,11 @@ public sealed class RecordedLabStateTests : IDisposable
         lab.Capture.Kind = CaptureViewModel.KindChoices[1];
         lab.Spectrum.IsPeakHold = true;
         lab.Spectrum.IsDecibels = false;
+        lab.Spectrum.IsOverTime = true;
+        lab.Spectrum.Length = SpectrumViewModel.LengthChoices[^1];
 
         Open(lab, fan);
+        lab.Spectrum.Length = SpectrumViewModel.LengthChoices[2];
         lab.IsHistogram = true;
         lab.SelectedSignal = lab.Signals[0];
         lab.Capture.Level = -0.2;
@@ -46,12 +49,14 @@ public sealed class RecordedLabStateTests : IDisposable
         Assert.Equal((RecordedTool.Limits, Second), (next.Tool, next.SelectedSignal!.Identity));
         Assert.Equal((AlarmKind.Below, 0.5, 0.1), (next.Limits.Kind.Value, next.Limits.Level, next.Limits.Hysteresis));
         Assert.Equal((TriggerKind.Falling, 0.7), (next.Capture.Kind.Value, next.Capture.Level));
-        Assert.Equal((true, false), (next.Spectrum.IsPeakHold, next.Spectrum.IsDecibels));
+        Assert.Equal((true, false, 65_536), (next.Spectrum.IsPeakHold, next.Spectrum.IsDecibels, next.Spectrum.Length.Value));
+        Assert.True(next.Spectrum.IsOverTime);
         await next.Work;
         Assert.True(next.Limits.HasRows);
 
         Open(next, fan);
         Assert.Equal((RecordedTool.Histogram, First, -0.2), (next.Tool, next.SelectedSignal!.Identity, next.Capture.Level));
+        Assert.Equal(1024, next.Spectrum.Length.Value);
     }
 
     /// <summary>A level is of one signal of one test. The other settings are how this user likes to look.</summary>
@@ -92,6 +97,22 @@ public sealed class RecordedLabStateTests : IDisposable
         Assert.False(File.Exists(_path));
         await lab.Saving;
         Assert.Equal(1, new RecordedLabStore(_path).Of(recording.Id!.Value)!.TriggerLevel);
+    }
+
+    /// <summary>To zoom out helps in a small part. It does not help when the link lost samples everywhere.</summary>
+    [Theory]
+    [InlineData(200, 0, "Zoom out to see it")]
+    [InlineData(2000, 100, "Too many samples are missing")]
+    public async Task NoSpectrum_SaysWhy(int count, int loseEach, string why)
+    {
+        var frames = Enumerable.Range(0, count).Where(n => loseEach == 0 || n % loseEach != 0).ToArray();
+        var lab = Lab();
+        Open(lab, new ArrayRecording([.. frames.Select(n => Math.Sin(n / 5.0))], [.. frames.Select(n => ArrayRecording.T0 + n * TimeSpan.TicksPerMillisecond)]) { Id = Guid.NewGuid() });
+        lab.SetRange(ArrayRecording.T0, ArrayRecording.T0 + count * TimeSpan.TicksPerMillisecond);
+        lab.IsSpectrum = true;
+        await lab.Work;
+        Assert.False(lab.Spectrum.HasResult);
+        Assert.Contains(why, lab.Spectrum.Message);
     }
 
     /// <summary>To look at the plot of a recording, with the lab closed, writes nothing.</summary>

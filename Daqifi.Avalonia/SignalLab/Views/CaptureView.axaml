@@ -22,7 +22,9 @@
                 Padding="14,10,6,2"
                 IsVisible="{Binding HasResult}">
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <Panel>
+                <StackPanel>
+                    <TextBlock Text="{Binding Status}" Classes="readoutLabel" Margin="0,0,0,8" IsVisible="{Binding !IsRecorded}"
+                               AutomationProperties.AutomationId="CaptureStatus"/>
                     <UniformGrid x:Name="SummaryGrid" IsVisible="{Binding !Cursors.IsOn}" Columns="2" VerticalAlignment="Top" AutomationProperties.Name="Measurements">
                     <StackPanel Classes="stat">
                         <TextBlock Text="FREQUENCY" Classes="readoutLabel"/>
@@ -75,7 +77,7 @@
                         <TextBlock Text="{Binding Cursors.First.Mean, FallbackValue=—}" Classes="readoutValue"/>
                     </StackPanel>
                     </UniformGrid>
-                </Panel>
+                </StackPanel>
             </ScrollViewer>
         </Border>
 
@@ -92,7 +94,7 @@
                                Chip="{DynamicResource SurfaceActive}"/>
             <labviews:CursorOverlay Plot="{Binding #Plot}" Cursors="{Binding Cursors}" IsVisible="{Binding Cursors.IsOn}"
                                     Line="{DynamicResource TextPrimary}" OnLine="{DynamicResource Surface}"
-                                    AutomationProperties.Name="Cursors. The arrow keys move the last one."/>
+                                    AutomationProperties.Name="Cursors. The left and right keys move one, and the up and down keys change to the other."/>
             <TextBlock Text="{Binding Message}"
                        IsVisible="{Binding !HasResult}"
                        Classes="emptyBody" Margin="16,0"

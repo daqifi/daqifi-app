@@ -8,7 +8,8 @@ namespace Daqifi.SignalLab;
 /// <param name="Frame">The newest spectrum, or null when there is none yet.</param>
 /// <param name="Collected">How many samples without a gap there are, up to <paramref name="Needed"/>.</param>
 /// <param name="Needed">The samples that a frame of the chosen length needs.</param>
-public sealed record SpectrumState(SpectrumFrame? Frame, int Collected, int Needed)
+/// <param name="Loss">What is lost in the samples of one frame. When it is repeated, the frame cannot fill.</param>
+public sealed record SpectrumState(SpectrumFrame? Frame, int Collected, int Needed, SampleLoss Loss = default)
 {
     /// <summary>True while the spectrum has fewer samples than the user asked for, so its bins are wider.</summary>
     public bool IsFilling => Collected < Needed;
@@ -32,19 +33,17 @@ public sealed class SpectrumTask : LabTask
 
     private readonly double[] _values;
     private readonly long[] _ticks;
-    private readonly int _tasksAtOnce;
     private SpectrumAnalyzer? _analyzer;
     private long _seen;
+    private long _lastTicks;
     private volatile SpectrumState _state;
 
     /// <param name="signal">The signal to transform.</param>
     /// <param name="settings">How to transform it.</param>
-    /// <param name="tasksAtOnce">How many spectra are open, which share the worker thread.</param>
-    public SpectrumTask(SignalKey signal, SpectrumSettings settings, int tasksAtOnce = 1)
+    public SpectrumTask(SignalKey signal, SpectrumSettings settings)
     {
         Signal = signal;
         Settings = settings;
-        _tasksAtOnce = tasksAtOnce;
         _values = new double[settings.Length];
         _ticks = new long[settings.Length];
         _state = new SpectrumState(null, 0, settings.Length);
@@ -56,6 +55,9 @@ public sealed class SpectrumTask : LabTask
 
     /// <summary>The newest result. Any thread can read it.</summary>
     public SpectrumState State => _state;
+
+    /// <summary>How the spectrum changed in the last 30 s. Each frame alone, without the average.</summary>
+    public Spectrogram OverTime { get; } = new(columns: 600, ticksPerColumn: TimeSpan.TicksPerSecond / 20);
 
     protected override void Run(SignalLabEngine engine)
     {
@@ -70,20 +72,29 @@ public sealed class SpectrumTask : LabTask
         var count = ring.CopyNewest(_values, _ticks);
         var timing = SampleTiming.Read(_ticks.AsSpan(0, count));
         var usable = Math.Min(timing.UniformCount, Settings.Length);
-        var newSamples = (int)Math.Min(written - _seen, usable);
+        var loss = usable < count ? SampleTiming.ReadLoss(_ticks.AsSpan(0, count)) : default;
+        var came = written - _seen;
+        var newSamples = (int)Math.Min(came, usable);
         _seen = written;
         if (usable < ShortestFrame)
         {
             // A gap, or a new run: the average must not mix what was before it with what comes now.
             _analyzer = null;
-            _state = new SpectrumState(_state.Frame, usable, Settings.Length);
+            _state = new SpectrumState(_state.Frame, usable, Settings.Length, loss);
             return;
         }
+
+        // As many samples came as the time says, so there is no gap since the frame before.
+        var newest = _ticks[count - 1];
+        var expected = (newest - _lastTicks) / (double)TimeSpan.TicksPerSecond * timing.RateHz;
+        var isContinuous = _analyzer is not null && Math.Abs(expected - came) < 2 + 0.01 * came;
+        _lastTicks = newest;
 
         var length = 1 << BitOperations.Log2((uint)usable);
         if (_analyzer?.Settings.Length != length) { _analyzer = new SpectrumAnalyzer(Settings with { Length = length }); }
         var frame = _analyzer.Add(_values.AsSpan(count - length, length), timing.RateHz, newSamples);
-        _state = new SpectrumState(frame, usable, Settings.Length);
-        NextAt = now + Math.Max(Interval, (Stopwatch.GetTimestamp() - now) * CostFactor * _tasksAtOnce);
+        OverTime.Add(_ticks[count - length / 2], _analyzer.NewestPower, timing.RateHz, isContinuous);
+        _state = new SpectrumState(frame, usable, Settings.Length, loss);
+        NextAt = now + Math.Max(Interval, (Stopwatch.GetTimestamp() - now) * CostFactor);
     }
 }

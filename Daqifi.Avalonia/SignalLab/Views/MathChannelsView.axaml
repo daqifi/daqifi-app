@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
              x:DataType="lab:MathChannelsViewModel"
              x:CompileBindings="True"
              x:Class="Daqifi.SignalLab.Views.MathChannelsView">
@@ -53,6 +54,12 @@
                                Foreground="{DynamicResource TextPrimary}"/>
                 </Panel>
 
+                <TextBlock Text="{Binding EditTimingNote}"
+                           IsVisible="{Binding EditTimingNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                           AutomationProperties.AutomationId="MathTimingNote"
+                           FontSize="{DynamicResource FontSizeFootnote}"
+                           Foreground="{DynamicResource StatusAmber}" TextWrapping="Wrap"/>
+
                 <ScrollViewer MaxHeight="88" HorizontalScrollBarVisibility="Disabled">
                     <ItemsControl ItemsSource="{Binding InputNames}">
                         <ItemsControl.ItemsPanel>
@@ -74,12 +81,15 @@
                            FontSize="{DynamicResource FontSizeFootnote}"
                            Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
 
-                <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,8,0,0">
-                    <Button Theme="{StaticResource DangerPillButton}" Content="Delete"
+                <!-- The question of the first push on Delete can be long. -->
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="0,8,0,0">
+                    <Button Theme="{StaticResource DangerPillButton}" Content="{Binding DeleteText}"
                             IsVisible="{Binding IsEditing}"
                             AutomationProperties.AutomationId="MathDelete"
-                            Command="{Binding DeleteCommand}" Click="OnEditorDone"/>
-                    <Button Grid.Column="2" Theme="{StaticResource AccentPillButton}" Content="Save"
+                            Command="{Binding DeleteCommand}" Click="OnDeleteClick"/>
+                    <Button Grid.Column="2" Theme="{StaticResource PillButton}" Content="Cancel"
+                            IsVisible="{Binding !IsAskingDelete}" Click="OnEditorDone"/>
+                    <Button Grid.Column="3" IsVisible="{Binding !IsAskingDelete}" Theme="{StaticResource AccentPillButton}" Content="Save"
                             AutomationProperties.AutomationId="MathSave" IsDefault="True"
                             Command="{Binding SaveCommand}" Click="OnEditorDone"/>
                 </Grid>
@@ -111,9 +121,12 @@
     <Border BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,1,0,0">
         <DockPanel>
             <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="14,4,6,4">
-                <TextBlock Text="MATH"
-                           FontSize="{DynamicResource FontSizeMicro}" FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <TextBlock Text="MATH"
+                               FontSize="{DynamicResource FontSizeMicro}" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
+                    <labviews:BetaMark/>
+                </StackPanel>
                 <Button x:Name="AddButton" Grid.Column="1"
                         Theme="{DynamicResource PlotIconButton}"
                         Click="OnAddClick"
@@ -131,7 +144,7 @@
                                 <Button Classes="mathRow" Padding="14,7,2,7"
                                         Command="{Binding $parent[ItemsControl].((lab:MathChannelsViewModel)DataContext).ToggleVisibleCommand}"
                                         CommandParameter="{Binding}"
-                                        AutomationProperties.Name="{Binding Name}"
+                                        AutomationProperties.Name="{Binding ToolTipText}"
                                         ToolTip.Tip="{Binding ToolTipText}">
                                     <Grid ColumnDefinitions="Auto,*,Auto">
                                         <Rectangle Width="3" Height="34" Fill="{Binding Color}" Margin="0,0,10,0"

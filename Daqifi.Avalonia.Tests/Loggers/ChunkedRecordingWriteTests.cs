@@ -118,7 +118,10 @@ public sealed class ChunkedRecordingWriteTests : IDisposable
         for (var i = 0; i < 30_000; i++) { writer.Add(Sample(1, _added++)); }
         await Eventually.True(() => writer.PendingRetryCount > 0 && _logger.Errors.Count > 0, "the full disk was not noticed");
         Assert.True(writer.HasUnsavedSamples);
-        AssertStored(1, 1000, inChunks: true);
+        // A file can have some free pages, so a commit after the first one can still fit.
+        var stored = ReadChunks(1).Count;
+        Assert.InRange(stored, 1000, 30_999);
+        AssertStored(1, stored, inChunks: true);
 
         _contexts.MaxPages = null;
         Assert.True(writer.WaitForIdle(TimeSpan.FromSeconds(10)));
@@ -224,10 +227,12 @@ public sealed class ChunkedRecordingWriteTests : IDisposable
     private void AssertStored(int sessionId, int samples, bool inChunks)
     {
         using var context = _contexts.CreateDbContext();
-        var rows = context.Samples.Where(s => s.LoggingSessionID == sessionId).OrderBy(s => s.ID).Select(s => s.Value).ToList();
+        var all = context.Samples.Where(s => s.LoggingSessionID == sessionId).OrderBy(s => s.ID).ToList();
+        var rows = all.Where(s => s.ChannelName != SampleChunkStore.MarkerChannel).Select(s => s.Value).ToList();
         var chunks = ReadChunks(sessionId);
         Assert.Equal(Enumerable.Range(0, samples).Select(i => (double)i), inChunks ? chunks : rows);
         Assert.Empty(inChunks ? rows : chunks);
+        Assert.Equal(chunks.Count > 0 ? 1 : 0, all.Count - rows.Count);
     }
 
     private List<double> ReadChunks(int sessionId)

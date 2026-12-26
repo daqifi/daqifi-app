@@ -61,6 +61,15 @@ public sealed class LimitSearchTests
         Assert.Equal(3 * Ms, search.TotalTicks);
     }
 
+    /// <summary>Some recordings have two samples at one time. That is not a clock that went back.</summary>
+    [Fact]
+    public void TwoSamplesAtOneTime_DoNotEndAnEvent()
+    {
+        long[] ticks = [T0, T0 + Ms, T0 + 2 * Ms, T0 + 2 * Ms, T0 + 3 * Ms, T0 + 4 * Ms];
+        var search = Search(AlarmKind.Above, 3, 0, [0, 5, 5, 5, 5, 0], ticks);
+        Assert.Equal([(3 * Ms, false)], search.Events.Select(e => (e.Ticks, e.IsOpen)));
+    }
+
     /// <summary>The part starts one sample before a gap. Only the samples after the gap tell that it is one.</summary>
     [Fact]
     public void AGapAfterTheFirstSample_IsNotPastTheLimit()
@@ -117,6 +126,32 @@ public sealed class LimitSearchTests
         Assert.True(double.IsNaN(lab.MarkerAt));
         lab.SelectedSignal = lab.Signals[1];
         Assert.Empty(lab.Limits.LevelText);
+    }
+
+    /// <summary>On a phone the lab is in the place of the plot, so it must go away and leave the mark there.</summary>
+    [Fact]
+    public async Task ShowOnPlot_ClosesTheLab_AndLeavesTheMark()
+    {
+        var lab = Lab(new ArrayRecording(Pulses()), key => key == Key ? new AlarmDefinition(Key, "AI0", AlarmKind.Above, 3, 0.5) : null);
+        await lab.Work;
+        Assert.False(lab.ShowOnPlotCommand.CanExecute(null));
+        lab.Limits.Selected = lab.Limits.Rows[1];
+        Assert.True(lab.HasPlace && lab.ShowOnPlotCommand.CanExecute(null));
+        lab.ShowOnPlotCommand.Execute(null);
+        Assert.Equal((false, 3000.0, 3100.0), (lab.IsOpen, lab.MarkerAt, lab.MarkerTo));
+
+        // The same table and the same row, to go on with the next one.
+        lab.IsOpen = true;
+        await lab.Work;
+        Assert.Equal((3, "0:03.000"), (lab.Limits.Rows.Count, lab.Limits.Selected?.Start));
+        lab.IsOpen = false;
+        Assert.True(double.IsNaN(lab.MarkerAt));
+
+        lab.IsOpen = true;
+        await lab.Work;
+        lab.ShowOnPlotCommand.Execute(null);
+        lab.SetRecording(null, []);
+        Assert.True(double.IsNaN(lab.MarkerAt));
     }
 
     [Fact]

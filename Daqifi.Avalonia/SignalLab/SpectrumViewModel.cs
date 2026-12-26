@@ -7,11 +7,17 @@ using Daqifi.SignalLab.Analysis;
 namespace Daqifi.SignalLab;
 
 /// <summary>One line of the list of peaks.</summary>
-public sealed record PeakLine(string Frequency, string Amplitude)
+/// <param name="Order">"×2" when it is the second harmonic of the largest one, or an empty text.</param>
+public sealed record PeakLine(string Frequency, string Amplitude, string Order = "")
 {
     /// <summary>The line of <paramref name="peak"/>. One that is too slow or too fast for the frame has a limit and no numbers.</summary>
     public static PeakLine Of(SpectrumPeak peak, SpectrumFrame frame, string unit) =>
-        new(FrequencyOf(peak, frame), peak.IsMeasured ? LabFormat.Value(peak.Amplitude, unit) : "—");
+        new(FrequencyOf(peak, frame), peak.IsMeasured ? LabFormat.Value(peak.Amplitude, unit) : "—", OrderOf(peak, frame));
+
+    private static string OrderOf(SpectrumPeak peak, SpectrumFrame frame) =>
+        frame.Harmonics?.Lines.FirstOrDefault(h => h.IsFound && Math.Abs(h.FrequencyHz - peak.FrequencyHz) < frame.BinWidthHz) is { Order: > 0 } harmonic
+            ? $"×{harmonic.Order}"
+            : string.Empty;
 
     public static string FrequencyOf(SpectrumPeak peak, SpectrumFrame frame) =>
         peak.IsTooSlow ? $"< {LabFormat.Frequency(frame.LowestHz, frame.BinWidthHz)}"
@@ -22,15 +28,19 @@ public sealed record PeakLine(string Frequency, string Amplitude)
 /// <summary>The spectrum of one signal: how it is transformed, and the newest result.</summary>
 public sealed partial class SpectrumViewModel : LabToolViewModel
 {
+    private readonly Func<long> _nowMs;
     private SpectrumFrame? _readFrame;
+    private long _frameAt;
 
     public SpectrumViewModel(SignalLabEngine? engine, SignalLabSettings settings, Func<long> nowMs) : base(engine, nowMs)
     {
+        _nowMs = nowMs;
         _window = WindowChoices.FirstOrDefault(c => c.Value == settings.Window, WindowChoices[0]);
         _length = LengthChoices.FirstOrDefault(c => c.Value == settings.Length, LengthChoices.First(c => c.Value == new SpectrumSettings().Length));
         _averaging = AveragingChoices.FirstOrDefault(c => c.Value == (settings.Averaging, settings.AverageFrames), AveragingChoices[0]);
         _isDecibels = settings.IsDecibels;
         _isLogFrequency = settings.IsLogFrequency;
+        _isOverTime = settings.IsOverTime;
     }
 
     public static IReadOnlyList<LabChoice<WindowKind>> WindowChoices { get; } =
@@ -69,11 +79,24 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
 
     /// <summary>Decibels, or volts from zero up.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ValueScale))]
+    [NotifyPropertyChangedFor(nameof(ViewName), nameof(IsDecibelCurve), nameof(IsLinearCurve))]
     private bool _isDecibels;
 
     [ObservableProperty]
     private bool _isLogFrequency;
+
+    /// <summary>Shows how the spectrum changes with time, in place of the curve.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ViewName), nameof(IsDecibelCurve), nameof(IsLinearCurve))]
+    private bool _isOverTime;
+
+    /// <summary>The spectra of the last time, or of the part of a recording. The same object gets new columns with each <see cref="Frame"/>.</summary>
+    [ObservableProperty]
+    private Spectrogram? _overTime;
+
+    /// <summary>The time that is 0 in <see cref="OverTime"/> of a recording. Null for live samples, where it is the newest one.</summary>
+    [ObservableProperty]
+    private long? _origin;
 
     /// <summary>The newest spectrum, or null.</summary>
     [ObservableProperty]
@@ -87,6 +110,14 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     [ObservableProperty]
     private bool _isFilling;
 
+    /// <summary>Samples are missing again and again, so the frame does not fill.</summary>
+    [ObservableProperty]
+    private bool _isLosingSamples;
+
+    /// <summary>What the picture waits for, while <see cref="IsFilling"/>.</summary>
+    [ObservableProperty]
+    private string _fillText = string.Empty;
+
     /// <summary>The width of a bin and the time of a frame: what the length means at this sample rate.</summary>
     [ObservableProperty]
     private string _resolution = string.Empty;
@@ -98,12 +129,38 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     [ObservableProperty]
     private string _dc = string.Empty;
 
+    /// <summary>Total harmonic distortion of the largest peak, "&lt; 0.1 %" when it has no harmonic, or an empty text when the frame cannot tell.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPurity))]
+    private string _thd = string.Empty;
+
+    [ObservableProperty]
+    private string _thdAndNoise = string.Empty;
+
+    [ObservableProperty]
+    private string _signalToNoise = string.Empty;
+
+    public bool HasPurity => Thd.Length > 0;
+
     /// <summary>What to do when a part of the signal is too slow or too fast for the frame, or an empty text.</summary>
     [ObservableProperty]
     private string _slowHint = string.Empty;
 
-    /// <summary>The name of the scale that shows now, for the phone's one button.</summary>
-    public string ValueScale => IsDecibels ? "dB" : "LINEAR";
+    /// <summary>One of the three ways to show it, for the buttons of a computer.</summary>
+    public bool IsDecibelCurve
+    {
+        get => !IsOverTime && IsDecibels;
+        set { if (value) { (IsOverTime, IsDecibels) = (false, true); } }
+    }
+
+    public bool IsLinearCurve
+    {
+        get => !IsOverTime && !IsDecibels;
+        set { if (value) { (IsOverTime, IsDecibels) = (false, false); } }
+    }
+
+    /// <summary>The name of the way that shows now, for the phone's one button.</summary>
+    public string ViewName => IsOverTime ? "TIME" : IsDecibels ? "dB" : "LINEAR";
 
     public override bool HasResult => Frame is not null;
 
@@ -112,7 +169,12 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     protected override string WhatItShows => "the spectrum";
 
     [RelayCommand]
-    private void ToggleDecibels() => IsDecibels = !IsDecibels;
+    private void NextView()
+    {
+        if (IsDecibelCurve) { IsLinearCurve = true; }
+        else if (IsLinearCurve) { IsOverTime = true; }
+        else { IsDecibelCurve = true; }
+    }
 
     /// <summary>For a recording, which has all its frames at once: their highest values, and not their mean.</summary>
     public bool IsPeakHold
@@ -127,13 +189,15 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     internal void Restore(RecordedLabState state)
     {
         Window = WindowChoices.FirstOrDefault(c => c.Value == state.Window, Window);
+        Length = LengthChoices.FirstOrDefault(c => c.Value == state.Length, Length);
         IsPeakHold = state.IsPeakHold;
         IsDecibels = state.IsDecibels;
         IsLogFrequency = state.IsLogFrequency;
+        IsOverTime = state.IsOverTime;
     }
 
     /// <summary>Shows the spectrum of a recording, or <paramref name="message"/> when there is none.</summary>
-    internal void ShowRecorded(SpectrumFrame? frame, string message = "")
+    internal void ShowRecorded(SpectrumFrame? frame, string message = "", Spectrogram? overTime = null, long? origin = null)
     {
         Message = message;
         if (frame is null)
@@ -142,6 +206,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
             return;
         }
 
+        (OverTime, Origin) = (overTime, origin);
         Frame = frame;
         ShowNumbers(frame);
     }
@@ -151,32 +216,50 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     protected override bool Take(LabTask task, bool withNumbers)
     {
         var state = ((SpectrumTask)task).State;
-        IsFilling = state.IsFilling && state.Collected > 0;
         Progress = state.Needed == 0 ? 1 : (double)state.Collected / state.Needed;
+        IsLosingSamples = state.Loss.IsRepeated;
+        // With no picture, the message in its place says that samples are missing.
+        IsFilling = state.IsFilling && state.Collected > 0 && !(IsLosingSamples && !HasResult);
+        if (state.Frame is not null && !ReferenceEquals(state.Frame, Frame)) { _frameAt = _nowMs(); }
+        var age = (_nowMs() - _frameAt) / 1000;
+        FillText = !IsLosingSamples ? "Collecting samples"
+            : age > 0 && HasResult ? $"Samples are missing · this picture is {age} s old"
+            : "Samples are missing";
         // A task that has no frame yet must not take away the picture that the last one left.
         if (state.Frame is null)
         {
             // At a low rate the first picture takes minutes.
             if (state.Collected > 0)
             {
-                Message = $"The spectrum needs {SpectrumTask.ShortestFrame} samples. It has {state.Collected.ToString("N0", CultureInfo.CurrentCulture)}.";
+                Message = IsLosingSamples
+                    ? $"{LossText(state.Loss.Share)}, and the spectrum needs {SpectrumTask.ShortestFrame} in a row. Try USB, a lower rate or fewer channels."
+                    : $"The spectrum needs {SpectrumTask.ShortestFrame} samples. It has {state.Collected.ToString("N0", CultureInfo.CurrentCulture)}.";
             }
 
             return false;
         }
 
+        OverTime = ((SpectrumTask)task).OverTime;
         Frame = state.Frame;
         if (!withNumbers || ReferenceEquals(Frame, _readFrame)) { return false; }
         ShowNumbers(state.Frame);
         return true;
     }
 
+    private static string LossText(double? share) => share switch
+    {
+        null => "Samples are missing again and again",
+        < 0.1 => $"About 1 in {(1 / share.Value).ToString("N0", CultureInfo.CurrentCulture)} samples is missing",
+        _ => $"About {Math.Min(99, Math.Round(share.Value * 100))} % of the samples are missing",
+    };
+
     protected override void Clear()
     {
         Frame = _readFrame = null;
-        IsFilling = false;
+        OverTime = null;
+        IsFilling = IsLosingSamples = false;
         Peaks.Clear();
-        Resolution = AcRms = Dc = SlowHint = string.Empty;
+        Resolution = AcRms = Dc = SlowHint = Thd = ThdAndNoise = SignalToNoise = string.Empty;
     }
 
     partial void OnWindowChanged(LabChoice<WindowKind> value) => RestartAndSave();
@@ -189,19 +272,25 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
 
     partial void OnIsLogFrequencyChanged(bool value) => Save();
 
+    partial void OnIsOverTimeChanged(bool value) => Save();
+
     private void ShowNumbers(SpectrumFrame frame)
     {
         _readFrame = frame;
         var seconds = 2 * (frame.Power.Count - 1) / frame.SampleRateHz;
         Resolution = $"{LabFormat.Frequency(frame.BinWidthHz, frame.BinWidthHz)} · {LabFormat.Seconds(seconds)}";
-        var acRms = frame.BandRms(frame.BinWidthHz, frame.MaximumHz);
+        var acRms = frame.AcRms;
         var slowRms = frame.Peaks.Where(p => p.IsTooSlow).Select(p => p.Rms).DefaultIfEmpty().Max();
         var fastRms = frame.Peaks.Where(p => p.IsTooFast).Select(p => p.Rms).DefaultIfEmpty().Max();
         AcRms = LabFormat.Value(acRms, Unit, doubt: (slowRms * slowRms + fastRms * fastRms) / acRms);
         Dc = LabFormat.Value(frame.Dc, Unit, doubt: slowRms);
-        SlowHint = slowRms > 0 ? $"Use a longer length to measure what is below {LabFormat.Frequency(frame.LowestHz, frame.BinWidthHz)}."
-            : fastRms > 0 ? $"Use a longer length to measure what is above {LabFormat.Frequency(frame.HighestHz, frame.BinWidthHz)}."
+        SlowHint = slowRms > 0 ? $"Use more samples in a frame to measure what is below {LabFormat.Frequency(frame.LowestHz, frame.BinWidthHz)}."
+            : fastRms > 0 ? $"Use more samples in a frame to measure what is above {LabFormat.Frequency(frame.HighestHz, frame.BinWidthHz)}."
             : string.Empty;
+        var harmonics = frame.Harmonics;
+        ThdAndNoise = LabFormat.Percent(harmonics?.ThdAndNoise);
+        SignalToNoise = LabFormat.Decibels(harmonics?.SignalToNoise);
+        Thd = harmonics is { HasFound: false, Lines.Count: > 0 } ? $"< {LabFormat.Percent(Math.Max(harmonics.Thd, 1e-6), digits: 2)}" : LabFormat.Percent(harmonics?.Thd);
         for (var i = 0; i < frame.Peaks.Count; i++)
         {
             var line = PeakLine.Of(frame.Peaks[i], frame, Unit);

@@ -134,10 +134,21 @@ public sealed class CursorOverlay : Control, ICustomHitTest
         _dragged = null;
     }
 
-    /// <summary>The arrow keys move the cursor that the user had last, by one sample or by ten.</summary>
+    /// <summary>
+    /// The left and right keys move the cursor that the user had last, by one sample or by ten. The up and down keys
+    /// go from one cursor to the other, which nothing but a pointer could do before.
+    /// </summary>
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (e.Key is Key.Up or Key.Down && Cursors is { IsOn: true })
+        {
+            _lastIsB = !_lastIsB;
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key is not (Key.Left or Key.Right) || Cursors is not { IsOn: true } cursors) { return; }
         cursors.Step(_lastIsB, (e.Key == Key.Left ? -1 : 1) * (e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 10 : 1));
         e.Handled = true;
@@ -194,10 +205,24 @@ public sealed class CursorOverlay : Control, ICustomHitTest
         }, DispatcherPriority.Background);
     }
 
+    protected override void OnGotFocus(FocusChangedEventArgs e)
+    {
+        base.OnGotFocus(e);
+        InvalidateVisual();
+    }
+
+    protected override void OnLostFocus(FocusChangedEventArgs e)
+    {
+        base.OnLostFocus(e);
+        InvalidateVisual();
+    }
+
     private void DrawCursor(DrawingContext context, Rect area, double at, string letter)
     {
         var x = Math.Round(at) + 0.5;
-        context.DrawLine(new Pen(Line, 1), new Point(x, area.Top), new Point(x, area.Bottom));
+        // The one that the keys move is thicker.
+        var isForKeys = IsFocused && _lastIsB == (letter == "B");
+        context.DrawLine(new Pen(Line, isForKeys ? 2 : 1), new Point(x, area.Top), new Point(x, area.Bottom));
         var flag = new Rect(x - FlagWidth / 2, area.Top, FlagWidth, FlagHeight);
         context.DrawRectangle(Line, null, flag, 3, 3);
         var text = new FormattedText(letter, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,

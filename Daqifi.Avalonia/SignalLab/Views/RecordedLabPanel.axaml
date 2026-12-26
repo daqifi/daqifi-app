@@ -22,6 +22,20 @@
         <Style Selector="labviews|RecordedLabPanel:not(.compact) labviews|RecordedToolBox">
             <Setter Property="IsVisible" Value="False"/>
         </Style>
+        <!-- A long name must not push the cross out of the panel. The settings say it in full. -->
+        <Style Selector="TextBlock.settingName">
+            <Setter Property="MaxWidth" Value="56"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+        <Style Selector="labviews|RecordedLabPanel.tight TextBlock.settingName">
+            <Setter Property="IsVisible" Value="False"/>
+        </Style>
+        <Style Selector="labviews|RecordedLabPanel.tight labviews|BetaMark.inHeader">
+            <Setter Property="IsVisible" Value="False"/>
+        </Style>
+        <Style Selector="labviews|RecordedLabPanel:not(.tight) labviews|BetaMark.inCorner">
+            <Setter Property="IsVisible" Value="False"/>
+        </Style>
     </labviews:DockedPanel.Styles>
 
     <Border Background="{DynamicResource Surface}"
@@ -34,23 +48,23 @@
                     BorderBrush="{DynamicResource BorderDim}"
                     BorderThickness="0,0,0,1"
                     Padding="16,6,8,6">
-                <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" x:Name="Header">
-                    <ComboBox Grid.Column="0"
+                <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" x:Name="Header">
+                    <ComboBox Grid.Column="0" x:Name="SignalBox"
                               ItemsSource="{Binding Signals}"
                               SelectedItem="{Binding SelectedSignal, Mode=TwoWay}"
                               IsVisible="{Binding HasSignal}"
                               AutomationProperties.AutomationId="RecordedLabSignal"
-                              AutomationProperties.Name="Channel to look at"
+                              AutomationProperties.Name="Channel of the signal lab"
                               FontSize="{DynamicResource FontSizeSmall}"
                               MinHeight="28" Padding="10,0,0,0"
-                              MaxWidth="180"
                               VerticalAlignment="Center">
                         <ComboBox.ItemTemplate>
                             <DataTemplate x:DataType="lab:LabSignal">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                                     <Ellipse Width="8" Height="8" Fill="{Binding Color}" VerticalAlignment="Center"/>
-                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" MaxWidth="120" VerticalAlignment="Center"/>
-                                </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" MaxWidth="120"
+                                               HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                                </Grid>
                             </DataTemplate>
                         </ComboBox.ItemTemplate>
                     </ComboBox>
@@ -104,21 +118,27 @@
                             <Border Classes="segments">
                                 <StackPanel Orientation="Horizontal">
                                     <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="RecordedSpectrumValues"
-                                                 Content="dB" IsChecked="{Binding IsDecibels, Mode=TwoWay}"
+                                                 Content="dB" IsChecked="{Binding IsDecibelCurve, Mode=TwoWay}"
                                                  AutomationProperties.Name="Show decibels"/>
                                     <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="RecordedSpectrumValues"
-                                                 Content="LINEAR" IsChecked="{Binding !IsDecibels, Mode=TwoWay}"
+                                                 Content="LINEAR" IsChecked="{Binding IsLinearCurve, Mode=TwoWay}"
                                                  AutomationProperties.Name="Show amplitude"/>
+                                    <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="RecordedSpectrumValues"
+                                                 Content="TIME" IsChecked="{Binding IsOverTime, Mode=TwoWay}"
+                                                 AutomationProperties.AutomationId="RecordedLabPanelOverTime"
+                                                 AutomationProperties.Name="Show how the spectrum changes with time"
+                                                 ToolTip.Tip="How the spectrum changes with time"/>
                                 </StackPanel>
                             </Border>
                             <Button Theme="{StaticResource PillButton}"
                                     Padding="10,6"
                                     VerticalAlignment="Center"
                                     AutomationProperties.AutomationId="RecordedSpectrumSettings"
-                                    AutomationProperties.Name="Spectrum settings">
+                                    AutomationProperties.Name="Spectrum settings"
+                                    ToolTip.Tip="{Binding Window, StringFormat='Spectrum settings: {0}'}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <i:Icon Value="mdi-tune-variant" FontSize="13" VerticalAlignment="Center"/>
-                                    <TextBlock Classes="toolName" Text="{Binding Window}" VerticalAlignment="Center"/>
+                                    <TextBlock Classes="settingName" Text="{Binding Window}" VerticalAlignment="Center"/>
                                 </StackPanel>
                                 <Button.Flyout>
                                     <Flyout Placement="TopEdgeAlignedLeft">
@@ -134,7 +154,7 @@
                                     ToolTip.Tip="{Binding Summary, StringFormat='Trigger settings: {0}'}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <i:Icon Value="{Binding Icon}" FontSize="13" VerticalAlignment="Center"/>
-                                    <TextBlock Classes="toolName" Text="{Binding Summary}" VerticalAlignment="Center"/>
+                                    <TextBlock Classes="settingName" Text="{Binding Summary}" VerticalAlignment="Center"/>
                                 </StackPanel>
                                 <Button.Flyout>
                                     <Flyout Placement="TopEdgeAlignedLeft">
@@ -177,30 +197,35 @@
                         </StackPanel>
                     </Panel>
 
-                    <Panel x:Name="Readouts" Grid.Column="3" HorizontalAlignment="Right" Margin="12,0">
+                    <Panel x:Name="Readouts" Grid.Column="3" HorizontalAlignment="Right" Margin="8,0">
                         <Panel DataContext="{Binding Spectrum}"
                                IsVisible="{Binding $parent[labviews:RecordedLabPanel].((lab:RecordedLabViewModel)DataContext).IsSpectrum, FallbackValue=False}">
                             <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasResult}">
-                                <TextBlock Text="AC RMS" Classes="readoutLabel"/>
-                                <TextBlock Text="{Binding AcRms}" Classes="readoutValue"/>
-                                <TextBlock Text="DC" Classes="readoutLabel" Margin="8,0,0,0"/>
-                                <TextBlock Text="{Binding Dc}" Classes="readoutValue"/>
-                                <TextBlock Text="BIN" Classes="readoutLabel" Margin="8,0,0,0"
-                                           ToolTip.Tip="The width of one bin, and the time that one frame takes"/>
-                                <TextBlock Text="{Binding Resolution}" Classes="readoutValue"/>
-                                <TextBlock Text="SAMPLES" Classes="readoutLabel" Margin="8,0,0,0"/>
+                                <StackPanel x:Name="Levels" Orientation="Horizontal" Spacing="8" Margin="0,0,8,0">
+                                    <TextBlock Text="AC RMS" Classes="readoutLabel"/>
+                                    <TextBlock Text="{Binding AcRms}" Classes="readoutValue"/>
+                                    <TextBlock Text="DC" Classes="readoutLabel" Margin="8,0,0,0"/>
+                                    <TextBlock Text="{Binding Dc}" Classes="readoutValue"/>
+                                </StackPanel>
+                                <StackPanel x:Name="Bin" Orientation="Horizontal" Spacing="8" Margin="0,0,8,0">
+                                    <TextBlock Text="BIN" Classes="readoutLabel"
+                                               ToolTip.Tip="The width of one bin, and the time that one frame takes"/>
+                                    <TextBlock Text="{Binding Resolution}" Classes="readoutValue"/>
+                                </StackPanel>
+                                <TextBlock Text="SAMPLES" Classes="readoutLabel"/>
                                 <TextBlock Classes="readoutValue"
                                            Text="{Binding $parent[labviews:RecordedLabPanel].((lab:RecordedLabViewModel)DataContext).Range}"
                                            ToolTip.Tip="{Binding $parent[labviews:RecordedLabPanel].((lab:RecordedLabViewModel)DataContext).RangeHint}"/>
                             </StackPanel>
                         </Panel>
                         <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding !IsSpectrum}">
-                            <TextBlock Text="SAMPLES" Classes="readoutLabel"/>
+                            <TextBlock Text="SAMPLES" Classes="readoutLabel" IsVisible="{Binding !!Range.Length}"/>
                             <TextBlock Text="{Binding Range}" Classes="readoutValue" ToolTip.Tip="{Binding RangeHint}"/>
                         </StackPanel>
                     </Panel>
 
-                    <Button Grid.Column="4"
+                    <labviews:BetaMark Classes="inHeader" Grid.Column="4" Margin="0,0,4,0"/>
+                    <Button Grid.Column="5"
                             Classes="labIcon"
                             Command="{Binding ToggleOpenCommand}"
                             VerticalAlignment="Center"
@@ -251,6 +276,8 @@
                     </ControlTemplate>
                 </Thumb.Template>
             </Thumb>
+            <!-- The row of buttons in a small panel has no place for it. Above the cross, which still gets the click. -->
+            <labviews:BetaMark Classes="inCorner" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1,1,0" IsHitTestVisible="False"/>
         </Grid>
     </Border>
 </labviews:DockedPanel>

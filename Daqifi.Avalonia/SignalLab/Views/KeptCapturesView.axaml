@@ -29,7 +29,13 @@
 
     <StackPanel Spacing="8">
         <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-            <Button Theme="{StaticResource AccentPillButton}" Command="{Binding KeepCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+            <!-- In the place of the button: a button that is off is too dark to read. -->
+            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsShownKept}">
+                <i:Icon Value="mdi-bookmark-check" FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource StatusGreen}"/>
+                <TextBlock Text="KEPT" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"
+                           FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold" Foreground="{DynamicResource StatusGreen}"/>
+            </StackPanel>
+            <Button Theme="{StaticResource AccentPillButton}" IsVisible="{Binding !IsShownKept}" Command="{Binding KeepCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                     AutomationProperties.AutomationId="CaptureKeep" AutomationProperties.Name="Keep this capture in the app"
                     ToolTip.Tip="Keep this capture in the app">
                 <StackPanel Orientation="Horizontal" Spacing="6">

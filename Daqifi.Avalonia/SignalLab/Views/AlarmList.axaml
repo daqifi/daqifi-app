@@ -53,15 +53,18 @@
                         <Button Classes="alarmRow" Padding="14,6,2,6"
                                 Command="{Binding $parent[ItemsControl].((lab:AlarmsViewModel)DataContext).ToggleCommand}"
                                 CommandParameter="{Binding}"
-                                AutomationProperties.Name="{Binding Title}"
+                                AutomationProperties.Name="{Binding RowName}"
                                 ToolTip.Tip="{Binding ToolTipText}">
                             <Grid ColumnDefinitions="Auto,*" Classes.off="{Binding !IsOn}">
-                                <i:Icon Value="mdi-bell-outline" FontSize="15" Margin="0,0,10,0" VerticalAlignment="Center"
-                                        Classes="bell" Classes.past="{Binding IsPast}" Classes.active="{Binding IsActive}"/>
+                                <Panel Margin="0,0,10,0" VerticalAlignment="Center">
+                                    <i:Icon Value="mdi-bell-outline" FontSize="15" IsVisible="{Binding IsOn}"
+                                            Classes="bell" Classes.past="{Binding IsPast}" Classes.active="{Binding IsActive}"/>
+                                    <i:Icon Value="mdi-bell-off-outline" FontSize="15" IsVisible="{Binding !IsOn}" Classes="bell"/>
+                                </Panel>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                     <TextBlock Text="{Binding Name}" FontSize="{DynamicResource FontSizeSmall}"
                                                Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Text="{Binding Limit}" FontSize="{DynamicResource FontSizeMicro}"
+                                    <TextBlock Text="{Binding Row}" FontSize="{DynamicResource FontSizeMicro}"
                                                Foreground="{DynamicResource TextTertiary}" TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
                             </Grid>

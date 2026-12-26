@@ -9,6 +9,7 @@ Run:  /usr/bin/python3 tools/signal-lab/reference.py
 """
 import json
 import math
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -36,8 +37,9 @@ def gaussian(seed, count):
     return np.sqrt(-2 * np.log(1 - u[0::2])) * np.cos(2 * np.pi * u[1::2])
 
 
-def sine(a, f, phase=0.1):
-    return {"kind": "sine", "a": a, "f": f, "phase": phase}
+def sine(a, f, phase=0.1, slope=0.0):
+    """`slope` is in Hz for each second."""
+    return {"kind": "sine", "a": a, "f": f, "phase": phase, **({"slope": slope} if slope else {})}
 
 
 def shape(kind, a, f, phase=0.1):
@@ -80,7 +82,7 @@ def make(name):
         elif p["kind"] == "spike":
             x[p["at"]] += p["a"]
         else:
-            cycles = p["f"] * t + p["phase"]
+            cycles = p["f"] * t + p["phase"] + p.get("slope", 0) / 2 * t * t
             part = cycles - np.floor(cycles)
             x += p["a"] * {
                 "sine": lambda: np.sin(2 * np.pi * cycles),
@@ -169,11 +171,12 @@ def spectra():
     SIGNALS["wide"] = signal(65536, sine(1, 123.4), sine(0.001, 333.3), noise(0.05, 1), dc=-0.7)
     x, _ = make("wide")
 
-    def exact(power, dc, kind, length, rate=1000.0):
+    def exact(power, dc, kind, length, rate=1000.0, ac_power=None):
         top = math.sqrt(power.max())
+        ac_power = power[1:].sum() if ac_power is None else ac_power
         places = [1, 2, length // 8, int(np.argmax(power)), length // 2 - 1, length // 2]
         return [check("bin", math.sqrt(power[k]), 1e-9 * top, EXACT, at=k) for k in places] + [
-            check("acRms", math.sqrt(power[1:].sum() / noise_bandwidth(kind, length)), 1e-9, EXACT),
+            check("acRms", math.sqrt(ac_power / noise_bandwidth(kind, length)), 1e-9, EXACT),
             check("dc", dc, 1e-9, EXACT),
             check("binWidth", rate / length, 1e-12, EXACT)]
 
@@ -192,7 +195,8 @@ def spectra():
         power, dc = (1 - share) * power + share * p, (1 - share) * dc + share * d
     run("average", "wide", exact(power, dc, "Hann", length), length=length, averaging="Average", frames=memory, hop=hop, samples=17 * length - hop)
     held = np.max([p for p, _ in stacks], axis=0)
-    run("peak hold", "wide", exact(held, stacks[-1][1], "Hann", length), length=length, averaging="PeakHold", hop=hop, samples=17 * length - hop)
+    # No signal has the highest values of all the frames at one time, so the RMS value is that of the newest frame.
+    run("peak hold", "wide", exact(held, stacks[-1][1], "Hann", length, ac_power=stacks[-1][0][1:].sum()), length=length, averaging="PeakHold", hop=hop, samples=17 * length - hop)
 
     # From here on the reference is the signal itself, not a second transform.
     lab = "docs/signal-lab.md: Hann finds a sine to 0.05 bin and 1 %"
@@ -273,6 +277,76 @@ def spectra():
     OUTPUT["spectra"] = runs
 
 
+def purity():
+    """The harmonics of the largest sine, and the noise."""
+    runs = []
+    rate, length, f = 1000.0, 4096, 50.07
+
+    def run(name, sig, checks, kind="BlackmanHarris", length=length, averaging="None", frames=1):
+        runs.append(dict(name=name, signal=sig, window=kind, length=length, averaging=averaging, frames=frames,
+                         hop=length, samples=length * frames, checks=checks))
+
+    def fit(x, f, orders):
+        """IEEE 1057, the fit of a sine with a known frequency: the least squares of a sine, its harmonics and a constant.
+        What the fit leaves is the noise. This has no window and no Fourier transform."""
+        t = np.arange(len(x)) / rate
+        columns = [np.ones(len(x))] + [g(2 * np.pi * h * f * t) for h in orders for g in (np.cos, np.sin)]
+        a = np.stack(columns, axis=1)
+        c = np.linalg.lstsq(a, x, rcond=None)[0]
+        heights = np.hypot(c[1::2], c[2::2])
+        noise = math.sqrt(np.sum((x - a @ c) ** 2) / (len(x) - a.shape[1]))
+        return heights, noise
+
+    made = "the harmonics that the signal was made with: 1 %, as for the height of a sine"
+    fitted = "IEEE 1057 fit of the same samples: 0.5 dB, 3 standard errors of the noise in a frame"
+    heights = {2: 0.01, 3: 0.003, 5: 0.001}
+    SIGNALS["known harmonics"] = signal(length, sine(1, f), *[sine(a, h * f, 0.1 * h) for h, a in heights.items()], noise(0.0005, 11), dc=0.5)
+    x, _ = make("known harmonics")
+    found, rest = fit(x, f, [1, 2, 3, 5])
+    thd = math.sqrt(sum(a * a for a in heights.values()))
+    for kind in ["BlackmanHarris", "Hann", "FlatTop"]:
+        run("known harmonics", "known harmonics", [
+            check("thd", thd, 0.01 * thd, made), check("snr", 20 * math.log10(found[0] / math.sqrt(2) / rest), 0.5, fitted),
+            check("harmonic", 0.01, 0.0001, made, 2), check("harmonic", 0.003, 0.00006, made + ", and the noise", 3),
+            check("isFound", 1, 0, "it is 30 dB above the noise in one bin", 5), check("isFound", 0, 0, "there is none", 4),
+            check("sinad", 20 * math.log10(found[0] / math.sqrt(2) / math.hypot(rest, thd / math.sqrt(2))), 0.1, made)], kind)
+
+    # Bennett (1948): a converter of N bits has 6.02 N + 1.76 dB for a sine of the full height. This one is smaller.
+    for bits, step in [(12, LSB12), (16, LSB16)]:
+        name = f"{bits}-bit sine"
+        run("converter", name, [check("snr", 20 * math.log10(math.sqrt(0.5) / (step / math.sqrt(12))), 0.5,
+                                      "Bennett: a step has the noise of step / sqrt(12)")])
+
+    # 3, 5, 7 and 9 are the harmonics to the tenth one. The others are "noise" by the definition.
+    square = lambda t: np.where(t < 0.5, 1.0, -1.0)
+    first = fourier(square, 1) / math.sqrt(2)
+    odd = math.sqrt(sum(fourier(square, h) ** 2 / 2 for h in (3, 5, 7, 9)))
+    whole = math.sqrt(wave_rms(square) ** 2 - first**2)
+    run("square wave", "square", [
+        check("thd", odd / first, 0.01 * odd / first, "Fourier integral: 0.43 with the harmonics to the ninth"),
+        check("sinad", 20 * math.log10(first / whole), 0.1, "all that is not the first harmonic: 0.483"),
+        check("isFound", 0, 0, "a square wave has no even harmonic", 2)], "BlackmanHarris")
+
+    # No harmonic: the app can only say what the largest one could be.
+    SIGNALS["sine and noise"] = signal(length * 16, sine(1, f), noise(0.01, 12))
+    x, _ = make("sine and noise")
+    for frames, averaging in [(1, "None"), (16, "Average")]:
+        heights1, rest = fit(x[:length * frames], f, [1])
+        run(f"no harmonic, {frames} frame(s)", "sine and noise", [
+            check("found", 0, 0, "there is none"),
+            check("snr", 20 * math.log10(heights1[0] / math.sqrt(2) / rest), 0.5, fitted)], averaging=averaging, frames=frames)
+    # Near the noise, the noise in the bins of the harmonic is 12 % of its power. 64 frames make the error small.
+    SIGNALS["harmonic near the noise"] = signal(length * 64, sine(1, f), sine(0.01, 2 * f), noise(0.05, 16))
+    run("near the noise, 64 frames", "harmonic near the noise", [
+        check("found", 1, 0, "only the second one"), check("harmonic", 0.01, 0.0003, "3 %, of which the noise would take 6 %", 2)],
+        "Hann", averaging="Average", frames=64)
+    SIGNALS["noise only"] = signal(length, noise(0.5, 13))
+    run("no sine", "noise only", [check("hasHarmonics", 0, 0, "there is no sine to compare with")])
+    SIGNALS["slow sine"] = signal(length, sine(1, 1.1), noise(0.001, 14))
+    run("too slow", "slow sine", [check("hasHarmonics", 0, 0, "the harmonics lie over each other")])
+    OUTPUT["purity"] = runs
+
+
 def sweeps():
     """The worst error of a sine of 1 V at any place between the bins and at any phase."""
     runs = []
@@ -296,21 +370,35 @@ def sweeps():
 
 
 def recorded():
-    """The method of Welch: the mean power of frames that overlap by a half."""
+    """
+    The method of Welch: the mean power of frames that overlap by a half. The samples after the last frame of a part get
+    one more frame, which ends with them. Its weight is that of its new samples.
+    """
     runs = []
 
     def run(name, sig, checks, kind="Hann", length=1024, hold=False):
         runs.append(dict(name=name, signal=sig, window=kind, length=length, hold=hold, checks=checks))
 
     def welch(x, parts, length, kind="Hann", hold=False):
-        frames = [spectrum(x[s:s + length], kind) for a, b in parts for s in range(a, b - length + 1, length // 2)]
+        frames, weights = [], []
+        for a, b in parts:
+            starts = list(range(a, b - length + 1, length // 2))
+            rest = b - (starts[-1] + length)
+            frames += [spectrum(x[s:s + length], kind) for s in starts]
+            weights += [1.0] * len(starts)
+            if rest > 0:
+                frames.append(spectrum(x[b - length:b], kind))
+                weights.append(rest / (length / 2))
         powers = np.array([p for p, _ in frames])
-        return (powers.max(0) if hold else powers.mean(0)), frames[-1][1] if hold else np.mean([d for _, d in frames]), len(frames)
+        mean = np.average(powers, axis=0, weights=weights)
+        ac = math.sqrt(mean[1:].sum() / noise_bandwidth(kind, length))
+        return (powers.max(0) if hold else mean), np.average([d for _, d in frames], weights=weights), ac, len(frames)
 
-    def exact(power, dc, frames, length):
+    def exact(power, dc, ac, frames, length):
         top = math.sqrt(power.max())
         return [check("frames", frames, 0, "counted")] + [
-            check("bin", math.sqrt(power[k]), 1e-9 * top, EXACT, k) for k in (1, 55, int(np.argmax(power)), length // 2)] + [check("dc", dc, 1e-9, EXACT)]
+            check("bin", math.sqrt(power[k]), 1e-9 * top, EXACT, k) for k in (1, 55, int(np.argmax(power)), length // 2)] + [
+            check("dc", dc, 1e-9, EXACT), check("acRms", ac, 1e-9, EXACT)]
 
     SIGNALS["recording"] = signal(10_000, sine(1, 77.7), noise(0.1, 3), dc=0.4)
     x, _ = make("recording")
@@ -330,6 +418,41 @@ def recorded():
         check("otherRates", 4000, 1, "counted; the sample at the change can be in either part"),
         check("peakHz", 77.7, 0.05 * 1000 / 1024, "docs N3"), check("peakAmplitude", 1, 0.01, "docs N3")])
     OUTPUT["recorded"] = runs
+
+
+def over_time():
+    """The spectrum over time: 256 rows for the frequency, and in each cell the highest power of its frames and bins."""
+    runs = []
+    rows, length, columns = 256, 512, 100
+
+    # A tone that goes from 50 Hz to 250 Hz in 100 s, with 5 s that are missing.
+    SIGNALS["chirp"] = signal(100_000, sine(1, 50, slope=2), noise(0.001, 15), missing=[[60_000, 5000]])
+    x, ticks = make("chirp")
+    # The edges of the columns are at round device times, so the clock must start where ReferenceTests.FirstTick is.
+    ticks += (datetime(2026, 12, 24) - datetime(1, 1, 1)).days * 24 * 3600 * TICKS - 1_000_000
+    width = (ticks[-1] - ticks[0]) // (columns - 1) + 1
+    cells = {}
+    hop = min(length // 2, int(width / TICKS * 1000))
+    for first, end in [(0, 60_000), (60_000, 95_000)]:
+        for start in range(first, end - length + 1, hop):
+            power, _ = spectrum(x[start:start + length], "Hann")
+            column = ticks[start + length // 2] // width
+            row = np.minimum(np.arange(len(power)) * rows // (len(power) - 1), rows - 1)
+            best = np.zeros(rows)
+            np.maximum.at(best, row, power)
+            cells[column] = np.maximum(cells.get(column, 0), best)
+    last = ticks[-1] // width
+    checks = []
+    for at in [2, 30, 58, 70, 97]:
+        column = last - columns + 1 + at
+        hz = 50 + 2 * ((column + 0.5) * width - ticks[0]) / TICKS
+        checks.append(check("ridge", hz, 1000 / 2 / rows + 2 * width / TICKS / 2, "the frequency of the tone then: a row, and half of what it moves in a column", at))
+        for row in [1, int(np.argmax(cells[column])), 200, rows - 1]:
+            checks.append(check("cell", 10 * math.log10(cells[column][row]), 1e-4, EXACT + ", kept with 7 digits", at * rows + row))
+    checks.append(check("empty", 1, 0, "the samples are missing", 63))
+    checks.append(check("empty", 0, 0, "there are samples", 58))
+    runs.append(dict(name="tone that rises", signal="chirp", window="Hann", length=length, columns=columns, checks=checks))
+    OUTPUT["overTime"] = runs
 
 
 def timings():
@@ -559,7 +682,7 @@ def formulas():
 
 def main():
     with np.errstate(all="ignore"):
-        for group in [spectra, sweeps, recorded, timings, statistics, histograms, cycles, triggers, limits, cursors, captures, formulas]:
+        for group in [spectra, purity, sweeps, recorded, over_time, timings, statistics, histograms, cycles, triggers, limits, cursors, captures, formulas]:
             group()
     text = json.dumps(dict(signals=SIGNALS, **OUTPUT), indent=None, separators=(",", ":"), allow_nan=False)
     # One run on a line, so that a change shows in a diff.

@@ -137,9 +137,10 @@ an iPhone. It needs no native library that the app does not have.
    writes the complete file again. The benchmark used a new database. For existing ones, #1042 has the
    way: a small database at the start, a large one after a delete. Without that, chunks still use 100 times fewer pages,
    and the pages of deleted recordings are used again by the next one.
-2. **An older version of the app does not know the chunks.** It would delete the session row of such a
-   recording at its start, because it finds no samples. A trigger in the database must prevent that. The
-   older version then does not show these recordings.
+2. **An older version of the app does not know the chunks.** It deletes the session row of a recording
+   with no row in `Samples` at its start, and version 4.0.2 then shows an empty list when the row does not go. So
+   each compact recording keeps one row there, the marker. The older version lists the recording, and
+   its plot says "Update DAQiFi to see this recording". A trigger keeps the recording when the user deletes it there.
 3. **A format that is ours.** SQL can no longer read a sample. We must read version 1 for as long as
    users have such files. Tests must pin its bytes.
 4. **Damage costs more.** A damaged page now costs up to 1.2 s of all channels, and not some samples. Each

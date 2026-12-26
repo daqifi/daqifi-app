@@ -177,26 +177,66 @@ public sealed class SampleChunkStoreTests : IDisposable
     }
 
     /// <summary>
-    /// The start-up of a build that does not know the format deletes each session with no row in
-    /// <c>Samples</c>. That must not take a recording away.
+    /// What version 4.0.2 does at its start and at a delete. It lists the recording, and nothing of it can go away.
     /// </summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void An_older_build_cannot_delete_a_recording_that_it_does_not_see(bool foreignKeys)
+    public void An_older_build_lists_a_recording_and_cannot_delete_it(bool foreignKeys)
     {
         Commit(1, [Sample(1, Start, "AI0", 5)]);
-        Run($"PRAGMA foreign_keys = {(foreignKeys ? "ON" : "OFF")}");
-        _context.SessionDeviceMetadata.Add(new() { LoggingSessionID = 1, DeviceSerialNo = "S1", DeviceName = "Nq1" });
+        Commit(1, [Sample(1, Start + 1, "AI0", 6)]);
+        foreach (var id in new[] { 1, 2 })
+        {
+            _context.SessionDeviceMetadata.Add(new SessionDeviceMetadata { LoggingSessionID = id, DeviceSerialNo = "S1", DeviceName = "Nyquist" });
+        }
+
         _context.SaveChanges();
+        _context.ChangeTracker.Clear();
+        Run($"PRAGMA foreign_keys = {(foreignKeys ? "ON" : "OFF")}");
 
-        // The statement of RemoveAbandonedEmptySessions. Sessions 2 and 3 are really empty.
-        _context.Sessions.Where(s => !_context.Samples.Any(sample => sample.LoggingSessionID == s.ID)).ExecuteDelete();
+        for (var i = 0; i < 2; i++)
+        {
+            // Its start removes each session with no row, one by one: an exception when a row does not go. 2 and 3 are really empty.
+            var empty = _context.Sessions.Where(s => !_context.Samples.Any(sample => sample.LoggingSessionID == s.ID)).ToList();
+            Assert.Equal(i == 0 ? [2, 3] : [], empty.Select(s => s.ID));
+            _context.Sessions.RemoveRange(empty);
+            _context.SaveChanges();
 
-        Assert.Equal([1], _context.Sessions.AsNoTracking().Select(s => s.ID));
-        Assert.Equal(1, _context.SessionDeviceMetadata.Count());
-        using var session = Open(1);
-        Assert.Equal([5.0], ReadRows(session).Select(row => row.Value));
+            var marker = Assert.Single(_context.Samples.AsNoTracking());
+            Assert.Equal((1, Start, SampleChunkStore.MarkerChannel), (marker.LoggingSessionID, marker.TimestampTicks, marker.ChannelName));
+            using (var session = Open(1)) { Assert.Equal([5.0, 6.0], ReadRows(session).Select(row => row.Value)); }
+
+            // Its user deletes the recording.
+            using var transaction = _connection.BeginTransaction();
+            Run("DELETE FROM SessionDeviceMetadata WHERE LoggingSessionID IN (1, 2)");
+            Run("DELETE FROM Samples WHERE LoggingSessionID = 1; DELETE FROM Sessions WHERE ID = 1");
+            transaction.Commit();
+            Assert.Equal(1, Assert.Single(_context.SessionDeviceMetadata.AsNoTracking()).LoggingSessionID);
+        }
+    }
+
+    /// <summary>
+    /// The list of its channels is damaged. If its row went, a new recording could get its ID and its chunks.
+    /// This build can delete it.
+    /// </summary>
+    [Fact]
+    public void An_older_build_cannot_delete_a_recording_without_its_channels()
+    {
+        Commit(1, [Sample(1, Start, "AI0", 5)]);
+        _context.SessionDeviceMetadata.Add(new SessionDeviceMetadata { LoggingSessionID = 1, DeviceSerialNo = "S1", DeviceName = "Nyquist" });
+        _context.SaveChanges();
+        Run($"DELETE FROM {SampleChunkStore.ChannelTable}");
+
+        Run("DELETE FROM SessionDeviceMetadata WHERE LoggingSessionID = 1; DELETE FROM Samples WHERE LoggingSessionID = 1; DELETE FROM Sessions WHERE ID = 1");
+        Assert.True(_context.Sessions.Any(s => s.ID == 1));
+        Assert.Single(_context.SessionDeviceMetadata.AsNoTracking());
+        Assert.Equal(SampleChunkStore.MarkerChannel, Assert.Single(_context.Samples.AsNoTracking()).ChannelName);
+
+        SampleChunkStore.Delete(_connection, 1);
+        Run("DELETE FROM Sessions WHERE ID = 1");
+        Assert.False(_context.Sessions.Any(s => s.ID == 1));
+        Assert.Empty(SampleChunkStore.ReadTotals(_connection));
     }
 
     [Fact]

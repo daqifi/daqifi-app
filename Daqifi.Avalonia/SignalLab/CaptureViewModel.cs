@@ -160,14 +160,25 @@ public sealed partial class CaptureViewModel : LabToolViewModel
 
     protected override string WhatItShows => "the captures";
 
+    protected override bool IsPictureToKeep => IsHeld;
+
+    /// <summary>A single capture is done: the user has it to look at, so it is held until the user goes on.</summary>
+    protected override void OnSignalGone()
+    {
+        if (IsRecorded) { return; }
+        if (State?.Status == CaptureStatus.Done) { IsHeld = true; }
+        // The next samples are not the ones after it.
+        if (IsHeld) { _isHeldFromLastRun = true; }
+    }
+
     /// <summary>
     /// A picture that is held, or a single capture, says so and stays: the user keeps it to look at it.
     /// A picture that looks live goes with its stream.
     /// </summary>
     public override void StartRun()
     {
-        _isHeldFromLastRun = IsHeld;
-        if (!IsHeld && State?.Status != CaptureStatus.Done) { base.StartRun(); }
+        _isHeldFromLastRun = IsHeld || State?.Status == CaptureStatus.Done;
+        if (!_isHeldFromLastRun) { base.StartRun(); }
     }
 
     /// <summary>Stops, to look at a capture, or goes on. After a single capture it waits for the next one.</summary>
@@ -182,7 +193,7 @@ public sealed partial class CaptureViewModel : LabToolViewModel
 
         IsHeld = false;
         // A capture of another time must not look like one of this stream.
-        var isOld = _isHeldFromLastRun || IsKept;
+        var isOld = _isHeldFromLastRun;
         IsKept = false;
         if (State?.Status == CaptureStatus.Done || isOld) { Restart(isNewRun: isOld); }
         _isHeldFromLastRun = false;
@@ -191,15 +202,14 @@ public sealed partial class CaptureViewModel : LabToolViewModel
     /// <summary>Shows a capture that the user kept. The button goes back to the stream.</summary>
     internal void ShowKept(NamedCapture kept)
     {
+        // Also when the user deletes it now, and it is not a kept one any more.
+        _isHeldFromLastRun = true;
         IsHeld = IsKept = true;
         Traces = [.. kept.Signals.Select(s => new LabSignal(s))];
         (SourceColor, SourceUnit) = (Traces[0].Color, Traces[0].Unit);
         Capture = kept.Capture;
         Measure(kept.Capture);
     }
-
-    [RelayCommand]
-    private void UseAutoLevel() => Level = null;
 
     internal CaptureSettings Settings
     {
@@ -251,7 +261,18 @@ public sealed partial class CaptureViewModel : LabToolViewModel
             return false;
         }
 
-        if (State.Newest is not { } newest) { return false; }
+        if (State.Newest is not { } newest)
+        {
+            Message = State.Status switch
+            {
+                CaptureStatus.Fired => "It has a trigger, and waits for the samples after it.",
+                CaptureStatus.Armed when Mode.Value != TriggerMode.Auto => "It waits for a trigger.",
+                _ when captures.HasSamples => $"A capture needs {Samples.Value.ToString("N0", CultureInfo.CurrentCulture)} samples.",
+                _ => Message,
+            };
+            return false;
+        }
+
         Traces = [.. _signals()];
         (SourceColor, SourceUnit) = (Signal!.Color, Unit);
         Capture = newest;
@@ -265,8 +286,9 @@ public sealed partial class CaptureViewModel : LabToolViewModel
         _readCapture = capture;
         var trace = capture.SourceTrace;
         var statistics = SampleStatistics.Of(trace.Values);
-        // Not the level of the trigger: the user can put that near the top of the signal.
-        var frequency = CycleTiming.Frequency(trace.Seconds, trace.Values, (statistics.Minimum + statistics.Maximum) / 2, statistics.PeakToPeak / 5);
+        // Nobody knows how many cycles were in a gap. And not the level of the trigger: the user can put that near the top of the signal.
+        var whole = trace.WithoutGap();
+        var frequency = CycleTiming.Frequency(trace.Seconds.AsSpan(whole), trace.Values.AsSpan(whole), (statistics.Minimum + statistics.Maximum) / 2, statistics.PeakToPeak / 5);
         Frequency = double.IsNaN(frequency) ? "—" : LabFormat.Frequency(frequency, frequency / 100);
         PeakToPeak = LabFormat.Value(statistics.PeakToPeak, SourceUnit);
         Rms = LabFormat.Value(statistics.Rms, SourceUnit);
@@ -280,7 +302,7 @@ public sealed partial class CaptureViewModel : LabToolViewModel
     {
         Capture = _readCapture = null;
         State = null;
-        IsHeld = IsKept = false;
+        IsHeld = IsKept = _isHeldFromLastRun = false;
         Frequency = PeakToPeak = Rms = Mean = Minimum = Maximum = Duration = string.Empty;
     }
 

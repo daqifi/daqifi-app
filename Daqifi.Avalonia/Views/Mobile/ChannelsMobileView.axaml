@@ -705,8 +705,14 @@
                            Foreground="{DynamicResource TextTertiary}"
                            VerticalAlignment="Center"
                            Margin="8,0,0,0" />
-                <TextBox AutomationProperties.AutomationId="PwmFrequencyInput"
-                         Text="{Binding SelectedDevice.PwmFrequencyHz}"
+                <!-- LostFocus: one timer drives all PWM pins, so a half-typed number must not go to
+                     the board. Android only: the number pad of an iPhone has no Done key. -->
+                <TextBox x:Name="PwmFrequencyBox"
+                         AutomationProperties.AutomationId="PwmFrequencyInput"
+                         TextInputOptions.ContentType="{OnPlatform Normal, Android=Digits}"
+                         KeyDown="OnPwmFrequencyKeyDown"
+                         LostFocus="OnPwmFrequencyLostFocus"
+                         Text="{Binding SelectedDevice.PwmFrequencyHz, UpdateSourceTrigger=LostFocus}"
                          Background="Transparent"
                          BorderThickness="0"
                          Foreground="{DynamicResource TextPrimary}"

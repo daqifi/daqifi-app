@@ -54,6 +54,19 @@ public sealed class CaptureLibrary(string folder)
         return [.. kept.OrderByDescending(k => k.Header.TriggerTicks)];
     }
 
+    /// <summary>Whether the user kept a capture. This reads no file.</summary>
+    public bool HasAny()
+    {
+        try
+        {
+            return Directory.Exists(folder) && Directory.EnumerateFiles(folder, "*" + Extension).Any();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     public KeptCapture Keep(NamedCapture named)
     {
         var capture = named.Capture;

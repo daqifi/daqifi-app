@@ -5,8 +5,12 @@ definitions. The reference is the true value of the test signal where there is o
 estimate. `ReferenceTests` does this again in each test run, and
 [its README](../Daqifi.Avalonia.Tests/SignalLab/Reference/README.md) says how to make the reference.
 
+The clock of the signals starts at a date of today, as that of a board does. An earlier version of the tests started it
+near 0. That hid an error of up to 6.4 µs in the times of a capture: a `double` that holds a date and time has steps
+of 12.8 µs.
+
 All the signals are computed, not measured. The table is about the arithmetic of the app. The error of the
-converter, the amplifier and the clock of the board comes on top of it.
+converter, the amplifier and the clock of the board comes on top of it. So does [the moment of a sample](#the-moment-of-a-sample).
 
 ## Results
 
@@ -35,7 +39,17 @@ converter, the amplifier and the clock of the board comes on top of it.
 | Amplitude | 1 nV | 1.00000 nV | 1 nV | < 1e-19 V | 1 % |
 | AC RMS | noise of 0.5 V, 200 frames | 0.5006 V | 0.5 V | 0.12 % | 1.5 % |
 | Peaks | a constant, 0 V to 1,000,000 V | none | none | | |
-| Recording, mean of frames | tone and noise with two gaps | 13 frames | numpy.fft | < 1e-9 V | 1e-9 V |
+| THD | 1 V with 10, 3 and 1 mV at 2, 3 and 5 times its frequency, 0.5 mV of noise | 1.047 % | 1.049 %, the signal | 0.002 % | 0.01 % |
+| THD | square, to the tenth harmonic | 42.88 % | 42.88 %, Fourier integral | 0.004 % | 0.43 % |
+| THD | sine with noise and no harmonic | none found | none | | |
+| SNR | the first signal, 3 windows | 63.1 to 63.2 dB | 63.1 dB, IEEE 1057 sine fit | 0.16 dB | 0.5 dB |
+| SNR | 1 V, 12 / 16 bits | 66.08 / 84.03 dB | 66.05 / 84.11 dB, step / √12 | 0.1 dB | 0.5 dB |
+| SNR | noise of 10 mV, 1 / 16 frames | 37.22 / 37.04 dB | 37.02 / 37.01 dB, IEEE 1057 sine fit | 0.2 dB | 0.5 dB |
+| A small harmonic | 10 mV in noise of 50 mV, 64 frames | 9.91 mV | 10 mV | 0.9 % | 3 % |
+| THD + noise | the first signal, in dB below the peak | 39.58 dB | 39.57 dB | 0.02 dB | 0.1 dB |
+| Recording, mean of frames | tone and noise with two gaps | 16 frames | numpy.fft | < 1e-9 V | 1e-9 V |
+| Spectrum over time, 20 cells | tone from 50 to 250 Hz in 100 s, with a gap | | numpy.fft | < 0.00001 dB | 0.0001 dB |
+| Spectrum over time, frequency | the same, at 5 times | | the tone then | 2.0 Hz | 3 Hz: a row, and what the tone moves in a column |
 | Recording at two rates | 6000 samples at 1 kHz, 4000 at 500 Hz | 77.70000 Hz | 77.7 Hz | < 1e-8 Hz | 0.05 Hz |
 | Sample rate | 3518 Hz | 3518.0001 Hz | 3518 Hz | 0.0001 Hz | 0.0003 Hz |
 | Sample rate | 1 kHz, times with 30 % jitter | 999.984 Hz | 1000 Hz | 0.016 Hz | 0.073 Hz |
@@ -111,3 +125,33 @@ The standard deviation divides by n − 1. For one sample the app shows 0.
 - The curve of the normal distribution and the places of lines and labels on the screen: read, not measured.
 - Recordings of more points than the plot holds, whose numbers have a `≈`.
 - A real board.
+
+## The moment of a sample
+
+All the values of one frame have one time. On a Nyquist 1 they are not all from that time. This comes from reading the
+firmware (v3.10.0) and [its own description](https://github.com/daqifi/daqifi-nyquist-firmware/blob/v3.10.0/docs/ADC_HW_SEMANTICS.md).
+It was not measured on a board: [step 5 of the board test](signal-lab-board-test.md) does that.
+
+- **AI4, AI8, AI10, AI12 and AI14** have a converter each. They measure on the tick, and their values are in the frame of
+  that tick.
+- **The other inputs** share one converter. It measures them after the tick, one after another: the first one 12 µs after it, and
+  each one that is on 14 µs after the one before. The board makes the frame while this goes on, so the frame has their
+  values of the tick before.
+
+| Two inputs with the same signal | Time between them | Left of 5 Hz | Left of 50 Hz | Left of 200 Hz |
+| --- | --- | --- | --- | --- |
+| Two of the five | 0 | 0 | 0 | 0 |
+| Two of the others, next to each other in the scan | 0.014 ms | 0.04 % | 0.4 % | 1.7 % |
+| Two of the others, the farthest apart (AI9 and AI5, all 16 on) | 0.138 ms | 0.4 % | 4.3 % | 17 % |
+| One of each, at 4,000 Hz | up to 0.24 ms | 0.7 % | 7.5 % | 30 % |
+| One of each, at 1,000 Hz | up to 0.99 ms | 3.1 % | 31 % | 116 % |
+| One of each, at 500 Hz | up to 1.99 ms | 6.2 % | 61 % | 190 % |
+
+"Left" is the largest value of the difference, as a part of the amplitude of the signal. For a sine of f Hz and a time of T it is
+2 sin(π f T).
+
+It changes no result of one channel: a spectrum, a histogram or an alarm uses only samples with equal steps between them.
+It changes a math channel or a comparison of two channels, and the time of a capture by up to one sample.
+
+`HeadlessBench --board 9760 --scan-late --same 50` is a simulated board that does this. With it, `AI0 - AI4` has a peak of 0.309 V
+for a signal of 1 V at 1,000 Hz, and `AI4 - AI8` has none.

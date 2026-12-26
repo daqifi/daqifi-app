@@ -59,6 +59,23 @@ public sealed class MathChannelsViewModelTests : IDisposable
         Assert.False(_math.SaveCommand.CanExecute(null));
     }
 
+    [Theory]
+    [InlineData("Nq1", "AI0 - AI4", "AI0 can be one sample older than AI4, so the result is wrong for a fast signal.")]
+    [InlineData("nq1", "AI4 * AI8 / AI15", "AI15 can be one sample older than AI4, so the result is wrong for a fast signal.")]
+    [InlineData("Nq1", "AI4 - AI8", "")]
+    [InlineData("Nq1", "AI0 - AI15", "")]
+    [InlineData("Nq1", "AI0 * 2", "")]
+    [InlineData("Nq1", "AI0 - ", "")]
+    [InlineData("Nq3", "AI0 - AI4", "")]
+    public void InputsOfTwoMoments_GiveANote(string board, string formula, string note)
+    {
+        _math.SetChannels([.. new[] { 0, 4, 8, 15 }.Select(i => new AnalogChannel(_device, new CoreAnalogChannel(i)) { Name = $"AI{i}", DeviceName = board })]);
+        _math.BeginAdd();
+        _math.EditFormula = formula;
+        Assert.StartsWith(note, _math.EditTimingNote);
+        Assert.Equal(note.Length == 0, _math.EditTimingNote.Length == 0);
+    }
+
     [Fact]
     public void BlankFormula_IsNotAnError_AndCannotBeSaved()
     {
@@ -138,6 +155,7 @@ public sealed class MathChannelsViewModelTests : IDisposable
 
         _math.BeginEdit(channel);
         _math.DeleteCommand.Execute(null);
+        _math.DeleteCommand.Execute(null);
         Assert.Empty(_math.Channels);
         Assert.False(_engine.IsCollecting);
         Assert.Single(_traces.Removed);
@@ -185,13 +203,57 @@ public sealed class MathChannelsViewModelTests : IDisposable
             second.SetChannels(_channels);
             Assert.Equal(["AI0", "AI1", "AI2", "M1"], second.Signals.Select(s => s.Name));
 
-            File.WriteAllText(path, "{ not json");
-            Assert.True(store.Load().IsDecibels);
         }
         finally
         {
             File.Delete(path);
         }
+    }
+
+    /// <summary>The next save would write over all the alarms and the math channels of the user.</summary>
+    [Fact]
+    public void DamagedSettings_GoToAnotherName_AndSettingsThatAreLocked_AreNotWrittenOver()
+    {
+        var folder = Directory.CreateTempSubdirectory("daqifi-lab-").FullName;
+        try
+        {
+            var path = Path.Combine(folder, "SignalLab.json");
+            File.WriteAllText(path, "{ not json");
+            var store = new SignalLabSettingsStore(path);
+            Assert.True(store.Load().IsDecibels);
+            store.Save(new SignalLabSettings { IsDecibels = false });
+            Assert.False(store.Load().IsDecibels);
+            Assert.Equal("{ not json", File.ReadAllText(Assert.Single(Directory.GetFiles(folder, "*.corrupt-*"))));
+
+            File.Delete(path);
+            File.WriteAllText(path, "{ \"IsDecibels\": false }");
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                store = new SignalLabSettingsStore(path);
+                Assert.True(store.Load().IsDecibels);
+            }
+
+            store.Save(new SignalLabSettings());
+            Assert.Equal("{ \"IsDecibels\": false }", File.ReadAllText(path));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SaveWithNoChange_LeavesTheTrace()
+    {
+        _math.SetChannels(_channels);
+        _math.BeginAdd();
+        _math.EditFormula = "AI0 - AI1";
+        _math.SaveCommand.Execute(null);
+        var task = _math.Channels[0].Task;
+        _math.BeginEdit(_math.Channels[0]);
+        _math.SaveCommand.Execute(null);
+        Assert.Same(task, _math.Channels[0].Task);
+        Assert.Empty(_traces.Removed);
     }
 
     [Fact]
@@ -246,6 +308,7 @@ public sealed class MathChannelsViewModelTests : IDisposable
         _math.ToggleVisibleCommand.Execute(channel);
         Assert.False(_traces.Visible[output]);
         _math.BeginEdit(channel);
+        _math.DeleteCommand.Execute(null);
         _math.DeleteCommand.Execute(null);
         Assert.Equal([output], _traces.Removed);
     }

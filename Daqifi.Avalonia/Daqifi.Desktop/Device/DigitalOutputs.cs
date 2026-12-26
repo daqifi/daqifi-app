@@ -52,7 +52,7 @@ internal sealed class DigitalOutputs(
                     coreDevice => coreDevice.SetPwmFrequency(clamped));
             }
 
-            // Always, so that the text box goes back from a value that was not taken.
+            // Always, also when nothing changed. KeptNumber puts the text of the box right.
             frequencyChanged();
         }
     }

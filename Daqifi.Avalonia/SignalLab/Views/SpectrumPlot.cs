@@ -101,7 +101,7 @@ public sealed class SpectrumPlot : LabPlot
         ? AxisScale.LogLines(frame.BinWidthHz, frame.MaximumHz)
         : AxisScale.Lines(0, frame.MaximumHz, AxisScale.Step(frame.MaximumHz, (int)(map.Area.Width / 90))).Select(hz => (hz, false));
 
-    private static string ShortFrequency(double hz) => hz >= 1000
+    internal static string ShortFrequency(double hz) => hz >= 1000
         ? $"{(hz / 1000).ToString("0.###", CultureInfo.CurrentCulture)} kHz"
         : $"{hz.ToString("0.###", CultureInfo.CurrentCulture)} Hz";
 

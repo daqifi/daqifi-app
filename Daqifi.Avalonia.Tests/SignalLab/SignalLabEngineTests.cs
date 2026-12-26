@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Collections.Concurrent;
+using Avalonia.Media;
 using Daqifi.Desktop.Channel;
 using Daqifi.SignalLab;
 using Daqifi.SignalLab.Analysis;
@@ -196,6 +197,34 @@ public class SignalLabEngineTests
         Assert.Equal(2, peak.Amplitude, 0.02);
     }
 
+    /// <summary>Also a gap that is shorter than the time between two frames: the newest frame has no samples of before it.</summary>
+    [Fact]
+    public void SpectrumOverTime_IsEmpty_WhereSamplesAreMissing()
+    {
+        using var engine = new SignalLabEngine();
+        var task = new SpectrumTask(new SignalKey(Serial, "AI0"), new SpectrumSettings(256));
+        engine.Add(task);
+        var signal = Signals.Sine(20_000, 1000, 50, 2);
+        for (var n = 0; n < 2000; n++) { Send(engine, "AI0", n, signal[n]); }
+        Eventually(() => EndOf(task.OverTime) > TimeOf(1870));
+
+        for (var n = 5000; n < 6000; n++) { Send(engine, "AI0", n, signal[n]); }
+        // The last frame before the gap has its middle at 1.872 s, and the first one after it at 5.128 s or later: 65 columns.
+        Eventually(() => EndOf(task.OverTime) > TimeOf(5870));
+        Assert.InRange(EmptyColumns(task.OverTime, 80), 60, 79);
+        Assert.Equal(0, EmptyColumns(task.OverTime, 1));
+    }
+
+    private static long EndOf(Spectrogram spectrogram) => spectrogram.Copy(new float[spectrogram.Columns * Spectrogram.Rows]).EndTicks;
+
+    /// <summary>How many of the newest <paramref name="count"/> columns have no frame.</summary>
+    private static int EmptyColumns(Spectrogram spectrogram, int count)
+    {
+        var cells = new float[spectrogram.Columns * Spectrogram.Rows];
+        spectrogram.Copy(cells);
+        return cells.Chunk(Spectrogram.Rows).TakeLast(count).Count(column => float.IsNaN(column[0]));
+    }
+
     /// <summary>The last samples of a stream must show, however long the task waits before it looks at them.</summary>
     [Fact]
     public void Worker_DoesNotSleep_WhileATaskWaitsWithSamples()
@@ -222,6 +251,51 @@ public class SignalLabEngineTests
             var now = Stopwatch.GetTimestamp();
             if (_runs++ == 0) { NextAt = now + 2 * Stopwatch.Frequency; }
             else if (now >= NextAt) { _hasRunAfterTheWait = true; }
+        }
+    }
+
+    [Fact]
+    public void Task_ThatAnErrorStopped_SaysSo_AndTheOthersGoOn()
+    {
+        using var engine = new SignalLabEngine();
+        var tool = new BrokenTool(engine);
+        tool.Show(new LabSignal(new SignalKey(Serial, "AI0"), Brushes.Red, "V"));
+        var other = new WaitingTask();
+        engine.Add(other);
+
+        Eventually(() => tool.Task.HasFailed && other.Runs > 0);
+        tool.Refresh();
+        Assert.Equal("This tool stopped because of an error. Select it again to start it.", tool.Message);
+        Assert.Equal(1, tool.Task.Runs);
+    }
+
+    private sealed class BrokenTask : LabTask
+    {
+        private volatile int _runs;
+
+        public int Runs => _runs;
+
+        protected override void Run(SignalLabEngine engine)
+        {
+            _runs++;
+            throw new InvalidOperationException("This task always fails.");
+        }
+    }
+
+    private sealed class BrokenTool(SignalLabEngine engine) : LabToolViewModel(engine, () => 0)
+    {
+        public BrokenTask Task { get; } = new();
+
+        public override bool HasResult => false;
+
+        protected override string WhatItShows => "nothing";
+
+        protected override LabTask CreateTask(SignalKey key) => Task;
+
+        protected override bool Take(LabTask task, bool withNumbers) => false;
+
+        protected override void Clear()
+        {
         }
     }
 

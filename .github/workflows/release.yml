@@ -72,6 +72,10 @@ on:
       tag:
         description: 'Existing tag to build, e.g. v3.4.0 or v3.4.0-beta.1'
         required: true
+      allow_off_main:
+        description: 'Build the tag although its commit is not on main (a hotfix branch)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -116,6 +120,24 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.tag && format('refs/tags/{0}', github.event.inputs.tag) || github.ref }}
+          # All history and branches, so that the next step can compare with main.
+          fetch-depth: 0
+
+      # The branch of a version bump has the right version number, but after its squash merge it does
+      # not have what was merged since. A tag on it would pass the check below and be signed.
+      - name: Refuse a commit that is not on main
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          ALLOW: ${{ github.event.inputs.allow_off_main }}
+        run: |
+          if git merge-base --is-ancestor HEAD origin/main; then
+            echo "${TAG} is on main."
+          elif [ "${ALLOW}" = "true" ]; then
+            echo "::warning::${TAG} is not on main. The person who started this run allowed it."
+          else
+            echo "::error::${TAG} points to $(git rev-parse --short HEAD), which is not on main. Nothing was built. A v* tag cannot be moved or deleted, so tag a commit of main with the next version. For a hotfix branch, run this workflow by hand with allow_off_main."
+            exit 1
+          fi
 
       # The commit that was validated. The build job checks out this SHA rather than a name, so
       # it builds exactly the tree the guard below passed.

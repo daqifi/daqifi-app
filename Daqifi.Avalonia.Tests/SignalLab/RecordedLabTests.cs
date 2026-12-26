@@ -3,6 +3,7 @@ using Daqifi.Desktop.Logger;
 using Daqifi.SignalLab;
 using Daqifi.SignalLab.Analysis;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.SignalLab;
@@ -25,8 +26,8 @@ public sealed class RecordedLabTests : IDisposable
         var noise = Signals.Noise(100_000, rms: 0.1, seed: 4);
         var values = Signals.Add(Signals.Sine(noise.Length, Rate, 50.3, 2, dc: 1), noise);
         var spectrum = RecordedSpectrum.Of(values, Times(values.Length), new SpectrumSettings(4096))!;
-        // Half of a frame is new each time: 1 + (100,000 - 4096) / 2048.
-        Assert.Equal((47, 98_304), (spectrum.Frames, spectrum.Used));
+        // Half of a frame is new each time: 1 + (100,000 - 4096) / 2048. One more ends with the last sample.
+        Assert.Equal((48, 100_000), (spectrum.Frames, spectrum.Used));
         Assert.Equal(50.3, spectrum.Frame.Peaks[0].FrequencyHz, 0.01);
         Assert.Equal(2, spectrum.Frame.Peaks[0].Amplitude, 0.01);
         Assert.Equal(1, spectrum.Frame.Dc, 0.001);
@@ -44,9 +45,90 @@ public sealed class RecordedLabTests : IDisposable
         var spectrum = RecordedSpectrum.Of(values, ticks, new SpectrumSettings(4096))!;
         // No part has 4096 samples, so the frames are shorter: two in each part.
         Assert.Equal(1025, spectrum.Frame.Power.Count);
-        Assert.Equal((2, 4096), (spectrum.Frames, spectrum.Used));
+        Assert.Equal((4, 6000), (spectrum.Frames, spectrum.Used));
         Assert.Single(spectrum.Frame.Peaks);
         Assert.Equal(1, spectrum.Frame.Peaks[0].Amplitude, 0.001);
+    }
+
+    /// <summary>One part is a little longer than a frame, and the 100 others are not. The frame gets shorter, so that all are in the spectrum.</summary>
+    [Fact]
+    public void Spectrum_UsesShorterFrames_WhenMostPartsAreShort()
+    {
+        const int longest = 4100, others = 3000;
+        var values = Signals.Sine(longest + 100 * others, Rate, 100, 1);
+        Array.Clear(values, 0, longest);
+        var ticks = Times(values.Length);
+        for (var n = longest; n < ticks.Length; n++) { ticks[n] += (1 + (n - longest) / others) * 5 * TimeSpan.TicksPerMillisecond; }
+        var spectrum = RecordedSpectrum.Of(values, ticks, new SpectrumSettings(4096))!;
+        Assert.Equal((1025, values.Length), (spectrum.Frame.Power.Count, spectrum.Used));
+        Assert.Equal(100, Assert.Single(spectrum.Frame.Peaks).FrequencyHz, 0.05);
+    }
+
+    /// <summary>One long part has most of the samples. Some short ones are no reason for wide bins, but the lab says that they are not in it.</summary>
+    [Fact]
+    public async Task Lab_SaysHowManySamplesAreInNoFrame()
+    {
+        var values = Signals.Sine(20_000, Rate, 100, 1);
+        var ticks = Times(values.Length);
+        for (var n = 18_000; n < ticks.Length; n++) { ticks[n] += (1 + (n - 18_000) / 500) * 5 * TimeSpan.TicksPerMillisecond; }
+        var lab = Lab(new ArrayRecording(values, ticks));
+        lab.SetRange(T0, T0 + 60 * TimeSpan.TicksPerSecond);
+        lab.IsOpen = true;
+        await lab.Work;
+        Assert.Equal(2049, lab.Spectrum.Frame!.Power.Count);
+        Assert.StartsWith("Without 2,000 samples between gaps", lab.Warning);
+    }
+
+    /// <summary>A sound in the last second of a recording is in its spectrum.</summary>
+    [Fact]
+    public void Spectrum_HasTheEndOfThePart()
+    {
+        var values = new double[10_000];
+        Signals.Sine(1_700, Rate, 100, 1).CopyTo(values, 8_300);
+        var frame = RecordedSpectrum.Of(values, Times(values.Length), new SpectrumSettings(4096))!.Frame;
+        // The window gives less weight to the end, so it is less than the 0.29 V of the samples. It was 0.
+        Assert.InRange(frame.AcRms, 0.15, 0.3);
+        Assert.Equal(100, frame.Peaks[0].FrequencyHz, 0.5);
+    }
+
+    /// <summary>The highest values of the bins are of many times. Their sum grew with the length of the recording: 2.7 V for a noise of 1 V.</summary>
+    [Theory]
+    [InlineData(SpectrumAveraging.None)]
+    [InlineData(SpectrumAveraging.PeakHold)]
+    public void Spectrum_HasTheRmsValueOfTheSignal_AlsoForItsHighestValues(SpectrumAveraging averaging)
+    {
+        var values = Signals.Noise(400_000, rms: 1, seed: 8);
+        var frame = RecordedSpectrum.Of(values, Times(values.Length), new SpectrumSettings(1024, Averaging: averaging))!.Frame;
+        Assert.Equal(1, frame.AcRms, 0.01);
+    }
+
+    [Fact]
+    public async Task Lab_AsksToMoveTheCursorsApart_WhenThereIsNothingBetweenThem()
+    {
+        var lab = Lab(new ArrayRecording(Signals.Sine(10_000, Rate, 50, 2)));
+        lab.IsOpen = true;
+        lab.SetRange(T0, T0 + 5 * TimeSpan.TicksPerSecond);
+        await lab.Work;
+        Assert.True(lab.Spectrum.HasResult);
+        lab.SetRange(T0 + 77, T0 + 77);
+        Assert.Equal((false, ""), (lab.Spectrum.HasResult, lab.Range));
+        Assert.Contains("Move them apart", lab.Spectrum.Message);
+    }
+
+    /// <summary>The plot has a time in milliseconds. At 3518 Hz a sample is often a part of 100 ns above what a double gives.</summary>
+    [Fact]
+    public async Task Lab_HasTheSampleAtTheSecondCursor()
+    {
+        long[] ticks = [.. Enumerable.Range(0, 2000).Select(n => T0 + (long)Math.Round(n * TimeSpan.TicksPerSecond / 3518.0))];
+        var lab = Lab(new ArrayRecording(new double[2000], ticks));
+        lab.IsOpen = true;
+        lab.IsHistogram = true;
+        for (var last = 1000; last < 1060; last++)
+        {
+            lab.SetRange(new DateTime(T0), 0, (ticks[last] - T0) / (double)TimeSpan.TicksPerMillisecond);
+            await lab.Work;
+            Assert.Equal((last + 1).ToString("N0"), lab.Histogram.Count);
+        }
     }
 
     /// <summary>A bin of 1024 samples at 500 Hz is another frequency than one at 1000 Hz.</summary>
@@ -171,7 +253,6 @@ public sealed class RecordedLabTests : IDisposable
         Assert.Equal("AI1", lab.SelectedSignal!.Name);
     }
 
-    /// <summary>The fast read and the read as the export does it give the same samples.</summary>
     [Fact]
     public void Database_GivesOneChannelOfTheRange_AndSaysWhenItIsCut()
     {
@@ -186,11 +267,6 @@ public sealed class RecordedLabTests : IDisposable
         Assert.Equal(from, samples.Ticks[0]);
         Assert.False(samples.IsCut);
 
-        var (values, ticks) = (new List<double>(), new List<long>());
-        recording.ReadAsExport(Key, from, to, 100, (at, value) => { ticks.Add(at); values.Add(value); }, CancellationToken.None);
-        Assert.Equal(samples.Values, values);
-        Assert.Equal(samples.Ticks, ticks);
-
         var cut = recording.Read(Key, from, to, 4, CancellationToken.None)!;
         Assert.Equal([10, 11, 12, 13], cut.Values);
         Assert.True(cut.IsCut);
@@ -200,9 +276,78 @@ public sealed class RecordedLabTests : IDisposable
         cut = recording.Read(Key, from, to, 5, CancellationToken.None)!;
         Assert.Equal([10, 11, 12, 13, 14], cut.Values);
         Assert.True(cut.IsCut);
-        values.Clear();
-        recording.ReadAsExport(Key, from, to, 6, (_, value) => values.Add(value), CancellationToken.None);
-        Assert.Equal([10, 11, 12, 13, 14, 16], values);
+        // With it in the first page, only the second page tells that there is one more.
+        cut = recording.Read(Key, from, to, 8, CancellationToken.None)!;
+        Assert.Equal([10, 11, 12, 13, 14, 16, 17, 18], cut.Values);
+        Assert.True(cut.IsCut);
+    }
+
+    /// <summary>A capture at the first sample asks for two samples to know the interval. A gap there must not cost a query for each few values.</summary>
+    [Fact]
+    public void Database_ReadsFewSamplesAcrossALongGap_WithFewQueries()
+    {
+        var path = Path.Combine(_folder, "DAQiFiDatabase.db");
+        Seed(path);
+        Add(path, 30_003, $"{T0} + i * 10");
+        using (var connection = new SqliteConnection(TestDatabase.ConnectionString(path)))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE Samples SET Value = 9e999 WHERE ChannelName = 'AI5' AND Value BETWEEN 1 AND 30000";
+            command.ExecuteNonQuery();
+        }
+
+        var contexts = new CountedContexts(TestDatabase.Contexts(path));
+        var recording = new DatabaseRecording(new LoggingSession(1, "Session").AsStored(path), contexts);
+        var key = new SignalKey("SN1", "AI5");
+        var samples = recording.Read(key, T0, long.MaxValue, 2, CancellationToken.None)!;
+        Assert.Equal([0, 30_001], samples.Values);
+        Assert.True(samples.IsCut);
+        Assert.Equal(2, contexts.Count);
+        samples = recording.Read(key, T0, long.MaxValue, int.MaxValue, CancellationToken.None)!;
+        Assert.Equal([0, 30_001, 30_002], samples.Values);
+        Assert.False(samples.IsCut);
+    }
+
+    private sealed class CountedContexts(IDbContextFactory<LoggingContext> contexts) : IDbContextFactory<LoggingContext>
+    {
+        public int Count { get; private set; }
+
+        public LoggingContext CreateDbContext()
+        {
+            Count++;
+            return contexts.CreateDbContext();
+        }
+    }
+
+    /// <summary>Two pages meet inside samples that have the same time. None may be lost or come twice.</summary>
+    [Theory]
+    [InlineData(5)]
+    [InlineData(DatabaseRecording.BlockSize)]
+    [InlineData(200_000)]
+    public void Database_GivesEachSampleOnce_WhenManyHaveTheSameTime(int alike)
+    {
+        const int count = 150_000;
+        var path = Path.Combine(_folder, "DAQiFiDatabase.db");
+        Seed(path);
+        Add(path, count, $"{T0} + (i / {alike}) * 10");
+        var recording = new DatabaseRecording(new LoggingSession(1, "Session").AsStored(path), TestDatabase.Contexts(path));
+        var taken = new List<double>();
+        Assert.True(recording.ReadAll(new SignalKey("SN1", "AI5"), T0, long.MaxValue, block => taken.AddRange(block.Values), CancellationToken.None));
+        Assert.Equal(Enumerable.Range(0, count).Select(i => (double)i), taken);
+    }
+
+    /// <summary>Adds the channel AI5 with the values 0, 1, 2 and so on.</summary>
+    private static void Add(string path, int count, string time)
+    {
+        using var connection = new SqliteConnection(TestDatabase.ConnectionString(path));
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            $"WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < {count - 1}) " +
+            "INSERT INTO Samples (LoggingSessionID, ChannelName, DeviceName, DeviceSerialNo, Color, Type, Value, TimestampTicks) " +
+            $"SELECT 1, 'AI5', 'Nq1', 'SN1', '#FFD32F2F', 1, i, {time} FROM n";
+        command.ExecuteNonQuery();
     }
 
     /// <summary>A long part comes in blocks, with no sample lost or twice at the border of two blocks.</summary>
@@ -216,17 +361,7 @@ public sealed class RecordedLabTests : IDisposable
     {
         var path = Path.Combine(_folder, "DAQiFiDatabase.db");
         Seed(path);
-        using (var connection = new SqliteConnection(TestDatabase.ConnectionString(path)))
-        {
-            connection.Open();
-            using var command = connection.CreateCommand();
-            command.CommandText =
-                "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 140000) " +
-                "INSERT INTO Samples (LoggingSessionID, ChannelName, DeviceName, DeviceSerialNo, Color, Type, Value, TimestampTicks) " +
-                $"SELECT 1, 'AI5', 'Nq1', 'SN1', '#FFD32F2F', 1, i, {T0} + i * 10 FROM n";
-            command.ExecuteNonQuery();
-        }
-
+        Add(path, 140_001, $"{T0} + i * 10");
         var recording = new DatabaseRecording(new LoggingSession(1, "Session").AsStored(path), TestDatabase.Contexts(path));
         var taken = new List<RecordedSamples>();
         Assert.True(recording.ReadAll(new SignalKey("SN1", "AI5"), T0, T0 + count * 10L - 1, taken.Add, CancellationToken.None));

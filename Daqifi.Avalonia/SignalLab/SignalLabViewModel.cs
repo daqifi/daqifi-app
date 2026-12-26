@@ -20,6 +20,8 @@ public sealed class LabSignal
     private readonly Func<SignalKey> _key;
     private readonly Func<string> _name;
     private readonly Func<string> _unit;
+    private readonly Func<string?> _scale = static () => null;
+    private string? _knownScale;
 
     public LabSignal(IChannel channel)
     {
@@ -29,6 +31,8 @@ public sealed class LabSignal
         _name = () => channel.Name;
         // Volts, or nothing when a scale expression makes something else of them.
         _unit = () => channel.AppliesScaling ? string.Empty : "V";
+        _scale = () => channel.AppliesScaling ? channel.ScaleExpression : null;
+        _knownScale = _scale();
         Color = channel.ChannelColorBrush;
     }
 
@@ -72,6 +76,18 @@ public sealed class LabSignal
     public IBrush Color { get; }
 
     public string Unit => _unit();
+
+    /// <summary>
+    /// True one time after the user changed the scale expression, or turned it on or off. The samples from before that are
+    /// other numbers, possibly in another unit.
+    /// </summary>
+    internal bool TakeScaleChange()
+    {
+        var scale = _scale();
+        if (scale == _knownScale) { return false; }
+        _knownScale = scale;
+        return true;
+    }
 }
 
 /// <summary>The tools of the lab. The settings file has these names.</summary>
@@ -97,6 +113,13 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
 {
     private readonly SignalLabSettingsStore? _store;
     private IReadOnlyList<IChannel> _channels = [];
+
+    /// <summary>The signal that the user chose. It can be off for a time, and comes back.</summary>
+    private SignalKey? _chosen;
+    private bool _isSyncing;
+
+    /// <summary>False when the lab selected the signal: the one of the user went away, or came back.</summary>
+    private bool _isSelectedByUser;
 
     /// <param name="engine">The engine that gets the samples of the app.</param>
     /// <param name="traces">The live graph, for the math channels.</param>
@@ -129,7 +152,13 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
             SyncSignals();
             Save();
         };
-        Math.Renamed += Alarms.Rename;
+        Math.Renamed += (last, next) =>
+        {
+            if (_chosen == last) { _chosen = next; }
+            Alarms.Rename(last, next);
+        };
+        Math.AlarmsOf = Alarms.CountOf;
+        Math.Deleted += Alarms.DeleteOf;
         Alarms.Changed += Save;
         Alarms.Signaling.Changed += Save;
         // This one can write it: the user took the permission for notifications away, and the system can say so at once.
@@ -204,6 +233,22 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
 
     private void SyncSignals()
     {
+        // What the box and this method select now is not the choice of the user.
+        _isSyncing = true;
+        try
+        {
+            SyncSignalList();
+        }
+        finally
+        {
+            _isSyncing = false;
+        }
+
+        Alarms.Sync();
+    }
+
+    private void SyncSignalList()
+    {
         var wanted = _channels.Where(c => c.IsAnalog).Select(c => new LabSignal(c))
             .Concat(Math.Channels.Where(m => m.Task is not null).Select(m => new LabSignal(m, m.Task!))).ToList();
         // One at a time, not a new list: the box that shows them would lose its selection, and with it the spectrum.
@@ -219,8 +264,8 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
             else if (at != i) { Signals.Move(at, i); }
         }
 
-        if (SelectedSignal is null || !Signals.Contains(SelectedSignal)) { SelectedSignal = Signals.FirstOrDefault(); }
-        Alarms.Sync();
+        if (Signals.FirstOrDefault(s => s.Identity == _chosen) is { } chosen) { SelectedSignal = chosen; }
+        else if (SelectedSignal is null || !Signals.Contains(SelectedSignal)) { SelectedSignal = Signals.FirstOrDefault(); }
     }
 
     private void Save() => _store?.Save(new SignalLabSettings
@@ -228,7 +273,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         IsOpen = IsOpen, Tool = Tool,
         Window = Spectrum.Window.Value, Length = Spectrum.Length.Value,
         Averaging = Spectrum.Averaging.Value.Mode, AverageFrames = Spectrum.Averaging.Value.Frames,
-        IsDecibels = Spectrum.IsDecibels, IsLogFrequency = Spectrum.IsLogFrequency,
+        IsDecibels = Spectrum.IsDecibels, IsLogFrequency = Spectrum.IsLogFrequency, IsOverTime = Spectrum.IsOverTime,
         HistogramSeconds = Histogram.Span.Value,
         TriggerKind = Capture.Kind.Value, TriggerMode = Capture.Mode.Value,
         CaptureSamples = Capture.Samples.Value, PercentBefore = Capture.Before.Value,
@@ -238,13 +283,32 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     });
 
     /// <summary>Takes the newest result of the worker thread. On the UI thread, while the panel shows.</summary>
-    public void Refresh() => Current.Refresh();
+    public void Refresh()
+    {
+        ForgetOldScales();
+        Current.Refresh();
+    }
 
     /// <summary>What needs a look some times in a second during a stream, also while the panel is closed.</summary>
     public void RefreshAlways()
     {
+        ForgetOldScales();
         Math.Refresh();
-        Alarms.CheckKeys();
+        Alarms.CheckTasks();
+    }
+
+    /// <summary>
+    /// Volts and scaled values of one channel must not be in one result, and a result must not get the unit of the other
+    /// ones. So a new scale is a new start for the tools. An alarm and a formula go on: each looks at one value at a time.
+    /// </summary>
+    private void ForgetOldScales()
+    {
+        List<LabSignal> changed = [.. Signals.Where(s => s.TakeScaleChange())];
+        if (changed.Count == 0) { return; }
+        // The user can have used the channel in a formula.
+        changed.AddRange(Signals.Where(s => s.Source is MathTask && changed.Exists(c => c.Key.DeviceSerial == s.Key.DeviceSerial)));
+        foreach (var signal in changed) { Engine.Forget(signal.Key); }
+        foreach (var tool in Tools) { tool.StartRun(); }
     }
 
     /// <summary>The stream stopped.</summary>
@@ -262,7 +326,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
-        foreach (var tool in Tools) { tool.Show(null); }
+        foreach (var tool in Tools) { tool.Hide(); }
         Alarms.Signaling.CloseAll();
     }
 
@@ -278,7 +342,12 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         Save();
     }
 
-    partial void OnSelectedSignalChanged(LabSignal? value) => ShowCurrent();
+    partial void OnSelectedSignalChanged(LabSignal? value)
+    {
+        _isSelectedByUser = !_isSyncing;
+        if (_isSelectedByUser && value is not null) { _chosen = value.Identity; }
+        ShowCurrent();
+    }
 
     private void Choose(LabTool tool, bool isChosen)
     {
@@ -288,10 +357,10 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     private void ShowCurrent()
     {
         // The new one first: the engine forgets its samples when it has no task.
-        Current.Show(IsOpen ? SelectedSignal : null);
+        if (IsOpen) { Current.Show(SelectedSignal, _isSelectedByUser); }
         foreach (var tool in Tools)
         {
-            if (tool != Current) { tool.Show(null); }
+            if (!IsOpen || tool != Current) { tool.Hide(); }
         }
     }
 }

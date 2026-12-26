@@ -38,6 +38,18 @@ public abstract class DockedPanel : UserControl
         return new Size(double.IsInfinity(availableSize.Width) ? 0 : availableSize.Width, height);
     }
 
+    /// <summary>
+    /// The room for the name of a channel in the header of a panel. It is small at each width where the header
+    /// gets more in it, because the buttons after the name must not go out of the panel.
+    /// </summary>
+    protected static double RoomForName(double width, params ReadOnlySpan<double> widthsOfMore)
+    {
+        const double least = 90, most = 180;
+        var spare = width;
+        foreach (var step in widthsOfMore) { spare = width >= step ? width - step : spare; }
+        return width < widthsOfMore[0] ? least : Math.Min(least + spare, most);
+    }
+
     private double Fit(double height) => Math.Clamp(height, LeastHeight, Math.Max(LeastHeight, Room()));
 
     /// <summary>The height that the plot and the other rows do not need.</summary>

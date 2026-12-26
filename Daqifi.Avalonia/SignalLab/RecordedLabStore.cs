@@ -11,9 +11,13 @@ public sealed record RecordedLabState
     public RecordedTool Tool { get; init; }
     public SignalKey? Signal { get; init; }
     public WindowKind Window { get; init; }
+
+    /// <summary>The samples in a frame of the spectrum, or 0 in a file that is older than this.</summary>
+    public int Length { get; init; }
     public bool IsPeakHold { get; init; }
     public bool IsDecibels { get; init; } = true;
     public bool IsLogFrequency { get; init; }
+    public bool IsOverTime { get; init; }
     public TriggerKind TriggerKind { get; init; }
     public double? TriggerLevel { get; init; }
     public double? TriggerHysteresis { get; init; }

@@ -111,15 +111,16 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
     /// <summary>
     /// Sampling frequency (Hz) of the new-profile form: its FREQ box, and the slider at the nearest
-    /// stop. Held to 1 Hz .. <see cref="NewProfileMaxFrequency"/>; a held value is announced, so
-    /// the box shows the rate the form keeps, not the number that was typed (issue #798).
+    /// stop. Held to <see cref="NewProfileMaxFrequency"/>; a number below 1 Hz is refused. When the
+    /// user leaves the box, it shows the rate the form keeps, not the number that was typed (issue
+    /// #798, <see cref="Daqifi.Avalonia.Views.KeptNumber"/>).
     /// </summary>
     public int NewProfileFrequency
     {
         get => _newProfileFrequency;
         set
         {
-            var held = Math.Clamp(value, 1, NewProfileMaxFrequency);
+            var held = value < 1 ? _newProfileFrequency : Math.Min(value, NewProfileMaxFrequency);
             if (!SetProperty(ref _newProfileFrequency, held))
             {
                 OnPropertyChanged();
@@ -190,6 +191,15 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// </summary>
     // Downstream-only: no upstream counterpart.
     public event Action? DrawerTopRequested;
+
+    /// <summary>
+    /// Raised before the drawer's values are read: a save, an activation, or the end of an edit. A rate
+    /// box writes its number when it loses the focus, and Escape, a click on the scrim, Back on the phone
+    /// and a press from a screen reader do not take the focus from it. The view writes that number now
+    /// (<see cref="Daqifi.Avalonia.Views.KeptNumber.Write"/>), or it would be lost.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public event Action? DrawerValuesNeeded;
 
     /// <summary>True when <see cref="Notice"/> has something to say.</summary>
     // Downstream-only: no upstream counterpart.
@@ -694,6 +704,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     // Downstream-only: extracted from CloseDrawer.
     private string? SaveOpenEdit()
     {
+        DrawerValuesNeeded?.Invoke();
         if (IsNewProfile || SelectedProfile == null) return null;
         return ProfileNameProblem(SelectedProfile.Name)
                ?? (_writeProfile(SelectedProfile) ? null : ProfileWriteFailureMessage("save your changes to this profile"));
@@ -705,6 +716,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     private async Task ActivateProfile(Profile? profile)
     {
         if (profile == null) return;
+        DrawerValuesNeeded?.Invoke();
         Notice = string.Empty;
 
         if (RefusedWhileLogging()) return;
@@ -1356,6 +1368,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.SaveNewProfile
     private void SaveNewProfile()
     {
+        DrawerValuesNeeded?.Invoke();
         if (!CanSaveNewProfile()) return;
         if (ProfileNameProblem(NewProfileName) is { } nameProblem)
         {

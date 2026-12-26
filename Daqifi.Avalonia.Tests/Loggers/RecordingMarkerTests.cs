@@ -62,7 +62,7 @@ public sealed class RecordingMarkerTests : IDisposable
                 ChannelName = "AI0", DeviceSerialNo = Serial, Color = "#FF0000", Type = ChannelType.Analog,
             })], newInChunks: true);
             transaction.Commit();
-            Assert.Empty(context.Samples);
+            Assert.Equal(SampleChunkStore.MarkerChannel, Assert.Single(context.Samples).ChannelName);
         }
 
         Assert.Contains($"{3:N0} samples are saved", Assert.Single(Report(Crash(app))), StringComparison.Ordinal);

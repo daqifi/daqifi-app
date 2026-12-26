@@ -15,7 +15,10 @@ public enum SpectrumAveraging
 
 /// <summary>How a spectrum is made.</summary>
 /// <param name="Length">Samples in a frame, a power of two. More samples give narrower bins and a slower answer.</param>
-/// <param name="AverageFrames">How many frames <see cref="SpectrumAveraging.Average"/> reaches back.</param>
+/// <param name="AverageFrames">
+/// How many frames <see cref="SpectrumAveraging.Average"/> reaches back. The mean and the RMS value reach back as far also with
+/// <see cref="SpectrumAveraging.PeakHold"/>.
+/// </param>
 public sealed record SpectrumSettings(
     int Length = 4096,
     WindowKind Window = WindowKind.Hann,
@@ -51,6 +54,7 @@ public sealed class SpectrumAnalyzer
     private readonly double[] _power;
     private readonly double[] _work;
     private double _dc;
+    private double _acPower;
     private double _rate;
     private long _samplesSeen;
 
@@ -77,10 +81,25 @@ public sealed class SpectrumAnalyzer
     public SpectrumFrame Add(ReadOnlySpan<double> samples, double sampleRateHz, int newSamples)
     {
         var length = Settings.Length;
-        if (samples.Length != length) { throw new ArgumentException($"Needs {length} samples.", nameof(samples)); }
         // Another rate has other frequencies in the same bins. Two estimates of one rate differ by far less.
         if (Math.Abs(sampleRateHz - _rate) > _rate * 0.001) { Reset(); }
         _rate = sampleRateHz;
+        Merge(Transform(samples), Math.Clamp(newSamples, 1, length));
+
+        var peaks = FindPeaks(out var floor);
+        var harmonics = Settings.Averaging == SpectrumAveraging.PeakHold ? null : Harmonics.Of(_power, _window, sampleRateHz / length, peaks, floor);
+        return new SpectrumFrame([.. _power], sampleRateHz, _window, _dc, Math.Sqrt(_acPower / _window.NoiseBandwidthBins), peaks, Math.Sqrt(floor), harmonics);
+    }
+
+    /// <summary>The bins of the newest frame alone, without an average. The next frame changes them.</summary>
+    public ReadOnlySpan<double> NewestPower => _newest;
+
+    /// <summary>Makes <see cref="NewestPower"/> of <paramref name="samples"/>, and nothing else.</summary>
+    /// <returns>The mean, with the weights of the window.</returns>
+    public double Transform(ReadOnlySpan<double> samples)
+    {
+        var length = Settings.Length;
+        if (samples.Length != length) { throw new ArgumentException($"Needs {length} samples.", nameof(samples)); }
 
         // The mean with the weights of the window. Taking it away makes the bin at 0 Hz exactly 0, so a
         // large constant voltage does not leak into the low frequencies.
@@ -98,36 +117,35 @@ public sealed class SpectrumAnalyzer
         _newest[0] *= scale;
         _newest[^1] *= scale;
         for (var k = 1; k < _newest.Length - 1; k++) { _newest[k] *= 2 * scale; }
-
-        Merge(mean, Math.Clamp(newSamples, 1, length));
-
-        var peaks = FindPeaks(out var floor);
-        return new SpectrumFrame([.. _power], sampleRateHz, _window, _dc, peaks, Math.Sqrt(floor));
+        return mean;
     }
 
     private void Merge(double mean, int newSamples)
     {
         var first = _samplesSeen == 0;
         _samplesSeen = first ? Settings.Length : _samplesSeen + newSamples;
+        var acPower = 0.0;
+        for (var k = 1; k < _newest.Length; k++) { acPower += _newest[k]; }
         if (first || Settings.Averaging == SpectrumAveraging.None)
         {
             _newest.CopyTo(_power, 0);
-            _dc = mean;
+            (_dc, _acPower) = (mean, acPower);
             return;
         }
 
+        // A reach of one frame is the newest one, also when it has samples of the one before it.
+        // Else the plain mean of all the frames until there are enough, then the older ones fade.
+        var reach = Math.Min(_samplesSeen, (long)Settings.AverageFrames * Settings.Length);
+        var share = Settings.AverageFrames == 1 ? 1 : (double)newSamples / reach;
+        _dc += (mean - _dc) * share;
+        _acPower += (acPower - _acPower) * share;
         if (Settings.Averaging == SpectrumAveraging.PeakHold)
         {
             for (var k = 0; k < _power.Length; k++) { _power[k] = Math.Max(_power[k], _newest[k]); }
-            _dc = mean;
             return;
         }
 
-        // The plain mean of all the frames until there are enough, then the older ones fade.
-        var reach = Math.Min(_samplesSeen, (long)Settings.AverageFrames * Settings.Length);
-        var share = (double)newSamples / reach;
         for (var k = 0; k < _power.Length; k++) { _power[k] += (_newest[k] - _power[k]) * share; }
-        _dc += (mean - _dc) * share;
     }
 
     private SpectrumPeak[] FindPeaks(out double floor)
@@ -190,10 +208,14 @@ public sealed class SpectrumAnalyzer
 
     private SpectrumPeak Interpolate(int bin)
     {
-        var side = _power[bin + 1] > _power[bin - 1] ? 1 : -1;
-        var offset = _window.OffsetFromRatio(Math.Sqrt(_power[bin + side] / _power[bin]));
-        return new SpectrumPeak(
-            (bin + side * offset) * _rate / Settings.Length,
-            Math.Sqrt(_power[bin]) / _window.Lobe(offset));
+        var offset = OffsetOf(_power, _window, bin);
+        return new SpectrumPeak((bin + offset) * _rate / Settings.Length, Math.Sqrt(_power[bin]) / _window.Lobe(offset));
+    }
+
+    /// <summary>How far, in bins, the sine is from <paramref name="bin"/>, which is higher than the two beside it.</summary>
+    internal static double OffsetOf(double[] power, WindowFunction window, int bin)
+    {
+        var side = power[bin + 1] > power[bin - 1] ? 1 : -1;
+        return side * window.OffsetFromRatio(Math.Sqrt(power[bin + side] / power[bin]));
     }
 }

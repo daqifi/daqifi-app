@@ -61,7 +61,7 @@
                        FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
         </Panel>
         <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="0,4,0,0">
-            <Button Theme="{StaticResource DangerPillButton}" Content="Delete" IsVisible="{Binding IsEditing}"
+            <Button Theme="{StaticResource DangerPillButton}" Content="{Binding DeleteText}" IsVisible="{Binding IsEditing}"
                     AutomationProperties.AutomationId="AlarmDelete" Command="{Binding DeleteCommand}"/>
             <Button Grid.Column="2" Theme="{StaticResource PillButton}" Content="Cancel" Command="{Binding CloseEditorCommand}"/>
             <Button Grid.Column="3" Theme="{StaticResource AccentPillButton}" Content="Save" IsDefault="True"

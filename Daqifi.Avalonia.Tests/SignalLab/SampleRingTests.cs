@@ -104,6 +104,83 @@ public class SampleRingTests
         Assert.Equal(0, SampleTiming.Read([5, 5, 5]).RateHz);
     }
 
+    [Theory]
+    [InlineData(1000, 0, 0)]
+    [InlineData(1000, 500, 1)]
+    [InlineData(1000, 100, 9)]
+    [InlineData(2, 0, 0)]
+    public void Timing_ReadsTheLossOfSingleSamples(int count, int loseEach, int gaps)
+    {
+        // The last sample of all is lost too when loseEach fits, and that is no gap.
+        long[] ticks = [.. Enumerable.Range(0, count).Where(n => loseEach == 0 || n % loseEach != loseEach - 1).Select(n => n * 10_000L)];
+        var loss = SampleTiming.ReadLoss(ticks);
+        Assert.Equal((gaps, gaps > 1), (loss.Gaps, loss.IsRepeated));
+        Assert.Equal(gaps == 0 ? 0 : gaps / (double)(ticks.Length + gaps), loss.Share.GetValueOrDefault(), 9);
+        Assert.Equal(default, SampleTiming.ReadLoss([5, 5, 5, 5]));
+    }
+
+    /// <summary>One gap can be of a hundred samples. The share is of samples, not of gaps.</summary>
+    [Theory]
+    [InlineData(10_000, 30, 100, 200)]
+    [InlineData(10_000, 5, 300, 301)]
+    [InlineData(10_000, 40, 10, 100)]
+    [InlineData(2842, 30, 100, 200)]
+    public void Timing_ReadsTheLossOfBursts(long interval, int blocks, int received, int each)
+    {
+        long[] ticks = [.. Enumerable.Range(0, blocks * each).Where(n => n % each < received).Select(n => n * interval)];
+        var missing = (blocks - 1) * (each - received);
+
+        var loss = SampleTiming.ReadLoss(ticks);
+
+        Assert.Equal(blocks - 1, loss.Gaps);
+        Assert.Equal(missing / (double)(missing + ticks.Length), loss.Share!.Value, 9);
+    }
+
+    /// <summary>Lost by chance, up to a third of the samples: the estimate must stay near the truth.</summary>
+    [Theory]
+    [InlineData(0.01)]
+    [InlineData(0.1)]
+    [InlineData(0.33)]
+    public void Timing_ReadsTheLossByChance(double lost)
+    {
+        var random = new Random(7);
+        long[] ticks = [.. Enumerable.Range(0, 4096).Where(_ => random.NextDouble() >= lost).Select(n => n * 10_000L)];
+        Assert.Equal(1 - ticks.Length / 4096.0, SampleTiming.ReadLoss(ticks).Share!.Value, 0.001);
+    }
+
+    /// <summary>These steps look like gaps, but no sample is lost. A number would be wrong.</summary>
+    [Fact]
+    public void Timing_WithAnotherRateOrAClockThatJumps_GivesNoShare()
+    {
+        // Pieces of (samples, interval), the first of each piece one interval after the piece before.
+        static SampleLoss Read(params (int Count, long Interval)[] pieces)
+        {
+            var ticks = new List<long> { 0 };
+            foreach (var (count, interval) in pieces)
+            {
+                for (var n = 0; n < count; n++) { ticks.Add(ticks[^1] + interval); }
+            }
+
+            return SampleTiming.ReadLoss([.. ticks]);
+        }
+
+        const long usual = 10_000;
+        var second = TimeSpan.TicksPerSecond;
+        SampleLoss[] unknown =
+        [
+            Read((500, 10 * usual), (500, usual)), // 100 Hz, then 1 kHz
+            Read((500, usual), (500, 10 * usual)), // and the other way
+            Read((500, usual), (20, 10 * usual)), // the new rate has few samples yet
+            Read((500, usual), (1, -second), (500, usual), (1, 2 * usual), (500, usual)), // the clock goes back
+            Read((500, usual), (1, 3 * second), (500, usual), (1, 2 * usual), (500, usual)), // it jumps by more than all the samples
+            Read((20_000, usual), (1, 11 * second), (500, usual), (1, 2 * usual), (500, usual)), // and by more than 10 s
+        ];
+
+        Assert.All(unknown, loss => Assert.True(loss is { IsRepeated: true, Share: null }, loss.ToString()));
+        // A gap of 1 s in 2 s of samples is what a weak link does.
+        Assert.Equal(1000 / 3003.0, Read((1000, usual), (1, second), (1, 2 * usual), (1000, usual)).Share!.Value, 3);
+    }
+
     private static SampleRing Filled(int capacity, int count)
     {
         var ring = new SampleRing(capacity);

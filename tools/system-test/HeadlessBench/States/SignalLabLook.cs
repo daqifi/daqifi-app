@@ -13,6 +13,7 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using Daqifi.SignalLab;
+using Daqifi.SignalLab.Analysis;
 using Daqifi.SignalLab.Views;
 
 // --scripted signal-lab-look: no board. Three channels with signals that look like real ones, and the
@@ -67,9 +68,11 @@ internal static partial class HeadlessBench
         }
     }
 
-    private static double LookValue(int channel, long frame)
+    private static double LookValue(int channel, long frame) => LookValue(channel, frame / (double)LabRateHz);
+
+    internal static double LookValue(int channel, double t)
     {
-        var t = frame / (double)LabRateHz;
+        var frame = Math.Round(t * LabRateHz);
         var random = Math.Sin(frame * 12.9898 + channel * 78.233) * 43758.5453;
         var noise = random - Math.Floor(random) - 0.5;
         double Tone(double hz, double height) => height * Math.Sin(2 * Math.PI * hz * t);
@@ -86,6 +89,57 @@ internal static partial class HeadlessBench
         return Math.Round(value * 4096 / 5) * 5 / 4096;
     }
 
+    private static bool HasNewestColumn(Spectrogram? spectrogram)
+    {
+        if (spectrogram is null) { return false; }
+        var cells = new float[spectrogram.Columns * Spectrogram.Rows];
+        spectrogram.Copy(cells);
+        return !float.IsNaN(cells[^1]);
+    }
+
+    /// <summary>
+    /// A machine that starts and stops: its speed and two harmonics go up and down, through a resonance at 140 Hz. A bearing
+    /// knocks four times in a second. Some samples are missing.
+    /// </summary>
+    private static void LookAtOverTime()
+    {
+        const int rate = 1000, seconds = 120;
+        var values = new List<double>();
+        var ticks = new List<long>();
+        var (random, turns) = (new Random(1), 0.0);
+        for (var n = 0; n < rate * seconds; n++)
+        {
+            var t = n / (double)rate;
+            var hz = 5 + 55 * Math.Clamp(Math.Min((t - 5) / 35, (115 - t) / 25), 0, 1);
+            turns += hz / rate;
+            double Order(int order, double height)
+            {
+                var near = 1 + 8 / (1 + Math.Pow((order * hz - 140) / 6, 2));
+                return height * near * Math.Sin(2 * Math.PI * order * turns);
+            }
+
+            var knock = 0.15 * Math.Exp(-t * 4 % 1 * 25) * Math.Sin(2 * Math.PI * 380 * t);
+            if (t is >= 78 and < 81) { continue; }
+            values.Add(2.5 + Order(1, 0.5) + Order(2, 0.06) + Order(3, 0.03) + 0.01 * Math.Sin(2 * Math.PI * 60 * t) + (t is > 45 and < 85 ? knock : 0) + 0.004 * (random.NextDouble() - 0.5));
+            ticks.Add(1_000_000_000 + n * TimeSpan.TicksPerSecond / rate);
+        }
+
+        foreach (var (name, width, height, isLog) in new[] { ("wide", 1100, 340, false), ("log", 1100, 340, true), ("phone", 344, 380, false) })
+        {
+            var clock = Stopwatch.StartNew();
+            var result = RecordedSpectrum.Of(values.ToArray(), ticks.ToArray(), new SpectrumSettings(1024), columns: 600)!;
+            var elapsed = clock.ElapsedMilliseconds;
+            var plot = new SpectrogramPlot { Spectrogram = result.OverTime, Origin = ticks[0], Unit = "V", IsLogFrequency = isLog };
+            var host = new Window { Width = width, Height = height, Content = plot };
+            host.Show();
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            if (name == "log") { host.MouseMove(new Point(470, 120)); PumpFor(TimeSpan.FromMilliseconds(100)); }
+            var shot = Capture(host, $"lab-17-machine-{name}");
+            Step(1, "LAB-LOOK", $"over-time-{name}", plot.RenderCount > 0, $"{elapsed} ms to compute, {plot.LastRenderMs:F1} ms to draw", shot, 0);
+            host.Close();
+        }
+    }
+
     private static void RunSignalLabLookRow(Window main, DaqifiViewModel shell)
     {
         var lab = shell.SignalLab ?? throw new InvalidOperationException("the shell has no signal lab");
@@ -97,12 +151,14 @@ internal static partial class HeadlessBench
         {
             lab.Alarms.BeginEditCommand.Execute(lab.Alarms.Alarms[0]);
             lab.Alarms.DeleteCommand.Execute(null);
+            lab.Alarms.DeleteCommand.Execute(null);
         }
 
         TurnSignalsOff(lab.Alarms.Signaling);
         while (lab.Math.Channels.Count > 0)
         {
             lab.Math.BeginEdit(lab.Math.Channels[0]);
+            lab.Math.DeleteCommand.Execute(null);
             lab.Math.DeleteCommand.Execute(null);
         }
 
@@ -131,6 +187,14 @@ internal static partial class HeadlessBench
             var full = Capture(main, "lab-1-spectrum");
             var fits = FitsInWindow(main, out var where);
             Step(1, "LAB-LOOK", "open", fits && lab.Spectrum.HasResult && lab.Spectrum.Peaks.Count >= 3, $"{lab.Spectrum.Peaks.Count} peaks; {where}", full, 0);
+
+            Press(main, "LabPanelOverTime");
+            PumpFor(TimeSpan.FromSeconds(2));
+            var overTime = Capture(main, "lab-17-over-time");
+            Step(1, "LAB-LOOK", "over-time", FitsInWindow(main, out where) && lab.Spectrum.IsOverTime && HasNewestColumn(lab.Spectrum.OverTime)
+                && main.GetVisualDescendants().OfType<SpectrogramPlot>().Any(p => p.IsEffectivelyVisible && p.RenderCount > 5), where, overTime, 0);
+            lab.Spectrum.IsDecibelCurve = true;
+            LookAtOverTime();
 
             Press(main, "AddMathChannel");
             Pump();
@@ -210,6 +274,8 @@ internal static partial class HeadlessBench
             PumpFor(TimeSpan.FromSeconds(1));
             var smallSpectrum = Capture(main, "lab-6-smallest-spectrum");
             bothFit &= FitsInWindow(main, out var whereSpectrum);
+            CheckHeaderWidths<LabPanel>(main, "header", "LabSignal", tool => Press(main, "Lab" + tool), ["Spectrum", "Histogram", "Capture"],
+                [LabPanel.WidthForNames, LabPanel.WidthForBeta, LabPanel.WidthForReadouts]);
             Step(1, "LAB-LOOK", "smallest", bothFit, $"capture: {whereCapture}; histogram: {where}; spectrum: {whereSpectrum}", small ?? smallSpectrum, 0);
         }
         finally
@@ -265,6 +331,8 @@ internal static partial class HeadlessBench
             shell.ConnectedDeviceName = "Nyquist 1 E898";
             shell.ConnectedDeviceDetail = "FW 3.9.1  •  192.168.1.30";
             shell.IsConnected = true;
+            // The rate of the samples below. The picker must say the same as the spectrum.
+            shell.SampleRate = LabRateHz;
             shell.IsStreaming = true;
             foreach (var channel in channels)
             {
@@ -319,6 +387,9 @@ internal static partial class HeadlessBench
             form.Show();
             PumpFor(TimeSpan.FromMilliseconds(300));
             Capture(form, "lab-phone-alarm-editor");
+            var rows = RowsOfTheLists(form);
+            Step(1, "LAB-LOOK", "phone-alarm-lists", rows.Count == 2 && rows.All(h => h >= 44),
+                $"the rows of the {rows.Count} lists are {string.Join(", ", rows)} high", null, 0);
             alarms.SaveCommand.Execute(null);
             PumpFor(TimeSpan.FromMilliseconds(300));
             Capture(form, "lab-phone-alarm-list");
@@ -332,8 +403,38 @@ internal static partial class HeadlessBench
             var notices = view.GetVisualDescendants().OfType<AlarmNotices>().Single();
             Step(1, "LAB-LOOK", "phone-alarm", hasAlarm && notices.IsEffectivelyVisible && notices.Bounds.Height > 40,
                 $"\"{alarms.Notices.FirstOrDefault()?.Title}\"", Capture(host, "lab-phone-alarm"), 0);
-            alarms.DismissAllCommand.Execute(null);
+            CheckPhoneWithNoStream();
+            foreach (var notice in alarms.Notices.ToList()) { alarms.DismissCommand.Execute(notice); }
             shell.SignalLab.IsOpen = true;
+
+            // The test is over, and then the board is gone: the user still sees the alarm and what the lab has.
+            void CheckPhoneWithNoStream()
+            {
+                var lab = view.GetVisualDescendants().OfType<LabPhoneView>().Single();
+                shell.IsStreaming = false;
+                PumpFor(TimeSpan.FromMilliseconds(500));
+                Step(1, "LAB-LOOK", "phone-stopped-alarm", notices.IsEffectivelyVisible && !lab.IsEffectivelyVisible && pill.IsEffectivelyVisible,
+                    "the notice of the alarm is there after the stream", Capture(host, "lab-phone-stopped"), 0);
+                phone.FindControl<Grid>("NotificationsOverlay")!.IsVisible = true;
+                PumpFor(TimeSpan.FromMilliseconds(300));
+                var inBell = ((MobileNotificationsViewModel)phone.FindControl<Grid>("NotificationsOverlay")!.DataContext!).NotificationList;
+                var closes = phone.GetVisualDescendants().OfType<Button>().Count(b => b.IsEffectivelyVisible && b.Content is "CLOSE");
+                Step(1, "LAB-LOOK", "phone-bell", inBell.Count == 1 && closes == 1, $"{inBell.Count} notice in the bell, with {closes} button to close it", Capture(host, "lab-phone-bell"), 0);
+                phone.FindControl<Grid>("NotificationsOverlay")!.IsVisible = false;
+                foreach (var notice in alarms.Notices.ToList()) { alarms.DismissCommand.Execute(notice); }
+
+                pill.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                PumpFor(TimeSpan.FromMilliseconds(500));
+                Step(1, "LAB-LOOK", "phone-stopped-lab", inBell.Count == 0 && lab.IsEffectivelyVisible && shell.SignalLab.Capture.HasResult,
+                    "the last capture is there after the stream", Capture(host, "lab-phone-stopped-lab"), 0);
+
+                shell.IsConnected = false;
+                PumpFor(TimeSpan.FromMilliseconds(500));
+                Step(1, "LAB-LOOK", "phone-no-board-lab", lab.IsEffectivelyVisible && lab.Bounds.Height >= 200,
+                    $"with no board the lab is {lab.Bounds.Height:F0} px high", Capture(host, "lab-phone-no-board"), 0);
+                (shell.IsConnected, shell.IsStreaming) = (true, true);
+                PumpFor(TimeSpan.FromMilliseconds(300));
+            }
 
             void CheckPhoneSizes(string tool)
             {
@@ -346,8 +447,9 @@ internal static partial class HeadlessBench
                     var place = new Rect(lab.Bounds.Size).TransformToAABB(lab.TransformToVisual(host)!.Value);
                     var plot = lab.GetVisualDescendants().OfType<LabPlot>().Single(p => p.IsEffectivelyVisible);
                     var fits = lab.IsEffectivelyVisible && new Rect(host.Bounds.Size).Contains(place) && plot.Bounds.Height >= 100;
-                    Step(1, "LAB-LOOK", $"phone-{tool}{name}", shown && fits,
-                        $"{width} x {height}: the lab is {place.Width:F0} x {place.Height:F0} at {place.X:F0}, {place.Y:F0}; its plot is {plot.Bounds.Height:F0} px high",
+                    var beta = BetaMarkOf(lab, out var isMarked);
+                    Step(1, "LAB-LOOK", $"phone-{tool}{name}", shown && fits && isMarked,
+                        $"{width} x {height}: the lab is {place.Width:F0} x {place.Height:F0} at {place.X:F0}, {place.Y:F0}; its plot is {plot.Bounds.Height:F0} px high; {beta}",
                         Capture(host, $"lab-phone-{tool}{name}"), 0);
                 }
             }
@@ -431,11 +533,67 @@ internal static partial class HeadlessBench
         var room = window.Intersect(new Rect(panel.Bounds.Size).TransformToAABB(panel.TransformToVisual(main)!.Value));
         var outside = panel.GetVisualDescendants().OfType<Control>().Prepend(panel)
             .Where(c => c.IsEffectivelyVisible && c is TextBlock or Button or ComboBox or RadioButton or LabPlot or DockedPanel)
+            .Where(c => c.FindAncestorOfType<BetaMark>() is null)
             .Where(c => c.Bounds.Width > 0 && c.TransformToVisual(main) is { } place
                 && !(c.FindAncestorOfType<ScrollViewer>() is null ? room : window).Inflate(0.5).Contains(new Rect(c.Bounds.Size).TransformToAABB(place)))
             .Select(c => c is TextBlock text ? $"\"{text.Text}\"" : c.GetType().Name).ToList();
-        message = $"panel {panel.Bounds.Width:F0} x {panel.Bounds.Height:F0} in a window of {window.Width:F0} x {window.Height:F0}; outside: {(outside.Count == 0 ? "nothing" : string.Join(", ", outside))}";
-        return outside.Count == 0;
+        message = $"panel {panel.Bounds.Width:F0} x {panel.Bounds.Height:F0} in a window of {window.Width:F0} x {window.Height:F0}; outside: {(outside.Count == 0 ? "nothing" : string.Join(", ", outside))}; {BetaMarkOf(panel, out var isMarked)}";
+        return outside.Count == 0 && isMarked;
+    }
+
+    /// <summary>
+    /// The header where its layout changes: at each of these widths of the panel and one pixel below it, with the
+    /// longest name of a channel too. The row must fit there with each tool.
+    /// </summary>
+    private static void CheckHeaderWidths<TPanel>(Window main, string name, string channelBox, Action<string> choose, string[] tools, double[] widths) where TPanel : DockedPanel
+    {
+        var panel = main.GetVisualDescendants().OfType<TPanel>().First();
+        var box = panel.GetVisualDescendants().OfType<ComboBox>().Single(c => AutomationProperties.GetAutomationId(c) == channelBox);
+        var beside = main.Bounds.Width - panel.Bounds.Width;
+        foreach (var tool in tools)
+        {
+            choose(tool);
+            PumpFor(TimeSpan.FromSeconds(1));
+            var bad = new List<string>();
+            // The longest name of a setting there too, whatever it is now.
+            var settings = panel.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("settingName")).ToList();
+            foreach (var text in settings) { text.MinWidth = text.MaxWidth; }
+            foreach (var width in widths.SelectMany(w => new[] { w - 1, w }))
+            {
+                foreach (var isLongName in new[] { false, true })
+                {
+                    box.MinWidth = 0;
+                    main.Width = beside + width;
+                    PumpFor(TimeSpan.FromMilliseconds(200));
+                    box.MinWidth = isLongName ? box.MaxWidth : 0;
+                    PumpFor(TimeSpan.FromMilliseconds(100));
+                    if (Math.Abs(panel.Bounds.Width - width) > 0.5) { bad.Add($"the panel is {panel.Bounds.Width:F0} wide, not {width:F0}"); }
+                    if (!FitsInWindow<TPanel>(main, out var where)) { bad.Add($"{width:F0}{(isLongName ? " with a long name" : "")}: {where}"); }
+                    if (isLongName) { Capture(main, $"{name}-{tool}-{width:F0}"); }
+                }
+            }
+
+            box.MinWidth = 0;
+            foreach (var text in settings) { text.MinWidth = 0; }
+            Step(1, "LAB-LOOK", $"{name}-{tool}", bad.Count == 0, bad.Count == 0 ? $"the header fits at {string.Join(", ", widths)} px and one below each" : string.Join(" | ", bad), null, 0);
+        }
+    }
+
+    /// <summary>The lab says that it is a beta version: one mark, in the view (which cuts off the rest), which covers nothing, and which a screen reader can say.</summary>
+    private static string BetaMarkOf(Control view, out bool isRight)
+    {
+        isRight = false;
+        if (view.GetVisualDescendants().OfType<BetaMark>().Where(m => m.IsEffectivelyVisible).ToList() is not [var mark]) { return "not one Beta mark"; }
+        var place = PlaceIn(mark);
+        var covered = view.GetVisualDescendants().OfType<Control>()
+            .Where(c => c.IsEffectivelyVisible && (c is TextBlock or ComboBox || c.GetType().Name == "Icon") && !mark.IsVisualAncestorOf(c))
+            .Where(c => PlaceIn(c).Deflate(0.5).Intersects(place)).Select(c => c is TextBlock text ? $"\"{text.Text}\"" : c.GetType().Name).ToList();
+        var peer = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(mark);
+        var said = string.Join(" ", peer.GetChildren().Where(c => c.IsContentElement()).Prepend(peer).Select(c => c.GetName()));
+        isRight = covered.Count == 0 && said == BetaMark.Meaning && peer.IsContentElement() && new Rect(view.Bounds.Size).Inflate(0.5).Contains(place);
+        return $"the Beta mark is {place.Width:F0} x {place.Height:F0} at {place.X:F0}, {place.Y:F0}, covers {(covered.Count == 0 ? "nothing" : string.Join(", ", covered))}, and says \"{said}\"";
+
+        Rect PlaceIn(Visual visual) => new Rect(visual.Bounds.Size).TransformToAABB(visual.TransformToVisual(view)!.Value);
     }
 
     /// <summary>
@@ -531,6 +689,10 @@ internal static partial class HeadlessBench
         Capture(main, "lab-15-alarm-refused");
         (main.Width, main.Height) = (main.MinWidth, main.MinHeight);
         PumpFor(TimeSpan.FromMilliseconds(500));
+        var beta = BetaMarkOf(main.GetVisualDescendants().OfType<AlarmsView>().First(), out var isMarked);
+        var betaOfMath = BetaMarkOf(main.GetVisualDescendants().OfType<MathChannelsView>().First(), out var isMathMarked);
+        var sideWidth = main.GetVisualDescendants().OfType<AlarmsView>().First().Bounds.Width;
+        Step(1, "LAB-LOOK", "side-panel-beta", isMarked && isMathMarked && sideWidth <= 180, $"{sideWidth:F0} wide; alarms: {beta}; math: {betaOfMath}", null, 0);
         Step(1, "LAB-LOOK", "alarm-refused", !signaling.IsNotificationOn && signaling.HasProblem, signaling.Problem, Capture(main, "lab-15-alarm-refused-smallest"), 0);
         (main.Width, main.Height) = (1440, 900);
         LookSignaler.IsAllowed = true;
@@ -585,6 +747,7 @@ internal static partial class HeadlessBench
         {
             alarms.BeginEditCommand.Execute(alarms.Alarms[^1]);
             alarms.DeleteCommand.Execute(null);
+            alarms.DeleteCommand.Execute(null);
         }
 
         TurnSignalsOff(signaling);
@@ -597,20 +760,35 @@ internal static partial class HeadlessBench
         if (signaling.IsNotificationOn) { signaling.ToggleNotificationCommand.Execute(null); }
     }
 
-    /// <summary>The cursors on a recording: exact numbers for the short one, and estimates that say so for the long one.</summary>
+    /// <summary>The cursors on a recording: exact numbers, for the long one after a read of all its samples.</summary>
     private static void CheckLoggedCursors(Window main, DaqifiViewModel shell)
     {
         main.Width = 1440;
         main.Height = 900;
         shell.SelectedIndex = LoggedDataTabIndex;
-        foreach (var (id, isExact) in new[] { (1, true), (2, false) })
+        foreach (var id in new[] { 1, 2 })
         {
             var opening = shell.LoggedData.DisplayLoggingSessionCommand.ExecuteAsync(shell.LoggedData.LoggingSessions.First(s => s.ID == id));
             PumpUntil(() => opening.IsCompleted && !shell.DbLogger.IsRefiningData, TimeSpan.FromSeconds(60));
             PumpFor(TimeSpan.FromMilliseconds(500));
-            CheckCursors(main, "LoggedCursorsButton", shell.DbLogger.Cursors, isExact ? "logged-cursors" : "logged-cursors-long");
-            var mean = shell.DbLogger.Cursors.First?.Mean ?? "";
-            Step(1, "LAB-LOOK", $"session-{id}-exact", mean.StartsWith('≈') != isExact, $"the mean is {mean}", null, 0);
+            CheckCursors(main, "LoggedCursorsButton", shell.DbLogger.Cursors, id == 1 ? "logged-cursors" : "logged-cursors-long");
+            var cursors = shell.DbLogger.Cursors;
+            var wall = Stopwatch.StartNew();
+            var isRead = PumpUntil(() => !cursors.IsReading, TimeSpan.FromSeconds(20));
+            // The same numbers again, from the signals that made the recording.
+            var (from, to) = ((int)Math.Round(Math.Min(cursors.A, cursors.B)), (int)Math.Round(Math.Max(cursors.A, cursors.B)));
+            var isRight = cursors.Rows.Count == 3;
+            for (var c = 0; c < cursors.Rows.Count; c++)
+            {
+                double[] all = [.. Enumerable.Range(from, to - from + 1).Select(n => LookValue(c, n))];
+                isRight &= cursors.Rows[c].Mean == LabFormat.Value(all.Average(), "V")
+                    && cursors.Rows[c].Rms == LabFormat.Value(Math.Sqrt(all.Average(v => v * v)), "V")
+                    && cursors.Rows[c].PeakToPeak == LabFormat.Value(all.Max() - all.Min(), "V");
+            }
+
+            Step(1, "LAB-LOOK", $"session-{id}-exact", isRead && isRight,
+                $"{to - from + 1} samples of {cursors.Rows.Count} lines, {wall.ElapsedMilliseconds} ms after the picture: mean {cursors.First?.Mean}, RMS {cursors.First?.Rms}; {cursors.First?.Hint.ReplaceLineEndings(" ")}",
+                Capture(main, $"lab-10-exact-{id}"), 0);
             CheckRecordedLab(main, shell, id);
             shell.DbLogger.Cursors.IsOn = false;
             shell.DbLogger.Lab.IsOpen = false;
@@ -641,6 +819,14 @@ internal static partial class HeadlessBench
         var peak = lab.Spectrum.Peaks.FirstOrDefault()?.Frequency ?? "";
         Step(1, "LAB-LOOK", $"recorded-spectrum-{id}", isDone && whole.Range.StartsWith(expected.ToString("N0"), StringComparison.Ordinal) && peak.StartsWith("29.5", StringComparison.Ordinal),
             $"between the cursors {between.Range} in {between.ElapsedMilliseconds} ms; all {whole.Range} in {whole.ElapsedMilliseconds} ms; the largest peak is at {peak}", shot, 0);
+        clock.Restart();
+        Press(main, "RecordedLabPanelOverTime");
+        isDone = PumpUntil(() => lab.Spectrum.OverTime is not null && !lab.IsBusy, TimeSpan.FromSeconds(30));
+        var elapsed = clock.ElapsedMilliseconds;
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        shot = Capture(main, $"lab-17-recorded-over-time-{id}");
+        Step(1, "LAB-LOOK", $"recorded-over-time-{id}", isDone && lab.Spectrum.IsOverTime, $"{whole.Range} in {elapsed} ms", shot, 0);
+        lab.Spectrum.IsDecibelCurve = true;
         lab.IsHistogram = true;
         isDone = PumpUntil(() => lab.Histogram.HasResult && !lab.IsBusy, TimeSpan.FromSeconds(30));
         PumpFor(TimeSpan.FromMilliseconds(300));
@@ -674,6 +860,13 @@ internal static partial class HeadlessBench
         Step(1, "LAB-LOOK", "recorded-warning", FitsInWindow<RecordedLabPanel>(main, out var warningFit), warningFit, Capture(main, "lab-14-recorded-warning"), 0);
         shell.DbLogger.Lab.Warning = string.Empty;
         Step(1, "LAB-LOOK", "recorded-smallest", FitsInWindow<RecordedLabPanel>(main, out var fit), fit, shot, 0);
+        CheckHeaderWidths<RecordedLabPanel>(main, "recorded-header", "RecordedLabSignal", tool =>
+            {
+                // Not the buttons: the smallest panel has a list in their place.
+                (lab.IsCapture, lab.IsLimits, lab.IsHistogram, lab.IsSpectrum) = (tool == "Capture", tool == "Limits", tool == "Histogram", tool == "Spectrum");
+                PumpUntil(() => !lab.IsBusy, TimeSpan.FromSeconds(30));
+            }, ["Capture", "Limits", "Histogram", "Spectrum"],
+            [RecordedLabPanel.WidthForNames, RecordedLabPanel.WidthForBeta, RecordedLabPanel.WidthForReadouts, RecordedLabPanel.WidthForLevels, RecordedLabPanel.WidthForBin]);
         main.Width = 1440;
         main.Height = 900;
         PumpFor(TimeSpan.FromMilliseconds(300));
@@ -710,10 +903,13 @@ internal static partial class HeadlessBench
         PumpFor(TimeSpan.FromMilliseconds(300));
         Capture(main, $"lab-16-recorded-limits-empty-{id}");
         var clock = Stopwatch.StartNew();
-        lab.Limits.LevelText = "3.3";
-        lab.Limits.HysteresisText = "0.2";
+        TypeAndEnter(main, "Level of the limit", "3.3");
+        TypeAndEnter(main, "Hysteresis of the limit", "0.2");
         var isDone = PumpUntil(() => lab.Limits.HasRows && !lab.IsBusy, TimeSpan.FromSeconds(30));
         var search = clock.ElapsedMilliseconds;
+        // A text that is no number changes nothing, so it must not stay in the box.
+        var (level, shown) = (lab.Limits.Level, TypeAndEnter(main, "Level of the limit", "3.3.3"));
+        Step(1, "LAB-LOOK", $"limit-no-number-{id}", shown == "3.3" && lab.Limits.Level == level, $"the box shows '{shown}' after '3.3.3'", null, 0);
         lab.Limits.Selected = lab.Limits.Rows.ElementAtOrDefault(3);
         PumpFor(TimeSpan.FromMilliseconds(300));
         var shot = Capture(main, $"lab-16-recorded-limits-{id}");
@@ -721,6 +917,37 @@ internal static partial class HeadlessBench
         var count = lab.Limits.HasRows ? double.Parse(lab.Limits.Count, System.Globalization.NumberStyles.Number) : 0;
         Step(1, "LAB-LOOK", $"recorded-limits-{id}", isDone && Math.Abs(count - expected) <= 2 && lab.MarkerTo > lab.MarkerAt,
             $"{lab.Limits.Count} of about {expected:F0}, {lab.Limits.Total} in all, {lab.Limits.Farthest}; the search took {search} ms", shot, 0);
+    }
+
+    /// <summary>What a person does: a tap on the box, the number in place of the old one, and Enter. The focus stays in the box.</summary>
+    /// <returns>What the box shows then.</returns>
+    private static string? TypeAndEnter(Window window, string box, string text)
+    {
+        var target = window.GetVisualDescendants().OfType<TextBox>().First(t => t.IsEffectivelyVisible && AutomationProperties.GetName(t) == box);
+        target.Focus();
+        target.SelectAll();
+        Pump();
+        window.KeyTextInput(text);
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        Pump();
+        return target.Text;
+    }
+
+    /// <summary>The height of a row of each list that opens.</summary>
+    private static List<double> RowsOfTheLists(Window window)
+    {
+        var rows = new List<double>();
+        foreach (var list in window.GetVisualDescendants().OfType<ComboBox>().Where(c => c.IsEffectivelyVisible).ToList())
+        {
+            list.IsDropDownOpen = true;
+            PumpFor(TimeSpan.FromMilliseconds(200));
+            rows.Add(list.ContainerFromIndex(0)?.Bounds.Height ?? 0);
+            list.IsDropDownOpen = false;
+            Pump();
+        }
+
+        return rows;
     }
 
     /// <summary>The same in the session viewer of the phone. The lab takes the place of the plot.</summary>
@@ -744,6 +971,12 @@ internal static partial class HeadlessBench
             var range = viewer.Lab.Range;
             var isWhole = range.StartsWith(expected.ToString("N0"), StringComparison.Ordinal);
             var peak = viewer.Lab.Spectrum.Peaks.FirstOrDefault()?.Frequency ?? "";
+            viewer.Lab.Spectrum.NextViewCommand.Execute(null);
+            viewer.Lab.Spectrum.NextViewCommand.Execute(null);
+            isDone &= PumpUntil(() => viewer.Lab.Spectrum.OverTime is not null && !viewer.Lab.IsBusy, TimeSpan.FromSeconds(30));
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            Capture(host, $"lab-phone-recorded-over-time-{session.ID}");
+            viewer.Lab.Spectrum.NextViewCommand.Execute(null);
             viewer.Lab.IsHistogram = true;
             isDone &= PumpUntil(() => viewer.Lab.Histogram.HasResult && !viewer.Lab.IsBusy, TimeSpan.FromSeconds(30));
             PumpFor(TimeSpan.FromMilliseconds(300));
@@ -753,12 +986,25 @@ internal static partial class HeadlessBench
             PumpFor(TimeSpan.FromMilliseconds(300));
             Capture(host, $"lab-phone-recorded-triggers-{session.ID}");
             viewer.Lab.IsLimits = true;
-            viewer.Lab.Limits.LevelText = "3.3";
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            if (viewer.Lab.Limits.LevelText.Length == 0) { TypeAndEnter(host, "Level of the limit", "3.3"); }
             isDone &= PumpUntil(() => viewer.Lab.Limits.HasRows && !viewer.Lab.IsBusy, TimeSpan.FromSeconds(30));
             PumpFor(TimeSpan.FromMilliseconds(300));
             Capture(host, $"lab-phone-recorded-limits-{session.ID}");
             var row = host.GetVisualDescendants().OfType<ListBoxItem>().First(i => i.DataContext is LimitRow).Bounds.Height;
             Step(1, "LAB-LOOK", $"phone-recorded-limits-{session.ID}", isDone && row >= 44, $"a row is {row:F0} high", null, 0);
+            var rows = RowsOfTheLists(host);
+            Step(1, "LAB-LOOK", $"phone-recorded-lists-{session.ID}", rows.Count > 1 && rows.All(h => h >= 44),
+                $"the rows of the {rows.Count} lists are {string.Join(", ", rows)} high", null, 0);
+            viewer.Lab.Limits.Selected = viewer.Lab.Limits.Rows[^1];
+            PumpFor(TimeSpan.FromMilliseconds(200));
+            Capture(host, $"lab-phone-recorded-limits-selected-{session.ID}");
+            Press(host, "LabShowOnPlot");
+            PumpFor(TimeSpan.FromMilliseconds(400));
+            var marker = host.GetVisualDescendants().OfType<PlotMarker>().Single();
+            Step(1, "LAB-LOOK", $"phone-recorded-mark-{session.ID}", !viewer.Lab.IsOpen && marker.IsEffectivelyVisible && double.IsFinite(marker.At),
+                $"the mark is at {marker.At:F0} ms", Capture(host, $"lab-phone-recorded-mark-{session.ID}"), 0);
+            Press(host, "ViewerLabButton");
             viewer.Lab.IsSpectrum = true;
             Step(1, "LAB-LOOK", $"phone-recorded-{session.ID}", isDone && isWhole && peak.StartsWith("29.5", StringComparison.Ordinal),
                 $"{range}; the largest peak is at {peak}", shot, 0);
@@ -784,9 +1030,10 @@ internal static partial class HeadlessBench
                 Control plot = tool == RecordedTool.Limits
                     ? host.GetVisualDescendants().OfType<ListBox>().First(l => AutomationProperties.GetAutomationId(l) == "LimitRows")
                     : host.GetVisualDescendants().OfType<LabPlot>().First(p => p.IsEffectivelyVisible);
+                var beta = BetaMarkOf(host.GetVisualDescendants().OfType<RecordedLabPhoneView>().Single(), out var isMarked);
                 Step(1, "LAB-LOOK", $"phone-recorded-warning-{width}x{height}-{tool}",
-                    text.IsEffectivelyVisible && new Rect(host.Bounds.Size).Contains(place) && plot.Bounds.Height >= 80,
-                    $"the text is {place.Width:F0} x {place.Height:F0}, the plot is {plot.Bounds.Height:F0} high",
+                    isMarked && text.IsEffectivelyVisible && new Rect(host.Bounds.Size).Contains(place) && plot.Bounds.Height >= 80,
+                    $"the text is {place.Width:F0} x {place.Height:F0}, the plot is {plot.Bounds.Height:F0} high; {beta}",
                     Capture(host, $"lab-phone-recorded-warning-{width}x{height}-{tool}"), 0);
             }
         }

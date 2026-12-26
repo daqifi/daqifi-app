@@ -111,6 +111,136 @@ public sealed class CursorTests
         Assert.True(double.IsNaN(cursors.A));
     }
 
+    [Fact]
+    public void Statistics_OfTwoBlocks_AreThoseOfOne()
+    {
+        var random = new Random(8);
+        double[] values = [.. Enumerable.Range(0, 1000).Select(_ => 1000 + random.NextDouble())];
+        foreach (var cut in new[] { 0, 1, 2, 500, 999, 1000 })
+        {
+            var (all, both) = (SampleStatistics.Of(values), SampleStatistics.Of(values.AsSpan(0, cut)).With(SampleStatistics.Of(values.AsSpan(cut))));
+            Assert.Equal((all.Count, all.Minimum, all.Maximum), (both.Count, both.Minimum, both.Maximum));
+            Assert.Equal(all.Mean, both.Mean, 1e-11);
+            Assert.Equal(all.Deviation, both.Deviation, 1e-11);
+            Assert.Equal(all.Rms, both.Rms, 1e-11);
+        }
+    }
+
+    /// <summary>The plot of a long recording has some of the samples. The numbers must become those of all of them.</summary>
+    [Fact]
+    public async Task LongRecording_GetsTheNumbersOfAllItsSamples()
+    {
+        double[] values = [.. Enumerable.Range(0, 1000).Select(n => n % 10 == 0 ? 10.0 : 1)];
+        var recording = new ArrayRecording(values);
+        var plotted = Enumerable.Range(0, 100).Select(n => new DataPoint(n * 10, 10)).ToList();
+        var reads = 0;
+        var posted = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+        CursorSource Source(int channel, bool isExact = false) => new($"AI{channel}", Brushes.Red, "V", plotted, isExact)
+        {
+            MeanBetween = (_, _) => 7,
+            Exact = new ExactRead(channel, (from, to, token) =>
+            {
+                Interlocked.Increment(ref reads);
+                return RecordedStatistics.Between(recording, new SignalKey("1", $"AI{channel}"), ArrayRecording.T0 + (long)(from * 10_000), ArrayRecording.T0 + (long)(to * 10_000), token);
+            }),
+        };
+        var lines = new List<CursorSource> { Source(0), Source(1) };
+        var cursors = new CursorsViewModel(() => lines, secondsPerUnit: 0.001, posted.Enqueue) { IsOn = true };
+        cursors.Place(0, 900);
+        cursors.Measure();
+        Assert.Equal(("≈7.000 V", "≈10.00 V", true), (cursors.Rows[1].Mean, cursors.Rows[1].Rms, cursors.IsReading));
+        Assert.Contains("reads all the samples now", cursors.Rows[1].Hint);
+        // A drag: the read of the place before must not count.
+        cursors.Move(isB: true, 700);
+        cursors.Measure();
+        cursors.Measure();
+        await Finish();
+
+        // From 300 to 700 with both ends: 41 samples of 10 V and 360 of 1 V.
+        Assert.Equal((2, false), (reads, cursors.IsReading));
+        Assert.Equal(["1.920 V", "1.920 V"], cursors.Rows.Select(row => row.Mean));
+        Assert.Equal(("3.335 V", "9.000 V"), (cursors.Rows[0].Rms, cursors.Rows[0].PeakToPeak));
+        Assert.Contains("all 401 samples", cursors.Rows[0].Hint);
+
+        // A new line reads only itself, and the known lines keep their numbers.
+        lines.Add(Source(2));
+        cursors.Measure();
+        Assert.Equal(["1.920 V", "1.920 V", "≈7.000 V"], cursors.Rows.Select(row => row.Mean));
+        await Finish();
+        Assert.Equal((3, "1.920 V"), (reads, cursors.Rows[2].Mean));
+
+        // The cursor moves when a read is ready and not shown yet: from 300 to 310 there are 2 samples of 10 V and 9 of 1 V.
+        cursors.Move(isB: true, 900);
+        cursors.Measure();
+        await cursors.Work.WaitAsync(TimeSpan.FromSeconds(10));
+        cursors.Move(isB: true, 310);
+        cursors.Measure();
+        Assert.Equal("≈7.000 V", cursors.Rows[0].Mean);
+        while (posted.TryDequeue(out var late)) { late(); }
+        Assert.Equal("≈7.000 V", cursors.Rows[0].Mean);
+        await Finish();
+        Assert.Equal("2.636 V", cursors.Rows[0].Mean);
+        reads = 3;
+
+        // A deleted recording: the numbers of the plot stay, and it is not read again and again.
+        recording.IsGone = true;
+        cursors.Move(isB: true, 600);
+        cursors.Measure();
+        await Finish();
+        cursors.Measure();
+        Assert.Equal((6, false, "≈7.000 V"), (reads, cursors.IsReading, cursors.Rows[0].Mean));
+
+        async Task Finish()
+        {
+            await cursors.Work.WaitAsync(TimeSpan.FromSeconds(10));
+            while (posted.TryDequeue(out var action)) { action(); }
+        }
+    }
+
+    /// <summary>The plot can have other samples of each line. After the read, A and B must be of the part that the other numbers are of.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LineWithNoPointAtACursor_GetsItsSampleThere(bool isBBeforeA)
+    {
+        var posted = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+        var recording = new ArrayRecording([0, 1, 2, 3], [.. Enumerable.Range(0, 4).Select(n => ArrayRecording.T0 + n * 10 * TimeSpan.TicksPerMillisecond)]);
+        CursorSource Source(string name, params DataPoint[] points) => new(name, Brushes.Red, "V", points, IsExact: false)
+        {
+            Exact = new ExactRead(name, (from, to, token) =>
+                RecordedStatistics.Between(recording, new SignalKey("1", name), ArrayRecording.T0 + (long)(from * 10_000), ArrayRecording.T0 + (long)(to * 10_000), token)),
+        };
+        CursorSource[] lines = [Source("AI0", new(0, 0), new(10, 1), new(20, 2), new(30, 3)), Source("AI1", new(0, 0), new(30, 3))];
+        var cursors = new CursorsViewModel(() => lines, secondsPerUnit: 0.001, posted.Enqueue) { IsOn = true };
+        cursors.Place(0, 30);
+        (cursors.A, cursors.B) = isBBeforeA ? (20, 10) : (10, 20);
+        cursors.Measure();
+        Assert.Equal("1.000 V", isBBeforeA ? cursors.Rows[0].B : cursors.Rows[0].A);
+        Assert.All([cursors.Rows[1].A, cursors.Rows[1].B, cursors.Rows[1].Delta], text => Assert.StartsWith("≈", text));
+
+        await cursors.Work.WaitAsync(TimeSpan.FromSeconds(10));
+        while (posted.TryDequeue(out var action)) { action(); }
+        Assert.All(cursors.Rows, row => Assert.Equal(
+            isBBeforeA ? ("2.000 V", "1.000 V", "-1.000 V", "1.000 V") : ("1.000 V", "2.000 V", "1.000 V", "1.000 V"), (row.A, row.B, row.Delta, row.PeakToPeak)));
+    }
+
+    [Fact]
+    public async Task ReadThatFails_LeavesTheNumbersOfThePlot()
+    {
+        var posted = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+        var source = new CursorSource("AI0", Brushes.Red, "V", Line(1, 2, 3, 4), IsExact: false)
+        {
+            Exact = new ExactRead(0, (_, _, _) => throw new IOException("The disk is gone.")),
+        };
+        var cursors = new CursorsViewModel(() => [source], secondsPerUnit: 1, posted.Enqueue) { IsOn = true };
+        cursors.Place(0, 3);
+        cursors.Measure();
+        await cursors.Work.WaitAsync(TimeSpan.FromSeconds(10));
+        while (posted.TryDequeue(out var action)) { action(); }
+        Assert.False(cursors.IsReading);
+        Assert.StartsWith("≈", cursors.First!.Mean);
+    }
+
     /// <summary>The live graph has a break where samples are missing. The keys must bring the user to the other side.</summary>
     [Theory]
     [InlineData(10, 1, 50)]

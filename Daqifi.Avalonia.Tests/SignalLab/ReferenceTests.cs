@@ -24,8 +24,10 @@ public sealed class ReferenceTests(ITestOutputHelper output)
         new JsonSerializerOptions(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } })!;
 
     public static TheoryData<int, string> Spectra => Rows(Reference.Spectra, r => $"{r.Name}, {r.Signal}, {r.Window} {r.Length}");
+    public static TheoryData<int, string> Purity => Rows(Reference.Purity, r => $"{r.Name}, {r.Signal}, {r.Window} {r.Length}");
     public static TheoryData<int, string> Sweeps => Rows(Reference.Sweeps, r => $"{r.Window} {r.Name}");
     public static TheoryData<int, string> Recorded => Rows(Reference.Recorded, r => r.Name);
+    public static TheoryData<int, string> OverTime => Rows(Reference.OverTime, r => r.Name);
     public static TheoryData<int, string> Timings => Rows(Reference.Timings, r => r.Name);
     public static TheoryData<int, string> Statistics => Rows(Reference.Statistics, r => r.Name);
     public static TheoryData<int, string> Histograms => Rows(Reference.Histograms, r => r.Name);
@@ -42,6 +44,31 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     public void Spectrum(int index, string name)
     {
         var run = Reference.Spectra[index];
+        var frame = NewestFrame(run);
+        Compare("Spectrum", name, run.Checks, check => Read(frame, check));
+    }
+
+    [Theory]
+    [MemberData(nameof(Purity))]
+    public void HarmonicsAndNoise(int index, string name)
+    {
+        var run = Reference.Purity[index];
+        var harmonics = NewestFrame(run).Harmonics;
+        Compare("Harmonics", name, run.Checks, check => check.What switch
+        {
+            "hasHarmonics" => harmonics is null ? 0 : 1,
+            "thd" => harmonics!.Thd,
+            "snr" => harmonics!.SignalToNoise,
+            "sinad" => -20 * Math.Log10(harmonics!.ThdAndNoise),
+            "found" => harmonics!.Lines.Count(h => h.IsFound),
+            "isFound" => harmonics!.Lines[check.At - 2].IsFound ? 1 : 0,
+            "harmonic" => harmonics!.Lines[check.At - 2].Rms * Math.Sqrt(2),
+            _ => throw new ArgumentException(check.What),
+        });
+    }
+
+    private static SpectrumFrame NewestFrame(SpectrumRun run)
+    {
         var (values, _) = Make(run.Signal);
         var analyzer = new SpectrumAnalyzer(new SpectrumSettings(run.Length, run.Window, run.Averaging, run.Frames));
         SpectrumFrame frame = null!;
@@ -50,7 +77,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
             frame = analyzer.Add(values.AsSpan(start, run.Length), Reference.Signals[run.Signal].Rate, run.Hop);
         }
 
-        Compare("Spectrum", name, run.Checks, check => Read(frame, check));
+        return frame;
     }
 
     /// <summary>
@@ -86,7 +113,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
                 Keep("peaks", frame.Peaks.Count);
                 Keep("bins", frame.Peaks[0].FrequencyHz - at);
                 Keep("amplitude", frame.Peaks[0].Amplitude - 1);
-                Keep("acRms", frame.BandRms(frame.BinWidthHz, frame.MaximumHz) * Math.Sqrt(2) - 1);
+                Keep("acRms", frame.AcRms * Math.Sqrt(2) - 1);
             }
         }
 
@@ -110,6 +137,26 @@ public sealed class ReferenceTests(ITestOutputHelper output)
             "rate" => result.Frame.SampleRateHz,
             _ => Read(result.Frame, check),
         });
+    }
+
+    [Theory]
+    [MemberData(nameof(OverTime))]
+    public void SpectrumOverTime(int index, string name)
+    {
+        var run = Reference.OverTime[index];
+        var (values, ticks) = Make(run.Signal);
+        var spectrogram = RecordedSpectrum.Of(values, ticks, new SpectrumSettings(run.Length, run.Window), columns: run.Columns)!.OverTime!;
+        var cells = new float[run.Columns * Spectrogram.Rows];
+        var (_, maximumHz) = spectrogram.Copy(cells);
+        Compare("Spectrum over time", name, run.Checks, check => check.What switch
+        {
+            "ridge" => (Column(check.At).IndexOf(cells.Skip(check.At * Spectrogram.Rows).Take(Spectrogram.Rows).Max()) + 0.5) * maximumHz / Spectrogram.Rows,
+            "empty" => float.IsNaN(Column(check.At)[0]) ? 1 : 0,
+            "cell" => cells[check.At],
+            _ => throw new ArgumentException(check.What),
+        });
+
+        Span<float> Column(int column) => cells.AsSpan(column * Spectrogram.Rows, Spectrogram.Rows);
     }
 
     [Theory]
@@ -225,8 +272,9 @@ public sealed class ReferenceTests(ITestOutputHelper output)
         Compare("Limit", name, [new Check("events", 0, run.Count, 0, "counted")], _ => search.Count);
         Assert.Equal((run.Total, run.Longest), (search.TotalTicks, search.Longest?.Ticks ?? 0));
         Assert.Equal(run.Farthest ?? double.NaN, search.Farthest?.Extreme ?? double.NaN, 1e-12);
-        // The first ones and the last ones.
-        Assert.Equal(run.Events, search.Events.Take(4).Concat(search.Events.Skip(4).TakeLast(4)), (expected, actual) =>
+        // The first ones and the last ones. The clock of the numpy file starts at 1,000,000.
+        var shift = FirstTick - 1_000_000;
+        Assert.Equal(run.Events.Select(e => e with { FromTicks = e.FromTicks + shift, ToTicks = e.ToTicks + shift }), search.Events.Take(4).Concat(search.Events.Skip(4).TakeLast(4)), (expected, actual) =>
             expected with { Extreme = 0 } == actual with { Extreme = 0 } && Math.Abs(expected.Extreme - actual.Extreme) <= 1e-12);
     }
 
@@ -377,7 +425,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
         var frame = RecordedSpectrum.Of(values, ticks, new SpectrumSettings())!.Frame;
         spectrum.ShowRecorded(frame);
         AssertShows(frame.Dc, spectrum.Dc, 0.0006);
-        AssertShows(frame.BandRms(frame.BinWidthHz, frame.MaximumHz), spectrum.AcRms, 0.0006);
+        AssertShows(frame.AcRms, spectrum.AcRms, 0.0006);
         AssertShows(frame.Peaks[1].Amplitude, spectrum.Peaks[1].Amplitude, 0.0006);
         Assert.Equal(frame.Peaks[1].FrequencyHz, Shown(spectrum.Peaks[1].Frequency), frame.BinWidthHz / 10);
 
@@ -425,7 +473,8 @@ public sealed class ReferenceTests(ITestOutputHelper output)
         panel.Show(null);
     }
 
-    private const long FirstTick = 1_000_000;
+    /// <summary>A date of today. A double that holds such a time has steps of 12.8 µs, and a small number hides that.</summary>
+    private static readonly long FirstTick = new DateTime(2026, 12, 24).Ticks;
 
     private static void AssertShows(double value, string text, double part)
     {
@@ -447,7 +496,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     private static double Read(SpectrumFrame frame, Check check) => check.What switch
     {
         "bin" => Math.Sqrt(frame.Power[check.At]),
-        "acRms" => frame.BandRms(frame.BinWidthHz, frame.MaximumHz),
+        "acRms" => frame.AcRms,
         "dc" => frame.Dc,
         "binWidth" => frame.BinWidthHz,
         "peaks" => frame.Peaks.Count,
@@ -522,7 +571,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
             var uniform = part.Kind == "noise" ? Uniform(part.Seed, 2 * times.Length) : [];
             for (var n = 0; n < times.Length; n++)
             {
-                var cycles = part.F * times[n] + part.Phase;
+                var cycles = part.F * times[n] + part.Phase + part.Slope / 2 * times[n] * times[n];
                 var place = cycles - Math.Floor(cycles);
                 values[n] += part.A * part.Kind switch
                 {
@@ -567,13 +616,13 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     }
 
     private sealed record Fixture(
-        Dictionary<string, Signal> Signals, SpectrumRun[] Spectra, SweepRun[] Sweeps, RecordedRun[] Recorded, SimpleRun[] Timings, SimpleRun[] Statistics,
+        Dictionary<string, Signal> Signals, SpectrumRun[] Spectra, SpectrumRun[] Purity, SweepRun[] Sweeps, RecordedRun[] Recorded, OverTimeRun[] OverTime, SimpleRun[] Timings, SimpleRun[] Statistics,
         HistogramRun[] Histograms, CycleRun[] Cycles, EventRun[] Triggers, EventRun[] Alarms, LimitRun[] Limits, CursorRun[] Cursors, CaptureRun[] Captures, FormulaRuns Formulas);
 
     private sealed record Signal(
         int Count, double Rate, Part[] Parts, double Dc = 0, double Clip = 0, double Step = 0, int[][]? Missing = null, double Jitter = 0, double[]? Then = null);
 
-    private sealed record Part(string Kind, double A, double F = 0, double Phase = 0, ulong Seed = 0, int At = 0);
+    private sealed record Part(string Kind, double A, double F = 0, double Phase = 0, ulong Seed = 0, int At = 0, double Slope = 0);
 
     /// <param name="Limit">The largest error that is still right. <paramref name="Why"/> says where it comes from.</param>
     private sealed record Check(string What, int At, double Expected, double Limit, string Why);
@@ -584,6 +633,8 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     private sealed record SweepRun(string Name, WindowKind Window, int Length, double First, double Last, int Lowest, int Steps, int Phases, Check[] Checks);
 
     private sealed record RecordedRun(string Name, string Signal, WindowKind Window, int Length, bool Hold, Check[] Checks);
+
+    private sealed record OverTimeRun(string Name, string Signal, WindowKind Window, int Length, int Columns, Check[] Checks);
 
     private sealed record SimpleRun(string Name, string Signal, Check[] Checks);
 

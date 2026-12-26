@@ -550,8 +550,8 @@
                         <Button Theme="{StaticResource PlotIconButton}"
                                 Command="{Binding SignalLab.ToggleOpenCommand}"
                                 AutomationProperties.AutomationId="SignalLabButton"
-                                AutomationProperties.Name="Signal lab"
-                                ToolTip.Tip="Signal lab: spectrum (FFT), histogram and statistics of a channel">
+                                AutomationProperties.Name="Signal lab (Beta)"
+                                ToolTip.Tip="Signal lab (Beta): spectrum (FFT), histogram and statistics of a channel">
                             <i:Icon Value="mdi-chart-bell-curve"
                                     FontSize="14"
                                     Classes="tool"
@@ -711,7 +711,7 @@
                                    IsVisible="{Binding Plotter.Cursors.IsOn}"
                                    Line="{DynamicResource TextPrimary}"
                                    OnLine="{DynamicResource Surface}"
-                                   AutomationProperties.Name="Cursors. The arrow keys move the last one."/>
+                                   AutomationProperties.Name="Cursors. The left and right keys move one, and the up and down keys change to the other."/>
 
                 <!-- Empty state: the plot holds no point AND the device is not logging to its
                      SD card (that state has its own panel below). The app-wide

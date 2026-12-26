@@ -191,30 +191,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
     private readonly NotificationCenter _notificationCenter = new();
 
-    /// <summary>
-    /// Gives each alarm of the signal lab one place in the notifications, so the bell shows it on every tab
-    /// and an alarm that goes on and off does not fill the list. To close it here closes it on the graph too.
-    /// </summary>
-    private void ShowAlarmsInNotifications(AlarmsViewModel alarms)
-    {
-        var slots = new Dictionary<AlarmViewModel, NotificationCenter.Slot>();
-        alarms.Raised += alarm =>
-        {
-            if (!slots.TryGetValue(alarm, out var slot)) { slots[alarm] = slot = _notificationCenter.NewSlot(); }
-            // No device: the user must see it also after the device is gone.
-            slot.Show(new Notifications
-            {
-                Message = $"Alarm at {alarm.State.RaisedAt:T}: {alarm.Name} went {alarm.LimitInText}.",
-                Dismiss = new RelayCommand(() => alarms.DismissCommand.Execute(alarm)),
-            });
-            _appLogger.Information($"Alarm: {alarm.Limit}.");
-        };
-        alarms.Closed += alarm =>
-        {
-            if (slots.Remove(alarm, out var slot)) { slot.Show(null); }
-        };
-    }
-
     internal PreviousVersionImportOffer PreviousVersionImportOffer { get; }
 
     /// <summary>
@@ -449,8 +425,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// device moves either rate.
     /// <para>
     /// The device holds what it is given to its own 1..<c>MaxStreamingFrequency</c> range, so the
-    /// value read back is not always the one written; the setter announces unconditionally so a
-    /// control that sent a rate the device would not take is told what it got instead.
+    /// value read back is not always the one written; the setter announces unconditionally. That does
+    /// not move a two-way control back to a rate that it already had: a number box does it with
+    /// <see cref="Daqifi.Avalonia.Views.KeptNumber"/>.
     /// </para>
     /// </remarks>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SelectedStreamingFrequency
@@ -467,7 +444,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             // device that's still logging from a previous desktop session.
             // No dialog (issue #773): the drawer disables its FREQUENCY control and says why while
             // logging, so this guard is a safety net, not the user's answer. A refused write is
-            // announced so a control that sent it moves back to the rate the device holds.
+            // announced too.
             if (IsLogging)
             {
                 OnPropertyChanged();
@@ -631,7 +608,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                     LoggingManager.Instance.AddLogger(_signalLabEngine);
                     SignalLab = new SignalLabViewModel(_signalLabEngine, Plotter, SignalLabSettingsStore.CreateDefault());
                     SignalLab.SetChannels(ActiveInputChannels);
-                    ShowAlarmsInNotifications(SignalLab.Alarms);
+                    AlarmsInBell.Show(SignalLab.Alarms, _notificationCenter.NewSlot, line => _appLogger.Information(line));
 
                     // Database logging
                     DbLogger = new DatabaseLogger(GetLoggingContextFactory());
