@@ -597,20 +597,35 @@ internal static partial class HeadlessBench
         if (signaling.IsNotificationOn) { signaling.ToggleNotificationCommand.Execute(null); }
     }
 
-    /// <summary>The cursors on a recording: exact numbers for the short one, and estimates that say so for the long one.</summary>
+    /// <summary>The cursors on a recording: exact numbers, for the long one after a read of all its samples.</summary>
     private static void CheckLoggedCursors(Window main, DaqifiViewModel shell)
     {
         main.Width = 1440;
         main.Height = 900;
         shell.SelectedIndex = LoggedDataTabIndex;
-        foreach (var (id, isExact) in new[] { (1, true), (2, false) })
+        foreach (var id in new[] { 1, 2 })
         {
             var opening = shell.LoggedData.DisplayLoggingSessionCommand.ExecuteAsync(shell.LoggedData.LoggingSessions.First(s => s.ID == id));
             PumpUntil(() => opening.IsCompleted && !shell.DbLogger.IsRefiningData, TimeSpan.FromSeconds(60));
             PumpFor(TimeSpan.FromMilliseconds(500));
-            CheckCursors(main, "LoggedCursorsButton", shell.DbLogger.Cursors, isExact ? "logged-cursors" : "logged-cursors-long");
-            var mean = shell.DbLogger.Cursors.First?.Mean ?? "";
-            Step(1, "LAB-LOOK", $"session-{id}-exact", mean.StartsWith('≈') != isExact, $"the mean is {mean}", null, 0);
+            CheckCursors(main, "LoggedCursorsButton", shell.DbLogger.Cursors, id == 1 ? "logged-cursors" : "logged-cursors-long");
+            var cursors = shell.DbLogger.Cursors;
+            var wall = Stopwatch.StartNew();
+            var isRead = PumpUntil(() => !cursors.IsReading, TimeSpan.FromSeconds(20));
+            // The same numbers again, from the signals that made the recording.
+            var (from, to) = ((int)Math.Round(Math.Min(cursors.A, cursors.B)), (int)Math.Round(Math.Max(cursors.A, cursors.B)));
+            var isRight = cursors.Rows.Count == 3;
+            for (var c = 0; c < cursors.Rows.Count; c++)
+            {
+                double[] all = [.. Enumerable.Range(from, to - from + 1).Select(n => LookValue(c, n))];
+                isRight &= cursors.Rows[c].Mean == LabFormat.Value(all.Average(), "V")
+                    && cursors.Rows[c].Rms == LabFormat.Value(Math.Sqrt(all.Average(v => v * v)), "V")
+                    && cursors.Rows[c].PeakToPeak == LabFormat.Value(all.Max() - all.Min(), "V");
+            }
+
+            Step(1, "LAB-LOOK", $"session-{id}-exact", isRead && isRight,
+                $"{to - from + 1} samples of {cursors.Rows.Count} lines, {wall.ElapsedMilliseconds} ms after the picture: mean {cursors.First?.Mean}, RMS {cursors.First?.Rms}; {cursors.First?.Hint.ReplaceLineEndings(" ")}",
+                Capture(main, $"lab-10-exact-{id}"), 0);
             CheckRecordedLab(main, shell, id);
             shell.DbLogger.Cursors.IsOn = false;
             shell.DbLogger.Lab.IsOpen = false;

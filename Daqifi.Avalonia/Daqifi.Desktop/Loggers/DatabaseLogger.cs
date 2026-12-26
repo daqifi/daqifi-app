@@ -277,8 +277,20 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         return new CursorSource(item.ChannelName, CursorSource.BrushOf(item.SeriesColor), unit,
             all ?? item.ActualSeries.ItemsSource as IReadOnlyList<DataPoint> ?? [], IsExact: all is not null)
         {
+            Exact = all is null ? ExactReadOf(item) : null,
             MeanBetween = all is null && _plottedMeans?.GetValueOrDefault(key) is { } means ? (from, to) => PartMean.Over(means, from, to) : null,
         };
+    }
+
+    /// <summary>Reads all the samples of a line that the plot shows only some of. The times are those of the time axis.</summary>
+    private ExactRead? ExactReadOf(LoggedSeriesLegendItem item)
+    {
+        if (CurrentSession is not { } session || _firstTime is not { } first) { return null; }
+        var signal = new SignalKey(item.DeviceSerialNo, item.ChannelName);
+        return new ExactRead((session, first, signal), (from, to, token) =>
+            RecordedStatistics.Between(new DatabaseRecording(session, _loggingContext), signal, TicksAt(from), TicksAt(to), token));
+
+        long TicksAt(double x) => first.Ticks + (long)Math.Round(x * TimeSpan.TicksPerMillisecond);
     }
     #endregion
 
