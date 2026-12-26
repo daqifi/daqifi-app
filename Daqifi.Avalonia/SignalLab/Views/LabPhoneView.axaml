@@ -101,11 +101,16 @@
                     </Button>
                     <Button Background="Transparent" BorderThickness="0"
                             MinWidth="44" MinHeight="44" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                            AutomationProperties.Name="Trigger settings">
+                            AutomationProperties.Name="Trigger settings and kept captures">
                         <i:Icon Value="mdi-tune-variant" FontSize="18" Foreground="{DynamicResource TextPrimary}"/>
                         <Button.Flyout>
                             <Flyout Placement="BottomEdgeAlignedRight">
-                                <ScrollViewer MaxHeight="420"><labviews:CaptureSettingsView Width="270"/></ScrollViewer>
+                                <ScrollViewer MaxHeight="420">
+                                    <StackPanel Width="270" Spacing="14">
+                                        <labviews:KeptCapturesView DataContext="{Binding Kept}"/>
+                                        <labviews:CaptureSettingsView/>
+                                    </StackPanel>
+                                </ScrollViewer>
                             </Flyout>
                         </Button.Flyout>
                     </Button>
