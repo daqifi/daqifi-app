@@ -172,7 +172,7 @@ This is the one architectural consequence of this document, and it is cheap only
 
 ## 4. The recommendation
 
-| Platform | Channel | Verdict | Gate | State on 2026-12-07 |
+| Platform | Channel | Verdict | Gate | State |
 |---|---|---|---|---|
 | **Windows** | Direct download — Velopack **MSI** (whole-PC default, "just me" option) | **Ship first** | #343, #344 | **Ships.** Signed `win-x64` MSI since v4.0.1. The `win-arm64` MSI is built (#881) but not released yet (#875). |
 | | Portable `.zip` alongside it | **Proposed**, not agreed | #480 | Not built (`--noPortable`) |
@@ -187,7 +187,7 @@ This is the one architectural consequence of this document, and it is cheap only
 | | Flathub | **Worth it, later** | An offline NuGet build | Later (#485) |
 | | Snap Store | **Skip** | `serial-port` is a restricted interface | — |
 | | `.deb` / `.rpm` | **Skip** | Decided in #351; Flathub is the better answer | — |
-| **Android** | Google Play | **Already live, internal track** | Production rollout gated on #119 | **Live.** 4.0.2 (versionCode 7) in production since 2026-12-08 at the latest |
+| **Android** | Google Play | **Public** | Done: #119 closed 2026-12-07 | **Live.** 4.0.2 (versionCode 7) in production since 2026-12-08 at the latest |
 | | F-Droid | **Possible, low value** | Opt-in Sentry; build-from-source | Unchanged |
 | | Amazon / Samsung / Huawei | **Skip** | No audience overlap | — |
 | **iOS** | App Store (+ TestFlight) | **Only channel that exists** | #109, #104, #102 | **Live.** 4.0.2 released 2026-12-11. TestFlight stays for test builds. |
