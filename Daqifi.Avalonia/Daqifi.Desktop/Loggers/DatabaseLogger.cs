@@ -945,6 +945,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.DiscardPendingBatch
     public void DiscardPendingBatch() => _sampleWriter.DiscardPendingBatch();
 
+    /// <summary>Keeps the computer or the phone awake during the save of a recording that ended. Settable for the tests.</summary>
+    internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
+
     /// <summary>
     /// Blocks until the buffered samples have been flushed to the database, or
     /// the timeout elapses. Used by <c>LoggingManager</c> when finalizing a
@@ -953,7 +956,11 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// drained at the moment Active flipped to false.
     /// </summary>
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.WaitForIdle
-    public bool WaitForIdle(TimeSpan timeout, int? sessionId = null) => _sampleWriter.WaitForIdle(timeout, sessionId);
+    public bool WaitForIdle(TimeSpan timeout, int? sessionId = null)
+    {
+        using var awake = KeepAwake.Hold();
+        return _sampleWriter.WaitForIdle(timeout, sessionId);
+    }
 
     /// <inheritdoc cref="SessionSampleWriter.HasUnsavedSamples"/>
     public bool HasUnsavedSamples => _sampleWriter.HasUnsavedSamples;

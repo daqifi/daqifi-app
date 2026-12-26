@@ -29,6 +29,9 @@ internal sealed class SdCardLogFileImport(
             new SdCardSessionImporter(App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>())
                 .ImportFromFileAsync(path, progress, CancellationToken.None, connected);
 
+    /// <summary>Keeps the computer or the phone awake during an import. Settable for the tests.</summary>
+    internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
+
     /// <summary>
     /// Imports the file. Never throws: a failure is an outcome too. The busy state is over when this
     /// returns, so nothing says "Importing" behind the box that shows the outcome.
@@ -43,6 +46,7 @@ internal sealed class SdCardLogFileImport(
             return new SdCardOutcome("Cannot Import", SessionStoreGate.WaitForDeleteAll, IsFailure: false);
         }
 
+        using var awake = KeepAwake.Hold();
         var running = true;
         try
         {
