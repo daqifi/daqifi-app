@@ -21,6 +21,6 @@ public partial class CaptureView : UserControl
         DockPanel.SetDock(Statistics, isHigh ? Dock.Bottom : Dock.Right);
         Statistics.BorderThickness = isHigh ? new Thickness(0, 1, 0, 0) : new Thickness(1, 0, 0, 0);
         Statistics.Width = isHigh ? double.NaN : SideWidth;
-        StatisticsGrid.Columns = isHigh ? 3 : 2;
+        SummaryGrid.Columns = CursorGrid.Columns = isHigh ? 3 : 2;
     }
 }

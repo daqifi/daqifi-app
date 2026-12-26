@@ -8,6 +8,7 @@ using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.View;
+using Daqifi.SignalLab;
 using OxyPlot;
 using OxyPlot.Annotations;
 using OxyPlot.Axes;
@@ -238,6 +239,26 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     }
     #endregion
 
+    #region Cursors
+    /// <summary>Two cursors that measure the open session.</summary>
+    public CursorsViewModel Cursors { get; }
+
+    /// <summary>The shown lines, with every recorded sample of a session that is held in full (see <see cref="ComputeVisibleStats"/>).</summary>
+    private IReadOnlyList<CursorSource> CursorSources() => [.. LegendItems.Where(item => item.IsVisible).Select(CursorSourceOf)];
+
+    private CursorSource CursorSourceOf(LoggedSeriesLegendItem item)
+    {
+        var key = item.ActualSeries.Tag is ValueTuple<string, string> tag ? tag : default;
+        var all = _sessionPointsComplete ? _allSessionPoints.GetValueOrDefault(key) : null;
+        var unit = item.Unit is null or RecordedChannel.DIGITAL_UNIT ? string.Empty : item.Unit;
+        return new CursorSource(item.ChannelName, CursorSource.BrushOf(item.SeriesColor), unit,
+            all ?? item.ActualSeries.ItemsSource as IReadOnlyList<DataPoint> ?? [], IsExact: all is not null)
+        {
+            MeanBetween = all is null && _plottedMeans?.GetValueOrDefault(key) is { } means ? (from, to) => PartMean.Over(means, from, to) : null,
+        };
+    }
+    #endregion
+
     #region Visible-range statistics
     /// <summary>
     /// The unit the statistics write for raw ADC counts (#801), one time in each row: after each
@@ -320,6 +341,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     public DatabaseLogger(IDbContextFactory<LoggingContext> loggingContext)
     {
         _loggingContext = loggingContext;
+        Cursors = new CursorsViewModel(CursorSources, secondsPerUnit: 1 / ElapsedTimeFormat.MS_PER_SECOND);
 
         // Pure OxyPlot construction (axes, theme, minimap model + annotations, series) lives in
         // PlotModelFactory (issue #592). The logger keeps every live mutation: the axis subscription
@@ -425,6 +447,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     {
         UiThread.Invoke(() =>
         {
+            Cursors.IsOn = false;
             _firstTime = null;
             _lastViewportMin = double.NaN;
             _lastViewportMax = double.NaN;
