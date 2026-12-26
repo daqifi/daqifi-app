@@ -12,7 +12,10 @@ are in it, how much noise it has, what happened at one moment, and how many time
 3. Above the live graph, press the button with the curve (Signal lab).
 
 The lab opens below the graph. The box at its left selects the channel. The buttons beside it select the tool.
-On a phone the lab takes the place of the graph, and one box selects the tool.
+
+**On a phone**, the button with the curve is below the graph, at the left of **REC**. The lab takes the place of the
+graph, and one box selects the tool. It stays when you stop the stream, so you can look at the last result. With no
+device, the button is there when you have kept captures. The button with the bell opens the alarms.
 
 ## Which tool for which question
 
@@ -62,12 +65,15 @@ A capture is a picture of the signal around one moment, like the picture of an o
 3. Select what fires: an edge up, an edge down, above the level, or below it.
 4. The mode **Single** takes one picture and stops. **Normal** keeps the last picture until the next trigger.
 
+A picture that you hold, or that **Single** took, stays when you look at another tool. Press the green arrow to go on.
+
 To keep a picture, press the bookmark and then **KEEP**. A kept capture is there again after a new start of the
 app. **CSV** writes it to a file.
 
 ## Cursors
 
-Press the button with the ruler. Two lines come, and you can drag them. The app shows the time between them, the
+Press the button with the ruler. Two lines come, and you can drag them. With the keyboard, the left and right keys move
+one line, and the up and down keys change to the other one. Hold Shift for larger steps. The app shows the time between them, the
 value at each one, the difference, the mean, the RMS value and the peak-to-peak value.
 On a long recording a number can start with `≈`: it is from a part of the samples. The app then reads all of them,
 and the `≈` goes away.
@@ -79,17 +85,20 @@ Press **+** beside **MATH** and write a formula with the names of the channels, 
 
 - All the channels of one formula must be on one device. Two devices have two clocks.
 - A recording has the channels, and not the result.
+- When you delete a math channel, its alarms go too. The app asks first.
 
 ## Alarms
 
 Press **+** beside **ALARMS**, select the channel, and give a level. When the signal goes past it, a notice comes
-over the graph. It stays until you close it, and it says how far the signal went and how many times.
+over the graph. It stays until you close it, and it says how far the signal went and how many times. The bell of the
+app has it too, on each tab.
 
 The **hysteresis** stops an alarm that goes on and off because of noise: the value must come back by that much
 before the alarm ends. Two or three times the noise is a good start. The histogram shows how large the noise is.
 
 An alarm can also play a sound and show a notification of your computer or phone. Both are off until you turn
-them on beside **ALARMS**.
+them on beside **ALARMS**. There is one notification for an alarm until you close its notice, and at most one sound
+in 5 seconds.
 
 ## After the test: Logged Data
 

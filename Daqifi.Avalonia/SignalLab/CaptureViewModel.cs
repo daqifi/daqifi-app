@@ -160,6 +160,17 @@ public sealed partial class CaptureViewModel : LabToolViewModel
 
     protected override string WhatItShows => "the captures";
 
+    protected override bool IsPictureToKeep => IsHeld;
+
+    /// <summary>A single capture is done: the user has it to look at, so it is held until the user goes on.</summary>
+    protected override void OnSignalGone()
+    {
+        if (IsRecorded) { return; }
+        if (State?.Status == CaptureStatus.Done) { IsHeld = true; }
+        // The next samples are not the ones after it.
+        if (IsHeld) { _isHeldFromLastRun = true; }
+    }
+
     /// <summary>
     /// A picture that is held, or a single capture, says so and stays: the user keeps it to look at it.
     /// A picture that looks live goes with its stream.
@@ -199,9 +210,6 @@ public sealed partial class CaptureViewModel : LabToolViewModel
         Capture = kept.Capture;
         Measure(kept.Capture);
     }
-
-    [RelayCommand]
-    private void UseAutoLevel() => Level = null;
 
     internal CaptureSettings Settings
     {
@@ -253,7 +261,18 @@ public sealed partial class CaptureViewModel : LabToolViewModel
             return false;
         }
 
-        if (State.Newest is not { } newest) { return false; }
+        if (State.Newest is not { } newest)
+        {
+            Message = State.Status switch
+            {
+                CaptureStatus.Fired => "It has a trigger, and waits for the samples after it.",
+                CaptureStatus.Armed when Mode.Value != TriggerMode.Auto => "It waits for a trigger.",
+                _ when captures.HasSamples => $"A capture needs {Samples.Value.ToString("N0", CultureInfo.CurrentCulture)} samples.",
+                _ => Message,
+            };
+            return false;
+        }
+
         Traces = [.. _signals()];
         (SourceColor, SourceUnit) = (Signal!.Color, Unit);
         Capture = newest;

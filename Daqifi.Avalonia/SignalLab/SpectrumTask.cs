@@ -32,19 +32,16 @@ public sealed class SpectrumTask : LabTask
 
     private readonly double[] _values;
     private readonly long[] _ticks;
-    private readonly int _tasksAtOnce;
     private SpectrumAnalyzer? _analyzer;
     private long _seen;
     private volatile SpectrumState _state;
 
     /// <param name="signal">The signal to transform.</param>
     /// <param name="settings">How to transform it.</param>
-    /// <param name="tasksAtOnce">How many spectra are open, which share the worker thread.</param>
-    public SpectrumTask(SignalKey signal, SpectrumSettings settings, int tasksAtOnce = 1)
+    public SpectrumTask(SignalKey signal, SpectrumSettings settings)
     {
         Signal = signal;
         Settings = settings;
-        _tasksAtOnce = tasksAtOnce;
         _values = new double[settings.Length];
         _ticks = new long[settings.Length];
         _state = new SpectrumState(null, 0, settings.Length);
@@ -84,6 +81,6 @@ public sealed class SpectrumTask : LabTask
         if (_analyzer?.Settings.Length != length) { _analyzer = new SpectrumAnalyzer(Settings with { Length = length }); }
         var frame = _analyzer.Add(_values.AsSpan(count - length, length), timing.RateHz, newSamples);
         _state = new SpectrumState(frame, usable, Settings.Length);
-        NextAt = now + Math.Max(Interval, (Stopwatch.GetTimestamp() - now) * CostFactor * _tasksAtOnce);
+        NextAt = now + Math.Max(Interval, (Stopwatch.GetTimestamp() - now) * CostFactor);
     }
 }

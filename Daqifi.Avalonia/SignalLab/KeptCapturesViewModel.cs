@@ -40,12 +40,20 @@ public sealed partial class KeptCaptureViewModel(KeptCapture kept) : ObservableO
 public sealed partial class KeptCapturesViewModel(
     CaptureLibrary library, CaptureViewModel capture, Func<NamedCapture, Task<string?>> export) : ObservableObject
 {
+    private readonly HashSet<string> _deleted = [];
     private bool _isLoaded;
+
+    /// <summary>The capture of the stream that the user kept last, and its row.</summary>
+    private (Capture Capture, KeptCaptureViewModel Row)? _lastKept;
 
     /// <summary>The newest first.</summary>
     public ObservableCollection<KeptCaptureViewModel> Items { get; } = [];
 
     public bool IsEmpty => Items.Count == 0;
+
+    /// <summary>Whether there is a kept capture, also before the list was read.</summary>
+    [ObservableProperty]
+    private bool _hasAny = library.HasAny();
 
     /// <summary>The list is in the live lab only: a kept capture in the lab of a recording would look like a part of that.</summary>
     public bool HasList => !capture.IsRecorded;
@@ -57,38 +65,51 @@ public sealed partial class KeptCapturesViewModel(
     [ObservableProperty]
     private string _error = string.Empty;
 
-    public bool CanKeep => capture.HasResult && !capture.IsKept;
+    /// <summary>What the view shows is in the list already.</summary>
+    public bool IsShownKept => capture.IsKept || (_lastKept is { } last && ReferenceEquals(last.Capture, capture.Capture));
+
+    public bool CanKeep => capture.HasResult && !IsShownKept;
+
 
     public bool CanExport => capture.HasResult;
 
-    /// <summary>The list shows: reads it the first time, and forgets the questions of the last time.</summary>
+    /// <summary>The list shows: reads it, and forgets the questions of the last time. Another copy of the app can have changed the folder.</summary>
     [RelayCommand]
     private async Task Load()
     {
         Error = string.Empty;
         foreach (var item in Items) { item.IsAsking = false; }
-        if (_isLoaded) { return; }
+        // The user can keep and delete captures while this reads: only the rows from before can go.
+        var before = Items.ToList();
+        if (await Task.Run(() => Try(library.List)) is not { } kept) { return; }
         _isLoaded = true;
-        var kept = await Task.Run(() => Try(library.List)) ?? [];
-        // One that was kept in the meantime is there already.
-        foreach (var one in kept.Where(k => Items.All(i => i.Kept.Path != k.Path))) { Items.Add(new KeptCaptureViewModel(one)); }
-        OnPropertyChanged(nameof(IsEmpty));
+        foreach (var gone in before.Where(i => kept.All(k => k.Path != i.Kept.Path))) { Remove(gone); }
+        foreach (var one in kept.Where(k => !_deleted.Contains(k.Path) && Items.All(i => i.Kept.Path != k.Path)))
+        {
+            var at = Items.TakeWhile(i => i.Kept.Header.TriggerTicks >= one.Header.TriggerTicks).Count();
+            Items.Insert(at, new KeptCaptureViewModel(one));
+        }
+
+        TellCount();
     }
 
     [RelayCommand(CanExecute = nameof(CanKeep))]
     private async Task Keep()
     {
         Error = string.Empty;
-        if (capture.Shown is not { } shown) { return; }
-        await Load();
+        if (!CanKeep || capture.Shown is not { } shown) { return; }
+        if (!_isLoaded) { await Load(); }
         if (await Task.Run(() => Try(() => library.Keep(shown))) is not { } kept)
         {
             Error = "The capture could not be kept. Make space on the disk, or export it to a file.";
             return;
         }
 
-        Items.Insert(0, new KeptCaptureViewModel(kept));
-        OnPropertyChanged(nameof(IsEmpty));
+        var row = new KeptCaptureViewModel(kept);
+        Items.Insert(0, row);
+        _lastKept = (shown.Capture, row);
+        TellCount();
+        OnShownChanged();
     }
 
     [RelayCommand]
@@ -127,12 +148,29 @@ public sealed partial class KeptCapturesViewModel(
             return;
         }
 
+        _deleted.Add(item.Kept.Path);
+        Remove(item);
+        TellCount();
+    }
+
+    /// <summary>A capture is not in the folder any more. When it still shows, the user can keep it again.</summary>
+    private void Remove(KeptCaptureViewModel item)
+    {
         Items.Remove(item);
+        if (_lastKept?.Row == item) { _lastKept = null; }
+        if (Opened == item)
+        {
+            Opened = null;
+            capture.IsKept = false;
+        }
+
+        OnShownChanged();
+    }
+
+    private void TellCount()
+    {
+        HasAny = Items.Count > 0;
         OnPropertyChanged(nameof(IsEmpty));
-        if (Opened != item) { return; }
-        // It still shows, and the user can keep it again.
-        Opened = null;
-        capture.IsKept = false;
     }
 
     [RelayCommand(CanExecute = nameof(CanExport))]
@@ -145,6 +183,7 @@ public sealed partial class KeptCapturesViewModel(
     /// <summary>The view shows another capture, or none.</summary>
     internal void OnShownChanged()
     {
+        OnPropertyChanged(nameof(IsShownKept));
         KeepCommand.NotifyCanExecuteChanged();
         ExportCommand.NotifyCanExecuteChanged();
     }

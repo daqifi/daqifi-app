@@ -74,12 +74,15 @@
                            FontSize="{DynamicResource FontSizeFootnote}"
                            Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
 
-                <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,8,0,0">
-                    <Button Theme="{StaticResource DangerPillButton}" Content="Delete"
+                <!-- The question of the first push on Delete can be long. -->
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" Margin="0,8,0,0">
+                    <Button Theme="{StaticResource DangerPillButton}" Content="{Binding DeleteText}"
                             IsVisible="{Binding IsEditing}"
                             AutomationProperties.AutomationId="MathDelete"
-                            Command="{Binding DeleteCommand}" Click="OnEditorDone"/>
-                    <Button Grid.Column="2" Theme="{StaticResource AccentPillButton}" Content="Save"
+                            Command="{Binding DeleteCommand}" Click="OnDeleteClick"/>
+                    <Button Grid.Column="2" Theme="{StaticResource PillButton}" Content="Cancel"
+                            IsVisible="{Binding !IsAskingDelete}" Click="OnEditorDone"/>
+                    <Button Grid.Column="3" IsVisible="{Binding !IsAskingDelete}" Theme="{StaticResource AccentPillButton}" Content="Save"
                             AutomationProperties.AutomationId="MathSave" IsDefault="True"
                             Command="{Binding SaveCommand}" Click="OnEditorDone"/>
                 </Grid>
@@ -131,7 +134,7 @@
                                 <Button Classes="mathRow" Padding="14,7,2,7"
                                         Command="{Binding $parent[ItemsControl].((lab:MathChannelsViewModel)DataContext).ToggleVisibleCommand}"
                                         CommandParameter="{Binding}"
-                                        AutomationProperties.Name="{Binding Name}"
+                                        AutomationProperties.Name="{Binding ToolTipText}"
                                         ToolTip.Tip="{Binding ToolTipText}">
                                     <Grid ColumnDefinitions="Auto,*,Auto">
                                         <Rectangle Width="3" Height="34" Fill="{Binding Color}" Margin="0,0,10,0"

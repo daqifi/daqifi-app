@@ -186,7 +186,7 @@ internal static partial class HeadlessBench
         const int rate = LabMaximumRateHz, seconds = 20, count = LabChannels * rate * seconds;
         using var engine = new SignalLabEngine();
         var samples = Enumerable.Range(0, LabChannels).Select(c => new SignalKey(ScriptedSerial, $"AI{c}")).ToArray();
-        foreach (var key in samples) { engine.Add(new SpectrumTask(key, new(), samples.Length)); }
+        foreach (var key in samples) { engine.Add(new SpectrumTask(key, new())); }
         var feed = new DataSample[LabChannels * 64];
         for (var i = 0; i < feed.Length; i++)
         {

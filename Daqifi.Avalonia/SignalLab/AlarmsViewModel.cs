@@ -19,7 +19,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     private int _seen;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsOn), nameof(Limit), nameof(Title), nameof(ToolTipText))]
+    [NotifyPropertyChangedFor(nameof(IsOn), nameof(Limit), nameof(Title), nameof(ToolTipText), nameof(Row), nameof(RowName))]
     private AlarmDefinition _definition = definition;
 
     [ObservableProperty]
@@ -28,8 +28,13 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
 
     /// <summary>The signal that it looks at, or null while the channel is off.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Name), nameof(Color), nameof(Limit), nameof(IsWaiting), nameof(Title), nameof(ToolTipText))]
+    [NotifyPropertyChangedFor(nameof(Name), nameof(Color), nameof(Limit), nameof(IsWaiting), nameof(Title), nameof(ToolTipText), nameof(Row), nameof(RowName))]
     private LabSignal? _signal;
+
+    /// <summary>An error stopped it, so it looks at nothing.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ToolTipText), nameof(Row), nameof(RowName))]
+    private bool _hasFailed;
 
     public bool IsOn => Definition.IsOn;
 
@@ -44,6 +49,15 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
 
     /// <summary><see cref="Limit"/> in a sentence. The unit keeps its capitals.</summary>
     public string LimitInText => char.ToLowerInvariant(Limit[0]) + Limit[1..];
+
+    /// <summary>Why it looks at nothing now, or an empty text.</summary>
+    private string WhyNot => !IsOn ? "off" : IsWaiting ? "channel off" : HasFailed ? "stopped by an error" : string.Empty;
+
+    /// <summary>The second line of its row. The text says what the dim icon says.</summary>
+    public string Row => WhyNot.Length == 0 ? Limit : $"{Limit}  ·  {WhyNot}";
+
+    /// <summary>The row for a screen reader.</summary>
+    public string RowName => $"Alarm: {Name} {LimitInText}, {(WhyNot.Length == 0 ? "on" : WhyNot)}";
 
     public bool IsActive => State.IsActive;
 
@@ -69,7 +83,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     }
 
     public string ToolTipText => $"Alarm: {Name} {LimitInText}\n"
-        + (IsWaiting ? "It waits: the channel is off." : IsOn ? "Click to turn it off" : "It is off. Click to turn it on");
+        + (HasFailed ? "It stopped because of an error. Turn it off and on again." : IsWaiting ? "It waits: the channel is off." : IsOn ? "Click to turn it off" : "It is off. Click to turn it on");
 
     internal AlarmTask? Task { get; set; }
 
@@ -177,6 +191,13 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     [ObservableProperty]
     private bool _isEditing;
 
+    /// <summary>The first push on Delete asks, the second one deletes.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DeleteText))]
+    private bool _isAskingDelete;
+
+    public string DeleteText => IsAskingDelete ? "Delete it?" : "Delete";
+
     public bool HasEditError => EditError.Length > 0;
 
     public void Load(IEnumerable<AlarmDefinition> definitions)
@@ -208,9 +229,26 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
         }
     }
 
-    /// <summary>Looks if a signal has another key: the start of a run gives one after the user renamed the channel.</summary>
-    public void CheckKeys()
+    /// <summary>How many alarms look at a signal.</summary>
+    internal int CountOf(SignalKey signal) => Alarms.Count(a => a.Definition.Signal == signal);
+
+    /// <summary>The user deleted a math channel. Nobody could turn on the signal of its alarms again.</summary>
+    internal void DeleteOf(SignalKey signal)
     {
+        foreach (var alarm in Alarms.Where(a => a.Definition.Signal == signal).ToList())
+        {
+            Drop(alarm);
+            Alarms.Remove(alarm);
+        }
+    }
+
+    /// <summary>
+    /// Looks if a signal has another key: the start of a run gives one after the user renamed the channel. And if an
+    /// error stopped an alarm, which the user must know.
+    /// </summary>
+    public void CheckTasks()
+    {
+        foreach (var alarm in Alarms) { alarm.HasFailed = alarm.Task is { HasFailed: true }; }
         if (Alarms.Any(a => a.Task is not null && a.TaskKey != a.Signal?.Key)) { Sync(); }
     }
 
@@ -237,7 +275,7 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     public void BeginAdd(LabSignal? signal = null)
     {
         _edited = null;
-        IsEditing = false;
+        IsEditing = IsAskingDelete = false;
         EditSignal = signal ?? Signals.FirstOrDefault();
         EditKind = KindChoices[0];
         EditLevel = EditHysteresis = string.Empty;
@@ -251,6 +289,7 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     {
         _edited = alarm;
         IsEditing = true;
+        IsAskingDelete = false;
         // Null while the channel is off. Then the alarm stays on its channel, unless the user chooses another one.
         EditSignal = alarm.Signal;
         EditKind = KindChoices.First(c => c.Value == alarm.Definition.Kind);
@@ -316,7 +355,13 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     [RelayCommand]
     private void Delete()
     {
-        IsEditorOpen = false;
+        if (_edited is not null && !IsAskingDelete)
+        {
+            IsAskingDelete = true;
+            return;
+        }
+
+        IsEditorOpen = IsAskingDelete = false;
         if (_edited is not { } alarm) { return; }
         _edited = null;
         Drop(alarm);
@@ -344,12 +389,6 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
         Signaling.Close(alarm);
         Closed?.Invoke(alarm);
         TellNotices();
-    }
-
-    [RelayCommand]
-    private void DismissAll()
-    {
-        foreach (var alarm in Notices.ToList()) { Dismiss(alarm); }
     }
 
     partial void OnEditLevelChanged(string value) => EditError = string.Empty;

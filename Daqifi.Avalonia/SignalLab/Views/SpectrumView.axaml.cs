@@ -14,6 +14,8 @@ public partial class SpectrumView : UserControl
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == BoundsProperty) { PeakList.IsVisible = Bounds.Width >= WidthForPeakList; }
+        if (change.Property != BoundsProperty) { return; }
+        PeakList.IsVisible = Bounds.Width >= WidthForPeakList;
+        HintBelow.IsVisible = !PeakList.IsVisible;
     }
 }

@@ -12,7 +12,7 @@
         <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
     </UserControl.Styles>
 
-    <Grid ColumnDefinitions="*,Auto">
+    <Grid ColumnDefinitions="*,Auto" RowDefinitions="*,Auto">
         <labviews:SpectrumPlot Frame="{Binding Frame}"
                                Trace="{Binding Signal.Color, FallbackValue={x:Null}}"
                                Unit="{Binding Unit}"
@@ -42,7 +42,14 @@
                    Classes="emptyBody" Margin="16,0"
                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
 
-        <Panel x:Name="PeakList" Grid.Column="1">
+        <!-- With no list of peaks, the hint is below the curve. -->
+        <Panel x:Name="HintBelow" Grid.Row="1">
+            <TextBlock Text="{Binding SlowHint}" TextWrapping="Wrap" TextAlignment="Center" Margin="12,0,12,8"
+                       IsVisible="{Binding SlowHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                       FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}"/>
+        </Panel>
+
+        <Panel x:Name="PeakList" Grid.Column="1" Grid.RowSpan="2">
             <Border BorderBrush="{DynamicResource BorderDim}" BorderThickness="1,0,0,0"
                     Width="190" Padding="14,10"
                     IsVisible="{Binding HasResult}">

@@ -184,7 +184,7 @@
                         <Panel DataContext="{Binding Capture}"
                                IsVisible="{Binding $parent[labviews:LabPanel].((lab:SignalLabViewModel)DataContext).IsCapture, FallbackValue=False}">
                             <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasResult}">
-                                <TextBlock Text="{Binding Status}" Classes="readoutLabel"/>
+                                <TextBlock Text="LENGTH" Classes="readoutLabel"/>
                                 <TextBlock Text="{Binding Duration}" Classes="readoutValue"/>
                             </StackPanel>
                         </Panel>

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Collections.Concurrent;
+using Avalonia.Media;
 using Daqifi.Desktop.Channel;
 using Daqifi.SignalLab;
 using Daqifi.SignalLab.Analysis;
@@ -222,6 +223,51 @@ public class SignalLabEngineTests
             var now = Stopwatch.GetTimestamp();
             if (_runs++ == 0) { NextAt = now + 2 * Stopwatch.Frequency; }
             else if (now >= NextAt) { _hasRunAfterTheWait = true; }
+        }
+    }
+
+    [Fact]
+    public void Task_ThatAnErrorStopped_SaysSo_AndTheOthersGoOn()
+    {
+        using var engine = new SignalLabEngine();
+        var tool = new BrokenTool(engine);
+        tool.Show(new LabSignal(new SignalKey(Serial, "AI0"), Brushes.Red, "V"));
+        var other = new WaitingTask();
+        engine.Add(other);
+
+        Eventually(() => tool.Task.HasFailed && other.Runs > 0);
+        tool.Refresh();
+        Assert.Equal("This tool stopped because of an error. Select it again to start it.", tool.Message);
+        Assert.Equal(1, tool.Task.Runs);
+    }
+
+    private sealed class BrokenTask : LabTask
+    {
+        private volatile int _runs;
+
+        public int Runs => _runs;
+
+        protected override void Run(SignalLabEngine engine)
+        {
+            _runs++;
+            throw new InvalidOperationException("This task always fails.");
+        }
+    }
+
+    private sealed class BrokenTool(SignalLabEngine engine) : LabToolViewModel(engine, () => 0)
+    {
+        public BrokenTask Task { get; } = new();
+
+        public override bool HasResult => false;
+
+        protected override string WhatItShows => "nothing";
+
+        protected override LabTask CreateTask(SignalKey key) => Task;
+
+        protected override bool Take(LabTask task, bool withNumbers) => false;
+
+        protected override void Clear()
+        {
         }
     }
 

@@ -200,8 +200,8 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
         var fastRms = frame.Peaks.Where(p => p.IsTooFast).Select(p => p.Rms).DefaultIfEmpty().Max();
         AcRms = LabFormat.Value(acRms, Unit, doubt: (slowRms * slowRms + fastRms * fastRms) / acRms);
         Dc = LabFormat.Value(frame.Dc, Unit, doubt: slowRms);
-        SlowHint = slowRms > 0 ? $"Use a longer length to measure what is below {LabFormat.Frequency(frame.LowestHz, frame.BinWidthHz)}."
-            : fastRms > 0 ? $"Use a longer length to measure what is above {LabFormat.Frequency(frame.HighestHz, frame.BinWidthHz)}."
+        SlowHint = slowRms > 0 ? $"Use more samples in a frame to measure what is below {LabFormat.Frequency(frame.LowestHz, frame.BinWidthHz)}."
+            : fastRms > 0 ? $"Use more samples in a frame to measure what is above {LabFormat.Frequency(frame.HighestHz, frame.BinWidthHz)}."
             : string.Empty;
         for (var i = 0; i < frame.Peaks.Count; i++)
         {
