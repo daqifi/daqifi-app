@@ -19,6 +19,7 @@
             <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
             <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
             <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="labviews:EnterKey.Applies" Value="True"/>
         </Style>
         <Style Selector="TextBlock.number">
             <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>

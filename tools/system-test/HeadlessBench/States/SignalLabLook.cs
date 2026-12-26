@@ -319,6 +319,9 @@ internal static partial class HeadlessBench
             form.Show();
             PumpFor(TimeSpan.FromMilliseconds(300));
             Capture(form, "lab-phone-alarm-editor");
+            var rows = RowsOfTheLists(form);
+            Step(1, "LAB-LOOK", "phone-alarm-lists", rows.Count == 2 && rows.All(h => h >= 44),
+                $"the rows of the {rows.Count} lists are {string.Join(", ", rows)} high", null, 0);
             alarms.SaveCommand.Execute(null);
             PumpFor(TimeSpan.FromMilliseconds(300));
             Capture(form, "lab-phone-alarm-list");
@@ -725,8 +728,8 @@ internal static partial class HeadlessBench
         PumpFor(TimeSpan.FromMilliseconds(300));
         Capture(main, $"lab-16-recorded-limits-empty-{id}");
         var clock = Stopwatch.StartNew();
-        lab.Limits.LevelText = "3.3";
-        lab.Limits.HysteresisText = "0.2";
+        TypeAndEnter(main, "Level of the limit", "3.3");
+        TypeAndEnter(main, "Hysteresis of the limit", "0.2");
         var isDone = PumpUntil(() => lab.Limits.HasRows && !lab.IsBusy, TimeSpan.FromSeconds(30));
         var search = clock.ElapsedMilliseconds;
         lab.Limits.Selected = lab.Limits.Rows.ElementAtOrDefault(3);
@@ -736,6 +739,32 @@ internal static partial class HeadlessBench
         var count = lab.Limits.HasRows ? double.Parse(lab.Limits.Count, System.Globalization.NumberStyles.Number) : 0;
         Step(1, "LAB-LOOK", $"recorded-limits-{id}", isDone && Math.Abs(count - expected) <= 2 && lab.MarkerTo > lab.MarkerAt,
             $"{lab.Limits.Count} of about {expected:F0}, {lab.Limits.Total} in all, {lab.Limits.Farthest}; the search took {search} ms", shot, 0);
+    }
+
+    /// <summary>What a person does: a tap on the box, the number, and Enter. The focus stays in the box.</summary>
+    private static void TypeAndEnter(Window window, string box, string text)
+    {
+        window.GetVisualDescendants().OfType<TextBox>().First(t => t.IsEffectivelyVisible && AutomationProperties.GetName(t) == box).Focus();
+        Pump();
+        window.KeyTextInput(text);
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        Pump();
+    }
+
+    /// <summary>The height of a row of each list that opens.</summary>
+    private static List<double> RowsOfTheLists(Window window)
+    {
+        var rows = new List<double>();
+        foreach (var list in window.GetVisualDescendants().OfType<ComboBox>().Where(c => c.IsEffectivelyVisible).ToList())
+        {
+            list.IsDropDownOpen = true;
+            PumpFor(TimeSpan.FromMilliseconds(200));
+            rows.Add(list.ContainerFromIndex(0)?.Bounds.Height ?? 0);
+            list.IsDropDownOpen = false;
+            Pump();
+        }
+
+        return rows;
     }
 
     /// <summary>The same in the session viewer of the phone. The lab takes the place of the plot.</summary>
@@ -768,12 +797,16 @@ internal static partial class HeadlessBench
             PumpFor(TimeSpan.FromMilliseconds(300));
             Capture(host, $"lab-phone-recorded-triggers-{session.ID}");
             viewer.Lab.IsLimits = true;
-            viewer.Lab.Limits.LevelText = "3.3";
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            if (viewer.Lab.Limits.LevelText.Length == 0) { TypeAndEnter(host, "Level of the limit", "3.3"); }
             isDone &= PumpUntil(() => viewer.Lab.Limits.HasRows && !viewer.Lab.IsBusy, TimeSpan.FromSeconds(30));
             PumpFor(TimeSpan.FromMilliseconds(300));
             Capture(host, $"lab-phone-recorded-limits-{session.ID}");
             var row = host.GetVisualDescendants().OfType<ListBoxItem>().First(i => i.DataContext is LimitRow).Bounds.Height;
             Step(1, "LAB-LOOK", $"phone-recorded-limits-{session.ID}", isDone && row >= 44, $"a row is {row:F0} high", null, 0);
+            var rows = RowsOfTheLists(host);
+            Step(1, "LAB-LOOK", $"phone-recorded-lists-{session.ID}", rows.Count > 1 && rows.All(h => h >= 44),
+                $"the rows of the {rows.Count} lists are {string.Join(", ", rows)} high", null, 0);
             viewer.Lab.IsSpectrum = true;
             Step(1, "LAB-LOOK", $"phone-recorded-{session.ID}", isDone && isWhole && peak.StartsWith("29.5", StringComparison.Ordinal),
                 $"{range}; the largest peak is at {peak}", shot, 0);
