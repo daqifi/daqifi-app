@@ -14,20 +14,43 @@ public sealed record LabChoice<T>(T Value, string Label, string Hint = "")
     public override string ToString() => Label;
 }
 
-/// <summary>A signal that the lab can show: a live analog channel.</summary>
-public sealed class LabSignal(IChannel channel)
+/// <summary>A signal that the lab can show: a live analog channel, or a math channel.</summary>
+public sealed class LabSignal
 {
-    public IChannel Channel { get; } = channel;
+    private readonly Func<SignalKey> _key;
+    private readonly Func<string> _name;
+    private readonly Func<string> _unit;
+
+    public LabSignal(IChannel channel)
+    {
+        Source = channel;
+        _key = () => SignalKey.Of(channel);
+        _name = () => channel.Name;
+        // Volts, or nothing when a scale expression makes something else of them.
+        _unit = () => channel.AppliesScaling ? string.Empty : "V";
+        Color = channel.ChannelColorBrush;
+    }
+
+    internal LabSignal(MathChannelViewModel channel, MathTask task)
+    {
+        Source = task;
+        _key = () => task.Output;
+        _name = () => channel.Name;
+        _unit = () => string.Empty;
+        Color = channel.Color;
+    }
+
+    /// <summary>What the signal is made from. The same source is the same signal.</summary>
+    public object Source { get; }
 
     /// <summary>The key of its samples. It can change at the start of a run, after the user gave the channel a new name.</summary>
-    public SignalKey Key => SignalKey.Of(Channel);
+    public SignalKey Key => _key();
 
-    public string Name => Channel.Name;
+    public string Name => _name();
 
-    public IBrush Color => Channel.ChannelColorBrush;
+    public IBrush Color { get; }
 
-    /// <summary>Volts, or nothing when a scale expression makes something else of them.</summary>
-    public string Unit => Channel.AppliesScaling ? string.Empty : "V";
+    public string Unit => _unit();
 }
 
 /// <summary>One line of the list of peaks.</summary>
@@ -54,14 +77,41 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     internal const long ReadoutIntervalMs = 200;
 
     private readonly Func<long> _nowMs;
+    private readonly SignalLabSettingsStore? _store;
+    private IReadOnlyList<IChannel> _channels = [];
     private SpectrumTask? _spectrum;
     private SpectrumFrame? _readFrame;
     private long _nextReadoutAt;
 
-    public SignalLabViewModel(SignalLabEngine engine, Func<long>? nowMs = null)
+    /// <param name="engine">The engine that gets the samples of the app.</param>
+    /// <param name="traces">The live graph, for the math channels.</param>
+    /// <param name="store">Where the settings are kept, or null to keep nothing.</param>
+    /// <param name="nowMs">A clock, for tests.</param>
+    public SignalLabViewModel(
+        SignalLabEngine engine, IMathTraces? traces = null, SignalLabSettingsStore? store = null, Func<long>? nowMs = null)
     {
         Engine = engine;
         _nowMs = nowMs ?? (() => Environment.TickCount64);
+        Math = new MathChannelsViewModel(engine, traces);
+        if (store is not null)
+        {
+            var settings = store.Load();
+            Window = WindowChoices.FirstOrDefault(c => c.Value == settings.Window, Window);
+            Length = LengthChoices.FirstOrDefault(c => c.Value == settings.Length, Length);
+            Averaging = AveragingChoices.FirstOrDefault(c => c.Value == (settings.Averaging, settings.AverageFrames), Averaging);
+            IsDecibels = settings.IsDecibels;
+            IsLogFrequency = settings.IsLogFrequency;
+            IsOpen = settings.IsOpen;
+            Math.Load(settings.Math);
+        }
+
+        // After the load, which must not write the file again.
+        _store = store;
+        Math.Changed += () =>
+        {
+            SyncSignals();
+            Save();
+        };
     }
 
     public static IReadOnlyList<LabChoice<WindowKind>> WindowChoices { get; } =
@@ -85,6 +135,8 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     ];
 
     public SignalLabEngine Engine { get; }
+
+    public MathChannelsViewModel Math { get; }
 
     /// <summary>The analog channels that are on.</summary>
     public ObservableCollection<LabSignal> Signals { get; } = [];
@@ -112,6 +164,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
 
     /// <summary>Decibels, or volts from zero up.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ValueScale))]
     private bool _isDecibels = true;
 
     [ObservableProperty]
@@ -144,6 +197,9 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _dc = string.Empty;
 
+    /// <summary>The name of the scale that shows now, for the phone's one button.</summary>
+    public string ValueScale => IsDecibels ? "dB" : "LINEAR";
+
     /// <summary>What to do when a part of the signal is too slow for the frame, or an empty text.</summary>
     [ObservableProperty]
     private string _slowHint = string.Empty;
@@ -157,14 +213,37 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     /// <summary>The channels that are on now. The selection stays on its channel while that is one of them.</summary>
     public void SetChannels(IEnumerable<IChannel> channels)
     {
-        var analog = channels.Where(c => c.IsAnalog).ToList();
-        if (analog.SequenceEqual(Signals.Select(s => s.Channel))) { return; }
-        var selected = SelectedSignal?.Channel;
-        var signals = analog.Select(c => new LabSignal(c)).ToList();
-        Signals.Clear();
-        foreach (var signal in signals) { Signals.Add(signal); }
-        SelectedSignal = signals.FirstOrDefault(s => ReferenceEquals(s.Channel, selected)) ?? signals.FirstOrDefault();
+        _channels = [.. channels];
+        Math.SetChannels(_channels);
     }
+
+    private void SyncSignals()
+    {
+        var wanted = _channels.Where(c => c.IsAnalog).Select(c => new LabSignal(c))
+            .Concat(Math.Channels.Where(m => m.Task is not null).Select(m => new LabSignal(m, m.Task!))).ToList();
+        // One at a time, not a new list: the box that shows them would lose its selection, and with it the spectrum.
+        for (var i = Signals.Count - 1; i >= 0; i--)
+        {
+            if (wanted.All(w => w.Source != Signals[i].Source)) { Signals.RemoveAt(i); }
+        }
+
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            var at = Signals.ToList().FindIndex(s => s.Source == wanted[i].Source);
+            if (at < 0) { Signals.Insert(i, wanted[i]); }
+            else if (at != i) { Signals.Move(at, i); }
+        }
+
+        if (SelectedSignal is null || !Signals.Contains(SelectedSignal)) { SelectedSignal = Signals.FirstOrDefault(); }
+    }
+
+    private void Save() => _store?.Save(new SignalLabSettings
+    {
+        IsOpen = IsOpen, Window = Window.Value, Length = Length.Value,
+        Averaging = Averaging.Value.Mode, AverageFrames = Averaging.Value.Frames,
+        IsDecibels = IsDecibels, IsLogFrequency = IsLogFrequency,
+        Math = [.. Math.Channels.Select(c => c.Definition)],
+    });
 
     /// <summary>Takes the newest result of the worker thread. On the UI thread, while the panel shows.</summary>
     public void Refresh()
@@ -202,21 +281,34 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ToggleOpen() => IsOpen = !IsOpen;
 
+    [RelayCommand]
+    private void ToggleDecibels() => IsDecibels = !IsDecibels;
+
     public void Dispose()
     {
         if (_spectrum is not null) { Engine.Remove(_spectrum); }
         _spectrum = null;
     }
 
-    partial void OnIsOpenChanged(bool value) => Restart();
+    partial void OnIsOpenChanged(bool value) => RestartAndSave();
 
     partial void OnSelectedSignalChanged(LabSignal? value) => Restart();
 
-    partial void OnWindowChanged(LabChoice<WindowKind> value) => Restart();
+    partial void OnWindowChanged(LabChoice<WindowKind> value) => RestartAndSave();
 
-    partial void OnLengthChanged(LabChoice<int> value) => Restart();
+    partial void OnLengthChanged(LabChoice<int> value) => RestartAndSave();
 
-    partial void OnAveragingChanged(LabChoice<(SpectrumAveraging Mode, int Frames)> value) => Restart();
+    partial void OnAveragingChanged(LabChoice<(SpectrumAveraging Mode, int Frames)> value) => RestartAndSave();
+
+    partial void OnIsDecibelsChanged(bool value) => Save();
+
+    partial void OnIsLogFrequencyChanged(bool value) => Save();
+
+    private void RestartAndSave()
+    {
+        Restart();
+        Save();
+    }
 
     private void Restart(bool isNewRun = false)
     {

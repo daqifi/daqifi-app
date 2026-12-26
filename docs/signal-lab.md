@@ -50,6 +50,8 @@ Four rules hold the design together:
 - A name means the value after the scale expression of that channel: what the graph shows.
 - All the inputs of one math channel are on one device. Two devices have two clocks, and a difference
   between them would look correct and be wrong.
+- A math channel stays on its device while that one has a channel on. The editor has a box for the device
+  when there are two or more.
 - **A math channel is not recorded.** The recording keeps the real channels, and the app can compute the
   math channel again from them. A wrong formula can then be corrected after the test. The UI says this.
 

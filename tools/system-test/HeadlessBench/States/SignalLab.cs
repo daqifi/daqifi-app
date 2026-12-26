@@ -10,7 +10,7 @@ using DesktopApp = Daqifi.Desktop.App;
 
 // --scripted signal-lab: no board. A ScriptedDevice sends 16 channels at 1 kHz from its own thread,
 // through the sample path of a real device, and the app records it. The same input is recorded two
-// times: with the signal lab closed, and with its spectrum open. The two recordings must be equal, and
+// times: with the signal lab closed, and with its spectrum open and a math channel on. The two recordings must be equal, and
 // the lab must stay inside the limits of docs/signal-lab.md.
 
 internal static partial class HeadlessBench
@@ -46,6 +46,9 @@ internal static partial class HeadlessBench
             RecordLabLoad(main, shell, device, channels, 3, null);
             var closed = RecordLabLoad(main, shell, device, channels, seconds, null);
             lab.IsOpen = true;
+            lab.Math.BeginAdd();
+            lab.Math.EditFormula = "AI0 - AI1";
+            lab.Math.SaveCommand.Execute(null);
             var open = RecordLabLoad(main, shell, device, channels, seconds, "t1-signal-lab");
 
             Step(1, "LAB-LOAD", "limits",
@@ -57,6 +60,11 @@ internal static partial class HeadlessBench
                 $"worker {open.WorkerShare:P1} of one core; plot redraws {closed.RedrawsPerSecond:F1}/s closed, {open.RedrawsPerSecond:F1}/s open; " +
                 $"longest frame on the device thread {closed.LongestPushMs:F1} ms closed, {open.LongestPushMs:F1} ms open",
                 open.Shot, open.Seconds);
+
+            // The math channel has a value for each frame, and only the device's channels are in the recording.
+            var math = lab.Math.Channels[0].Task!;
+            Step(1, "LAB-LOAD", "math", math.Computed == open.Frames && math.Rejected == 0,
+                $"{math.Computed} values of AI0 - AI1 for {open.Frames} frames", null, 0);
 
             var difference = CompareRecordings(closed.SessionId, open.SessionId, Math.Min(closed.Frames, open.Frames), out var compared);
             Step(1, "LAB-LOAD", "recording", difference is null && compared > 0,
@@ -113,6 +121,52 @@ internal static partial class HeadlessBench
             $"longest block of {feed.Length} samples {longestMs:F2} ms", null, spent.TotalSeconds);
     }
 
+    /// <summary>Sends frames at <see cref="LabRateHz"/> from a thread of its own, as the reader of a device does.</summary>
+    private sealed class LabSender(ScriptedDevice device, IReadOnlyList<IChannel> channels, Func<int, long, double> value)
+    {
+        private Thread? _thread;
+        private volatile bool _stop;
+        private Exception? _fault;
+        private long _longest;
+
+        public long Frames { get; private set; }
+
+        public double LongestPushMs => _longest * 1000.0 / Stopwatch.Frequency;
+
+        public void Start()
+        {
+            _thread = new Thread(Run) { IsBackground = true, Name = "signal-lab sender" };
+            _thread.Start();
+        }
+
+        public void Stop()
+        {
+            _stop = true;
+            _thread?.Join(TimeSpan.FromSeconds(10));
+            if (_fault is not null) { throw new InvalidOperationException("the sender failed", _fault); }
+        }
+
+        private void Run()
+        {
+            try
+            {
+                var values = new double[channels.Count];
+                var startedAt = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Local);
+                var clock = Stopwatch.StartNew();
+                while (!_stop)
+                {
+                    if (Frames >= clock.Elapsed.TotalSeconds * LabRateHz) { Thread.Sleep(1); continue; }
+                    for (var c = 0; c < values.Length; c++) { values[c] = value(c, Frames); }
+                    var from = Stopwatch.GetTimestamp();
+                    device.PushFrame(channels, startedAt.AddTicks(Frames * TimeSpan.TicksPerSecond / LabRateHz), values);
+                    _longest = Math.Max(_longest, Stopwatch.GetTimestamp() - from);
+                    Frames++;
+                }
+            }
+            catch (Exception ex) { _fault = ex; }
+        }
+    }
+
     private static double LabValue(int channel, long frame)
     {
         // Each channel is a tone, its harmonics and some noise that is the same in each run.
@@ -133,30 +187,7 @@ internal static partial class HeadlessBench
         }
 
         var session = LoggingManager.Instance.Session.ID;
-        var stop = 0;
-        long frames = 0, longest = 0;
-        Exception? fault = null;
-        var sender = new Thread(() =>
-        {
-            try
-            {
-                var values = new double[channels.Length];
-                var startedAt = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Local);
-                var clock = Stopwatch.StartNew();
-                while (Volatile.Read(ref stop) == 0)
-                {
-                    if (frames >= clock.Elapsed.TotalSeconds * LabRateHz) { Thread.Sleep(1); continue; }
-                    for (var c = 0; c < values.Length; c++) { values[c] = LabValue(c, frames); }
-                    var from = Stopwatch.GetTimestamp();
-                    device.PushFrame(channels, startedAt.AddTicks(frames * TimeSpan.TicksPerSecond / LabRateHz), values);
-                    longest = Math.Max(longest, Stopwatch.GetTimestamp() - from);
-                    frames++;
-                }
-            }
-            catch (Exception ex) { fault = ex; }
-        })
-        { IsBackground = true, Name = "signal-lab sender" };
-
+        var sender = new LabSender(device, channels, LabValue);
         var redraws = 0;
         EventHandler countRedraw = (_, _) => redraws++;
 #pragma warning disable CS0618 // Updated is obsolete in OxyPlot 2.2 but still raised once per update.
@@ -189,19 +220,16 @@ internal static partial class HeadlessBench
         var elapsed = wall.Elapsed.TotalSeconds;
         var worker = (lab.Engine.BusyTime - busy).TotalSeconds / elapsed;
         var picture = shot is null ? null : Capture(main, shot);
-        Volatile.Write(ref stop, 1);
-        sender.Join(TimeSpan.FromSeconds(10));
+        sender.Stop();
 #pragma warning disable CS0618
         shell.Plotter.PlotModel.Updated -= countRedraw;
 #pragma warning restore CS0618
         lab.PropertyChanged -= countSpectrum;
-        if (fault is not null) { throw new InvalidOperationException("the sender failed", fault); }
-
         shell.IsLogging = false;
         PumpUntil(() => !LoggingManager.Instance.Active, TimeSpan.FromSeconds(20));
         PumpFor(TimeSpan.FromSeconds(1));
         work.Sort();
-        return new LabRun(frames, elapsed, longest * 1000.0 / Stopwatch.Frequency, redraws / elapsed, session, spectra / elapsed,
+        return new LabRun(sender.Frames, elapsed, sender.LongestPushMs, redraws / elapsed, session, spectra / elapsed,
             work.Count == 0 ? 0 : work[work.Count / 2], work.Sum() / 1000 / elapsed, worker, picture);
     }
 
