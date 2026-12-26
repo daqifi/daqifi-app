@@ -3,6 +3,7 @@ using Avalonia.Media;
 using Avalonia.Media.Immutable;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Channel;
 
 namespace Daqifi.SignalLab;
@@ -102,9 +103,10 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     /// <param name="store">Where the settings are kept, or null to keep nothing.</param>
     /// <param name="nowMs">A clock, for tests.</param>
     /// <param name="library">Where the captures are kept that the user keeps.</param>
+    /// <param name="signaler">The sound and the notification of an alarm, or null for what the platform registered.</param>
     public SignalLabViewModel(
         SignalLabEngine engine, IMathTraces? traces = null, SignalLabSettingsStore? store = null, Func<long>? nowMs = null,
-        CaptureLibrary? library = null)
+        CaptureLibrary? library = null, IAlarmSignaler? signaler = null)
     {
         Engine = engine;
         nowMs ??= () => Environment.TickCount64;
@@ -113,7 +115,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         Spectrum = new SpectrumViewModel(engine, settings, nowMs);
         Histogram = new HistogramViewModel(engine, settings, nowMs);
         Capture = new CaptureViewModel(engine, settings, nowMs, () => Signals, library ?? CaptureLibrary.CreateDefault());
-        Alarms = new AlarmsViewModel(engine, Signals);
+        Alarms = new AlarmsViewModel(engine, Signals, signaling: new AlarmSignalsViewModel(signaler ?? AlarmSignaler.Current, nowMs));
         Tool = settings.Tool;
         IsOpen = settings.IsOpen;
         Math.Load(settings.Math);
@@ -129,6 +131,9 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         };
         Math.Renamed += Alarms.Rename;
         Alarms.Changed += Save;
+        Alarms.Signaling.Changed += Save;
+        // This one can write it: the user took the permission for notifications away, and the system can say so at once.
+        Alarms.Signaling.Load(settings.AlarmSound, settings.AlarmNotification);
     }
 
     public static IReadOnlyList<LabToolChoice> ToolChoices { get; } =
@@ -229,6 +234,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         CaptureSamples = Capture.Samples.Value, PercentBefore = Capture.Before.Value,
         Math = [.. Math.Channels.Select(c => c.Definition)],
         Alarms = [.. Alarms.Alarms.Select(a => a.Definition)],
+        AlarmSound = Alarms.Signaling.IsSoundOn, AlarmNotification = Alarms.Signaling.IsNotificationOn,
     });
 
     /// <summary>Takes the newest result of the worker thread. On the UI thread, while the panel shows.</summary>
@@ -257,6 +263,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         foreach (var tool in Tools) { tool.Show(null); }
+        Alarms.Signaling.CloseAll();
     }
 
     partial void OnIsOpenChanged(bool value)

@@ -22,6 +22,8 @@ public sealed record SignalLabSettings
     public int PercentBefore { get; init; } = 25;
     public IReadOnlyList<MathDefinition> Math { get; init; } = [];
     public IReadOnlyList<AlarmDefinition> Alarms { get; init; } = [];
+    public bool AlarmSound { get; init; }
+    public bool AlarmNotification { get; init; }
 }
 
 /// <summary>Keeps <see cref="SignalLabSettings"/> in a file in the data folder.</summary>
