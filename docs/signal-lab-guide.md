@@ -1,0 +1,110 @@
+# Signal lab: user guide
+
+The signal lab answers questions about a signal while you measure it, and after the test: which frequencies
+are in it, how much noise it has, what happened at one moment, and how many times it was too high.
+
+![The spectrum below the live graph](images/signal-lab/spectrum.png)
+
+## Open it
+
+1. Connect a device and turn on one or more analog channels.
+2. Start the stream.
+3. Above the live graph, press the button with the curve (Signal lab).
+
+The lab opens below the graph. The box at its left selects the channel. The buttons beside it select the tool.
+On a phone the lab takes the place of the graph, and one box selects the tool.
+
+## Which tool for which question
+
+| Your question | Tool |
+| --- | --- |
+| Which frequencies are in the signal? Is there hum of 50 or 60 Hz? | Spectrum |
+| How much noise is there? What is the mean and the RMS value? | Histogram |
+| What did the signal do when it went through a level? | Capture |
+| How long is it from here to there? What is the difference? | Cursors |
+| What is the difference between two channels, or the power? | Math channel |
+| Tell me when the signal is too high. | Alarm |
+| How many times was it too high in this test? | Limits, in Logged Data |
+
+## Spectrum
+
+- The list at the right has the largest peaks, with their frequency and their height.
+- More **samples in a frame** (in the settings) show frequencies that are nearer to each other, and slower ones.
+  It takes more time to fill.
+- `< 0.7 Hz` in the list means: there is something slower than that. Use more samples in a frame to measure it.
+  `>` before a frequency means that it is too near to half of the sample rate: use a higher rate.
+- `dB` shows small and large peaks together. Press it for a linear scale.
+- Point at the curve to read one place. For the height of a peak use the list: it is more exact than the pointer.
+
+The window is in the settings of the spectrum:
+
+| Window | Use it for |
+| --- | --- |
+| Hann | Most signals |
+| Blackman-Harris | A small peak near a large one |
+| Flat top | The most exact height |
+| Rectangular | A signal that is 0 at both ends of the frame |
+
+A frequency above half of the sample rate shows at a wrong, lower place, and nothing in the samples tells you.
+When you are not sure, change the sample rate: a true peak stays where it is.
+
+## Histogram
+
+The bars show how often each value came in the last 1, 10 or 60 seconds. The white curve is what pure noise with
+the same mean and deviation looks like. Bars that leave the curve mean that there is more than noise.
+
+## Capture
+
+A capture is a picture of the signal around one moment, like the picture of an oscilloscope.
+
+1. Select **CAPTURE**. The app finds a level by itself: the middle of the signal.
+2. To set your own level, drag the line in the picture. The settings also have a box for it.
+3. Select what fires: an edge up, an edge down, above the level, or below it.
+4. The mode **Single** takes one picture and stops. **Normal** keeps the last picture until the next trigger.
+
+To keep a picture, press the bookmark and then **KEEP**. A kept capture is there again after a new start of the
+app. **CSV** writes it to a file.
+
+## Cursors
+
+Press the button with the ruler. Two lines come, and you can drag them. The app shows the time between them, the
+value at each one, the difference, the mean, the RMS value and the peak-to-peak value.
+On a long recording a number can start with `≈`: it is from a part of the samples. The app then reads all of them,
+and the `≈` goes away.
+
+## Math channels
+
+Press **+** beside **MATH** and write a formula with the names of the channels, for example `AI0 - AI1` or
+`AI0 * AI1 / 50`. The result is a line in the graph, and each tool can use it.
+
+- All the channels of one formula must be on one device. Two devices have two clocks.
+- A recording has the channels, and not the result.
+
+## Alarms
+
+Press **+** beside **ALARMS**, select the channel, and give a level. When the signal goes past it, a notice comes
+over the graph. It stays until you close it, and it says how far the signal went and how many times.
+
+The **hysteresis** stops an alarm that goes on and off because of noise: the value must come back by that much
+before the alarm ends. Two or three times the noise is a good start. The histogram shows how large the noise is.
+
+An alarm can also play a sound and show a notification of your computer or phone. Both are off until you turn
+them on beside **ALARMS**.
+
+## After the test: Logged Data
+
+Open a recording and press the same button above its plot. The lab looks at the part that the plot shows. Zoom in,
+and the numbers are of what you see. With cursors, they are of the part between them.
+
+- **CAPTURE** finds each trigger of the recording. The two arrows go from one to the next.
+- **LIMITS** lists each time that the signal was past a level: when, for how long, and how far. On a computer,
+  click on a row to see the place on the plot.
+
+![Each time that a recording was past a limit](images/signal-lab/limits.png)
+
+The lab shows a recording again as you left it.
+
+## How exact is it?
+
+See [how exact the numbers are](signal-lab-accuracy.md). In one line: the app adds an error that is much smaller than
+that of a converter, when the signal has some cycles in the frame.
