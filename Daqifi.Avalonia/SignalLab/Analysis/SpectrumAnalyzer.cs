@@ -146,11 +146,11 @@ public sealed class SpectrumAnalyzer
         while (count < MaximumPeaks)
         {
             var best = -1;
-            for (var k = 1; k < _power.Length - 1; k++)
+            for (var k = 1; k < _power.Length; k++)
             {
                 var power = _power[k];
                 if (power <= threshold || (best >= 0 && power <= _power[best])
-                    || power < _power[k - 1] || power <= _power[k + 1]) { continue; }
+                    || power < _power[k - 1] || (k + 1 < _power.Length && power <= _power[k + 1])) { continue; }
                 if (IsPartOfHigher(k, power, found[..count], halfLobe)) { continue; }
                 best = k;
             }
@@ -164,8 +164,10 @@ public sealed class SpectrumAnalyzer
         {
             var (bin, power) = found[i];
             // It still hides its own side lobes from the search, and the user must know that it is there.
-            peaks[i] = bin < _window.LowestBin
-                ? new SpectrumPeak(bin * _rate / Settings.Length, Math.Sqrt(power), IsTooSlow: true)
+            var isTooSlow = bin < _window.LowestBin;
+            var isTooFast = bin > _power.Length - 1 - _window.LowestBin;
+            peaks[i] = isTooSlow || isTooFast
+                ? new SpectrumPeak(bin * _rate / Settings.Length, Math.Sqrt(power), isTooSlow, isTooFast)
                 : Interpolate(bin);
         }
 

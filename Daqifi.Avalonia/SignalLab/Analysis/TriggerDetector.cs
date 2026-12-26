@@ -18,7 +18,8 @@ public enum TriggerKind
 /// <summary>Finds the sample where a signal does what the user waits for.</summary>
 /// <remarks>
 /// Noise makes a slow signal cross its level many times. So after an edge the signal must first go back
-/// past the level by <paramref name="hysteresis"/> before the next edge counts.
+/// past the level by <paramref name="hysteresis"/> before the next edge counts. A sample that is not a number
+/// changes nothing.
 /// </remarks>
 public sealed class TriggerDetector(TriggerKind kind, double level, double hysteresis)
 {
@@ -44,7 +45,7 @@ public sealed class TriggerDetector(TriggerKind kind, double level, double hyste
             }
             else if (_isArmed)
             {
-                if (above < 0) { continue; }
+                if (!(above >= 0)) { continue; }
                 _isArmed = false;
                 return i;
             }
