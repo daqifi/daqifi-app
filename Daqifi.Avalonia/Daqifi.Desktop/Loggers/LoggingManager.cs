@@ -1322,10 +1322,11 @@ public partial class LoggingManager : ObservableObject
         // GROUP BY query, then UPDATEd. Subsequent loads pay no cost.
         BackfillMissingSampleCounts(context);
 
+        var chunked = SampleChunkStore.ReadSessionIds(context);
         var sessions = context.Sessions
             .AsNoTracking()
             .Include(session => session.DeviceMetadata)
-            .Where(session => context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
+            .Where(session => chunked.Contains(session.ID) || context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
             .OrderBy(session => session.ID)
             .ToList();
         SetDurations(context, sessions);
@@ -1346,12 +1347,14 @@ public partial class LoggingManager : ObservableObject
     {
         try
         {
+            // A recording of SampleChunkStore is not empty. If one comes after this read, the store refuses the delete.
+            var chunked = SampleChunkStore.ReadSessionIds(context);
             var ended = RecordingsWithNoWriter(context, context.Sessions
-                .Where(s => !context.Samples.Any(sample => sample.LoggingSessionID == s.ID)));
+                .Where(s => !chunked.Contains(s.ID) && !context.Samples.Any(sample => sample.LoggingSessionID == s.ID)));
             if (ended.Count == 0) { return; }
 
             context.Sessions
-                .Where(s => ended.Contains(s.RecordingId)
+                .Where(s => ended.Contains(s.RecordingId) && !chunked.Contains(s.ID)
                             && !context.Samples.Any(sample => sample.LoggingSessionID == s.ID))
                 .ExecuteDelete();
         }
@@ -1464,10 +1467,11 @@ public partial class LoggingManager : ObservableObject
     {
         using var context = _loggingContext.CreateDbContext();
         BackfillMissingSampleCounts(context);
+        var chunked = SampleChunkStore.ReadSessionIds(context);
         var sessions = context.Sessions
             .AsNoTracking()
             .Include(session => session.DeviceMetadata)
-            .Where(session => context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
+            .Where(session => chunked.Contains(session.ID) || context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
             .OrderBy(session => session.ID)
             .ToList();
         SetDurations(context, sessions);
@@ -1510,8 +1514,12 @@ public partial class LoggingManager : ObservableObject
         }
 
         long lowest = DateTime.MinValue.Ticks, highest = DateTime.MaxValue.Ticks;
+        var chunked = SampleChunkStore.ReadTotals(context.Database.GetDbConnection(), sessionIds.Count == 1 ? sessionIds.First() : null)
+            .Where(session => sessionIds.Contains(session.Key))
+            .ToDictionary(session => session.Key, session => TimeSpan.FromTicks(session.Value.LastTicks - session.Value.FirstTicks));
+        var inRows = sessionIds.Where(id => !chunked.ContainsKey(id)).ToList();
         return context.Sessions
-            .Where(session => sessionIds.Contains(session.ID))
+            .Where(session => inRows.Contains(session.ID))
             .Select(session => new
             {
                 session.ID,
@@ -1524,7 +1532,9 @@ public partial class LoggingManager : ObservableObject
             })
             .AsEnumerable()
             .Where(b => b.First.HasValue && b.Last.HasValue)
-            .ToDictionary(b => b.ID, b => TimeSpan.FromTicks(b.Last!.Value - b.First!.Value));
+            .Select(b => KeyValuePair.Create(b.ID, TimeSpan.FromTicks(b.Last!.Value - b.First!.Value)))
+            .Concat(chunked)
+            .ToDictionary();
     }
 
     /// <summary>An import removed this session, because the new session has all its samples (#1209). On the UI thread.</summary>
@@ -1673,7 +1683,7 @@ public partial class LoggingManager : ObservableObject
             long? gapCount = gaps?.Gaps;
             var missingSeconds = gaps?.Time.TotalSeconds;
             using var context = _loggingContext.CreateDbContext();
-            var count = context.Samples.LongCount(s => s.LoggingSessionID == session.ID);
+            var count = SampleChunkStore.CountSamples(context, session.ID);
 
             // A plain UPDATE, not SaveChanges. SaveChanges reads a row back ("RETURNING"), and then the
             // library does not wait when the commit finds the database locked: the save failed at once
@@ -1712,7 +1722,9 @@ public partial class LoggingManager : ObservableObject
             // million-sample sessions, so it never runs in production.
             if (Daqifi.Desktop.Common.AppDataPaths.IsTestMode)
             {
-                var distinctPositions = context.Samples
+                context.Database.OpenConnection();
+                using var chunked = ChunkedSession.TryOpen(context.Database.GetDbConnection(), session.ID);
+                var distinctPositions = chunked?.CountPositions() ?? context.Samples
                     .Where(s => s.LoggingSessionID == session.ID)
                     .Select(s => new { s.TimestampTicks, s.DeviceName, s.DeviceSerialNo, s.ChannelName })
                     .Distinct()
@@ -1760,8 +1772,19 @@ public partial class LoggingManager : ObservableObject
     {
         try
         {
-            var ended = RecordingsWithNoWriter(context, context.Sessions.Where(s => s.SampleCount == null));
+            // An older build finds no rows for a recording of SampleChunkStore, so it can have saved a count of 0.
+            var chunked = SampleChunkStore.ReadSessionIds(context);
+            var ended = RecordingsWithNoWriter(
+                context, context.Sessions.Where(s => s.SampleCount == null || (s.SampleCount == 0 && chunked.Contains(s.ID))));
             if (ended.Count == 0) { return; }
+
+            foreach (var (id, totals) in SampleChunkStore.ReadTotals(context.Database.GetDbConnection()))
+            {
+                context.Sessions
+                    .Where(s => s.ID == id && ended.Contains(s.RecordingId) && (s.SampleCount == null || s.SampleCount == 0)
+                                && s.Status != SessionStatus.Importing)
+                    .ExecuteUpdate(setters => setters.SetProperty(s => s.SampleCount, (long?)totals.Rows));
+            }
 
             // One UPDATE that counts and writes together, and only while the row still has no count
             // and no import owns it. A count that another writer saved after the read above stays.
@@ -1858,6 +1881,9 @@ public partial class LoggingManager : ObservableObject
         {
             using var context = _loggingContext.CreateDbContext();
             using var transaction = context.Database.BeginTransaction();
+
+            // Before the session row, which is kept while the recording has chunks. Without the commit, they stay.
+            SampleChunkStore.Delete(context.Database.GetDbConnection(), session.ID);
 
             // The check and the delete are one statement. SQL never finds a missing identity equal.
             if (context.Database.ExecuteSql(
