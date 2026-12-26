@@ -43,6 +43,25 @@ public sealed class SignalLabViewModelTests : IDisposable
         Assert.False(_engine.IsCollecting);
     }
 
+    [Fact]
+    public void Alarm_GoesWithItsMathChannel_WhenThatGetsAnotherName()
+    {
+        _lab.SetChannels(_channels);
+        _lab.Math.BeginAdd();
+        _lab.Math.EditFormula = "AI0 - AI1";
+        _lab.Math.SaveCommand.Execute(null);
+        _lab.Alarms.BeginAdd(_lab.Signals.Single(s => s.Name == "M1"));
+        _lab.Alarms.EditLevel = "3";
+        _lab.Alarms.SaveCommand.Execute(null);
+
+        _lab.Math.BeginEdit(_lab.Math.Channels[0]);
+        _lab.Math.EditName = "Power";
+        _lab.Math.SaveCommand.Execute(null);
+        var alarm = Assert.Single(_lab.Alarms.Alarms);
+        Assert.Equal(("Power", false), (alarm.Name, alarm.IsWaiting));
+        Assert.NotNull(alarm.Task);
+    }
+
     /// <summary>The capture has all the channels of the device, so it starts again when one goes on or off.</summary>
     [Fact]
     public void Capture_FollowsTheChannels()
@@ -70,6 +89,57 @@ public sealed class SignalLabViewModelTests : IDisposable
             return _lab.Capture.Capture is not null;
         }, TimeSpan.FromSeconds(10)));
         Assert.Equal(3, _lab.Capture.Capture!.Traces.Count);
+    }
+
+    /// <summary>
+    /// The stream stops while the last sample still waits for the worker thread. That sample makes the value
+    /// that is past the limit. The alarm must be over at the stop, and the next stream must raise it again.
+    /// </summary>
+    [Fact]
+    public void Alarm_OnAMathChannel_IsOverAtTheStop_WhenTheWorkerIsLate()
+    {
+        _lab.SetChannels(_channels);
+        _lab.Math.BeginAdd();
+        _lab.Math.EditFormula = "AI0 * 2";
+        _lab.Math.SaveCommand.Execute(null);
+        _lab.Alarms.BeginAdd(_lab.Signals.Single(s => s.Name == "M1"));
+        _lab.Alarms.EditLevel = "3";
+        _lab.Alarms.SaveCommand.Execute(null);
+        var alarm = _lab.Alarms.Alarms[0];
+        for (var run = 1; run <= 3; run++)
+        {
+            using var hold = new HoldTheWorker();
+            _engine.Add(hold);
+            Assert.True(hold.IsHeld.Wait(TimeSpan.FromSeconds(10)));
+            _lab.StartRun();
+            Send(_lab.Signals[0].Key, [1, 2], from: run * TimeSpan.TicksPerHour);
+            _lab.EndRun();
+            Assert.Equal((false, run, 4.0), (alarm.IsActive, alarm.State.Count, alarm.State.Extreme));
+            Assert.True(alarm.IsPast);
+
+            hold.Release();
+            _engine.Remove(hold);
+            Assert.True(SpinWait.SpinUntil(() => _engine.IsAsleep, TimeSpan.FromSeconds(10)));
+            _lab.Alarms.Refresh();
+            Assert.Equal((false, run), (alarm.IsActive, alarm.State.Count));
+        }
+    }
+
+    private sealed class HoldTheWorker : LabTask, IDisposable
+    {
+        private readonly ManualResetEventSlim _go = new();
+
+        public ManualResetEventSlim IsHeld { get; } = new();
+
+        public void Release() => _go.Set();
+
+        public void Dispose() => _go.Set();
+
+        protected override void Run(SignalLabEngine engine)
+        {
+            IsHeld.Set();
+            _go.Wait(TimeSpan.FromSeconds(20));
+        }
     }
 
     /// <summary>A picture that looks live goes with its stream. One that the user holds, or a single capture, stays.</summary>

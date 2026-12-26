@@ -237,6 +237,7 @@ missing part is there:
 | The live graph | `PlotLogger`, `LiveGraphPane.axaml` (desktop), `LivePlot`, `ChannelSeries` (phone) |
 | A tool of the signal lab | `LabToolViewModel` and its two subclasses, `LabTask`, `LabPlot`; design in `docs/signal-lab.md` |
 | The measurement cursors on any plot | `CursorsViewModel`, `CursorOverlay`, `CursorStrip`; the lines come from `PlotLogger.CursorSources` and `DatabaseLogger.CursorSources` |
+| The alarms and their notice | `AlarmDetector`, `AlarmTask`, `AlarmsViewModel`, `AlarmNotices` |
 | A math channel | `MathTask`, `MathChannelsViewModel`, `ScaleExpressionReader` |
 | The graph of a recorded session | `DatabaseLogger` (desktop), `LoggedSessionsMobileViewModel` (phone) |
 | The list of recorded sessions: search, show, export, delete | `LoggedDataViewModel`, `LoggingSessionListViewModel` (desktop), `LoggedSessionsMobileViewModel` (phone) |
