@@ -21,7 +21,19 @@
                                Grid="{DynamicResource BorderDim}"
                                Chip="{DynamicResource SurfaceActive}"
                                IsDecibels="{Binding IsDecibels}"
-                               IsLogFrequency="{Binding IsLogFrequency}"/>
+                               IsLogFrequency="{Binding IsLogFrequency}"
+                               IsVisible="{Binding !IsOverTime}"/>
+        <labviews:SpectrogramPlot Spectrogram="{Binding OverTime}"
+                                  Frame="{Binding Frame}"
+                                  Origin="{Binding Origin}"
+                                  Trace="{Binding Signal.Color, FallbackValue={x:Null}}"
+                                  Unit="{Binding Unit}"
+                                  Text="{DynamicResource TextPrimary}"
+                                  AxisText="{DynamicResource TextSecondary}"
+                                  Grid="{DynamicResource BorderDim}"
+                                  Chip="{DynamicResource SurfaceActive}"
+                                  IsLogFrequency="{Binding IsLogFrequency}"
+                                  IsVisible="{Binding IsOverTime}"/>
 
         <!-- A long frame takes seconds to fill. The picture gets finer in that time. -->
         <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,30"

@@ -33,6 +33,7 @@ public sealed class RecordedLabStateTests : IDisposable
         lab.Capture.Kind = CaptureViewModel.KindChoices[1];
         lab.Spectrum.IsPeakHold = true;
         lab.Spectrum.IsDecibels = false;
+        lab.Spectrum.IsOverTime = true;
         lab.Spectrum.Length = SpectrumViewModel.LengthChoices[^1];
 
         Open(lab, fan);
@@ -49,6 +50,7 @@ public sealed class RecordedLabStateTests : IDisposable
         Assert.Equal((AlarmKind.Below, 0.5, 0.1), (next.Limits.Kind.Value, next.Limits.Level, next.Limits.Hysteresis));
         Assert.Equal((TriggerKind.Falling, 0.7), (next.Capture.Kind.Value, next.Capture.Level));
         Assert.Equal((true, false, 65_536), (next.Spectrum.IsPeakHold, next.Spectrum.IsDecibels, next.Spectrum.Length.Value));
+        Assert.True(next.Spectrum.IsOverTime);
         await next.Work;
         Assert.True(next.Limits.HasRows);
 

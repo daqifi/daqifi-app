@@ -43,9 +43,9 @@
                             IsVisible="{Binding $parent[labviews:RecordedLabPhoneView].((lab:RecordedLabViewModel)DataContext).IsSpectrum, FallbackValue=False}">
                     <Button Background="Transparent" BorderThickness="0"
                             MinWidth="52" MinHeight="44" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                            Command="{Binding ToggleDecibelsCommand}"
-                            AutomationProperties.Name="Change between decibels and amplitude">
-                        <TextBlock Text="{Binding ValueScale}"
+                            Command="{Binding NextViewCommand}"
+                            AutomationProperties.Name="Change between decibels, amplitude and time">
+                        <TextBlock Text="{Binding ViewName}"
                                    FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextPrimary}"/>
                     </Button>

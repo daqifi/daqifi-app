@@ -87,11 +87,16 @@
                             <Border Classes="segments">
                                 <StackPanel Orientation="Horizontal">
                                     <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="SpectrumValues"
-                                                 Content="dB" IsChecked="{Binding IsDecibels, Mode=TwoWay}"
+                                                 Content="dB" IsChecked="{Binding IsDecibelCurve, Mode=TwoWay}"
                                                  AutomationProperties.Name="Show decibels"/>
                                     <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="SpectrumValues"
-                                                 Content="LINEAR" IsChecked="{Binding !IsDecibels, Mode=TwoWay}"
+                                                 Content="LINEAR" IsChecked="{Binding IsLinearCurve, Mode=TwoWay}"
                                                  AutomationProperties.Name="Show amplitude"/>
+                                    <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="SpectrumValues"
+                                                 Content="TIME" IsChecked="{Binding IsOverTime, Mode=TwoWay}"
+                                                 AutomationProperties.AutomationId="LabPanelOverTime"
+                                                 AutomationProperties.Name="Show how the spectrum changes with time"
+                                                 ToolTip.Tip="How the spectrum changes with time"/>
                                 </StackPanel>
                             </Border>
                             <Button Theme="{StaticResource PillButton}"
