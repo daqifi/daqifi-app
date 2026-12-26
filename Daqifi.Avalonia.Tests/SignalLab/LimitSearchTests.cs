@@ -61,6 +61,15 @@ public sealed class LimitSearchTests
         Assert.Equal(3 * Ms, search.TotalTicks);
     }
 
+    /// <summary>Some recordings have two samples at one time. That is not a clock that went back.</summary>
+    [Fact]
+    public void TwoSamplesAtOneTime_DoNotEndAnEvent()
+    {
+        long[] ticks = [T0, T0 + Ms, T0 + 2 * Ms, T0 + 2 * Ms, T0 + 3 * Ms, T0 + 4 * Ms];
+        var search = Search(AlarmKind.Above, 3, 0, [0, 5, 5, 5, 5, 0], ticks);
+        Assert.Equal([(3 * Ms, false)], search.Events.Select(e => (e.Ticks, e.IsOpen)));
+    }
+
     /// <summary>The part starts one sample before a gap. Only the samples after the gap tell that it is one.</summary>
     [Fact]
     public void AGapAfterTheFirstSample_IsNotPastTheLimit()
