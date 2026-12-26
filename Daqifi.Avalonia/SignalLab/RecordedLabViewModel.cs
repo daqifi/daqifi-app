@@ -49,8 +49,11 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     /// <param name="post">Runs an action on the UI thread, for tests. The default is the dispatcher.</param>
     /// <param name="library">Where the captures are kept that the user keeps.</param>
     /// <param name="alarmOf">The alarm that a signal has in the live graph.</param>
-    public RecordedLabViewModel(Action<Action>? post = null, CaptureLibrary? library = null, Func<SignalKey, AlarmDefinition?>? alarmOf = null)
+    /// <param name="store">What the lab showed for each recording.</param>
+    public RecordedLabViewModel(
+        Action<Action>? post = null, CaptureLibrary? library = null, Func<SignalKey, AlarmDefinition?>? alarmOf = null, RecordedLabStore? store = null)
     {
+        _store = store ?? RecordedLabStore.CreateDefault();
         _post = post ?? (action => Dispatcher.UIThread.Post(action));
         Spectrum = new SpectrumViewModel(null, new SignalLabSettings(), static () => 0);
         Histogram = new HistogramViewModel(null, new SignalLabSettings(), static () => 0);
@@ -150,6 +153,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     public void SetRecording(IRecording? recording, IEnumerable<LabSignal> signals)
     {
         Stop();
+        KeepNow();
         _wanted = SelectedSignal?.Identity ?? _wanted;
         _recording = recording;
         _last = null;
@@ -161,6 +165,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         foreach (var signal in signals) { Signals.Add(signal); }
         // The user compares recordings, so the channel stays when the next one has it too.
         SelectedSignal = Signals.FirstOrDefault(s => s.Identity == _wanted) ?? Signals.FirstOrDefault();
+        if (recording is not null && SelectedSignal is not null) { Restore(recording); }
     }
 
     /// <summary>The analog channels of a plot. A digital input has no spectrum that says something.</summary>
@@ -194,7 +199,12 @@ public sealed partial class RecordedLabViewModel : ObservableObject
 
     partial void OnIsOpenChanged(bool value)
     {
-        if (!value) { Unmark(); }
+        if (!value)
+        {
+            Unmark();
+            KeepNow();
+        }
+
         Compute();
     }
 
@@ -234,6 +244,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     {
         Stop();
         if (!IsOpen || SelectedSignal is not { } signal || _recording is not { } recording || _part.To <= _part.From) { return; }
+        Keep(recording, signal);
         var part = new Part(recording, signal.Identity, _part.From, _part.To);
         if (Tool == RecordedTool.Capture)
         {

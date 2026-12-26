@@ -13,6 +13,8 @@ internal sealed class ArrayRecording(double[] values, long[]? times = null) : IR
     /// <summary>How many times a part was read.</summary>
     public int Reads => _reads;
 
+    public Guid? Id { get; init; }
+
     /// <summary>The recording was deleted.</summary>
     public bool IsGone { get; set; }
 
