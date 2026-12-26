@@ -72,6 +72,9 @@ partial class AddSessionSourceLogBytes
                 b.Property<int>("ID")
                     .HasColumnType("INTEGER");
 
+                b.Property<bool>("AnalogValuesAreRawCounts")
+                    .HasColumnType("INTEGER");
+
                 b.Property<long?>("GapCount")
                     .HasColumnType("INTEGER");
 
