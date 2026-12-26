@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     Proof of concept for a new on-disk recording engine (docs/recording-engine/DESIGN.md).
-    The candidates only: no reference to the app, so that it also publishes ahead of time
+    The candidates, with the app's own codec file but no reference to the app, so that it also publishes ahead of time
     (dotnet publish -p:PublishAot=true), which is the phone check. Today's store is measured by
     ../RecordingBench.Today, which does reference the app. Not in Daqifi.Avalonia.slnx.
   -->
@@ -17,6 +17,7 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../../Daqifi.Avalonia/Daqifi.Desktop/Loggers/SampleChunkCodec.cs" Link="SampleChunkCodec.cs" />
     <PackageReference Include="Daqifi.Core" Version="2.4.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
   </ItemGroup>

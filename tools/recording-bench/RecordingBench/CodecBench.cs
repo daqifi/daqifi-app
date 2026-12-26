@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Logger;
 using System.Diagnostics;
 using System.IO.Compression;
 
@@ -23,8 +24,8 @@ internal static class CodecBench
         var generator = new Generator(set, 3518);
         var ticks = new long[frames];
         var values = new double[frames * C];
-        var encoder = new ChunkEncoder();
-        var decoder = new ChunkDecoder();
+        var encoder = new SampleChunkEncoder();
+        var decoder = new SampleChunkDecoder();
         long plain = 0, deflate = 0, brotli1 = 0, brotli4 = 0, xor = 0, counts = 0;
         double encodeSeconds = 0, verifiedSeconds = 0, decodeSeconds = 0;
         for (var n = 0; n < chunks; n++)
@@ -37,10 +38,10 @@ internal static class CodecBench
                 for (var c = 0; c < C; c++) { encoder.Add(ticks[f], c, values[f * C + c]); }
             }
 
-            var bytes = encoder.Encode();
+            var bytes = encoder.EncodeUnchecked();
             encodeSeconds += Stopwatch.GetElapsedTime(start).TotalSeconds;
             start = Stopwatch.GetTimestamp();
-            var verified = encoder.EncodeVerified(decoder);
+            var verified = encoder.Encode(decoder);
             verifiedSeconds += Stopwatch.GetElapsedTime(start).TotalSeconds;
             if (!verified.AsSpan().SequenceEqual(bytes)) { throw new InvalidOperationException("Not exact."); }
 
