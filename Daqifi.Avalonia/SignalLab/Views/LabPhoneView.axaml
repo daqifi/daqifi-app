@@ -12,6 +12,10 @@
 
     <UserControl.Styles>
         <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <!-- A row of a list that opens is a target too. -->
+        <Style Selector="ComboBoxItem">
+            <Setter Property="MinHeight" Value="44"/>
+        </Style>
     </UserControl.Styles>
 
     <Border Background="{DynamicResource Surface}"

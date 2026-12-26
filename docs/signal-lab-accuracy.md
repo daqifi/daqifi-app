@@ -5,6 +5,10 @@ definitions. The reference is the true value of the test signal where there is o
 estimate. `ReferenceTests` does this again in each test run, and
 [its README](../Daqifi.Avalonia.Tests/SignalLab/Reference/README.md) says how to make the reference.
 
+The clock of the signals starts at a date of today, as that of a board does. An earlier version of the tests started it
+near 0. That hid an error of up to 6.4 µs in the times of a capture: a `double` that holds a date and time has steps
+of 12.8 µs.
+
 All the signals are computed, not measured. The table is about the arithmetic of the app. The error of the
 converter, the amplifier and the clock of the board comes on top of it.
 
