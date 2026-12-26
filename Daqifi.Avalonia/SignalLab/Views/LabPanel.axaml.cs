@@ -6,8 +6,8 @@ namespace Daqifi.SignalLab.Views;
 public partial class LabPanel : DockedPanel
 {
     /// <summary>A narrower panel shows icons only in its header, or no numbers there.</summary>
-    private const double WidthForNames = 620;
-    private const double WidthForReadouts = 900;
+    private const double WidthForNames = 680;
+    private const double WidthForReadouts = 1000;
 
     public LabPanel()
     {

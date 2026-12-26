@@ -42,6 +42,7 @@ public sealed partial class RecordedLabViewModel
         {
             Recording = id, Tool = Tool, Signal = signal.Identity,
             Window = Spectrum.Window.Value, Length = Spectrum.Length.Value, IsPeakHold = Spectrum.IsPeakHold, IsDecibels = Spectrum.IsDecibels, IsLogFrequency = Spectrum.IsLogFrequency,
+            IsOverTime = Spectrum.IsOverTime,
             TriggerKind = Capture.Kind.Value, TriggerLevel = Capture.Level, TriggerHysteresis = Capture.Hysteresis,
             CaptureSamples = Capture.Samples.Value, PercentBefore = Capture.Before.Value,
             LimitKind = Limits.Kind.Value, LimitLevel = Limits.Level, LimitHysteresis = Limits.Hysteresis,

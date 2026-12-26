@@ -34,6 +34,7 @@ public sealed class SpectrumTask : LabTask
     private readonly long[] _ticks;
     private SpectrumAnalyzer? _analyzer;
     private long _seen;
+    private long _lastTicks;
     private volatile SpectrumState _state;
 
     /// <param name="signal">The signal to transform.</param>
@@ -54,6 +55,9 @@ public sealed class SpectrumTask : LabTask
     /// <summary>The newest result. Any thread can read it.</summary>
     public SpectrumState State => _state;
 
+    /// <summary>How the spectrum changed in the last 30 s. Each frame alone, without the average.</summary>
+    public Spectrogram OverTime { get; } = new(columns: 600, ticksPerColumn: TimeSpan.TicksPerSecond / 20);
+
     protected override void Run(SignalLabEngine engine)
     {
         var now = Stopwatch.GetTimestamp();
@@ -67,7 +71,8 @@ public sealed class SpectrumTask : LabTask
         var count = ring.CopyNewest(_values, _ticks);
         var timing = SampleTiming.Read(_ticks.AsSpan(0, count));
         var usable = Math.Min(timing.UniformCount, Settings.Length);
-        var newSamples = (int)Math.Min(written - _seen, usable);
+        var came = written - _seen;
+        var newSamples = (int)Math.Min(came, usable);
         _seen = written;
         if (usable < ShortestFrame)
         {
@@ -77,9 +82,16 @@ public sealed class SpectrumTask : LabTask
             return;
         }
 
+        // As many samples came as the time says, so there is no gap since the frame before.
+        var newest = _ticks[count - 1];
+        var expected = (newest - _lastTicks) / (double)TimeSpan.TicksPerSecond * timing.RateHz;
+        var isContinuous = _analyzer is not null && Math.Abs(expected - came) < 2 + 0.01 * came;
+        _lastTicks = newest;
+
         var length = 1 << BitOperations.Log2((uint)usable);
         if (_analyzer?.Settings.Length != length) { _analyzer = new SpectrumAnalyzer(Settings with { Length = length }); }
         var frame = _analyzer.Add(_values.AsSpan(count - length, length), timing.RateHz, newSamples);
+        OverTime.Add(_ticks[count - length / 2], _analyzer.NewestPower, timing.RateHz, isContinuous);
         _state = new SpectrumState(frame, usable, Settings.Length);
         NextAt = now + Math.Max(Interval, (Stopwatch.GetTimestamp() - now) * CostFactor);
     }
