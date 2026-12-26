@@ -273,8 +273,6 @@ public class WifiSilentReconnectTests
         var device = new ScriptedWifiDevice(transport);
         var lost = 0;
         device.ConnectionLost += (_, _) => Interlocked.Increment(ref lost);
-        using var stopFrames = new CancellationTokenSource();
-        var frames = Task.CompletedTask;
         try
         {
             Assert.True(device.Connect(), device.LastConnectError?.ToString());
@@ -284,20 +282,16 @@ public class WifiSilentReconnectTests
             core.ReconnectFailed += (_, _) => ended.TrySetResult(false);
             core.Reconnected += (_, _) => ended.TrySetResult(true);
 
-            Volatile.Write(ref streams, true);
             if (framesWithoutPause)
             {
-                frames = Task.Run(async () =>
-                {
-                    // A frame with only the time stamp 10, which is also a line break.
-                    byte[] frame = [0x02, 0x08, 0x0A];
-                    while (Volatile.Read(ref streams) && !stopFrames.IsCancellationRequested)
-                    {
-                        transport.Answer(frame);
-                        await Task.Delay(20);
-                    }
-                });
+                // A frame with only the time stamp 10, which is also a line break.
+                byte[] frame = [0x02, 0x08, 0x0A];
+                transport.BetweenAnswers = () => Volatile.Read(ref streams) ? frame : null;
             }
+
+            // The read that waits now must see that the board streams.
+            Volatile.Write(ref streams, true);
+            transport.Answer([]);
 
             transport.Disconnect();
 
@@ -308,8 +302,7 @@ public class WifiSilentReconnectTests
         }
         finally
         {
-            stopFrames.Cancel();
-            await frames.WaitAsync(HangCeiling);
+            transport.BetweenAnswers = null;
             device.Disconnect();
         }
     }

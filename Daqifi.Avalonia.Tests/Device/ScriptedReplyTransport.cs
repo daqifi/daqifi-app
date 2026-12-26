@@ -80,6 +80,12 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     /// </summary>
     public bool FailsWrites { get => Volatile.Read(ref _failsWrites); set => Volatile.Write(ref _failsWrites, value); }
 
+    /// <summary>
+    /// What the board sends each few milliseconds while a read finds no answer, or null for nothing. The read makes
+    /// it itself, so there is no gap when the thread pool is busy, as there is with a task that sends frames.
+    /// </summary>
+    public Func<byte[]?>? BetweenAnswers { get; set; }
+
     public Stream Stream => this;
 
     public bool IsConnected { get; private set; }
@@ -140,7 +146,14 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
             var connection = _connection;
             while (_answers.Count == 0 && !_closed && connection == _connection)
             {
-                Monitor.Wait(_gate);
+                if (BetweenAnswers?.Invoke() is not { } frame)
+                {
+                    Monitor.Wait(_gate);
+                }
+                else if (!Monitor.Wait(_gate, 5))
+                {
+                    foreach (var b in frame) { _answers.Enqueue(b); }
+                }
             }
 
             if (connection != _connection)
