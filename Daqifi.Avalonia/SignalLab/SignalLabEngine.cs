@@ -31,14 +31,18 @@ public sealed class SignalLabEngine : ILogger, IDisposable
     /// <summary>The time between two looks at the rings. The worker adds this to the age of what the user sees.</summary>
     internal const int CycleMs = 15;
 
-    /// <summary>The same while no sample comes, so a stopped stream does not keep the processor awake.</summary>
-    private const int IdleCycleMs = 100;
+    /// <summary>After this many looks with no new sample the worker sleeps until one comes, so a stopped stream uses no battery.</summary>
+    private const int CyclesBeforeSleep = 40;
 
     private readonly ConcurrentDictionary<SignalKey, SampleRing> _rings = new();
     private readonly object _tasksGate = new();
     private readonly AutoResetEvent _wake = new(false);
     private volatile LabTask[] _tasks = [];
     private volatile bool _hasNewSamples;
+    private volatile bool _isAsleep;
+
+    /// <summary>True while the worker waits for a sample with no time limit.</summary>
+    internal bool IsAsleep => _isAsleep;
     private Thread? _worker;
     private long _busy;
     private bool _disposed;
@@ -58,7 +62,11 @@ public sealed class SignalLabEngine : ILogger, IDisposable
         if (_tasks.Length == 0 || dataSample is null) { return; }
         RingOf(new SignalKey(dataSample.DeviceSerialNo, dataSample.ChannelName))
             .Append(dataSample.TimestampTicks, dataSample.Value);
-        if (!_hasNewSamples) { _hasNewSamples = true; }
+        if (_hasNewSamples) { return; }
+        _hasNewSamples = true;
+        // The other half is in Sleep(). With the barriers, one of the two threads sees what the other wrote.
+        Interlocked.MemoryBarrier();
+        if (_isAsleep) { _wake.Set(); }
     }
 
     /// <summary>The lab reads channels only.</summary>
@@ -76,7 +84,18 @@ public sealed class SignalLabEngine : ILogger, IDisposable
     /// </summary>
     public void StartRun()
     {
+        EndRun();
         foreach (var ring in _rings.Values) { ring.StartRun(); }
+        foreach (var task in _tasks) { task.StartRun(); }
+    }
+
+    /// <summary>
+    /// The stream stopped, or starts again. The samples that the worker thread has not seen yet are looked at
+    /// now, so that nothing of this run comes out in the next one. When this returns, each task is done with it.
+    /// </summary>
+    public void EndRun()
+    {
+        foreach (var task in _tasks) { Try(task, t => t.EndRun(this)); }
     }
 
     /// <summary>Starts a task. The first one starts the worker thread.</summary>
@@ -85,7 +104,9 @@ public sealed class SignalLabEngine : ILogger, IDisposable
         lock (_tasksGate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            task.Start(this);
             _tasks = [.. _tasks, task];
+            _wake.Set();
             if (_worker is not null) { return; }
             _worker = new Thread(Work) { IsBackground = true, Name = "Signal lab", Priority = ThreadPriority.BelowNormal };
             _worker.Start();
@@ -117,25 +138,46 @@ public sealed class SignalLabEngine : ILogger, IDisposable
         _wake.Set();
     }
 
+    /// <summary>Waits for the next look: a short time, or until a sample comes when none came for a while.</summary>
+    private void Sleep(int idleCycles)
+    {
+        if (idleCycles < CyclesBeforeSleep)
+        {
+            _wake.WaitOne(CycleMs);
+            return;
+        }
+
+        _isAsleep = true;
+        Interlocked.MemoryBarrier();
+        if (!_hasNewSamples) { _wake.WaitOne(); }
+        _isAsleep = false;
+    }
+
+    private static void Try(LabTask task, Action<LabTask> work)
+    {
+        try
+        {
+            work(task);
+        }
+        catch (Exception ex)
+        {
+            // One bad task must not stop the others, and must not write this at each cycle.
+            task.Stop();
+            AppLogger.Instance.Error(ex, $"The signal lab stopped a task: {task.GetType().Name}");
+        }
+    }
+
     private void Work()
     {
+        var idleCycles = 0;
         while (true)
         {
             var start = Stopwatch.GetTimestamp();
-            var isIdle = !_hasNewSamples;
+            idleCycles = _hasNewSamples || Array.Exists(_tasks, t => start < t.NextAt) ? 0 : idleCycles + 1;
             _hasNewSamples = false;
             foreach (var task in _tasks)
             {
-                try
-                {
-                    task.RunOnce(this);
-                }
-                catch (Exception ex)
-                {
-                    // One bad task must not stop the others, and must not write this at each cycle.
-                    task.Stop();
-                    AppLogger.Instance.Error(ex, $"The signal lab stopped a task: {task.GetType().Name}");
-                }
+                Try(task, t => t.RunOnce(this));
             }
 
             Interlocked.Add(ref _busy, Stopwatch.GetTimestamp() - start);
@@ -148,7 +190,7 @@ public sealed class SignalLabEngine : ILogger, IDisposable
                 }
             }
 
-            _wake.WaitOne(isIdle ? IdleCycleMs : CycleMs);
+            Sleep(idleCycles);
         }
     }
 }
@@ -160,12 +202,33 @@ public abstract class LabTask
 
     protected bool IsStopped => _stopped;
 
+    /// <summary>
+    /// The time stamp before which the task does no work. The worker does not sleep before that: samples can
+    /// wait for the task, and there is possibly none after them to wake it.
+    /// </summary>
+    internal long NextAt { get; private protected set; }
+
     internal void RunOnce(SignalLabEngine engine)
     {
         if (!_stopped) { Run(engine); }
     }
 
+    /// <summary>Called one time, before the first <see cref="Run"/>.</summary>
+    internal virtual void Start(SignalLabEngine engine)
+    {
+    }
+
     internal virtual void Stop() => _stopped = true;
+
+    /// <summary>Finishes what is left of a run. Not on the worker thread, which can be in <see cref="Run"/> now.</summary>
+    internal virtual void EndRun(SignalLabEngine engine)
+    {
+    }
+
+    /// <summary>A new run starts, before its first sample. Not on the worker thread.</summary>
+    internal virtual void StartRun()
+    {
+    }
 
     /// <summary>Looks at the new samples. On the worker thread, each <see cref="SignalLabEngine.CycleMs"/>.</summary>
     protected abstract void Run(SignalLabEngine engine);

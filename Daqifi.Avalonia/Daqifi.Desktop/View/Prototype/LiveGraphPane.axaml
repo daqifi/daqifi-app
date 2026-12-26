@@ -1011,7 +1011,11 @@
                     BorderThickness="1,0,0,0"
                     MinWidth="180"
                     MaxWidth="220">
-                <Grid RowDefinitions="Auto,*">
+                <Grid RowDefinitions="Auto,*,Auto">
+
+                    <lab:MathChannelsView Grid.Row="2"
+                                          DataContext="{Binding SignalLab.Math}"
+                                          IsVisible="{Binding CanShow, FallbackValue=False}"/>
 
                     <!-- Sidebar header -->
                     <Border Grid.Row="0"

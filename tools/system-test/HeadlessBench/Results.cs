@@ -33,7 +33,9 @@ internal static partial class HeadlessBench
     /// <summary>Render the window to an opaque PNG, as AvaloniaCapture.Encode does. Returns the
     /// run-relative path for results.jsonl, or null (and a [WARN]) if rendering failed — a missing
     /// screenshot is worth knowing about but is not itself the test.</summary>
-    private static string? Capture(Window w, string name)
+    private static string? Capture(Window w, string name) => CaptureVisual(w, name);
+
+    private static string? CaptureVisual(Visual w, string name)
     {
         try
         {
