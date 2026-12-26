@@ -56,6 +56,7 @@ public enum LabTool
 {
     Spectrum,
     Histogram,
+    Capture,
 }
 
 /// <summary>A tool in the list of the phone.</summary>
@@ -87,6 +88,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         Math = new MathChannelsViewModel(engine, traces);
         Spectrum = new SpectrumViewModel(engine, settings, nowMs);
         Histogram = new HistogramViewModel(engine, settings, nowMs);
+        Capture = new CaptureViewModel(engine, settings, nowMs, () => Signals);
         Tool = settings.Tool;
         IsOpen = settings.IsOpen;
         Math.Load(settings.Math);
@@ -105,6 +107,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     [
         new(LabTool.Spectrum, "Spectrum", "mdi-chart-bell-curve"),
         new(LabTool.Histogram, "Histogram", "mdi-chart-histogram"),
+        new(LabTool.Capture, "Triggered capture", "mdi-pulse"),
     ];
 
     public SignalLabEngine Engine { get; }
@@ -114,6 +117,8 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     public SpectrumViewModel Spectrum { get; }
 
     public HistogramViewModel Histogram { get; }
+
+    public CaptureViewModel Capture { get; }
 
     /// <summary>The analog channels that are on, and the math channels.</summary>
     public ObservableCollection<LabSignal> Signals { get; } = [];
@@ -127,7 +132,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     private LabSignal? _selectedSignal;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SelectedTool), nameof(IsSpectrum), nameof(IsHistogram))]
+    [NotifyPropertyChangedFor(nameof(SelectedTool), nameof(IsSpectrum), nameof(IsHistogram), nameof(IsCapture))]
     private LabTool _tool;
 
     public LabToolChoice SelectedTool
@@ -141,13 +146,16 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
 
     public bool IsHistogram { get => Tool == LabTool.Histogram; set => Choose(LabTool.Histogram, value); }
 
+    public bool IsCapture { get => Tool == LabTool.Capture; set => Choose(LabTool.Capture, value); }
+
     public bool HasSignal => SelectedSignal is not null;
 
-    private LabToolViewModel[] Tools => [Spectrum, Histogram];
+    private LabToolViewModel[] Tools => [Spectrum, Histogram, Capture];
 
     private LabToolViewModel Current => Tool switch
     {
         LabTool.Histogram => Histogram,
+        LabTool.Capture => Capture,
         _ => Spectrum,
     };
 
@@ -185,6 +193,8 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         Averaging = Spectrum.Averaging.Value.Mode, AverageFrames = Spectrum.Averaging.Value.Frames,
         IsDecibels = Spectrum.IsDecibels, IsLogFrequency = Spectrum.IsLogFrequency,
         HistogramSeconds = Histogram.Span.Value,
+        TriggerKind = Capture.Kind.Value, TriggerMode = Capture.Mode.Value,
+        CaptureSamples = Capture.Samples.Value, PercentBefore = Capture.Before.Value,
         Math = [.. Math.Channels.Select(c => c.Definition)],
     });
 

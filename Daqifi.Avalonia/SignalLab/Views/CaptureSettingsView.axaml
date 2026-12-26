@@ -1,0 +1,63 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:lab="using:Daqifi.SignalLab"
+             x:DataType="lab:CaptureViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.CaptureSettingsView">
+
+    <!-- What the capture waits for: the content of a flyout on the desktop and on the phone. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeFootnote}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style Selector="ComboBox">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        </Style>
+    </UserControl.Styles>
+
+    <StackPanel Spacing="6">
+        <TextBlock Text="TRIGGER" Classes="readoutLabel"/>
+        <ComboBox ItemsSource="{x:Static lab:CaptureViewModel.KindChoices}" SelectedItem="{Binding Kind, Mode=TwoWay}"
+                  AutomationProperties.Name="Trigger"/>
+        <TextBlock Text="{Binding KindHint}" Classes="hint"/>
+
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="8" Margin="0,8,0,0">
+            <StackPanel Spacing="6">
+                <TextBlock Text="LEVEL" Classes="readoutLabel"/>
+                <TextBox Text="{Binding LevelText, UpdateSourceTrigger=LostFocus}" PlaceholderText="Auto"
+                         AutomationProperties.AutomationId="TriggerLevel" AutomationProperties.Name="Trigger level"
+                         FontFamily="{DynamicResource MonoFontFamily}" FontSize="{DynamicResource FontSizeSmall}"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="6">
+                <TextBlock Text="HYSTERESIS" Classes="readoutLabel"/>
+                <TextBox Text="{Binding HysteresisText, UpdateSourceTrigger=LostFocus}" PlaceholderText="Auto"
+                         AutomationProperties.Name="Trigger hysteresis"
+                         FontFamily="{DynamicResource MonoFontFamily}" FontSize="{DynamicResource FontSizeSmall}"/>
+            </StackPanel>
+        </Grid>
+        <TextBlock Text="Drag the line in the plot to change the level. An empty box means automatic." Classes="hint"/>
+
+        <TextBlock Text="MODE" Classes="readoutLabel" Margin="0,8,0,0"/>
+        <ComboBox ItemsSource="{x:Static lab:CaptureViewModel.ModeChoices}" SelectedItem="{Binding Mode, Mode=TwoWay}"
+                  AutomationProperties.Name="Trigger mode"/>
+        <TextBlock Text="{Binding ModeHint}" Classes="hint"/>
+
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="8" Margin="0,8,0,0">
+            <StackPanel Spacing="6">
+                <TextBlock Text="SAMPLES" Classes="readoutLabel"/>
+                <ComboBox ItemsSource="{x:Static lab:CaptureViewModel.SamplesChoices}" SelectedItem="{Binding Samples, Mode=TwoWay}"
+                          AutomationProperties.Name="Samples in a capture"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="6">
+                <TextBlock Text="BEFORE TRIGGER" Classes="readoutLabel"/>
+                <ComboBox ItemsSource="{x:Static lab:CaptureViewModel.BeforeChoices}" SelectedItem="{Binding Before, Mode=TwoWay}"
+                          AutomationProperties.Name="Part of the capture before the trigger"/>
+            </StackPanel>
+        </Grid>
+    </StackPanel>
+</UserControl>
