@@ -123,6 +123,8 @@ call returns. `ParkedCommandFollower` tells the app when the command has gone ou
    colour, scale and unit, and `ImportedSessionStore` writes the session to the database. On the
    desktop the importer also imports a file from the disk (`SdCardLogFileImport`).
    When an import fails after its first batch, the part stays. `KeptImport` puts it in the session list.
+   A log with a complete session shows IMPORTED, and Import All skips it. The database decides
+   (`ImportedSessionStore.CompleteImportsFrom`).
 5. `SdCardCsvExporter` does the same import into a private database, and then the usual export. There
    is only one set of import rules and one set of export rules.
 6. `SdCardFailureClassifier` and `SdCardImportReport.cs` make the text that the user reads.

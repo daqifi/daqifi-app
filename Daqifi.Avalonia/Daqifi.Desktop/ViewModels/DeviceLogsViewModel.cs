@@ -817,6 +817,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // A question that the user cannot see must not stay open (#1286).
         if (!visible && _deleteAsked is not null) { ConfirmOverlay.Cancel(); }
         RefreshIfStale();
+        // The user can have deleted a session since the last visit. An operation reads the marks at its end.
+        if (visible && HasFiles && !IsBusy) { MarkImportedTask = MarkImportedAsync(SelectedDevice); }
     }
 
     /// <summary>
@@ -1008,6 +1010,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             }
 
             ShowListing(device);
+            await MarkImportedAsync(device);
             return true;
         }
         catch (Exception ex)
@@ -1078,6 +1081,39 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
 
         SdCardState = SdCardState.Ok;
+    }
+
+    /// <summary>The database that has the imported sessions; a test replaces it. Null outside the app.</summary>
+    internal IDbContextFactory<LoggingContext>? Database { get; init; } =
+        App.ServiceProvider?.GetService<IDbContextFactory<LoggingContext>>();
+
+    /// <summary>The last read of the marks that a visit started. Exposed so a test can await it.</summary>
+    internal Task? MarkImportedTask { get; private set; }
+
+    /// <summary>
+    /// Marks the rows that the app has a complete imported session of (#1286). The database decides, so
+    /// the mark goes away with the session. When it cannot be read, no row has a mark: a user deletes a log with
+    /// a mark from the card, and IMPORT ALL leaves it out, so it must not be an old one.
+    /// </summary>
+    private async Task MarkImportedAsync(IStreamingDevice device)
+    {
+        if (Database is not { } database) return;
+
+        // The rows of this device. After the read, the list can hold the rows of another one.
+        var rows = DeviceFiles.ToList();
+        try
+        {
+            var imported = await Task.Run(
+                () => new ImportedSessionStore(database, _logger).CompleteImportsFrom(device.DeviceSerialNo));
+            // Not without a size: the log can have changed since the import.
+            rows.ForEach(row => row.IsImported =
+                row.SizeInBytes is { } bytes && imported.Contains((row.RelativePath, row.CreatedDate, bytes)));
+        }
+        catch (Exception ex)
+        {
+            rows.ForEach(row => row.IsImported = false);
+            _logger.Warning(ex, "Could not read which SD card logs are already imported");
+        }
     }
 
     private static bool IsSameLog(SdCardFile a, SdCardFile b) =>
@@ -1215,6 +1251,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             {
                 AddImportedSession(result);
                 importedSession = result.Session;
+                await MarkImportedAsync(device);
             }
 
             outcome = SdCardImportReport.DescribeImport(file.DisplayName, result);
@@ -1260,8 +1297,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         if (device == null || !HasFiles) return;
         if (await RefuseWhileBusy()) return;
 
-        var filesToImport = DeviceFiles.ToList();
-        var outcome = new ImportAllOutcome { TotalCount = filesToImport.Count };
+        var listed = DeviceFiles.ToList();
         SdCardOutcome report;
 
         ClearImportOutcome();
@@ -1277,6 +1313,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         try
         {
             var ct = BeginCancellableBusy();
+
+            // Read again, so that a log whose session the user deleted is not left out (#1286).
+            await MarkImportedAsync(device);
+            var filesToImport = listed.Where(file => !file.IsImported).ToList();
+            var outcome = new ImportAllOutcome
+            {
+                TotalCount = filesToImport.Count, AlreadyImportedCount = listed.Count - filesToImport.Count,
+            };
 
             var importer = ResolveImporter();
 
@@ -1372,6 +1416,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 }
             }
 
+            await MarkImportedAsync(device);
             report = SdCardImportReport.DescribeImportAll(outcome);
         }
         catch (Exception ex)
@@ -1703,6 +1748,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         if (ReferenceEquals(SelectedDevice, device) && CanAccessSdCard)
         {
             ShowListing(device);
+            await MarkImportedAsync(device);
         }
 
         return IsListed(device, file);

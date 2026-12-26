@@ -382,10 +382,11 @@ public class DeviceLogsViewBindingTests
     /// <para>
     /// 55 since issue #1252 gave the busy bar a value, the part of a log that has arrived.
     /// 59 since both COPY DIAGNOSTICS buttons say "Copied" for a short time (two bindings each).
+    /// 60 since issue #1286 added the IMPORTED mark.
     /// </para>
     /// </summary>
     [Fact]
-    public void All_fifty_nine_bindings_are_compile_checked()
+    public void All_sixty_bindings_are_compile_checked()
     {
         var root = Root();
         var attributeBindings = root.DescendantsAndSelf()
@@ -393,14 +394,14 @@ public class DeviceLogsViewBindingTests
             .Count(attribute => attribute.Value.TrimStart().StartsWith("{Binding", StringComparison.Ordinal));
         var elementBindings = root.Descendants().Count(element => element.Name.LocalName == "Binding");
 
-        Assert.Equal(59, attributeBindings + elementBindings);
+        Assert.Equal(60, attributeBindings + elementBindings);
     }
 
     /// <summary>
     /// The hole the two tests above leave between them, found by Qodo on this PR and confirmed by
     /// measurement: <c>x:CompileBindings</c> is <b>inherited and overridable per subtree</b>, and
     /// neither guard looks below the root. <see cref="The_view_declares_its_data_type"/> reads the
-    /// root attribute only, and <see cref="All_fifty_nine_bindings_are_compile_checked"/> counts
+    /// root attribute only, and <see cref="All_sixty_bindings_are_compile_checked"/> counts
     /// binding text, which an opted-out binding still contributes to.
     ///
     /// <para>
@@ -422,4 +423,16 @@ public class DeviceLogsViewBindingTests
     [Fact]
     public void No_subtree_switches_compile_checking_back_off() =>
         BindingFacts.AssertNoEscapeHatch(View);
+
+    /// <summary>#1286: the mark is hidden for a log that is not imported, so its row looks as before.</summary>
+    [Fact]
+    public void The_imported_mark_shows_only_on_an_imported_log()
+    {
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var text = Assert.Single(root.Descendants(), e =>
+            e.Attribute("AutomationProperties.AutomationId")?.Value == "SdCardFileImportedChip");
+
+        Assert.Equal("IMPORTED", text.Attribute("Text")?.Value);
+        Assert.Equal("{Binding IsImported}", text.Parent!.Attribute("IsVisible")?.Value);
+    }
 }
