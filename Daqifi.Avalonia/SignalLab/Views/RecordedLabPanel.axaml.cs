@@ -18,7 +18,11 @@ public partial class RecordedLabPanel : DockedPanel
     {
         base.OnPropertyChanged(change);
         if (change.Property != BoundsProperty) { return; }
-        Classes.Set("compact", Bounds.Width < WidthForNames);
+        var isCompact = Bounds.Width < WidthForNames;
+        Classes.Set("compact", isCompact);
+        // A small panel has no place for this button, so its list goes to the settings.
+        KeptButton.IsVisible = !isCompact;
+        KeptInSettings.IsVisible = isCompact;
         Readouts.IsVisible = Bounds.Width >= WidthForReadouts;
     }
 }

@@ -34,20 +34,7 @@
                         </DataTemplate>
                     </ComboBox.ItemTemplate>
                 </ComboBox>
-                <Border Grid.Column="1" Classes="segments" Margin="8,0,0,0" HorizontalAlignment="Left">
-                    <StackPanel Orientation="Horizontal">
-                        <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="RecordedLabPhoneTool"
-                                     IsChecked="{Binding IsSpectrum, Mode=TwoWay}" MinHeight="40" MinWidth="44"
-                                     AutomationProperties.Name="Spectrum">
-                            <i:Icon Value="mdi-chart-bell-curve" FontSize="18"/>
-                        </RadioButton>
-                        <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="RecordedLabPhoneTool"
-                                     IsChecked="{Binding IsHistogram, Mode=TwoWay}" MinHeight="40" MinWidth="44"
-                                     AutomationProperties.Name="Histogram">
-                            <i:Icon Value="mdi-chart-histogram" FontSize="18"/>
-                        </RadioButton>
-                    </StackPanel>
-                </Border>
+                <labviews:RecordedToolBox Grid.Column="1" Margin="8,0,0,0" MinHeight="44" HorizontalAlignment="Left"/>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" DataContext="{Binding Spectrum}"
                             IsVisible="{Binding $parent[labviews:RecordedLabPhoneView].((lab:RecordedLabViewModel)DataContext).IsSpectrum, FallbackValue=False}">
                     <Button Background="Transparent" BorderThickness="0"
@@ -69,12 +56,37 @@
                         </Button.Flyout>
                     </Button>
                 </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" DataContext="{Binding Capture}"
+                            IsVisible="{Binding $parent[labviews:RecordedLabPhoneView].((lab:RecordedLabViewModel)DataContext).IsCapture, FallbackValue=False}">
+                    <Button Background="Transparent" BorderThickness="0"
+                            MinWidth="44" MinHeight="44" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                            Command="{Binding Cursors.ToggleCommand}" AutomationProperties.Name="Cursors">
+                        <i:Icon Value="mdi-ruler" FontSize="18" Classes="tool" Classes.on="{Binding Cursors.IsOn}"/>
+                    </Button>
+                    <Button Background="Transparent" BorderThickness="0"
+                            MinWidth="44" MinHeight="44" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                            AutomationProperties.Name="Trigger settings, and what to do with the capture">
+                        <i:Icon Value="mdi-tune-variant" FontSize="18" Foreground="{DynamicResource TextPrimary}"/>
+                        <Button.Flyout>
+                            <Flyout Placement="BottomEdgeAlignedRight">
+                                <ScrollViewer MaxHeight="420">
+                                    <StackPanel Width="270" Spacing="14">
+                                        <labviews:KeptCapturesView DataContext="{Binding Kept}"/>
+                                        <labviews:CaptureSettingsView/>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                </StackPanel>
             </Grid>
             <Panel Grid.Row="1" Margin="0,2,0,0">
                 <labviews:SpectrumView DataContext="{Binding Spectrum}"
                                        IsVisible="{Binding $parent[labviews:RecordedLabPhoneView].((lab:RecordedLabViewModel)DataContext).IsSpectrum, FallbackValue=False}"/>
                 <labviews:HistogramView DataContext="{Binding Histogram}"
                                         IsVisible="{Binding $parent[labviews:RecordedLabPhoneView].((lab:RecordedLabViewModel)DataContext).IsHistogram, FallbackValue=False}"/>
+                <labviews:CaptureView DataContext="{Binding Capture}"
+                                      IsVisible="{Binding $parent[labviews:RecordedLabPhoneView].((lab:RecordedLabViewModel)DataContext).IsCapture, FallbackValue=False}"/>
                 <ProgressBar IsIndeterminate="{Binding IsBusy}" IsVisible="{Binding IsBusy}" Height="2" MinHeight="2" MinWidth="0"
                              VerticalAlignment="Top" Background="Transparent" Foreground="{DynamicResource Accent}" BorderThickness="0"/>
             </Panel>
@@ -88,7 +100,18 @@
                            AutomationProperties.LiveSetting="Polite"
                            FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource StatusAmber}"/>
             </DockPanel>
-            <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" Margin="12,4,12,8" HorizontalAlignment="Center">
+            <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="12,0,12,2" HorizontalAlignment="Center" IsVisible="{Binding IsCapture}">
+                <Button Classes="labIcon" Command="{Binding PreviousTriggerCommand}" MinWidth="52" MinHeight="44"
+                        AutomationProperties.Name="Trigger before this one">
+                    <i:Icon Value="mdi-chevron-left" FontSize="24"/>
+                </Button>
+                <TextBlock Text="{Binding TriggerPosition}" Classes="readoutValue" MinWidth="80" TextAlignment="Center"/>
+                <Button Classes="labIcon" Command="{Binding NextTriggerCommand}" MinWidth="52" MinHeight="44"
+                        AutomationProperties.Name="Next trigger">
+                    <i:Icon Value="mdi-chevron-right" FontSize="24"/>
+                </Button>
+            </StackPanel>
+            <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" Margin="12,4,12,8" HorizontalAlignment="Center" IsVisible="{Binding !IsCapture}">
                 <TextBlock Text="SAMPLES" Classes="readoutLabel"/>
                 <TextBlock Text="{Binding Range}" Classes="readoutValue"/>
             </StackPanel>

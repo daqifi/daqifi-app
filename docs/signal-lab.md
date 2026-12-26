@@ -79,8 +79,8 @@ Four rules hold the design together:
 
 ### A recording
 
-- The lab below the plot of a recording has the spectrum and the histogram. It looks at the part that the
-  plot shows, or at the part between the cursors.
+- The lab below the plot of a recording has the spectrum, the histogram and the triggers. It looks at the
+  part that the plot shows, or at the part between the cursors.
 - It reads each sample of that part from the database, up to 1,048,576 of one channel. The points of the
   plot are not enough: the plot of a long recording has only some of the samples, and a spectrum of
   those has frequencies that are not in the signal.
@@ -88,7 +88,13 @@ Four rules hold the design together:
   across a gap. When no part without a gap is long enough, the frames are shorter.
 - On the phone the lab takes the place of the plot in the session viewer, and looks at the part that the
   plot showed.
-
+- The triggered capture finds **all** the triggers of the part, and two buttons go from one to the next. The
+  search looks at each sample, in blocks, so the part can be as long as the recording. The rule is that of a
+  live capture, with two differences: the automatic level is the middle of the whole part, and a capture near
+  the start or a gap is shorter, where a live one waits.
+- A line on the plot shows which trigger it is. When the user drags the level or zooms, the picture stays at
+  the trigger that is nearest to the one that it showed.
+- The search keeps the first 100,000 triggers and says so when there are more.
 - A bin has the same frequency in each frame. So when the sample rate changes in the part, the spectrum is of
   the rate that most of the samples have, and the lab says how many samples are left out.
 - When a part has more samples than the lab reads, a line in the lab says which ones are in the result.

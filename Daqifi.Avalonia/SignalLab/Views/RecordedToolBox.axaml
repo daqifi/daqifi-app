@@ -1,0 +1,31 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:lab="using:Daqifi.SignalLab"
+             x:DataType="lab:RecordedLabViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.RecordedToolBox">
+
+    <!-- The tool of the lab where there is no room for a button for each one: an icon in the box, and the
+         names in the list. -->
+
+    <ComboBox ItemsSource="{x:Static lab:RecordedLabViewModel.ToolChoices}"
+              SelectedItem="{Binding SelectedTool, Mode=TwoWay}"
+              VerticalAlignment="Stretch" MinHeight="0"
+              AutomationProperties.AutomationId="RecordedLabTool" AutomationProperties.Name="Tool of the signal lab"
+              FontSize="{DynamicResource FontSizeCaption}">
+        <ComboBox.SelectionBoxItemTemplate>
+            <DataTemplate x:DataType="lab:RecordedToolChoice">
+                <i:Icon Value="{Binding Icon}" FontSize="18" Foreground="{DynamicResource TextPrimary}"/>
+            </DataTemplate>
+        </ComboBox.SelectionBoxItemTemplate>
+        <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="lab:RecordedToolChoice">
+                <StackPanel Orientation="Horizontal" Spacing="10" MinHeight="32">
+                    <i:Icon Value="{Binding Icon}" FontSize="18" Foreground="{DynamicResource TextPrimary}"/>
+                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center"/>
+                </StackPanel>
+            </DataTemplate>
+        </ComboBox.ItemTemplate>
+    </ComboBox>
+</UserControl>
