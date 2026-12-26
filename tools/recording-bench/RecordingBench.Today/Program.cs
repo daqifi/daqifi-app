@@ -12,18 +12,21 @@ using static RecordingBench.Measure;
 
 // usage: <typical|scaled|wide|random> <minutes> [export|long|convert]
 // "convert" measures the conversion of an existing recording to the compact format, and the removal of its rows.
+// Or "kills" or "compare": see Proof.cs.
 // "long" is for one hour: one exact picture, an export, and no wait for the purge, which takes 20 minutes.
 const string Serial = "9090539562006014104";
 // RECORDING_BENCH_COMPACT=1 stores in the compact format, as the app does with its setting on.
 var inChunks = Environment.GetEnvironmentVariable("RECORDING_BENCH_COMPACT") == "1";
 var Id = inChunks ? "app-compact" : "A";
-var set = args[0];
-var minutes = double.Parse(args[1], CultureInfo.InvariantCulture);
 var root = Environment.GetEnvironmentVariable("RECORDING_BENCH_DIR") ?? throw new InvalidOperationException("Set RECORDING_BENCH_DIR.");
 if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DAQIFI_DATA_DIR")))
 {
     throw new InvalidOperationException("Set DAQIFI_DATA_DIR to a temporary folder. The app code must not open the real one.");
 }
+
+if (RecordingBench.Today.Proof.Run(args, root)) { return; }
+var set = args[0];
+var minutes = double.Parse(args[1], CultureInfo.InvariantCulture);
 
 var folder = Path.Combine(root, $"A-{set}-{minutes}-{Environment.ProcessId}");
 Directory.CreateDirectory(folder);
@@ -180,15 +183,23 @@ internal sealed class Factory(string path) : IDbContextFactory<LoggingContext>
     public LoggingContext CreateDbContext() => new(_options);
 }
 
-internal sealed class Silent : IAppLogger
+internal sealed class Silent(bool prints = true) : IAppLogger
 {
+    public int Problems { get; private set; }
+
     public void Information(string message) { }
-    public void Warning(string message) => Console.Error.WriteLine(message);
-    public void Warning(Exception ex, string message) => Console.Error.WriteLine($"{message}: {ex}");
-    public void Error(string message) => Console.Error.WriteLine(message);
-    public void Error(Exception ex, string message) => Console.Error.WriteLine($"{message}: {ex}");
+    public void Warning(string message) => Print(message);
+    public void Warning(Exception ex, string message) => Print($"{message}: {ex}");
+    public void Error(string message) => Print(message);
+    public void Error(Exception ex, string message) => Print($"{message}: {ex}");
     public void AddBreadcrumb(string category, string message, Daqifi.Desktop.Common.Loggers.BreadcrumbLevel level = Daqifi.Desktop.Common.Loggers.BreadcrumbLevel.Info) { }
     public void SetDeviceContext(string model, string serialNumber, string firmwareVersion, string connectionType, int activeChannels) { }
     public void ClearDeviceContext() { }
     public void Shutdown() { }
+
+    private void Print(string message)
+    {
+        Problems++;
+        if (prints) { Console.Error.WriteLine(message); }
+    }
 }
