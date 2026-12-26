@@ -20,7 +20,7 @@ public sealed class SignalLabViewModelTests : IDisposable
     public SignalLabViewModelTests()
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        _lab = new SignalLabViewModel(_engine, () => _now);
+        _lab = new SignalLabViewModel(_engine, nowMs: () => _now);
         _channels = [.. Enumerable.Range(0, 3).Select(i => new AnalogChannel(_device, new CoreAnalogChannel(i)) { Name = $"AI{i}" })];
     }
 

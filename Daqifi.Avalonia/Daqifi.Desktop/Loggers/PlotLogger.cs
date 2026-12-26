@@ -7,6 +7,7 @@ using Daqifi.Desktop.Channel;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
+using Daqifi.SignalLab;
 using OxyPlot;
 using OxyPlot.Axes;
 using OxyPlot.Series;
@@ -22,7 +23,7 @@ using TickStyle = OxyPlot.Axes.TickStyle;
 namespace Daqifi.Desktop.Logger;
 
 // @port: Daqifi.Desktop.Logger.PlotLogger
-public partial class PlotLogger : ObservableObject, ILogger
+public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
 {
     #region Private Data
     private PlotModel _plotModel;
@@ -833,6 +834,10 @@ public partial class PlotLogger : ObservableObject, ILogger
             newLineSeries.IsVisible = subscribedChannel.IsVisible;
             newLineSeries.LaneOrder = subscribedChannel.Index;
         }
+        else if (_hiddenMath.Contains(new SignalKey(DeviceSerialNo, channelName)))
+        {
+            newLineSeries.IsVisible = false;
+        }
 
         newLineSeries.YAxisKey = channelType switch
         {
@@ -850,6 +855,43 @@ public partial class PlotLogger : ObservableObject, ILogger
         LoggedChannels.Add(key, newLineSeries);
         PlotModel.Series.Add(newLineSeries);
         PlotModelFactory.LayOutValueAxes(PlotModel);
+    }
+
+    /// <summary>The math channels that the user hid. A real channel keeps this itself. Under <c>PlotModel.SyncRoot</c>.</summary>
+    private readonly HashSet<SignalKey> _hiddenMath = [];
+
+    /// <inheritdoc />
+    void IMathTraces.Show(SignalKey key, bool isVisible)
+    {
+        lock (PlotModel.SyncRoot)
+        {
+            if (isVisible) { _hiddenMath.Remove(key); }
+            else { _hiddenMath.Add(key); }
+            if (!LoggedChannels.TryGetValue((key.DeviceSerial, key.Name), out var series) || series.IsVisible == isVisible) { return; }
+            series.IsVisible = isVisible;
+            PlotModelFactory.LayOutValueAxes(PlotModel);
+            ApplyFollowWindowLocked();
+            PlotModel.InvalidatePlot(true);
+        }
+    }
+
+    /// <inheritdoc />
+    void IMathTraces.Remove(SignalKey key)
+    {
+        lock (PlotModel.SyncRoot)
+        {
+            // Values that still wait in the queue would make the trace again.
+            DrainPendingSamplesLocked(out _);
+            _hiddenMath.Remove(key);
+            var trace = (key.DeviceSerial, key.Name);
+            if (LoggedChannels.Remove(trace, out var series)) { PlotModel.Series.Remove(series); }
+            if (_sweepEchoes.Remove(trace, out var echo)) { PlotModel.Series.Remove(echo); }
+            _buffers.RemoveChannel(trace);
+            PlotModelFactory.LayOutValueAxes(PlotModel);
+            PlotModel.InvalidatePlot(true);
+        }
+
+        OnPropertyChanged(nameof(PlotModel));
     }
 
     private bool _firstRenderTickLogged;

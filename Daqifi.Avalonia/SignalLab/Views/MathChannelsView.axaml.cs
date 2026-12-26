@@ -1,0 +1,50 @@
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+
+namespace Daqifi.SignalLab.Views;
+
+/// <summary>The math channels in the legend of the live graph, with their editor.</summary>
+public partial class MathChannelsView : UserControl
+{
+    public MathChannelsView() => InitializeComponent();
+
+    private Flyout Editor => (Flyout)Resources["Editor"]!;
+
+    /// <summary>Whether the editor shows. For the bench, as are the two members after it.</summary>
+    public bool IsEditorOpen => Editor.IsOpen;
+
+    public Control? EditorContent => Editor.Content as Control;
+
+    public void CloseEditor() => Editor.Hide();
+
+    private MathChannelsViewModel? Math => DataContext as MathChannelsViewModel;
+
+    private void OnAddClick(object? sender, RoutedEventArgs e)
+    {
+        Math?.BeginAdd();
+        Editor.ShowAt(AddButton);
+        FormulaBox.Focus();
+    }
+
+    private void OnEditClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Control { DataContext: MathChannelViewModel channel } button) { return; }
+        Math?.BeginEdit(channel);
+        Editor.ShowAt(button);
+        FormulaBox.Focus();
+    }
+
+    private void OnEditorDone(object? sender, RoutedEventArgs e) => Editor.Hide();
+
+    // Where the caret is, with a space before it when a name or a number is there.
+    private void OnInputNameClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Control { Tag: string name }) { return; }
+        var text = FormulaBox.Text ?? string.Empty;
+        var at = System.Math.Clamp(FormulaBox.CaretIndex, 0, text.Length);
+        var added = at > 0 && (char.IsLetterOrDigit(text[at - 1]) || text[at - 1] is ']' or ')') ? $" {name}" : name;
+        FormulaBox.Text = text.Insert(at, added);
+        FormulaBox.CaretIndex = at + added.Length;
+        FormulaBox.Focus();
+    }
+}

@@ -22,6 +22,12 @@ public static class LabFormat
     {
         if (!double.IsFinite(value)) { return "—"; }
         var size = Math.Abs(value);
+        if (unit.Length == 0 && size is > 0 and < 0.1)
+        {
+            // Zeros at the end stay, so that the digits of a list are in line.
+            return value.ToString(size < 1e-4 ? "0.000E+0" : "F" + (3 - (int)Math.Floor(Math.Log10(size))), CultureInfo.CurrentCulture);
+        }
+
         var (factor, prefix) = (1.0, string.Empty);
         if (unit.Length > 0 && size > 0)
         {
