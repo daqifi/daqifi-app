@@ -131,6 +131,52 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         Assert.Equal(FirmwareUpdateCoordinator.NotANyquistMessage, Assert.Single(_host.ErrorMessages));
     }
 
+    /// <summary>
+    /// Review of PR #1637: a status can change the type of the same device object after the first
+    /// check, while the question is open. The user's "yes" must not write then.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_type_that_changes_while_the_prompt_is_open_stops_the_write(bool fromFile)
+    {
+        _downloads.Releases.Add(Release("3.9.0"));
+        if (!fromFile) { _host.FirmwareFilePath = string.Empty; }
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _host.PendingAnswer = answer.Task;
+        var run = CreateCoordinator().UploadFirmwareAsync();
+        Assert.True(_host.IsPromptOpen);
+
+        _device.DeviceType = DeviceType.Unknown;
+        answer.SetResult(true);
+        await run.WaitAsync(Timeout);
+
+        AssertRefusedDuringTheRun();
+    }
+
+    /// <summary>The same during the download, which can take long.</summary>
+    [Fact]
+    public async Task A_type_that_changes_during_the_download_stops_the_write()
+    {
+        _downloads.Releases.Add(Release("3.9.0"));
+        _downloads.WhileDownloading = () => _device.DeviceType = DeviceType.Unknown;
+        _host.FirmwareFilePath = string.Empty;
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Equal(1, _downloads.DownloadCount);
+        AssertRefusedDuringTheRun();
+    }
+
+    private void AssertRefusedDuringTheRun()
+    {
+        Assert.Equal(1, _host.PromptCount);
+        Assert.Equal(0, _updates.Pic32FlashCount);
+        Assert.False(_host.IsFirmwareUploading);
+        Assert.Empty(_host.SuccessMessages);
+        Assert.Equal(FirmwareUpdateCoordinator.NotANyquistMessage, Assert.Single(_host.ErrorMessages));
+    }
+
     /// <summary>The ticket's second verification: a confirm starts the write, once.</summary>
     [Fact]
     public async Task A_confirm_starts_the_write_once()
@@ -937,6 +983,9 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
 
         public List<CancellationToken> LookupTokens { get; } = [];
 
+        /// <summary>Runs while a release downloads, before the file is there.</summary>
+        public Action? WhileDownloading { get; set; }
+
         public int DownloadCount => LatestFirmwareDownloadCount + DownloadedTags.Count;
 
         public override async Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
@@ -973,6 +1022,7 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
             CancellationToken cancellationToken = default)
         {
             await base.DownloadFirmwareByTagAsync(tagName, destinationDirectory, progress, cancellationToken);
+            WhileDownloading?.Invoke();
             return WriteFile(tagName);
         }
 

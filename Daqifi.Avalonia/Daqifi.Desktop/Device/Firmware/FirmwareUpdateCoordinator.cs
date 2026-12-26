@@ -301,8 +301,7 @@ public class FirmwareUpdateCoordinator
         // chosen file too: the write itself is for the processor of the Nyquist.
         if (!IsNyquist(serialStreamingDevice))
         {
-            _appLogger.Warning($"No firmware update of {serialStreamingDevice.Name}: it is not a Nyquist.");
-            _host.ShowFirmwareError(NotANyquistMessage);
+            RefuseNotANyquist(serialStreamingDevice);
             return;
         }
 
@@ -457,6 +456,15 @@ public class FirmwareUpdateCoordinator
             var watcherLease = _watcher != null ? await _watcher.SuspendDiscoveryAsync() : null;
             await using (watcherLease)
             {
+                // Again, and after the last wait: a status of the device can change its type while the
+                // question is open or the file downloads.
+                if (!IsNyquist(serialStreamingDevice))
+                {
+                    _host.HasErrorOccured = true;
+                    RefuseNotANyquist(serialStreamingDevice);
+                    return;
+                }
+
                 // Resolve the connected device's location BEFORE it reboots into the bootloader — its
                 // future HID device path doesn't exist yet, but its physical USB location is stable
                 // across the mode transition (issue #655). Passing it lets Core's post-reboot bootloader
@@ -874,6 +882,12 @@ public class FirmwareUpdateCoordinator
     /// </summary>
     internal static bool IsNyquist(IStreamingDevice device) =>
         device.DeviceType is DeviceType.Nyquist1 or DeviceType.Nyquist2 or DeviceType.Nyquist3;
+
+    private void RefuseNotANyquist(SerialStreamingDevice device)
+    {
+        _appLogger.Warning($"No firmware update of {device.Name}: it is not a Nyquist.");
+        _host.ShowFirmwareError(NotANyquistMessage);
+    }
 
     /// <summary>Why the app offers no firmware for a board, in the drawer and when a write is refused (issue #1634).</summary>
     internal const string NotANyquistMessage =
