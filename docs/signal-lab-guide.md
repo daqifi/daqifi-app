@@ -62,8 +62,11 @@ The window is in the settings of the spectrum:
 | Flat top | The most exact height |
 | Rectangular | A signal that is 0 at both ends of the frame |
 
-A frequency above half of the sample rate shows at a wrong, lower place, and nothing in the samples tells you.
-When you are not sure, change the sample rate: a true peak stays where it is.
+**False peaks.** A frequency above half of the sample rate shows at a wrong, lower place, and nothing in the samples tells
+you. The Nyquist 1 does not take such a frequency away: its inputs have only a small filter against radio noise, which lets
+signals of some thousand Hz pass. So at 1,000 Hz, a signal of 1,050 Hz looks like one of 50 Hz. When you are not sure, change the
+sample rate: a true peak stays where it is. When you know that there is something fast in the signal, use a rate of more than two
+times its frequency, or put a filter in front of the input.
 
 ## Histogram
 
@@ -98,6 +101,11 @@ Press **+** beside **MATH** and write a formula with the names of the channels, 
 `AI0 * AI1 / 50`. The result is a line in the graph, and each tool can use it.
 
 - All the channels of one formula must be on one device. Two devices have two clocks.
+- On a Nyquist 1, use inputs that measure at the same moment when the signal is fast: **AI4, AI8, AI10, AI12 and AI14**.
+  Each other input can be one sample older than these five. The same signal on AI0 and AI4 then does not give 0 for
+  `AI0 - AI4`: at 1,000 Hz, 50 Hz leaves up to 31 % of the signal, 5 Hz leaves 3 %, and a slow temperature leaves nothing that
+  you can see. Two of the other inputs are at most 0.14 ms apart. The editor says it when a formula mixes the two groups. See
+  [how exact the numbers are](signal-lab-accuracy.md#the-moment-of-a-sample).
 - A recording has the channels, and not the result.
 - When you delete a math channel, its alarms go too. The app asks first.
 

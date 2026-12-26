@@ -141,6 +141,10 @@ public sealed partial class MathChannelsViewModel : ObservableObject
     [ObservableProperty]
     private string _editResult = string.Empty;
 
+    /// <summary>Why the result can be wrong for a fast signal, or an empty text.</summary>
+    [ObservableProperty]
+    private string _editTimingNote = string.Empty;
+
     /// <summary>Whether the editor changes a channel, and does not make a new one.</summary>
     [ObservableProperty]
     private bool _isEditing;
@@ -313,8 +317,10 @@ public sealed partial class MathChannelsViewModel : ObservableObject
 
     private void Check()
     {
+        IReadOnlyList<IChannel> inputs = [];
         EditError = NameError(EditName.Trim(), _edited)
-            ?? (EditFormula.Trim().Length == 0 || TryResolve(EditFormula, EditDevice?.Value, out _, out _, out var error) ? string.Empty : error);
+            ?? (EditFormula.Trim().Length == 0 || TryResolve(EditFormula, EditDevice?.Value, out _, out inputs, out var error) ? string.Empty : error);
+        EditTimingNote = SampleMoments.NoteFor(inputs);
         ShowEditResult();
         SaveCommand.NotifyCanExecuteChanged();
     }

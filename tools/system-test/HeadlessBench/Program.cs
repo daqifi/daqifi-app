@@ -29,7 +29,7 @@ using Daqifi.Desktop.ViewModels;
 //   HeadlessBench --scripted <state> --out <run-dir>          (T1; no board — see ScriptedStates.cs)
 //   HeadlessBench --scripted signal-lab --draw-nothing --out <run-dir>   (the time of the app without that of the drawing)
 //   HeadlessBench --window <look|maximum> --out <run-dir>     (a real window, no board — see RealWindow.cs)
-//   HeadlessBench --board <port>                              (a simulated board for the real app — see SimulatedBoard.cs)
+//   HeadlessBench --board <port> [--scan-late] [--same <Hz>]  (a simulated board for the real app — see SimulatedBoard.cs)
 //   HeadlessBench --list                                      (the names of the --scripted states)
 //   DAQIFI_RESTORE_NAME=<name> HeadlessBench --port ... --out ...   (repair; see RunRestoreName)
 //   HeadlessBench --port ... --out ... --fw-update <file.hex|latest> [--fw-expect <ver>] --dry-run
@@ -64,7 +64,7 @@ internal static partial class HeadlessBench
             foreach (var known in ScriptedStates) { Console.WriteLine($"{known.Name,-24} {known.Row,-14} {known.Proves}"); }
             return 0;
         }
-        if (args is ["--board", var board]) { return SimulatedBoard.Run(board); }
+        if (args is ["--board", var board, .. var options]) { return SimulatedBoard.Run(board, options); }
         if (!ParseArgs(args)) { return 2; }
         var state = ScriptedStates.FirstOrDefault(s => s.Name == _scripted);
 
