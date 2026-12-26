@@ -1776,16 +1776,16 @@ public partial class LoggingManager : ObservableObject
     {
         try
         {
-            // An older build finds no rows for a recording of SampleChunkStore, so it can have saved a count of 0.
+            // An older build counts only the marker of a recording of SampleChunkStore, so it can have saved a count of 1.
             var chunked = SampleChunkStore.ReadSessionIds(context);
             var ended = RecordingsWithNoWriter(
-                context, context.Sessions.Where(s => s.SampleCount == null || (s.SampleCount == 0 && chunked.Contains(s.ID))));
+                context, context.Sessions.Where(s => s.SampleCount == null || (s.SampleCount <= 1 && chunked.Contains(s.ID))));
             if (ended.Count == 0) { return; }
 
             foreach (var (id, totals) in SampleChunkStore.ReadTotals(context.Database.GetDbConnection()))
             {
                 context.Sessions
-                    .Where(s => s.ID == id && ended.Contains(s.RecordingId) && (s.SampleCount == null || s.SampleCount == 0)
+                    .Where(s => s.ID == id && ended.Contains(s.RecordingId) && (s.SampleCount == null || s.SampleCount <= 1)
                                 && s.Status != SessionStatus.Importing)
                     .ExecuteUpdate(setters => setters.SetProperty(s => s.SampleCount, (long?)totals.Rows));
             }

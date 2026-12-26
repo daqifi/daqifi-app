@@ -80,8 +80,8 @@ public sealed class RecordingConverterTests : IDisposable
         Assert.Equal(ConversionResult.Converted, Convert(2));
 
         // Not the end of the purge: it can wait for the export.
-        for (var i = 0; i < 600 && ReadRows(2).Count > 0; i++) { await Task.Delay(100); }
-        Assert.Empty(ReadRows(2));
+        for (var i = 0; i < 600 && ReadRows(2).Count > 1; i++) { await Task.Delay(100); }
+        Assert.Single(ReadRows(2)); // the marker
         var read = 10;
         while (await rows.MoveNextAsync()) { read++; }
         await rows.DisposeAsync();
@@ -211,7 +211,8 @@ public sealed class RecordingConverterTests : IDisposable
         var during = new Before(TestDatabase.Options(_path), before, () =>
         {
             Assert.Equal(ConversionResult.Converted, Convert(1));
-            for (var i = 0; i < 600 && ReadRows(1).Count > 0; i++) { Thread.Sleep(100); }
+            for (var i = 0; i < 600 && ReadRows(1).Count > 1; i++) { Thread.Sleep(100); }
+            Assert.Single(ReadRows(1)); // the marker
         });
 
         Assert.Equal(whole, Csv(during));
@@ -338,7 +339,7 @@ public sealed class RecordingConverterTests : IDisposable
         Assert.Equal(ConversionResult.NotFinished, converter.Convert(1, default));
         Assert.Equal(before, ReadChunks(1));
         await PurgeEnds();
-        Assert.Equal(2000, ReadRows(1).Count); // the purge did not come before the second conversion
+        Assert.Equal(2001, ReadRows(1).Count); // with the marker: the purge did not come before the second conversion
 
         Execute("DROP TRIGGER KeepRows");
         await PurgeEnds();
@@ -682,7 +683,7 @@ public sealed class RecordingConverterTests : IDisposable
 
     private void AssertCompact(int id, List<(string, string, string, long, long)> expected)
     {
-        Assert.Empty(ReadRows(id));
+        Assert.Equal([SampleChunkStore.MarkerChannel], ReadRows(id).Select(row => row.Item2));
         Assert.Equal(expected, ReadChunks(id));
     }
 
