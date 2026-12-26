@@ -18,7 +18,7 @@ public abstract partial class LabToolViewModel(SignalLabEngine? engine, Func<lon
     [ObservableProperty]
     private LabSignal? _signal;
 
-    /// <summary>The unit of the signal now: it goes when the user turns a scale expression on.</summary>
+    /// <summary>The unit of the samples that the tool has. A new scale expression starts the tool again.</summary>
     [ObservableProperty]
     private string _unit = string.Empty;
 
@@ -67,7 +67,6 @@ public abstract partial class LabToolViewModel(SignalLabEngine? engine, Func<lon
             return;
         }
 
-        Unit = Signal.Unit;
         var now = nowMs();
         var numbersAreDue = now >= _nextReadoutAt;
         if (Take(_task, numbersAreDue) && numbersAreDue) { _nextReadoutAt = now + ReadoutIntervalMs; }

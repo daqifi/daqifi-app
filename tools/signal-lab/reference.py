@@ -169,11 +169,12 @@ def spectra():
     SIGNALS["wide"] = signal(65536, sine(1, 123.4), sine(0.001, 333.3), noise(0.05, 1), dc=-0.7)
     x, _ = make("wide")
 
-    def exact(power, dc, kind, length, rate=1000.0):
+    def exact(power, dc, kind, length, rate=1000.0, ac_power=None):
         top = math.sqrt(power.max())
+        ac_power = power[1:].sum() if ac_power is None else ac_power
         places = [1, 2, length // 8, int(np.argmax(power)), length // 2 - 1, length // 2]
         return [check("bin", math.sqrt(power[k]), 1e-9 * top, EXACT, at=k) for k in places] + [
-            check("acRms", math.sqrt(power[1:].sum() / noise_bandwidth(kind, length)), 1e-9, EXACT),
+            check("acRms", math.sqrt(ac_power / noise_bandwidth(kind, length)), 1e-9, EXACT),
             check("dc", dc, 1e-9, EXACT),
             check("binWidth", rate / length, 1e-12, EXACT)]
 
@@ -192,7 +193,8 @@ def spectra():
         power, dc = (1 - share) * power + share * p, (1 - share) * dc + share * d
     run("average", "wide", exact(power, dc, "Hann", length), length=length, averaging="Average", frames=memory, hop=hop, samples=17 * length - hop)
     held = np.max([p for p, _ in stacks], axis=0)
-    run("peak hold", "wide", exact(held, stacks[-1][1], "Hann", length), length=length, averaging="PeakHold", hop=hop, samples=17 * length - hop)
+    # No signal has the highest values of all the frames at one time, so the RMS value is that of the newest frame.
+    run("peak hold", "wide", exact(held, stacks[-1][1], "Hann", length, ac_power=stacks[-1][0][1:].sum()), length=length, averaging="PeakHold", hop=hop, samples=17 * length - hop)
 
     # From here on the reference is the signal itself, not a second transform.
     lab = "docs/signal-lab.md: Hann finds a sine to 0.05 bin and 1 %"
@@ -296,21 +298,35 @@ def sweeps():
 
 
 def recorded():
-    """The method of Welch: the mean power of frames that overlap by a half."""
+    """
+    The method of Welch: the mean power of frames that overlap by a half. The samples after the last frame of a part get
+    one more frame, which ends with them. Its weight is that of its new samples.
+    """
     runs = []
 
     def run(name, sig, checks, kind="Hann", length=1024, hold=False):
         runs.append(dict(name=name, signal=sig, window=kind, length=length, hold=hold, checks=checks))
 
     def welch(x, parts, length, kind="Hann", hold=False):
-        frames = [spectrum(x[s:s + length], kind) for a, b in parts for s in range(a, b - length + 1, length // 2)]
+        frames, weights = [], []
+        for a, b in parts:
+            starts = list(range(a, b - length + 1, length // 2))
+            rest = b - (starts[-1] + length)
+            frames += [spectrum(x[s:s + length], kind) for s in starts]
+            weights += [1.0] * len(starts)
+            if rest > 0:
+                frames.append(spectrum(x[b - length:b], kind))
+                weights.append(rest / (length / 2))
         powers = np.array([p for p, _ in frames])
-        return (powers.max(0) if hold else powers.mean(0)), frames[-1][1] if hold else np.mean([d for _, d in frames]), len(frames)
+        mean = np.average(powers, axis=0, weights=weights)
+        ac = math.sqrt(mean[1:].sum() / noise_bandwidth(kind, length))
+        return (powers.max(0) if hold else mean), np.average([d for _, d in frames], weights=weights), ac, len(frames)
 
-    def exact(power, dc, frames, length):
+    def exact(power, dc, ac, frames, length):
         top = math.sqrt(power.max())
         return [check("frames", frames, 0, "counted")] + [
-            check("bin", math.sqrt(power[k]), 1e-9 * top, EXACT, k) for k in (1, 55, int(np.argmax(power)), length // 2)] + [check("dc", dc, 1e-9, EXACT)]
+            check("bin", math.sqrt(power[k]), 1e-9 * top, EXACT, k) for k in (1, 55, int(np.argmax(power)), length // 2)] + [
+            check("dc", dc, 1e-9, EXACT), check("acRms", ac, 1e-9, EXACT)]
 
     SIGNALS["recording"] = signal(10_000, sine(1, 77.7), noise(0.1, 3), dc=0.4)
     x, _ = make("recording")

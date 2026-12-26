@@ -26,8 +26,8 @@ public sealed class RecordedLabTests : IDisposable
         var noise = Signals.Noise(100_000, rms: 0.1, seed: 4);
         var values = Signals.Add(Signals.Sine(noise.Length, Rate, 50.3, 2, dc: 1), noise);
         var spectrum = RecordedSpectrum.Of(values, Times(values.Length), new SpectrumSettings(4096))!;
-        // Half of a frame is new each time: 1 + (100,000 - 4096) / 2048.
-        Assert.Equal((47, 98_304), (spectrum.Frames, spectrum.Used));
+        // Half of a frame is new each time: 1 + (100,000 - 4096) / 2048. One more ends with the last sample.
+        Assert.Equal((48, 100_000), (spectrum.Frames, spectrum.Used));
         Assert.Equal(50.3, spectrum.Frame.Peaks[0].FrequencyHz, 0.01);
         Assert.Equal(2, spectrum.Frame.Peaks[0].Amplitude, 0.01);
         Assert.Equal(1, spectrum.Frame.Dc, 0.001);
@@ -45,9 +45,90 @@ public sealed class RecordedLabTests : IDisposable
         var spectrum = RecordedSpectrum.Of(values, ticks, new SpectrumSettings(4096))!;
         // No part has 4096 samples, so the frames are shorter: two in each part.
         Assert.Equal(1025, spectrum.Frame.Power.Count);
-        Assert.Equal((2, 4096), (spectrum.Frames, spectrum.Used));
+        Assert.Equal((4, 6000), (spectrum.Frames, spectrum.Used));
         Assert.Single(spectrum.Frame.Peaks);
         Assert.Equal(1, spectrum.Frame.Peaks[0].Amplitude, 0.001);
+    }
+
+    /// <summary>One part is a little longer than a frame, and the 100 others are not. The frame gets shorter, so that all are in the spectrum.</summary>
+    [Fact]
+    public void Spectrum_UsesShorterFrames_WhenMostPartsAreShort()
+    {
+        const int longest = 4100, others = 3000;
+        var values = Signals.Sine(longest + 100 * others, Rate, 100, 1);
+        Array.Clear(values, 0, longest);
+        var ticks = Times(values.Length);
+        for (var n = longest; n < ticks.Length; n++) { ticks[n] += (1 + (n - longest) / others) * 5 * TimeSpan.TicksPerMillisecond; }
+        var spectrum = RecordedSpectrum.Of(values, ticks, new SpectrumSettings(4096))!;
+        Assert.Equal((1025, values.Length), (spectrum.Frame.Power.Count, spectrum.Used));
+        Assert.Equal(100, Assert.Single(spectrum.Frame.Peaks).FrequencyHz, 0.05);
+    }
+
+    /// <summary>One long part has most of the samples. Some short ones are no reason for wide bins, but the lab says that they are not in it.</summary>
+    [Fact]
+    public async Task Lab_SaysHowManySamplesAreInNoFrame()
+    {
+        var values = Signals.Sine(20_000, Rate, 100, 1);
+        var ticks = Times(values.Length);
+        for (var n = 18_000; n < ticks.Length; n++) { ticks[n] += (1 + (n - 18_000) / 500) * 5 * TimeSpan.TicksPerMillisecond; }
+        var lab = Lab(new ArrayRecording(values, ticks));
+        lab.SetRange(T0, T0 + 60 * TimeSpan.TicksPerSecond);
+        lab.IsOpen = true;
+        await lab.Work;
+        Assert.Equal(2049, lab.Spectrum.Frame!.Power.Count);
+        Assert.StartsWith("Without 2,000 samples between gaps", lab.Warning);
+    }
+
+    /// <summary>A sound in the last second of a recording is in its spectrum.</summary>
+    [Fact]
+    public void Spectrum_HasTheEndOfThePart()
+    {
+        var values = new double[10_000];
+        Signals.Sine(1_700, Rate, 100, 1).CopyTo(values, 8_300);
+        var frame = RecordedSpectrum.Of(values, Times(values.Length), new SpectrumSettings(4096))!.Frame;
+        // The window gives less weight to the end, so it is less than the 0.29 V of the samples. It was 0.
+        Assert.InRange(frame.AcRms, 0.15, 0.3);
+        Assert.Equal(100, frame.Peaks[0].FrequencyHz, 0.5);
+    }
+
+    /// <summary>The highest values of the bins are of many times. Their sum grew with the length of the recording: 2.7 V for a noise of 1 V.</summary>
+    [Theory]
+    [InlineData(SpectrumAveraging.None)]
+    [InlineData(SpectrumAveraging.PeakHold)]
+    public void Spectrum_HasTheRmsValueOfTheSignal_AlsoForItsHighestValues(SpectrumAveraging averaging)
+    {
+        var values = Signals.Noise(400_000, rms: 1, seed: 8);
+        var frame = RecordedSpectrum.Of(values, Times(values.Length), new SpectrumSettings(1024, Averaging: averaging))!.Frame;
+        Assert.Equal(1, frame.AcRms, 0.01);
+    }
+
+    [Fact]
+    public async Task Lab_AsksToMoveTheCursorsApart_WhenThereIsNothingBetweenThem()
+    {
+        var lab = Lab(new ArrayRecording(Signals.Sine(10_000, Rate, 50, 2)));
+        lab.IsOpen = true;
+        lab.SetRange(T0, T0 + 5 * TimeSpan.TicksPerSecond);
+        await lab.Work;
+        Assert.True(lab.Spectrum.HasResult);
+        lab.SetRange(T0 + 77, T0 + 77);
+        Assert.Equal((false, ""), (lab.Spectrum.HasResult, lab.Range));
+        Assert.Contains("Move them apart", lab.Spectrum.Message);
+    }
+
+    /// <summary>The plot has a time in milliseconds. At 3518 Hz a sample is often a part of 100 ns above what a double gives.</summary>
+    [Fact]
+    public async Task Lab_HasTheSampleAtTheSecondCursor()
+    {
+        long[] ticks = [.. Enumerable.Range(0, 2000).Select(n => T0 + (long)Math.Round(n * TimeSpan.TicksPerSecond / 3518.0))];
+        var lab = Lab(new ArrayRecording(new double[2000], ticks));
+        lab.IsOpen = true;
+        lab.IsHistogram = true;
+        for (var last = 1000; last < 1060; last++)
+        {
+            lab.SetRange(new DateTime(T0), 0, (ticks[last] - T0) / (double)TimeSpan.TicksPerMillisecond);
+            await lab.Work;
+            Assert.Equal((last + 1).ToString("N0"), lab.Histogram.Count);
+        }
     }
 
     /// <summary>A bin of 1024 samples at 500 Hz is another frequency than one at 1000 Hz.</summary>

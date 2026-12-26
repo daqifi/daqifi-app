@@ -33,8 +33,10 @@ public sealed class RecordedLabStateTests : IDisposable
         lab.Capture.Kind = CaptureViewModel.KindChoices[1];
         lab.Spectrum.IsPeakHold = true;
         lab.Spectrum.IsDecibels = false;
+        lab.Spectrum.Length = SpectrumViewModel.LengthChoices[^1];
 
         Open(lab, fan);
+        lab.Spectrum.Length = SpectrumViewModel.LengthChoices[2];
         lab.IsHistogram = true;
         lab.SelectedSignal = lab.Signals[0];
         lab.Capture.Level = -0.2;
@@ -46,12 +48,13 @@ public sealed class RecordedLabStateTests : IDisposable
         Assert.Equal((RecordedTool.Limits, Second), (next.Tool, next.SelectedSignal!.Identity));
         Assert.Equal((AlarmKind.Below, 0.5, 0.1), (next.Limits.Kind.Value, next.Limits.Level, next.Limits.Hysteresis));
         Assert.Equal((TriggerKind.Falling, 0.7), (next.Capture.Kind.Value, next.Capture.Level));
-        Assert.Equal((true, false), (next.Spectrum.IsPeakHold, next.Spectrum.IsDecibels));
+        Assert.Equal((true, false, 65_536), (next.Spectrum.IsPeakHold, next.Spectrum.IsDecibels, next.Spectrum.Length.Value));
         await next.Work;
         Assert.True(next.Limits.HasRows);
 
         Open(next, fan);
         Assert.Equal((RecordedTool.Histogram, First, -0.2), (next.Tool, next.SelectedSignal!.Identity, next.Capture.Level));
+        Assert.Equal(1024, next.Spectrum.Length.Value);
     }
 
     /// <summary>A level is of one signal of one test. The other settings are how this user likes to look.</summary>
