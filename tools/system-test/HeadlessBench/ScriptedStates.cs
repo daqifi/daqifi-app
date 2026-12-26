@@ -56,6 +56,8 @@ internal static partial class HeadlessBench
             RunFirstLiveTraceRow),
         new("profile-names", "PROFILE-NAMES", "long profile names, and the keys and focus of the profile drawer",
             RunProfileNames),
+        new("number-box-kept-value", "NUMBER-BOX", "a rate or frequency box shows the number that the app kept",
+            RunNumberBoxKeptValueRow),
         new("quit-during-recording", "APP-QUIT", "a quit during a recording saves the session first",
             RunQuitDuringRecordingRow),
         new("pending-drawer-value", "DEV-RATE", "a new rate or PWM duty is kept when the drawer closes, or the tab changes, at once",
