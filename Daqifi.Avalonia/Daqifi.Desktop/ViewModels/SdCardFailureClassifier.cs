@@ -182,9 +182,8 @@ public static class SdCardFailureClassifier
     /// exception does not carry one, and Import All prints each distinct guidance sentence once.
     /// </remarks>
     internal const string LOCAL_DISK_FULL_GUIDANCE =
-        "The disk on this computer is full, so the import could not finish. Samples saved " +
-        "before that may remain in a session marked as an incomplete import. Make space on the " +
-        "disk, then import the file again.";
+        "The disk on this computer is full, so the import could not finish. " + SAMPLES_MAY_REMAIN +
+        "Make space on the disk, then import the file again.";
 
     /// <summary>
     /// Guidance for an import that failed because the app's database on this computer refused the
@@ -194,9 +193,15 @@ public static class SdCardFailureClassifier
     /// </summary>
     internal const string LOCAL_DATABASE_GUIDANCE =
         "The app could not write to its database on this computer, so the import could not " +
-        "finish. Samples saved before that may remain in a session marked as an incomplete " +
-        "import. Make sure that the disk has free space and that the app's data folder is not " +
-        "read-only, then import the file again.";
+        "finish. " + SAMPLES_MAY_REMAIN + "Make sure that the disk has free space and that the " +
+        "app's data folder is not read-only, then import the file again.";
+
+    /// <summary>
+    /// The part of the two texts above that <see cref="SdCardImportReport"/> takes out when it says
+    /// which part of the log is saved (#1478).
+    /// </summary>
+    internal const string SAMPLES_MAY_REMAIN =
+        "Samples saved before that may remain in a session marked as an incomplete import. ";
 
     /// <summary><see cref="LOCAL_DISK_FULL_GUIDANCE"/> for the phone.</summary>
     internal const string PHONE_STORAGE_FULL_GUIDANCE =
@@ -350,12 +355,15 @@ public static class SdCardFailureClassifier
                 IsCardUnavailable: stalled.Reason is SdCardTransferStallReason.TransferTimeout
                     or SdCardTransferStallReason.TransportClosed),
 
-            // Unambiguously device-wide: the device is using the card itself, so no file on it can
-            // be downloaded until logging stops.
+            // Unambiguously device-wide: something holds the card, so no file on it can be downloaded
+            // until that ends. Core uses this type for a log or a format, and also for a download
+            // that was given up while a read hung. That one can hold the card until a new connect,
+            // so the text names both steps: Core gives no typed reason to tell them apart.
             SdCardBusyException => new SdCardFailure(
                 State: SdCardState.Error,
                 StatusMessage: "The device's SD card is busy.",
-                Guidance: "The device is still using the SD card. Stop logging, wait a moment, and try again.",
+                Guidance: "The device is still using the SD card. If it records a log, stop the log. Wait a few " +
+                    "seconds and try again. If that does not help, disconnect the device and connect it again.",
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: true),
 

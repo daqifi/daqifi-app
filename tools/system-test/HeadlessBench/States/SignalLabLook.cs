@@ -1,0 +1,283 @@
+using System.Reflection;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.VisualTree;
+using Daqifi.Avalonia.Services;
+using Daqifi.Avalonia.Views;
+using Daqifi.Avalonia.Views.Mobile;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.ViewModels;
+using Daqifi.SignalLab.Views;
+
+// --scripted signal-lab-look: no board. Three channels with signals that look like real ones, and the
+// pictures of the signal lab that a reviewer looks at. The checks are for what a picture cannot show
+// alone: that nothing of the panel is outside of the window.
+
+internal static partial class HeadlessBench
+{
+    private static double LookValue(int channel, long frame)
+    {
+        var t = frame / (double)LabRateHz;
+        var random = Math.Sin(frame * 12.9898 + channel * 78.233) * 43758.5453;
+        var noise = random - Math.Floor(random) - 0.5;
+        double Tone(double hz, double height) => height * Math.Sin(2 * Math.PI * hz * t);
+        var value = channel switch
+        {
+            // A motor with an unbalance, two harmonics and the mains hum; a slow drift; a clean tone.
+            0 => 2.5 + Tone(29.5, 0.9) + Tone(59, 0.25) + Tone(88.5, 0.08) + Tone(180, 0.03) + 0.05 * noise,
+            1 => 1.6 + Tone(0.35, 0.5) + Tone(60, 0.03) + 0.02 * noise,
+            2 => 3.4 + Tone(120, 0.2) + 0.01 * noise,
+            // A sensor that holds one value, with the noise of the converter.
+            _ => 0.7 + 0.0016 * Math.Sqrt(-2 * Math.Log(1 - (noise + 0.5))) * Math.Cos(frame * 2.399963),
+        };
+        // The converter has 4096 steps on 5 V.
+        return Math.Round(value * 4096 / 5) * 5 / 4096;
+    }
+
+    private static void RunSignalLabLookRow(Window main, DaqifiViewModel shell)
+    {
+        var lab = shell.SignalLab ?? throw new InvalidOperationException("the shell has no signal lab");
+        var device = new ScriptedDevice(ScriptedSerial) { StreamingFrequency = LabRateHz };
+        var channels = Enumerable.Range(0, 4).Select(IChannel (i) => device.AddAnalogInput(i)).ToArray();
+        LabSender? sender = null;
+        // An earlier run with the same output folder left its math channels.
+        while (lab.Math.Channels.Count > 0)
+        {
+            lab.Math.BeginEdit(lab.Math.Channels[0]);
+            lab.Math.DeleteCommand.Execute(null);
+        }
+
+        CaptureLabOnPhone();
+        try
+        {
+            ConnectScripted(shell, device);
+            using (var pane = new ChannelsPaneViewModel())
+            {
+                Pump();
+                foreach (var channel in channels) { pane.ToggleChannelCommand.Execute(FindTile(pane, channel)); }
+                Pump();
+            }
+
+            shell.SelectedIndex = LiveGraphTabIndex;
+            shell.Plotter.TimeWindow = shell.Plotter.TimeWindows.First(w => w.Seconds == 5);
+            shell.StartLiveViewCommand.Execute(null);
+            PumpUntil(() => LoggingManager.Instance.Active, TimeSpan.FromSeconds(15));
+            sender = new LabSender(device, channels, LookValue);
+            sender.Start();
+            PumpFor(TimeSpan.FromSeconds(1));
+            Capture(main, "lab-0-closed");
+
+            Press(main, "SignalLabButton");
+            PumpFor(TimeSpan.FromSeconds(5));
+            var full = Capture(main, "lab-1-spectrum");
+            var fits = FitsInWindow(main, out var where);
+            Step(1, "LAB-LOOK", "open", fits && lab.Spectrum.HasResult && lab.Spectrum.Peaks.Count >= 3, $"{lab.Spectrum.Peaks.Count} peaks; {where}", full, 0);
+
+            Press(main, "AddMathChannel");
+            Pump();
+            lab.Math.EditFormula = "AI0 - AI1";
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            var box = main.GetVisualDescendants().OfType<MathChannelsView>().First();
+            var editor = EditorOf(box);
+            var editorShot = editor is null ? null : CaptureVisual(editor, "lab-2-math-editor");
+            Step(1, "LAB-LOOK", "editor", editor is not null && lab.Math.EditResult.StartsWith('=') && lab.Math.SaveCommand.CanExecute(null),
+                $"the editor is open: {editor is not null}; result {lab.Math.EditResult}", editorShot, 0);
+            lab.Math.EditFormula = "AI0 - AI9";
+            Pump();
+            if (editor is not null) { CaptureVisual(editor, "lab-3-math-error"); }
+            lab.Math.EditFormula = "AI0 - AI1";
+            lab.Math.SaveCommand.Execute(null);
+            box.CloseEditor();
+            PumpFor(TimeSpan.FromSeconds(3));
+
+            lab.SelectedSignal = lab.Signals[^1];
+            PumpFor(TimeSpan.FromSeconds(5));
+            Capture(main, "lab-4-math");
+            lab.Spectrum.IsDecibels = false;
+            lab.Spectrum.IsLogFrequency = true;
+            PumpFor(TimeSpan.FromMilliseconds(500));
+            Capture(main, "lab-5-linear-log");
+            lab.Spectrum.IsDecibels = true;
+            lab.Spectrum.IsLogFrequency = false;
+
+            Press(main, "LabHistogram");
+            lab.SelectedSignal = lab.Signals[3];
+            PumpFor(TimeSpan.FromSeconds(1.5));
+            var histogram = Capture(main, "lab-7-histogram");
+            Step(1, "LAB-LOOK", "histogram", FitsInWindow(main, out where) && lab.Histogram.Histogram is { Step: > 0.0012 and < 0.00123 },
+                $"{lab.Histogram.Count} samples, step {lab.Histogram.Histogram?.Step * 1000:F3} mV; {where}", histogram, 0);
+
+            main.Width = main.MinWidth;
+            main.Height = main.MinHeight;
+            PumpFor(TimeSpan.FromSeconds(1));
+            var small = Capture(main, "lab-6-smallest");
+            var bothFit = FitsInWindow(main, out where);
+            Press(main, "LabSpectrum");
+            PumpFor(TimeSpan.FromSeconds(1));
+            var smallSpectrum = Capture(main, "lab-6-smallest-spectrum");
+            bothFit &= FitsInWindow(main, out var whereSpectrum);
+            Step(1, "LAB-LOOK", "smallest", bothFit, $"histogram: {where}; spectrum: {whereSpectrum}", small ?? smallSpectrum, 0);
+        }
+        finally
+        {
+            sender?.Stop();
+            lab.IsOpen = false;
+            EndScriptedRow(shell, "LAB-LOOK", device);
+        }
+    }
+
+    /// <summary>The phone view of the spectrum: upright, on its side, and beside a trace. No device: the
+    /// samples go to the lab of the phone shell as its stream gives them.</summary>
+    private static void CaptureLabOnPhone()
+    {
+        var phone = new MobileMainView();
+        var host = new Window { Width = 384, Height = 800, Content = phone };
+        host.Show();
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        var view = phone.FindControl<MobileShellView>("StreamView")!;
+        var shell = (MobileShellViewModel)view.DataContext!;
+        var device = new ScriptedDevice(ScriptedSerial);
+        var channels = Enumerable.Range(0, 4).Select(IChannel (i) => device.AddAnalogInput(i)).ToArray();
+        try
+        {
+            shell.ConnectedDeviceName = "Nyquist 1 E898";
+            shell.ConnectedDeviceDetail = "FW 3.9.1  •  192.168.1.30";
+            shell.IsConnected = true;
+            shell.IsStreaming = true;
+            foreach (var channel in channels)
+            {
+                shell.Series.Add(new ChannelSeries(channel.Name, ((Avalonia.Media.ISolidColorBrush)channel.ChannelColorBrush).Color.ToUInt32(), 1000));
+            }
+
+            shell.SignalLab.SetChannels(channels);
+            void Feed(long from, long to)
+            {
+                for (var frame = from; frame < to; frame++)
+                {
+                    for (var c = 0; c < channels.Length; c++)
+                    {
+                        var value = LookValue(c, frame);
+                        shell.Series[c].Append(value, frame / (double)LabRateHz, false);
+                        shell.SignalLab.Engine.Log(new DataSample
+                        {
+                            DeviceSerialNo = channels[c].DeviceSerialNo, ChannelName = channels[c].RecordedName, Value = value,
+                            TimestampTicks = 1 + frame * TimeSpan.TicksPerSecond / LabRateHz,
+                        });
+                    }
+                }
+            }
+
+            Feed(0, 1000);
+            PumpFor(TimeSpan.FromMilliseconds(500));
+            Capture(host, "lab-phone-0-trace");
+            var pill = view.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("labPill"));
+            CheckPillInSmallWindows(host, view, shell, pill);
+            pill.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Feed(1000, 7000);
+            var shown = PumpUntil(() => shell.SignalLab.Spectrum is { HasResult: true, IsFilling: false }, TimeSpan.FromSeconds(10));
+            PumpFor(TimeSpan.FromMilliseconds(500));
+            CheckPhoneSizes("");
+            shell.SignalLab.IsHistogram = true;
+            shell.SignalLab.SelectedSignal = shell.SignalLab.Signals[3];
+            shown = PumpUntil(() => shell.SignalLab.Histogram.HasResult, TimeSpan.FromSeconds(10));
+            CheckPhoneSizes("histogram-");
+
+            void CheckPhoneSizes(string tool)
+            {
+                foreach (var (width, height, name) in new[] { (384, 800, "upright"), (820, 360, "side"), (360, 640, "small") })
+                {
+                    host.Width = width;
+                    host.Height = height;
+                    PumpFor(TimeSpan.FromMilliseconds(500));
+                    var lab = view.GetVisualDescendants().OfType<LabPhoneView>().Single();
+                    var place = new Rect(lab.Bounds.Size).TransformToAABB(lab.TransformToVisual(host)!.Value);
+                    var plot = lab.GetVisualDescendants().OfType<LabPlot>().Single(p => p.IsEffectivelyVisible);
+                    var fits = lab.IsEffectivelyVisible && new Rect(host.Bounds.Size).Contains(place) && plot.Bounds.Height >= 100;
+                    Step(1, "LAB-LOOK", $"phone-{tool}{name}", shown && fits,
+                        $"{width} x {height}: the lab is {place.Width:F0} x {place.Height:F0} at {place.X:F0}, {place.Y:F0}; its plot is {plot.Bounds.Height:F0} px high",
+                        Capture(host, $"lab-phone-{tool}{name}"), 0);
+                }
+            }
+
+            shell.SignalLab.IsSpectrum = true;
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            shell.StallWarning = "No data for 21 s. Check the WiFi connection.";
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            var warning = view.FindControl<Border>("SpectrumNoData")!;
+            Step(1, "LAB-LOOK", "phone-no-data", warning.IsEffectivelyVisible && warning.Bounds.Width > 100,
+                $"the no-data warning shows over the spectrum: {warning.IsEffectivelyVisible}", Capture(host, "lab-phone-no-data"), 0);
+            shell.StallWarning = "";
+        }
+        finally
+        {
+            shell.IsStreaming = false;
+            shell.IsConnected = false;
+            host.Close();
+        }
+    }
+
+    /// <summary>The button that opens the lab, while it is closed: on a small phone and in small windows, also beside a recording.</summary>
+    private static void CheckPillInSmallWindows(Window host, MobileShellView view, MobileShellViewModel shell, Button pill)
+    {
+        var (lastWidth, lastHeight) = (host.Width, host.Height);
+        var record = view.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("recToggle"));
+        var live = view.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("livePill"));
+        var plot = view.GetVisualDescendants().OfType<LivePlot>().Single(p => p.Name == "Plot");
+        foreach (var state in new[] { "idle", "recording", "held" })
+        {
+            shell.IsRecording = state != "idle";
+            // What a finger on the plot does: it holds the trace, and LIVE comes into the row.
+            if (state == "held") { typeof(LivePlot).GetMethod("Freeze", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(plot, null); }
+            foreach (var (width, height) in new[] { (384, 800), (320, 800), (320, 568), (260, 480), (220, 400) })
+            {
+                host.Width = width;
+                host.Height = height;
+                PumpFor(TimeSpan.FromMilliseconds(300));
+                var (lab, rec, back) = (PlaceOf(pill), PlaceOf(record), PlaceOf(live));
+                // Not the height: the page of the smallest windows scrolls to the graph.
+                // A phone has room for the button. A small pop-up window can have none: then it is not there.
+                var hasButton = lab is { Width: >= 44, Height: >= 44, X: >= 0 };
+                var fits = (hasButton || (width < 320 && lab == default)) && rec.Width >= 44 && lab.Right <= rec.X && rec.Right <= width
+                    && (state != "held" || (back.Width >= 44 && lab.Right <= back.X && back.Right <= rec.X));
+                Step(1, "LAB-LOOK", $"phone-pill-{width}x{height}-{state}", fits,
+                    $"{state}: the spectrum button is {lab.Width:F0} x {lab.Height:F0} at {lab.X:F0}, REC is {rec.Width:F0} wide at {rec.X:F0}, time '{shell.RecordingElapsed}'",
+                    Capture(host, $"lab-phone-pill-{width}x{height}-{state}"), 0);
+            }
+        }
+
+        shell.IsRecording = false;
+        plot.ResumeLive();
+        (host.Width, host.Height) = (lastWidth, lastHeight);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+
+        Rect PlaceOf(Button button) => button.IsEffectivelyVisible ? new Rect(button.Bounds.Size).TransformToAABB(button.TransformToVisual(host)!.Value) : default;
+    }
+
+    private static void Press(Window main, string automationId)
+    {
+        var button = main.GetVisualDescendants().OfType<Button>()
+            .First(b => b.IsEffectivelyVisible && AutomationProperties.GetAutomationId(b) == automationId);
+        if (button is RadioButton radio) { radio.IsChecked = true; }
+        button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        button.Command?.Execute(button.CommandParameter);
+        Pump();
+    }
+
+    private static Visual? EditorOf(MathChannelsView view) => view.IsEditorOpen ? view.EditorContent : null;
+
+    /// <summary>Whether the panel, each of its buttons and each of its texts is inside the window and in the panel.</summary>
+    private static bool FitsInWindow(Window main, out string message)
+    {
+        var panel = main.GetVisualDescendants().OfType<LabPanel>().First();
+        var room = new Rect(main.Bounds.Size);
+        var outside = panel.GetVisualDescendants().OfType<Control>().Prepend(panel)
+            .Where(c => c.IsEffectivelyVisible && c is TextBlock or Button or ComboBox or RadioButton or LabPlot or LabPanel)
+            .Where(c => c.Bounds.Width > 0 && c.TransformToVisual(main) is { } place
+                && !room.Inflate(0.5).Contains(new Rect(c.Bounds.Size).TransformToAABB(place)))
+            .Select(c => c is TextBlock text ? $"\"{text.Text}\"" : c.GetType().Name).ToList();
+        message = $"panel {panel.Bounds.Width:F0} x {panel.Bounds.Height:F0} in a window of {room.Width:F0} x {room.Height:F0}; outside: {(outside.Count == 0 ? "nothing" : string.Join(", ", outside))}";
+        return outside.Count == 0;
+    }
+}

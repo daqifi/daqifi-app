@@ -1,10 +1,15 @@
+using System.Collections.Concurrent;
 using System.Net;
+using System.Text;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device;
+using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
+using Google.Protobuf;
 using Xunit;
+using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 using WifiStreamingDevice = Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice;
 
@@ -24,6 +29,9 @@ public class WifiSilentReconnectTests
 {
     private static readonly string StatusQuery = ScpiMessageProducer.GetDeviceInfo.Data.Trim();
     private static readonly string IdentityQuery = ScpiMessageProducer.GetDeviceIdentity.Data.Trim();
+    private static readonly string InterfaceQuery = ScpiMessageProducer.GetStreamInterface.Data.Trim();
+    private static readonly string StopCommand = ScpiMessageProducer.StopStreaming.Data.Trim();
+    private const string StreamQuery = "SYSTem:StreamData?";
 
     /// <summary>The board's console idle timeout (firmware #663).</summary>
     private static readonly TimeSpan BoardIdleTimeout = TimeSpan.FromSeconds(300);
@@ -98,14 +106,215 @@ public class WifiSilentReconnectTests
             await lost.Task.WaitAsync(HangCeiling);
             var replacementCommands = transport.Commands.Skip(initialCommands).ToArray();
             Assert.NotEmpty(replacementCommands);
-            // Core also asks *IDN? when the status does not come (daqifi-core#1233). Both only read.
-            Assert.All(replacementCommands, command => Assert.Contains(command, new[] { StatusQuery, IdentityQuery }));
+            // Core also asks *IDN? when the status does not come (daqifi-core#1233). All three only read.
+            Assert.All(
+                replacementCommands,
+                command => Assert.Contains(command, new[] { StreamQuery, StatusQuery, IdentityQuery }));
         }
         finally
         {
             device.Disconnect();
         }
     }
+
+    /// <summary>
+    /// While this app was away, another program started a recording. The board obeys a stop from any
+    /// connection, so the hidden reconnect must only read, and then end as a lost connection.
+    /// </summary>
+    /// <param name="streamsTo">
+    /// The board's answer to where the stream goes: 0 USB, 2 SD card, 3 both, none (old firmware).
+    /// </param>
+    [Theory]
+    [InlineData("0")]
+    [InlineData("2")]
+    [InlineData("3")]
+    [InlineData(null)]
+    public async Task A_hidden_reconnect_leaves_the_stream_of_another_program_alone(string? streamsTo)
+    {
+        var board = ScriptedReplyTransport.Board(BoardStatus());
+        var streams = false;
+        var transport = new ScriptedReplyTransport(command =>
+            !streams ? board.ReplyFor(command)
+            : command == StreamQuery ? Line("1")
+            : command == InterfaceQuery ? streamsTo is null ? Line("**ERROR: -113, \"Undefined header\"") : Line(streamsTo)
+            : board.ReplyFor(command));
+        var device = new ScriptedWifiDevice(transport);
+        var reasons = new List<string>();
+        device.ConnectionLost += (_, e) => { lock (reasons) { reasons.Add(e.Reason); } };
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var before = transport.Commands.Count;
+            var core = device.Core;
+            // Ends when Core's attempt has ended, so that no command can come after the checks.
+            var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            core.ReconnectFailed += (_, _) => ended.TrySetResult();
+            core.Reconnected += (_, _) => ended.TrySetResult();
+
+            streams = true;
+            transport.Disconnect();
+            await ended.Task.WaitAsync(HangCeiling);
+
+            Assert.Equal(
+                [],
+                transport.Commands.Skip(before)
+                    .Where(c => c is not StreamQuery && c != InterfaceQuery && c != StatusQuery && c != IdentityQuery));
+            lock (reasons) { Assert.Equal(["another program uses the board"], reasons); }
+            Assert.False(device.IsConnected);
+            Assert.False(core.IsConnected);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>
+    /// Review of PR #1604: only a clear answer to the question that was asked lets the reconnect go on
+    /// and stop a stream. With a second try, the late answer to the first question was read as the
+    /// answer to the next one, and the recording of another program ended.
+    /// </summary>
+    /// <param name="firstMs">How long the board needs for its first answer, "1" for a running stream.</param>
+    /// <param name="interfaceAnswer">Its answer to where the stream goes, or null when none comes.</param>
+    [Theory]
+    [InlineData(1200, "0")]
+    [InlineData(3500, "0")]
+    [InlineData(0, null)]
+    [InlineData(0, "0\r\n1")]
+    public async Task Without_a_clear_answer_the_hidden_reconnect_only_asks(int firstMs, string? interfaceAnswer)
+    {
+        var questions = 0;
+        using var board = new LoopbackBoard(BoardStatus(), command =>
+            command == StreamQuery ? (questions++ == 0 ? firstMs : 550, "1")
+            : command == InterfaceQuery ? (firstMs == 0 ? 0 : 700, interfaceAnswer)
+            : (0, null));
+        var device = new TcpWifiDevice(board.Port);
+        var lost = 0;
+        device.ConnectionLost += (_, _) => Interlocked.Increment(ref lost);
+        try
+        {
+            Assert.True(await Task.Run(device.Connect), device.LastConnectError?.ToString());
+            var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            device.Core.ReconnectFailed += (_, _) => ended.TrySetResult();
+            device.Core.Reconnected += (_, _) => ended.TrySetResult();
+            var before = board.Commands.Count;
+
+            board.DropClient();
+            await ended.Task.WaitAsync(HangCeiling);
+            await board.ClientClosed.WaitAsync(HangCeiling);
+
+            Assert.Contains(StreamQuery, board.Commands.Skip(before));
+            Assert.All(
+                board.Commands.Skip(before),
+                command => Assert.Contains(command, new[] { StreamQuery, InterfaceQuery }));
+            Assert.Equal(1, Volatile.Read(ref lost));
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>
+    /// On a real board the first question got no answer in 3 s while another program recorded over
+    /// USB. The user then read "connection lost" and the advice to restart the board, which ends that
+    /// recording.
+    /// </summary>
+    [Fact]
+    public async Task A_board_that_accepts_the_connection_and_gives_no_answer_can_be_in_use()
+    {
+        using var board = new LoopbackBoard(BoardStatus(), _ => (0, null));
+        var device = new TcpWifiDevice(board.Port);
+        var reasons = new ConcurrentQueue<string>();
+        device.ConnectionLost += (_, e) => reasons.Enqueue(e.Reason);
+        try
+        {
+            Assert.True(await Task.Run(device.Connect), device.LastConnectError?.ToString());
+            var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            device.Core.ReconnectFailed += (_, _) => ended.TrySetResult();
+            device.Core.Reconnected += (_, _) => ended.TrySetResult();
+            var before = board.Commands.Count;
+
+            board.DropClient();
+            await ended.Task.WaitAsync(HangCeiling);
+            await board.ClientClosed.WaitAsync(HangCeiling);
+
+            Assert.Equal([StreamQuery], board.Commands.Skip(before));
+            Assert.Equal(["the device gave no clear answer"], reasons);
+            Assert.Equal(OtherProgramUse.Possible, device.LostToOtherProgram);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>
+    /// A stop that went into the dead connection leaves the board streaming to WiFi. Only this app
+    /// can receive that stream, so the reconnect stops it and works as before. When the frames hide
+    /// the answers, it is not clear whose stream it is, and the reconnect ends.
+    /// </summary>
+    /// <param name="framesWithoutPause">True when the frames never let a question end.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_hidden_reconnect_stops_a_stream_that_this_app_left_behind_after_a_clear_answer(bool framesWithoutPause)
+    {
+        var board = ScriptedReplyTransport.Board(BoardStatus());
+        var streams = false;
+        var transport = new ScriptedReplyTransport(command =>
+        {
+            if (command == StopCommand) { Volatile.Write(ref streams, false); }
+            return !Volatile.Read(ref streams) ? board.ReplyFor(command)
+                : command == StreamQuery ? Line("1")
+                : command == InterfaceQuery ? Line("1")
+                : board.ReplyFor(command);
+        });
+        var device = new ScriptedWifiDevice(transport);
+        var lost = 0;
+        device.ConnectionLost += (_, _) => Interlocked.Increment(ref lost);
+        using var stopFrames = new CancellationTokenSource();
+        var frames = Task.CompletedTask;
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var before = transport.Commands.Count;
+            var core = device.Core;
+            var ended = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            core.ReconnectFailed += (_, _) => ended.TrySetResult(false);
+            core.Reconnected += (_, _) => ended.TrySetResult(true);
+
+            Volatile.Write(ref streams, true);
+            if (framesWithoutPause)
+            {
+                frames = Task.Run(async () =>
+                {
+                    // A frame with only the time stamp 10, which is also a line break.
+                    byte[] frame = [0x02, 0x08, 0x0A];
+                    while (Volatile.Read(ref streams) && !stopFrames.IsCancellationRequested)
+                    {
+                        transport.Answer(frame);
+                        await Task.Delay(20);
+                    }
+                });
+            }
+
+            transport.Disconnect();
+
+            Assert.Equal(!framesWithoutPause, await ended.Task.WaitAsync(HangCeiling));
+            Assert.Equal(!framesWithoutPause, transport.Commands.Skip(before).Contains(StopCommand));
+            Assert.Equal(framesWithoutPause ? 1 : 0, Volatile.Read(ref lost));
+            Assert.Equal(!framesWithoutPause, device.IsConnected);
+        }
+        finally
+        {
+            stopFrames.Cancel();
+            await frames.WaitAsync(HangCeiling);
+            device.Disconnect();
+        }
+    }
+
+    private static byte[] Line(string text) => Encoding.ASCII.GetBytes(text + "\r\n");
 
     [Fact]
     public void A_drop_while_idle_is_hidden_until_the_reconnect_fails()
@@ -194,6 +403,206 @@ public class WifiSilentReconnectTests
         }
     }
 
+    #region The outputs after a hidden reconnect
+
+    /// <summary>
+    /// The board keeps a PWM output on when it loses its console, and Core records it as off. The app
+    /// showed it as off after the reconnect, and its OFF then sent nothing, while the pin was driven.
+    /// </summary>
+    [Fact]
+    public async Task A_pwm_output_still_shows_on_after_a_hidden_reconnect_and_can_be_switched_off()
+    {
+        var transport = ScriptedReplyTransport.Board(BoardStatus());
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var pin = Pin(device, 0);
+            pin.IsPwmEnabled = true;
+            pin.PwmDutyCyclePercent = 30;
+
+            var after = await DropAndReconnect(device, transport);
+
+            Assert.True(pin.IsPwmEnabled);
+            Assert.Equal(30, pin.PwmDutyCyclePercent);
+            Assert.Equal(ChannelDirection.Output, pin.Direction);
+            Assert.True(pin.IsOutput);
+
+            pin.IsPwmEnabled = false;
+
+            await Sent(after, "PWM:CHannel:ENable 0,0");
+            // A board that restarted has PWM off. The app must not start the output again on its own.
+            Assert.DoesNotContain("PWM:CHannel:ENable 0,1", after());
+            Assert.False(pin.IsPwmEnabled);
+            Assert.False(pin.IsOutput);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>An OFF during the attempt is not sent, so it must not show as done.</summary>
+    [Fact]
+    public async Task A_pwm_off_during_the_hidden_attempt_stays_on_until_it_can_be_sent()
+    {
+        var transport = ScriptedReplyTransport.Board(BoardStatus());
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var pin = Pin(device, 0);
+            pin.IsPwmEnabled = true;
+
+            var after = await DropAndReconnect(device, transport, () =>
+            {
+                pin.IsPwmEnabled = false;
+                Assert.True(pin.IsPwmEnabled);
+                device.PwmFrequencyHz = 2000;
+            });
+
+            Assert.True(pin.IsPwmEnabled);
+            await Sent(after, "PWM:CHannel:FREQuency 0,2000");
+            Assert.DoesNotContain("PWM:CHannel:ENable 0,0", after());
+            pin.IsPwmEnabled = false;
+            await Sent(after, "PWM:CHannel:ENable 0,0");
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>
+    /// An output level that the user sets during the attempt is not sent. The tile kept the new level,
+    /// and the pin the old one.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_output_level_set_during_the_hidden_attempt_reaches_the_board(bool level)
+    {
+        var status = BoardStatus();
+        var transport = ScriptedReplyTransport.Board(status);
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var pin = Pin(device, 1);
+            pin.IsOutput = true;
+            pin.IsDigitalOn = true;
+            pin.IsDigitalOn = !level;
+            status.DigitalPortDir = Outputs(1);
+
+            var after = await DropAndReconnect(device, transport, () => pin.IsDigitalOn = level);
+
+            Assert.Equal(level, pin.IsDigitalOn);
+            Assert.True(pin.IsOutput);
+            await Sent(after, $"DIO:PORt:STATe 1,{(level ? 1 : 0)}");
+            Assert.Single(after(), command => command.StartsWith("DIO:PORt:STATe", StringComparison.Ordinal));
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>
+    /// A command that was written just before the drop can be lost. The board still has the pin as an
+    /// input, and the drawer kept OUTPUT while the tile moved to the inputs.
+    /// </summary>
+    [Fact]
+    public async Task A_direction_that_the_board_does_not_have_does_not_show_after_a_hidden_reconnect()
+    {
+        var status = BoardStatus();
+        status.DigitalPortDir = Outputs();
+        var transport = ScriptedReplyTransport.Board(status);
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var pin = Pin(device, 1);
+            pin.IsOutput = true;
+
+            var after = await DropAndReconnect(device, transport);
+
+            Assert.Equal(ChannelDirection.Input, pin.Direction);
+            Assert.False(pin.IsOutput);
+
+            pin.IsDigitalOn = true;
+            await Sent(after, "DIO:PORt:STATe 1,1");
+            Assert.DoesNotContain(after(), command => command.StartsWith("DIO:PORt:DIRection", StringComparison.Ordinal));
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>A PWM OFF that was written just before the drop can be lost, and the pin then still runs.</summary>
+    [Fact]
+    public async Task A_pwm_off_is_sent_again_after_a_hidden_reconnect()
+    {
+        var transport = ScriptedReplyTransport.Board(BoardStatus());
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var pin = Pin(device, 0);
+            pin.IsPwmEnabled = true;
+            pin.IsPwmEnabled = false;
+
+            var after = await DropAndReconnect(device, transport);
+
+            Assert.False(pin.IsPwmEnabled);
+            await Sent(after, "PWM:CHannel:ENable 0,0");
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    private static DigitalChannel Pin(ScriptedWifiDevice device, int index) =>
+        device.DataChannels.OfType<DigitalChannel>().Single(pin => pin.Index == index);
+
+    /// <summary>
+    /// The board closes the console once it has every command sent so far, and Core reconnects.
+    /// <paramref name="meanwhile"/> runs before the attempt, which Core starts one second after the
+    /// drop. Returns the commands sent since the drop.
+    /// </summary>
+    private static async Task<Func<IReadOnlyList<string>>> DropAndReconnect(
+        ScriptedWifiDevice device, ScriptedReplyTransport transport, Action? meanwhile = null)
+    {
+        // Core writes in order, so the board has the test's commands once it has this one. The last of
+        // them is no such sign: the same command can be in the list two times.
+        const string marker = "TEST:MARKer";
+        device.Core.Send(new ScpiMessage(marker));
+        await Sent(() => transport.Commands, marker);
+        var reconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        device.Core.Reconnected += (_, _) => reconnected.TrySetResult();
+        var before = transport.Commands.Count;
+
+        transport.Disconnect();
+        meanwhile?.Invoke();
+
+        await reconnected.Task.WaitAsync(HangCeiling);
+        return () => transport.Commands.Skip(before).ToArray();
+    }
+
+    /// <summary>Core writes a command on another thread, some time after the call.</summary>
+    private static Task Sent(Func<IReadOnlyList<string>> commands, string command) =>
+        Eventually.True(() => commands().Contains(command), saw: () => string.Join(" | ", commands()));
+
+    /// <summary>The direction bits of a status, where a set bit is an input.</summary>
+    private static ByteString Outputs(params int[] pins)
+    {
+        var inputs = pins.Aggregate(0xFFFF, (bits, pin) => bits & ~(1 << pin));
+        return ByteString.CopyFrom((byte)inputs, (byte)(inputs >> 8));
+    }
+
+    #endregion
+
     [Fact]
     public void A_drop_while_streaming_is_reported_at_once_and_core_does_not_reconnect()
     {
@@ -212,6 +621,47 @@ public class WifiSilentReconnectTests
             // connection that the app now tears down.
             Assert.Equal(1, lost);
             Assert.False(device.Core.ReconnectOptions.Enabled);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>
+    /// A board that restarted has its analog inputs off and says so in its status. Core then switches
+    /// them on again. The tiles showed them as off, and a tap to switch one on switched it off.
+    /// </summary>
+    [Fact]
+    public async Task An_analog_input_that_core_switches_on_again_after_a_restart_shows_on()
+    {
+        var status = BoardStatus();
+        var transport = ScriptedReplyTransport.Board(status);
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var input = device.DataChannels.OfType<AnalogChannel>().Single(channel => channel.Index == 0);
+            device.AddChannel(input);
+            Assert.True(input.IsActive);
+            // What a tile shows: the value that it read at the last notification.
+            var shown = input.IsActive;
+            var wasOff = false;
+            input.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(IChannel.IsActive))
+                {
+                    shown = input.IsActive;
+                    wasOff |= !shown;
+                }
+            };
+            status.AnalogInPortEnabled = ByteString.CopyFrom(0, 0);
+
+            await DropAndReconnect(device, transport);
+
+            await Eventually.True(() => shown, saw: () => $"tile={shown}, input={input.IsActive}");
+            Assert.True(input.IsActive);
+            Assert.True(wasOff, "The status of the restarted board did not switch the input off.");
         }
         finally
         {

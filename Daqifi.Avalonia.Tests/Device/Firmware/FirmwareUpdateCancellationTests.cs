@@ -53,7 +53,11 @@ public class FirmwareUpdateCancellationTests : IDisposable
             _logger,
             _dataDirectory,
             wifiUpdateModeSettleDelay: TimeSpan.Zero,
-            canFlashWifiModule: true);
+            canFlashWifiModule: true)
+        {
+            // The devices here answer nothing, so the real question would wait.
+            AskOtherProgramUse = (_, _) => Task.FromResult(Daqifi.Desktop.Device.OtherProgramUse.None),
+        };
 
     public void Dispose()
     {
@@ -194,7 +198,11 @@ public class FirmwareUpdateCancellationTests : IDisposable
             canFlashWifiModule: true,
             readPostRestartVersion: (_, _) => Task.FromResult<string?>(null),
             // The WiFi-settings read after the write (issue #642) waits and asks for a reply too.
-            readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null));
+            readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null))
+        {
+            // The devices here answer nothing, so the real question would wait.
+            AskOtherProgramUse = (_, _) => Task.FromResult(Daqifi.Desktop.Device.OtherProgramUse.None),
+        };
         using var harness = ConnectedWincDevice();
         _host.SelectedDevice = harness.Device;
         _host.ParkOnQuiesce = false;

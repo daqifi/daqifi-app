@@ -1,4 +1,5 @@
 using Daqifi.Core.Device;
+using Daqifi.Desktop.Channel;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 
 namespace Daqifi.Desktop.Device;
@@ -31,6 +32,13 @@ public abstract partial class AbstractStreamingDevice
     private DeviceMode? _startingCapture;
     private int _sdOperationsInFlight;
     private int _silentReconnectPending;
+
+    /// <summary>
+    /// Whether the connection ended because another program uses the board, or can be using it. A
+    /// connect or a restart ends the stream of that program, so the desktop and the phone then give
+    /// other advice.
+    /// </summary>
+    public OtherProgramUse LostToOtherProgram { get; internal set; }
 
     /// <inheritdoc cref="IStreamingDevice.IsConnectionBusy"/>
     public bool IsConnectionBusy
@@ -65,6 +73,13 @@ public abstract partial class AbstractStreamingDevice
             ResumeStreaming = false
         };
     }
+
+    /// <summary>
+    /// Core switches the user's inputs on again after <see cref="DeviceState.Ready"/>, with no event of
+    /// its own for it, and raises this event at the end. If the board restarted, its status came first
+    /// and switched the inputs off, so the screen must read them again now.
+    /// </summary>
+    private void OnCoreReconnected(object? sender, EventArgs e) => RaiseIsActiveChangedOnUiThread([.. DataChannels]);
 
     /// <summary>Forgets a silent reconnect that is still running. Safe to call when none is.</summary>
     private void ResetSilentReconnect() => Volatile.Write(ref _silentReconnectPending, 0);
@@ -117,6 +132,11 @@ public abstract partial class AbstractStreamingDevice
     /// <see cref="ReconnectOptions.Enabled"/> off here stops Core from reconnecting a device that
     /// the app is about to tear down.
     /// </para>
+    /// <para>
+    /// Core reports <see cref="DeviceState.Connected"/> before it sends anything on the new
+    /// connection. This is the last moment to end the attempt, because Core then stops any stream
+    /// and sets the channels. See <see cref="WhyNotToTakeControl"/>.
+    /// </para>
     /// </remarks>
     private bool IsPartOfSilentReconnect(CoreStreamingDevice? coreDevice, DeviceState state)
     {
@@ -133,6 +153,13 @@ public abstract partial class AbstractStreamingDevice
                 Volatile.Write(ref _silentReconnectPending, 1);
                 AppLogger.Information(
                     $"DAQiFi device {DisplayIdentifier} closed its idle connection; reconnecting one time.");
+                UiThread.RunOrPost(() =>
+                {
+                    foreach (var pin in DataChannels.OfType<DigitalChannel>())
+                    {
+                        pin.KeepPwmThroughReconnect();
+                    }
+                });
                 return true;
             }
 
@@ -150,6 +177,28 @@ public abstract partial class AbstractStreamingDevice
             return false;
         }
 
+        if (state == DeviceState.Connected
+            && coreDevice != null
+            && WhyNotToTakeControl(coreDevice) is { } reason)
+        {
+            // Not pending any more: the user disconnected during the question and needs no report.
+            if (Interlocked.Exchange(ref _silentReconnectPending, 0) == 1)
+            {
+                coreDevice.ReconnectOptions.Enabled = false;
+                // Core lets a handler disconnect here, and its attempt then sends nothing more.
+                coreDevice.Disconnect();
+                LostToOtherProgram = reason switch
+                {
+                    UsedByAnotherProgram => OtherProgramUse.Known,
+                    NoClearAnswer => OtherProgramUse.Possible,
+                    _ => OtherProgramUse.None
+                };
+                ReportConnectionLost(reason);
+            }
+
+            return true;
+        }
+
         if (state == DeviceState.Ready)
         {
             Volatile.Write(ref _silentReconnectPending, 0);
@@ -160,6 +209,10 @@ public abstract partial class AbstractStreamingDevice
                 HydrateDeviceMetadata(coreDevice.Metadata);
             }
 
+            // On the UI thread, so that no change by the user comes between the read of a pin and its
+            // command.
+            UiThread.RunOrPost(() => _digitalOutputs.SendAgain([.. DataChannels.OfType<DigitalChannel>()]));
+
             RaiseIsConnectedChanged();
         }
 
@@ -167,4 +220,64 @@ public abstract partial class AbstractStreamingDevice
         // still running.
         return true;
     }
+
+    private const string UsedByAnotherProgram = "another program uses the board";
+    private const string NoClearAnswer = "the device gave no clear answer";
+
+    /// <summary>
+    /// Asks the board, on a hidden reconnect, whether it streams for another program. Returns the
+    /// reason to end the attempt, or null to let Core go on.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The board has one stream, and it obeys a stop from any connection. While this app was away,
+    /// another program can have started a recording over USB. No user asked for this reconnect, so
+    /// it must not end that recording. The questions only read, and the board answers them while
+    /// it streams.
+    /// </para>
+    /// <para>
+    /// A stream that goes to WiFi is our own, left from before the drop
+    /// (<see cref="BoardStream.ThisConnection"/>). Core then stops it, as before.
+    /// </para>
+    /// <para>
+    /// Only a clear answer lets Core go on. A connection that ends without need costs the user one
+    /// connect by hand, but a stop at the wrong time costs another person the rest of a recording.
+    /// </para>
+    /// </remarks>
+    private string? WhyNotToTakeControl(CoreStreamingDevice coreDevice)
+    {
+        // A new connection: a late answer to a question on the old one cannot arrive here.
+        _missedAnswer = false;
+        try
+        {
+            // Core waits for this handler, so the questions run to their end here.
+            return AskWhoStreams(coreDevice) switch
+            {
+                BoardStream.AnotherProgram => UsedByAnotherProgram,
+                BoardStream.NoClearAnswer => coreDevice.IsConnected ? NoClearAnswer : "connection lost",
+                _ => null
+            };
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warning(ex, $"DAQiFi device {DisplayIdentifier} could not be asked whether it streams.");
+            // With the link down, Core ends the attempt and reports it.
+            return coreDevice.IsConnected ? NoClearAnswer : null;
+        }
+    }}
+
+/// <summary>What a lost connection, or the question before a reboot, says about another program on the same board.</summary>
+public enum OtherProgramUse
+{
+    /// <summary>The loss says nothing about another program.</summary>
+    None,
+
+    /// <summary>The board took a new connection and gave no clear answer, so another program can be using it.</summary>
+    Possible,
+
+    /// <summary>The board said that it streams, and not that the stream goes to this app.</summary>
+    Known,
+
+    /// <summary>The stream of this app runs, and the reboot would end it. That does not say that nobody else uses the board.</summary>
+    OwnStream
 }

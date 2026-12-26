@@ -33,7 +33,7 @@ public sealed class FirstSampleWaitTests : IDisposable
     {
         Daqifi.Desktop.App.InitializeMobile();
         LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
-        _viewModel = new DaqifiViewModel(new NullDialogService()) { LoggingClock = _clock };
+        _viewModel = new DaqifiViewModel(new NullDialogService()) { LoggingClock = _clock, SdLogClock = _clock };
         _viewModel.DeclareDeviceLost = (device, _) => _declaredLost.Add(device);
         _plot = new LivePlotFeed(_viewModel);
         Connect(_device);

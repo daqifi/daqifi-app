@@ -1,0 +1,237 @@
+using System.Collections.ObjectModel;
+using Avalonia.Media;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Daqifi.Desktop.Channel;
+
+namespace Daqifi.SignalLab;
+
+/// <summary>One choice of a list, with the text that the user sees and a line that says what it is for.</summary>
+public sealed record LabChoice<T>(T Value, string Label, string Hint = "")
+{
+    public override string ToString() => Label;
+}
+
+/// <summary>A signal that the lab can show: a live analog channel, or a math channel.</summary>
+public sealed class LabSignal
+{
+    private readonly Func<SignalKey> _key;
+    private readonly Func<string> _name;
+    private readonly Func<string> _unit;
+
+    public LabSignal(IChannel channel)
+    {
+        Source = channel;
+        _key = () => SignalKey.Of(channel);
+        _name = () => channel.Name;
+        // Volts, or nothing when a scale expression makes something else of them.
+        _unit = () => channel.AppliesScaling ? string.Empty : "V";
+        Color = channel.ChannelColorBrush;
+    }
+
+    internal LabSignal(MathChannelViewModel channel, MathTask task)
+    {
+        Source = task;
+        _key = () => task.Output;
+        _name = () => channel.Name;
+        _unit = () => string.Empty;
+        Color = channel.Color;
+    }
+
+    /// <summary>What the signal is made from. The same source is the same signal.</summary>
+    public object Source { get; }
+
+    /// <summary>The key of its samples. It can change at the start of a run, after the user gave the channel a new name.</summary>
+    public SignalKey Key => _key();
+
+    public string Name => _name();
+
+    public IBrush Color { get; }
+
+    public string Unit => _unit();
+}
+
+/// <summary>The tools of the lab. The settings file has these names.</summary>
+public enum LabTool
+{
+    Spectrum,
+    Histogram,
+}
+
+/// <summary>A tool in the list of the phone.</summary>
+public sealed record LabToolChoice(LabTool Tool, string Name, string Icon)
+{
+    public override string ToString() => Name;
+}
+
+/// <summary>
+/// The panel of the signal lab: which signal, and which tool looks at it. The view calls
+/// <see cref="Refresh"/> on a timer while the panel shows, and all the computation is on the worker
+/// thread of <see cref="SignalLabEngine"/>.
+/// </summary>
+public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
+{
+    private readonly SignalLabSettingsStore? _store;
+    private IReadOnlyList<IChannel> _channels = [];
+
+    /// <param name="engine">The engine that gets the samples of the app.</param>
+    /// <param name="traces">The live graph, for the math channels.</param>
+    /// <param name="store">Where the settings are kept, or null to keep nothing.</param>
+    /// <param name="nowMs">A clock, for tests.</param>
+    public SignalLabViewModel(
+        SignalLabEngine engine, IMathTraces? traces = null, SignalLabSettingsStore? store = null, Func<long>? nowMs = null)
+    {
+        Engine = engine;
+        nowMs ??= () => Environment.TickCount64;
+        var settings = store?.Load() ?? new SignalLabSettings();
+        Math = new MathChannelsViewModel(engine, traces);
+        Spectrum = new SpectrumViewModel(engine, settings, nowMs);
+        Histogram = new HistogramViewModel(engine, settings, nowMs);
+        Tool = settings.Tool;
+        IsOpen = settings.IsOpen;
+        Math.Load(settings.Math);
+
+        // After the load, which must not write the file again.
+        _store = store;
+        foreach (var tool in Tools) { tool.Changed += Save; }
+        Math.Changed += () =>
+        {
+            SyncSignals();
+            Save();
+        };
+    }
+
+    public static IReadOnlyList<LabToolChoice> ToolChoices { get; } =
+    [
+        new(LabTool.Spectrum, "Spectrum", "mdi-chart-bell-curve"),
+        new(LabTool.Histogram, "Histogram", "mdi-chart-histogram"),
+    ];
+
+    public SignalLabEngine Engine { get; }
+
+    public MathChannelsViewModel Math { get; }
+
+    public SpectrumViewModel Spectrum { get; }
+
+    public HistogramViewModel Histogram { get; }
+
+    /// <summary>The analog channels that are on, and the math channels.</summary>
+    public ObservableCollection<LabSignal> Signals { get; } = [];
+
+    /// <summary>Whether the panel shows. A closed panel computes nothing.</summary>
+    [ObservableProperty]
+    private bool _isOpen;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSignal))]
+    private LabSignal? _selectedSignal;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedTool), nameof(IsSpectrum), nameof(IsHistogram))]
+    private LabTool _tool;
+
+    public LabToolChoice SelectedTool
+    {
+        get => ToolChoices.First(c => c.Tool == Tool);
+        set { if (value is not null) { Tool = value.Tool; } }
+    }
+
+    /// <summary>For the buttons that change the tool. A button that goes off changes nothing: another one goes on.</summary>
+    public bool IsSpectrum { get => Tool == LabTool.Spectrum; set => Choose(LabTool.Spectrum, value); }
+
+    public bool IsHistogram { get => Tool == LabTool.Histogram; set => Choose(LabTool.Histogram, value); }
+
+    public bool HasSignal => SelectedSignal is not null;
+
+    private LabToolViewModel[] Tools => [Spectrum, Histogram];
+
+    private LabToolViewModel Current => Tool switch
+    {
+        LabTool.Histogram => Histogram,
+        _ => Spectrum,
+    };
+
+    /// <summary>The channels that are on now. The selection stays on its channel while that is one of them.</summary>
+    public void SetChannels(IEnumerable<IChannel> channels)
+    {
+        _channels = [.. channels];
+        Math.SetChannels(_channels);
+    }
+
+    private void SyncSignals()
+    {
+        var wanted = _channels.Where(c => c.IsAnalog).Select(c => new LabSignal(c))
+            .Concat(Math.Channels.Where(m => m.Task is not null).Select(m => new LabSignal(m, m.Task!))).ToList();
+        // One at a time, not a new list: the box that shows them would lose its selection, and with it the spectrum.
+        for (var i = Signals.Count - 1; i >= 0; i--)
+        {
+            if (wanted.All(w => w.Source != Signals[i].Source)) { Signals.RemoveAt(i); }
+        }
+
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            var at = Signals.ToList().FindIndex(s => s.Source == wanted[i].Source);
+            if (at < 0) { Signals.Insert(i, wanted[i]); }
+            else if (at != i) { Signals.Move(at, i); }
+        }
+
+        if (SelectedSignal is null || !Signals.Contains(SelectedSignal)) { SelectedSignal = Signals.FirstOrDefault(); }
+    }
+
+    private void Save() => _store?.Save(new SignalLabSettings
+    {
+        IsOpen = IsOpen, Tool = Tool,
+        Window = Spectrum.Window.Value, Length = Spectrum.Length.Value,
+        Averaging = Spectrum.Averaging.Value.Mode, AverageFrames = Spectrum.Averaging.Value.Frames,
+        IsDecibels = Spectrum.IsDecibels, IsLogFrequency = Spectrum.IsLogFrequency,
+        HistogramSeconds = Histogram.Span.Value,
+        Math = [.. Math.Channels.Select(c => c.Definition)],
+    });
+
+    /// <summary>Takes the newest result of the worker thread. On the UI thread, while the panel shows.</summary>
+    public void Refresh() => Current.Refresh();
+
+    /// <summary>The stream starts, before its first sample. What the last stream left must not look like this one.</summary>
+    public void StartRun()
+    {
+        Engine.StartRun();
+        foreach (var tool in Tools) { tool.StartRun(); }
+    }
+
+    [RelayCommand]
+    private void ToggleOpen() => IsOpen = !IsOpen;
+
+    public void Dispose()
+    {
+        foreach (var tool in Tools) { tool.Show(null); }
+    }
+
+    partial void OnIsOpenChanged(bool value)
+    {
+        ShowCurrent();
+        Save();
+    }
+
+    partial void OnToolChanged(LabTool value)
+    {
+        ShowCurrent();
+        Save();
+    }
+
+    partial void OnSelectedSignalChanged(LabSignal? value) => ShowCurrent();
+
+    private void Choose(LabTool tool, bool isChosen)
+    {
+        if (isChosen) { Tool = tool; }
+    }
+
+    private void ShowCurrent()
+    {
+        // The new one first: the engine forgets its samples when it has no task.
+        Current.Show(IsOpen ? SelectedSignal : null);
+        foreach (var tool in Tools)
+        {
+            if (tool != Current) { tool.Show(null); }
+        }
+    }
+}

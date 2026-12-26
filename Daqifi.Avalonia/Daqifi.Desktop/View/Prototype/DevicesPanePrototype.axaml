@@ -784,7 +784,8 @@
                                         Classes="drawerTextField"
                                         Width="80"
                                         Margin="0,0,10,0">
-                                    <TextBox Text="{Binding FrequencyHz, Delay=500}"
+                                    <TextBox x:Name="FrequencyBox"
+                                             Text="{Binding FrequencyHz, Delay=500}"
                                              AutomationProperties.Name="Sampling frequency in hertz"
                                              Classes="drawerTextBox"
                                              TextAlignment="Center"

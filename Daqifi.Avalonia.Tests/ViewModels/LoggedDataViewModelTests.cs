@@ -197,6 +197,28 @@ public sealed class LoggedDataViewModelTests : IDisposable
         Assert.Equal("Session Changed", Assert.Single(_messages.Titles));
     }
 
+    /// <summary>A complete import replaced the session in the plot (#1209): the plot and the drawer let go of it, and of no other.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AReplacedRecording_LeavesThePlotAndTheDrawer(bool isShown)
+    {
+        using var database = new OtherDatabase();
+        using var plot = new DatabaseLogger(database.Contexts);
+        _shell.DbLogger = plot;
+        var shown = List(1, "SD Import - log_20261218_073052");
+        shown.RecordingId = Guid.NewGuid();
+        plot.CurrentSession = shown;
+        _shell.LoggedData.SelectedLoggingSession = shown;
+        _shell.LoggedData.IsLoggingSessionSettingsOpen = true;
+
+        _shell.LoggedData.OnRecordingReplaced(isShown ? shown : new LoggingSession(FirstId + 2, "Other") { RecordingId = Guid.NewGuid() });
+
+        Assert.Equal(isShown, plot.CurrentSession is null);
+        Assert.Equal(!isShown, _shell.LoggedData.IsLoggingSessionSettingsOpen);
+        _shell.DbLogger = null!;
+    }
+
     private LoggingSession List(int number, string name)
     {
         var session = new LoggingSession(FirstId + number, name) { SessionStart = new DateTime(2026, 12, 20, 9, number, 0, DateTimeKind.Local) };

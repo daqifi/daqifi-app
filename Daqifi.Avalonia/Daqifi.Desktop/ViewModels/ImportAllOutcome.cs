@@ -40,6 +40,9 @@ internal sealed class ImportAllOutcome
     // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.SkipGuidance
     public IReadOnlyList<string> SkipGuidance => _skipGuidance;
 
+    /// <summary>The failed files of which a part is in the list of sessions now, and how much of each (#1478).</summary>
+    public List<(string Name, string Amount)> KeptParts { get; } = [];
+
     /// <summary>
     /// What the user must know about files that did import (#412), each sentence once, in first-seen
     /// order. Its files are named only where the user must find the session: the values that are not

@@ -17,6 +17,7 @@ using Daqifi.Desktop.Device.WiFiDevice;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
+using Daqifi.SignalLab;
 using static Daqifi.Desktop.Channel.StreamedInputs;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 // Disambiguates our logger's level enum from the Sentry.BreadcrumbLevel that the
@@ -57,6 +58,15 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // The status of the last lost connection. While the status line shows it, the plot card gives
     // the same instruction (#1283).
     private string? _lostConnectionStatus;
+    private string _lostConnectionHint = ScanToReconnect;
+    // A connect ends the stream of the other program, so this does not ask for one.
+    private const string WaitForTheOtherProgram =
+        "If you connect now, that program gets no more data. Wait until it has finished.";
+    private const string AnotherProgramCanUseIt =
+        "Another program can be using it. If you connect or restart it now, that program gets no more data.";
+    private const string WhenNoOtherProgramUsesIt =
+        "If no other program uses the device, tap Scan to reconnect. If it does not connect, " +
+        "switch the device off and then on, wait 30 s, and scan again.";
     // The serial of the device that dropped while it logged to its SD card, until the next connect:
     // the app then says where the log is (#1439).
     private string? _lostWhileLogging;
@@ -507,7 +517,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             : "Waiting for the device. Live data shows here when it starts.")
         : IsLoggingToDevice ? LoggingToDeviceDetail
         : IsLogToDeviceMode ? "Log to device is on: the samples go to the device's SD card, not to this screen."
-        : !IsConnected && Status == _lostConnectionStatus ? _reconnectHint
+        : !IsConnected && Status == _lostConnectionStatus ? _lostConnectionHint
         : IsConnected ? "Select your inputs and start streaming to see live data."
         : Devices.Count > 0 ? "Tap your device in the list to connect."
         : IsScanning ? $"This takes up to {Discovery.WifiSweepLimit.TotalSeconds:0} seconds."
@@ -541,6 +551,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // Rolling per-channel buffers the LivePlot renders. Each one is drawn in its
     // channel's OWN colour — see SeriesColorArgb.
     public ObservableCollection<ChannelSeries> Series { get; } = [];
+
+    /// <summary>The spectrum, which can show in place of the live trace (docs/signal-lab.md).</summary>
+    public SignalLabViewModel SignalLab { get; } = new(new SignalLabEngine());
 
     /// <summary>
     /// The time between two samples of the stream, in seconds: the sample period of the plot's
@@ -1197,8 +1210,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // The connector already connected + registered the USB device; adopt it
             // as the shell's active device so the Stream tab drives it (pick channels,
             // stream, plot) exactly like a WiFi device.
-            AdoptConnectedDevice(result.Device);
             _reconnectHint = "Tap Connect via USB to reconnect.";
+            AdoptConnectedDevice(result.Device);
         }
         else
         {
@@ -1243,8 +1256,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             var ok = await Task.Run(device.Connect);
             if (ok)
             {
-                AdoptConnectedDevice(device);
                 _reconnectHint = reconnectHint;
+                AdoptConnectedDevice(device);
             }
             else if (device.LastConnectError is WifiIdentityException mismatch)
             {
@@ -1265,6 +1278,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 AppLogger.Instance.AddBreadcrumb(
                     "device", $"Connect to {label}: accepted, closed at once", BreadcrumbLevel.Warning);
                 Status = $"Could not connect to {label}. {WifiNoAnswer.ClosedRecovery}";
+            }
+            else if (WifiNoAnswer.AnsweredProblem(device.LastConnectError) is { } problem)
+            {
+                // The board replied over this network, so the network is good.
+                AppLogger.Instance.AddBreadcrumb(
+                    "device", $"Connect to {label}: answered, setup failed ({device.LastConnectError?.GetType().Name})",
+                    BreadcrumbLevel.Warning);
+                Status = $"Could not connect to {label}. {problem} {WifiNoAnswer.AnsweredRecovery}";
             }
             else
             {
@@ -1394,6 +1415,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             Status = $"Connected: {device.ShortLabel}. {DeviceLostNotice.SdCardLogEndedText}";
         }
         _lostWhileLogging = null;
+
+        // The link can drop after the connect ended and before the subscription above. Nothing
+        // reports that loss again, so read the state here, as ConnectionManager.Connect does.
+        if (!device.IsConnected) { HandleConnectionLost(); }
     }
 
     /// <summary>
@@ -1492,18 +1517,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         AppLogger.Instance.AddBreadcrumb(
             "ui", $"Tapped Start streaming — {inputs.Count} channel(s) at {rate} Hz");
 
-        // Power the acquisition subsystem before streaming — the documented DAQiFi handshake
-        // (power on + channel enable + start). Our Core connect uses InitializeDevice=false,
-        // which can skip the power-on step, so a device that associated but never powered its
-        // ADC front-end streams NO data (matching the bench "streaming yields no data"
-        // symptom). Idempotent to re-send.
-        try { device.TurnDeviceOn(); }
-        catch (Exception ex)
-        {
-            // InitializeStreaming still gates on IsStreaming.
-            AppLogger.Instance.Warning(ex, "Mobile: the power-on before the stream start failed");
-        }
-
         // One series per selected input, keyed by its type and INDEX, not by instance: enabling
         // channels makes the device re-sync DataChannels with fresh instances, and the render tick
         // re-subscribes the CURRENT ones (see CountSamplesFrom). Not by name either: the user can
@@ -1520,6 +1533,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         StopCountingSamples();
         Interlocked.Exchange(ref _totalSamples, 0);
         BeginCountingSamples(seriesByInput);
+        // Before the lab: a stream without a recording must not have two channels with one name either.
+        Daqifi.Desktop.Logger.LoggingManager.FixRecordedNames(inputs);
+        SignalLab.SetChannels(inputs);
+        SignalLab.StartRun();
 
         // Everything that arms the device is inside one try, so a failure anywhere in it lands on
         // the same cleanup: StopStream disarms counting and detaches every subscription.
@@ -1797,13 +1814,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         var rate = _requestedRate;
         AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Start logging to device — {inputs} channel(s) at {rate} Hz");
-        // The power-on that a stream start sends too, for a device connected without it.
-        try { device.TurnDeviceOn(); }
-        catch (Exception ex)
-        {
-            // The start reports a device that cannot log.
-            AppLogger.Instance.Warning(ex, "Mobile: the power-on before the log start failed");
-        }
         _ = StartDeviceLogAsync(device, rate, inputs);
     }
 
@@ -1928,12 +1938,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         // Never throws: a device that is gone does not confirm.
         var confirmed = await device.ConfirmSdCardLoggingStoppedAsync(cancellationToken).ConfigureAwait(false);
+        var shortLog = confirmed ? await device.FindShortSdLogAsync(cancellationToken).ConfigureAwait(false) : null;
         PostToUiThread(() =>
         {
             if (cancellationToken.IsCancellationRequested || !ReferenceEquals(_connected, device)) { return; }
-            Status = confirmed
-                ? "Logging stopped. To get the log, open Logged Data, DAQiFi SD CARD."
-                : DaqifiViewModel.SdCardNotConfirmedNotice;
+            Status = !confirmed ? DaqifiViewModel.SdCardNotConfirmedNotice
+                : shortLog is { } log ? DaqifiViewModel.ShortSdCardLogNotice(log)
+                : "Logging stopped. To get the log, open Logged Data, DAQiFi SD CARD.";
         });
     }
 
@@ -2032,11 +2043,27 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// REBOOT in the Device sheet, after the user confirmed it (#628). The device restarts and
     /// drops the connection, so the shell lets go of it the way Disconnect does, and the device's
     /// own <see cref="AbstractStreamingDevice.Reboot"/> sends the command and closes the link.
-    /// Returns null, or why the reboot was refused.
+    /// Returns null, or why the reboot was refused. That is
+    /// <see cref="AbstractStreamingDevice.RebootWithoutAnswerQuestion"/> when the board gave no clear
+    /// answer: the caller asks it, and calls again with <paramref name="withoutAnswer"/>.
     /// </summary>
-    internal string? RebootConnectedDevice()
+    /// <param name="withoutAnswer">True when the user said yes to that question.</param>
+    internal async Task<string?> RebootConnectedDeviceAsync(bool withoutAnswer = false)
     {
         if (_connected is not { } device) { return null; }
+        if (IsDeviceSetupLockedByRun) { return RebootLockedByRunMessage; }
+        if (!withoutAnswer)
+        {
+            switch (await device.AskOtherProgramUseAsync())
+            {
+                case OtherProgramUse.Known: return device.WhyInUse("The device did not reboot.");
+                case OtherProgramUse.Possible: return AbstractStreamingDevice.RebootWithoutAnswerQuestion;
+                case OtherProgramUse.OwnStream: return RebootLockedByRunMessage;
+            }
+        }
+
+        // During the question the device can have gone, and a run can have started.
+        if (!ReferenceEquals(_connected, device)) { return null; }
         if (IsDeviceSetupLockedByRun) { return RebootLockedByRunMessage; }
 
         var name = device.ShortLabel;
@@ -2357,6 +2384,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 var start = Interlocked.CompareExchange(ref origin, ticks, long.MinValue);
                 if (start == long.MinValue) { start = ticks; }
                 series.Append(sample.Value, TimeSpan.FromTicks(ticks - start).TotalSeconds, sample.IsScaled);
+                SignalLab.Engine.Log(sample);
             };
             _sampleHandler = (_, _) =>
             {
@@ -2791,12 +2819,19 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         var lost = _connected;
         var name = lost?.ShortLabel ?? "device";
+        // The plot card has room for the steps. The status must stay short (see LostConnectionText).
+        (reason, var advice, _lostConnectionHint) = lost?.LostToOtherProgram switch
+        {
+            OtherProgramUse.Known => ("is in use by another program", WaitForTheOtherProgram, WaitForTheOtherProgram),
+            OtherProgramUse.Possible => ("gave no clear answer", AnotherProgramCanUseIt, WhenNoOtherProgramUsesIt),
+            _ => (reason, _reconnectHint, _reconnectHint)
+        };
         var what = reason is null ? $"Lost connection to {name}" : $"{name} {reason}";
         // Read before ForgetConnectedDevice. The device writes this log itself, so it can go on.
         var logged = IsLoggingToDevice;
         _lostWhileLogging = logged ? lost?.DeviceSerialNo : null;
         // Before ForgetConnectedDevice: IsFirstUse reads it when IsConnected changes.
-        _lostConnectionStatus = LostConnectionText(what, _reconnectHint, logged);
+        _lostConnectionStatus = LostConnectionText(what, advice, logged);
 
         EndRecording($"{what}, so the recording stopped.");
         StopCountingSamples();
@@ -2892,6 +2927,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // streaming, and a subscription that outlives this view-model would keep a channel —
         // and through it the device — reachable.
         StopCountingSamples();
+        SignalLab.Dispose();
+        SignalLab.Engine.Dispose();
         ClearChannelToggles();
         var connected = _connected;
         ForgetConnectedDevice();
@@ -2999,7 +3036,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private void ReleaseDevice(AbstractStreamingDevice device, bool reboot = false)
     {
         device.PropertyChanged -= OnConnectedDevicePropertyChanged;
-        try { ConnectionManager.Instance.UnregisterConnectedDevice(device); }
+        // As the desktop does: a channel of a closed connection never turns off, so the logger would
+        // list it in each later recording of this board. By reference: a connect that ended after its
+        // shell closed was never listed, and must not take the channels of the same board from a newer
+        // shell.
+        var manager = ConnectionManager.Instance;
+        if (manager.ConnectedDevices.Any(listed => ReferenceEquals(listed, device))) { manager.ReleaseChannels(device); }
+        try { manager.UnregisterConnectedDevice(device); }
         catch (Exception ex) { AppLogger.Instance.Warning(ex, $"Mobile: could not remove {device.Name} from the connected devices"); }
 
         var key = EndpointKey(device);

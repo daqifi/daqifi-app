@@ -1,0 +1,179 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Daqifi.SignalLab.Analysis;
+
+namespace Daqifi.SignalLab;
+
+/// <summary>One line of the list of peaks.</summary>
+public sealed record PeakLine(string Frequency, string Amplitude)
+{
+    /// <summary>The line of <paramref name="peak"/>. One that is too slow for the frame has a limit and no numbers.</summary>
+    public static PeakLine Of(SpectrumPeak peak, SpectrumFrame frame, string unit) => peak.IsTooSlow
+        ? new PeakLine(FrequencyOf(peak, frame), "—")
+        : new PeakLine(FrequencyOf(peak, frame), LabFormat.Value(peak.Amplitude, unit));
+
+    public static string FrequencyOf(SpectrumPeak peak, SpectrumFrame frame) => peak.IsTooSlow
+        ? $"< {LabFormat.Frequency(frame.LowestHz, frame.BinWidthHz)}"
+        : LabFormat.Frequency(peak.FrequencyHz, frame.BinWidthHz);
+}
+
+/// <summary>The spectrum of one signal: how it is transformed, and the newest result.</summary>
+public sealed partial class SpectrumViewModel : LabToolViewModel
+{
+    private SpectrumFrame? _readFrame;
+
+    public SpectrumViewModel(SignalLabEngine engine, SignalLabSettings settings, Func<long> nowMs) : base(engine, nowMs)
+    {
+        _window = WindowChoices.FirstOrDefault(c => c.Value == settings.Window, WindowChoices[0]);
+        _length = LengthChoices.FirstOrDefault(c => c.Value == settings.Length, LengthChoices.First(c => c.Value == new SpectrumSettings().Length));
+        _averaging = AveragingChoices.FirstOrDefault(c => c.Value == (settings.Averaging, settings.AverageFrames), AveragingChoices[0]);
+        _isDecibels = settings.IsDecibels;
+        _isLogFrequency = settings.IsLogFrequency;
+    }
+
+    public static IReadOnlyList<LabChoice<WindowKind>> WindowChoices { get; } =
+    [
+        new(WindowKind.Hann, "Hann", "Good for most signals"),
+        new(WindowKind.BlackmanHarris, "Blackman-Harris", "Finds a small tone next to a large one"),
+        new(WindowKind.FlatTop, "Flat top", "Most exact amplitude"),
+        new(WindowKind.Rectangular, "Rectangular", "No window"),
+    ];
+
+    public static IReadOnlyList<LabChoice<int>> LengthChoices { get; } =
+        [.. SpectrumSettings.Lengths.Select(n => new LabChoice<int>(n, n.ToString("N0", CultureInfo.CurrentCulture)))];
+
+    public static IReadOnlyList<LabChoice<(SpectrumAveraging Mode, int Frames)>> AveragingChoices { get; } =
+    [
+        new((SpectrumAveraging.None, 1), "Off"),
+        new((SpectrumAveraging.Average, 4), "4 frames"),
+        new((SpectrumAveraging.Average, 16), "16 frames"),
+        new((SpectrumAveraging.Average, 64), "64 frames"),
+        new((SpectrumAveraging.PeakHold, 1), "Peak hold"),
+    ];
+
+    /// <summary>The largest peaks of <see cref="Frame"/>, the largest first.</summary>
+    public ObservableCollection<PeakLine> Peaks { get; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(WindowHint))]
+    private LabChoice<WindowKind> _window;
+
+    [ObservableProperty]
+    private LabChoice<int> _length;
+
+    [ObservableProperty]
+    private LabChoice<(SpectrumAveraging Mode, int Frames)> _averaging;
+
+    /// <summary>Decibels, or volts from zero up.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ValueScale))]
+    private bool _isDecibels;
+
+    [ObservableProperty]
+    private bool _isLogFrequency;
+
+    /// <summary>The newest spectrum, or null.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasResult))]
+    private SpectrumFrame? _frame;
+
+    /// <summary>How far the wait for the first full frame is, from 0 to 1.</summary>
+    [ObservableProperty]
+    private double _progress = 1;
+
+    [ObservableProperty]
+    private bool _isFilling;
+
+    /// <summary>The width of a bin and the time of a frame: what the length means at this sample rate.</summary>
+    [ObservableProperty]
+    private string _resolution = string.Empty;
+
+    /// <summary>The RMS value of all that is not DC.</summary>
+    [ObservableProperty]
+    private string _acRms = string.Empty;
+
+    [ObservableProperty]
+    private string _dc = string.Empty;
+
+    /// <summary>What to do when a part of the signal is too slow for the frame, or an empty text.</summary>
+    [ObservableProperty]
+    private string _slowHint = string.Empty;
+
+    /// <summary>The name of the scale that shows now, for the phone's one button.</summary>
+    public string ValueScale => IsDecibels ? "dB" : "LINEAR";
+
+    public override bool HasResult => Frame is not null;
+
+    public string WindowHint => Window.Hint;
+
+    protected override string WhatItShows => "the spectrum";
+
+    [RelayCommand]
+    private void ToggleDecibels() => IsDecibels = !IsDecibels;
+
+    protected override LabTask CreateTask(SignalKey key) =>
+        new SpectrumTask(key, new SpectrumSettings(Length.Value, Window.Value, Averaging.Value.Mode, Averaging.Value.Frames));
+
+    protected override bool Take(LabTask task, bool withNumbers)
+    {
+        var state = ((SpectrumTask)task).State;
+        IsFilling = state.IsFilling && state.Collected > 0;
+        Progress = state.Needed == 0 ? 1 : (double)state.Collected / state.Needed;
+        // A task that has no frame yet must not take away the picture that the last one left.
+        if (state.Frame is null)
+        {
+            // At a low rate the first picture takes minutes.
+            if (state.Collected > 0)
+            {
+                Message = $"The spectrum needs {SpectrumTask.ShortestFrame} samples. It has {state.Collected.ToString("N0", CultureInfo.CurrentCulture)}.";
+            }
+
+            return false;
+        }
+
+        Frame = state.Frame;
+        if (!withNumbers || ReferenceEquals(Frame, _readFrame)) { return false; }
+        ShowNumbers(state.Frame);
+        return true;
+    }
+
+    protected override void Clear()
+    {
+        Frame = _readFrame = null;
+        IsFilling = false;
+        Peaks.Clear();
+        Resolution = AcRms = Dc = SlowHint = string.Empty;
+    }
+
+    partial void OnWindowChanged(LabChoice<WindowKind> value) => RestartAndSave();
+
+    partial void OnLengthChanged(LabChoice<int> value) => RestartAndSave();
+
+    partial void OnAveragingChanged(LabChoice<(SpectrumAveraging Mode, int Frames)> value) => RestartAndSave();
+
+    partial void OnIsDecibelsChanged(bool value) => Save();
+
+    partial void OnIsLogFrequencyChanged(bool value) => Save();
+
+    private void ShowNumbers(SpectrumFrame frame)
+    {
+        _readFrame = frame;
+        var seconds = 2 * (frame.Power.Count - 1) / frame.SampleRateHz;
+        Resolution = $"{LabFormat.Frequency(frame.BinWidthHz, frame.BinWidthHz)} · {LabFormat.Seconds(seconds)}";
+        var acRms = frame.BandRms(frame.BinWidthHz, frame.MaximumHz);
+        var slowRms = frame.Peaks.Where(p => p.IsTooSlow).Select(p => p.Rms).DefaultIfEmpty().Max();
+        AcRms = LabFormat.Value(acRms, Unit, doubt: slowRms * slowRms / acRms);
+        Dc = LabFormat.Value(frame.Dc, Unit, doubt: slowRms);
+        SlowHint = slowRms > 0 ? $"Use a longer length to measure what is below {LabFormat.Frequency(frame.LowestHz, frame.BinWidthHz)}." : string.Empty;
+        for (var i = 0; i < frame.Peaks.Count; i++)
+        {
+            var line = PeakLine.Of(frame.Peaks[i], frame, Unit);
+            if (i == Peaks.Count) { Peaks.Add(line); }
+            else if (Peaks[i] != line) { Peaks[i] = line; }
+        }
+
+        while (Peaks.Count > frame.Peaks.Count) { Peaks.RemoveAt(Peaks.Count - 1); }
+    }
+}

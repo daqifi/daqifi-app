@@ -24,7 +24,26 @@ flowchart TD
   F --> S[App Review Information entered<br/>video attached]
   Sh[Screenshots uploaded<br/>4 iPhone, 3 iPad] --> S
   S --> R[Submitted for review<br/>2026-12-09, manual release]
+  R --> A[Approved<br/>Pending Developer Release]
+  A --> L[Released by hand<br/>live 2026-12-11]
 ```
+
+## Result
+
+| | |
+|---|---|
+| Review | Approved on the first submission. No rejection under guideline 2.1. |
+| Released | 2026-12-11, by hand ("Release This Version"), in 172 countries or regions |
+| Product page | <https://apps.apple.com/us/app/daqifi/id6841559442> (4.0.2, iOS 15 or later, iPhone and iPad, Utilities, 4+) |
+| Seller | `DAQiFi, LLC` (correct) |
+| Developer | **TruuMe** (not correct) |
+
+**The developer name is wrong, and only Apple can change it.** The line under the app name, the
+"Developer" field, the developer page link and the App Privacy section all say "TruuMe". App Store
+Connect sets the developer name once, from the account's first app (TruuMe, not published), and
+has no field to change it. The Account Holder asked Apple Support to change it before the release.
+Ask Apple Support again, with the product page link, to change the developer name to DAQiFi. The
+seller name comes from the legal entity in the membership details, so it is already correct.
 
 ## Before you submit
 
@@ -143,12 +162,12 @@ middle of a step.
 
 | Scene | On camera | Seconds |
 |---|---|---|
-| 1 | The Nyquist on, and the iPhone's Settings > Wi-Fi with the network name. | 10 | | Approved. Build 4.0.2 (1) carries it. On 2026-12-05 the scan on a physical iPhone found two Nyquist devices in about 3 seconds. |
+| 1 | The Nyquist on, and the iPhone's Settings > Wi-Fi with the network name. | 10 |
 | 2 | Open DAQiFi. Tap "Scan for devices". The Local Network prompt appears: tap Allow. The Nyquist appears in the list. | 20 |
-| 3 | Tap the Nyquist. The device bar shows its name. | 10 | | Done on 2026-12-09: 4 iPhone and 3 iPad screenshots. App Store Connect's iPhone slot now takes only the 6.1-inch and 6.3-inch sizes (for example 1206 x 2622). The 6.9-inch files in `store/ios/` were scaled to 1206 x 2622 for the upload (`ffmpeg -i in.png -vf scale=1206:2622:flags=lanczos -pix_fmt rgb24 out.png`). The iPad files were uploaded without change. |
-| 4 | Set "Rate (Hz)", select AI0 and one or two more channels, and tap "Start streaming". | 15 | | Done. Build 4.0.2 (1) was submitted. |
-| 5 | Change the signal on AI0 (turn the potentiometer, or connect and disconnect the cell). The AI0 trace follows it. | 20 | | Decided on 2026-12-09: Apple Silicon Macs on (the team uses Apple silicon Macs), Apple Vision Pro off. |
-| 6 | While the stream runs, open the Channels tab. Change the signal again: the AI0 voltage follows it. Go back to Live Graph. | 15 | | Done on 2026-12-09. The notes below are the submitted text. |
+| 3 | Tap the Nyquist. The device bar shows its name. | 10 |
+| 4 | Set "Rate (Hz)", select AI0 and one or two more channels, and tap "Start streaming". | 15 |
+| 5 | Change the signal on AI0 (turn the potentiometer, or connect and disconnect the cell). The AI0 trace follows it. | 20 |
+| 6 | While the stream runs, open the Channels tab. Change the signal again: the AI0 voltage follows it. Go back to Live Graph. | 15 |
 | 7 | Tap "Stop streaming". Turn on "Record to APP LOGS", tap "Start recording", change the signal again for about 10 s, then tap "Stop recording". "Stop recording" also stops the stream. | 25 |
 | 8 | Logged Data tab: the new session. Tap Export, select a folder in Files, save. Open the CSV in Files. | 30 |
 | 9 | Live Graph tab: tap DISCONNECT. | 5 |

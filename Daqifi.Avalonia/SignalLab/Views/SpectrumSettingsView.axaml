@@ -1,0 +1,42 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:lab="using:Daqifi.SignalLab"
+             x:DataType="lab:SpectrumViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.SpectrumSettingsView">
+
+    <!-- How the spectrum is made: the content of a flyout on the desktop and on the phone. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+    </UserControl.Styles>
+
+    <StackPanel Spacing="6">
+        <TextBlock Text="WINDOW" Classes="readoutLabel"/>
+        <ComboBox ItemsSource="{x:Static lab:SpectrumViewModel.WindowChoices}"
+                  SelectedItem="{Binding Window, Mode=TwoWay}"
+                  AutomationProperties.Name="Window"
+                  FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>
+        <TextBlock Text="{Binding WindowHint}"
+                   FontSize="{DynamicResource FontSizeFootnote}"
+                   Foreground="{DynamicResource TextSecondary}"
+                   TextWrapping="Wrap"/>
+        <TextBlock Text="SAMPLES IN A FRAME" Classes="readoutLabel" Margin="0,8,0,0"/>
+        <ComboBox ItemsSource="{x:Static lab:SpectrumViewModel.LengthChoices}"
+                  SelectedItem="{Binding Length, Mode=TwoWay}"
+                  AutomationProperties.Name="Samples in a frame"
+                  FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>
+        <TextBlock Text="More samples show finer detail and take longer to fill."
+                   FontSize="{DynamicResource FontSizeFootnote}"
+                   Foreground="{DynamicResource TextSecondary}"
+                   TextWrapping="Wrap"/>
+        <TextBlock Text="AVERAGING" Classes="readoutLabel" Margin="0,8,0,0"/>
+        <ComboBox ItemsSource="{x:Static lab:SpectrumViewModel.AveragingChoices}"
+                  SelectedItem="{Binding Averaging, Mode=TwoWay}"
+                  AutomationProperties.Name="Averaging"
+                  FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>
+        <CheckBox Content="Logarithmic frequency"
+                  IsChecked="{Binding IsLogFrequency, Mode=TwoWay}"
+                  FontSize="{DynamicResource FontSizeSmall}" Margin="0,8,0,0"/>
+    </StackPanel>
+</UserControl>

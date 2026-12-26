@@ -6,6 +6,7 @@
              xmlns:conv="using:Daqifi.Desktop.Converters"
              xmlns:oxycore="using:OxyPlot"
              xmlns:views="using:Daqifi.Avalonia.Views"
+             xmlns:lab="using:Daqifi.SignalLab.Views"
              x:DataType="vm:DaqifiViewModel"
              x:CompileBindings="True"
              x:Class="Daqifi.Desktop.View.Prototype.LiveGraphPane">
@@ -156,6 +157,13 @@
     </UserControl.Resources>
 
     <UserControl.Styles>
+
+        <Style Selector="i|Icon.labIcon">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+        </Style>
+        <Style Selector="i|Icon.labIcon.open">
+            <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+        </Style>
 
         <!-- REC OFF/ON label beside the record switch (upstream's LOGGING ON/OFF DataTrigger on
              IsLogging; since #845 it follows IsRecording, because the stream can run without a
@@ -441,7 +449,7 @@
                                     Command="{Binding Plotter.PauseCommand}"
                                     IsVisible="{Binding !Plotter.IsPaused}"
                                     AutomationProperties.Name="Pause live graph"
-                                    ToolTip.Tip="Pause: hold the view to inspect it (samples keep recording)">
+                                    ToolTip.Tip="Pause: hold the view to inspect it. The stream and any recording continue.">
                                 <i:Icon Value="mdi-pause"
                                         FontSize="14"
                                         Foreground="{DynamicResource TextSecondary}"/>
@@ -523,6 +531,16 @@
                                    Fill="{DynamicResource BorderDim}"
                                    VerticalAlignment="Center"/>
 
+                        <Button Theme="{StaticResource PlotIconButton}"
+                                Command="{Binding SignalLab.ToggleOpenCommand}"
+                                AutomationProperties.AutomationId="SignalLabButton"
+                                AutomationProperties.Name="Signal lab"
+                                ToolTip.Tip="Signal lab: spectrum (FFT), histogram and statistics of a channel">
+                            <i:Icon Value="mdi-chart-bell-curve"
+                                    FontSize="14"
+                                    Classes="labIcon"
+                                    Classes.open="{Binding SignalLab.IsOpen, FallbackValue=False}"/>
+                        </Button>
                         <Button Theme="{StaticResource PlotIconButton}"
                                 Command="{Binding Plotter.SaveLiveGraphCommand}"
                                 CommandParameter="{Binding}"
@@ -616,7 +634,11 @@
         </Border>
 
         <!-- ── Main content area ── -->
-        <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto" RowDefinitions="*,Auto">
+
+            <lab:LabPanel Grid.Row="1"
+                               DataContext="{Binding SignalLab}"
+                               IsVisible="{Binding IsOpen, FallbackValue=False}"/>
 
             <!-- Plot area -->
             <Grid Grid.Column="0">
@@ -983,12 +1005,17 @@
 
             <!-- ── Channel legend sidebar ── -->
             <Border Grid.Column="1"
+                    Grid.RowSpan="2"
                     Background="{DynamicResource SurfaceRaised}"
                     BorderBrush="{DynamicResource BorderDim}"
                     BorderThickness="1,0,0,0"
                     MinWidth="180"
                     MaxWidth="220">
-                <Grid RowDefinitions="Auto,*">
+                <Grid RowDefinitions="Auto,*,Auto">
+
+                    <lab:MathChannelsView Grid.Row="2"
+                                          DataContext="{Binding SignalLab.Math}"
+                                          IsVisible="{Binding CanShow, FallbackValue=False}"/>
 
                     <!-- Sidebar header -->
                     <Border Grid.Row="0"

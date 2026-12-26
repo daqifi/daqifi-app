@@ -107,7 +107,11 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
             canFlashWifiModule: canFlashWifiModule,
             readPostRestartVersion: readPostRestartVersion,
             // The WiFi-settings read after the write (issue #642) waits and asks for a reply too.
-            readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null));
+            readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null))
+        {
+            // The devices here answer nothing, so the real question would wait.
+            AskOtherProgramUse = (_, _) => Task.FromResult(Daqifi.Desktop.Device.OtherProgramUse.None),
+        };
 
     public void Dispose()
     {
@@ -482,8 +486,7 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
     /// The other half of the finding: cancellation is kept for every update step that has yet to
     /// run. On the automatic path the WiFi-module step follows the read on the same token, so a
     /// Cancel during the read still stops it — no WiFi package is downloaded and no WiFi flash
-    /// starts — and the run ends as it did before this PR for a Cancel in that step: "Firmware update
-    /// canceled.", no success dialog.
+    /// starts — and the status line says "Firmware update canceled.", with no success dialog.
     /// <para>
     /// The step has work to do here: this machine can flash the module and the device carries one.
     /// Its version is never read, because the cancelled token stops the step's version probe before

@@ -489,6 +489,39 @@ public sealed class RecordingConverterTests : IDisposable
             .Where(line => line.Contains("is in the compact format now")).Select(line => line[line.IndexOf("Recording", StringComparison.Ordinal)..][..11]));
     }
 
+    /// <summary>
+    /// The one-time rewrite of the start of the app (#1039) holds the write lock, for minutes in a large database. Each
+    /// recording would fail, and the conversion would wait for the next start.
+    /// </summary>
+    [Fact]
+    public async Task The_conversion_starts_after_the_rewrite_that_gives_the_space_back()
+    {
+        Store(1, 2000);
+        var before = ReadRows(1);
+        Assert.Equal(0, Scalar("PRAGMA auto_vacuum"));
+        using var rewrites = new ManualResetEventSlim();
+        using var mayEnd = new ManualResetEventSlim();
+        var rewrite = DeletedSamplePurge.Request(_contexts, _logger, new DeletedSamplePurge.IdleStore(new SessionStoreGate(), () =>
+        {
+            rewrites.Set();
+            Assert.True(mayEnd.Wait(TimeSpan.FromMinutes(1)));
+            return false;
+        }));
+        Assert.True(rewrites.Wait(TimeSpan.FromMinutes(1)));
+
+        var asked = new TaskCompletionSource();
+        var all = OldRecordings.Start(_contexts, _logger, () => { asked.TrySetResult(); return false; }, TimeSpan.Zero);
+        var first = await Task.WhenAny(asked.Task, Task.Delay(500));
+        mayEnd.Set();
+        Assert.NotSame(asked.Task, first);
+
+        await rewrite.WaitAsync(TimeSpan.FromMinutes(1));
+        Assert.Equal(1, await all.WaitAsync(TimeSpan.FromMinutes(1)));
+        Assert.Equal(2, Scalar("PRAGMA auto_vacuum"));
+        AssertCompact(1, before);
+        Assert.Empty(_logger.Warnings);
+    }
+
     /// <summary>A recording that fails at each start must not keep the others from the conversion.</summary>
     [Theory]
     [InlineData(1, 2)]

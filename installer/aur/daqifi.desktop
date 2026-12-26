@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=DAQiFi
+GenericName=Data Acquisition
+Comment=Configure, stream and log data from DAQiFi Nyquist devices
+Exec=daqifi
+Icon=daqifi
+Terminal=false
+Categories=Science;Engineering;
+StartupWMClass=Daqifi.Avalonia.Desktop
+Keywords=DAQ;Nyquist;logger;oscilloscope;measurement;

@@ -31,6 +31,7 @@ public sealed class LoggingElapsedTimerTests : IDisposable
     private readonly DaqifiViewModel _viewModel;
     private readonly LivePlotFeed _plot;
     private readonly ManualClock _clock = new();
+    private readonly ManualClock _sdLogClock = new();
     private readonly CultureInfo _culture = CultureInfo.CurrentCulture;
 
     public LoggingElapsedTimerTests()
@@ -38,7 +39,7 @@ public sealed class LoggingElapsedTimerTests : IDisposable
         Daqifi.Desktop.App.InitializeMobile();
         // The logger is shared with tests that switch it to SD recording.
         LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
-        _viewModel = new DaqifiViewModel(new NullDialogService()) { LoggingClock = _clock };
+        _viewModel = new DaqifiViewModel(new NullDialogService()) { LoggingClock = _clock, SdLogClock = _sdLogClock };
         _plot = new LivePlotFeed(_viewModel);
     }
 
@@ -68,6 +69,7 @@ public sealed class LoggingElapsedTimerTests : IDisposable
         _plot.Sample();
 
         _clock.Advance(TimeSpan.FromSeconds(65));
+        _sdLogClock.Advance(TimeSpan.FromHours(8));
         Assert.True(TickAnnouncesElapsed());
         Assert.Equal("00:01:05", _viewModel.LoggingElapsed);
     }
@@ -172,7 +174,8 @@ public sealed class LoggingElapsedTimerTests : IDisposable
         Assert.True(_viewModel.IsSdCardLoggingActive);
         Assert.NotNull(RunningTimer());
         Assert.Equal("00:00:00", _viewModel.LoggingElapsed);
-        _clock.Advance(TimeSpan.FromSeconds(42));
+        _clock.Advance(TimeSpan.FromSeconds(12));
+        _sdLogClock.Advance(TimeSpan.FromSeconds(42));
         Assert.Equal("00:00:42", _viewModel.LoggingElapsed);
 
         _viewModel.IsLogging = false;

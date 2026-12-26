@@ -108,7 +108,9 @@ public class ButtonLabelCaseTests
                 // not to a button nested inside it.
                 foreach (var text in button.Descendants()
                              .Where(e => e.Name.LocalName == "TextBlock"
-                                         && e.Ancestors().First(a => a.Name.LocalName == "Button") == button))
+                                         && e.Ancestors().First(a => a.Name.LocalName == "Button") == button
+                                         // A flyout is not part of the label: it opens beside the button.
+                                         && e.Ancestors().TakeWhile(a => a != button).All(a => a.Name.LocalName != "Button.Flyout")))
                 {
                     var value = text.Attribute("Text")?.Value;
                     if (value is null || IsMarkupExtension(value) || StatusTexts.Contains(value)

@@ -225,6 +225,7 @@ internal static partial class AvaloniaCapture
             CheckDesktopQuestions(desktop.MainWindow); // QuestionsHoldInput.cs (#1425)
             CheckDesktopToolTips(desktop.MainWindow); // ToolTipsClearOfPointer.cs (#1460)
             VerifyExpectedScreens();
+            CheckDebugConsoleCloses(desktop); // DebugConsoleCloses.cs; the last one, because the app ends
         }
         finally
         {
@@ -681,9 +682,9 @@ internal static partial class AvaloniaCapture
     // 360 x 740, and reads LivePlot.TracesHeight. In that order, because the legend's column width
     // only grows while one series list is shown. Then it streams one digital input with no analog one,
     // which was an empty grey box (#1313), and sets of digital inputs with gaps in their numbers: each
-    // must have its name in the legend or at its lane (review of PR #1338, LivePlot.NamedLanes). It
-    // saves no screen, and it puts the view model,
-    // the text size and the window size back.
+    // must have its name in the legend or at its lane (review of PR #1338, LivePlot.NamedLanes). Each
+    // analog input must have its name in the legend too, or be counted as "+N more" in a low window (#1351). It
+    // saves no screen, and it puts the view model, the text size and the window size back.
     private static void CheckLegendKeepsTraces(MobileMainView mobile, Window host)
     {
         const string name = "legend-keeps-traces";
@@ -723,7 +724,7 @@ internal static partial class AvaloniaCapture
             }
 
             var redraw = typeof(MobileShellView).GetMethod("RedrawPlot", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            foreach (var (analog, digital) in new[] { (0, 1), (0, 14), (4, 4), (16, 14) })
+            foreach (var (analog, digital) in new[] { (0, 1), (0, 14), (4, 4), (16, 14), (4, 0), (16, 0) })
             {
                 vm.Series.Clear();
                 for (var i = 0; i < analog; i++) { vm.Series.Add(Seeded($"AI{i}", i)); }
@@ -741,11 +742,13 @@ internal static partial class AvaloniaCapture
                     // sizes are pop-up windows of a Galaxy phone. The two smallest can be too narrow for
                     // the names and a trace, and the plot must say so then.
                     for (var k = 0; k < 5; k++) { redraw.Invoke(shell, [true]); Pump(); Encode(host); }
-                    ok &= plot.TracesHeight >= 1 && (plot.TooNarrow
+                    // In a low window the legend says how many analog names it leaves out (#1351).
+                    ok &= plot.NamedAnalogInputs + plot.UnnamedAnalogInputs == analog && (analog == 0 || plot.NamedAnalogInputs > 0)
+                        && (height < 300 || plot.UnnamedAnalogInputs == 0) && plot.TracesHeight >= 1 && (plot.TooNarrow
                         ? width <= 240
                         : plot.NamedLanes == digital && plot.TracesWidth >= 39);
                     seen.Add(string.Create(CultureInfo.InvariantCulture,
-                        $"{width}x{height} {analog} AI + {digital} DIO {plot.TracesWidth:0}x{plot.TracesHeight:0} px, {(plot.TooNarrow ? "says too narrow" : $"{plot.NamedLanes} named")}"));
+                        $"{width}x{height} {analog} AI + {digital} DIO {plot.TracesWidth:0}x{plot.TracesHeight:0} px, {plot.NamedAnalogInputs} + {(plot.TooNarrow ? "says too narrow" : $"{plot.NamedLanes} named")}"));
                 }
             }
         }
@@ -763,7 +766,7 @@ internal static partial class AvaloniaCapture
 
         if (!ok) { _failed = true; }
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} at 1.3x, 16 channels: traces " +
-                          $"{string.Join(", ", seen)} (each must be at least 1 px, and have the name of each digital input)");
+                          $"{string.Join(", ", seen)} (each must be at least 1 px, and have the name of each input, or +N more for the analog ones in a low window)");
     }
 
     // ---- Mobile: the landscape rate row follows an in-place text-size change (#982 review) ----
@@ -1756,6 +1759,7 @@ internal static partial class AvaloniaCapture
         CheckLegendKeepsTraces(mobile, host);
         // Split screen and pop-up windows: see SmallWindowControls.cs (#1302).
         CheckSmallWindowControls(mobile, host);
+        CheckSmallWindowLegend(mobile, host);
         if (NavClick(mobile, "NavChannels")) { Capture("mobile-portrait-2-channels", host); }
         if (NavClick(mobile, "NavStorage"))  { Capture("mobile-portrait-3-storage", host, StorageLoaded(mobile)); }
         if (NavClick(mobile, "NavProfiles")) { Capture("mobile-portrait-4-profiles", host); }
@@ -1825,6 +1829,7 @@ internal static partial class AvaloniaCapture
         CheckPhoneControlsAligned();
         CheckPhoneHeadersFit();
         CheckProfileAnswerInView(); // ProfileAnswerInView.cs
+        CheckDesktopProfileAnswerInView(); // ProfileAnswerInView.cs
         CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
         CheckSdCardBusyCardInView(mobile, host); // SdCardBusyCardInView.cs (#1347)
@@ -2409,6 +2414,15 @@ internal static partial class AvaloniaCapture
             CreatedDate = new DateTime(2026, 12, 21, 10, i, 25),
         })];
         var sessions = Enumerable.Range(1, 60).Select(i => new LoggingSession { ID = -i, Name = $"Session {i}" }).ToList();
+        // The names and rates of two devices are longer than a row at the minimum size (#662).
+        sessions[0].SampleCount = 123_456_789;
+        sessions[0].Duration = TimeSpan.FromSeconds(37_230);
+        sessions[0].Status = SessionStatus.ImportFailed;
+        sessions[0].GapCount = 3;
+        sessions[0].DeviceMetadata = [.. new[] { 3500, 7000 }.Select((hz, i) => new SessionDeviceMetadata
+        {
+            DeviceSerialNo = $"SERIAL-{i}", DeviceName = "Nq1", DeviceLabel = $"Temperature rig {i + 1}", SamplingFrequencyHz = hz,
+        })];
         foreach (var session in sessions) { vm.LoggedData.LoggingSessions.Add(session); }
 
         var problems = new List<string>();
@@ -2427,7 +2441,13 @@ internal static partial class AvaloniaCapture
                     problems.Add($"{listId} {problem} at {width}x{height}");
                 }
 
-                if (!deviceLogs) { continue; }
+                if (!deviceLogs)
+                {
+                    problems.AddRange(new[] { "INCOMPLETE IMPORT", "GAPS" }.Where(chip => !ChipShowsInTheFirstRow(main, chip))
+                        .Select(chip => $"the chip {chip} is cut or hidden at {width}x{height}"));
+                    continue;
+                }
+
                 main.MouseMove(centre, RawInputModifiers.None);
                 main.MouseDown(centre, MouseButton.Left, RawInputModifiers.None);
                 main.MouseUp(centre, MouseButton.Left, RawInputModifiers.None);
@@ -2445,7 +2465,19 @@ internal static partial class AvaloniaCapture
         Resize(main, DesktopSize.Width, DesktopSize.Height);
         if (problems.Count > 0) { _failed = true; }
         Console.WriteLine($"[{(problems.Count == 0 ? "OK" : "FAIL")}]{(problems.Count == 0 ? "  " : "")} {name}: " +
-                          (problems.Count == 0 ? "the expanded bar is beside the buttons of both lists" : string.Join("; ", problems)));
+                          (problems.Count == 0 ? "the expanded bar is beside the buttons of both lists, and the warnings of a session show" : string.Join("; ", problems)));
+    }
+
+    /// <summary>Whether the first session has this chip, and all of it is to the left of the buttons of the row.</summary>
+    private static bool ChipShowsInTheFirstRow(Window main, string chip)
+    {
+        var list = main.GetVisualDescendants().OfType<Control>().First(c => AutomationProperties.GetAutomationId(c) == "LoggedSessionList");
+        var text = list.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.IsEffectivelyVisible && t.Text == chip);
+        var buttons = list.GetVisualDescendants().OfType<Button>().First(b => AutomationProperties.GetName(b) == "Session settings");
+        return text?.FindAncestorOfType<Border>() is { } border
+            && border.TranslatePoint(new Point(border.Bounds.Width, 0), main) is { } right
+            && buttons.TranslatePoint(default, main) is { } left
+            && right.X <= left.X;
     }
 
     /// <summary>Expands the vertical scroll bar of a list and says which button of the second row it
@@ -3416,8 +3448,8 @@ internal static partial class AvaloniaCapture
         public void InvalidateCache() { }
     }
 
-    // The export dialog's own declared size (ExportDialog.axaml: Width 560, Height 390).
-    private static readonly (int Width, int Height) ExportDialogSize = (560, 390);
+    // The size the export dialog opens with for one session (ExportDialog.axaml: Width 560, and a form of 448 in a margin of 16).
+    private static readonly (int Width, int Height) ExportDialogSize = (560, 480);
 
     /// <summary>
     /// The export dialog's real view-model over a fixed session id, with a fixed destination path.
