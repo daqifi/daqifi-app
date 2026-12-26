@@ -20,6 +20,7 @@ public class LabFormatTests
     [InlineData(1234.5, "V", "1234 V")]
     [InlineData(0.0123456, "", "0.01235")]
     [InlineData(0.0298, "", "0.02980")]
+    [InlineData(0.123456, "", "0.1235")]
     [InlineData(0.0000123, "", "1.230E-5")]
     [InlineData(12345678, "", "1.235E+7")]
     [InlineData(double.NaN, "V", "—")]
@@ -29,7 +30,9 @@ public class LabFormatTests
     [Theory]
     [InlineData(50.0123, 0.244, "50.01 Hz")]
     [InlineData(50.0123, 13.7, "50 Hz")]
-    [InlineData(1234.56, 0.244, "1.2346 kHz")]
+    [InlineData(1234.56, 0.244, "1.23456 kHz")]
+    [InlineData(0.012345, 0.000244, "0.01235 Hz")]
+    [InlineData(1.0 / 65536, 1.0 / 65536, "0.000015 Hz")]
     [InlineData(1234.56, 13.7, "1.235 kHz")]
     public void Frequency_HasTheDigitsThatTheBinsCanTellApart(double hz, double bin, string expected) =>
         Assert.Equal(expected, LabFormat.Frequency(hz, bin));

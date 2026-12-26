@@ -115,6 +115,8 @@ Four rules hold the design together:
 - A frame with only some cycles of a sine cannot tell that sine from DC. What comes out depends on where in
   its cycle the frame starts. So a peak below bin 3 (bin 4 with Blackman-Harris, bin 5 with flat top) has no
   frequency and no amplitude: the app shows it as "slower than" that limit. A longer frame measures it.
+- The same is true near half of the sample rate, where a sine and its mirror image lie over each other. There
+  the app shows "faster than" a limit, which is the same number of bins from the end.
 
 ### Math channels
 
@@ -173,6 +175,9 @@ Measured on 2026-12-23 with synthetic signals. **All the criteria pass.**
 | R1 | 128,032 rows equal; the session has the 16 channels of the device only |
 | L1 | 15 spectra a second |
 | L2 | pass at 1440 x 900, 720 x 480, and on the phone at 384 x 800, 820 x 360 and 360 x 640; lowest contrast of a text token 4.57:1 |
+
+Each number was also compared with a second calculation in numpy: [signal-lab-accuracy.md](signal-lab-accuracy.md)
+has the errors and the known limits.
 
 To measure again: the states `signal-lab` and `signal-lab-look` of `tools/system-test/HeadlessBench`.
 

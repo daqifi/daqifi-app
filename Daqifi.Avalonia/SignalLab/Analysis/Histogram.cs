@@ -90,8 +90,9 @@ public sealed class Histogram
             var difference = some[i] - some[i - 1];
             if (difference <= error) { continue; }
             step = step == 0 ? difference : CommonDivisor(step, difference, error);
-            // 65,536 steps are more than the converter of any board has: the values are continuous.
-            if (step < span / 65536) { return 0; }
+            // 65,536 steps are more than the converter of any board has: the values are continuous. A step that
+            // is close to the error is only the error: continuous values next to a very large one have it.
+            if (step < Math.Max(span / 65536, 10 * error)) { return 0; }
         }
 
         return step;
