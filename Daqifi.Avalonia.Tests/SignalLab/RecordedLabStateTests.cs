@@ -99,6 +99,22 @@ public sealed class RecordedLabStateTests : IDisposable
         Assert.Equal(1, new RecordedLabStore(_path).Of(recording.Id!.Value)!.TriggerLevel);
     }
 
+    /// <summary>To zoom out helps in a small part. It does not help when the link lost samples everywhere.</summary>
+    [Theory]
+    [InlineData(200, 0, "Zoom out to see it")]
+    [InlineData(2000, 100, "Too many samples are missing")]
+    public async Task NoSpectrum_SaysWhy(int count, int loseEach, string why)
+    {
+        var frames = Enumerable.Range(0, count).Where(n => loseEach == 0 || n % loseEach != 0).ToArray();
+        var lab = Lab();
+        Open(lab, new ArrayRecording([.. frames.Select(n => Math.Sin(n / 5.0))], [.. frames.Select(n => ArrayRecording.T0 + n * TimeSpan.TicksPerMillisecond)]) { Id = Guid.NewGuid() });
+        lab.SetRange(ArrayRecording.T0, ArrayRecording.T0 + count * TimeSpan.TicksPerMillisecond);
+        lab.IsSpectrum = true;
+        await lab.Work;
+        Assert.False(lab.Spectrum.HasResult);
+        Assert.Contains(why, lab.Spectrum.Message);
+    }
+
     /// <summary>To look at the plot of a recording, with the lab closed, writes nothing.</summary>
     [Fact]
     public void AClosedLab_WritesNothing()

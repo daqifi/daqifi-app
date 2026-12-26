@@ -343,9 +343,12 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     {
         if (isSpectrum ? spectrum is null : histogram is null)
         {
-            ShowNothing(samples.Values.Length == 0
-                ? "This part of the recording has no samples."
-                : $"The spectrum needs {RecordedSpectrum.ShortestFrame} samples without a gap. Zoom out to see it.");
+            ShowNothing(samples.Values.Length switch
+            {
+                0 => "This part of the recording has no samples.",
+                < RecordedSpectrum.ShortestFrame => $"The spectrum needs {RecordedSpectrum.ShortestFrame} samples without a gap. Zoom out to see it.",
+                _ => $"Too many samples are missing in this part. The spectrum needs {RecordedSpectrum.ShortestFrame} in a row.",
+            });
             return;
         }
 
