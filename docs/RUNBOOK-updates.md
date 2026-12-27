@@ -31,6 +31,54 @@ flowchart LR
 
 ## Results
 
+### 2026-12-27: v4.0.2 → v4.1.0-beta.3 → v4.1.0 (the first run on macOS)
+
+v4.1.0 and v4.1.0-beta.3 are the same commit, `6252170b`. N-1 is v4.0.2, the last stable release, and
+for v4.1.0 also v4.1.0-beta.3. Windows: the same VM as before (Windows 11 ARM64, x64 app through
+emulation). macOS: 26.5 on Apple silicon, an app in a folder that the user can write. Local feeds
+with the files of the drafts, and each SHA-256 equal to the release digest.
+
+Two betas before were not published. In beta 1, the first START on a board in standby gave no data
+(#1641). In beta 2, an updated Mac app had no usable Apple signature (#1649). 4.0.2 has that fault too:
+a downloaded zip passes, an app that updated itself to 4.0.2 does not.
+
+#### Draft gate (local feed)
+
+| # | Test | Windows, per-user | Windows, machine install | macOS, arm64 |
+|---|---|---|---|---|
+| 1, 3, 5 to 8 | The normal update | Pass: 4.0.2 to beta 1, beta 2 and 4.1.0, and beta 3 to 4.1.0 | Pass: 4.0.2 to beta 2 | Pass: 4.0.2 to beta 3 and 4.1.0, and beta 3 to 4.1.0. Rows 6 and 8 are for Windows only |
+| 4 | Elevation | Not needed | Pass: a person clicked Yes in the UAC prompt | Not needed in this folder |
+| 9 | Sentry sessions | **Not read** | Not read | Not read |
+| 14 | DLL locked during Restart to update | Pass (beta 1) | Not tested | Not tested |
+| 16 | Second copy | Pass (beta 1) | Not tested | Not tested |
+| 11 to 13 | Offline, dropped, corrupt | **Not repeated**, they passed in the run of 2026-12-10 | Not tested | Not tested |
+| 15 | `current\sq.version` locked | **Not repeated**. The last result, of 2026-12-10, is **partial**: the update stops, and DAQiFi stays closed until someone starts it again | Not tested | Not tested |
+| 17 | N reads the data of N-1 | Pass: sessions, settings, CSV export byte for byte the same (beta 1 and beta 2) | Pass: data and settings (beta 2) | Pass: sessions, samples, CSV export (beta 3) |
+| — | A browser that DAQiFi opened from Help is still open (#1165) | 4.0.2 fails: 4.0.2 comes back, and Try again works after the browser is closed. Beta 1 to beta 2 passes, so 4.1.0 has the correction | Not tested | Not tested |
+| — | Signature after the update | All checked files `Valid`, `DAQiFi, LLC` | The same | `codesign`, `stapler` and `spctl` pass (`source=Notarized Developer ID`), beta 3 also with a quarantine mark |
+
+"Restart to update" was also done from inside beta 3 on the Mac. That is the first time that the
+bundle with the .NET files in `Contents/Resources` updated itself.
+
+#### After publication (GitHub)
+
+v4.1.0-beta.3 was published as a prerelease at 19:48 UTC. New copies of 4.0.2, `DAQIFI_UPDATE_FEED` not
+set, no local feed.
+
+| # | Test | Windows, per-user | macOS, arm64 |
+|---|---|---|---|
+| — | "Receive beta updates" off | Pass: 4.0.2 says "Up to date" | Pass |
+| 2 | Release notes of N in Settings → UPDATES | Pass | Pass |
+| 10 | Download and Restart to update from GitHub | Pass: the package has the release's SHA-256, it opens as 4.1.0-beta.3, the data is kept, N says "Up to date" | Pass, and the signature is accepted |
+
+v4.1.0 was published at 22:16 UTC. The same rows, with "Receive beta updates" off and new copies of
+4.0.2. The package was compared with the release's SHA-256 again.
+
+| # | Test | Windows, per-user | macOS, arm64 |
+|---|---|---|---|
+| 2 | Release notes of N in Settings → UPDATES | Pass | Pass |
+| 10 | Download and Restart to update from GitHub | Pass: it opens as 4.1.0, data and settings are kept, the signatures are valid, N says "Up to date" | Pass, and the signature is accepted (`source=Notarized Developer ID`) |
+
 ### 2026-12-10: v4.0.1-beta.2 → v4.0.2-beta.1 (the first release with a `win-arm64` channel)
 
 v4.0.2-beta.1 is `b6f4bc6f` (draft, prerelease, 20 files). N-1 is v4.0.1-beta.2, the newest signed
@@ -310,17 +358,15 @@ Per-user install only. This simulates a withdrawal: the GitHub step was not done
 - **The firmware-update restart gate on real hardware:** a restart must not occur during a
   firmware update. Unit tests cover this gate. The logging gate passed with a Nyquist connected in
   the VM in the v4.0.2-beta.1 run.
-- **macOS:** since #350 each release has a signed, notarized app and an update package for
-  `osx-arm64` and `osx-x64`, each on its own channel. No update from one tagged macOS release
-  to the next has been done; it needs two such releases. Test both an app in a folder the user
-  can write and an app in `/Applications` that a standard user cannot write: there Velopack asks
-  for an administrator password through AppleScript (`osascript`).
+- **macOS:** an app in `/Applications` that a standard user cannot write: there Velopack asks for an
+  administrator password through AppleScript (`osascript`). An update on an Intel Mac: the `osx-x64`
+  update ran only in the release job, and its app was only started under Rosetta.
 - **Linux:** each release run of `linux-appimage.yml` applies the new package over an older
   AppImage ("Update the AppImage from an older version"). A real desktop update from N-1 has not
   been done.
 - The machine install for rows 11 to 16 (in no run), and for the rows after publication.
 - **The `win-arm64` channel:** since v4.0.2-beta.1 each release has a `win-arm64` MSI and update
-  package. No update on that channel has been done; it needs two releases that have it.
+  package. No update on that channel has been done.
 
 ## How to run it (Windows)
 
