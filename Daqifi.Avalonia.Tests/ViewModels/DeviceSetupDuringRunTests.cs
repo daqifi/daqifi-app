@@ -71,15 +71,15 @@ public class DeviceSetupDuringRunTests : IDisposable
         Assert.True(LoggingManager.Instance.Active);
         _device.Commands.Clear();
 
-        Assert.False(_viewModel.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.False(_viewModel.NetworkSettings.ApplyCommand.CanExecute(null));
 
         // Executed anyway, as a route that does not read CanExecute would.
-        await _viewModel.UpdateNetworkConfigurationCommand.ExecuteAsync(null);
+        await _viewModel.NetworkSettings.ApplyCommand.ExecuteAsync(null);
 
         Assert.Equal(0, _device.UpdateNetworkConfigurationCalls);
         Assert.Empty(_device.Commands);
-        Assert.False(_viewModel.NetworkSettingsApplied);
-        Assert.Equal(DaqifiViewModel.NetworkSettingsLockedByRunMessage, _viewModel.NetworkSettingsError);
+        Assert.False(_viewModel.NetworkSettings.Applied);
+        Assert.Equal(NetworkSettingsEditor.LockedByRunMessage, _viewModel.NetworkSettings.Error);
 
         // The run is untouched, and the app still says so.
         Assert.True(_viewModel.IsLogging);
@@ -96,7 +96,7 @@ public class DeviceSetupDuringRunTests : IDisposable
         _viewModel.ToggleStreamCommand.Execute(null);
         Assert.True(_viewModel.IsPreviewing);
 
-        Assert.False(_viewModel.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.False(_viewModel.NetworkSettings.ApplyCommand.CanExecute(null));
         Assert.True(_viewModel.IsDeviceSetupLockedByRun);
     }
 
@@ -111,8 +111,8 @@ public class DeviceSetupDuringRunTests : IDisposable
         Assert.True(_viewModel.IsLogging);
         Assert.False(LoggingManager.Instance.Active);
 
-        Assert.False(_viewModel.UpdateNetworkConfigurationCommand.CanExecute(null));
-        await _viewModel.UpdateNetworkConfigurationCommand.ExecuteAsync(null);
+        Assert.False(_viewModel.NetworkSettings.ApplyCommand.CanExecute(null));
+        await _viewModel.NetworkSettings.ApplyCommand.ExecuteAsync(null);
 
         Assert.Equal(0, _device.UpdateNetworkConfigurationCalls);
         Assert.True(_device.IsLoggingToSdCard);
@@ -126,18 +126,44 @@ public class DeviceSetupDuringRunTests : IDisposable
     public async Task Apply_network_settings_works_again_when_the_run_ends()
     {
         _viewModel.IsLogging = true;
-        await _viewModel.UpdateNetworkConfigurationCommand.ExecuteAsync(null);
-        Assert.Equal(DaqifiViewModel.NetworkSettingsLockedByRunMessage, _viewModel.NetworkSettingsError);
+        await _viewModel.NetworkSettings.ApplyCommand.ExecuteAsync(null);
+        Assert.Equal(NetworkSettingsEditor.LockedByRunMessage, _viewModel.NetworkSettings.Error);
 
         _viewModel.IsLogging = false;
 
-        Assert.True(_viewModel.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.True(_viewModel.NetworkSettings.ApplyCommand.CanExecute(null));
         Assert.False(_viewModel.IsDeviceSetupLockedByRun);
-        await _viewModel.UpdateNetworkConfigurationCommand.ExecuteAsync(null);
+        await _viewModel.NetworkSettings.ApplyCommand.ExecuteAsync(null);
 
         Assert.Equal(1, _device.UpdateNetworkConfigurationCalls);
-        Assert.Null(_viewModel.NetworkSettingsError);
-        Assert.True(_viewModel.NetworkSettingsApplied);
+        Assert.Null(_viewModel.NetworkSettings.Error);
+        Assert.Equal(NetworkSettingsEditor.OwnPasswordNotConfirmedText, _viewModel.NetworkSettings.Note);
+    }
+
+    /// <summary>
+    /// Firmware 3.10.0 refuses a new name while the device streams, and the app does not read that
+    /// answer, so SAVE NAME said "Name saved" for a name that the device did not take.
+    /// </summary>
+    [Fact]
+    public async Task Save_name_is_disabled_and_refused_during_a_run()
+    {
+        _viewModel.PendingFriendlyName = "Rig A";
+        Assert.True(_viewModel.SetFriendlyNameCommand.CanExecute(null)); // Arrangement: no run.
+        _viewModel.IsLogging = true;
+
+        Assert.False(_viewModel.SetFriendlyNameCommand.CanExecute(null));
+        await _viewModel.SetFriendlyNameCommand.ExecuteAsync(null);
+
+        Assert.False(_viewModel.FriendlyNameApplied);
+        Assert.Equal("Stop streaming before you save the name.", _viewModel.FriendlyNameError);
+        Assert.NotEqual("Rig A", _device.FriendlyName);
+
+        _viewModel.IsLogging = false;
+
+        Assert.True(_viewModel.SetFriendlyNameCommand.CanExecute(null));
+        await _viewModel.SetFriendlyNameCommand.ExecuteAsync(null);
+        Assert.True(_viewModel.FriendlyNameApplied);
+        Assert.Null(_viewModel.FriendlyNameError);
     }
 
     /// <summary>
@@ -148,15 +174,15 @@ public class DeviceSetupDuringRunTests : IDisposable
     [Fact]
     public async Task Update_firmware_is_disabled_and_refused_during_a_recording()
     {
-        Assert.True(_viewModel.UploadFirmwareCommand.CanExecute(null)); // Arrangement: no run.
+        Assert.True(_viewModel.Firmware.UploadFirmwareCommand.CanExecute(null)); // Arrangement: no run.
         _viewModel.IsLogging = true;
 
-        Assert.False(_viewModel.UploadFirmwareCommand.CanExecute(null));
-        await _viewModel.UploadFirmwareCommand.ExecuteAsync(null);
+        Assert.False(_viewModel.Firmware.UploadFirmwareCommand.CanExecute(null));
+        await _viewModel.Firmware.UploadFirmwareCommand.ExecuteAsync(null);
 
-        Assert.Contains(_viewModel.NotificationList, n => n.Message == DaqifiViewModel.FirmwareLockedByRunMessage);
-        Assert.False(_viewModel.FirmwareUpdateConfirm.IsOpen);
-        Assert.False(_viewModel.IsFirmwareUploading);
+        Assert.Contains(_viewModel.NotificationList, n => n.Message == FirmwareUpdateViewModel.FirmwareLockedByRunMessage);
+        Assert.False(_viewModel.Firmware.FirmwareUpdateConfirm.IsOpen);
+        Assert.False(_viewModel.Firmware.IsFirmwareUploading);
         Assert.True(_viewModel.IsLogging);
     }
 
@@ -169,11 +195,24 @@ public class DeviceSetupDuringRunTests : IDisposable
     {
         _viewModel.IsLogging = true;
 
-        Assert.False(_viewModel.UpdateWifiFirmwareOnlyCommand.CanExecute(null));
-        await _viewModel.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
+        Assert.False(_viewModel.Firmware.UpdateWifiFirmwareOnlyCommand.CanExecute(null));
+        await _viewModel.Firmware.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
 
-        Assert.Contains(_viewModel.NotificationList, n => n.Message == DaqifiViewModel.FirmwareLockedByRunMessage);
-        Assert.False(_viewModel.IsFirmwareUploading);
+        Assert.Contains(_viewModel.NotificationList, n => n.Message == FirmwareUpdateViewModel.FirmwareLockedByRunMessage);
+        Assert.False(_viewModel.Firmware.IsFirmwareUploading);
+    }
+
+    /// <summary>FLASH WIFI restarts the device too, so it is refused during an import from the SD card.</summary>
+    [Fact]
+    public async Task Flash_wifi_is_refused_during_an_sd_card_import()
+    {
+        using var deviceLogs = new DeviceLogsViewModel(new RecordingAppLogger(), importer: null);
+        typeof(DaqifiViewModel).GetProperty(nameof(DaqifiViewModel.DeviceLogsViewModel))!.SetValue(_viewModel, deviceLogs);
+        deviceLogs.BeginCancellableBusy();
+
+        await _viewModel.Firmware.UpdateWifiFirmwareOnlyCommand.ExecuteAsync(null);
+
+        Assert.Contains(_viewModel.NotificationList, n => n.Message == FirmwareUpdateViewModel.FirmwareLockedBySdCardTransferMessage);
     }
 
     /// <summary>
@@ -184,10 +223,11 @@ public class DeviceSetupDuringRunTests : IDisposable
     [Fact]
     public void The_lock_is_announced_when_a_run_starts_and_ends()
     {
-        var raised = new Dictionary<string, int> { ["apply"] = 0, ["update"] = 0, ["wifi"] = 0 };
-        _viewModel.UpdateNetworkConfigurationCommand.CanExecuteChanged += (_, _) => raised["apply"]++;
-        _viewModel.UploadFirmwareCommand.CanExecuteChanged += (_, _) => raised["update"]++;
-        _viewModel.UpdateWifiFirmwareOnlyCommand.CanExecuteChanged += (_, _) => raised["wifi"]++;
+        var raised = new Dictionary<string, int> { ["apply"] = 0, ["update"] = 0, ["wifi"] = 0, ["name"] = 0 };
+        _viewModel.NetworkSettings.ApplyCommand.CanExecuteChanged += (_, _) => raised["apply"]++;
+        _viewModel.Firmware.UploadFirmwareCommand.CanExecuteChanged += (_, _) => raised["update"]++;
+        _viewModel.Firmware.UpdateWifiFirmwareOnlyCommand.CanExecuteChanged += (_, _) => raised["wifi"]++;
+        _viewModel.SetFriendlyNameCommand.CanExecuteChanged += (_, _) => raised["name"]++;
         var announced = new List<string?>();
         _viewModel.PropertyChanged += (_, e) => announced.Add(e.PropertyName);
 
@@ -213,15 +253,15 @@ public class DeviceSetupDuringRunTests : IDisposable
         var announced = new List<string?>();
         _viewModel.PropertyChanged += (_, e) => announced.Add(e.PropertyName);
 
-        _viewModel.IsStartingRun = true;
+        _viewModel.Run.IsStartingRun = true;
 
         Assert.True(_viewModel.IsDeviceSetupLockedByRun);
-        Assert.False(_viewModel.UpdateNetworkConfigurationCommand.CanExecute(null));
-        Assert.False(_viewModel.UploadFirmwareCommand.CanExecute(null));
+        Assert.False(_viewModel.NetworkSettings.ApplyCommand.CanExecute(null));
+        Assert.False(_viewModel.Firmware.UploadFirmwareCommand.CanExecute(null));
         Assert.Contains(nameof(DaqifiViewModel.IsDeviceSetupLockedByRun), announced);
 
-        _viewModel.IsStartingRun = false;
+        _viewModel.Run.IsStartingRun = false;
 
-        Assert.True(_viewModel.UpdateNetworkConfigurationCommand.CanExecute(null));
+        Assert.True(_viewModel.NetworkSettings.ApplyCommand.CanExecute(null));
     }
 }

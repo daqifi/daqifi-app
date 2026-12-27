@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
-using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Loggers;
@@ -55,13 +54,6 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
-    }
-
-    /// <summary>Profile persistence is XML, not the database.</summary>
-    private sealed class UnusedContextFactory : IDbContextFactory<LoggingContext>
-    {
-        public LoggingContext CreateDbContext() =>
-            throw new InvalidOperationException("Profile persistence must not touch the database.");
     }
 
     private LoggingManager NewManager(string fileName) =>
@@ -243,6 +235,7 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
     {
         DeviceName = RandomName(random)!,
         DevicePartName = RandomName(random)!,
+        FriendlyName = random.Next(2) == 0 ? null : RandomName(random),
         MacAddress = RandomName(random)!,
         DeviceSerialNo = RandomName(random)!,
         SamplingFrequency = random.Next(4) == 0 ? random.Next(int.MinValue, int.MaxValue) : random.Next(1, 22001),
@@ -253,6 +246,9 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
             IsChannelActive = random.Next(3) != 0,
             Index = random.Next(5) == 0 ? null : i,
             SerialNo = RandomName(random)!,
+            Settings = random.Next(3) == 0
+                ? null
+                : new ChannelUserSettings("", RandomName(random), random.Next(2) == 0, random.Next(2) == 0 ? null : "#ff7b1fa2"),
         })],
     };
 
@@ -268,6 +264,16 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
     {
         if (written is null) return string.Empty;
 
+        var text = ExpectedCharacters(written).Replace("\r\n", "\n").Replace('\r', '\n');
+        return text.All(c => c is ' ' or '\t' or '\n') ? string.Empty : text;
+    }
+
+    /// <summary>
+    /// The part of <see cref="ExpectedText"/> that also applies to an attribute. A scale expression is
+    /// in one, where line breaks and a value of only spaces do not change.
+    /// </summary>
+    private static string ExpectedCharacters(string written)
+    {
         var builder = new StringBuilder(written.Length);
         for (var i = 0; i < written.Length; i++)
         {
@@ -286,8 +292,7 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
             }
         }
 
-        var text = builder.Replace("\r\n", "\n").Replace('\r', '\n').ToString();
-        return text.All(c => c is ' ' or '\t' or '\n') ? string.Empty : text;
+        return builder.ToString();
     }
 
     private static Profile ExpectedAfterReload(Profile written) => new()
@@ -299,6 +304,8 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
         {
             DeviceName = ExpectedText(d.DeviceName),
             DevicePartName = ExpectedText(d.DevicePartName),
+            // A blank name is no name, and the file has no element for it (#1415).
+            FriendlyName = string.IsNullOrWhiteSpace(d.FriendlyName) ? null : ExpectedText(d.FriendlyName),
             MacAddress = ExpectedText(d.MacAddress),
             DeviceSerialNo = ExpectedText(d.DeviceSerialNo),
             SamplingFrequency = d.SamplingFrequency,
@@ -312,6 +319,9 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
                 IsChannelActive = true,
                 Index = c.Index,
                 SerialNo = ExpectedText(d.DeviceSerialNo),
+                Settings = c.Settings is { ScaleExpression: { } expression } settings
+                    ? settings with { ScaleExpression = ExpectedCharacters(expression) }
+                    : c.Settings,
             })],
         })],
     };
@@ -328,6 +338,7 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
             var (e, a) = (expected.Devices[d], actual.Devices[d]);
             AssertText(e.DeviceName, a.DeviceName, $"{where} device {d} name");
             AssertText(e.DevicePartName, a.DevicePartName, $"{where} device {d} part number");
+            AssertText(e.FriendlyName, a.FriendlyName, $"{where} device {d} friendly name");
             AssertText(e.MacAddress, a.MacAddress, $"{where} device {d} MAC address");
             AssertText(e.DeviceSerialNo, a.DeviceSerialNo, $"{where} device {d} serial number");
             Assert.Equal(e.SamplingFrequency, a.SamplingFrequency);
@@ -340,12 +351,14 @@ public sealed class ProfileRoundTripPropertyTests : IDisposable
                 AssertText(ec.SerialNo, ac.SerialNo, $"{where} device {d} channel {c} serial number");
                 Assert.Equal(ec.IsChannelActive, ac.IsChannelActive);
                 Assert.Equal(ec.Index, ac.Index);
+                // Its name is the name of the channel, which is compared above.
+                Assert.Equal(ec.Settings, ac.Settings is null ? null : ac.Settings with { Name = ec.Settings?.Name ?? "" });
             }
         }
     }
 
     // Assert.Equal on strings would print the lone surrogates as '?', which hides the difference.
-    private static void AssertText(string expected, string actual, string what) =>
+    private static void AssertText(string? expected, string? actual, string what) =>
         Assert.True(string.Equals(expected, actual, StringComparison.Ordinal),
             $"{what}: expected {Escape(expected)}, read back {Escape(actual)}");
 

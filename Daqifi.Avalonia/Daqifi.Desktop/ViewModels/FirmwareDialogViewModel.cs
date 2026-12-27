@@ -271,6 +271,12 @@ public partial class FirmwareDialogViewModel : ObservableObject
         // (after any download) and released in the finally so discovery/holds always recover.
         IAsyncDisposable? flashLease = null;
 
+        // As in the device drawer's update: Core reports what a canceled flash left on the device only
+        // in the last state event of the run.
+        Pic32FlashCondition? endedFlashCondition = null;
+        void OnFlashStateChanged(object? sender, FirmwareUpdateStateChangedEventArgs e) =>
+            endedFlashCondition = e.FlashCondition;
+
         try
         {
             ErrorMessage = null;
@@ -281,15 +287,18 @@ public partial class FirmwareDialogViewModel : ObservableObject
             IsFirmwareUploading = true;
             _appLogger.AddBreadcrumb("firmware", "Firmware update started");
 
+            // Kept out of FirmwareFilePath, as the drawer's update does (#599): a path in that property
+            // is a manual choice, so the next try would write the same file and not download again.
+            var firmwarePath = FirmwareFilePath;
             if (!isManualUpload)
             {
-                FirmwareFilePath = await _firmwareDownloadService.DownloadLatestFirmwareAsync(
+                firmwarePath = await _firmwareDownloadService.DownloadLatestFirmwareAsync(
                     GetFirmwareDownloadDirectory(),
                     includePreRelease: true,
                     cancellationToken: _updateCts.Token);
             }
 
-            if (string.IsNullOrWhiteSpace(FirmwareFilePath) || !File.Exists(FirmwareFilePath))
+            if (string.IsNullOrWhiteSpace(firmwarePath) || !File.Exists(firmwarePath))
             {
                 ErrorMessage = GenericFailureMessage;
                 return;
@@ -299,6 +308,8 @@ public partial class FirmwareDialogViewModel : ObservableObject
             {
                 UploadFirmwareProgress = Math.Clamp((int)Math.Round(report.PercentComplete), 0, 100);
             });
+
+            _firmwareUpdateService.StateChanged += OnFlashStateChanged;
 
             // Hand this device off to the flasher right as the flash begins: the watcher pauses HID
             // discovery and releases THIS bootloader's hold (so the flasher can open it by path) while
@@ -316,7 +327,7 @@ public partial class FirmwareDialogViewModel : ObservableObject
                 // Several identical bootloaders may be present — target this exact one by path.
                 await _firmwareUpdateService.UpdateFirmwareAsync(
                     _coreDevice,
-                    FirmwareFilePath,
+                    firmwarePath,
                     new FirmwareUpdateTarget { DevicePath = _targetDevicePath },
                     progress,
                     _updateCts.Token);
@@ -326,7 +337,7 @@ public partial class FirmwareDialogViewModel : ObservableObject
                 // No specific target (tests / standalone) — first-match flash.
                 await _firmwareUpdateService.UpdateFirmwareAsync(
                     _coreDevice,
-                    FirmwareFilePath,
+                    firmwarePath,
                     progress: progress,
                     cancellationToken: _updateCts.Token);
             }
@@ -334,10 +345,22 @@ public partial class FirmwareDialogViewModel : ObservableObject
             IsUploadComplete = true;
             _appLogger.AddBreadcrumb("firmware", "Firmware update completed");
         }
-        catch (OperationCanceledException)
+        // A timeout of the download is an OperationCanceledException too, but no user canceled.
+        catch (OperationCanceledException) when (_updateCts.IsCancellationRequested)
         {
             _appLogger.Warning("Manual firmware upload canceled by user.");
             _appLogger.AddBreadcrumb("firmware", "Firmware update cancelled", Common.Loggers.BreadcrumbLevel.Warning);
+
+            if (endedFlashCondition == Pic32FlashCondition.ProgrammedNotConfirmed)
+            {
+                UploadCompleteNotice = FirmwareUpdateMessages.UpdateCanceled(Pic32FlashCondition.ProgrammedNotConfirmed);
+                IsUploadComplete = true;
+            }
+            // Not changed: the device is in firmware mode and in the list, as before the upload.
+            else if (endedFlashCondition is { } condition && condition != Pic32FlashCondition.NotChanged)
+            {
+                ErrorMessage = FirmwareUpdateMessages.UpdateCanceled(condition);
+            }
         }
         catch (FirmwareUpdateException ex)
         {
@@ -358,6 +381,10 @@ public partial class FirmwareDialogViewModel : ObservableObject
                 ErrorMessage = report.Message;
             }
         }
+        catch (InvalidDataException ex)
+        {
+            ErrorMessage = FirmwareFailureClassifier.ReportRefusedFile(ex, _appLogger);
+        }
         catch (Exception ex)
         {
             ErrorMessage = GenericFailureMessage;
@@ -366,6 +393,8 @@ public partial class FirmwareDialogViewModel : ObservableObject
         }
         finally
         {
+            _firmwareUpdateService.StateChanged -= OnFlashStateChanged;
+
             // Release the device back to the watcher (re-grab on failure / drop on success) and resume
             // discovery, regardless of how the flash ended. Best-effort: a failure resuming the watcher
             // must not crash the command or mask the flash's own outcome (already recorded above).

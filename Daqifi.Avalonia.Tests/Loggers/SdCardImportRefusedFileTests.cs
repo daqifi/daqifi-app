@@ -69,16 +69,18 @@ public sealed class SdCardImportRefusedFileTests : IDisposable
     [Fact]
     public void The_dialog_carries_the_parsers_own_sentence_and_what_to_do_about_it()
     {
-        // This is the text the "Import Failed" dialog shows (DaqifiViewModel.ImportSdCardLogFile).
-        // Both halves have to be there: the explanation is the half the app cannot write for
-        // itself, and the guidance is the half the parser does not know to give.
+        // This is the text the "Import Failed" dialog shows (LoggedDataViewModel.ImportSdCardLogFile).
+        // Both halves have to be there: the parser's sentence is the half the app cannot write for
+        // itself, and the guidance is the half the parser does not know to give. The plain words
+        // come first (#1439).
         var failure = Assert.IsType<SdCardLogParseFailure>(
             SdCardLogParseFailureClassifier.Classify(new InvalidDataException(CoreRefusal)));
 
         var message = failure.BuildUserMessage();
 
-        Assert.Contains(CoreRefusal, message, StringComparison.Ordinal);
-        Assert.Contains(SdCardLogParseFailureClassifier.MALFORMED_LOG_GUIDANCE, message, StringComparison.Ordinal);
+        Assert.Equal(
+            $"The app cannot read this log file. {SdCardLogParseFailureClassifier.MALFORMED_LOG_GUIDANCE} Details: {CoreRefusal}",
+            message);
 
         // The sentence the user used to get instead, which told them to check the one thing they
         // cannot check.
@@ -103,9 +105,9 @@ public sealed class SdCardImportRefusedFileTests : IDisposable
         var failure = Assert.IsType<SdCardLogParseFailure>(
             SdCardLogParseFailureClassifier.Classify(new InvalidDataException("   ")));
 
-        Assert.Equal(SdCardLogParseFailureClassifier.UNSTATED_REFUSAL_EXPLANATION, failure.Explanation);
-        Assert.StartsWith(SdCardLogParseFailureClassifier.UNSTATED_REFUSAL_EXPLANATION,
-            failure.BuildUserMessage(), StringComparison.Ordinal);
+        Assert.Equal(
+            $"The app cannot read this log file. {SdCardLogParseFailureClassifier.MALFORMED_LOG_GUIDANCE}",
+            failure.BuildUserMessage());
     }
 
     #endregion
@@ -210,7 +212,10 @@ public sealed class SdCardImportRefusedFileTests : IDisposable
             Log(EntriesThenThrow(0, full)), progress: null, ct: CancellationToken.None));
 
         Assert.Empty(_log.Errors);
-        Assert.Single(_log.Warnings, w => w.Contains("failed before any sample was written", StringComparison.Ordinal));
+        var line = Assert.Single(_log.Warnings, w => w.Contains("failed before any sample was written", StringComparison.Ordinal));
+        // The import runs on a phone too, and there the log said "The disk on this computer is full".
+        Assert.Contains("The local storage is full.", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("computer", line, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

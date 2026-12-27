@@ -60,8 +60,27 @@ internal static class WifiIdentity
     };
 }
 
-internal sealed class WifiIdentityException(ulong expected, ulong? actual) : InvalidOperationException(
-    actual == null ? "The device did not confirm its serial number." : "A different device answered at this address.")
+/// <summary>
+/// The board that answered at a discovered address did not confirm the serial number from discovery.
+/// Its message is for the user: the desktop and the phone each add how to select the device again.
+/// </summary>
+internal sealed class WifiIdentityException : InvalidOperationException
 {
-    internal ulong Expected { get; } = expected;
+    internal WifiIdentityException(ulong expected, ulong? actual) : this(expected, actual == null
+        ? "The device did not confirm its serial number." : "A different device answered at this address.")
+    {
+    }
+
+    private WifiIdentityException(ulong expected, string message) : base(message) => Expected = expected;
+
+    internal ulong Expected { get; }
+
+    /// <summary>
+    /// The board accepted the connection and sent no status. It can be a different board, so the
+    /// message does not tell the user to switch it off until a new scan found the selected one. That
+    /// step is still necessary for the selected board when its WiFi console stopped answering (#1262).
+    /// </summary>
+    internal static WifiIdentityException NoStatus(ulong expected) => new(expected,
+        "The device accepted the connection but did not confirm its serial number. If a new scan finds " +
+        "your device and this occurs again, switch your device off and then on, and wait 30 s.");
 }

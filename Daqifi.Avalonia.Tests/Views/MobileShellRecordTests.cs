@@ -6,6 +6,7 @@ using Daqifi.Avalonia.Views;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
+using Daqifi.Core.Device.Capabilities;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
@@ -161,20 +162,19 @@ public sealed class MobileShellRecordTests : IDisposable
     /// #980: a start that lowers the rate the user set says so beside the rate picker, where the
     /// picker shows the rate asked for. Not in the status: a landscape stream hides the status
     /// (review of PR #1010). The notice takes the place of the "Stop recording" hint, so the rate
-    /// row does not grow on a short landscape screen. The lowering is played inside the device
-    /// start, where <c>HoldRateToCurrentConfigurationCap</c> does it.
+    /// row does not grow on a short landscape screen. The device states the cap, and the real start
+    /// lowers the rate to it.
     /// </summary>
     [Fact]
     public void A_start_at_a_lowered_rate_says_so_beside_the_rate_picker()
     {
         _shell.RecordStream = true;
         _shell.SampleRate = 1000;
-        _shell.RunDeviceStart = work =>
+        _core.UpdateMetadataForTest(metadata => metadata.WithCapabilityDocumentForTest(new CapabilityDocument
         {
-            var failure = work();
-            _device.RunAtLoweredRate(500);
-            return Task.FromResult(failure);
-        };
+            SchemaVersion = 2,
+            Streaming = new CapabilityStreaming { MaximumSampleRateHz = 1000, CurrentMaximumSampleRateHz = 500 }
+        }));
 
         StartStream();
 
@@ -292,6 +292,24 @@ public sealed class MobileShellRecordTests : IDisposable
 
         Assert.False(next.HasRecordingOutcome);
         Assert.False(next.IsSavingRecording);
+    }
+
+    /// <summary>
+    /// #1181: the process ended during the last recording. The banner says so in its amber state, and
+    /// its tap opens Logged Data. It does not take the banner of a stream that started before it.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_recording_that_a_crash_cut_shows_on_the_next_start(bool streamStarted)
+    {
+        if (streamStarted) { StartStream(); }
+
+        _shell.ShowCutRecording("The recording stopped when the app closed.");
+
+        Assert.Equal(streamStarted ? "" : "The recording stopped when the app closed.", _shell.RecordingOutcome);
+        Assert.Equal(!streamStarted, _shell.RecordingSaved);
+        Assert.False(_shell.ShowRecordingSuccess);
     }
 
     [Fact]
@@ -883,7 +901,7 @@ public sealed class MobileShellRecordTests : IDisposable
     [InlineData("Text=\"{Binding StreamButtonText, Converter={x:Static converters:UpperCaseConverter.Instance}}\"")]
     [InlineData("AutomationProperties.Name=\"{Binding StreamButtonText}\"")]
     [InlineData("IsVisible=\"{Binding IsWaitingForFirstSample}\"")]
-    [InlineData("IsVisible=\"{Binding ShowChannelSelectionHint}\"")]
+    [InlineData("Classes.needsInput=\"{Binding ShowChannelSelectionHint}\"")]
     [InlineData("IsVisible=\"{Binding ShowRecordingIndicator}\"")]
     [InlineData("IsVisible=\"{Binding HasRecordingOutcome}\"")]
     [InlineData("Text=\"{Binding RecordingOutcome}\"")]
@@ -1194,6 +1212,33 @@ public sealed class MobileShellRecordTests : IDisposable
         _shell.PollActiveSamples();
         Assert.True(_shell.IsWaitingForFirstSample);
         Assert.False(_shell.ShowRecordingIndicator);
+    }
+
+    /// <summary>
+    /// #1387: the status is under Start before a stream and at the end of the page during one. A
+    /// landscape stream hides the end of the page, so the answer to REC with no input is under Start.
+    /// </summary>
+    [Fact]
+    public void The_status_is_under_Start_except_during_a_stream_that_has_an_input()
+    {
+        using (var disconnected = new MobileShellViewModel()) { Assert.False(disconnected.ShowStatusUnderStart); }
+        Assert.True(_shell.ShowStatusUnderStart);
+
+        StartStream();
+        PublishStreamSample();
+        Assert.False(_shell.ShowStatusUnderStart);
+
+        // Core refuses a channel change during a stream. Only a status frame can empty the set.
+        _core.PopulateChannelsFromStatus(new DaqifiOutMessage
+        {
+            AnalogInPortNum = AnalogPorts,
+            AnalogInRes = 65535,
+            AnalogInPortEnabled = Google.Protobuf.ByteString.CopyFrom(0x00, 0x00),
+        });
+        _shell.ToggleRecordingCommand.Execute(null);
+        Assert.True(_shell.IsStreaming);
+        Assert.True(_shell.ShowChannelSelectionHint);
+        Assert.True(_shell.ShowStatusUnderStart);
     }
 
     /// <summary>
@@ -1682,19 +1727,12 @@ public sealed class MobileShellRecordTests : IDisposable
     private async Task<LoggedSessionsMobileViewModel> OpenAppLogsAsync(CommittedSessions database)
     {
         var appLogs = await _ui.Get(() => new LoggedSessionsMobileViewModel(database.Read, _ui.Run));
-        var deadline = DateTime.UtcNow + SendTimeout;
-        while (true)
-        {
-            var (loaded, busy, failed, message) =
-                await _ui.Get(() => (appLogs.Loaded, appLogs.IsBusy, appLogs.LoadFailed, appLogs.StatusMessage));
-            if (loaded && !busy)
-            {
-                Assert.False(failed, message);
-                return appLogs;
-            }
-            Assert.True(DateTime.UtcNow < deadline, "Arrangement: the first APP LOGS load never finished.");
-            await Task.Delay(10);
-        }
+        await Eventually.True(
+            () => _ui.Get(() => appLogs.Loaded && !appLogs.IsBusy),
+            "Arrangement: the first APP LOGS load never finished.");
+        var (failed, message) = await _ui.Get(() => (appLogs.LoadFailed, appLogs.StatusMessage));
+        Assert.False(failed, message);
+        return appLogs;
     }
 
     /// <summary>The listed session names, read on the UI thread.</summary>
@@ -1728,16 +1766,15 @@ public sealed class MobileShellRecordTests : IDisposable
     /// </summary>
     private async Task WaitUntilListedAsync(LoggedSessionsMobileViewModel appLogs, string session)
     {
-        var deadline = DateTime.UtcNow + SendTimeout;
-        while (true)
-        {
-            var (names, busy) = await _ui.Get(() => (appLogs.Sessions.Select(s => s.Name).ToList(), appLogs.IsBusy));
-            if (!busy && names.Contains(session)) { return; }
-            Assert.True(
-                DateTime.UtcNow < deadline,
-                $"APP LOGS never listed {session} after the save was confirmed; it lists: {string.Join(", ", names)}.");
-            await Task.Delay(10);
-        }
+        List<string> listed = [];
+        await Eventually.True(
+            () => _ui.Get(() =>
+            {
+                listed = appLogs.Sessions.Select(s => s.Name).ToList();
+                return !appLogs.IsBusy && listed.Contains(session);
+            }),
+            $"APP LOGS never listed {session} after the save was confirmed.",
+            saw: () => string.Join(", ", listed));
     }
 
     /// <summary>

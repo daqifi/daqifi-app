@@ -1,6 +1,6 @@
 using System.ComponentModel;
+using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Avalonia.Tests.Device;
-using Daqifi.Core.Firmware;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
@@ -52,7 +52,7 @@ public sealed class DroppedDeviceSessionStopTests : IDisposable
         // An offline download service, so the fire-and-forget firmware refresh at the end of every
         // UpdateUi pass cannot reach GitHub. It only runs at all when a device is left connected,
         // which is exactly the multi-device case below.
-        _viewModel = new DaqifiViewModel(new NullDialogService(), firmwareDownloadService: new OfflineDownloadService());
+        _viewModel = new DaqifiViewModel(new NullDialogService(), firmwareDownloadService: new FakeFirmwareDownloadService());
     }
 
     public void Dispose()
@@ -411,40 +411,5 @@ public sealed class DroppedDeviceSessionStopTests : IDisposable
         Assert.True(device.IsLoggingToSdCard);
         Assert.False(_viewModel.IsLogging);
         Assert.False(_viewModel.CanToggleLogging);
-    }
-
-    /// <summary>An <see cref="IFirmwareDownloadService"/> that reaches no network.</summary>
-    internal sealed class OfflineDownloadService : IFirmwareDownloadService
-    {
-        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult<WifiFirmwareDownloadResult?>(null);
-
-        public Task<string?> DownloadLatestFirmwareAsync(
-            string destinationDirectory,
-            bool includePreRelease = false,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
-
-        public Task<string?> DownloadFirmwareByTagAsync(
-            string tagName,
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
-
-        public Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => Task.FromResult<FirmwareReleaseInfo?>(null);
-
-        public Task<FirmwareReleaseInfo?> GetLatestWifiReleaseAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult<FirmwareReleaseInfo?>(null);
-
-        public Task<FirmwareUpdateCheckResult> CheckForUpdateAsync(
-            string deviceVersionString,
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public void InvalidateCache() { }
     }
 }

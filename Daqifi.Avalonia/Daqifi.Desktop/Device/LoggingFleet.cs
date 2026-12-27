@@ -20,12 +20,11 @@ namespace Daqifi.Desktop.Device;
 public sealed record DeviceCommandRefusal(IStreamingDevice Device, string DeviceName, Exception Exception)
 {
     /// <summary>
-    /// The one-line sentence shown to the user. Core's own exception messages are already written
-    /// for a person ("Device is not connected.", "No SD card is installed in the device.",
-    /// "SD Card logging is only available when connected via USB"), so this names the device and
-    /// hands the message through rather than maintaining a second copy of Core's taxonomy.
+    /// The sentence shown to the user: the device, what occurred and what to do. Not Core's own text,
+    /// which is written for a developer ("StartStreaming cannot run because the device's message
+    /// reader is stopped …", #1439). The app log has it, with the exception.
     /// </summary>
-    public string Description => $"{DeviceName}: {Exception.Message}";
+    public string Description => $"{DeviceName}: {FailureText.DescribeWithDetails(Exception)}";
 }
 
 /// <summary>
@@ -43,11 +42,8 @@ public sealed record FleetCommandResult(
     /// so this is always empty for a start or a stop.
     /// </summary>
     /// <remarks>
-    /// Reported rather than swallowed because the consequence outlives the message:
-    /// <see cref="LoggingFleet.Start"/> picks each device's command from its ACTUAL
-    /// <see cref="IStreamingDevice.Mode"/>, so a device stranded in <c>LogToDevice</c> would log
-    /// to its SD card on the next start while the app showed "Stream to App" — a run whose data
-    /// never reaches the desktop and which the user has no reason to look for on the card.
+    /// Reported rather than swallowed because the device is not where the app says it is. The next
+    /// <see cref="LoggingFleet.Start"/> tries to move it again, and refuses it if it will not move.
     /// </remarks>
     public IReadOnlyList<DeviceCommandRefusal> Stranded { get; init; } = [];
 
@@ -113,25 +109,70 @@ public sealed record FleetCommandResult(
 public static class LoggingFleet
 {
     /// <summary>
-    /// Starts logging on every device, each in whichever mode it is currently in.
+    /// Starts logging on every device in <paramref name="mode"/>, the mode the app shows.
     /// </summary>
+    /// <remarks>
+    /// A device in the other mode is moved first, and one that cannot move is refused. It never
+    /// starts in its own mode: a device that streams while the app is in Log to Device mode records
+    /// nowhere, because the app drops its samples and nothing goes to the SD card (#1352).
+    /// <para>
+    /// The device whose firmware is updated is refused, and the others start. The update can still
+    /// download its package then, and Core stops a stream of the device before it writes: the
+    /// recording ended with no word, and the app went on to show it.
+    /// </para>
+    /// </remarks>
     /// <param name="devices">The connected fleet. Enumerated once, up front.</param>
+    /// <param name="mode">The mode of the app.</param>
     /// <param name="appLogger">Logger for the per-device diagnostics.</param>
-    public static FleetCommandResult Start(IEnumerable<IStreamingDevice> devices, IAppLogger appLogger)
+    public static FleetCommandResult Start(
+        IEnumerable<IStreamingDevice> devices,
+        DeviceMode mode,
+        IAppLogger appLogger)
         => Issue(devices, appLogger, "start logging on", device =>
         {
-            if (device.Mode == DeviceMode.StreamToApp)
+            if (ConnectionManager.Instance.IsDeviceBeingUpdated(device))
+            {
+                throw new FirmwareUpdateRunsException();
+            }
+
+            if (device.Mode != mode)
+            {
+                device.SwitchMode(mode);
+            }
+
+            if (mode == DeviceMode.StreamToApp)
             {
                 device.InitializeStreaming();
             }
-            else if (device.Mode == DeviceMode.LogToDevice)
+            else
             {
                 device.StartSdCardLogging();
             }
         });
 
+    /// <summary>Why the device whose firmware is updated does not start.</summary>
+    internal const string FirmwareUpdateRunsMessage =
+        "Its firmware is being updated. Wait until the update finishes, and then start again.";
+
     /// <summary>
-    /// Stops logging on every device, each in whichever mode it is currently in.
+    /// Moves each device that is not in <paramref name="mode"/> to it, and leaves the others alone.
+    /// A new device object always starts in Stream to App, so this gives it the mode of the app.
+    /// </summary>
+    /// <remarks>No rollback, unlike <see cref="SwitchMode"/>: the caller decides what a refusal means.</remarks>
+    /// <param name="devices">The connected fleet. Enumerated once, up front.</param>
+    /// <param name="mode">The mode of the app.</param>
+    /// <param name="appLogger">Logger for the per-device diagnostics.</param>
+    public static FleetCommandResult MatchMode(
+        IEnumerable<IStreamingDevice> devices,
+        DeviceMode mode,
+        IAppLogger appLogger)
+        => Issue(devices.Where(device => device.Mode != mode), appLogger, $"set {mode} logging mode on",
+            device => device.SwitchMode(mode));
+
+    /// <summary>
+    /// Stops logging on every device, each in whichever mode it is currently in. Not on the device
+    /// whose firmware is updated now: the update owns its connection. The caller leaves out a device
+    /// that <see cref="Start"/> refused for an update that has ended since.
     /// </summary>
     /// <remarks>
     /// A refusal here is reported but changes nothing: the app's own session ends either way. A
@@ -141,7 +182,7 @@ public static class LoggingFleet
     /// <param name="devices">The connected fleet. Enumerated once, up front.</param>
     /// <param name="appLogger">Logger for the per-device diagnostics.</param>
     public static FleetCommandResult Stop(IEnumerable<IStreamingDevice> devices, IAppLogger appLogger)
-        => Issue(devices, appLogger, "stop logging on", device =>
+        => Issue(devices.Where(device => !ConnectionManager.Instance.IsDeviceBeingUpdated(device)), appLogger, "stop logging on", device =>
         {
             if (device.Mode == DeviceMode.StreamToApp)
             {
@@ -226,8 +267,7 @@ public static class LoggingFleet
             {
                 // Recorded, not just logged. The rollback is what entitles the caller to say the
                 // fleet was left alone, and a device that would not go back makes that untrue —
-                // it stays in the new mode, and Start picks each device's command from its actual
-                // Mode, so it would log somewhere the UI is not showing.
+                // it stays in the new mode, which the UI is not showing.
                 appLogger.Warning(
                     rollbackException,
                     $"Failed to roll back logging mode for {Describe(device)}; it is stranded in {device.Mode}.");

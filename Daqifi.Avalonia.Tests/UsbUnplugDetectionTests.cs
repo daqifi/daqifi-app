@@ -58,8 +58,7 @@ public sealed class UsbUnplugDetectionTests : IDisposable
             {
                 _released.Add(released);
                 _subscribed.Remove(released);
-            },
-            action => action());
+            });
         _manager.ConnectedDevices.Add(_device);
         _manager.SubscribeDeviceEvents(_device);
     }

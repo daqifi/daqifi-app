@@ -37,8 +37,9 @@ public sealed record VisibleRangeStats(int Count, double Min, double Max, double
 
     /// <summary>
     /// The unit of the values (<see cref="RecordedChannel.UnitOf"/>): <see cref="RecordedChannel.VOLTS"/>,
-    /// another unit to write after each value, <see cref="RecordedChannel.DIGITAL_UNIT"/> (written as
-    /// a bare number), or null for no unit.
+    /// another unit to write after each value, <see cref="RecordedChannel.DIGITAL_UNIT"/> or
+    /// <see cref="DatabaseLogger.RAW_COUNTS_STATS_UNIT"/> (both written as a bare number), or null for
+    /// no unit.
     /// </summary>
     public string? Unit { get; init; }
 
@@ -184,7 +185,7 @@ public sealed record VisibleRangeStats(int Count, double Min, double Max, double
         {
             RecordedChannel.VOLTS when largest < 1 => Fixed(value * 1000, 2) + " mV",
             RecordedChannel.VOLTS => Fixed(value, 3) + " V",
-            null or RecordedChannel.DIGITAL_UNIT => Fixed(value, DecimalsFor(largest)),
+            null or RecordedChannel.DIGITAL_UNIT or DatabaseLogger.RAW_COUNTS_STATS_UNIT => Fixed(value, DecimalsFor(largest)),
             _ => Fixed(value, DecimalsFor(largest)) + " " + Unit
         };
         return IsExact ? text : "≈" + text;

@@ -56,18 +56,30 @@ public class MobileShellConnectedLayoutTests
     }
 
     /// <summary>
-    /// The status stays while connected: it says what streams, and why a stream stopped. Only the
-    /// connect controls go.
+    /// The status stays while connected: it says what streams, and why a stream did not start or
+    /// stopped. Only the connect controls go. Before a stream it is under the Start button and not
+    /// at the end of the page (#1387). One selector shows the one and hides the other, so that the
+    /// status always shows one time. The capture harness measures it (<c>phone-status-in-view</c>).
     /// </summary>
     [Fact]
-    public void The_status_line_is_not_hidden_with_the_connect_row()
+    public void The_status_shows_one_time_while_connected()
     {
-        var status = Root().Descendants()
-            .Single(element => element.Attribute("Text")?.Value == "{Binding Status}");
+        const string underStart = "Border.shellRoot.statusUnderStart ";
+        var root = Root();
+        var lines = root.Descendants()
+            .Where(element => element.Attribute("Text")?.Value == "{Binding Status}").ToList();
+        Assert.Equal(["startStatus", "status"], lines.Select(line => line.Attribute("Classes")?.Value));
+        Assert.All(lines, line => Assert.DoesNotContain(
+            SelfAndAncestors(line),
+            element => element.Attribute("IsVisible")?.Value?.Contains("IsConnected", StringComparison.Ordinal) == true));
 
-        Assert.DoesNotContain(
-            SelfAndAncestors(status),
-            element => element.Attribute("IsVisible")?.Value?.Contains("IsConnected", StringComparison.Ordinal) == true);
+        string? Visible(string selector) => root.Descendants()
+            .Single(element => element.Name.LocalName == "Style" && element.Attribute("Selector")?.Value == selector)
+            .Elements().Single(setter => setter.Attribute("Property")?.Value == "IsVisible").Attribute("Value")?.Value;
+        Assert.Equal("False", Visible("TextBlock.startStatus"));
+        Assert.Equal("True", Visible(underStart + "TextBlock.startStatus"));
+        Assert.Contains(lines[1].Ancestors(), element => element.Attribute("Classes")?.Value == "belowPlot");
+        Assert.Equal("False", Visible(underStart + "Grid.belowPlot"));
     }
 
     /// <summary>
@@ -83,7 +95,14 @@ public class MobileShellConnectedLayoutTests
         var scroller = root.Descendants()
             .Single(element => element.Name.LocalName == "ScrollViewer"
                 && element.Parent?.Attribute("Classes")?.Value == "shellRoot");
-        Assert.Equal("20,0", scroller.Attribute("Padding")?.Value);
+        // In styles, because a small window has smaller margins (#1302). A local value beats both.
+        Assert.Equal("ShellScroll", scroller.Attributes().Single(attribute => attribute.Name.LocalName == "Name").Value);
+        Assert.Null(scroller.Attribute("Padding"));
+        string? ScrollerPadding(string selector) => root.Descendants()
+            .Single(element => element.Name.LocalName == "Style" && element.Attribute("Selector")?.Value == selector)
+            .Elements().Single(setter => setter.Attribute("Property")?.Value == "Padding").Attribute("Value")?.Value;
+        Assert.Equal("20,0", ScrollerPadding("ScrollViewer#ShellScroll"));
+        Assert.Equal("12,0", ScrollerPadding("views|MobileShellView.tight ScrollViewer#ShellScroll"));
 
         var shellPaddings = root.Descendants()
             .Where(element => element.Name.LocalName == "Style"

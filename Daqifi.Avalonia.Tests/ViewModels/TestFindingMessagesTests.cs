@@ -28,7 +28,7 @@ public class TestFindingMessagesTests
     [InlineData(10L, "1 MB")]
     public void NotEnoughSpace_SaysHowMuch(long bytes, string size)
     {
-        var message = DaqifiViewModel.NotEnoughSpaceNotice(bytes);
+        var message = PreviousVersionImportOffer.NotEnoughSpaceNotice(bytes);
         Assert.Equal($"Not enough disk space to import: it needs about {size}.", message);
         Assert.True(message.Length <= 90, message);
     }

@@ -199,7 +199,7 @@ public sealed class StreamPreviewShellTests : IDisposable
     [Fact]
     public void Delete_all_is_blocked_by_a_recording_and_not_by_a_preview()
     {
-        ILoggingSessionListHost host = _viewModel;
+        ILoggingSessionListHost host = _viewModel.LoggedData;
         Start();
         Assert.False(host.IsLoggingActive);
 
@@ -211,7 +211,9 @@ public sealed class StreamPreviewShellTests : IDisposable
     [Fact]
     public void Elapsed_restarts_when_recording_starts_and_stops_during_a_stream()
     {
+        using var plot = new LivePlotFeed(_viewModel);
         Start();
+        plot.Sample();
         _clock.Advance(TimeSpan.FromSeconds(90));
         Assert.Equal("00:01:30", _viewModel.LoggingElapsed);
 

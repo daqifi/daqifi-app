@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -35,13 +36,26 @@ public partial class MobileShellView : UserControl
     internal const double RedrawCostFactor = 2;
 
     /// <summary>
-    /// Whether enough time has passed since the last redraw for another one: at least
-    /// <see cref="PlotLogger.REDRAW_INTERVAL_MS"/>, at least <see cref="RedrawCostFactor"/> times
-    /// what the last redraw cost, and never more than <see cref="PlotLogger.MAX_REDRAW_INTERVAL_MS"/>.
+    /// Whether enough time has passed since the last redraw for another one: the desktop's rule
+    /// (<see cref="PlotLogger.SpacedIntervalMs"/>) with <see cref="RedrawCostFactor"/>.
     /// </summary>
     internal static bool IsRedrawDue(long nowMs, long lastRedrawMs, double lastRenderMs, bool frozen = false) =>
-        nowMs - lastRedrawMs >= (frozen ? FrozenRedrawIntervalMs : Math.Clamp((long)Math.Ceiling(lastRenderMs * RedrawCostFactor),
-            PlotLogger.REDRAW_INTERVAL_MS, PlotLogger.MAX_REDRAW_INTERVAL_MS));
+        nowMs - lastRedrawMs >= Math.Max(
+            frozen ? FrozenRedrawIntervalMs : 0, PlotLogger.SpacedIntervalMs(lastRenderMs, RedrawCostFactor));
+
+    /// <summary>
+    /// The cost of the plot's last render, for one redraw interval only. A render that the interval has
+    /// paid for, or one of an old stream, must not make the next redraw wait again (#1434).
+    /// </summary>
+    internal sealed class RenderCostOnce
+    {
+        private int _paidRender;
+
+        /// <summary>The cost, or 0 when no render came after the last <see cref="Forget"/>.</summary>
+        internal double Read(int renderCount, double lastRenderMs) => renderCount == _paidRender ? 0 : lastRenderMs;
+
+        internal void Forget(int renderCount) => _paidRender = renderCount;
+    }
 
     /// <summary>
     /// The redraw interval of a frozen plot (#1230): only the sample count changes, and the plot
@@ -49,10 +63,15 @@ public partial class MobileShellView : UserControl
     /// </summary>
     internal const long FrozenRedrawIntervalMs = 250;
 
+    /// <summary>The stream button's label where the full one does not fit: "Stop recording" gives "STOP".</summary>
+    public static readonly FuncValueConverter<string?, string> FirstWordInCapitals =
+        new(text => (text ?? "").Split(' ')[0].ToUpperInvariant());
+
     private readonly DispatcherTimer _renderTimer;
     private readonly ViewAttachmentLifetime<MobileShellViewModel> _lifetime;
     /// <summary>When the plot last redrew, in <see cref="Environment.TickCount64"/> milliseconds.</summary>
     private long _lastRedrawMs;
+    private readonly RenderCostOnce _renderCost = new();
     private bool _inBackground;
     /// <summary>The opt-in cadence trace (<c>DAQIFI_RENDER_TRACE=1</c>); null, and free, otherwise.</summary>
     private readonly RenderCadenceTrace? _trace = RenderCadenceTrace.FromEnvironment();
@@ -118,6 +137,7 @@ public partial class MobileShellView : UserControl
         var viewModel = ViewModel;
         if (!viewModel.IsStreaming)
         {
+            _renderCost.Forget(Plot.RenderCount);
             if (viewModel.ShowChannelSelectionHint) { viewModel.RefreshChannelSelectionHint(); }
             if (_recPulseStartMs != null) { PulseRecDot(recording: false); }
             return;
@@ -138,12 +158,13 @@ public partial class MobileShellView : UserControl
 
         _trace?.Tick(Stopwatch.GetTimestamp(), Plot.RenderCount, Plot.LastRenderMs);
         var now = Environment.TickCount64;
-        if (!force && !IsRedrawDue(now, _lastRedrawMs, Plot.LastRenderMs, Plot.IsFrozen))
+        if (!force && !IsRedrawDue(now, _lastRedrawMs, _renderCost.Read(Plot.RenderCount, Plot.LastRenderMs), Plot.IsFrozen))
         {
             _trace?.Skipped();
             return;
         }
         _lastRedrawMs = now;
+        _renderCost.Forget(Plot.RenderCount);
         _trace?.Requested();
         Plot.SampleCount = viewModel.TotalSamples;
         // Every sample is plotted at its device time (#799), so points are one sample apart.
@@ -156,6 +177,9 @@ public partial class MobileShellView : UserControl
         // The whole REC row: REC with its elapsed time, and the recording result beside it while a
         // landscape stream shows one (#1144). Measuring REC alone let the warning run under the result.
         Plot.CaptionEndInset = RecRow.Bounds.Width > 0 ? RecRow.Bounds.Width + RecRow.Margin.Right + 8 : 0;
+        // Many digital inputs at large text: the plot is higher then, and the page scrolls (#1313).
+        Plot.MinHeight = Plot.LeastHeight;
+        if (ShellScroll.Viewport.Height > 0) { Plot.WindowHeight = ShellScroll.Viewport.Height; }
         Plot.InvalidateVisual();
         // The plot's legend and axes are known after a render, which no layout pass follows.
         FitStreamPlotFloor();
@@ -192,8 +216,19 @@ public partial class MobileShellView : UserControl
         if (saved) { RaiseEvent(new RoutedEventArgs(OpenLoggedDataRequestedEvent)); }
     }
 
+    /// <summary>The pill of the signal lab: the lab takes the place of the trace, or gives it back.</summary>
+    private void OnLabTapped(object? sender, RoutedEventArgs e)
+    {
+        // A held trace would keep its LIVE pill beside the lab, where it does nothing.
+        Plot.ResumeLive();
+        (DataContext as MobileShellViewModel)?.SignalLab.ToggleOpenCommand.Execute(null);
+    }
+
     /// <summary>The LIVE pill (#1230): the plot goes back to the moving trace.</summary>
     private void OnResumeLiveTapped(object? sender, RoutedEventArgs e) => Plot.ResumeLive();
+
+    /// <summary>Shows on Live Graph that the end of the process cut a recording (#1181).</summary>
+    internal void ShowCutRecording(string notice) => ViewModel.ShowCutRecording(notice);
 
     private void OnViewModelReplaced(MobileShellViewModel previous, MobileShellViewModel next)
     {
@@ -254,6 +289,9 @@ public partial class MobileShellView : UserControl
     /// </summary>
     internal const double MinTracesHeight = 16;
 
+    /// <summary>The trace height that a small landscape window keeps, with a scroll if it must (#1302).</summary>
+    private const double SmallWindowTracesHeight = 80;
+
     /// <summary>
     /// Lowers the plot's floor in a portrait stream so that the bottom of the plot, where REC is,
     /// stays inside the visible part of the page (review of PR #1202).
@@ -268,24 +306,32 @@ public partial class MobileShellView : UserControl
     /// plot's own legend and axes (<see cref="LivePlot.ChromeHeight"/>) plus that trace height: a
     /// fixed 300 px went back to 360 px when 6 px were missing, with the system bars (review of
     /// PR #1202). The top of the plot does not depend on its height, so the next layout pass
-    /// settles. The landscape style sets its own floor.
+    /// settles. The style with the stream button in the device row
+    /// sets its own floor.
     /// </remarks>
     private void FitStreamPlotFloor()
     {
         var viewport = ShellScroll.Viewport.Height;
         if (viewport <= 0 || PlotArea.TranslatePoint(default, ShellColumn) is not { } top) { return; }
         // The legend and the axes, from the last render. Before any render, no floor below the most.
-        var least = Plot.ChromeHeight > 0 ? Plot.ChromeHeight + MinTracesHeight : PlotFloorMax;
+        // In a small window ("wide" with no button in the row) a strip of 16 px says nothing, and the
+        // stop button is above the plot, so the page scrolls to a useful plot instead (#1302).
+        var traces = Classes.Contains("wide") ? SmallWindowTracesHeight : MinTracesHeight;
+        var least = Plot.ChromeHeight > 0 ? Plot.ChromeHeight + traces : PlotFloorMax;
         // A lower plot that still leaves REC below the page gives the traces away for nothing.
         var room = Math.Floor(viewport - top.Y);
-        var floor = room >= least ? Math.Min(room, PlotFloorMax) : PlotFloorMax;
+        // With no room the page scrolls. In a small window (#1302) the plot is then as high as the
+        // window, not 360 px, so that one scroll shows all of it. With analog inputs only, the legend gives
+        // way for that, so REC, the traces and the names that fit are on the screen together (#1351).
+        var scrolled = Plot.FitsWindow ? viewport : Math.Max(least, viewport);
+        var floor = Math.Min(room >= least ? room : scrolled, PlotFloorMax);
         if (Resources.TryGetValue(StreamPlotFloorKey, out var current) && current is double now && now == floor) { return; }
         Resources[StreamPlotFloorKey] = floor;
     }
 
     /// <summary>
     /// Sets the "wide" class in landscape, the same test <see cref="MobileMainView"/> uses for its
-    /// side rail. The styles in the view put the stream button beside the device bar then (#796).
+    /// side rail. The styles in the view give a stream the whole screen then (#796).
     /// </summary>
     protected override void OnSizeChanged(SizeChangedEventArgs e)
     {
@@ -317,6 +363,13 @@ public partial class MobileShellView : UserControl
     {
         var scale = Math.Max(1, TextScale(BodyFontSize));
         Classes.Set("rateInRow", PutsRateInDeviceRow(size, scale));
+        var buttonInRow = PutsButtonInDeviceRow(size);
+        Classes.Set("buttonInRow", buttonInRow);
+        Classes.Set("tight", size.Width < (buttonInRow ? ButtonInDeviceRowWidth * scale : TightWidth));
+        var stackDevice = size.Width < StackDeviceWidth * scale;
+        Classes.Set("stackDevice", stackDevice);
+        // Above the device card, the button needs 60 px of height. Under the card it needs 160.
+        Classes.Set("buttonFirst", stackDevice || (!buttonInRow && size.Height < 200 * scale));
         // Reserve the space for a full IPv4 address, the port, Connect and margins
         // before the user types. Changing the text must never move a button (#1050).
         Classes.Set("stackAddress", size.Width < 400 * scale);
@@ -348,6 +401,38 @@ public partial class MobileShellView : UserControl
     /// </summary>
     internal static bool PutsRateInDeviceRow(Size size, double textScale) =>
         size.Width > size.Height && size.Width >= RateInDeviceRowWidth * Math.Max(1, textScale);
+
+    /// <summary>
+    /// The least width of this view, at the designed text size, that holds the device bar and the
+    /// stream button in one row while streaming (#1302): 40 px of padding, about 310 px of device
+    /// bar with the whole name, a gap of 10 px and 180 px of button.
+    /// </summary>
+    internal const double ButtonInDeviceRowWidth = 540;
+
+    /// <summary>
+    /// Whether the stream button goes beside the device bar: in landscape, and only when the row is
+    /// wide enough. In Android split screen and in a pop-up window the view is often wider than it
+    /// is high and only 250 to 480 dp wide; the button is then under the bar, as in portrait, so
+    /// that it cannot cover Disconnect (#1302).
+    /// </summary>
+    /// <remarks>
+    /// Not by the text size: a small phone in landscape has no height for a second row at 1.3x text,
+    /// and the plot lost its traces. The "tight" styles make the row fit there.
+    /// </remarks>
+    internal static bool PutsButtonInDeviceRow(Size size) =>
+        size.Width > size.Height && size.Width >= ButtonInDeviceRowWidth;
+
+    /// <summary>
+    /// Under this width the "tight" styles give the device name the width of the chevron and of the
+    /// page margins (#1302). At any text size, so that a phone with the full screen keeps its look.
+    /// </summary>
+    private const double TightWidth = 340;
+
+    /// <summary>
+    /// Under this width, at the designed text size, Disconnect goes under the device name: a pop-up
+    /// window that is wider than it is high also has the side rail (review of PR #1310).
+    /// </summary>
+    private const double StackDeviceWidth = 240;
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {

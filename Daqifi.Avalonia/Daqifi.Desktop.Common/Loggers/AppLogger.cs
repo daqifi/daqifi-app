@@ -42,6 +42,12 @@ public class AppLogger : IAppLogger
     // @port: Daqifi.Desktop.Common.Loggers.AppLogger.Instance
     public static AppLogger Instance { get; } = new();
 
+    // Not empty by mistake. Without a static constructor, the runtime may run the initializers above
+    // before the first use. Precompiled (AOT) code does: it runs them when a method that contains a
+    // use starts, also when that use is in a catch block that never runs. On Android that started
+    // NLog and Sentry on the UI thread before the first frame, 0.37 s on a Galaxy A16 (#844).
+    static AppLogger() { }
+
     /// <summary>
     /// Finds the Sentry DSN from the first source that has one.
     /// </summary>

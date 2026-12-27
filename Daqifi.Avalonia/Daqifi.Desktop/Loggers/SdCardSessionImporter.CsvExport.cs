@@ -3,9 +3,9 @@
 using System.Globalization;
 using System.IO;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
-using Microsoft.EntityFrameworkCore;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.Loggers;
@@ -15,7 +15,7 @@ public partial class SdCardSessionImporter
 {
     /// <summary>
     /// The zone the app stores clock times in, which is the zone an export writes its UTC offsets
-    /// from. The machine's zone in the app; a test sets the zone its exporter used.
+    /// from. The machine's zone in the app; a test sets a zone of its own.
     /// </summary>
     internal TimeZoneInfo LocalZone { get; init; } = TimeZoneInfo.Local;
 
@@ -37,12 +37,16 @@ public partial class SdCardSessionImporter
     /// <see cref="SessionStatus.Importing"/>, samples are committed in batches, and the end of the
     /// import makes it <see cref="SessionStatus.Complete"/>, removes it (no sample) or marks it
     /// <see cref="SessionStatus.ImportFailed"/> (a failure after the first batch).</para>
-    /// <para>Each row gets a time later than the row before it. A file written by Daqifi.Core 2.1.0 or
+    /// <para>No row gets the time of the row before it. A file written by Daqifi.Core 2.1.0 or
     /// earlier can repeat a time: its relative time keeps milliseconds only (#1071), and its averaged
     /// export can end two windows on one time (#997). Core 2.2.0 writes 100 ns and never splits a
     /// timestamp over two windows (daqifi-core#1181, #1183), but those older files stay on disk. Two rows at one time would be one row in the next export, which keeps the last value
     /// of a channel at a time, so a repeated time is moved one tick (100 ns) after the row before it.
     /// Rows, values and their order stay as the file has them.</para>
+    /// <para>A row that is earlier than the row before it keeps its time, and the user is told: the file
+    /// was sorted, edited or joined. To move it after the latest time would press the rest of the file
+    /// together, 100 ns apart. If its time is taken, it gets the next free tick, so no reading is lost in
+    /// the next export.</para>
     /// <para>A row with the wrong number of cells, or a time or value that does not read as a number,
     /// is left out and counted in <see cref="SdCardImportResult.RowsSkipped"/>: the file was edited
     /// after the export. A NaN cell is left out as in an SD import (#412).</para>
@@ -56,19 +60,14 @@ public partial class SdCardSessionImporter
             $"{(file.RelativeTime ? "relative" : "absolute")} time, delimiter '{file.Delimiter}'); " +
             "importing it from its header, not as an SD card log.");
 
-        string? databasePath;
-        using (var context = _loggingContext.CreateDbContext())
-        {
-            databasePath = context.Database.GetDbConnection().DataSource;
-        }
-
-        using var lease = ImportLease.HoldLive(databasePath);
+        using var lease = _sessions.HoldLease();
 
         // One device per label. A file of one device names none, so the file name stands in, as
         // the SD import does for a log that does not name its device.
         var singleDevice = Path.GetFileNameWithoutExtension(fileName);
         string DeviceOf(CsvExportFile.Column column) => column.Device ?? singleDevice;
-        string SerialOf(CsvExportFile.Column column) => column.Device ?? string.Empty;
+        // NotStated and not empty, as the SD import: the rate of a device is found by its serial (#1450).
+        string SerialOf(CsvExportFile.Column column) => column.Device ?? DeviceSerials.NotStated;
 
         // A relative file states no instant. Its rows are placed after the time it was saved.
         var relativeStart = file.RelativeTime ? File.GetLastWriteTime(filePath) : (DateTime?)null;
@@ -81,11 +80,16 @@ public partial class SdCardSessionImporter
         long readingsDropped = 0;
         var rowsSkipped = 0;
         long? lastTicks = null;
+        long? lastStatedTicks = null;
+        UsedTimes? usedTimes = null;
+        var rowsEarlier = 0;
         var timeline = new CsvExportFile.Timeline(LocalZone);
+        var clocks = DeviceClocks(file, SerialOf);
+        var rowNumber = 0L;
 
-        async Task FlushAsync()
+        void Flush()
         {
-            await FlushBatchAsync(batch, ct);
+            _sessions.CommitBatch(session, batch, ct);
             written += batch.Count;
             batch.Clear();
             progress?.Report(new ImportProgress(written, null));
@@ -103,49 +107,52 @@ public partial class SdCardSessionImporter
                     continue;
                 }
 
-                var cells = CsvExportFile.Split(line, file.Delimiter);
-                if (cells?.Count != file.Columns.Count + 1 || !file.TryParseTime(cells[0], out var ticks, out var offset))
+                if (ReadRow(file, line, row) is not { } read)
                 {
                     rowsSkipped++;
                     continue;
                 }
 
-                // Read the whole row before any of it is kept, so a row with one bad cell is left
-                // out whole rather than in part.
-                var count = 0;
-                var readable = true;
-                for (var c = 0; c < file.Columns.Count && readable; c++)
-                {
-                    var cell = cells[c + 1];
-                    if (cell.Length == 0)
-                    {
-                        continue;
-                    }
-
-                    readable = double.TryParse(cell, NumberStyles.Float, CultureInfo.InvariantCulture, out var value);
-                    row[count++] = (c, value);
-                }
-
-                if (!readable)
-                {
-                    rowsSkipped++;
-                    continue;
-                }
-
+                var (time, ticks, offset, count) = read;
                 if (offset is { } rowOffset)
                 {
                     ticks = timeline.Stored(ticks, rowOffset);
                 }
-                else if (relativeStart is { } start && !cells[0].StartsWith("INVALID(", StringComparison.Ordinal))
+                else if (relativeStart is { } start && !time.StartsWith("INVALID(", StringComparison.Ordinal))
                 {
                     ticks += start.Ticks;
                 }
 
-                if (lastTicks is { } last && ticks <= last)
+                // The time that the file states: a repeated time gives no step, but a time moved by one
+                // tick would give a rate of 10 MHz.
+                rowNumber++;
+                for (var i = 0; i < count; i++)
+                {
+                    clocks[row[i].Column]?.Observe(rowNumber, ticks);
+                }
+
+                var stated = ticks;
+                if (stated < lastStatedTicks)
+                {
+                    rowsEarlier++;
+                    if (usedTimes == null)
+                    {
+                        // Only now, so that a file in order of time needs no memory for its times.
+                        Flush();
+                        usedTimes = ReadUsedTimes(session.ID);
+                    }
+                }
+
+                if (usedTimes != null)
+                {
+                    ticks = usedTimes.Take(ticks);
+                }
+                else if (lastTicks is { } last && ticks <= last)
                 {
                     ticks = last + 1;
                 }
 
+                lastStatedTicks = stated;
                 lastTicks = ticks;
 
                 for (var i = 0; i < count; i++)
@@ -158,14 +165,20 @@ public partial class SdCardSessionImporter
                     }
 
                     var column = file.Columns[c];
+                    var channel = $"{SerialOf(column)}\n{column.Name}";
+                    if (!channelColors.TryGetValue(channel, out var color))
+                    {
+                        channelColors[channel] = color = SdCardSampleWriter.ColorFor(
+                            column.Type, ChannelOrder.InputNumber(column.Input) ?? ChannelOrder.InputNumber(column.Name) ?? c);
+                    }
+
                     batch.Add(new DataSample
                     {
                         LoggingSessionID = session.ID,
                         ChannelName = column.Name,
                         DeviceName = DeviceOf(column),
                         DeviceSerialNo = SerialOf(column),
-                        Color = ColorFor(channelColors, $"{SerialOf(column)}\n{column.Name}", column.Type,
-                            ChannelOrder.InputNumber(column.Input) ?? ChannelOrder.InputNumber(column.Name) ?? c),
+                        Color = color,
                         Type = column.Type,
                         Value = value,
                         TimestampTicks = ticks,
@@ -174,39 +187,53 @@ public partial class SdCardSessionImporter
 
                 if (batch.Count >= BatchSize)
                 {
-                    await FlushAsync();
+                    Flush();
                 }
             }
 
             if (batch.Count > 0)
             {
-                await FlushAsync();
+                Flush();
             }
         }
         catch (Exception ex)
         {
-            // As WriteSamplesAsync: keep what was committed and flag it, or leave nothing.
+            // As EndUnfinished: keep what was committed and flag it, or leave nothing.
             if (written == 0)
             {
                 LogImportFailure(ex, null,
                     $"CSV import of '{fileName}' failed before any sample was written; removing session {session.ID}");
-                RemoveSessions([session.ID]);
+                _sessions.Remove(session);
             }
             else
             {
                 LogImportFailure(ex, null,
                     $"CSV import of '{fileName}' failed after {written} samples; " +
                     $"session {session.ID} keeps them and is flagged as an incomplete import");
-                FinalizeSession(session, written, SessionStatus.ImportFailed, session.Name, RawCounts(file));
+                StoreRates(session, fileName, clocks);
+                if (_sessions.Finish(session, written, SessionStatus.ImportFailed, session.Name, RawCounts(file)))
+                {
+                    KeptImport.Record(ex, session, written);
+                }
             }
 
             throw;
         }
 
         _logger.Information($"Imported {written} samples for session '{session.Name}' (ID={session.ID})");
+        if (written > 0)
+        {
+            StoreRates(session, fileName, clocks);
+        }
+
         if (rowsSkipped > 0)
         {
             _logger.Warning($"CSV export '{fileName}': {rowsSkipped} row(s) could not be read and were left out.");
+        }
+
+        if (rowsEarlier > 0)
+        {
+            _logger.Warning($"CSV export '{fileName}': {rowsEarlier} row(s) are earlier than the row before them. The times of the file were kept.");
         }
 
         if (readingsDropped > 0)
@@ -215,7 +242,7 @@ public partial class SdCardSessionImporter
                 $"CSV export '{fileName}' left out {readingsDropped:N0} reading(s) of NaN, which the database cannot store.");
         }
 
-        var guidance = new List<string>();
+        string guidance;
         bool persisted;
         if (written == 0)
         {
@@ -223,30 +250,16 @@ public partial class SdCardSessionImporter
                 ? "Every reading in the file was NaN (it had no numeric value), so nothing could be stored"
                 : rowsSkipped > 0 ? "No complete readings could be recovered" : "The file contained no samples";
             persisted = false;
-            guidance.Add(RemoveSessions([session.ID])
-                ? $"{whyEmpty}, so no session was created."
-                : $"{whyEmpty}. The empty session entry it had already created could not be removed, so it "
-                  + "will appear in the session list as an incomplete import until you delete it.");
+            guidance = SdCardImportGuidance.NothingStored(whyEmpty, entryRemoved: _sessions.Remove(session));
         }
         else
         {
-            persisted = FinalizeSession(session, written, SessionStatus.Complete, session.Name, RawCounts(file));
-            if (!persisted)
-            {
-                guidance.Add("The samples were imported, but the session could not be recorded as finished. "
-                             + "It will appear in the session list as an incomplete import. Import the file "
-                             + "again for a complete session, then delete the incomplete one.");
-            }
-
-            if (readingsDropped > 0)
-            {
-                guidance.Insert(0, NaNReadingsLeftOut);
-            }
-
-            if (relativeStart != null)
-            {
-                guidance.Insert(0, RelativeTimeStart);
-            }
+            persisted = _sessions.Finish(session, written, SessionStatus.Complete, session.Name, RawCounts(file));
+            guidance = SdCardImportGuidance.Join(
+                relativeStart != null ? RelativeTimeStart : null,
+                rowsEarlier > 0 ? SdCardImportGuidance.RowsGoBackInTime : null,
+                readingsDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
+                persisted ? null : SdCardImportGuidance.SessionNotFinished);
         }
 
         return new SdCardImportResult
@@ -258,8 +271,118 @@ public partial class SdCardSessionImporter
             ChannelCount = channelColors.Count,
             ReadingsDropped = readingsDropped,
             SessionPersisted = persisted,
-            OutcomeGuidance = string.Join(" ", guidance),
+            OutcomeGuidance = guidance,
         };
+    }
+
+    private UsedTimes ReadUsedTimes(int sessionId)
+    {
+        using var context = _loggingContext.CreateDbContext();
+        return new UsedTimes(context.Samples
+            .Where(s => s.LoggingSessionID == sessionId).Select(s => s.TimestampTicks).Distinct());
+    }
+
+    /// <summary>The times that the rows of a CSV have, for a file whose times go back.</summary>
+    private sealed class UsedTimes(IEnumerable<long> ticks)
+    {
+        private readonly HashSet<long> _used = [.. ticks];
+
+        /// <summary>Where to look next for a time that was taken, so many equal times do not each search from the start.</summary>
+        private readonly Dictionary<long, long> _next = [];
+
+        /// <summary>Gives <paramref name="stated"/>, or the first free tick after it.</summary>
+        public long Take(long stated)
+        {
+            var ticks = _next.GetValueOrDefault(stated, stated);
+            while (!_used.Add(ticks))
+            {
+                ticks++;
+            }
+
+            if (ticks != stated)
+            {
+                _next[stated] = ticks + 1;
+            }
+
+            return ticks;
+        }
+    }
+
+    /// <summary>The time points of one device of a CSV export, for its rate (#1450).</summary>
+    private sealed class DeviceClock(string serial)
+    {
+        private readonly ImportedSampleRate _rate = new();
+        private long _row;
+
+        public string Serial => serial;
+
+        public int Hz => _rate.Hz;
+
+        /// <summary>A row is one time point, also when it has a value in many columns of the device.</summary>
+        public void Observe(long row, long ticks)
+        {
+            if (row == _row)
+            {
+                return;
+            }
+
+            _row = row;
+            _rate.Observe(ticks);
+        }
+    }
+
+    /// <summary>
+    /// The clock of each column. As in an SD import, the time points of a device are its analog readings.
+    /// A digital column has a clock only when the device has no analog column, or else <c>null</c>.
+    /// </summary>
+    private static DeviceClock?[] DeviceClocks(CsvExportFile file, Func<CsvExportFile.Column, string> serialOf)
+    {
+        var clocks = new DeviceClock?[file.Columns.Count];
+        foreach (var device in file.Columns.Select((column, index) => (column, index)).GroupBy(c => serialOf(c.column), StringComparer.Ordinal))
+        {
+            var clock = new DeviceClock(device.Key);
+            var hasAnalog = device.Any(c => c.column.Type == ChannelType.Analog);
+            foreach (var (column, index) in device)
+            {
+                clocks[index] = !hasAnalog || column.Type == ChannelType.Analog ? clock : null;
+            }
+        }
+
+        return clocks;
+    }
+
+    /// <summary>
+    /// The time cell of <paramref name="line"/>, what it says, and how many values the line put in
+    /// <paramref name="row"/>. <c>null</c> when one cell does not read: such a row is left out whole.
+    /// </summary>
+    private static (string Time, long Ticks, TimeSpan? Offset, int Count)? ReadRow(
+        CsvExportFile file, string line, (int Column, double Value)[] row)
+    {
+        var cells = CsvExportFile.Split(line, file.Delimiter);
+        if (cells?.Count != file.Columns.Count + 1 || !file.TryParseTime(cells[0], out var ticks, out var offset))
+        {
+            return null;
+        }
+
+        var count = 0;
+        for (var c = 0; c < file.Columns.Count; c++)
+        {
+            var cell = cells[c + 1];
+            if (cell.Length == 0) { continue; }
+
+            if (!double.TryParse(cell, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)) { return null; }
+            row[count++] = (c, value);
+        }
+
+        return (cells[0], ticks, offset, count);
+    }
+
+    private void StoreRates(LoggingSession session, string fileName, DeviceClock?[] clocks)
+    {
+        var rates = clocks.OfType<DeviceClock>().Distinct().ToDictionary(clock => clock.Serial, clock => clock.Hz, StringComparer.Ordinal);
+        _logger.Information(
+            $"CSV export '{fileName}': rates from the steps between its times, by device (0 is not known): {string.Join(", ", rates.Values)} Hz.");
+        _sessions.StoreRates(session, rates);
     }
 
     /// <summary>Whether the analog values of <paramref name="file"/> are raw ADC counts (#801): a column says so.</summary>
@@ -278,48 +401,39 @@ public partial class SdCardSessionImporter
         Func<CsvExportFile.Column, string> deviceOf,
         Func<CsvExportFile.Column, string> serialOf)
     {
-        using var context = _loggingContext.CreateDbContext();
-        var session = new LoggingSession(
-            SessionIdAllocator.NextSessionId(context),
-            CsvImportPrefix + Path.GetFileNameWithoutExtension(filePath))
+        var devices = file.Columns.GroupBy(serialOf, StringComparer.Ordinal).Select(device => new SessionDeviceMetadata
         {
-            SessionStart = relativeStart ?? FirstTime(filePath, file) ?? File.GetLastWriteTime(filePath),
-            Status = SessionStatus.Importing,
-        };
-        context.Sessions.Add(session);
+            DeviceSerialNo = device.Key,
+            DeviceName = deviceOf(device.First()),
+            DeviceLabel = device.First().Device,
+            Channels = SessionDeviceMetadata.SerializeChannels(device.Select(c =>
+                new RecordedChannel(c.Name, c.Input, Scaled: c.Type == ChannelType.Analog && c.Unit == null))),
+        });
 
-        foreach (var device in file.Columns.GroupBy(serialOf, StringComparer.Ordinal))
-        {
-            context.SessionDeviceMetadata.Add(new SessionDeviceMetadata
-            {
-                LoggingSessionID = session.ID,
-                DeviceSerialNo = device.Key,
-                DeviceName = deviceOf(device.First()),
-                DeviceLabel = device.First().Device,
-                Channels = SessionDeviceMetadata.SerializeChannels(device.Select(c =>
-                    new RecordedChannel(c.Name, c.Input, Scaled: c.Type == ChannelType.Analog && c.Unit == null))),
-            });
-        }
-
-        context.SaveChanges();
-        return session;
+        // A relative file, or one with no time that reads, starts at the time it was saved, which is known in UTC too.
+        var saved = File.GetLastWriteTime(filePath);
+        var (start, utcOffset) = (relativeStart is null ? FirstTime(filePath, file) : null)
+                                 ?? (relativeStart ?? saved, saved - File.GetLastWriteTimeUtc(filePath));
+        return _sessions.Create(
+            CsvImportPrefix + Path.GetFileNameWithoutExtension(filePath), start, [.. devices], utcOffset);
     }
 
-    /// <summary>The time of the first row of an absolute export, or <c>null</c> when it has none that reads.</summary>
-    private DateTime? FirstTime(string filePath, CsvExportFile file)
+    /// <summary>
+    /// The time of the first row that the import takes from an absolute export, and how much it is ahead of UTC
+    /// when the row says it. A bad row before it can be from before a clock change. <c>null</c> without such a row.
+    /// </summary>
+    private (DateTime Clock, TimeSpan? UtcOffset)? FirstTime(string filePath, CsvExportFile file)
     {
+        var row = new (int Column, double Value)[file.Columns.Count];
         foreach (var line in File.ReadLines(filePath).Skip(1))
         {
-            var cells = CsvExportFile.Split(line, file.Delimiter);
-            if (cells is not { Count: > 0 } || !file.TryParseTime(cells[0], out var ticks, out var offset))
-            {
-                continue;
-            }
+            if (line.Length == 0 || ReadRow(file, line, row) is not var (_, ticks, offset, _)) { continue; }
 
+            var utc = ticks - offset?.Ticks;
             ticks = offset is { } rowOffset ? new CsvExportFile.Timeline(LocalZone).Stored(ticks, rowOffset) : ticks;
             if (ticks >= DateTime.MinValue.Ticks && ticks <= DateTime.MaxValue.Ticks)
             {
-                return new DateTime(ticks);
+                return (new DateTime(ticks), utc is { } instant ? new TimeSpan(ticks - instant) : null);
             }
         }
 

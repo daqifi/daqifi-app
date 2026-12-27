@@ -19,6 +19,7 @@ using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
+using Daqifi.SignalLab;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OxyPlot;
@@ -73,6 +74,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// their own database instead of the app's.</summary>
     internal Func<OptimizedLoggingSessionExporter> NewExporter { get; set; } = static () => new OptimizedLoggingSessionExporter();
 
+    /// <summary>Keeps the computer or the phone awake during an export or a share. Settable for the tests.</summary>
+    internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
+
     public ObservableCollection<LoggingSession> Sessions { get; } = new();
 
     [ObservableProperty]
@@ -106,8 +110,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     public string NoSessionsText => RecordingMode switch
     {
         null => "In Live Graph, turn on “Record in this app” and tap “Start recording”. Imported sessions also appear here.",
-        LoggingMode.SdCard => DaqifiViewModel.RecordingOnSdCardText,
-        _ => DaqifiViewModel.RecordingShowsHereText,
+        LoggingMode.SdCard => LoggedDataViewModel.RecordingOnSdCardText,
+        _ => LoggedDataViewModel.RecordingShowsHereText,
     };
 
     /// <summary>The <see cref="RecordingMode"/> of the app-wide run state.</summary>
@@ -247,6 +251,39 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     [ObservableProperty]
     private PlotModel? _sessionPlotModel;
 
+    /// <summary>The spectrum and the histogram of the viewed session, in the place of its plot.</summary>
+    public RecordedLabViewModel Lab { get; } = new();
+
+    /// <summary>The time of X = 0 on the plot, or null while no plot shows.</summary>
+    private DateTime? _viewerOrigin;
+
+    /// <summary>Opens the lab on what the plot shows now, or goes back to the plot.</summary>
+    [RelayCommand]
+    private void ToggleViewerLab()
+    {
+        if (!Lab.IsOpen && _viewerOrigin is { } origin
+            && SessionPlotModel?.Axes.FirstOrDefault(a => a.Key == PlotModelFactory.TIME_AXIS_KEY) is { } time)
+        {
+            Lab.SetRange(origin, time.ActualMinimum, time.ActualMaximum);
+        }
+
+        Lab.IsOpen = !Lab.IsOpen;
+    }
+
+    private void ShowInLab(LoggingSession session, DateTime? origin, IEnumerable<LoggedSeriesLegendItem> channels)
+    {
+        _viewerOrigin = origin;
+        if (origin is null || _factory is null) { return; }
+        Lab.SetRecording(new DatabaseRecording(session, _factory), RecordedLabViewModel.SignalsOf(channels));
+    }
+
+    private void CloseLab()
+    {
+        _viewerOrigin = null;
+        Lab.IsOpen = false;
+        Lab.SetRecording(null, []);
+    }
+
     /// <summary>True while the session-viewer overlay is open.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowBusyOverlay))]
@@ -259,6 +296,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     private string _viewerNotice = string.Empty;
 
     public bool ViewerHasNotice => !string.IsNullOrEmpty(ViewerNotice);
+
+    /// <summary>True while the plot shows a part of the samples and the viewer reads all of them, as the
+    /// desktop's <c>IsRefiningData</c>. A short pulse can be missing until then.</summary>
+    [ObservableProperty]
+    private bool _isViewerRefining;
 
     /// <summary>True while the viewer is loading the session's samples off the UI thread.</summary>
     [ObservableProperty]
@@ -302,11 +344,15 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>Reads <see cref="RecordingMode"/>.</summary>
     private readonly Func<LoggingMode?> _readRecordingMode;
 
+    /// <summary>The gate that the SD CARD half's imports claim, so a delete sees a running import.</summary>
+    private readonly SessionStoreGate _sessionStore;
+
     public LoggedSessionsMobileViewModel()
         : this(
             static () => LoggingManager.Instance.GetLoggingSessionsSnapshot(),
             static action => Dispatcher.UIThread.InvokeAsync(action).GetTask(),
-            AppRecordingMode)
+            AppRecordingMode,
+            SessionStoreGate.Phone)
     {
     }
 
@@ -319,11 +365,13 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     internal LoggedSessionsMobileViewModel(
         Func<IReadOnlyList<LoggingSession>> loadSnapshot,
         Func<Action, Task> invokeOnUiAsync,
-        Func<LoggingMode?>? readRecordingMode = null)
+        Func<LoggingMode?>? readRecordingMode = null,
+        SessionStoreGate? sessionStore = null)
     {
         _loadSnapshot = loadSnapshot;
         _invokeOnUiAsync = invokeOnUiAsync;
         _readRecordingMode = readRecordingMode ?? (static () => null);
+        _sessionStore = sessionStore ?? new SessionStoreGate();
         ViewerChannels.CollectionChanged += (_, _) => OnViewerChannelVisibilityChanged();
         // Fire-and-forget: Reload hydrates off the UI thread and handles its own
         // errors, so there is nothing to await at construction.
@@ -333,12 +381,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     [RelayCommand]
     private async Task Reload()
     {
-        // On (re)entering the list, dismiss any viewer/confirm left open from a prior visit. The shell
-        // hides this pane by toggling IsVisible (no detach), so cleanup can't reliably hang off
-        // DetachedFromVisualTree on the common exit paths (the Stream/home tab, the APP↔DEVICE pivot);
-        // resetting here — Reload runs on every Storage visit — means returning always shows the fresh
-        // list and releases a large session's retained plot model. Harmless on the first load (nothing
-        // is open yet). Runs before the IsBusy guard so a re-entry still resets even mid-load.
+        // A tap on the Logged Data tab while its viewer or a question is open goes back to the list. Leaving
+        // the page has closed both already (SetViewVisible). Runs before the IsBusy guard so it still
+        // resets even mid-load.
         CloseViewer();
         ConfirmOverlay.Cancel();
 
@@ -373,6 +418,23 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
     private bool _refreshPending;
 
+    private TaskCompletionSource? _busyEnded;
+
+    /// <summary>
+    /// Waits until no load runs. A refresh can start while a delete confirm is open, and the user can
+    /// accept the confirm before it ends. The refresh read its list before the delete, so it would show
+    /// the deleted row again.
+    /// </summary>
+    private async Task WaitForRunningLoadAsync()
+    {
+        // A loop: a refresh that waited for the end of another operation starts at that end.
+        while (IsBusy)
+        {
+            _busyEnded ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await _busyEnded.Task;
+        }
+    }
+
     partial void OnIsBusyChanged(bool value)
     {
         IsBusyBarMoving = value;
@@ -381,6 +443,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             BusyMessage = string.Empty;
             CanCancelBusy = false;
             _busyCancellation = null;
+            _busyEnded?.SetResult();
+            _busyEnded = null;
         }
 
         if (value || !_refreshPending) { return; }
@@ -426,12 +490,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             // bound to the UI.
             await _invokeOnUiAsync(() =>
             {
-                Sessions.Clear();
                 // Newest first, as on the desktop (#836, #1225): the snapshot comes in ID order.
-                foreach (var session in LoggingSessionListViewModel.SortNewestFirst(loaded))
-                {
-                    Sessions.Add(session);
-                }
+                LoggingSessionListViewModel.ShowNewestFirst(Sessions, KeepUnchanged(Sessions, loaded));
                 RecordingMode = _readRecordingMode();
             });
             LoadFailedFlag = false;
@@ -461,6 +521,56 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             OnPropertyChanged(nameof(HasNoSessions));
         }
     }
+
+    /// <summary>
+    /// <paramref name="loaded"/>, with the listed object in place of each session that did not change.
+    /// Each visit reads the list again, and a new object is a new row: with 100 recordings the phone
+    /// built all rows again for more than a second (#1409).
+    /// </summary>
+    private static IEnumerable<LoggingSession> KeepUnchanged(
+        IEnumerable<LoggingSession> listed, IReadOnlyList<LoggingSession> loaded)
+    {
+        var listedByRecording = new Dictionary<Guid, LoggingSession>();
+        foreach (var session in listed)
+        {
+            if (session.RecordingId is { } id) { listedByRecording.TryAdd(id, session); }
+        }
+
+        return loaded.Select(session =>
+            session.RecordingId is { } id && listedByRecording.TryGetValue(id, out var row) && IsUnchanged(row, session)
+                ? row
+                : session);
+    }
+
+    /// <summary>
+    /// Whether two objects for the same recording hold the same data. All of it, not only what a row
+    /// shows: the viewer, the export and the delete get the row's object too. A new property of
+    /// either type belongs here (<c>MobileSessionListRefreshTests</c> fails without it).
+    /// </summary>
+    private static bool IsUnchanged(LoggingSession listed, LoggingSession loaded) =>
+        listed.ID == loaded.ID
+        && listed.RecordingId == loaded.RecordingId
+        && listed.SessionStart == loaded.SessionStart
+        && listed.Name == loaded.Name
+        && listed.SampleCount == loaded.SampleCount
+        && listed.Duration == loaded.Duration
+        && listed.Status == loaded.Status
+        && listed.IsRecording == loaded.IsRecording
+        && listed.AnalogValuesAreRawCounts == loaded.AnalogValuesAreRawCounts
+        && listed.GapCount == loaded.GapCount
+        && listed.MissingSeconds == loaded.MissingSeconds
+        && listed.SourceLogPath == loaded.SourceLogPath
+        && listed.SourceLogBytes == loaded.SourceLogBytes
+        && listed.SourceDeviceSerial == loaded.SourceDeviceSerial
+        && listed.UtcOffsetMinutes == loaded.UtcOffsetMinutes
+        && listed.PreviousFirstSampleId == loaded.PreviousFirstSampleId
+        && listed.PreviousLastSampleId == loaded.PreviousLastSampleId
+        && DevicesOf(listed).SequenceEqual(DevicesOf(loaded));
+
+    private static IEnumerable<(string, string, int, string?, string?)> DevicesOf(LoggingSession session) =>
+        session.DeviceMetadata
+            .OrderBy(device => device.DeviceSerialNo, StringComparer.Ordinal)
+            .Select(device => (device.DeviceSerialNo, device.DeviceName, device.SamplingFrequencyHz, device.DeviceLabel, device.Channels));
 
     [RelayCommand]
     private Task ExportSession(LoggingSession? session) => ExportSessionsAsync(session);
@@ -494,6 +604,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         var toExport = single is not null ? new[] { single } : Sessions.ToArray();
         if (toExport.Length == 0) { return; }
 
+        if (toExport.Any(SessionSaveState.IsStillSaving))
+        {
+            StatusMessage = single is not null
+                ? "Wait for this session to finish saving before exporting it."
+                : "Wait for the stopped session to finish saving before exporting all sessions.";
+            return;
+        }
+
         IsBusy = true;
         BusyMessage = "Exporting…";
         try
@@ -511,7 +629,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 catch (Exception ex)
                 {
                     _appLogger.Error(ex, "Mobile: export save-picker failed");
-                    StatusMessage = "Unable to open the export picker.";
+                    StatusMessage = "Couldn't open the file picker. Nothing was exported. Try again.";
                     return;
                 }
                 // Null is only ever a cancel now: no picked file is refused for lacking a path.
@@ -519,6 +637,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
                 using (file)
                 {
+                    using var awake = KeepAwake.Hold();
                     // One exporter for the operation captures the CSV delimiter ONCE (its ctor
                     // reads DaqifiSettings.CsvDelimiter), so toggling the delimiter in Settings
                     // mid-export can't change it under us.
@@ -549,13 +668,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 catch (Exception ex)
                 {
                     _appLogger.Error(ex, "Mobile: export folder-picker failed");
-                    StatusMessage = "Unable to open the folder picker.";
+                    StatusMessage = "Couldn't open the folder picker. Nothing was exported. Try again.";
                     return;
                 }
                 if (folder is null) { return; }
 
                 using (folder)
                 {
+                    using var awake = KeepAwake.Hold();
                     // One exporter for the WHOLE batch captures the CSV delimiter once (its ctor
                     // reads DaqifiSettings.CsvDelimiter), so toggling the delimiter in Settings
                     // mid-"Export all" can't produce a folder of mixed-delimiter CSVs.
@@ -613,6 +733,12 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     {
         if (session is null || IsBusy || Sharer is not { } sharer) { return; }
 
+        if (SessionSaveState.IsStillSaving(session))
+        {
+            ReportShareFailure("Wait for this session to finish saving before sharing it.");
+            return;
+        }
+
         // Read before the export: the tap is what the popover must point at.
         var anchor = ShareAnchorResolver?.Invoke();
         IsSharing = true;
@@ -626,6 +752,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             string? path;
             try
             {
+                using var awake = KeepAwake.Hold(); // Not during the share sheet.
                 var exporter = NewExporter();
                 var progress = BusyProgress(PreparingToShare, cancellationToken);
                 var directory = sharer.ShareDirectory;
@@ -787,11 +914,13 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         ViewerTitle = session.Name;
         ViewerRate = session.FrequencyDisplay;
         ViewerChannels.Clear();
+        CloseLab();
         SessionPlotModel = null;
         ViewerStatus = "Loading…";
         ViewerNotice = string.Empty;
         IsViewerOpen = true;
         IsViewerLoading = true;
+        IsViewerRefining = false;
         try
         {
             var repo = Repo();
@@ -819,8 +948,28 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
                 foreach (var channel in built.Value.channels) { ViewerChannels.Add(channel); }
                 SessionPlotModel = built.Value.model;
+                ShowInLab(session, built.Value.firstTime, built.Value.channels);
                 ViewerStatus = string.Empty;
+                IsViewerLoading = false;
+                IsViewerRefining = built.Value.sampledFrom is not null;
             });
+
+            if (built?.sampledFrom is { } firstTime)
+            {
+                var model = built.Value.model;
+                var draw = await Task.Run(() => ReadEverySample(repo, session, firstTime, model, cts.Token), cts.Token);
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    if (token != _viewToken) { return; }
+
+                    if (draw is not null) { draw(); return; }
+
+                    ViewerChannels.Clear();
+                    CloseLab();
+                    SessionPlotModel = null;
+                    ViewerStatus = SessionGone;
+                });
+            }
         }
         catch (OperationCanceledException)
         {
@@ -830,7 +979,13 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         {
             _appLogger.Error(ex, "Mobile: failed to load session plot");
             // Marshalled: the post-await catch may run off the UI thread, and ViewerStatus is UI-bound.
-            OnUi(() => { if (token == _viewToken) { ViewerStatus = "Couldn't load this session's data. Close it and open it again."; } });
+            OnUi(() =>
+            {
+                if (token != _viewToken) { return; }
+
+                if (SessionPlotModel is null) { ViewerStatus = "Couldn't load this session's data. Close it and open it again."; }
+                else { ViewerNotice = NotEverySampleRead; }
+            });
         }
         finally
         {
@@ -840,8 +995,44 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             // harmless no-op), never a disposed one. _viewCts holds the newest source until replaced,
             // and GC reclaims superseded ones. Only the UI-bound spinner needs the UI thread + the
             // current-load guard (a superseded load must not clear a newer load's "Loading…").
-            OnUi(() => { if (token == _viewToken) { IsViewerLoading = false; } });
+            OnUi(() => { if (token == _viewToken) { IsViewerLoading = false; IsViewerRefining = false; } });
         }
+    }
+
+    /// <summary>The viewer's status when the recording was deleted while the viewer read its samples.</summary>
+    internal const string SessionGone = "This session is no longer stored. Close it and tap Refresh.";
+
+    /// <summary>The notice over a plot that shows only a part of the samples, after the read of all failed.</summary>
+    internal const string NotEverySampleRead =
+        "Not all samples could be read. Short pulses can be missing. Close the session and open it again.";
+
+    /// <summary>
+    /// The parts of the time range that the viewer draws, each as its lowest and its highest sample. Half
+    /// of the desktop's number: that gives about as many points as the first picture has, so a pan or a
+    /// pinch stays as fast, and it is still more parts than a phone's plot has pixels.
+    /// </summary>
+    private const int VIEWER_PARTS = SessionDataRepository.SAMPLED_POINTS_PER_CHANNEL / 2;
+
+    /// <summary>
+    /// Reads every sample of a session whose first picture holds only a part of them
+    /// (<see cref="SessionDataRepository.LoadEnvelope"/>), so that a pulse of one sample shows too.
+    /// Returns the change to the plot, which the caller runs on the UI thread, or null when this recording
+    /// is not stored any more. The zoom stays as it is.
+    /// </summary>
+    internal static Action? ReadEverySample(
+        SessionDataRepository repo, LoggingSession session, DateTime firstTime, PlotModel model, CancellationToken ct)
+    {
+        var lines = model.Series.OfType<ChannelLineSeries>().ToDictionary(line => ((string, string))line.Tag);
+        var envelope = repo.LoadEnvelope(
+            session, firstTime, lines.ToDictionary(line => line.Key, line => line.Value.IsDigital), VIEWER_PARTS, ct);
+        if (envelope is null) { return null; }
+
+        var drawn = lines.ToDictionary(line => line.Value, line => envelope.Gaps.Apply(line.Key, envelope.Points[line.Key]));
+        return () =>
+        {
+            foreach (var (line, points) in drawn) { line.ItemsSource = points; }
+            model.InvalidatePlot(true);
+        };
     }
 
     /// <summary>The status line when the session that an SD import made is gone (#1214).</summary>
@@ -851,9 +1042,12 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// Opens the session that an SD import made (#1214), from the list as it is now. The import's
     /// notice can stay up while the user deletes that session and records a new one with the same
     /// ID, so the session is found by its ID and its recording, and a session that is gone opens
-    /// nothing and says so.
+    /// nothing and says so. An export, a share or a delete that runs is waited for, as on the
+    /// desktop, because the list cannot be read until it ends.
     /// </summary>
-    internal async Task OpenImportedSessionAsync(LoggingSession imported)
+    /// <param name="imported">The session that the import made.</param>
+    /// <param name="isShown">Whether the user is still on the page after the reload; if not, nothing opens.</param>
+    internal async Task OpenImportedSessionAsync(LoggingSession imported, Func<bool>? isShown = null)
     {
         // The pivot to IN THIS APP has just started a reload; an open with no reload reads one.
         if (ReloadCommand.ExecutionTask is { IsCompleted: false } reload)
@@ -862,8 +1056,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         }
         else
         {
+            while (IsBusy) { await WhenIdleAsync(); }
             await LoadSessionsAsync(keepOperationResult: true);
         }
+
+        if (isShown?.Invoke() == false) { return; }
 
         if (FindListed(imported) is { } listed)
         {
@@ -873,6 +1070,32 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         {
             StatusMessage = ImportedSessionGone;
         }
+    }
+
+    /// <summary>
+    /// Completes when <see cref="IsBusy"/> goes false. The caller looks again after the await: the
+    /// next operation can start before it runs.
+    /// </summary>
+    private Task WhenIdleAsync()
+    {
+        var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(IsBusy) && !IsBusy)
+            {
+                PropertyChanged -= OnChanged;
+                idle.TrySetResult();
+            }
+        }
+
+        PropertyChanged += OnChanged;
+        if (!IsBusy)
+        {
+            PropertyChanged -= OnChanged;
+            idle.TrySetResult();
+        }
+
+        return idle.Task;
     }
 
     /// <summary>The listed session that is the recording <paramref name="imported"/>, or null.</summary>
@@ -890,6 +1113,19 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         else { Dispatcher.UIThread.Post(action); }
     }
 
+    /// <summary>
+    /// The view tells whether the user can see it. When the user leaves the page, the viewer closes, which
+    /// stops its read of the samples (#1392): the read used one core for up to 18 s more on a Galaxy A16,
+    /// next to a stream on Live Graph, and its result was lost. A question that the user cannot see closes too.
+    /// </summary>
+    internal void SetViewVisible(bool visible)
+    {
+        if (visible) { return; }
+
+        ConfirmOverlay.Cancel();
+        CloseViewer();
+    }
+
     /// <summary>Closes the viewer overlay and releases the plot model + legend so a large session's
     /// points don't linger in memory after the viewer is dismissed.</summary>
     [RelayCommand]
@@ -899,8 +1135,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         _viewCts?.Cancel();       // and cancel it so it stops early instead of running to completion
         _viewedSessionId = null;
         IsViewerOpen = false;
+        IsViewerRefining = false;
         IsViewerLoading = false;  // release the re-entry spinner so the next View tap isn't dropped
         SessionPlotModel = null;
+        CloseLab();
         ViewerChannels.Clear();
         ViewerStatus = string.Empty;
         ViewerNotice = string.Empty;
@@ -909,36 +1147,36 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>Builds a styled OxyPlot model (analog/digital/time axes, dark theme) with one line
     /// series per channel from a session's samples, plus the matching legend chips. Runs entirely on
     /// a background thread — the OxyPlot objects are unattached POCOs until assigned to the bound
-    /// property. Returns null for a session that yields no plottable channel. </summary>
-    internal (PlotModel model, List<LoggedSeriesLegendItem> channels)? BuildSessionPlot(
+    /// property. Returns null for a session that yields no plottable channel. <c>sampledFrom</c> is the time
+    /// of X = 0 when the plot holds only a part of the samples (<see cref="ReadEverySample"/>), else null.
+    /// <c>firstTime</c> is the time of X = 0, or null when all samples have one time.</summary>
+    internal (PlotModel model, List<LoggedSeriesLegendItem> channels, DateTime? sampledFrom, DateTime? firstTime)? BuildSessionPlot(
         SessionDataRepository repo, LoggingSession session, CancellationToken ct)
     {
         var sessionId = session.ID;
-        var initial = repo.LoadInitialSession(sessionId);
+        var initial = repo.LoadInitialSession(sessionId, drawsPartialBatch: false);
         ct.ThrowIfCancellationRequested();
         if (initial.IsEmpty) { return null; }
 
         var points = initial.Points;
         SessionDataRepository.SeekCoverage? coverage = null;
-        // The Phase-1 initial batch is capped and only covers the START of a large session, so for
-        // sessions past the cap pull a uniformly-sampled full-range view instead (same two-phase
-        // strategy the desktop uses). Keep the initial batch if the full-range load found nothing.
+        DateTime? sampledFrom = null;
+        var firstPlotted = initial.FirstTime;
+        // The Phase-1 batch of a session past the cap covers only its start, and gives only the channels.
+        // Plot the uniformly-sampled full-range view instead (Phase 2 on the desktop).
         if (!initial.ReadWholeSession)
         {
             // Skip the expensive multi-query full-range load if a newer view/close already superseded us.
             ct.ThrowIfCancellationRequested();
-            var seeded = new Dictionary<(string deviceSerial, string channelName), List<DataPoint>>();
+            points = [];
             foreach (var channel in initial.Channels)
             {
-                seeded[(channel.DeviceSerialNo, channel.ChannelName)] = new List<DataPoint>();
+                points[(channel.DeviceSerialNo, channel.ChannelName)] = [];
             }
 
-            var firstTime = repo.LoadSampledData(sessionId, initial.Channels.Count, seeded, out coverage);
-            if (firstTime is not null && seeded.Values.Any(p => p.Count > 0))
-            {
-                points = seeded;
-            }
-            else if (_factory is not null)
+            var firstTime = repo.LoadSampledData(sessionId, initial.Channels.Count, points, out coverage);
+            sampledFrom = firstPlotted = firstTime;
+            if (firstTime is null && _factory is not null)
             {
                 // Degenerate case: every sample shares one timestamp, so LoadSampledData can't
                 // sample a zero-width time range and returns null. Fall back to per-channel MIN/MAX
@@ -947,8 +1185,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 var channelKeys = initial.Channels
                     .Select(c => (c.DeviceSerialNo, c.ChannelName))
                     .ToList();
-                var spreads = SessionDataRepository.LoadSingleTickValueSpread(_factory, sessionId, channelKeys);
-                if (spreads.Values.Any(p => p.Count > 0)) { points = spreads; }
+                points = SessionDataRepository.LoadSingleTickValueSpread(_factory, sessionId, channelKeys);
             }
         }
 
@@ -964,7 +1201,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         // session is nearly always one board, and "AI1 (Nyquist 1 E898)" then says nothing new. With
         // two or more, it uses the label the desktop Logged Data pane uses (#836).
         var oneDevice = initial.Channels.Select(c => c.DeviceSerialNo).Distinct().Count() == 1;
-        var storedLabels = oneDevice ? null : repo.LoadSessionDeviceLabels(sessionId);
+        var deviceLabels = DeviceLabels.ForSession(
+            initial.Channels.Select(c => ((string?)c.DeviceName, c.DeviceSerialNo)),
+            oneDevice ? new Dictionary<string, string>() : repo.LoadSessionDeviceLabels(sessionId));
         var analogUnit = session.AnalogValuesAreRawCounts ? DatabaseLogger.RAW_COUNTS_STATS_UNIT : null;
         var unknownAnalogUnit = false;
         foreach (var channel in initial.Channels)
@@ -980,13 +1219,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             // item is the chip: it shows and hides this series (#1137).
             var (series, legendItem) = factory.CreateChannelSeries(
                 channel.ChannelName, channel.DeviceSerialNo, channel.Type, channel.Color, model, null,
-                storedLabels?.TryGetValue(channel.DeviceSerialNo, out var stored) == true
-                    ? stored
-                    : DeviceLabels.ForStored(channel.DeviceName, channel.DeviceSerialNo));
-            if (oneDevice) { series.TrackerFormatString = PlotModelFactory.TrackerFormat(channel.ChannelName, null); }
+                deviceLabels[channel.DeviceSerialNo]);
+            if (oneDevice) { series.TrackerFormatString = PlotModelFactory.TrackerFormat(null); }
             series.ItemsSource = gaps.Apply((channel.DeviceSerialNo, channel.ChannelName), channelPoints);
-            unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY
-                && channel.RecordedUnit(recorded, analogUnit) is null;
+            legendItem.Unit = channel.RecordedUnit(recorded, analogUnit);
+            unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY && legendItem.Unit is null;
             model.Series.Add(series);
             legend.Add(legendItem);
         }
@@ -996,7 +1233,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
         PlotModelFactory.LabelAnalogAxis(model, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
         PlotModelFactory.LayOutValueAxes(model);
-        return model.Series.Count == 0 ? null : (model, legend);
+        return model.Series.Count == 0 ? null : (model, legend, sampledFrom, firstPlotted);
     }
 
     // ---- Legend chips (#1137): show and hide channels, as the desktop legend does ----
@@ -1060,7 +1297,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
         // Refuse before the confirm, as DELETE ALL does: a "can't be undone" warning followed by a
         // refusal asked the user to accept a delete the app was never going to do (#1008).
-        if (RefusedWhileLogging()) { return; }
+        if (RefusedWhileLogging() || RefusedWhileImported(session)) { return; }
 
         var confirmed = await ConfirmOverlay.ShowAsync(
             "Delete session?",
@@ -1068,9 +1305,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             affirmativeLabel: "DELETE", isDestructive: true);
         if (!confirmed) { return; }
 
-        // Re-verify no logging is active before touching storage — it may have started while the
+        await WaitForRunningLoadAsync();
+
+        // Re-verify nothing writes the session before touching storage — it may have started while the
         // confirm was open, and a delete must not race an in-flight logging session's writes.
-        if (RefusedWhileLogging()) { return; }
+        if (RefusedWhileLogging() || RefusedWhileImported(session)) { return; }
 
         var repo = Repo();
         if (repo is null) { StatusMessage = "Delete isn't available in this app."; return; }
@@ -1080,6 +1319,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         try
         {
             await Task.Run(() => repo.DeleteSession(session));
+            GiveSpaceBack(repo);
             RemoveListed(session.ID);
             StatusMessage = "Session deleted.";
             OnPropertyChanged(nameof(HasSessions));
@@ -1104,6 +1344,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Lets the background purge also make the database file smaller, when nothing writes (#1039). The
+    /// delete does not wait for it.
+    /// </summary>
+    private void GiveSpaceBack(SessionDataRepository repo) =>
+        _ = repo.WhenDeletedSamplesRemoved(
+            new DeletedSamplePurge.IdleStore(_sessionStore, static () => WhyLoggingBlocksDeleteAll() is not null));
+
     /// <summary>Refuses a one-session delete while logging is active, saying why on the status line.</summary>
     private bool RefusedWhileLogging()
     {
@@ -1111,6 +1359,26 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         StatusMessage = "Stop logging before deleting a session.";
         return true;
     }
+
+    /// <summary>
+    /// Refuses a delete of the session that an SD card import writes now, saying why on the status
+    /// line: the next batch of the import has no session to go to and fails. The list shows the
+    /// session after its first batch, unlike the desktop. Another session can be deleted.
+    /// </summary>
+    private bool RefusedWhileImported(LoggingSession session)
+    {
+        if (session.Status != SessionStatus.Importing || !_sessionStore.IsImportRunning) { return false; }
+        StatusMessage = "Wait for the import to finish before deleting this session.";
+        return true;
+    }
+
+    /// <summary>
+    /// Why a bulk delete must wait, or null: for logging, or for an SD card import, which writes a
+    /// session that the list can have and would fill the emptied list again.
+    /// </summary>
+    private string? WhyDeleteAllMustWait() =>
+        WhyLoggingBlocksDeleteAll()
+        ?? (_sessionStore.IsImportRunning ? "Wait for the import to finish before deleting all sessions." : null);
 
     /// <summary>
     /// Why a bulk delete must wait for logging, or null. The stopped session's buffered samples and
@@ -1128,8 +1396,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             : null;
     }
 
-    /// <summary>Deletes every listed session after a destructive confirm, refusing while logging is
-    /// active (mirrors the desktop guard). Each delete is independent, so a single failure doesn't
+    /// <summary>Deletes every listed session after a destructive confirm, refusing while logging or an
+    /// import is active (mirrors the desktop guard). Each delete is independent, so a single failure doesn't
     /// abort the rest; only the sessions that actually deleted are removed from the list, and the
     /// reported count is truthful.</summary>
     [RelayCommand]
@@ -1138,10 +1406,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         // Also bail if a confirm is already open, so overlapping destructive prompts can't stack.
         if (IsBusy || Sessions.Count == 0 || ConfirmOverlay.IsOpen) { return; }
 
-        // Refuse while a logging session is writing — a bulk delete must not race active writes.
-        if (WhyLoggingBlocksDeleteAll() is { } logging)
+        // Refuse while a logging session or an import is writing — a bulk delete must not race active writes.
+        if (WhyDeleteAllMustWait() is { } wait)
         {
-            StatusMessage = logging;
+            StatusMessage = wait;
             return;
         }
 
@@ -1155,10 +1423,13 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             affirmativeLabel: "DELETE ALL", isDestructive: true);
         if (!confirmed) { return; }
 
-        // Re-verify logging didn't start (or stop and begin its save) while the confirm was open.
-        if (WhyLoggingBlocksDeleteAll() is { } stillLogging)
+        await WaitForRunningLoadAsync();
+
+        // Re-verify logging didn't start (or stop and begin its save), and no import started, while the
+        // confirm was open.
+        if (WhyDeleteAllMustWait() is { } stillWait)
         {
-            StatusMessage = stillLogging;
+            StatusMessage = stillWait;
             return;
         }
 
@@ -1186,6 +1457,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 }
                 return succeeded;
             });
+
+            GiveSpaceBack(repo);
 
             foreach (var session in deleted) { RemoveListed(session.ID); }
             OnPropertyChanged(nameof(HasSessions));

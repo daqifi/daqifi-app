@@ -20,8 +20,10 @@ using Android.App;
 using Android.Content;
 using Android.Hardware.Usb;
 using Avalonia.Threading;
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.UsbDevice;
 using Daqifi.Desktop.Models;
 using DaqifiUsbIds = Daqifi.Core.Device.Discovery.DaqifiUsbIds;
@@ -141,13 +143,14 @@ public static class UsbDeviceConnector
     /// <summary>
     /// Requests permission, builds an <see cref="AndroidUsbStreamTransport"/> + a connected
     /// <see cref="UsbStreamingDevice"/>, registers it with <see cref="ConnectionManager"/>, and
-    /// returns it. Returns null (after logging) on any failure — permission denial, connect
-    /// failure, or an unexpected exception.
+    /// returns it. On any failure — permission denial, connect failure, or an unexpected
+    /// exception — logs it and returns no device and the text for the user.
     /// </summary>
-    public static async Task<UsbStreamingDevice?> BuildConnectedDeviceAsync(
+    public static async Task<UsbConnectResult> BuildConnectedDeviceAsync(
         Context context,
         UsbManager manager,
         UsbDevice device,
+        Func<TakeOverQuestion, CancellationToken, Task<bool>> askToTakeOver,
         string? displayName = null,
         CancellationToken cancellationToken = default)
     {
@@ -163,7 +166,7 @@ public static class UsbDeviceConnector
             if (!granted)
             {
                 AppLogger.Instance.Warning($"USB permission was not granted for {device.DeviceName}");
-                return null;
+                return UsbConnectResult.PermissionRefused;
             }
 
             var name = !string.IsNullOrWhiteSpace(displayName)
@@ -171,7 +174,7 @@ public static class UsbDeviceConnector
                 : (device.ProductName ?? "DAQiFi USB");
 
             var transport = new AndroidUsbStreamTransport(manager, device);
-            usbDevice = new UsbStreamingDevice(transport, name);
+            usbDevice = new UsbStreamingDevice(transport, name) { AskToTakeOver = askToTakeOver };
 
             // Connect() blocks on Core init; keep it off the UI thread like the WiFi shell does.
             global::Android.Util.Log.Info("DaqifiUsb", $"UsbStreamingDevice.Connect starting for {name}…");
@@ -179,10 +182,13 @@ public static class UsbDeviceConnector
             global::Android.Util.Log.Info("DaqifiUsb", $"UsbStreamingDevice.Connect => {connected}");
             if (!connected)
             {
-                AppLogger.Instance.Warning($"Failed to connect USB device {name}");
+                var failed = usbDevice.WasTakeOverDeclined
+                    ? UsbConnectResult.Declined
+                    : UsbConnectResult.Failed(usbDevice.LastConnectError);
+                if (!usbDevice.WasTakeOverDeclined) { AppLogger.Instance.Warning($"Failed to connect USB device {name}"); }
                 usbDevice.Disconnect();
                 usbDevice = null;
-                return null;
+                return failed;
             }
 
             // Register on the UI THREAD. RegisterConnectedDevice raises a SYNCHRONOUS
@@ -203,7 +209,8 @@ public static class UsbDeviceConnector
                 ConnectionManager.Instance.RegisterConnectedDevice(usbDevice);
             });
             AppLogger.Instance.Information($"Registered USB device {name} (SN {usbDevice.DeviceSerialNo})");
-            return usbDevice;
+            return new UsbConnectResult(usbDevice,
+                $"USB connected: {usbDevice.Name} (SN {DeviceSerials.ToDisplay(usbDevice.DeviceSerialNo)}).");
         }
         catch (Exception ex)
         {
@@ -220,7 +227,7 @@ public static class UsbDeviceConnector
                 }
                 catch { /* best-effort */ }
             }
-            return null;
+            return UsbConnectResult.Failed(ex);
         }
     }
 

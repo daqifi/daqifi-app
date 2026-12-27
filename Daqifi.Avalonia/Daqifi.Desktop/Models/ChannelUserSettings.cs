@@ -1,9 +1,11 @@
+using System.Xml.Linq;
+
 namespace Daqifi.Desktop.Models;
 
 /// <summary>
-/// The settings that the user gives one input of one device, as <see cref="DaqifiSettings"/>
-/// remembers them (issue #999). The app gives them back when the same device connects again, also
-/// after a restart.
+/// The settings that the user gives one input of one device (issue #999). <see cref="DaqifiSettings"/>
+/// remembers them, and the app gives them back when the same device connects again, also after a
+/// restart. A saved profile holds them too (<see cref="ProfileChannel.Settings"/>).
 /// </summary>
 /// <param name="Name">The channel name.</param>
 /// <param name="ScaleExpression">The scaling expression, or <c>null</c> when the user typed none.</param>
@@ -18,4 +20,27 @@ public sealed record ChannelUserSettings(
     string Name,
     string? ScaleExpression,
     bool IsScalingActive,
-    string? Color);
+    string? Color)
+{
+    private const string ScaleExpressionAttribute = "scaleExpression";
+    private const string ScalingActiveAttribute = "scalingActive";
+    private const string ColorAttribute = "color";
+
+    /// <summary>
+    /// The settings in the attributes of <paramref name="element"/>, for the input named
+    /// <paramref name="name"/>. The expression and the colour are checked where they are applied.
+    /// </summary>
+    internal static ChannelUserSettings FromXml(string name, XElement element) => new(
+        name,
+        (string?)element.Attribute(ScaleExpressionAttribute),
+        bool.TryParse((string?)element.Attribute(ScalingActiveAttribute), out var active) && active,
+        (string?)element.Attribute(ColorAttribute));
+
+    /// <summary>The attributes that <see cref="FromXml"/> reads. The name is not one of them.</summary>
+    internal IEnumerable<XAttribute> ToXmlAttributes()
+    {
+        if (ScaleExpression is not null) { yield return new XAttribute(ScaleExpressionAttribute, ScaleExpression); }
+        yield return new XAttribute(ScalingActiveAttribute, IsScalingActive);
+        if (Color is not null) { yield return new XAttribute(ColorAttribute, Color); }
+    }
+}

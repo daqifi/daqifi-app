@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime;
 using System.Text;
 using Daqifi.Desktop.Common.Loggers;
 
@@ -12,6 +13,8 @@ namespace Daqifi.Avalonia.Services;
 /// <c>adb logcat -s DOTNET</c> shows where a cold start spends its time, next to the system's own
 /// <c>Displayed</c> line. When the logger has started, the marks so far also go to the app log as
 /// one entry. The app log is not written at each mark, because the logger itself starts after them.
+/// Each mark also has the number of methods that the phone compiled until then. A method that
+/// startup.aotprofile names is not in that number, so a larger number shows an old profile.
 /// Desktop does nothing here: it has its own splash and its start-up was never the problem.
 /// </remarks>
 public static class StartupTimeline
@@ -26,7 +29,8 @@ public static class StartupTimeline
     {
         if (!Enabled) { return; }
 
-        var line = $"+{Clock.ElapsedMilliseconds} ms [thread {Environment.CurrentManagedThreadId}] {phase}";
+        var line = $"+{Clock.ElapsedMilliseconds} ms [thread {Environment.CurrentManagedThreadId}] {phase}" +
+            $" ({JitInfo.GetCompiledMethodCount()} methods compiled)";
         lock (Marks) { Marks.AppendLine(line); }
         Console.WriteLine($"DAQIFI-STARTUP {line}");
     }

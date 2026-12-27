@@ -26,7 +26,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// </para>
 /// <para>
 /// The test is the UI thread: <see cref="HandPumpedContext"/> brings the end of the start back to
-/// it, as Avalonia's context does in the app. <see cref="DaqifiViewModel.RunDeviceStart"/> is set
+/// it, as Avalonia's context does in the app. <see cref="LoggingRun.RunDeviceStart"/> is set
 /// to the thread pool, because its default goes there only on Avalonia's own context, which a
 /// unit test cannot create without an Avalonia dispatcher. With the default, the start runs inline
 /// here, and every older test of these commands still sees a synchronous start.
@@ -50,10 +50,8 @@ public sealed class StartOffUiThreadTests : IDisposable
         Daqifi.Desktop.App.InitializeMobile();
         // The shared manager keeps the mode an earlier test set; a new view model starts in Stream to App.
         LoggingManager.Instance.CurrentMode = Daqifi.Desktop.Models.LoggingMode.Stream;
-        _viewModel = new DaqifiViewModel(new NullDialogService())
-        {
-            RunDeviceStart = work => Task.Run(work)
-        };
+        _viewModel = new DaqifiViewModel(new NullDialogService());
+        _viewModel.Run.RunDeviceStart = work => Task.Run(work);
         _viewModel.ConnectedDevices.Add(_device);
         _device.OnCommand = command =>
         {
@@ -72,6 +70,7 @@ public sealed class StartOffUiThreadTests : IDisposable
         try { _uiThread.PumpUntil(() => !_viewModel.IsStartingRun); } catch { /* best-effort cleanup */ }
         try { _viewModel.IsLogging = false; } catch { /* best-effort cleanup */ }
         try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
+        LoggingManager.Instance.CurrentMode = Daqifi.Desktop.Models.LoggingMode.Stream;
         _viewModel.Dispose();
     }
 
@@ -139,7 +138,7 @@ public sealed class StartOffUiThreadTests : IDisposable
         using var saveEnds = new ManualResetEventSlim(false);
         using var saveEntered = new ManualResetEventSlim(false);
         int? saveThread = null;
-        _viewModel.RunSessionSave = work => Task.Run(() =>
+        _viewModel.Run.RunSessionSave = work => Task.Run(() =>
         {
             saveThread = Environment.CurrentManagedThreadId;
             saveEntered.Set();
@@ -175,7 +174,7 @@ public sealed class StartOffUiThreadTests : IDisposable
     {
         using var uiThread = _uiThread.MakeCurrent();
         var saves = 0;
-        _viewModel.RunSessionSave = work =>
+        _viewModel.Run.RunSessionSave = work =>
         {
             saves++;
             return Task.Run(work);
@@ -196,7 +195,7 @@ public sealed class StartOffUiThreadTests : IDisposable
         _viewModel.SelectedLoggingMode = "Log to Device";
         Assert.True(_viewModel.IsLogToDeviceMode);
         var saves = 0;
-        _viewModel.RunSessionSave = work =>
+        _viewModel.Run.RunSessionSave = work =>
         {
             saves++;
             return Task.Run(work);
@@ -290,9 +289,6 @@ public sealed class StartOffUiThreadTests : IDisposable
         AssertDeviceIsStartingOnAnotherThread();
         Assert.True(_viewModel.IsPreviewing);
         using var pane = new ChannelsPaneViewModel(_viewModel);
-        typeof(ChannelsPaneViewModel)
-            .GetField("_marshalToUiThread", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-            .SetValue(pane, (Action<Action>)(action => action()));
 
         var input = new PaneTestChannel("DIO0", Core.Channel.ChannelType.Digital,
             Core.Channel.ChannelDirection.Input, isActive: true);
@@ -334,9 +330,6 @@ public sealed class StartOffUiThreadTests : IDisposable
         _viewModel.IsRecording = true;
         AssertDeviceIsStartingOnAnotherThread();
         using var pane = new ChannelsPaneViewModel(_viewModel);
-        typeof(ChannelsPaneViewModel)
-            .GetField("_marshalToUiThread", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-            .SetValue(pane, (Action<Action>)(action => action()));
 
         Assert.True(pane.ShowSelectionLockNotice);
         Assert.Equal("STARTING · SELECTION LOCKED", pane.SelectionLockedText);
@@ -383,7 +376,7 @@ public sealed class StartOffUiThreadTests : IDisposable
     }
 
     /// <summary>
-    /// Makes <see cref="DaqifiViewModel.RunSessionSave"/> save on the thread pool, and hold until
+    /// Makes <see cref="LoggingRun.RunSessionSave"/> save on the thread pool, and hold until
     /// the test sets <paramref name="saveEnds"/>. <paramref name="saveEntered"/> is set when the
     /// save starts. Returns how many saves started, and whether the last one has finished.
     /// </summary>
@@ -393,7 +386,7 @@ public sealed class StartOffUiThreadTests : IDisposable
         var saves = 0;
         var saved = false;
         int? thread = null;
-        _viewModel.RunSessionSave = work =>
+        _viewModel.Run.RunSessionSave = work =>
         {
             Interlocked.Increment(ref saves);
             return Task.Run(() =>
@@ -408,7 +401,7 @@ public sealed class StartOffUiThreadTests : IDisposable
         return () => (Volatile.Read(ref saves), Volatile.Read(ref saved), thread);
     }
 
-    private static FieldInfo AppDatabaseField =>
+    internal static FieldInfo AppDatabaseField =>
         typeof(LoggingManager).GetField("_loggingContext", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
     /// <summary>The session rows in the database of <see cref="LoggingManager.Instance"/>.</summary>
@@ -570,10 +563,10 @@ public sealed class StartOffUiThreadTests : IDisposable
     {
         using var uiThread = _uiThread.MakeCurrent();
         StartAPreview();
-        ILoggingSessionListHost host = _viewModel;
+        ILoggingSessionListHost host = _viewModel.LoggedData;
         var purges = 0;
         var list = new LoggingSessionListViewModel(
-            _viewModel,
+            host,
             () =>
             {
                 purges++;
@@ -583,7 +576,7 @@ public sealed class StartOffUiThreadTests : IDisposable
             new RecordingAppLogger());
         // DELETE ALL asks only when the list has a session.
         var placeholder = new LoggingSession { ID = int.MaxValue, Name = "placeholder" };
-        _viewModel.LoggingSessions.Add(placeholder);
+        _viewModel.LoggedData.LoggingSessions.Add(placeholder);
         try
         {
             var rowsBefore = SessionRows();
@@ -612,7 +605,7 @@ public sealed class StartOffUiThreadTests : IDisposable
         }
         finally
         {
-            _viewModel.LoggingSessions.Remove(placeholder);
+            _viewModel.LoggedData.LoggingSessions.Remove(placeholder);
         }
     }
 
@@ -626,7 +619,7 @@ public sealed class StartOffUiThreadTests : IDisposable
     {
         using var uiThread = _uiThread.MakeCurrent();
         StartAPreview();
-        ILoggingSessionListHost host = _viewModel;
+        ILoggingSessionListHost host = _viewModel.LoggedData;
         using var saveEnds = new ManualResetEventSlim(true);
         using var saveEntered = new ManualResetEventSlim(false);
         var save = HoldTheSessionSave(saveEntered, saveEnds);
@@ -642,7 +635,7 @@ public sealed class StartOffUiThreadTests : IDisposable
             Assert.False(_viewModel.IsRecording);
             Assert.True(_viewModel.IsPreviewing);
             Assert.False(LoggingManager.Instance.IsRecording);
-            Assert.Contains(_viewModel.NotificationList, n => n.Message == DaqifiViewModel.RecordingWaitsForDeleteAllMessage);
+            Assert.Contains(_viewModel.NotificationList, n => n.Message == LoggingRun.RecordingWaitsForDeleteAllMessage);
         }
 
         _viewModel.IsRecording = true;
@@ -657,9 +650,9 @@ public sealed class StartOffUiThreadTests : IDisposable
     public void A_rec_from_idle_does_not_start_while_delete_all_runs()
     {
         using var uiThread = _uiThread.MakeCurrent();
-        ILoggingSessionListHost host = _viewModel;
+        ILoggingSessionListHost host = _viewModel.LoggedData;
         var saves = 0;
-        _viewModel.RunSessionSave = work =>
+        _viewModel.Run.RunSessionSave = work =>
         {
             saves++;
             return Task.Run(work);
@@ -676,7 +669,7 @@ public sealed class StartOffUiThreadTests : IDisposable
             Assert.False(_viewModel.IsLogging);
             Assert.False(LoggingManager.Instance.Active);
             Assert.Empty(_device.Commands);
-            Assert.Contains(_viewModel.NotificationList, n => n.Message == DaqifiViewModel.RecordingWaitsForDeleteAllMessage);
+            Assert.Contains(_viewModel.NotificationList, n => n.Message == LoggingRun.RecordingWaitsForDeleteAllMessage);
         }
     }
 

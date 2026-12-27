@@ -11,7 +11,7 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 /// <summary>
 /// What an SD card import leaves in the database when it does not finish.
 ///
-/// <para>The import was never atomic: <c>CreateSession</c> commits the <c>Sessions</c> row before
+/// <para>The import was never atomic: <c>ImportedSessionStore.Create</c> commits the <c>Sessions</c> row before
 /// a single sample is parsed, and every 1,000-sample batch commits in its own transaction. Nothing
 /// recorded that an import had started, so a parser that threw part way through a truncated file
 /// left a committed session plus however many batches had landed — and because
@@ -246,10 +246,10 @@ public sealed class SdCardImportAtomicityTests : IDisposable
     }
 
     /// <summary>
-    /// Re-importing a file adds a second session rather than replacing the first. That is what the
+    /// Re-importing a file adds a second session rather than replacing the first complete one. That is what the
     /// app has always done — the UI offers no overwrite, and the option that could have asked for
     /// one was never set by any caller — and it is stated here so a future change to
-    /// <c>CreateSession</c> cannot make it silently destructive.
+    /// <c>ImportedSessionStore.Create</c> cannot make it silently destructive.
     /// </summary>
     [Fact]
     public async Task Importing_the_same_file_twice_keeps_both_sessions()
@@ -264,7 +264,7 @@ public sealed class SdCardImportAtomicityTests : IDisposable
 
         Assert.NotEqual(first.Session.ID, second.Session.ID);
         // Only #777's note that nothing names the channels of a log with no record and no device.
-        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, second.OutcomeGuidance);
+        Assert.Equal(SdCardImportGuidance.AnalogNamesByPosition, second.OutcomeGuidance);
 
         // The names are read from the saved rows, not from the in-memory sessions: the importer
         // updates those through a dispatcher post, which this host may or may not have run yet

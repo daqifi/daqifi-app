@@ -226,6 +226,7 @@ public sealed class MobileBackNavigationTests : IDisposable
             "MobileBackNavigation.Close(profiles)",
             "MobileBackNavigation.Close(channels)",
             "MobileBackNavigation.Close(sessions)",
+            "VisibleDeviceLogs: { } logs } => MobileBackNavigation.Close(logs.ConfirmOverlay)",
             "ShowStream()",
         };
         var at = -1;

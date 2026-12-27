@@ -5,12 +5,10 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Layout;
 using Avalonia.VisualTree;
-using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
-using EFCore.BulkExtensions;
 
-// The Logged Data VISIBLE RANGE card (issue #1148), kept out of Program.cs like LegendChipTrim.cs.
+// The Logged Data VISIBLE RANGE card (issue #1148).
 // It runs in the legend-chip-trim state, which seeds this second, 16-channel session for it.
 //
 // Before #1148 was fixed, a short plot area gave the statistics a 40 px or 20 px box. Neither is a
@@ -36,23 +34,9 @@ internal static partial class HeadlessBench
         db.Sessions.Add(NewSession(StatsFitSessionId, start.AddMinutes(5), "Sixteen channels", LegendSeedSamples * StatsFitChannels));
         db.SessionDeviceMetadata.Add(NewMetadata(StatsFitSessionId));
         db.SaveChanges();
-        db.BulkInsert(Enumerable.Range(0, LegendSeedSamples)
-            .SelectMany(i => Enumerable.Range(0, StatsFitChannels).Select(ch =>
-            {
-                var sample = NewSample(StatsFitSessionId, start.AddMinutes(5).AddSeconds(i), ch + i * 0.01);
-                return new DataSample
-                {
-                    LoggingSessionID = sample.LoggingSessionID,
-                    DeviceName = sample.DeviceName,
-                    DeviceSerialNo = sample.DeviceSerialNo,
-                    ChannelName = $"AI{ch}",
-                    Type = sample.Type,
-                    Color = sample.Color,
-                    Value = sample.Value,
-                    TimestampTicks = sample.TimestampTicks,
-                };
-            }))
-            .ToList());
+        SeedSamples(Enumerable.Range(0, LegendSeedSamples)
+            .SelectMany(i => Enumerable.Range(0, StatsFitChannels)
+                .Select(ch => NewSample(StatsFitSessionId, start.AddMinutes(5).AddSeconds(i), ch + i * 0.01, $"AI{ch}"))));
         return (long)LegendSeedSamples * StatsFitChannels;
     }
 
@@ -65,14 +49,14 @@ internal static partial class HeadlessBench
     /// </summary>
     private static void RunStatsCardFitCheck(Window main, DaqifiViewModel shell)
     {
-        var session = shell.LoggingSessions.FirstOrDefault(s => s.ID == StatsFitSessionId);
+        var session = shell.LoggedData.LoggingSessions.FirstOrDefault(s => s.ID == StatsFitSessionId);
         if (session is null)
         {
             Step(1, "LOGGED-LEGEND", "stats-fit", false, "the 16-channel session did not survive startup", null);
             return;
         }
 
-        var plotting = shell.DisplayLoggingSessionCommand.ExecuteAsync(session);
+        var plotting = shell.LoggedData.DisplayLoggingSessionCommand.ExecuteAsync(session);
         // Never block: headless, Dispatcher.UIThread is this thread, and the load marshals onto it.
         PumpUntil(() => plotting.IsCompleted, TimeSpan.FromMinutes(1));
         PumpUntil(() => !shell.DbLogger.IsRefiningData, TimeSpan.FromSeconds(30));

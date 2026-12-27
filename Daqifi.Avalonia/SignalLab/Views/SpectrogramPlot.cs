@@ -1,0 +1,250 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Media.Immutable;
+using Avalonia.Platform;
+using Daqifi.Desktop.Helpers;
+using Daqifi.SignalLab.Analysis;
+
+namespace Daqifi.SignalLab.Views;
+
+/// <summary>
+/// Draws a <see cref="Spectrogram"/>: the time to the right, the frequency up, and the power as a colour. The desktop and the
+/// phone use the same control.
+/// </summary>
+public sealed class SpectrogramPlot : LabPlot
+{
+    public static readonly StyledProperty<Spectrogram?> SpectrogramProperty = AvaloniaProperty.Register<SpectrogramPlot, Spectrogram?>(nameof(Spectrogram));
+    public static readonly StyledProperty<SpectrumFrame?> FrameProperty = AvaloniaProperty.Register<SpectrogramPlot, SpectrumFrame?>(nameof(Frame));
+    public static readonly StyledProperty<bool> IsLogFrequencyProperty = AvaloniaProperty.Register<SpectrogramPlot, bool>(nameof(IsLogFrequency));
+    public static readonly StyledProperty<long?> OriginProperty = AvaloniaProperty.Register<SpectrogramPlot, long?>(nameof(Origin));
+
+    /// <summary>The span of the colours in decibels, below the highest cell.</summary>
+    private const double LeastDecibels = 60;
+    private const double MostDecibels = 120;
+
+    /// <summary>A narrower plot has no scale of the colours. The readout has the number too.</summary>
+    private const double WidthForScale = 480;
+
+    // Dark to bright in even steps, also for an eye that does not see red and green apart.
+    private static readonly uint[] Palette = MakePalette(0x03030A, 0x1B0C41, 0x4A0C6B, 0x781C6D, 0xA52C60, 0xCF4446, 0xED6925, 0xFB9B06, 0xF7D13D, 0xFCFFA4);
+
+    /// <summary>From <see cref="Spectrogram.Silence"/> up, one for each decibel.</summary>
+    private const int LevelCount = 800;
+
+    private readonly SteadyRange _range = new();
+    private readonly int[] _levels = new int[LevelCount];
+    private float[] _cells = [];
+    private uint[] _pixels = [];
+    private WriteableBitmap? _bitmap;
+    private (Spectrogram?, long Version, bool IsLog, double Low, double High) _drawn;
+    private (long EndTicks, double MaximumHz) _extent;
+
+    static SpectrogramPlot()
+    {
+        AffectsRender<SpectrogramPlot>(SpectrogramProperty, FrameProperty, IsLogFrequencyProperty, OriginProperty);
+        TraceProperty.Changed.AddClassHandler<SpectrogramPlot>((plot, _) => plot._range.Reset());
+    }
+
+    public Spectrogram? Spectrogram { get => GetValue(SpectrogramProperty); set => SetValue(SpectrogramProperty, value); }
+
+    /// <summary>The newest frame: the <see cref="Spectrogram"/> has a new column with it, and stays the same object.</summary>
+    public SpectrumFrame? Frame { get => GetValue(FrameProperty); set => SetValue(FrameProperty, value); }
+
+    public bool IsLogFrequency { get => GetValue(IsLogFrequencyProperty); set => SetValue(IsLogFrequencyProperty, value); }
+
+    /// <summary>The time that is 0 on the axis, for a recording. Null for live samples: the newest column is 0 then.</summary>
+    public long? Origin { get => GetValue(OriginProperty); set => SetValue(OriginProperty, value); }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _bitmap?.Dispose();
+        _bitmap = null;
+        _drawn = default;
+    }
+
+    protected override void Draw(DrawingContext context)
+    {
+        if (Spectrogram is not { } spectrogram) { return; }
+        Paint(spectrogram);
+        if (_bitmap is null || _extent.MaximumHz <= 0) { return; }
+
+        var axis = Layout("888.8 kHz", AxisFontSize, AxisBrush).Width;
+        var left = Math.Ceiling(axis) + 14;
+        var hasScale = Bounds.Width >= WidthForScale;
+        var right = hasScale ? 64 : RightMargin;
+        var area = new Rect(left, TopMargin, Math.Max(0, Bounds.Width - left - right), Math.Max(0, Bounds.Height - TopMargin - BottomMargin));
+        if (area.Width < 40 || area.Height < 30) { return; }
+
+        using (context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.LowQuality }))
+        {
+            context.DrawImage(_bitmap, new Rect(_bitmap.Size), area);
+        }
+
+        DrawAxes(context, spectrogram, area);
+        if (hasScale) { DrawScale(context, new Rect(area.Right + 12, area.Top, 8, area.Height)); }
+        if (Pointer is { } pointer && area.Contains(pointer)) { DrawReadout(context, spectrogram, area, pointer); }
+    }
+
+    private double LowestHz => IsLogFrequency ? _extent.MaximumHz / Spectrogram.Rows : 0;
+
+    /// <summary>The frequency at a part of the height, 0 at the bottom.</summary>
+    private double Hz(double part) => IsLogFrequency
+        ? LowestHz * Math.Pow(_extent.MaximumHz / LowestHz, part)
+        : part * _extent.MaximumHz;
+
+    private double PartOf(double hz) => IsLogFrequency
+        ? Math.Log(hz / LowestHz) / Math.Log(_extent.MaximumHz / LowestHz)
+        : hz / _extent.MaximumHz;
+
+    private int RowAt(double part) => Math.Clamp((int)(Hz(part) / _extent.MaximumHz * Spectrogram.Rows), 0, Spectrogram.Rows - 1);
+
+    /// <summary>Makes the picture again when there is a new column, another range or another axis.</summary>
+    private void Paint(Spectrogram spectrogram)
+    {
+        var version = spectrogram.Version;
+        var hasNew = _drawn.Item1 != spectrogram || _drawn.Version != version;
+        if (hasNew)
+        {
+            if (_cells.Length != spectrogram.Columns * Spectrogram.Rows)
+            {
+                _cells = new float[spectrogram.Columns * Spectrogram.Rows];
+                _pixels = new uint[_cells.Length];
+                _bitmap?.Dispose();
+                _bitmap = null;
+            }
+
+            _extent = spectrogram.Copy(_cells);
+        }
+
+        FitRange();
+        var wanted = (spectrogram, version, IsLogFrequency, _range.Low, _range.High);
+        if (_bitmap is not null && _drawn == wanted) { return; }
+        _drawn = wanted;
+
+        var columns = spectrogram.Columns;
+        _bitmap ??= new WriteableBitmap(new PixelSize(columns, Spectrogram.Rows), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+        var factor = (Palette.Length - 1) / (_range.High - _range.Low);
+        for (var y = 0; y < Spectrogram.Rows; y++)
+        {
+            var row = RowAt(1 - (y + 0.5) / Spectrogram.Rows);
+            for (var x = 0; x < columns; x++)
+            {
+                var cell = _cells[x * Spectrogram.Rows + row];
+                _pixels[y * columns + x] = float.IsNaN(cell) ? 0 : Palette[(int)Math.Clamp((cell - _range.Low) * factor, 0, Palette.Length - 1)];
+            }
+        }
+
+        using var target = _bitmap.Lock();
+        unsafe
+        {
+            for (var y = 0; y < Spectrogram.Rows; y++)
+            {
+                _pixels.AsSpan(y * columns, columns).CopyTo(new Span<uint>((byte*)target.Address + y * target.RowBytes, columns));
+            }
+        }
+    }
+
+    private void FitRange()
+    {
+        // The highest cell, and the level that one cell of ten is below: the noise. Its deepest dips would make all of it bright.
+        Array.Clear(_levels);
+        var (highest, count) = (double.NegativeInfinity, 0);
+        for (var i = 0; i < _cells.Length; i++)
+        {
+            // Row 0 has 0 Hz, which is always empty.
+            if (i % Spectrogram.Rows == 0 || float.IsNaN(_cells[i])) { continue; }
+            highest = Math.Max(highest, _cells[i]);
+            _levels[LevelOf(_cells[i])]++;
+            count++;
+        }
+
+        if (count == 0) { highest = 0; }
+        var lowest = 0;
+        for (var seen = 0; lowest < _levels.Length - 1 && seen + _levels[lowest] <= count / 10; lowest++) { seen += _levels[lowest]; }
+        // Not -0, which has a sign when it is text.
+        var high = Math.Ceiling(highest / 10) * 10 + 0.0;
+        var low = Math.Floor((lowest + Spectrogram.Silence) / 10) * 10;
+        _range.Fit(Math.Clamp(low, high - MostDecibels, high - LeastDecibels), high, NowSeconds);
+
+        static int LevelOf(float decibels) => (int)Math.Clamp(decibels - Spectrogram.Silence, 0, LevelCount - 1);
+    }
+
+    private void DrawAxes(DrawingContext context, Spectrogram spectrogram, Rect area)
+    {
+        var lines = IsLogFrequency
+            ? AxisScale.LogLines(LowestHz, _extent.MaximumHz).Where(l => l.IsDecade).Select(l => l.Value)
+            : AxisScale.Lines(0, _extent.MaximumHz, AxisScale.Step(_extent.MaximumHz, (int)Math.Clamp(area.Height / 40, 2, 8)));
+        foreach (var hz in lines) { DrawValueLine(context, area, area.Bottom - area.Height * PartOf(hz), SpectrumPlot.ShortFrequency(hz), withLine: hz > 0); }
+
+        // The same clock as the plot of a recording has.
+        var from = StartMs(spectrogram);
+        var span = spectrogram.Columns * spectrogram.SecondsPerColumn * ElapsedTimeFormat.MS_PER_SECOND;
+        var step = ElapsedTimeFormat.ChooseMajorStep(span, area.Width, maxIntervalSize: 90);
+        var hasHours = ElapsedTimeFormat.NeedsHours(from, from + span);
+        DrawPlaces(context, area, AxisScale.Lines(from, from + span, step)
+            .Select(ms => (area.Left + area.Width * (ms - from) / span, ElapsedTimeFormat.Format(ms, step, hasHours, CultureInfo.CurrentCulture), false)));
+    }
+
+    /// <summary>The time of the left edge, in milliseconds from the 0 of the axis.</summary>
+    private double StartMs(Spectrogram spectrogram) =>
+        (Origin is { } origin ? (_extent.EndTicks - origin) / (double)TimeSpan.TicksPerMillisecond : 0)
+        - spectrogram.Columns * spectrogram.TicksPerColumn / (double)TimeSpan.TicksPerMillisecond;
+
+    private void DrawScale(DrawingContext context, Rect bar)
+    {
+        var stops = Enumerable.Range(0, 9).Select(i => new ImmutableGradientStop(i / 8.0, Color.FromUInt32(Palette[(Palette.Length - 1) * (8 - i) / 8])));
+        context.FillRectangle(new ImmutableLinearGradientBrush([.. stops],
+            startPoint: new RelativePoint(0, bar.Top, RelativeUnit.Absolute), endPoint: new RelativePoint(0, bar.Bottom, RelativeUnit.Absolute)), bar);
+        var top = Layout(_range.High.ToString("F0", CultureInfo.CurrentCulture), AxisFontSize, AxisBrush);
+        var unit = Layout($"dB{Unit}", AxisFontSize, AxisBrush);
+        var bottom = Layout(_range.Low.ToString("F0", CultureInfo.CurrentCulture), AxisFontSize, AxisBrush);
+        context.DrawText(top, new Point(bar.Right + 6, bar.Top - top.Height / 2));
+        context.DrawText(unit, new Point(bar.Right + 6, bar.Center.Y - unit.Height / 2));
+        context.DrawText(bottom, new Point(bar.Right + 6, bar.Bottom - bottom.Height / 2));
+    }
+
+    private void DrawReadout(DrawingContext context, Spectrogram spectrogram, Rect area, Point pointer)
+    {
+        var column = Math.Clamp((int)((pointer.X - area.Left) / area.Width * spectrogram.Columns), 0, spectrogram.Columns - 1);
+        // The highest cell close to the pointer, so the user need not hit a thin line exactly.
+        var (from, to) = (RowAt((area.Bottom - pointer.Y - 6) / area.Height), RowAt((area.Bottom - pointer.Y + 6) / area.Height));
+        var row = from;
+        for (var r = from; r <= to; r++) { if (Cell(r) > Cell(row)) { row = r; } }
+
+        var line = new Pen(AxisText);
+        context.DrawLine(line, new Point(pointer.X, area.Top), new Point(pointer.X, area.Bottom));
+        var hz = (row + 0.5) * _extent.MaximumHz / Spectrogram.Rows;
+        var y = Math.Clamp(area.Bottom - area.Height * PartOf(hz), area.Top, area.Bottom);
+        context.DrawLine(line, new Point(area.Left, y), new Point(area.Right, y));
+
+        var interval = spectrogram.TicksPerColumn / (double)TimeSpan.TicksPerMillisecond;
+        var ms = StartMs(spectrogram) + (column + 0.5) * interval;
+        var value = Cell(row);
+        var power = float.IsNaN(value) ? "no samples" : $"{value.ToString("F0", CultureInfo.CurrentCulture)} dB{Unit}";
+        // A row is as wide as this, so more digits would say too much.
+        var label = Layout($"{LabFormat.Frequency(hz, 10 * _extent.MaximumHz / Spectrogram.Rows)}   {power}   {ElapsedTimeFormat.FormatPrecise(ms, CultureInfo.CurrentCulture, sampleIntervalMs: interval)}", LabelFontSize, TextBrush);
+        var chip = ChipFor(label, new Point(pointer.X + 10, area.Top + 4), area);
+        if (pointer.X + 10 + chip.Width > area.Right) { chip = ChipFor(label, new Point(pointer.X - 10 - chip.Width, area.Top + 4), area); }
+        DrawChip(context, label, chip);
+
+        float Cell(int r) => _cells[column * Spectrogram.Rows + r];
+    }
+
+    private static uint[] MakePalette(params uint[] stops)
+    {
+        var colors = new uint[256];
+        for (var i = 0; i < colors.Length; i++)
+        {
+            var place = i / (colors.Length - 1.0) * (stops.Length - 1);
+            var from = Math.Min((int)place, stops.Length - 2);
+            var share = place - from;
+            uint Mix(int shift) => (uint)Math.Round((stops[from] >> shift & 0xFF) * (1 - share) + (stops[from + 1] >> shift & 0xFF) * share);
+            colors[i] = 0xFF000000 | Mix(16) << 16 | Mix(8) << 8 | Mix(0);
+        }
+
+        return colors;
+    }
+}

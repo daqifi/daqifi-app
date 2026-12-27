@@ -1,0 +1,88 @@
+# Maintainer: (set to the AUR account holder before the first push)
+#
+# Repackages the Linux release of the DAQiFi app (an AppImage built by
+# .github/workflows/linux-appimage.yml) for pacman. unsquashfs extracts the AppImage, so FUSE is
+# not needed and the build does not run the downloaded file. pacman owns updates of this
+# package: the app offers no self-update (see package()). See README.md in this folder.
+
+pkgname=daqifi-bin
+_appimage=DAQiFi
+pkgver=4.0.2
+pkgrel=1
+pkgdesc='Configure, stream and log data from DAQiFi Nyquist data-acquisition devices'
+arch=('x86_64')
+url='https://github.com/daqifi/daqifi-app'
+license=('MIT')
+# namcap sees only the linked libraries (fontconfig, glibc, libgcc, libstdc++). .NET and Avalonia
+# load the others at run time: icu (globalization), openssl (HTTPS), zlib, and the X11 libraries
+# (Avalonia uses X11; on Wayland desktops such as Hyprland it runs through XWayland). Avalonia
+# stops at start when fontconfig finds no font, so a font (ttf-font) is required.
+depends=(
+  'fontconfig'
+  'glibc'
+  'hicolor-icon-theme'
+  'icu'
+  'libgcc'
+  'libice'
+  'libsm'
+  'libstdc++'
+  'libx11'
+  'libxcursor'
+  'libxext'
+  'libxi'
+  'libxrandr'
+  'openssl'
+  'ttf-font'
+  'zlib'
+)
+makedepends=('squashfs-tools')
+provides=('daqifi')
+conflicts=('daqifi')
+# The app is a self-contained .NET publish: strip and debug packages break or bloat it.
+options=('!strip' '!debug')
+source=(
+  "${_appimage}-${pkgver}-linux-x64.AppImage::${url}/releases/download/v${pkgver}/${_appimage}-${pkgver}-linux-x64.AppImage"
+  "LICENSE-${pkgver}::https://raw.githubusercontent.com/daqifi/daqifi-app/v${pkgver}/LICENSE"
+  'daqifi.desktop'
+  '70-daqifi.rules'
+)
+noextract=("${_appimage}-${pkgver}-linux-x64.AppImage")
+sha256sums=('7139aecf62d2417ce7e2e6fc37b35da743ea261851df3fbf13d76dbb7dbc8203'
+            'ea2abd62819fd98ebdc9a708d216857cf6c9337c3037e9fb8e0f856496396ea2'
+            'c73b8e8e98c2515c6ab4f3b0ccbb63f7a17be0db0b307c11c2df73f81e737ee4'
+            '483f51428b963a0db7245f4d2986be10995c29dc36af27d597838d0486f8fc5e')
+
+prepare() {
+  local image="${_appimage}-${pkgver}-linux-x64.AppImage" shoff shentsize shnum
+
+  # The squashfs image starts where the AppImage runtime (an ELF file) ends: after its section
+  # header table. This is the offset that "--appimage-extract" uses. unsquashfs reads it without
+  # running the AppImage, which also works where binfmt emulation refuses an AppImage header.
+  shoff=$(od -An -tu8 -j40 -N8 "${image}" | tr -d ' ')
+  shentsize=$(od -An -tu2 -j58 -N2 "${image}" | tr -d ' ')
+  shnum=$(od -An -tu2 -j60 -N2 "${image}" | tr -d ' ')
+  rm -rf squashfs-root
+  unsquashfs -q -no-xattrs -o "$(( shoff + shentsize * shnum ))" -d squashfs-root "${image}" > /dev/null
+}
+
+package() {
+  local app=squashfs-root/usr/bin
+
+  install -d "${pkgdir}/opt/daqifi"
+  cp -a "${app}/." "${pkgdir}/opt/daqifi/"
+  # pacman is the only updater of this install. Velopack finds no installation here, because the
+  # app is not in an AppImage's .../usr/bin folder, so the app says it "does not update itself"
+  # and offers no update. Removing Velopack's updater (UpdateNix) also makes sure of that.
+  rm -f "${pkgdir}/opt/daqifi/UpdateNix"
+  # The extracted tree keeps the AppImage's modes; make the files root-owned and not writable
+  # by others.
+  chmod -R u+rwX,go+rX,go-w "${pkgdir}/opt/daqifi"
+
+  # The .NET app host finds its files through the symlink's target.
+  install -d "${pkgdir}/usr/bin"
+  ln -s /opt/daqifi/Daqifi.Avalonia.Desktop "${pkgdir}/usr/bin/daqifi"
+  install -Dm644 daqifi.desktop "${pkgdir}/usr/share/applications/daqifi.desktop"
+  install -Dm644 squashfs-root/Daqifi.App.png "${pkgdir}/usr/share/icons/hicolor/256x256/apps/daqifi.png"
+  install -Dm644 70-daqifi.rules "${pkgdir}/usr/lib/udev/rules.d/70-daqifi.rules"
+  install -Dm644 "LICENSE-${pkgver}" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

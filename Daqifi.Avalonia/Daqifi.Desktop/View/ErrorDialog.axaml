@@ -23,13 +23,22 @@
         project, so the DataType needs the CompileBindings beside it. Every caller hands the dialog
         an ErrorDialogViewModel through DialogService.ShowDialogAsync<ErrorDialog>.
     -->
+    <Window.Styles>
+        <Style Selector="i|Icon.alert">
+            <Setter Property="Foreground" Value="{StaticResource StatusRed}"/>
+        </Style>
+        <Style Selector="i|Icon.alert.warning">
+            <Setter Property="Foreground" Value="{StaticResource StatusAmber}"/>
+        </Style>
+    </Window.Styles>
+
     <Grid Margin="20" Background="{StaticResource Surface}"
           RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,*">
 
         <i:Icon Grid.Row="0" Grid.Column="0" Value="mdi-alert-circle-outline"
+                Classes="alert" Classes.warning="{Binding IsWarning}"
                 FontSize="40" IsVisible="{Binding !IsGoodNews}"
-                HorizontalAlignment="Center" VerticalAlignment="Top"
-                Foreground="{StaticResource StatusRed}"/>
+                HorizontalAlignment="Center" VerticalAlignment="Top"/>
 
         <!-- Issue #888: the connection-lost notice changes to good news when the board is
              connected again, so it shows the success dialog's check mark instead. -->

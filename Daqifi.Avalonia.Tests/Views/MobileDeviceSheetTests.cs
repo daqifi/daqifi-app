@@ -1,3 +1,5 @@
+using CommunityToolkit.Mvvm.Input;
+using Daqifi.Desktop.Helpers;
 using System.ComponentModel;
 using System.Reflection;
 using Daqifi.Avalonia.Services;
@@ -75,6 +77,12 @@ public sealed class MobileDeviceSheetTests : IDisposable
     {
         MobileUsbConnector.Current = _usbConnectorBefore;
         _shell.Dispose();
+        // A log to the device puts the shared manager in the SD card mode, and its end does not change
+        // that. This class starts no app host, so there is a manager only when an earlier class did.
+        if (Daqifi.Desktop.App.ServiceProvider is not null)
+        {
+            Daqifi.Desktop.Logger.LoggingManager.Instance.CurrentMode = Daqifi.Desktop.Models.LoggingMode.Stream;
+        }
         _transport.CloseStream();
         _core.Dispose();
         _transport.Dispose();
@@ -221,6 +229,25 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.Equal(MobileDeviceSheetViewModel.LogToDeviceNeedsUsbText, sheet.LogToDeviceUnavailableText);
     }
 
+    /// <summary>The sheet scrolls to the refusal when its text changes, so a second tap must change it.</summary>
+    [Fact]
+    public void A_logging_mode_that_is_refused_again_shows_the_reason_again()
+    {
+        var sheet = OpenSheet();
+        sheet.SelectLogToDeviceCommand.Execute(null);
+        var reason = sheet.LoggingModeError;
+        Assert.NotNull(reason);
+        var shown = new List<string?>();
+        sheet.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(sheet.LoggingModeError)) { shown.Add(sheet.LoggingModeError); }
+        };
+
+        sheet.SelectLogToDeviceCommand.Execute(null);
+
+        Assert.Equal([null, reason], shown);
+    }
+
     [Fact]
     public void Log_to_device_over_USB_switches_the_device_and_the_start_button()
     {
@@ -304,7 +331,7 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.False(_shell.IsStreaming);
         Assert.False(_shell.IsLoggingToDevice);
         Assert.EndsWith("Wait for the SD card operation to finish, then try again.", _shell.Status, StringComparison.Ordinal);
-        Assert.DoesNotContain(MobileShellViewModel.UnexpectedFailure, _shell.Status, StringComparison.Ordinal);
+        Assert.DoesNotContain(FailureText.Unexpected, _shell.Status, StringComparison.Ordinal);
     }
 
     /// <summary>A stop the device refuses must not show the log as stopped: the card may still be written.</summary>
@@ -348,13 +375,13 @@ public sealed class MobileDeviceSheetTests : IDisposable
     /// log, so they are refused during a run, and a caller that does not ask CanExecute is refused too.
     /// </summary>
     [Fact]
-    public void A_run_locks_the_logging_mode_the_network_apply_and_reboot()
+    public async Task A_run_locks_the_logging_mode_the_network_apply_and_reboot()
     {
         var sheet = OpenSheet(ConnectionType.Usb);
-        sheet.NetworkSsid = "Lab";
-        sheet.NetworkPassword = "password1";
+        sheet.NetworkSettings.Ssid = "Lab";
+        sheet.NetworkSettings.Password = "password1";
         Assert.True(sheet.SelectLogToDeviceCommand.CanExecute(null));
-        Assert.True(sheet.ApplyNetworkSettingsCommand.CanExecute(null));
+        Assert.True(sheet.NetworkSettings.ApplyCommand.CanExecute(null));
         Assert.True(sheet.RebootCommand.CanExecute(null));
         sheet.RebootCommand.Execute(null);
         Assert.True(sheet.IsRebootConfirmationShown);
@@ -365,19 +392,19 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.True(sheet.IsLockedByRun);
         Assert.False(sheet.SelectLogToDeviceCommand.CanExecute(null));
         Assert.False(sheet.SelectStreamToAppCommand.CanExecute(null));
-        Assert.False(sheet.ApplyNetworkSettingsCommand.CanExecute(null));
+        Assert.False(sheet.NetworkSettings.ApplyCommand.CanExecute(null));
         Assert.False(sheet.RebootCommand.CanExecute(null));
         Assert.False(sheet.ConfirmRebootCommand.CanExecute(null));
         Assert.False(sheet.IsRebootConfirmationShown);
         Assert.Equal(MobileShellViewModel.LoggingModeLockedByRunMessage, _shell.SetLoggingMode(logToDevice: true));
         Assert.Equal(DeviceMode.StreamToApp, _device.Mode);
-        Assert.Equal(MobileShellViewModel.RebootLockedByRunMessage, _shell.RebootConnectedDevice());
+        Assert.Equal(MobileShellViewModel.RebootLockedByRunMessage, await _shell.RebootConnectedDeviceAsync());
         Assert.True(_shell.IsConnected);
 
         _shell.IsLoggingToDevice = false;
 
         Assert.False(sheet.IsLockedByRun);
-        Assert.True(sheet.ApplyNetworkSettingsCommand.CanExecute(null));
+        Assert.True(sheet.NetworkSettings.ApplyCommand.CanExecute(null));
         Assert.True(sheet.RebootCommand.CanExecute(null));
     }
 
@@ -408,21 +435,21 @@ public sealed class MobileDeviceSheetTests : IDisposable
 
         var sheet = OpenSheet();
 
-        Assert.Null(sheet.NetworkSsidError);
-        Assert.Null(sheet.NetworkPasswordError);
-        Assert.False(sheet.ApplyNetworkSettingsCommand.CanExecute(null));
+        Assert.Null(sheet.NetworkSettings.SsidError);
+        Assert.Null(sheet.NetworkSettings.PasswordError);
+        Assert.False(sheet.NetworkSettings.ApplyCommand.CanExecute(null));
 
-        sheet.NetworkPassword = "short";
+        sheet.NetworkSettings.Password = "short";
 
-        Assert.Equal(WifiSettingsRule.DescribePassword("short", WifiSecurityType.WpaPskPhrase), sheet.NetworkPasswordError);
-        Assert.False(sheet.ApplyNetworkSettingsCommand.CanExecute(null));
+        Assert.Equal(WifiSettingsRule.DescribePassword("short", WifiSecurityType.WpaPskPhrase), sheet.NetworkSettings.PasswordError);
+        Assert.False(sheet.NetworkSettings.ApplyCommand.CanExecute(null));
 
         _shell.CloseDeviceSheet();
         _shell.OpenDeviceSheetCommand.Execute(null);
         var reopened = Assert.IsType<MobileDeviceSheetViewModel>(_shell.DeviceSheet);
 
-        Assert.Null(reopened.NetworkPasswordError);
-        Assert.False(reopened.ApplyNetworkSettingsCommand.CanExecute(null));
+        Assert.Null(reopened.NetworkSettings.PasswordError);
+        Assert.False(reopened.NetworkSettings.ApplyCommand.CanExecute(null));
     }
 
     /// <summary>Item 3: the desktop's rule (#700) disables APPLY and names the problem as it is typed.</summary>
@@ -430,23 +457,23 @@ public sealed class MobileDeviceSheetTests : IDisposable
     public void The_network_boxes_check_the_values_as_they_are_typed()
     {
         var sheet = OpenSheet();
-        sheet.NetworkSecurityType = WifiSecurityType.WpaPskPhrase;
-        sheet.NetworkSsid = "Sam’s iPhone";
-        sheet.NetworkPassword = "short";
+        sheet.NetworkSettings.SecurityType = WifiSecurityType.WpaPskPhrase;
+        sheet.NetworkSettings.Ssid = "Sam’s iPhone";
+        sheet.NetworkSettings.Password = "short";
 
-        Assert.Equal(WifiSettingsRule.DescribeSsid("Sam’s iPhone"), sheet.NetworkSsidError);
-        Assert.Equal(WifiSettingsRule.DescribePassword("short", WifiSecurityType.WpaPskPhrase), sheet.NetworkPasswordError);
-        Assert.False(sheet.ApplyNetworkSettingsCommand.CanExecute(null));
+        Assert.Equal(WifiSettingsRule.DescribeSsid("Sam’s iPhone"), sheet.NetworkSettings.SsidError);
+        Assert.Equal(WifiSettingsRule.DescribePassword("short", WifiSecurityType.WpaPskPhrase), sheet.NetworkSettings.PasswordError);
+        Assert.False(sheet.NetworkSettings.ApplyCommand.CanExecute(null));
         Assert.Equal("Sam’s iPhone", _device.NetworkConfiguration.Ssid);
 
-        sheet.NetworkSsid = "Lab";
-        sheet.NetworkSecurityType = WifiSecurityType.None;
+        sheet.NetworkSettings.Ssid = "Lab";
+        sheet.NetworkSettings.SecurityType = WifiSecurityType.None;
 
-        Assert.Null(sheet.NetworkSsidError);
-        Assert.Null(sheet.NetworkPasswordError);
-        Assert.True(sheet.ApplyNetworkSettingsCommand.CanExecute(null));
+        Assert.Null(sheet.NetworkSettings.SsidError);
+        Assert.Null(sheet.NetworkSettings.PasswordError);
+        Assert.True(sheet.NetworkSettings.ApplyCommand.CanExecute(null));
 
-        sheet.NetworkMode = WifiMode.SelfHosted;
+        sheet.NetworkSettings.Mode = WifiMode.SelfHosted;
         Assert.Equal(WifiMode.SelfHosted, _device.NetworkConfiguration.Mode);
     }
 
@@ -454,14 +481,14 @@ public sealed class MobileDeviceSheetTests : IDisposable
     public async Task Apply_during_a_run_is_refused_with_the_desktop_sentence()
     {
         var sheet = OpenSheet();
-        sheet.NetworkSsid = "Lab";
-        sheet.NetworkSecurityType = WifiSecurityType.None;
+        sheet.NetworkSettings.Ssid = "Lab";
+        sheet.NetworkSettings.SecurityType = WifiSecurityType.None;
         _shell.IsLoggingToDevice = true;
 
-        await sheet.ApplyNetworkSettingsCommand.ExecuteAsync(null);
+        await sheet.NetworkSettings.ApplyCommand.ExecuteAsync(null);
 
-        Assert.Equal(DaqifiViewModel.NetworkSettingsLockedByRunMessage, sheet.NetworkSettingsError);
-        Assert.False(sheet.NetworkSettingsApplied);
+        Assert.Equal(NetworkSettingsEditor.LockedByRunMessage, sheet.NetworkSettings.Error);
+        Assert.False(sheet.NetworkSettings.Applied);
     }
 
     /// <summary>
@@ -472,17 +499,17 @@ public sealed class MobileDeviceSheetTests : IDisposable
     private (Task Apply, TaskCompletionSource<string?> Release) StartHeldApply(
         MobileDeviceSheetViewModel sheet, Action<string?> sentSsid)
     {
-        sheet.NetworkMode = WifiMode.ExistingNetwork;
-        sheet.NetworkSecurityType = WifiSecurityType.None;
-        sheet.NetworkSsid = "FirstNetwork";
+        sheet.NetworkSettings.Mode = WifiMode.ExistingNetwork;
+        sheet.NetworkSettings.SecurityType = WifiSecurityType.None;
+        sheet.NetworkSettings.Ssid = "FirstNetwork";
         var release = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        sheet.ApplyNetworkConfiguration = () =>
+        sheet.NetworkSettings.Send = _ =>
         {
             sentSsid(_device.NetworkConfiguration.Ssid);
             return release.Task;
         };
-        var apply = sheet.ApplyNetworkSettingsCommand.ExecuteAsync(null);
-        Assert.True(sheet.IsApplyingNetworkSettings);
+        var apply = sheet.NetworkSettings.ApplyCommand.ExecuteAsync(null);
+        Assert.True(sheet.NetworkSettings.IsApplying);
         return (apply, release);
     }
 
@@ -498,9 +525,9 @@ public sealed class MobileDeviceSheetTests : IDisposable
         string? sent = null;
         var (apply, release) = StartHeldApply(sheet, ssid => sent = ssid);
 
-        sheet.NetworkSsid = "SecondNetwork";
-        sheet.NetworkMode = WifiMode.SelfHosted;
-        Assert.Equal("FirstNetwork", sheet.NetworkSsid);
+        sheet.NetworkSettings.Ssid = "SecondNetwork";
+        sheet.NetworkSettings.Mode = WifiMode.SelfHosted;
+        Assert.Equal("FirstNetwork", sheet.NetworkSettings.Ssid);
         Assert.Equal("FirstNetwork", _device.NetworkConfiguration.Ssid);
         Assert.Equal(WifiMode.ExistingNetwork, _device.NetworkConfiguration.Mode);
 
@@ -508,13 +535,13 @@ public sealed class MobileDeviceSheetTests : IDisposable
         await apply;
 
         Assert.Equal("FirstNetwork", sent);
-        Assert.True(sheet.NetworkSettingsApplied);
-        Assert.Null(sheet.NetworkSettingsError);
-        Assert.False(sheet.IsApplyingNetworkSettings);
+        Assert.True(sheet.NetworkSettings.Applied);
+        Assert.Null(sheet.NetworkSettings.Error);
+        Assert.False(sheet.NetworkSettings.IsApplying);
 
-        sheet.NetworkSsid = "SecondNetwork";
+        sheet.NetworkSettings.Ssid = "SecondNetwork";
         Assert.Equal("SecondNetwork", _device.NetworkConfiguration.Ssid);
-        Assert.False(sheet.NetworkSettingsApplied);
+        Assert.False(sheet.NetworkSettings.Applied);
     }
 
     /// <summary>
@@ -531,8 +558,8 @@ public sealed class MobileDeviceSheetTests : IDisposable
         release.SetResult(null);
         await apply;
 
-        Assert.False(sheet.NetworkSettingsApplied);
-        Assert.Equal(MobileDeviceSheetViewModel.NetworkSettingsChangedDuringApplyText, sheet.NetworkSettingsError);
+        Assert.False(sheet.NetworkSettings.Applied);
+        Assert.Equal(NetworkSettingsEditor.ChangedDuringApplyText, sheet.NetworkSettings.Error);
     }
 
     /// <summary>Item 5: REBOOT asks first, then sends the reboot and lets go of the device.</summary>
@@ -548,7 +575,9 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.True(_shell.IsConnected);
 
         sheet.RebootCommand.Execute(null);
-        sheet.ConfirmRebootCommand.Execute(null);
+        await ((IAsyncRelayCommand)sheet.ConfirmRebootCommand).ExecuteAsync(null);
+        // This device does not say whether it streams, so the sheet asks once more.
+        await ((IAsyncRelayCommand)sheet.ConfirmRebootCommand).ExecuteAsync(null);
 
         Assert.False(_shell.IsConnected);
         Assert.False(_shell.IsDeviceSheetOpen);
@@ -564,6 +593,6 @@ public sealed class MobileDeviceSheetTests : IDisposable
     {
         public bool IsDeviceAttached => false;
 
-        public Task<UsbConnectResult> ConnectAsync() => Task.FromResult(new UsbConnectResult(null, "stub"));
+        public Task<UsbConnectResult> ConnectAsync(Func<TakeOverQuestion, CancellationToken, Task<bool>> askToTakeOver) => Task.FromResult(new UsbConnectResult(null, "stub"));
     }
 }

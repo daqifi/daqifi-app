@@ -49,6 +49,14 @@ public partial class MessageDialog : Window
         var cancel = this.FindControl<Button>("CancelButton")!;
         cancel.IsVisible =
             button is MessageBoxButton.OKCancel or MessageBoxButton.YesNoCancel;
+        if (button is MessageBoxButton.OKCancel)
+        {
+            // A question before an action, for example "Stop and Quit". Return gives the safe answer, as
+            // in the questions of the panes, also when a key is still down as the dialog opens.
+            ok.IsDefault = false;
+            cancel.IsDefault = true;
+            Opened += (_, _) => cancel.Focus();
+        }
         this.FindControl<Button>("YesButton")!.IsVisible =
             button is MessageBoxButton.YesNo or MessageBoxButton.YesNoCancel;
         this.FindControl<Button>("NoButton")!.IsVisible =

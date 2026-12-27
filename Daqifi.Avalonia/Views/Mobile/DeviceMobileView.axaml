@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:view="using:Daqifi.Desktop.View"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
              x:Class="Daqifi.Avalonia.Views.Mobile.DeviceMobileView"
              x:DataType="mobile:MobileDeviceSheetViewModel"
@@ -39,6 +40,9 @@
       <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}" />
       <Setter Property="Foreground" Value="{DynamicResource StatusRed}" />
       <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBlock.success">
+      <Setter Property="Foreground" Value="{DynamicResource StatusGreen}" />
     </Style>
     <Style Selector="Border.card">
       <Setter Property="Background" Value="{DynamicResource SurfaceRaised}" />
@@ -124,8 +128,8 @@
                 <TextBlock Text="{Binding WifiModuleVersionText}" Classes="infoValue mono" />
               </StackPanel>
             </Grid>
-            <TextBlock Text="{Binding WifiStatusText}" Classes="hint"
-                       IsVisible="{Binding WifiStatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock Text="{Binding WifiStatus.Text}" Classes="hint"
+                       IsVisible="{Binding WifiStatus.Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <!-- Item 4 of #628 (firmware update on the phone) waits for a product decision. -->
             <TextBlock Classes="hint"
                        Text="To update the firmware, connect the device to the DAQiFi desktop app over USB." />
@@ -156,7 +160,7 @@
                        Text="{Binding LogToDeviceUnavailableText}" />
             <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"
                        Text="Stop streaming to change the logging mode." />
-            <TextBlock Classes="error" Text="{Binding LoggingModeError}"
+            <TextBlock x:Name="LoggingModeAnswer" Classes="error" Text="{Binding LoggingModeError}"
                        IsVisible="{Binding LoggingModeError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
         </Border>
@@ -171,8 +175,8 @@
             <ComboBox HorizontalAlignment="Stretch" MinHeight="44"
                       AutomationProperties.Name="Wi-Fi mode"
                       ItemsSource="{Binding NetworkModes}"
-                      SelectedItem="{Binding NetworkMode}"
-                      IsEnabled="{Binding !IsApplyingNetworkSettings}">
+                      SelectedItem="{Binding NetworkSettings.Mode}"
+                      IsEnabled="{Binding !NetworkSettings.IsApplying}">
               <ComboBox.ItemTemplate>
                 <DataTemplate>
                   <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}" />
@@ -183,8 +187,8 @@
             <ComboBox HorizontalAlignment="Stretch" MinHeight="44"
                       AutomationProperties.Name="Wi-Fi security"
                       ItemsSource="{Binding SecurityTypes}"
-                      SelectedItem="{Binding NetworkSecurityType}"
-                      IsEnabled="{Binding !IsApplyingNetworkSettings}">
+                      SelectedItem="{Binding NetworkSettings.SecurityType}"
+                      IsEnabled="{Binding !NetworkSettings.IsApplying}">
               <ComboBox.ItemTemplate>
                 <DataTemplate>
                   <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}" />
@@ -192,22 +196,24 @@
               </ComboBox.ItemTemplate>
             </ComboBox>
             <TextBlock Text="SSID" Classes="infoLabel" Margin="0,6,0,0" />
-            <TextBox MinHeight="44" AutomationProperties.Name="WiFi network name (SSID)"
+            <TextBox MinHeight="44" x:Name="NetworkSsid" AutomationProperties.Name="WiFi network name (SSID)"
                      FontSize="{DynamicResource FontSizeBody}"
-                     Text="{Binding NetworkSsid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                     IsEnabled="{Binding !IsApplyingNetworkSettings}" />
-            <TextBlock Classes="error" Text="{Binding NetworkSsidError}"
-                       IsVisible="{Binding NetworkSsidError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                     Text="{Binding NetworkSettings.Ssid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                     IsEnabled="{Binding !NetworkSettings.IsApplying}" />
+            <TextBlock Classes="error" Text="{Binding NetworkSettings.SsidError}"
+                       IsVisible="{Binding NetworkSettings.SsidError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <TextBlock Classes="hint" Text="{Binding NetworkSettings.SsidNote}"
+                       IsVisible="{Binding NetworkSettings.SsidNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Text="PASSWORD" Classes="infoLabel" Margin="0,6,0,0" />
             <!-- Masked (review of PR #950): the sheet also opens just to read the device
                  information, and a screen recording must not show the WiFi passphrase. -->
-            <TextBox MinHeight="44" AutomationProperties.Name="WiFi password"
+            <TextBox MinHeight="44" x:Name="NetworkPassword" AutomationProperties.Name="WiFi password"
                      PasswordChar="•"
                      FontSize="{DynamicResource FontSizeBody}"
-                     Text="{Binding NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                     IsEnabled="{Binding !IsApplyingNetworkSettings}" />
-            <TextBlock Classes="error" Text="{Binding NetworkPasswordError}"
-                       IsVisible="{Binding NetworkPasswordError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                     Text="{Binding NetworkSettings.Password, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                     IsEnabled="{Binding NetworkSettings.CanEditPassword}" />
+            <TextBlock Classes="error" Text="{Binding NetworkSettings.PasswordError}"
+                       IsVisible="{Binding NetworkSettings.PasswordError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Classes="hint" IsVisible="{Binding !Tile.IsUsb}" Margin="0,4,0,0"
                        Text="The device restarts its WiFi with the new settings, so the app loses this connection." />
             <Button Theme="{StaticResource AccentPillButton}"
@@ -215,16 +221,31 @@
                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                     MinHeight="44" Margin="0,6,0,0"
                     FontSize="{DynamicResource FontSizeSmall}"
-                    Command="{Binding ApplyNetworkSettingsCommand}" />
+                    Command="{Binding NetworkSettings.ApplyCommand}" />
+            <TextBlock Classes="hint" Text="{Binding NetworkSettings.ApplyHint}"
+                       IsVisible="{Binding NetworkSettings.ApplyHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"
                        Text="Stop streaming to change the network settings." />
-            <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding NetworkSettingsApplied}">
+            <TextBlock x:Name="NetworkApplying" Classes="hint" IsVisible="{Binding NetworkSettings.IsApplying}"
+                       Text="The device restarts its WiFi now. This takes a few seconds." />
+            <TextBlock x:Name="NetworkNote" Classes="hint" Text="{Binding WifiStatus.ApplyNote}"
+                       IsVisible="{Binding WifiStatus.ApplyNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <StackPanel x:Name="NetworkApplied" Orientation="Horizontal" Spacing="6" IsVisible="{Binding NetworkSettings.Applied}">
               <i:Icon Value="mdi-check-circle-outline" FontSize="16" Foreground="{DynamicResource StatusGreen}" />
               <TextBlock Text="Settings applied" FontSize="{DynamicResource FontSizeCaption}"
                          Foreground="{DynamicResource StatusGreen}" VerticalAlignment="Center" />
             </StackPanel>
-            <TextBlock Classes="error" Text="{Binding NetworkSettingsError}"
-                       IsVisible="{Binding NetworkSettingsError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <!-- After an apply over USB: the device joins the network, and then the result (#1457). -->
+            <Grid x:Name="NetworkJoin" ColumnDefinitions="Auto,*"
+                  IsVisible="{Binding WifiStatus.JoinText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+              <i:Icon Value="mdi-check-circle-outline" FontSize="16" Foreground="{DynamicResource StatusGreen}"
+                      VerticalAlignment="Top" Margin="0,0,6,0" IsVisible="{Binding WifiStatus.IsJoinConfirmed}" />
+              <TextBlock Grid.Column="1" x:Name="NetworkJoinText" Classes="hint" Classes.error="{Binding WifiStatus.IsJoinFailed}"
+                         Classes.success="{Binding WifiStatus.IsJoinConfirmed}"
+                         Text="{Binding WifiStatus.JoinText}" />
+            </Grid>
+            <TextBlock x:Name="NetworkAnswer" Classes="error" Text="{Binding NetworkSettings.Error}"
+                       IsVisible="{Binding NetworkSettings.Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
         </Border>
 
@@ -232,18 +253,15 @@
         <Border Classes="card">
           <StackPanel Spacing="10">
             <TextBlock Text="ACTIONS" Classes="sectionLabel" />
-            <Button Theme="{StaticResource PillButton}" Content="Reboot"
-                    HorizontalAlignment="Left" MinHeight="44" Padding="24,0"
-                    FontSize="{DynamicResource FontSizeSmall}"
-                    AutomationProperties.Name="Reboot"
-                    IsVisible="{Binding !IsRebootConfirmationShown}"
-                    Command="{Binding RebootCommand}" />
-            <StackPanel Spacing="10" IsVisible="{Binding IsRebootConfirmationShown}">
+            <!-- The question is before the button, so that it opens before the button goes away and it
+                 can give the focus back to the button. -->
+            <StackPanel x:Name="RebootQuestion" Spacing="10" IsVisible="{Binding IsRebootConfirmationShown}"
+                        view:BusyCover.IsQuestion="True">
               <TextBlock FontSize="{DynamicResource FontSizeBody}" Foreground="{DynamicResource TextPrimary}"
                          TextWrapping="Wrap"
-                         Text="Reboot the device? The app disconnects from it. Connect again when it has restarted." />
+                         Text="{Binding RebootQuestion}" />
               <StackPanel Orientation="Horizontal" Spacing="10">
-                <Button Theme="{StaticResource PillButton}" Content="Cancel"
+                <Button Theme="{StaticResource PillButton}" Content="Cancel" IsCancel="True"
                         MinHeight="44" Padding="24,0" FontSize="{DynamicResource FontSizeSmall}"
                         Command="{Binding CancelRebootCommand}" />
                 <Button Theme="{StaticResource DangerPillButton}" Content="Reboot"
@@ -252,9 +270,15 @@
                         Command="{Binding ConfirmRebootCommand}" />
               </StackPanel>
             </StackPanel>
+            <Button Theme="{StaticResource PillButton}" Content="Reboot"
+                    HorizontalAlignment="Left" MinHeight="44" Padding="24,0"
+                    FontSize="{DynamicResource FontSizeSmall}"
+                    AutomationProperties.Name="Reboot"
+                    IsVisible="{Binding !IsRebootConfirmationShown}"
+                    Command="{Binding RebootCommand}" />
             <TextBlock Classes="hint" IsVisible="{Binding IsLockedByRun}"
                        Text="Stop streaming to reboot the device." />
-            <TextBlock Classes="error" Text="{Binding RebootError}"
+            <TextBlock x:Name="RebootAnswer" Classes="error" Text="{Binding RebootError}"
                        IsVisible="{Binding RebootError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
         </Border>

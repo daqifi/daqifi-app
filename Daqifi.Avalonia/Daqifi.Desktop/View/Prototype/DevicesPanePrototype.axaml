@@ -1,10 +1,12 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
+             xmlns:view="using:Daqifi.Desktop.View"
              xmlns:device="using:Daqifi.Desktop.Device"
              xmlns:networkDataModel="using:Daqifi.Core.Device.Network"
              xmlns:sdCard="using:Daqifi.Core.Device.SdCard"
              xmlns:conv="using:Daqifi.Desktop.Converters"
+             xmlns:views="using:Daqifi.Avalonia.Views"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:ia="using:Avalonia.Xaml.Interactivity"
              xmlns:iac="using:Avalonia.Xaml.Interactions.Core"
@@ -147,6 +149,14 @@
             <Setter Property="Padding" Value="10,0"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="ItemContainerTheme" Value="{StaticResource DrawerComboBoxItem}"/>
+            <!-- As a disabled Border.drawerTextField (#1151): the box dims, without Fluent's grey fill. -->
+            <Style Selector="^:disabled">
+                <Setter Property="Opacity" Value="0.4"/>
+                <Style Selector="^ /template/ Border#Background">
+                    <Setter Property="Background" Value="{DynamicResource Surface}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource BorderDim}"/>
+                </Style>
+            </Style>
         </ControlTheme>
 
         <!-- Segmented toggle (shared shape with MainWindow's AppSettings.SegmentedToggle) -->
@@ -237,14 +247,18 @@
                     <Rectangle Grid.Column="0" Fill="{Binding StripeBrush}"/>
                     <Grid Grid.Column="1" Margin="14,12,12,12" RowDefinitions="Auto,*,Auto">
 
-                        <!-- Name + UPDATING pill + connection chip -->
+                        <!-- Name + UPDATING pill + connection chip. A long name has an ellipsis, but
+                             not the part of the serial that tells two boards with one name apart; the
+                             tooltip shows it in full (#1429). -->
                         <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto">
-                            <TextBlock Grid.Column="0"
-                                       Text="{Binding Name}"
-                                       FontFamily="{DynamicResource MonoFontFamily}"
-                                       FontSize="18"
-                                       FontWeight="Medium"
-                                       Foreground="{DynamicResource TextPrimary}"/>
+                            <views:DeviceNameText Grid.Column="0"
+                                       Label="{Binding Label}"
+                                       TextElement.FontFamily="{DynamicResource MonoFontFamily}"
+                                       TextElement.FontSize="18"
+                                       TextElement.FontWeight="Medium"
+                                       TextElement.Foreground="{DynamicResource TextPrimary}"
+                                       ToolTip.Tip="{Binding Name}"
+                                       Margin="0,0,8,0"/>
                             <!-- Visible only while a firmware update runs on this device (issue #570).
                                  An Auto column with a hidden child has no width, so the chip does
                                  not move when the pill is hidden. -->
@@ -344,7 +358,7 @@
                                            Foreground="{DynamicResource StatusAmber}"/>
                             </Border>
 
-                            <Button AutomationProperties.Name="Device settings" Grid.Column="2"
+                            <Button AutomationProperties.Name="{Binding Name, StringFormat='Device settings, {0}'}" Grid.Column="2"
                                     Width="22" Height="22"
                                     Theme="{StaticResource TileGearButton}"
                                     ToolTip.Tip="Device settings"
@@ -521,6 +535,7 @@
                                                  FontFamily="{DynamicResource MonoFontFamily}"
                                                  FontSize="20"
                                                  FontWeight="Medium"
+                                                 TextWrapping="Wrap"
                                                  Foreground="{DynamicResource TextPrimary}"/>
                         </StackPanel>
                         <Button AutomationProperties.Name="Close" Grid.Column="2"
@@ -655,6 +670,15 @@
                                     ToolTip.Tip="{Binding DeviceActionsToolTip}"
                                     ToolTip.ShowOnDisabled="True"
                                     Command="{Binding Shell.SetFriendlyNameCommand}"/>
+                            <!-- The device refuses a new name while it streams. Same shape as the hint
+                                 under APPLY. -->
+                            <TextBlock Text="Stop streaming to save the name."
+                                       IsVisible="{Binding Shell.IsDeviceSetupLockedByRun}"
+                                       HorizontalAlignment="Right"
+                                       FontSize="11"
+                                       Margin="0,4,0,0"
+                                       Foreground="{DynamicResource TextSecondary}"
+                                       TextWrapping="Wrap"/>
 
                             <StackPanel Orientation="Horizontal"
                                         Margin="0,10,0,0"
@@ -760,11 +784,13 @@
                                         Classes="drawerTextField"
                                         Width="80"
                                         Margin="0,0,10,0">
-                                    <TextBox Text="{Binding FrequencyHz, Delay=500}"
+                                    <TextBox x:Name="FrequencyBox"
+                                             Text="{Binding FrequencyHz, Delay=500}"
                                              AutomationProperties.Name="Sampling frequency in hertz"
                                              Classes="drawerTextBox"
                                              TextAlignment="Center"
-                                             FontSize="16"/>
+                                             FontSize="16"
+                                             views:KeptNumber.ShowOnLeave="True"/>
                                 </Border>
                                 <Slider AutomationProperties.Name="Sampling frequency" Grid.Column="1"
                                         x:Name="FrequencySlider"
@@ -786,8 +812,10 @@
                             <StackPanel IsVisible="{Binding Shell.IsLogToDeviceMode}">
                                 <TextBlock Text="DATA FORMAT" Classes="infoLabel" Margin="0,16,0,6"/>
                                 <!-- divergence: ObjectDataProvider Enum.GetValues → inline enum items -->
-                                <ComboBox AutomationProperties.Name="Data format" Theme="{StaticResource DrawerComboBox}"
+                                <!-- Disabled during a log: a device takes the format only when its log starts. -->
+                                <view:DrawerComboBox AutomationProperties.Name="Data format" Theme="{StaticResource DrawerComboBox}"
                                           AutomationProperties.AutomationId="SdCardFormatSelector"
+                                          IsEnabled="{Binding !Shell.IsLogging}"
                                           SelectedItem="{Binding Shell.SelectedSdCardLogFormat, Mode=TwoWay}">
                                     <!-- User names, not the Core enum names (issue #1226). -->
                                     <ComboBox.ItemTemplate>
@@ -798,7 +826,13 @@
                                     <sdCard:SdCardLogFormat>Protobuf</sdCard:SdCardLogFormat>
                                     <sdCard:SdCardLogFormat>Json</sdCard:SdCardLogFormat>
                                     <sdCard:SdCardLogFormat>Csv</sdCard:SdCardLogFormat>
-                                </ComboBox>
+                                </view:DrawerComboBox>
+                                <TextBlock Text="Stop recording to change the format."
+                                           IsVisible="{Binding Shell.IsLogging}"
+                                           FontSize="11"
+                                           Margin="0,4,0,0"
+                                           Foreground="{DynamicResource TextSecondary}"
+                                           TextWrapping="Wrap"/>
                             </StackPanel>
 
                             <!-- NETWORK. Named so the WiFi-settings notification can scroll to it (issue #644). -->
@@ -807,18 +841,38 @@
                                        Classes="sectionLabel drawerSectionLabel"/>
 
                             <!-- What the WiFi does now, not the stored settings below (issue #775). -->
-                            <TextBlock Text="{Binding WifiStatusText}"
-                                       AutomationProperties.AutomationId="WifiStatusText"
-                                       IsVisible="{Binding WifiStatusText, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                       Foreground="{DynamicResource TextPrimary}"
-                                       FontSize="12"
-                                       TextWrapping="Wrap"
-                                       Margin="0,0,0,12"/>
+                            <Grid ColumnDefinitions="Auto,*"
+                                  Margin="0,0,0,12"
+                                  IsVisible="{Binding WifiStatus.Text, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                <!-- The device joined the network of the last apply, and the app found it there. -->
+                                <i:Icon Value="mdi-check-circle-outline"
+                                        FontSize="14"
+                                        Foreground="{DynamicResource StatusGreen}"
+                                        VerticalAlignment="Top"
+                                        Margin="0,1,6,0"
+                                        IsVisible="{Binding WifiStatus.IsJoinConfirmed}"/>
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding WifiStatus.Text}"
+                                           AutomationProperties.AutomationId="WifiStatusText"
+                                           Classes.found="{Binding WifiStatus.IsJoinConfirmed}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap">
+                                    <TextBlock.Styles>
+                                        <Style Selector="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+                                        </Style>
+                                        <Style Selector="TextBlock.found">
+                                            <Setter Property="Foreground" Value="{DynamicResource StatusGreen}"/>
+                                        </Style>
+                                    </TextBlock.Styles>
+                                </TextBlock>
+                            </Grid>
 
                             <TextBlock Text="MODE" Classes="infoLabel" Margin="0,0,0,6"/>
                             <!-- divergence: ObjectDataProvider Enum.GetValues → inline enum items -->
-                            <ComboBox AutomationProperties.Name="Wi-Fi mode" Theme="{StaticResource DrawerComboBox}"
-                                      SelectedItem="{Binding SelectedDevice.NetworkConfiguration.Mode}">
+                            <view:DrawerComboBox AutomationProperties.Name="Wi-Fi mode" Theme="{StaticResource DrawerComboBox}"
+                                      SelectedItem="{Binding Shell.NetworkSettings.Mode}"
+                                      IsEnabled="{Binding !Shell.NetworkSettings.IsApplying}">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}"/>
@@ -826,12 +880,13 @@
                                 </ComboBox.ItemTemplate>
                                 <networkDataModel:WifiMode>ExistingNetwork</networkDataModel:WifiMode>
                                 <networkDataModel:WifiMode>SelfHosted</networkDataModel:WifiMode>
-                            </ComboBox>
+                            </view:DrawerComboBox>
 
                             <TextBlock Text="SECURITY" Classes="infoLabel" Margin="0,14,0,6"/>
                             <!-- divergence: ObjectDataProvider Enum.GetValues → inline enum items -->
-                            <ComboBox AutomationProperties.Name="Wi-Fi security" Theme="{StaticResource DrawerComboBox}"
-                                      SelectedItem="{Binding Shell.NetworkSecurityType}">
+                            <view:DrawerComboBox AutomationProperties.Name="Wi-Fi security" Theme="{StaticResource DrawerComboBox}"
+                                      SelectedItem="{Binding Shell.NetworkSettings.SecurityType}"
+                                      IsEnabled="{Binding !Shell.NetworkSettings.IsApplying}">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}"/>
@@ -839,27 +894,27 @@
                                 </ComboBox.ItemTemplate>
                                 <networkDataModel:WifiSecurityType>None</networkDataModel:WifiSecurityType>
                                 <networkDataModel:WifiSecurityType>WpaPskPhrase</networkDataModel:WifiSecurityType>
-                            </ComboBox>
+                            </view:DrawerComboBox>
 
-                            <!-- SECURITY, SSID and PASSWORD go through the shell, which checks them as they are
+                            <!-- The boxes go through NetworkSettingsEditor, which checks them as they are
                                  typed: APPLY stays disabled, and the line below the box says why, while the
                                  device cannot take a value as typed (issue #700). The line shows only after
                                  an edit, so the drawer does not open on an error (#985). -->
                             <TextBlock Text="SSID" Classes="infoLabel" Margin="0,14,0,6"/>
-                            <Border Classes="drawerTextField">
+                            <Border Classes="drawerTextField" IsEnabled="{Binding !Shell.NetworkSettings.IsApplying}">
                                 <TextBox Classes="drawerTextBox"
                                          AutomationProperties.Name="WiFi network name (SSID)"
-                                         Text="{Binding Shell.NetworkSsid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                         Text="{Binding Shell.NetworkSettings.Ssid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                             </Border>
                             <StackPanel Orientation="Horizontal"
                                         Margin="0,6,0,0"
-                                        IsVisible="{Binding Shell.NetworkSsidError, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                        IsVisible="{Binding Shell.NetworkSettings.SsidError, Converter={x:Static ObjectConverters.IsNotNull}}">
                                 <i:Icon Value="mdi-alert-circle-outline"
                                         FontSize="12"
                                         Foreground="{DynamicResource StatusRed}"
                                         VerticalAlignment="Top"
                                         Margin="0,2,6,0"/>
-                                <TextBlock Text="{Binding Shell.NetworkSsidError}"
+                                <TextBlock Text="{Binding Shell.NetworkSettings.SsidError}"
                                            AutomationProperties.AutomationId="NetworkSsidError"
                                            Foreground="{DynamicResource StatusRed}"
                                            FontSize="11"
@@ -868,24 +923,31 @@
                                            VerticalAlignment="Center"/>
                             </StackPanel>
 
+                            <TextBlock Text="{Binding Shell.NetworkSettings.SsidNote}"
+                                       IsVisible="{Binding Shell.NetworkSettings.SsidNote, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                       FontSize="11"
+                                       Margin="0,6,0,0"
+                                       Foreground="{DynamicResource TextSecondary}"
+                                       TextWrapping="Wrap"/>
+
                             <TextBlock Text="PASSWORD" Classes="infoLabel" Margin="0,14,0,6"/>
-                            <Border Classes="drawerTextField">
+                            <Border Classes="drawerTextField" IsEnabled="{Binding Shell.NetworkSettings.CanEditPassword}">
                                 <!-- Masked, as on the phone (#985): a screen recording must not show the
                                      WiFi password. -->
                                 <TextBox Classes="drawerTextBox"
                                          AutomationProperties.Name="WiFi password"
                                          PasswordChar="•"
-                                         Text="{Binding Shell.NetworkPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                         Text="{Binding Shell.NetworkSettings.Password, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                             </Border>
                             <StackPanel Orientation="Horizontal"
                                         Margin="0,6,0,0"
-                                        IsVisible="{Binding Shell.NetworkPasswordError, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                        IsVisible="{Binding Shell.NetworkSettings.PasswordError, Converter={x:Static ObjectConverters.IsNotNull}}">
                                 <i:Icon Value="mdi-alert-circle-outline"
                                         FontSize="12"
                                         Foreground="{DynamicResource StatusRed}"
                                         VerticalAlignment="Top"
                                         Margin="0,2,6,0"/>
-                                <TextBlock Text="{Binding Shell.NetworkPasswordError}"
+                                <TextBlock Text="{Binding Shell.NetworkSettings.PasswordError}"
                                            AutomationProperties.AutomationId="NetworkPasswordError"
                                            Foreground="{DynamicResource StatusRed}"
                                            FontSize="11"
@@ -894,6 +956,12 @@
                                            VerticalAlignment="Center"/>
                             </StackPanel>
 
+                            <TextBlock Text="The device restarts its WiFi with the new settings, so the app loses this connection."
+                                       IsVisible="{Binding !SelectedTile.IsUsb}"
+                                       FontSize="11"
+                                       Margin="0,10,0,0"
+                                       Foreground="{DynamicResource TextSecondary}"
+                                       TextWrapping="Wrap"/>
                             <Button Theme="{StaticResource AccentPillButton}"
                                     Content="APPLY NETWORK SETTINGS"
                                     HorizontalAlignment="Right"
@@ -901,7 +969,13 @@
                                     AutomationProperties.AutomationId="ApplyNetworkSettingsButton"
                                     ToolTip.Tip="{Binding DeviceActionsToolTip}"
                                     ToolTip.ShowOnDisabled="True"
-                                    Command="{Binding Shell.UpdateNetworkConfigurationCommand}"/>
+                                    Command="{Binding Shell.NetworkSettings.ApplyCommand}"/>
+                            <TextBlock Text="{Binding Shell.NetworkSettings.ApplyHint}"
+                                       IsVisible="{Binding Shell.NetworkSettings.ApplyHint, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                       FontSize="11"
+                                       Margin="0,4,0,0"
+                                       Foreground="{DynamicResource TextSecondary}"
+                                       TextWrapping="Wrap"/>
                             <!-- Issue #699: APPLY stops the device's stream, so it is disabled during a run.
                                  Same shape as the FREQUENCY hint. -->
                             <TextBlock Text="Stop streaming to change the network settings."
@@ -912,9 +986,22 @@
                                        Foreground="{DynamicResource TextSecondary}"
                                        TextWrapping="Wrap"/>
 
+                            <TextBlock Text="The device restarts its WiFi now. This takes a few seconds."
+                                       IsVisible="{Binding Shell.NetworkSettings.IsApplying}"
+                                       FontSize="11"
+                                       Margin="0,10,0,0"
+                                       Foreground="{DynamicResource TextSecondary}"
+                                       TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding WifiStatus.ApplyNote}"
+                                       IsVisible="{Binding WifiStatus.ApplyNote, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                       FontSize="11"
+                                       Margin="0,10,0,0"
+                                       Foreground="{DynamicResource TextPrimary}"
+                                       TextWrapping="Wrap"/>
+
                             <StackPanel Orientation="Horizontal"
                                         Margin="0,10,0,0"
-                                        IsVisible="{Binding Shell.NetworkSettingsApplied}">
+                                        IsVisible="{Binding Shell.NetworkSettings.Applied}">
                                 <i:Icon Value="mdi-check-circle-outline"
                                         FontSize="12"
                                         Foreground="{DynamicResource StatusGreen}"
@@ -928,13 +1015,13 @@
 
                             <StackPanel Orientation="Horizontal"
                                         Margin="0,10,0,0"
-                                        IsVisible="{Binding Shell.HasNetworkSettingsError}">
+                                        IsVisible="{Binding Shell.NetworkSettings.Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                                 <i:Icon Value="mdi-alert-circle-outline"
                                         FontSize="12"
                                         Foreground="{DynamicResource StatusRed}"
                                         VerticalAlignment="Top"
                                         Margin="0,2,6,0"/>
-                                <TextBlock Text="{Binding Shell.NetworkSettingsError}"
+                                <TextBlock Text="{Binding Shell.NetworkSettings.Error}"
                                            Foreground="{DynamicResource StatusRed}"
                                            FontSize="11"
                                            TextWrapping="Wrap"
@@ -977,8 +1064,11 @@
                                                TextWrapping="Wrap"
                                                VerticalAlignment="Center"/>
                                 </StackPanel>
+                                <!-- Tag, not NavigateUri: with it the button opens the address itself, and says
+                                     nothing when it cannot (#1417). -->
                                 <HyperlinkButton Content="{Binding FirmwareReleaseNotesText}"
-                                                 NavigateUri="{Binding FirmwareReleaseNotesUri}"
+                                                 Tag="{Binding FirmwareReleaseNotesUri}"
+                                                 Click="OnFirmwareReleaseNotesClick"
                                                  IsVisible="{Binding FirmwareReleaseNotesUri, Converter={x:Static ObjectConverters.IsNotNull}}"
                                                  FontSize="11"
                                                  Padding="0"
@@ -992,24 +1082,24 @@
                                      empty bar beside "Firmware is up to date" looked unfinished. A failed
                                      run resets the bar to 0, and its dialog gives the result. -->
                                 <TextBlock Text="PROGRESS" Classes="infoLabel" Margin="0,0,0,6"
-                                           IsVisible="{Binding Shell.IsFirmwareUploading}"/>
+                                           IsVisible="{Binding Shell.Firmware.IsFirmwareUploading}"/>
                                 <Grid ColumnDefinitions="*,Auto">
                                     <ProgressBar Grid.Column="0"
-                                                 IsVisible="{Binding Shell.IsFirmwareUploading}"
+                                                 IsVisible="{Binding Shell.Firmware.IsFirmwareUploading}"
                                                  Height="10"
                                                  VerticalAlignment="Center"
                                                  Minimum="0" Maximum="100"
                                                  Background="{DynamicResource Surface}"
                                                  Foreground="{DynamicResource Accent}"
                                                  BorderBrush="{DynamicResource BorderDim}"
-                                                 Value="{Binding Shell.UploadFirmwareProgress}"/>
+                                                 Value="{Binding Shell.Firmware.UploadFirmwareProgress}"/>
                                     <Button Grid.Column="1"
                                             Theme="{StaticResource AccentPillButton}"
                                             Content="{Binding UpdateFirmwareButtonText}"
                                             AutomationProperties.AutomationId="UpdateFirmwareButton"
                                             Margin="8,0,0,0"
                                             IsVisible="{Binding ShowsFirmwareUpdateButton}"
-                                            Command="{Binding Shell.UploadFirmwareCommand}"/>
+                                            Command="{Binding Shell.Firmware.UploadFirmwareCommand}"/>
                                     <!-- Issue #774: an up-to-date device gets no primary button. The same
                                          command, so the confirmation prompt still comes first. -->
                                     <Button Grid.Column="1"
@@ -1018,7 +1108,7 @@
                                             AutomationProperties.AutomationId="ReinstallFirmwareButton"
                                             Margin="8,0,0,0"
                                             IsVisible="{Binding !ShowsFirmwareUpdateButton}"
-                                            Command="{Binding Shell.UploadFirmwareCommand}"/>
+                                            Command="{Binding Shell.Firmware.UploadFirmwareCommand}"/>
                                 </Grid>
                                 <!-- Issue #699: an update stops the device's stream and restarts the device,
                                      so UPDATE (and FLASH WIFI) are disabled during a run. -->
@@ -1033,7 +1123,7 @@
                                      update clears the line. -->
                                 <TextBlock Text="The last firmware update did not complete. Try again."
                                            AutomationProperties.AutomationId="FirmwareUpdateFailed"
-                                           IsVisible="{Binding Shell.SelectedDeviceFirmwareUpdateFailed}"
+                                           IsVisible="{Binding Shell.Firmware.SelectedDeviceFirmwareUpdateFailed}"
                                            FontSize="11"
                                            Margin="0,4,0,0"
                                            Foreground="{DynamicResource StatusAmber}"
@@ -1051,12 +1141,12 @@
                                         <TextBox Classes="drawerTextBox"
                                                  AutomationProperties.Name="Firmware file"
                                                  PlaceholderText="Newest release if empty"
-                                                 Text="{Binding Shell.FirmwareFilePath, Mode=TwoWay}"/>
+                                                 Text="{Binding Shell.Firmware.FirmwareFilePath, Mode=TwoWay}"/>
                                     </Border>
                                     <Button Grid.Column="1"
                                             Theme="{StaticResource PillButton}"
                                             Content="BROWSE"
-                                            Command="{Binding Shell.BrowseForFirmwareCommand}"/>
+                                            Command="{Binding Shell.Firmware.BrowseForFirmwareCommand}"/>
                                 </Grid>
 
                                 <!-- WiFi module firmware (Nyquist/WINC1500 devices only) — debug-gated:
@@ -1093,27 +1183,27 @@
                                          button keeps its column. -->
                                     <Grid Margin="0,8,0,0" ColumnDefinitions="*,Auto">
                                         <ProgressBar Grid.Column="0"
-                                                     IsVisible="{Binding Shell.IsFirmwareUploading}"
+                                                     IsVisible="{Binding Shell.Firmware.IsFirmwareUploading}"
                                                      Height="10"
                                                      VerticalAlignment="Center"
                                                      Minimum="0" Maximum="100"
                                                      Background="{DynamicResource Surface}"
                                                      Foreground="{DynamicResource Accent}"
                                                      BorderBrush="{DynamicResource BorderDim}"
-                                                     Value="{Binding Shell.UploadWiFiProgress}"/>
+                                                     Value="{Binding Shell.Firmware.UploadWiFiProgress}"/>
                                         <Button Grid.Column="1"
                                                 Theme="{StaticResource AccentPillButton}"
                                                 Content="FLASH WIFI"
                                                 Margin="8,0,0,0"
-                                                Command="{Binding Shell.UpdateWifiFirmwareOnlyCommand}"/>
+                                                Command="{Binding Shell.Firmware.UpdateWifiFirmwareOnlyCommand}"/>
                                     </Grid>
 
                                     <!-- Off Windows the command's CanExecute is false (Microchip's WINC
                                          programmer is a Windows .cmd), which greys the button above.
                                          Say why, rather than leaving an unexplained dead control on a
                                          module the device genuinely needs updated (issue #330). -->
-                                    <TextBlock Text="{Binding Shell.WifiFlashUnavailableMessage}"
-                                               IsVisible="{Binding !Shell.CanFlashWifiModule}"
+                                    <TextBlock Text="{Binding Shell.Firmware.WifiFlashUnavailableMessage}"
+                                               IsVisible="{Binding !Shell.Firmware.CanFlashWifiModule}"
                                                FontSize="11"
                                                Margin="0,6,0,0"
                                                Foreground="{DynamicResource TextSecondary}"
@@ -1136,7 +1226,7 @@
                                     unambiguously "what the running flash is doing" — it can never be
                                     left showing a finished run's last message. Outcomes are already
                                     owned by the success/failure dialogs and by HasErrorOccured /
-                                    IsUploadComplete. CanCancelFirmwareUpload reads the same flag, so
+                                    IsUploadComplete. The command reads the same flag, so
                                     the button is enabled for exactly as long as it is visible.
 
                                     One panel holds both, so the code-behind can scroll the pair into
@@ -1147,8 +1237,8 @@
                                     it is hidden.
                                 -->
                                 <StackPanel x:Name="FirmwareRunPanel"
-                                            IsVisible="{Binding Shell.IsFirmwareUploading}">
-                                    <TextBlock Text="{Binding Shell.FirmwareUpdateStatusText}"
+                                            IsVisible="{Binding Shell.Firmware.IsFirmwareUploading}">
+                                    <TextBlock Text="{Binding Shell.Firmware.FirmwareUpdateStatusText}"
                                                FontSize="11"
                                                TextWrapping="Wrap"
                                                Margin="0,12,0,0"
@@ -1159,18 +1249,19 @@
                                             HorizontalAlignment="Left"
                                             Margin="0,8,0,0"
                                             AutomationProperties.AutomationId="CancelFirmwareUpdateButton"
-                                            Command="{Binding Shell.CancelFirmwareUploadCommand}"/>
+                                            Command="{Binding Shell.Firmware.CancelFirmwareUploadCommand}"/>
                                 </StackPanel>
                             </StackPanel>
 
-                            <!-- WiFi: informational message -->
+                            <!-- WiFi, or a board that is not a Nyquist: why there is no update here -->
                             <Border Background="#2A1A0A"
                                     BorderBrush="{DynamicResource StatusAmber}"
                                     BorderThickness="1"
                                     CornerRadius="3"
                                     Padding="12,10"
                                     IsVisible="{Binding !SelectedDeviceSupportsFirmwareUpdate}">
-                                <TextBlock Text="Firmware updates require a USB connection."
+                                <TextBlock Text="{Binding FirmwareUpdateUnavailableText}"
+                                           AutomationProperties.AutomationId="FirmwareUpdateUnavailable"
                                            FontSize="11"
                                            Foreground="{DynamicResource StatusAmber}"
                                            TextWrapping="Wrap"/>
@@ -1235,15 +1326,10 @@
         <!-- ========== FIRMWARE UPDATE CONFIRM (issue #564, over the drawer) ========== -->
         <!-- The same overlay as the Logged Data pane's confirm dialog, bound to the shell's
              FirmwareUpdateConfirm. UPDATE in the drawer awaits it, and the write starts only on
-             the affirmative button. The sentinel below moves focus to CANCEL when the overlay
-             opens, so Enter does not start a write; Cycle keeps Tab inside the card. -->
-        <Control Width="0" Height="0"
-                 IsHitTestVisible="False"
-                 Focusable="False"
-                 IsVisible="{Binding Shell.FirmwareUpdateConfirm.IsOpen, FallbackValue=False}"
-                 PropertyChanged="OnFirmwareUpdateConfirmIsVisibleChanged"/>
-
-        <Grid IsVisible="{Binding Shell.FirmwareUpdateConfirm.IsOpen, FallbackValue=False}"
+             the affirmative button. BusyCover puts the focus on CANCEL when the overlay opens, so
+             Enter does not start a write, and turns off all that is behind it. -->
+        <Grid IsVisible="{Binding Shell.Firmware.FirmwareUpdateConfirm.IsOpen, FallbackValue=False}"
+              view:BusyCover.IsQuestion="True"
               ZIndex="30"
               Focusable="True"
               KeyboardNavigation.TabNavigation="Cycle">
@@ -1251,7 +1337,7 @@
             <Rectangle Fill="#A0000000">
                 <ia:Interaction.Behaviors>
                     <iac:EventTriggerBehavior EventName="Tapped">
-                        <iac:InvokeCommandAction Command="{Binding Shell.FirmwareUpdateConfirm.NegativeCommand}"/>
+                        <iac:InvokeCommandAction Command="{Binding Shell.Firmware.FirmwareUpdateConfirm.NegativeCommand}"/>
                     </iac:EventTriggerBehavior>
                 </ia:Interaction.Behaviors>
             </Rectangle>
@@ -1265,27 +1351,26 @@
                     CornerRadius="4"
                     Padding="24">
                 <StackPanel>
-                    <TextBlock Text="{Binding Shell.FirmwareUpdateConfirm.Title}"
+                    <TextBlock Text="{Binding Shell.Firmware.FirmwareUpdateConfirm.Title}"
                                FontSize="16"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource TextPrimary}"/>
-                    <TextBlock Text="{Binding Shell.FirmwareUpdateConfirm.Message}"
+                    <TextBlock Text="{Binding Shell.Firmware.FirmwareUpdateConfirm.Message}"
                                FontSize="13"
                                Foreground="{DynamicResource TextSecondary}"
                                TextWrapping="Wrap"
                                Margin="0,10,0,20"/>
                     <StackPanel Orientation="Horizontal"
                                 HorizontalAlignment="Right">
-                        <Button x:Name="FirmwareConfirmCancelButton"
-                                Content="CANCEL"
+                        <Button Content="CANCEL"
                                 Theme="{StaticResource PillButton}"
                                 IsCancel="True"
-                                Command="{Binding Shell.FirmwareUpdateConfirm.NegativeCommand}"/>
-                        <Button Content="{Binding Shell.FirmwareUpdateConfirm.AffirmativeLabel}"
+                                Command="{Binding Shell.Firmware.FirmwareUpdateConfirm.NegativeCommand}"/>
+                        <Button Content="{Binding Shell.Firmware.FirmwareUpdateConfirm.AffirmativeLabel}"
                                 AutomationProperties.AutomationId="FirmwareConfirmUpdateButton"
                                 Theme="{StaticResource DangerPillButton}"
                                 Margin="10,0,0,0"
-                                Command="{Binding Shell.FirmwareUpdateConfirm.AffirmativeCommand}"/>
+                                Command="{Binding Shell.Firmware.FirmwareUpdateConfirm.AffirmativeCommand}"/>
                     </StackPanel>
                 </StackPanel>
             </Border>

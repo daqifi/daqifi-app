@@ -10,6 +10,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
@@ -23,6 +24,7 @@ using Daqifi.Core.Device.SdCard;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.SerialDevice;
+using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.View;
 using Daqifi.Desktop.ViewModels;
 
@@ -216,10 +218,14 @@ internal static partial class AvaloniaCapture
             // function of exactly the sequence that produced their baselines — the run order is
             // part of what a byte-identity manifest is measuring.
             CaptureDialogs();
+            CheckFirmwareBusyCover(); // BusyCoverBlocksInput.cs (#1404)
             // After the dialogs, so that no screen above is downstream of the posed notice.
             CheckRecordingNoticeFits(desktop.MainWindow);
             CheckRecordingShowsOnEveryPane(desktop.MainWindow);
+            CheckDesktopQuestions(desktop.MainWindow); // QuestionsHoldInput.cs (#1425)
+            CheckDesktopToolTips(desktop.MainWindow); // ToolTipsClearOfPointer.cs (#1460)
             VerifyExpectedScreens();
+            CheckDebugConsoleCloses(desktop); // DebugConsoleCloses.cs; the last one, because the app ends
         }
         finally
         {
@@ -674,8 +680,11 @@ internal static partial class AvaloniaCapture
     // made one column of 16 rows. This check streams 16 seeded channels (AI0 to AI15) on the real
     // shell at 1.3x text at the A16's 384 x 800 and at 640 x 360, then renames AI15 to PWMOUT at
     // 360 x 740, and reads LivePlot.TracesHeight. In that order, because the legend's column width
-    // only grows while one series list is shown. It saves no screen, and it puts the view model,
-    // the text size and the window size back.
+    // only grows while one series list is shown. Then it streams one digital input with no analog one,
+    // which was an empty grey box (#1313), and sets of digital inputs with gaps in their numbers: each
+    // must have its name in the legend or at its lane (review of PR #1338, LivePlot.NamedLanes). Each
+    // analog input must have its name in the legend too, or be counted as "+N more" in a low window (#1351). It
+    // saves no screen, and it puts the view model, the text size and the window size back.
     private static void CheckLegendKeepsTraces(MobileMainView mobile, Window host)
     {
         const string name = "legend-keeps-traces";
@@ -713,11 +722,41 @@ internal static partial class AvaloniaCapture
                 seen.Add(string.Create(CultureInfo.InvariantCulture,
                     $"{width}x{height}{(width == 360 ? " (PWMOUT)" : "")} {plot.TracesHeight:0} px"));
             }
+
+            var redraw = typeof(MobileShellView).GetMethod("RedrawPlot", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            foreach (var (analog, digital) in new[] { (0, 1), (0, 14), (4, 4), (16, 14), (4, 0), (16, 0) })
+            {
+                vm.Series.Clear();
+                for (var i = 0; i < analog; i++) { vm.Series.Add(Seeded($"AI{i}", i)); }
+                for (var i = 0; i < digital; i++)
+                {
+                    // DIO1, DIO2, DIO4, DIO5, DIO7, ...
+                    var series = new ChannelSeries($"DIO{1 + i + i / 2}", 0xFF1976D2, 100, isDigital: true);
+                    for (var k = 0; k < 100; k++) { series.Append(k / 10 % 2, k * 0.01); }
+                    vm.Series.Add(series);
+                }
+                foreach (var (width, height) in new[] { (384, 800), (820, 360), (640, 360), (360, 740), (326, 235), (240, 220), (221, 220) })
+                {
+                    Resize(host, width, height);
+                    // A redraw can ask for a higher plot, and the next one draws it. The last three
+                    // sizes are pop-up windows of a Galaxy phone. The two smallest can be too narrow for
+                    // the names and a trace, and the plot must say so then.
+                    for (var k = 0; k < 5; k++) { redraw.Invoke(shell, [true]); Pump(); Encode(host); }
+                    // In a low window the legend says how many analog names it leaves out (#1351).
+                    ok &= plot.NamedAnalogInputs + plot.UnnamedAnalogInputs == analog && (analog == 0 || plot.NamedAnalogInputs > 0)
+                        && (height < 300 || plot.UnnamedAnalogInputs == 0) && plot.TracesHeight >= 1 && (plot.TooNarrow
+                        ? width <= 240
+                        : plot.NamedLanes == digital && plot.TracesWidth >= 39);
+                    seen.Add(string.Create(CultureInfo.InvariantCulture,
+                        $"{width}x{height} {analog} AI + {digital} DIO {plot.TracesWidth:0}x{plot.TracesHeight:0} px, {plot.NamedAnalogInputs} + {(plot.TooNarrow ? "says too narrow" : $"{plot.NamedLanes} named")}"));
+                }
+            }
         }
         finally
         {
             Daqifi.Avalonia.Services.FontScale.ApplyToApplication(1.0);
             vm.IsStreaming = false;
+            plot.MinHeight = 0;
             vm.Series.Clear();
             vm.IsConnected = false;
             vm.ConnectedDeviceName = "";
@@ -727,7 +766,7 @@ internal static partial class AvaloniaCapture
 
         if (!ok) { _failed = true; }
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name} at 1.3x, 16 channels: traces " +
-                          $"{string.Join(", ", seen)} (each must be at least 1 px)");
+                          $"{string.Join(", ", seen)} (each must be at least 1 px, and have the name of each input, or +N more for the analog ones in a low window)");
     }
 
     // ---- Mobile: the landscape rate row follows an in-place text-size change (#982 review) ----
@@ -881,7 +920,7 @@ internal static partial class AvaloniaCapture
 
     // ---- Mobile: the landscape session plot gets most of the width too (#1201) ----
     //
-    // With the title and three text buttons (Reset zoom, Share, Close) in the side column, the
+    // With the title and three text buttons (Reset zoom, Share, Close; the lab has a fourth one now) in the side column, the
     // header made that column as wide as its limit, the title wrapped, and the plot got about 40%
     // of the width. With the viewer of the check below open on its 16 channels, at small Android,
     // A16, iPhone Pro, iPhone Pro Max and iPad mini landscape sizes and with a short and a long
@@ -948,7 +987,7 @@ internal static partial class AvaloniaCapture
                 var share = plot.Bounds.Width / list.Bounds.Width;
                 var lines = title.TextLayout.TextLines.Count;
                 var buttons = header.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToList();
-                var targets = buttons.Count == 3 && buttons.All(b => b.Bounds is { Width: >= 44, Height: >= 44 });
+                var targets = buttons.Count == 4 && buttons.All(b => b.Bounds is { Width: >= 44, Height: >= 44 });
                 // The 16 channels fit in the column: no chip is cut at its edge.
                 var chipsFit = legend.Extent.Width <= legend.Viewport.Width + 0.5;
                 // The view rounds the layout to whole pixels, so the plot may be up to 1 dp short of 60%.
@@ -973,7 +1012,7 @@ internal static partial class AvaloniaCapture
         if (!ok) { _failed = true; }
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", results)} " +
                           $"(expected a plot of at least {MinimumLandscapeSessionPlotWidthShare:P0} of the width, " +
-                          "a one-line title, 3 buttons of 44 x 44 or more, every chip in view, the whole rate left of the buttons)");
+                          "a one-line title, 4 buttons of 44 x 44 or more, every chip in view, the whole rate left of the buttons)");
     }
 
     // ---- Mobile: the Logged Data session plot gets most of a landscape screen (#1021) ----
@@ -1209,7 +1248,7 @@ internal static partial class AvaloniaCapture
         var shell = mobile.FindControl<MobileShellView>("StreamView");
         var notice = shell?.FindControl<TextBlock>("RateNoticeText");
         var plot = shell?.FindControl<LivePlot>("Plot");
-        var recRow = shell?.FindControl<StackPanel>("RecRow");
+        var recRow = shell?.FindControl<Control>("RecRow");
         var status = shell?.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Classes.Contains("status"));
         var redrawPlot = typeof(MobileShellView).GetMethod("RedrawPlot", BindingFlags.Instance | BindingFlags.NonPublic);
         if (shell?.DataContext is not MobileShellViewModel vm || notice is null || plot is null || recRow is null
@@ -1716,7 +1755,11 @@ internal static partial class AvaloniaCapture
         CheckIpRowHoldsStill(mobile, host);
         CheckConnectionLayout(mobile, host);
         CheckDeviceBarNamesFit(mobile, host);
+        CheckPhoneStatusInView(mobile, host);
         CheckLegendKeepsTraces(mobile, host);
+        // Split screen and pop-up windows: see SmallWindowControls.cs (#1302).
+        CheckSmallWindowControls(mobile, host);
+        CheckSmallWindowLegend(mobile, host);
         if (NavClick(mobile, "NavChannels")) { Capture("mobile-portrait-2-channels", host); }
         if (NavClick(mobile, "NavStorage"))  { Capture("mobile-portrait-3-storage", host, StorageLoaded(mobile)); }
         if (NavClick(mobile, "NavProfiles")) { Capture("mobile-portrait-4-profiles", host); }
@@ -1762,9 +1805,16 @@ internal static partial class AvaloniaCapture
             Capture("mobile-landscape-3-storage", host, StorageLoaded(mobile));
             CheckSessionPlotHeightInLandscape(mobile, host);
             CheckStatusBannerFits(mobile, host);
+            CheckLoggedDataResultInView(mobile, host); // LoggedDataResultInView.cs (#1123)
+            CheckLoggedDataListRows(); // LoggedDataListRows.cs (#1409)
             CheckBusyOverlayInView(mobile, host); // BusyOverlayInView.cs (#1327)
+            CheckSessionQuestionsFit(mobile, host); // ConfirmQuestionFits.cs
         }
-        if (NavClick(mobile, "RailProfiles")) { Capture("mobile-landscape-4-profiles", host); }
+        if (NavClick(mobile, "RailProfiles"))
+        {
+            Capture("mobile-landscape-4-profiles", host);
+            CheckProfileQuestionsFit(mobile, host); // ConfirmQuestionFits.cs
+        }
         CheckRailFits(mobile, host);
         if (NavClick(mobile, "RailStream"))
         {
@@ -1777,12 +1827,24 @@ internal static partial class AvaloniaCapture
         // screen is captured after it.
         // In its own windows, with its own view-models: see PhoneControlsAligned.cs (#1289).
         CheckPhoneControlsAligned();
+        CheckPhoneHeadersFit();
+        CheckProfileAnswerInView(); // ProfileAnswerInView.cs
+        CheckDesktopProfileAnswerInView(); // ProfileAnswerInView.cs
         CheckOffscreenPlot(mobile);
         CheckDeviceLogsConnectGoesToLiveGraph(mobile);
+        CheckSdCardBusyCardInView(mobile, host); // SdCardBusyCardInView.cs (#1347)
         CheckChannelsScanGoesToLiveGraph(mobile);
         CheckDeviceLogsFolderShows(mobile, host);
+        CheckPhoneQuestions(mobile, host); // QuestionsHoldInput.cs (#1425)
+        CheckSdCardOutcomeShows(mobile, host);
+        CheckImportNoticeTitleShows(mobile, host); // ImportNoticeTitleShows.cs (#1346)
+        CheckWebLinkAnswerInView(mobile, host); // WebLinkAnswerInView.cs (#1417)
+        CheckPhoneBusyCovers(mobile, host); // BusyCoverBlocksInput.cs (#1404)
+        CheckSessionViewerClosesOnLeave(mobile, host); // SessionViewerClosesOnLeave.cs (#1392)
+        CheckImportedSessionShows(mobile, host); // ImportedSessionShows.cs
         // After the last mobile capture: see NotificationBadgeClear.cs (#1305).
         CheckNotificationBadgeClear(mobile, host);
+        CheckToolTips("mobile", host); // ToolTipsClearOfPointer.cs (#1460)
         CheckRecordingStoppedByCloseShowsOnReopen(mobile, host);
         // In its own windows, with its own view-models: see ChannelNameBox.cs (#1297).
         CheckChannelNameBox();
@@ -1792,8 +1854,12 @@ internal static partial class AvaloniaCapture
         CheckScaleErrorInView();
         // In its own window, with its own sheet view-model: see DeviceSheetFits.cs.
         CheckDeviceSheetFits(mobile);
+        CheckDeviceSpokenNames(mobile, host); // DeviceSpokenNames.cs
+        CheckDeviceAnswerInView(mobile); // DeviceAnswerInView.cs
         // In its own window, with its own view-model: see ChannelTilesStayPut.cs (#1287).
         CheckChannelTilesStayPut();
+        // In its own windows, with its own view-models: see LongDeviceNames.cs (#1429).
+        CheckLongDeviceNames();
         // In its own window, with its own shell: see FirstUseGuide.cs.
         CheckFirstUseGuide();
     }
@@ -1934,14 +2000,15 @@ internal static partial class AvaloniaCapture
             return;
         }
 
-        // Internal seams of the view model (fields, as the unit tests set them).
+        // Internal seams of the shell's DiscoverySweep (fields, as the unit tests set them).
         const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
-        var wifiSeam = typeof(MobileShellViewModel).GetField("CreateWifiFinder", flags)!;
-        var mdnsSeam = typeof(MobileShellViewModel).GetField("CreateMdnsFinder", flags)!;
-        var (wifi, mdns) = (wifiSeam.GetValue(vm), mdnsSeam.GetValue(vm));
+        var sweep = typeof(MobileShellViewModel).GetProperty("Discovery", flags)!.GetValue(vm)!;
+        var wifiSeam = sweep.GetType().GetField("CreateWifiFinder", flags)!;
+        var mdnsSeam = sweep.GetType().GetField("CreateMdnsFinder", flags)!;
+        var (wifi, mdns) = (wifiSeam.GetValue(sweep), mdnsSeam.GetValue(sweep));
         var finder = new OfflineWifiFinder();
-        wifiSeam.SetValue(vm, (Func<WifiDeviceFinder>)(() => finder));
-        mdnsSeam.SetValue(vm, (Func<IDeviceFinder?>)(() => null));
+        wifiSeam.SetValue(sweep, (Func<WifiDeviceFinder>)(() => finder));
+        mdnsSeam.SetValue(sweep, (Func<IDeviceFinder?>)(() => null));
         try
         {
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -1959,8 +2026,8 @@ internal static partial class AvaloniaCapture
         }
         finally
         {
-            wifiSeam.SetValue(vm, wifi);
-            mdnsSeam.SetValue(vm, mdns);
+            wifiSeam.SetValue(sweep, wifi);
+            mdnsSeam.SetValue(sweep, mdns);
         }
     }
 
@@ -1989,10 +2056,13 @@ internal static partial class AvaloniaCapture
     // lost (review of PR #1189). The folder is now the first chip of the row, and the chips wrap.
     // A unit test cannot measure text, so this check poses a connected device with the two logs on
     // the real shell, at 384 x 800 and 360 x 740 and at 1.0x and 1.3x text. Each folder chip must
-    // show its whole text, and every chip of its row must end before the Import button starts and
-    // on the screen. It also shows the busy text of an import, an Import all and a CSV export of a
-    // bucket log, with a six-digit count: all of it must show, inside the window. It saves no screen,
-    // and it puts the view model, the text size and the window size back.
+    // show its whole text, and every chip of its row must end on the screen and above the row's
+    // Import, CSV and Delete buttons (#1286), which must be whole and on the screen too. The delete
+    // question must fit, in landscape and in split screen too, and Return and Escape must answer no. In
+    // a window with no room for the question, DELETE must be off. It also shows the busy text of an
+    // import, an Import all and a CSV export of a bucket log, with a six-digit count: all of it must
+    // show, inside the window. It saves no screen, and it puts the view model, the text size and the
+    // window size back.
     private static void CheckDeviceLogsFolderShows(MobileMainView mobile, Window host)
     {
         const string name = "devicelogs-folder-shows";
@@ -2025,9 +2095,11 @@ internal static partial class AvaloniaCapture
         logs.DeviceFiles =
         [
             new Daqifi.Desktop.Models.SdCardFile { FileName = file, RelativePath = "P001/" + file, SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 12, 10, 24, 26) },
-            new Daqifi.Desktop.Models.SdCardFile { FileName = file, RelativePath = "P002/" + file, SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 12, 10, 24, 26) },
+            new Daqifi.Desktop.Models.SdCardFile { FileName = file, RelativePath = "P002/" + file, SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 12, 10, 24, 26), IsImported = true },
         ];
         Rect Bounds(Control control) => new(control.TranslatePoint(default, host) ?? default, control.Bounds.Size);
+        string? PhoneQuestionProblem() => QuestionProblem(
+            view, host, logs, "DeleteSdCardFileQuestion", "CancelDeleteSdCardFileButton", "ConfirmDeleteSdCardFileButton");
 
         var ok = true;
         var seen = new List<string>();
@@ -2040,8 +2112,6 @@ internal static partial class AvaloniaCapture
                 {
                     Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
                     Pump();
-                    var buttons = view.GetVisualDescendants().OfType<Button>()
-                        .Where(b => b.IsEffectivelyVisible && b.Content is "Import").ToList();
                     var parts = new List<string>();
                     foreach (var folder in new[] { "P001", "P002" })
                     {
@@ -2049,19 +2119,26 @@ internal static partial class AvaloniaCapture
                             .FirstOrDefault(b => b.IsEffectivelyVisible && b.Text == folder);
                         var whole = chip is not null && ShownText(chip) == folder
                             && chip.TextLayout.TextLines.All(l => !l.HasCollapsed && l.Width <= chip.Bounds.Width + 1);
-                        // The Import button of the same row: the nearest one by height.
-                        var import = chip is null ? null : buttons.MinBy(b => Math.Abs(Bounds(b).Center.Y - Bounds(chip).Center.Y));
-                        // Every chip of the row (folder, date, format, size) must end before the
-                        // buttons start and stay on the screen: a horizontal StackPanel ran the size
-                        // under the Import button and off the right edge (review of PR #1189).
+                        // Every chip of the row (folder, date, format, size, IMPORTED on P002) and every button must be
+                        // on the screen, and the buttons start below the chips: chips ran under the
+                        // Import button and off the right edge before (review of PR #1189).
                         var row = (chip?.Parent as Control)?.Parent as Panel; // TextBlock, its chip, the row
                         var chips = row?.Children.OfType<Border>().Where(b => b.IsEffectivelyVisible).ToList() ?? [];
-                        var clear = chip is not null && import is not null && chips.Count == 4
-                                    && chips.All(c => Bounds(c).Right <= Bounds(import).Left && Bounds(c).Right <= width);
+                        var buttons = row?.FindAncestorOfType<Grid>()?.GetVisualDescendants().OfType<Button>()
+                            .Where(b => b.IsEffectivelyVisible).ToList() ?? [];
+                        var clear = chips.Count == (folder == "P002" ? 5 : 4) && buttons.Count == 3
+                                    && chips.All(c => Bounds(c).Right <= width)
+                                    && buttons.All(b => Bounds(b).Left >= 0 && Bounds(b).Right <= width
+                                                        && b.Bounds.Width >= 44 && b.Bounds.Height >= 36
+                                                        && chips.All(c => Bounds(c).Bottom <= Bounds(b).Top));
                         ok &= whole && clear;
                         parts.Add($"{folder} {(chip is null ? "missing" : whole ? "whole" : "cut")}" +
-                                  $"{(clear ? $", {chips.Count} chips clear" : $", {chips.Count} chips, one under Import or off screen")}");
+                                  $"{(clear ? $", {chips.Count} chips and {buttons.Count} buttons clear" : $", {chips.Count} chips and {buttons.Count} buttons, one under another or off screen")}");
                     }
+
+                    var question = PhoneQuestionProblem();
+                    ok &= question is null;
+                    parts.Add($"delete question {question ?? "fits, Return and Escape say no"}");
                     seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x {string.Join(", ", parts)}"));
 
                     // The busy text of a bucket log (review of PR #1189): one line of it was wider
@@ -2070,9 +2147,9 @@ internal static partial class AvaloniaCapture
                     // import, Import all and CSV export, with a six-digit count.
                     string[] messages =
                     [
-                        $"Importing {file} (P001)... 145,360 samples",
-                        $"Importing {file} (P002) (12/78)... 145,360 samples",
-                        $"Exporting {file} (P001)... 145,360 samples",
+                        $"Importing {file} (P001)...\n145,360 samples",
+                        $"Importing file 12 of 78: {file} (P002)...\n145,360 samples",
+                        $"Exporting {file} (P001)...\n145,360 samples",
                     ];
                     var busyParts = new List<string>();
                     foreach (var message in messages)
@@ -2096,6 +2173,37 @@ internal static partial class AvaloniaCapture
                     seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x busy text {string.Join(", ", busyParts)}"));
                 }
             }
+
+            // The question in landscape and in a small split-screen part, where the pane is much
+            // lower than the card (review of PR #1304).
+            foreach (var (width, height) in new[] { (820, 360), (740, 320), (384, 250) })
+            {
+                Resize(host, width, height);
+                foreach (var scale in new[] { 1.0, 1.3 })
+                {
+                    Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
+                    Pump();
+                    var question = PhoneQuestionProblem();
+                    ok &= question is null;
+                    seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x delete question {question ?? "fits"}"));
+                }
+            }
+
+            // The small pop-up windows of a Galaxy A16, down to the smallest one (review of PR #1304).
+            // The question opens in the small window, and also before the window becomes small.
+            foreach (var (width, height) in new[] { (326, 235), (220, 356), (221, 220), (220, 220) })
+            {
+                foreach (var scale in new[] { 1.0, 1.3 })
+                {
+                    Daqifi.Avalonia.Services.FontScale.ApplyToApplication(scale);
+                    foreach (var openFirst in new[] { false, true })
+                    {
+                        var problem = SmallWindowQuestionProblem(view, host, logs, width, height, openFirst, out var answer);
+                        ok &= problem is null;
+                        seen.Add(string.Create(CultureInfo.InvariantCulture, $"{width}x{height} {scale:0.0}x delete question {(openFirst ? "open before the resize" : "opened there")} {problem ?? answer}"));
+                    }
+                }
+            }
         }
         finally
         {
@@ -2112,8 +2220,308 @@ internal static partial class AvaloniaCapture
 
         if (!ok) { _failed = true; }
         Console.WriteLine($"[{(ok ? "OK" : "FAIL")}]{(ok ? "  " : "")} {name}: {string.Join("; ", seen)} " +
-                          "(each folder chip must be whole, every chip of its row must end before the Import button and on the screen, " +
+                          "(each folder chip must be whole, every chip and button of its row must be on the screen with the buttons below the chips, " +
                           "and the busy text must show all its text inside the window)");
+    }
+
+    /// <summary>
+    /// Shows the delete question in a small window. DELETE must be on only while the text has room and
+    /// both buttons are whole. If not, the hint must be whole. A larger window must bring the question
+    /// back, and a click in the middle of the small one, where the hint is, must answer no.
+    /// </summary>
+    private static string? SmallWindowQuestionProblem(
+        Control view, Window window, DeviceLogsViewModel logs, int width, int height, bool openFirst, out string answer)
+    {
+        T Part<T>(string id) where T : Control => view.GetVisualDescendants().OfType<T>()
+            .First(c => c.Name == id || AutomationProperties.GetAutomationId(c) == id);
+        static bool Whole(Control part, Control outer) => part.TranslatePoint(default, outer) is { } p && p.X >= 0 && p.Y >= 0
+            && p.X + part.Bounds.Width <= outer.Bounds.Width + 0.5 && p.Y + part.Bounds.Height <= outer.Bounds.Height + 0.5;
+
+        answer = "";
+        using var close = new Closer(logs);
+        Resize(window, openFirst ? 384 : width, openFirst ? 800 : height);
+        _ = logs.DeleteFileCommand.ExecuteAsync(logs.DeviceFiles[0]);
+        Pump();
+        Resize(window, width, height);
+        Pump();
+
+        var delete = Part<Button>("ConfirmDeleteSdCardFileButton");
+        var hint = Part<TextBlock>("DeleteQuestionNoRoomText");
+        var room = Part<ScrollViewer>("DeleteQuestionScroll").Bounds.Height;
+        var buttons = Part<StackPanel>("DeleteQuestionButtons");
+        var readable = room >= 60 && Whole(buttons, view) && Whole(delete, buttons) && Whole(Part<Button>("CancelDeleteSdCardFileButton"), buttons);
+        if (delete.IsEffectivelyEnabled != readable) { return $"has DELETE {(readable ? "off" : "on")} with {room:0} px for its text"; }
+        if (hint.IsEffectivelyVisible == readable) { return $"{(readable ? "shows" : "does not show")} the hint"; }
+        if (!readable && (!Whole(hint, view) || ShownText(hint) != hint.Text)) { return $"cuts the hint to '{ShownText(hint)}'"; }
+        answer = readable ? "fits" : "asks for a larger window";
+
+        Resize(window, 384, 800);
+        Pump();
+        if (!delete.IsEffectivelyEnabled || hint.IsEffectivelyVisible) { return "does not come back in a larger window"; }
+        Resize(window, width, height);
+        Pump();
+        if (readable) { return null; }
+
+        var middle = view.TranslatePoint(new Point(view.Bounds.Width / 2, view.Bounds.Height / 2), window) ?? default;
+        window.MouseMove(middle, RawInputModifiers.None);
+        window.MouseDown(middle, MouseButton.Left, RawInputModifiers.None);
+        window.MouseUp(middle, MouseButton.Left, RawInputModifiers.None);
+        Pump();
+        return logs.ConfirmOverlay.IsOpen || logs.HasImportOutcome ? "does not take a tap as no" : null;
+    }
+
+    /// <summary>
+    /// Presses the delete button of the first SD card row two times (#1286), and answers the question
+    /// with Return and then with Escape. Returns what is wrong, or null: the buttons must be whole
+    /// inside the view, the end of the message must be reachable by a scroll where the text scrolls,
+    /// and each key must close the question and delete nothing.
+    /// </summary>
+    private static string? QuestionProblem(
+        Control view, Window window, DeviceLogsViewModel logs, string? scrolledMessageId, params string[] buttonIds)
+    {
+        Control? Find(Visual root, string id) => root.GetVisualDescendants().OfType<Control>()
+            .FirstOrDefault(c => c.IsEffectivelyVisible && (c.Name == id || AutomationProperties.GetAutomationId(c) == id));
+
+        foreach (var (key, physical) in new[] { (Key.Enter, PhysicalKey.Enter), (Key.Escape, PhysicalKey.Escape) })
+        {
+            if (Find(view, "DeleteSdCardFileButton") is not Button { IsEffectivelyEnabled: true } delete) { return "has no enabled button"; }
+            delete.Focus();
+            window.KeyPress(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+            window.KeyRelease(Key.Space, RawInputModifiers.None, PhysicalKey.Space, null);
+            Pump();
+            if (!logs.ConfirmOverlay.IsOpen) { return "did not open"; }
+            // An early return must not leave the question open for the next size.
+            using var close = new Closer(logs);
+
+            static bool Inside(Control? part, Control outer) =>
+                part?.TranslatePoint(default, outer) is { } p && p.X >= 0 && p.Y >= 0
+                && p.X + part.Bounds.Width <= outer.Bounds.Width + 0.5 && p.Y + part.Bounds.Height <= outer.Bounds.Height + 0.5;
+
+            if (buttonIds.FirstOrDefault(id => !Inside(Find(view, id), view)) is { } cut) { return $"does not show {cut} whole"; }
+
+            if (scrolledMessageId is not null)
+            {
+                // Some lines of text at least, or the user cannot read while scrolling.
+                var message = Find(view, scrolledMessageId) as TextBlock;
+                var scroller = message?.FindAncestorOfType<ScrollViewer>();
+                if (message is null || scroller is null || !Inside(scroller, view)
+                    || scroller.Bounds.Height < 60)
+                {
+                    return $"has no room for its text ({scroller?.Bounds.Height ?? 0:0} px)";
+                }
+
+                // The first question was left at its end, so the second one shows if it starts there.
+                if (scroller.Offset.Y > 0) { return "does not start at its first line"; }
+                // The first line of the message is the file name.
+                if ((message.TranslatePoint(default, scroller)?.Y ?? double.MaxValue)
+                    + message.TextLayout.TextLines[0].Height > scroller.Bounds.Height)
+                {
+                    return "does not show the file name without a scroll";
+                }
+
+                scroller.ScrollToEnd();
+                Pump();
+                if ((message.TranslatePoint(default, scroller)?.Y ?? double.MaxValue) + message.Bounds.Height > scroller.Bounds.Height + 0.5)
+                {
+                    return "cannot scroll to the end of its text";
+                }
+            }
+
+            window.KeyPress(key, RawInputModifiers.None, physical, null);
+            window.KeyRelease(key, RawInputModifiers.None, physical, null);
+            Pump();
+            // A yes would send the delete to the posed device, which refuses it with a notice.
+            if (logs.ConfirmOverlay.IsOpen || logs.HasImportOutcome || logs.IsBusy) { return $"did not take {key} as no"; }
+        }
+
+        return null;
+    }
+
+    private sealed class Closer(DeviceLogsViewModel logs) : IDisposable
+    {
+        public void Dispose()
+        {
+            logs.ConfirmOverlay.Cancel();
+            Pump();
+        }
+    }
+
+    // ---- Desktop: the buttons of an SD card row fit at the minimum window size (#1286) ----
+    //
+    // The DataGrid scrolls sideways when its columns are wider than the pane, so a button that does
+    // not fit is off the screen and no test sees it. This check shows two logs, one in a bucket
+    // folder, and fails unless Import, CSV and Delete of each row are whole inside the list, at
+    // 1440x900 and at the minimum size. It also asks and declines the delete. It saves no screen.
+    private static void CheckSdRowButtonsFit(Window main, DeviceLogsViewModel logs)
+    {
+        const string name = "devicelogs-row-buttons-fit";
+        if (MinimumWindowSize(main) is not { } minimum) { return; }
+
+        logs.SdCardState = SdCardState.Ok;
+        logs.DeviceFiles =
+        [
+            new() { FileName = "log_20261221_134625.bin", SizeInBytes = 1_072_693_248, CreatedDate = new DateTime(2026, 12, 21, 10, 46, 25) },
+            new() { FileName = "log_20261221_101500.bin", RelativePath = "P001/log_20261221_101500.bin", SizeInBytes = 10_752, CreatedDate = new DateTime(2026, 12, 21, 10, 15, 0), IsImported = true },
+        ];
+        var problems = new List<string>();
+        foreach (var (width, height) in new[] { DesktopSize, minimum })
+        {
+            Resize(main, width, height);
+            var list = main.GetVisualDescendants().OfType<DataGrid>()
+                .First(g => AutomationProperties.GetAutomationId(g) == "SdCardFileList");
+            foreach (var id in new[] { "ImportSdCardFileButton", "ExportSdCardFileToCsvButton", "DeleteSdCardFileButton" })
+            {
+                var buttons = list.GetVisualDescendants().OfType<Button>()
+                    .Where(b => b.IsEffectivelyVisible && AutomationProperties.GetAutomationId(b) == id).ToList();
+                if (buttons.Count != 2) { problems.Add($"{buttons.Count} of 2 {id} at {width}x{height}"); }
+                foreach (var button in buttons)
+                {
+                    var right = (button.TranslatePoint(default, list)?.X ?? double.MaxValue) + button.Bounds.Width;
+                    if (right > list.Bounds.Width) { problems.Add($"{id} ends at {right:0} of {list.Bounds.Width:0} at {width}x{height}"); }
+                }
+            }
+
+            if (QuestionProblem(main, main, logs, null, "ConfirmCancelButton", "ConfirmAffirmativeButton") is { } question)
+            {
+                problems.Add($"the delete question {question} at {width}x{height}");
+            }
+        }
+
+        logs.DeviceFiles = [];
+        Resize(main, DesktopSize.Width, DesktopSize.Height);
+        if (problems.Count > 0) { _failed = true; }
+        Console.WriteLine($"[{(problems.Count == 0 ? "OK" : "FAIL")}]{(problems.Count == 0 ? "  " : "")} {name}: " +
+                          (problems.Count == 0 ? "Import, CSV and Delete are whole; Return and Escape say no" : string.Join("; ", problems)));
+    }
+
+    // ---- Desktop: the scroll bar of a long list covers no row button (review of PR #1304) ----
+    //
+    // The scroll bar draws over the rows. It is thin until the pointer is on it, then it grows and
+    // takes the clicks at the right edge of the list. This check fills the SD card list and the
+    // session list, moves the pointer onto the bar until it is expanded, and then asks what a click
+    // on each button of a row lands on. It also clicks the centre of the SD card Delete button and
+    // fails unless the question opens. At 1440x900 and at the minimum size. It saves no screen.
+    private static void CheckRowButtonsClearOfScrollBar(Window main, DaqifiViewModel vm, DeviceLogsViewModel logs)
+    {
+        const string name = "row-buttons-clear-of-scroll-bar";
+        if (MinimumWindowSize(main) is not { } minimum) { return; }
+
+        logs.SdCardState = SdCardState.Ok;
+        logs.DeviceFiles = [.. Enumerable.Range(0, 60).Select(i => new Daqifi.Desktop.Models.SdCardFile
+        {
+            FileName = $"log_20261221_10{i:00}25.bin",
+            SizeInBytes = 1_072_693_248,
+            CreatedDate = new DateTime(2026, 12, 21, 10, i, 25),
+        })];
+        var sessions = Enumerable.Range(1, 60).Select(i => new LoggingSession { ID = -i, Name = $"Session {i}" }).ToList();
+        // The names and rates of two devices are longer than a row at the minimum size (#662).
+        sessions[0].SampleCount = 123_456_789;
+        sessions[0].Duration = TimeSpan.FromSeconds(37_230);
+        sessions[0].Status = SessionStatus.ImportFailed;
+        sessions[0].GapCount = 3;
+        sessions[0].DeviceMetadata = [.. new[] { 3500, 7000 }.Select((hz, i) => new SessionDeviceMetadata
+        {
+            DeviceSerialNo = $"SERIAL-{i}", DeviceName = "Nq1", DeviceLabel = $"Temperature rig {i + 1}", SamplingFrequencyHz = hz,
+        })];
+        foreach (var session in sessions) { vm.LoggedData.LoggingSessions.Add(session); }
+
+        var problems = new List<string>();
+        foreach (var (width, height) in new[] { DesktopSize, minimum })
+        {
+            Resize(main, width, height);
+            foreach (var (deviceLogs, listId, deleteId) in new[]
+                     { (true, "SdCardFileList", "DeleteSdCardFileButton"), (false, "LoggedSessionList", "DeleteSessionButton") })
+            {
+                vm.IsDeviceLogsTabSelected = deviceLogs;
+                main.GetVisualDescendants().OfType<RadioButton>()
+                    .First(r => AutomationProperties.GetAutomationId(r) == (deviceLogs ? DeviceLogsTabId : "AppLogsTab")).IsChecked = true;
+                Pump();
+                if (ScrollBarProblem(main, listId, deleteId, out var centre) is { } problem)
+                {
+                    problems.Add($"{listId} {problem} at {width}x{height}");
+                }
+
+                if (!deviceLogs)
+                {
+                    problems.AddRange(new[] { "INCOMPLETE IMPORT", "GAPS" }.Where(chip => !ChipShowsInTheFirstRow(main, chip))
+                        .Select(chip => $"the chip {chip} is cut or hidden at {width}x{height}"));
+                    continue;
+                }
+
+                main.MouseMove(centre, RawInputModifiers.None);
+                main.MouseDown(centre, MouseButton.Left, RawInputModifiers.None);
+                main.MouseUp(centre, MouseButton.Left, RawInputModifiers.None);
+                Pump();
+                if (!logs.ConfirmOverlay.IsOpen) { problems.Add($"a click on the centre of {deleteId} does nothing at {width}x{height}"); }
+                logs.ConfirmOverlay.Cancel();
+                Pump();
+            }
+        }
+
+        main.MouseMove(new Point(1, 1), RawInputModifiers.None);
+        foreach (var session in sessions) { vm.LoggedData.LoggingSessions.Remove(session); }
+        logs.DeviceFiles = [];
+        vm.IsDeviceLogsTabSelected = true;
+        Resize(main, DesktopSize.Width, DesktopSize.Height);
+        if (problems.Count > 0) { _failed = true; }
+        Console.WriteLine($"[{(problems.Count == 0 ? "OK" : "FAIL")}]{(problems.Count == 0 ? "  " : "")} {name}: " +
+                          (problems.Count == 0 ? "the expanded bar is beside the buttons of both lists, and the warnings of a session show" : string.Join("; ", problems)));
+    }
+
+    /// <summary>Whether the first session has this chip, and all of it is to the left of the buttons of the row.</summary>
+    private static bool ChipShowsInTheFirstRow(Window main, string chip)
+    {
+        var list = main.GetVisualDescendants().OfType<Control>().First(c => AutomationProperties.GetAutomationId(c) == "LoggedSessionList");
+        var text = list.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.IsEffectivelyVisible && t.Text == chip);
+        var buttons = list.GetVisualDescendants().OfType<Button>().First(b => AutomationProperties.GetName(b) == "Session settings");
+        return text?.FindAncestorOfType<Border>() is { } border
+            && border.TranslatePoint(new Point(border.Bounds.Width, 0), main) is { } right
+            && buttons.TranslatePoint(default, main) is { } left
+            && right.X <= left.X;
+    }
+
+    /// <summary>Expands the vertical scroll bar of a list and says which button of the second row it
+    /// covers, or null.</summary>
+    private static string? ScrollBarProblem(Window main, string listId, string deleteId, out Point deleteCentre)
+    {
+        deleteCentre = default;
+        var list = main.GetVisualDescendants().OfType<Control>()
+            .First(c => AutomationProperties.GetAutomationId(c) == listId);
+        var bar = list.GetVisualDescendants().OfType<ScrollBar>()
+            .FirstOrDefault(b => b.Orientation == Avalonia.Layout.Orientation.Vertical && b.IsEffectivelyVisible);
+        if (bar is null) { return "has no scroll bar"; }
+
+        Point At(Visual control, double x) => control.TranslatePoint(new Point(x, control.Bounds.Height / 2), main) ?? default;
+        main.MouseMove(At(bar, bar.Bounds.Width - 2), RawInputModifiers.None);
+        // A dispatcher timer expands the bar after a delay. Pump() does not run timers, so this lets
+        // the dispatcher run.
+        for (var i = 0; i < 10 && !bar.IsExpanded; i++)
+        {
+            using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+            Dispatcher.UIThread.MainLoop(stop.Token);
+        }
+        Pump();
+        if (!bar.IsExpanded) { return "has a scroll bar that did not expand"; }
+
+        var delete = list.GetVisualDescendants().OfType<Button>()
+            .Where(b => b.IsEffectivelyVisible && AutomationProperties.GetAutomationId(b) == deleteId)
+            .OrderBy(b => At(b, 0).Y).ElementAt(1);
+        deleteCentre = At(delete, delete.Bounds.Width / 2);
+        var barLeft = At(bar, 0).X;
+        foreach (var button in ((Panel)delete.Parent!).Children.OfType<Button>())
+        {
+            var right = At(button, button.Bounds.Width);
+            if (right.X > barLeft) { return $"has {right.X - barLeft:0} px of a button under the expanded bar of {bar.Bounds.Width:0} px"; }
+            foreach (var x in new[] { button.Bounds.Width / 2, button.Bounds.Width - 2 })
+            {
+                if (main.InputHitTest(At(button, x)) is not Visual hit || !hit.GetSelfAndVisualAncestors().Contains(button))
+                {
+                    return "has a button that does not get a click";
+                }
+            }
+        }
+
+        return null;
     }
 
     // ---- Mobile: closing the app while it records says so on the next open, on any tab (#1015) ----
@@ -2292,12 +2700,17 @@ internal static partial class AvaloniaCapture
                                "DEVICE BUSY", paneAtRest);
 
         // The classifier's default arm — an unattributed failure — is the one that produces the red
-        // panel. Its StatusMessage is the exception's own text, so this literal is what the second
-        // line of that panel renders; fixed and invented, like every other seeded string here,
+        // panel. Its StatusMessage ends with the exception's own text, so the panel shows this literal
+        // after "Details:"; fixed and invented, like every other seeded string here,
         // because anything a real device produced would vary per host.
         PoseSdCardFailure(logs, new IOException(SdCardErrorText));
         CaptureDeviceLogsState(main, "devicelogs-5-sd-card-error", "DeviceLogsErrorTitle",
                                "SD CARD ERROR", paneAtRest);
+
+        CheckSdRowButtonsFit(main, logs);
+        CheckRowButtonsClearOfScrollBar(main, vm, logs);
+        CheckDesktopBusyCovers(main, vm, logs); // BusyCoverBlocksInput.cs (#1404)
+        CheckSdListKeepsItsPlace(main, logs);
 
         // Put the window back the way the desktop sweep left it, for the reason CaptureDesktop
         // gives: nothing after this reads the posed view-model, and "put it back" is cheaper than
@@ -2315,28 +2728,26 @@ internal static partial class AvaloniaCapture
     // reads that text and the whole notice is on screen, with its OPEN and close buttons, at
     // 1440x900 and at the window's minimum size. (The desktop has no text scale: FontScale is the
     // phone's.) Then OPEN, pressed after the user left Logged Data on its SD card tab, must show
-    // the ON THIS COMPUTER tab, and both tabs must still select by a click after it. It saves no
+    // the ON THIS COMPUTER tab, and both tabs must still select by a click after it. The notice of a
+    // recording to the SD card (#1318) must fit too, and its OPEN must show the SD card tab. It saves no
     // screen: a new screen also needs the count in the workflow. It puts
     // the notice, the tab and the window size back as it found them.
     private static void CheckRecordingNoticeFits(Window? main)
     {
         const string name = "livegraph-recording-notice";
         var show = typeof(DaqifiViewModel).GetMethod("ShowRecordingOutcome", BindingFlags.Instance | BindingFlags.NonPublic);
-        if (main?.DataContext is not DaqifiViewModel vm || show is null || MinimumWindowSize(main) is not { } minimum)
+        var showText = typeof(DaqifiViewModel).GetMethod("SetRecordingOutcome", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (main?.DataContext is not DaqifiViewModel vm || show is null || showText is null || MinimumWindowSize(main) is not { } minimum)
         {
             _failed = true;
-            Console.WriteLine($"[FAIL] {name}: no MainWindow DaqifiViewModel, ShowRecordingOutcome or minimum size");
+            Console.WriteLine($"[FAIL] {name}: no MainWindow DaqifiViewModel, notice method or minimum size");
             return;
         }
 
         var cut = new List<string>();
-        try
+        // Every part of the notice is on screen, at both window sizes.
+        void RequireWhole(string what)
         {
-            Set(vm, "SelectedIndex", 0);
-            show.Invoke(vm, [new Daqifi.Desktop.Logger.LoggingSession(1, "Session 1"), Task.FromResult<long?>(3824)]);
-            Pump();
-            RequireRenderedText(main, name, "RecordingOutcomeText", "Session 1 saved: 3,824 samples.");
-
             foreach (var (width, height) in new[] { DesktopSize, minimum })
             {
                 Resize(main, width, height);
@@ -2350,9 +2761,19 @@ internal static partial class AvaloniaCapture
                                 && p.X + part.Bounds.Width <= main.Bounds.Width + 0.5
                                 && p.Y + part.Bounds.Height <= main.Bounds.Height + 0.5
                                 && part.Bounds.Height >= part.DesiredSize.Height - part.Margin.Top - part.Margin.Bottom - 0.5;
-                    if (!whole) { cut.Add($"{id} at {width}x{height}"); }
+                    if (!whole) { cut.Add($"{what}: {id} at {width}x{height}"); }
                 }
             }
+        }
+
+        try
+        {
+            Set(vm, "SelectedIndex", 0);
+            show.Invoke(vm, [new Daqifi.Desktop.Logger.LoggingSession(1, "Session 1"), Task.FromResult<long?>(3824)]);
+            Pump();
+            RequireRenderedText(main, name, "RecordingOutcomeText", "Session 1 saved: 3,824 samples.");
+
+            RequireWhole("a recording to the computer");
 
             // OPEN from the SD card tab comes back to ON THIS COMPUTER, where the recording is
             // (review of PR #1244), and the user can still switch tabs after it.
@@ -2400,6 +2821,41 @@ internal static partial class AvaloniaCapture
                     }
                 }
             }
+
+            // After a recording to the SD card (#1318): the same notice, with its own button, which
+            // shows the DAQiFi SD CARD tab. The first text is the one for a device that did not
+            // confirm its log.
+            var recorder = SeedSerialDevice();
+            foreach (var (text, warning) in new[]
+                     {
+                         ("The device did not confirm that the log on the SD card is closed. To check it, open Logged Data, DAQiFi SD CARD.", true),
+                         ("Logging to the SD card stopped (0:08). To get the log, open Logged Data, DAQiFi SD CARD.", false),
+                     })
+            {
+                Set(vm, "SelectedIndex", 0);
+                showText.Invoke(vm, [text, warning, null]);
+                Set(vm, nameof(DaqifiViewModel.RecordingOutcomeDevice), recorder);
+                Pump();
+                RequireRenderedText(main, name, "RecordingOutcomeText", text);
+                RequireWhole(text);
+                var open = main.GetVisualDescendants().OfType<Button>()
+                    .FirstOrDefault(b => AutomationProperties.GetAutomationId(b) == "OpenRecordingOutcomeButton");
+                if (open?.Content as string != "OPEN SD CARD LOGS") { cut.Add($"the SD card button reads '{open?.Content}'"); }
+            }
+
+            // OPEN needs the device that recorded in the pane's list.
+            vm.DeviceLogsViewModel.ConnectedDevices.Add(recorder);
+            vm.OpenRecordingOutcomeCommand.Execute(null);
+            Pump();
+            vm.DeviceLogsViewModel.ConnectedDevices.Remove(recorder);
+            vm.DeviceLogsViewModel.SelectedDevice = null!;
+            if (vm.SelectedIndex != 1 || Tab(DeviceLogsTabId)?.IsChecked != true || Tab("AppLogsTab")?.IsChecked == true)
+            {
+                cut.Add("OPEN SD CARD LOGS does not show the SD card tab");
+            }
+
+            vm.IsComputerLogsTabSelected = true;
+            Pump();
         }
         finally
         {
@@ -2417,7 +2873,9 @@ internal static partial class AvaloniaCapture
 
     // ---- Desktop: a recording shows on every pane (#1265) ----
     //
-    // Turns REC on with no device, as a user does, and looks at each tab at 1440x900 and at the
+    // Turns REC on with no device, as a user does. Until the first sample, the header and the tab must
+    // say that the recording waits, and no red dot, REC ON or clock may show (#1108). Then puts a
+    // sample on the plot, and looks at each tab at 1440x900 and at the
     // window's minimum size: the red dot and the clock under the Live Graph label must be whole,
     // must not cover the label, and must move no tab. A screen reader must find "Recording" in the
     // tab. Logged Data has no session, so it must say that a recording runs. After REC off the dot
@@ -2447,11 +2905,37 @@ internal static partial class AvaloniaCapture
             var topsWithout = TabTops();
             if (Rail() is not { IsEffectivelyVisible: false }) { wrong.Add("the dot shows with no recording"); }
 
+            // An earlier check can leave the logger in Log to Device mode, in which nothing waits.
+            Daqifi.Desktop.Logger.LoggingManager.Instance.CurrentMode = Daqifi.Desktop.Models.LoggingMode.Stream;
             vm.IsRecording = true;
             // The app saves the session row and starts the devices on another thread, and a REC off
             // in that time waits for the start to end. On a busy machine that takes seconds (#1329).
             if (!PumpUntil(() => !vm.IsStartingRun)) { wrong.Add("the start of the recording did not end"); }
             if (!vm.IsRecording) { wrong.Add("the recording did not start"); }
+
+            bool Recorded() => Shows("REC ON") || Shows("REC") || Shows("ELAPSED") || Shows(vm.LoggingElapsed);
+            if (!Shows("WAITING FOR THE FIRST SAMPLE") || !Shows("REC WAITING") || !Shows("WAITING") || Recorded())
+            {
+                wrong.Add("before the first sample, the window does not say that the recording waits");
+            }
+
+            vm.Plotter.Log(new Daqifi.Desktop.Channel.DataSample
+            {
+                ChannelName = "AI0", DeviceName = "Nyquist", DeviceSerialNo = SeedSerialNumber,
+                Type = Daqifi.Core.Channel.ChannelType.Analog, Color = "#FFD32F2F", Value = 1,
+                TimestampTicks = 638000000000000000
+            });
+            // The plot takes its samples on a dispatcher timer, and Pump() does not run timers.
+            for (var i = 0; i < 100 && vm.IsWaitingForFirstSample; i++)
+            {
+                using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+                Dispatcher.UIThread.MainLoop(stop.Token);
+            }
+            Pump();
+            if (!Shows("REC ON") || !Shows("ELAPSED") || Shows("REC WAITING") || Shows("WAITING"))
+            {
+                wrong.Add("after the first sample, the window does not say REC ON");
+            }
 
             foreach (var (width, height) in new[] { DesktopSize, minimum })
             {
@@ -2576,7 +3060,7 @@ internal static partial class AvaloniaCapture
     /// port that land in the PNG cannot vary by host or by run.
     /// </para>
     /// </remarks>
-    private sealed class PosedSerialDevice()
+    private class PosedSerialDevice()
         : SerialStreamingDevice(SeedPortName, SeedDeviceName, SeedSerialNumber, SeedFirmwareVersion)
     {
         private bool _connected;
@@ -2964,8 +3448,8 @@ internal static partial class AvaloniaCapture
         public void InvalidateCache() { }
     }
 
-    // The export dialog's own declared size (ExportDialog.axaml: Width 560, Height 390).
-    private static readonly (int Width, int Height) ExportDialogSize = (560, 390);
+    // The size the export dialog opens with for one session (ExportDialog.axaml: Width 560, and a form of 448 in a margin of 16).
+    private static readonly (int Width, int Height) ExportDialogSize = (560, 480);
 
     /// <summary>
     /// The export dialog's real view-model over a fixed session id, with a fixed destination path.

@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Xml.Linq;
 using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 
@@ -14,11 +15,9 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// bootloader has that bootloader selected.
 /// </summary>
 /// <remarks>
-/// In the <c>ConnectionManager</c> singleton collection because the view model's constructor
-/// subscribes to that singleton. Discovery is never started, and the bootloaders come from a watcher
-/// that only keeps a list, so nothing here opens a port or a HID handle.
+/// Discovery is never started, and the bootloaders come from a watcher that only keeps a list, so
+/// nothing here opens a port or a HID handle.
 /// </remarks>
-[Collection(ConnectionManagerSingletonCollection.Name)]
 public class ConnectionDialogFirmwareTabSelectionTests
 {
     [Fact]
@@ -67,13 +66,13 @@ public class ConnectionDialogFirmwareTabSelectionTests
     public void The_selection_waits_until_the_list_has_the_new_bootloader()
     {
         var watcher = new ListOnlyBootloaderWatcher();
-        var queued = new List<Action>();
-        using var viewModel = CreateViewModel(watcher, queued.Add);
+        var ui = new TestUiThread { IsThisThread = true };
+        using var viewModel = CreateViewModel(watcher, ui);
 
         watcher.Hold("arrives");
 
         Assert.Empty(viewModel.Value.SelectedHidDevices);
-        Assert.Single(queued)();
+        ui.RunPosted();
         Assert.Single(viewModel.Value.SelectedHidDevices);
     }
 
@@ -176,14 +175,15 @@ public class ConnectionDialogFirmwareTabSelectionTests
         XDocument.Parse(BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/View/ConnectionDialog.axaml")).Root!;
 
     /// <summary>
-    /// A view model whose queued UI work runs inline unless <paramref name="queueOnUiThread"/> says
-    /// otherwise: the test host never pumps <c>Dispatcher.UIThread</c>.
+    /// A view model whose queued UI work runs inline, because the test host never pumps
+    /// <c>Dispatcher.UIThread</c>, unless the test gives its own <paramref name="uiThread"/>.
     /// </summary>
-    private static ClosingViewModel CreateViewModel(ListOnlyBootloaderWatcher? watcher, Action<Action>? queueOnUiThread = null)
+    private static ClosingViewModel CreateViewModel(ListOnlyBootloaderWatcher? watcher, UiThread? uiThread = null)
     {
-        var viewModel = new ConnectionDialogViewModel(null!, watcher);
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
-        SetPrivateField(viewModel, "_queueOnUiThread", queueOnUiThread ?? (action => action()));
+        var viewModel = new ConnectionDialogViewModel(null!, watcher, connectionManager: new ConnectionManager(() => [], _ => { }))
+        {
+            UiThread = uiThread ?? new TestUiThread { PostTo = static action => action() },
+        };
         SetPrivateField(viewModel, "_createSerialFinder", (Func<SerialDeviceFinder>)(() => throw new InvalidOperationException("No discovery here.")));
         SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => throw new InvalidOperationException("No discovery here.")));
         return new ClosingViewModel(viewModel);

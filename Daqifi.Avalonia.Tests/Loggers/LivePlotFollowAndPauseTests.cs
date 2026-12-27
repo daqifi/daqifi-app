@@ -212,6 +212,35 @@ public class LivePlotFollowAndPauseTests
     }
 
     /// <summary>
+    /// A clear reset only the time axis. After a zoom or a pan of the analog axis, the next stream could
+    /// be off the plot, and the user saw an empty graph until Reset zoom.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_cleared_plot_shows_all_values_of_the_next_acquisition(bool pan)
+    {
+        var plotter = new PlotLogger();
+        Feed(plotter, 0, SamplesPerSecond);
+        var fitted = AnalogRange(plotter);
+        if (pan) { plotter.PlotModel.Axes[0].Pan(5000); }
+        else { plotter.ZoomInYCommand.Execute(null); }
+        Assert.NotEqual(fitted, AnalogRange(plotter));
+
+        plotter.ClearPlot();
+        Feed(plotter, 0, SamplesPerSecond);
+
+        Assert.Equal(fitted, AnalogRange(plotter));
+    }
+
+    /// <summary>The range of the analog axis after a full layout, which a zoom or a pan needs.</summary>
+    private static (double Minimum, double Maximum) AnalogRange(PlotLogger plotter)
+    {
+        SvgExporter.ExportToString(plotter.PlotModel, 1200, 500, isDocument: false);
+        return (plotter.PlotModel.Axes[0].ActualMinimum, plotter.PlotModel.Axes[0].ActualMaximum);
+    }
+
+    /// <summary>
     /// PR #736 review: a time zoom on the empty plot used to pause it, so the first channel then
     /// drew an empty snapshot and showed nothing. With no trace there is nothing to hold.
     /// </summary>

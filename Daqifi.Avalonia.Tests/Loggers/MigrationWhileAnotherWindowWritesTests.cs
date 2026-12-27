@@ -83,15 +83,15 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     public void A_real_failed_migration_leaves_a_consistent_database_with_all_rows()
     {
         StartUpWithSamples();
-        string lastMigration;
+        string failing;
         using (var context = TestDatabase.Contexts(DatabasePath).CreateDbContext())
         {
             var all = context.Database.GetMigrations().ToList();
-            lastMigration = all[^1];
-            context.GetInfrastructure().GetRequiredService<IMigrator>().Migrate(all[^3]);
+            failing = Assert.Single(all, m => m.EndsWith("_AddSessionDeviceLabel", StringComparison.Ordinal));
+            context.GetInfrastructure().GetRequiredService<IMigrator>().Migrate(all[all.IndexOf(failing) - 1]);
         }
 
-        // The last migration adds SessionDeviceMetadata.DeviceLabel: a column that exists makes it fail.
+        // The migration adds SessionDeviceMetadata.DeviceLabel: a column that exists makes it fail.
         Execute("ALTER TABLE SessionDeviceMetadata ADD COLUMN DeviceLabel TEXT;");
         Assert.True(DatabaseMigrator.PrepareMigration(TestDatabase.Contexts(DatabasePath), DatabasePath));
 
@@ -99,7 +99,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
             TestDatabase.Contexts(DatabasePath), DatabasePath, otherDesktopAppIsRunning: NoOtherApp));
 
         Assert.Equal(SamplesInTheBackup, SampleCount());
-        Assert.Equal(0L, Scalar($"SELECT COUNT(*) FROM __EFMigrationsHistory WHERE MigrationId = '{lastMigration}';"));
+        Assert.Equal(0L, Scalar($"SELECT COUNT(*) FROM __EFMigrationsHistory WHERE MigrationId = '{failing}';"));
         Assert.True(DatabaseMigrator.PrepareMigration(TestDatabase.Contexts(DatabasePath), DatabasePath));
         Assert.Single(Backups());
     }
@@ -112,7 +112,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     public async Task A_registered_window_stops_a_migration_before_its_backup()
     {
         StartUpWithSamples();
-        using var otherWindow = RegisterAsAnotherWindow(DatabasePath);
+        using var otherWindow = TestDatabase.RegisterAsAnotherWindow(DatabasePath);
         var migration = new WriteThenFailContexts(this);
         var waitingCalls = 0;
 
@@ -136,7 +136,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     public async Task The_migration_goes_on_when_the_other_window_closes()
     {
         StartUpWithSamples();
-        var otherWindow = RegisterAsAnotherWindow(DatabasePath);
+        var otherWindow = TestDatabase.RegisterAsAnotherWindow(DatabasePath);
 
         await Task.Run(() => DatabaseMigrator.ApplyMigrations(
             TestDatabase.Contexts(DatabasePath),
@@ -229,7 +229,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     public async Task A_window_on_another_data_directory_does_not_stop_the_migration()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(OtherDataDirectoryDatabasePath)!);
-        using var otherWindow = RegisterAsAnotherWindow(OtherDataDirectoryDatabasePath);
+        using var otherWindow = TestDatabase.RegisterAsAnotherWindow(OtherDataDirectoryDatabasePath);
         DatabaseMigrator.RegisterWindow(OtherDataDirectoryDatabasePath).Dispose();
 
         await Task.Run(() => DatabaseMigrator.ApplyMigrations(
@@ -247,7 +247,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     {
         StartUpWithSamples();
         DatabaseMigrator.RegisterWindow(DatabasePath).Dispose();
-        using var otherWindow = RegisterAsAnotherWindow(DatabasePath);
+        using var otherWindow = TestDatabase.RegisterAsAnotherWindow(DatabasePath);
 
         var refused = Assert.Throws<DatabaseReplacementException>(
             () => DatabaseMigrator.ReplaceWithEmptyDatabase(TestDatabase.Contexts(DatabasePath), DatabasePath));
@@ -277,7 +277,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     public void A_corrupt_database_is_not_quarantined_while_another_window_is_registered()
     {
         File.WriteAllText(DatabasePath, "this is not a SQLite database, and it is long enough to have a header");
-        using var otherWindow = RegisterAsAnotherWindow(DatabasePath);
+        using var otherWindow = TestDatabase.RegisterAsAnotherWindow(DatabasePath);
 
         Assert.Throws<SqliteException>(() => DatabaseMigrator.PrepareMigration(TestDatabase.Contexts(DatabasePath), DatabasePath));
 
@@ -304,6 +304,40 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
         Assert.Equal(SamplesInTheBackup + 2, SampleCount());
         Assert.Equal(2, Backups().Length);
         Assert.Equal(SamplesInTheBackup, SampleCount(first));
+    }
+
+    /// <summary>A backup takes as much space as the database. It must not take the space that the migration needs.</summary>
+    [Theory]
+    [InlineData(-1, 0)]
+    [InlineData(0, 1)]
+    public void A_backup_is_made_only_when_the_disk_has_space_for_it_and_the_migration(int difference, int backups)
+    {
+        StartUpWithSamples();
+        var log = new FileInfo(DatabasePath + "-wal");
+        var needed = new FileInfo(DatabasePath).Length + (log.Exists ? log.Length : 0) + DatabaseMigrator.SpaceForTheMigration;
+
+        var backup = DatabaseMigrator.BackupDatabase(DatabasePath, _ => needed + difference);
+
+        Assert.Equal(backups, Directory.GetFiles(_directory, "*.migration-backup-*").Length);
+        Assert.Equal(backups == 1, backup is not null);
+        if (backup is not null) { Assert.Equal(SamplesInTheBackup, SampleCount(backup)); }
+    }
+
+    /// <summary>A disk that gets full during the backup left a part of it for ever. Here a lock of the database stops the backup.</summary>
+    [Fact]
+    public void A_backup_that_fails_leaves_no_file()
+    {
+        StartUpWithSamples();
+        Execute("PRAGMA journal_mode = DELETE;");
+        using var other = new SqliteConnection(TestDatabase.ConnectionString(DatabasePath));
+        other.Open();
+        using var command = other.CreateCommand();
+        command.CommandText = "BEGIN EXCLUSIVE;";
+        command.ExecuteNonQuery();
+
+        Assert.Null(DatabaseMigrator.BackupDatabase(DatabasePath, _ => long.MaxValue));
+
+        Assert.Empty(Directory.GetFiles(_directory, "*.migration-backup-*"));
     }
 
     /// <summary>
@@ -406,15 +440,6 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
         DeviceSerialNo = "SN0001",
         Color = "#FF2196F3"
     };
-
-    /// <summary>The registration file that a running window holds, from another process.</summary>
-    private static FileStream RegisterAsAnotherWindow(string databasePath)
-    {
-        var directory = DatabaseMigrator.WindowLocksDirectory(databasePath);
-        Directory.CreateDirectory(directory);
-        return new FileStream(Path.Combine(directory, Guid.NewGuid().ToString("N") + ".lock"),
-            FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, bufferSize: 1, FileOptions.DeleteOnClose);
-    }
 
     /// <summary>The exclusive lock that a migration holds, from another process.</summary>
     private static FileStream MigrateAsAnotherProcess(string databasePath) => new(

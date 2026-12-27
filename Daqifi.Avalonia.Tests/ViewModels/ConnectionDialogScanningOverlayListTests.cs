@@ -29,20 +29,18 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// </para>
 ///
 /// <para>
-/// In the <c>ConnectionManager</c> singleton collection because the view model's constructor
-/// subscribes to that singleton and the discovery starts read its firmware gate. Nothing here opens a
-/// port or binds a socket: both finder seams are replaced by finders that report nothing.
+/// Nothing here opens a port or binds a socket: both finder seams are replaced by finders that
+/// report nothing.
 /// </para>
 ///
 /// <para>
-/// No WiFi pass ends while a test runs (#1179). The marshal runs inline here, so a pass report runs
+/// No pass ends while a test runs (#1179). The marshal runs inline here, so a pass report runs
 /// its UI work on the scan thread, at the same time as the test thread. In 5 to 10 % of idle runs
 /// the report set <c>WiFiScanFoundNothing</c> while the test thread was in <c>RaiseWifiDiscovery</c>,
 /// and both threads wrote to the same unlocked list of raised names. Such a write can lose the name
 /// that the test looks for. The app never does this: its marshal posts to the one UI thread.
 /// </para>
 /// </summary>
-[Collection(ConnectionManagerSingletonCollection.Name)]
 public class ConnectionDialogScanningOverlayListTests
 {
     #region WiFi
@@ -50,8 +48,8 @@ public class ConnectionDialogScanningOverlayListTests
     public void A_wifi_device_found_by_the_current_scan_hides_the_overlay_and_says_so()
     {
         using var viewModel = CreateViewModel();
-        InvokePrivate(viewModel.Value, "StartWiFiDiscovery");
-        var scan = GetPrivateField(viewModel.Value, "_wifiFinder");
+        viewModel.Value.StartWiFiDiscovery();
+        var scan = viewModel.Value.WiFiFinder;
         Assert.True(viewModel.Value.IsWiFiDiscoveryScanning);
 
         var raised = RecordPropertyChanges(viewModel.Value);
@@ -78,8 +76,8 @@ public class ConnectionDialogScanningOverlayListTests
     public void Losing_one_of_two_wifi_devices_keeps_the_overlay_away()
     {
         using var viewModel = CreateViewModel();
-        InvokePrivate(viewModel.Value, "StartWiFiDiscovery");
-        var scan = GetPrivateField(viewModel.Value, "_wifiFinder");
+        viewModel.Value.StartWiFiDiscovery();
+        var scan = viewModel.Value.WiFiFinder;
         RaiseWifiDiscovery(viewModel.Value, scan, "AA:BB:CC:00:00:03");
         RaiseWifiDiscovery(viewModel.Value, scan, "AA:BB:CC:00:00:04");
 
@@ -93,8 +91,8 @@ public class ConnectionDialogScanningOverlayListTests
     public void Losing_the_last_wifi_device_restores_the_overlay_and_says_so()
     {
         using var viewModel = CreateViewModel();
-        InvokePrivate(viewModel.Value, "StartWiFiDiscovery");
-        var scan = GetPrivateField(viewModel.Value, "_wifiFinder");
+        viewModel.Value.StartWiFiDiscovery();
+        var scan = viewModel.Value.WiFiFinder;
         RaiseWifiDiscovery(viewModel.Value, scan, "AA:BB:CC:00:00:05");
         Assert.False(viewModel.Value.IsWiFiDiscoveryScanning);
 
@@ -114,14 +112,14 @@ public class ConnectionDialogScanningOverlayListTests
     public async Task Restarting_wifi_discovery_drops_the_old_list_and_restores_the_overlay()
     {
         using var viewModel = CreateViewModel();
-        InvokePrivate(viewModel.Value, "StartWiFiDiscovery");
+        viewModel.Value.StartWiFiDiscovery();
         RaiseWifiDiscovery(
-            viewModel.Value, GetPrivateField(viewModel.Value, "_wifiFinder"), "AA:BB:CC:00:00:06");
+            viewModel.Value, viewModel.Value.WiFiFinder, "AA:BB:CC:00:00:06");
         Assert.False(viewModel.Value.IsWiFiDiscoveryScanning);
 
-        await InvokePrivateAsync(viewModel.Value, "StopWiFiDiscoveryAsync");
+        await viewModel.Value.StopWiFiDiscoveryAsync();
         var raised = RecordPropertyChanges(viewModel.Value);
-        InvokePrivate(viewModel.Value, "StartWiFiDiscovery");
+        viewModel.Value.StartWiFiDiscovery();
 
         Assert.Empty(viewModel.Value.AvailableWiFiDevices);
         Assert.True(viewModel.Value.IsWiFiDiscoveryScanning);
@@ -134,8 +132,8 @@ public class ConnectionDialogScanningOverlayListTests
     public void A_serial_device_found_by_the_current_scan_says_the_overlay_changed()
     {
         using var viewModel = CreateViewModel();
-        InvokePrivate(viewModel.Value, "StartSerialDiscovery");
-        var scan = GetPrivateField(viewModel.Value, "_serialFinder");
+        viewModel.Value.StartSerialDiscovery();
+        var scan = viewModel.Value.SerialFinder;
 
         var raised = RecordPropertyChanges(viewModel.Value);
         RaiseSerialDiscovery(viewModel.Value, scan, "COM-OVERLAY");
@@ -148,8 +146,8 @@ public class ConnectionDialogScanningOverlayListTests
     public void Losing_the_last_serial_device_says_the_overlay_changed()
     {
         using var viewModel = CreateViewModel();
-        InvokePrivate(viewModel.Value, "StartSerialDiscovery");
-        var scan = GetPrivateField(viewModel.Value, "_serialFinder");
+        viewModel.Value.StartSerialDiscovery();
+        var scan = viewModel.Value.SerialFinder;
         RaiseSerialDiscovery(viewModel.Value, scan, "COM-OVERLAY");
 
         var raised = RecordPropertyChanges(viewModel.Value);
@@ -254,20 +252,19 @@ public class ConnectionDialogScanningOverlayListTests
     };
 
     /// <summary>
-    /// A view model with its UI marshal run inline (the test host never pumps
-    /// <c>Dispatcher.UIThread</c>) and both finders replaced by ones that report nothing and touch no
-    /// hardware. A WiFi pass lasts an hour, so no pass report runs on the scan thread during a test.
+    /// A view model with both finders replaced by ones that report nothing and touch no
+    /// hardware. A pass lasts an hour, so no pass report runs on the scan thread during a test.
     /// </summary>
     private static ClosingViewModel CreateViewModel(IBootloaderWatcher? watcher = null)
     {
-        var viewModel = new ConnectionDialogViewModel(null!, watcher);
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
+        var viewModel = new ConnectionDialogViewModel(null!, watcher, connectionManager: new ConnectionManager(() => [], _ => { }));
         SetPrivateField(viewModel, "_createSerialFinder", (Func<SerialDeviceFinder>)(() => new SilentSerialFinder()));
         SetPrivateField(viewModel, "_createWifiFinder", (Func<WifiDeviceFinder>)(() => new SilentWiFiFinder()));
         SetPrivateField(viewModel, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
         // The silent finder replaces the whole pass, unicast too, so this sends nothing either way;
         // it keeps the harness off the shared settings, as the other dialog tests do.
         SetPrivateField(viewModel, "_recentWifiDevices", (Func<IReadOnlyList<RecentWifiDevice>>)(static () => []));
+        SetPrivateField(viewModel, "_serialPassTimeout", TimeSpan.FromHours(1));
         SetPrivateField(viewModel, "_wifiPassTimeout", TimeSpan.FromHours(1));
         return new ClosingViewModel(viewModel);
     }
@@ -279,10 +276,14 @@ public class ConnectionDialogScanningOverlayListTests
         public void Dispose() => Value.Close();
     }
 
+    /// <summary>A serial pass that never ends on its own, so that no report of it runs during a test.</summary>
     private sealed class SilentSerialFinder : SerialDeviceFinder
     {
-        protected override Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<IDeviceInfo>>([]);
+        protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return [];
+        }
     }
 
     /// <summary>A WiFi pass listens until its window ends, as Core's does. This one hears nothing.</summary>
@@ -301,22 +302,6 @@ public class ConnectionDialogScanningOverlayListTests
             methodName, BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(method);
         method.Invoke(viewModel, args.Length == 0 ? null : args);
-    }
-
-    private static async Task InvokePrivateAsync(ConnectionDialogViewModel viewModel, string methodName)
-    {
-        var method = typeof(ConnectionDialogViewModel).GetMethod(
-            methodName, BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(method);
-        await Assert.IsAssignableFrom<Task>(method.Invoke(viewModel, null));
-    }
-
-    private static object? GetPrivateField(ConnectionDialogViewModel viewModel, string fieldName)
-    {
-        var field = typeof(ConnectionDialogViewModel).GetField(
-            fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(field);
-        return field.GetValue(viewModel);
     }
 
     private static void SetPrivateField(ConnectionDialogViewModel viewModel, string fieldName, object? value)

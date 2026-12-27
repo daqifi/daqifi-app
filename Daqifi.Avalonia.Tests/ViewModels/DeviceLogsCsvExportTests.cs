@@ -65,19 +65,102 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         File.WriteAllText(destination, string.Empty); // what the Android and iOS pickers leave
         vm.PickCsvFile = name => Pick(name, destination);
         vm.LocalPathOf = _ => null;
+        bool? busyBehindDialog = null;
+        _dialogs.OnShow = () => busyBehindDialog = vm.IsBusy;
 
         await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
 
+        Assert.False(busyBehindDialog); // #1307
         Assert.Equal(["log_20261207_101500"], _picked);
         var lines = File.ReadLines(destination).Where(line => line.Length > 0).ToList();
         Assert.Equal(13, lines.Count);
         Assert.Contains(",AI0 (V)", lines[0]);
         Assert.False(vm.ImportOutcomeIsFailure);
-        Assert.True(vm.ImportOutcomeIsExport);
         Assert.StartsWith($"Exported {TheFile} to picked.csv — 12 samples from 1 channel.", vm.ImportOutcomeMessage);
         Assert.Equal([("Export Complete", vm.ImportOutcomeMessage)], _dialogs.Shown);
         Assert.False(vm.IsBusy);
         Assert.Same(device, vm.SelectedDevice);
+    }
+
+    /// <summary>
+    /// Review of PR #1416: the list goes stale while the save dialog is open. The listing waits for the
+    /// export, so the two do not share the busy cover. It also runs when the user picks no file.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_automatic_listing_waits_for_the_save_dialog_and_the_export(bool picksFile)
+    {
+        var device = Usb();
+        var vm = await OpenPane();
+        var destination = Path.Combine(_directory, "picked.csv");
+        vm.LocalPathOf = _ => destination;
+        var before = device.SdCardListings;
+        vm.PickCsvFile = name =>
+        {
+            vm.MarkFilesStale();
+            Assert.False(vm.IsBusy);
+            return picksFile ? Pick(name, destination) : Task.FromResult<IStorageFile?>(null);
+        };
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+        await vm.StaleRefreshTask!;
+
+        Assert.Equal(picksFile ? 1 : 0, _downloads);
+        Assert.Equal(before + 1, device.SdCardListings);
+        Assert.False(vm.IsBusy);
+    }
+
+    /// <summary>Review of PR #1416: the user starts a listing behind a save dialog that does not hold
+    /// the window. The export is refused, and the listing keeps its text and shows no Cancel.</summary>
+    [Fact]
+    public async Task An_export_does_not_start_on_top_of_a_listing()
+    {
+        var device = Usb();
+        var vm = await OpenPane();
+        var destination = Path.Combine(_directory, "picked.csv");
+        using var release = new ManualResetEventSlim();
+        device.OnSdListing = () => release.Wait(TimeSpan.FromSeconds(30));
+        var listing = Task.CompletedTask;
+        vm.PickCsvFile = name =>
+        {
+            listing = vm.RefreshFilesCommand.ExecuteAsync(null);
+            return Pick(name, destination);
+        };
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+        var during = (vm.IsBusy, vm.CanCancelBusyOperation, vm.BusyMessage);
+        release.Set();
+        await listing;
+        Assert.Equal((true, false, "Refreshing files..."), during);
+        Assert.Equal(0, _downloads);
+        Assert.Contains("The app is busy with the SD card.", vm.ImportOutcomeMessage);
+        Assert.False(vm.IsBusy);
+    }
+
+    /// <summary>As an import (#890): the app announces a device that went away, so the export adds only
+    /// its inline notice.</summary>
+    [Fact]
+    public async Task A_failure_from_a_device_that_dropped_shows_no_second_dialog()
+    {
+        var device = Usb();
+        device.OnDownload = (_, _) =>
+        {
+            device.IsConnected = false;
+            throw new SdCardTransferStalledException(
+                TheFile, bytesReceived: 0, SdCardTransferStallReason.TransportClosed, TimeSpan.FromSeconds(1));
+        };
+        var vm = await OpenPane();
+        var destination = Path.Combine(_directory, "picked.csv");
+        vm.PickCsvFile = name => Pick(name, destination);
+        vm.LocalPathOf = _ => destination;
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+        Assert.Empty(_dialogs.Shown);
+        Assert.True(vm.ImportOutcomeIsFailure);
+        Assert.Contains(SdCardFailureClassifier.TRANSPORT_CLOSED_GUIDANCE, vm.ImportOutcomeMessage);
     }
 
     /// <summary>
@@ -190,6 +273,36 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.Equal(PreviousCsv, File.ReadAllText(destination));
     }
 
+    /// <summary>The export holds the computer awake for the download and the CSV, and not while the save
+    /// dialog or the outcome waits for the user.</summary>
+    [Fact]
+    public async Task A_CSV_export_keeps_the_computer_awake_but_not_while_a_dialog_waits()
+    {
+        var device = Usb();
+        var vm = await OpenPane();
+        var keepAwake = new RecordingKeepAwake();
+        vm.KeepAwake = keepAwake;
+        var held = new List<(string, int)>();
+        var download = device.OnDownload!;
+        device.OnDownload = (name, ct) =>
+        {
+            held.Add(("download", keepAwake.Held));
+            return download(name, ct);
+        };
+        _dialogs.OnShow = () => held.Add(("outcome", keepAwake.Held));
+        var destination = Path.Combine(_directory, "awake.csv");
+        vm.LocalPathOf = _ => destination;
+        vm.PickCsvFile = name =>
+        {
+            held.Add(("picker", keepAwake.Held));
+            return Pick(name, destination);
+        };
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+        Assert.Equal([("picker", 0), ("download", 1), ("outcome", 0)], held);
+    }
+
     /// <summary>A cancelled picker downloads nothing and says nothing.</summary>
     [Fact]
     public async Task A_cancelled_picker_downloads_nothing()
@@ -249,16 +362,68 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.Equal(1, _downloads);
         Assert.False(File.Exists(destination));
         Assert.True(vm.ImportOutcomeIsFailure);
-        Assert.True(vm.ImportOutcomeIsExport);
         Assert.StartsWith($"Could not export {TheFile}.\n\n", vm.ImportOutcomeMessage);
         Assert.Equal("Export Failed", Assert.Single(_dialogs.Shown).Caption);
         Assert.False(vm.IsBusy);
     }
 
     /// <summary>
+    /// #1443: the texts for an SD card failure spoke of an import, also after "Could not export". An
+    /// export makes no session, and a file that arrived in part is no reason to format the card.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ExportFailures))]
+    public async Task A_failed_export_speaks_of_neither_an_import_nor_a_format(Exception error, string reason)
+    {
+        Usb().OnDownload = (_, _) => throw error;
+        var vm = await OpenPane();
+        var destination = Path.Combine(_directory, "failed.csv");
+        vm.PickCsvFile = name => Pick(name, destination);
+        vm.LocalPathOf = _ => destination;
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+        Assert.False(File.Exists(destination));
+        Assert.StartsWith($"Could not export {TheFile}.\n\n{reason}", vm.ImportOutcomeMessage);
+        Assert.DoesNotContain("import", vm.ImportOutcomeMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("format", vm.ImportOutcomeMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>On a phone, the same full storage must not send the user to a computer.</summary>
+    [Fact]
+    public async Task A_failed_export_on_the_phone_names_the_phone()
+    {
+        Usb().OnDownload = (_, _) => throw new IOException("full", OperatingSystem.IsWindows() ? unchecked((int)0x80070070) : 28);
+        var vm = await OpenPane(onPhone: true);
+        var destination = Path.Combine(_directory, "failed.csv");
+        vm.PickCsvFile = name => Pick(name, destination);
+        vm.LocalPathOf = _ => null;
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+        Assert.Equal(
+            $"Could not export {TheFile}.\n\nThe storage of this phone is full. Make sure that the phone has free space, and export the file again.",
+            vm.ImportOutcomeMessage);
+    }
+
+    public static TheoryData<Exception, string> ExportFailures => new()
+    {
+        { new SdCardAmbiguousTransferException(TheFile, 1024), "The device sent only part of this file." },
+        { new SdCardTruncatedTransferException(TheFile, 2048, 1024), "The device sent only part of this file." },
+        { new SdCardTransferErrorException(TheFile, 1024), "The device could not finish reading this file" },
+        { new SdCardTransferStalledException(TheFile, 1024, SdCardTransferStallReason.NoDataReceived, null, null), "The device stopped sending this file" },
+        { new SdCardImportDisconnectedException(TheFile), "The device was disconnected before the file was complete." },
+        { new SdCardLogFromAnotherDeviceException(TheFile, "1", "2"), "Put the SD card back in the device that recorded this log" },
+        {
+            new IOException("full", OperatingSystem.IsWindows() ? unchecked((int)0x80070070) : 28),
+            "The disk on this computer is full. Make sure that the disk has free space"
+        },
+    };
+
+    /// <summary>
     /// #1252: Cancel on a CSV export whose download stalls. The export ends at once, writes no CSV
-    /// and leaves no work folder; on a phone the file the picker made is removed. It says that it
-    /// was cancelled and that the board can need a reconnect (daqifi-core#1215).
+    /// and leaves no work folder; on a phone the file the picker made is removed. The
+    /// user gets no message about what they did themselves.
     /// </summary>
     [Theory]
     [InlineData(true)]
@@ -292,10 +457,8 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
 
         Assert.False(vm.IsBusy);
         Assert.False(vm.ImportOutcomeIsFailure);
-        Assert.True(vm.ImportOutcomeIsExport);
-        Assert.StartsWith($"You cancelled the export of {TheFile}. No CSV was written.", vm.ImportOutcomeMessage);
-        Assert.Contains(SdCardDownloadCancelledException.ReconnectAdvice, vm.ImportOutcomeMessage);
-        Assert.Equal([("Export Cancelled", vm.ImportOutcomeMessage)], _dialogs.Shown);
+        Assert.Equal(string.Empty, vm.ImportOutcomeMessage);
+        Assert.Empty(_dialogs.Shown);
         Assert.False(File.Exists(destination));
         Assert.Empty(Directory.GetDirectories(_directory, SdCardCsvExporter.WorkFolderPrefix + "*"));
     }
@@ -304,6 +467,7 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     /// Review of PR #1259: on a phone the copy into the picked file does not stop on a cancel, so
     /// Cancel goes away before it. Here the provider pauses before it opens the picked file. While
     /// it waits, Cancel is not offered, a queued tap does nothing, and the copy then completes.
+    /// Cancel goes away on the UI thread, where a tap runs, so the two cannot cross.
     /// </summary>
     [Fact]
     public async Task On_a_phone_Cancel_goes_away_before_the_copy_into_the_picked_file()
@@ -316,10 +480,19 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         vm.PickCsvFile = _ => Task.FromResult<IStorageFile?>(PausingStorageFile.Create(destination, paused, release));
         vm.LocalPathOf = _ => null;
+        var savingOnUiThread = new List<bool>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(vm.BusyMessage) && vm.BusyMessage.StartsWith("Saving", StringComparison.Ordinal))
+            {
+                savingOnUiThread.Add(vm.UiThread.IsCurrent);
+            }
+        };
 
         var export = vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
         await paused.Task.WaitAsync(TimeSpan.FromSeconds(15));
 
+        Assert.Equal([true], savingOnUiThread);
         Assert.True(vm.IsBusy);
         Assert.False(vm.CanCancelBusyOperation);
         Assert.False(vm.CancelBusyOperationCommand.CanExecute(null));
@@ -333,57 +506,125 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.Equal(13, File.ReadLines(destination).Count(line => line.Length > 0));
     }
 
-    /// <summary>The next import's notice is an import's again: the export flag does not stick.</summary>
+    /// <summary>
+    /// #1252, with the real importer and exporter: the bytes of the download reach the bar, and after
+    /// the download the bar moves again.
+    /// </summary>
     [Fact]
-    public void Dismissing_the_notice_clears_the_export_flag()
+    public async Task A_CSV_export_shows_how_much_of_the_log_arrived()
     {
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, update => update(), _dialogs);
-        _panes.Add(vm);
-        vm.ImportOutcomeIsExport = true;
+        var device = Usb(size: 7_864_320);
+        var download = device.OnDownload!;
+        var clock = new Views.ManualClock();
+        DeviceLogsViewModel vm = null!;
+        var seen = new List<(string, int?, bool)>();
+        device.OnDownload = async (name, ct) =>
+        {
+            device.DownloadProgress!.Report(new SdCardTransferProgress { FileName = name, BytesReceived = 2_202_010 });
+            clock.FireTimers();
+            seen.Add((vm.BusyMessage, vm.BusyPercent, vm.IsBusyBarMoving));
+            return await download(name, ct);
+        };
+        vm = await OpenPane();
+        vm.BusyClock = clock;
+        var destination = Path.Combine(_directory, "bar.csv");
+        vm.PickCsvFile = name => Pick(name, destination);
+        vm.LocalPathOf = _ =>
+        {
+            clock.FireTimers(); // after the export
+            if (vm.IsBusy) { seen.Add((vm.BusyMessage, vm.BusyPercent, vm.IsBusyBarMoving)); }
+            return destination;
+        };
 
-        vm.ClearImportOutcomeCommand.Execute(null);
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
 
-        Assert.False(vm.ImportOutcomeIsExport);
+        Assert.Contains(($"Downloading {TheFile}...\n{2.1:0.0} of {7.5:0.0} MB", 28, false), seen);
+        Assert.Equal(($"Exporting {TheFile}...\n12 samples", (int?)null, true), seen[^1]);
+        Assert.Null(vm.BusyPercent);
+        Assert.Equal(0, clock.LiveTimers);
+    }
+
+    /// <summary>
+    /// #1318: the desktop message gives the full path of the CSV, and its Open folder button shows
+    /// that file in the file manager. OK does not.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task On_the_desktop_the_message_gives_the_full_path_and_opens_the_folder(bool opens)
+    {
+        Usb();
+        var vm = await OpenPane();
+        var destination = Path.Combine(_directory, "saved.csv");
+        File.WriteAllText(destination, PreviousCsv);
+        vm.PickCsvFile = _ => Task.FromResult<IStorageFile?>(FailingFlushStorageFile.Create(destination));
+        vm.LocalPathOf = _ => destination;
+        var shown = new List<string>();
+        vm.ShowInFileManager = shown.Add;
+        _dialogs.ActionAnswer = opens ? MessageBoxResult.Yes : MessageBoxResult.OK;
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+        Assert.StartsWith($"Exported {TheFile} to {destination} — 12 samples from 1 channel.", vm.ImportOutcomeMessage);
+        Assert.Equal([("Export Complete", vm.ImportOutcomeMessage)], _dialogs.Shown);
+        Assert.Equal(["Open folder"], _dialogs.Actions);
+        Assert.Equal(opens ? [destination] : [], shown);
+    }
+
+    /// <summary>#1318: with no CSV to show, the message has no Open folder button.</summary>
+    [Fact]
+    public async Task A_failed_CSV_export_offers_no_folder()
+    {
+        var device = Usb();
+        device.OnDownload = (_, _) => throw new IOException("the card did not answer");
+        var vm = await OpenPane();
+        var destination = Path.Combine(_directory, "never.csv");
+        vm.PickCsvFile = _ => Task.FromResult<IStorageFile?>(FailingFlushStorageFile.Create(destination));
+        vm.LocalPathOf = _ => destination;
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single());
+
+        Assert.True(vm.ImportOutcomeIsFailure);
+        Assert.Single(_dialogs.Shown);
+        Assert.Empty(_dialogs.Actions);
     }
 
     /// <summary>The wording of the outcomes that do not throw.</summary>
     [Fact]
     public void The_outcomes_say_what_was_written()
     {
-        var empty = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false, Result(persisted: false, samples: 0));
+        var empty = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: false, Result(persisted: false, samples: 0));
         Assert.False(empty.IsFailure);
         Assert.Equal($"{TheFile} holds no samples, so no CSV was written.", empty.Message);
 
-        var nan = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false,
+        var nan = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: false,
             Result(persisted: false, samples: 0, dropped: 5));
         Assert.False(nan.IsFailure);
         Assert.Equal($"Every reading in {TheFile} was NaN (it had no numeric value), so no CSV was written.", nan.Message);
 
         // The samples were read but the private session could not be finished: this computer's fault.
-        var unfinished = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false,
+        var unfinished = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: false,
             Result(persisted: false, samples: 24, guidance: "The samples were imported, but the session could not be recorded as finished."));
         Assert.True(unfinished.IsFailure);
         Assert.Equal("Export Failed", unfinished.Title);
         Assert.StartsWith($"Could not export {TheFile}. Its samples were read, but this computer could not finish", unfinished.Message);
         Assert.DoesNotContain("session", unfinished.Message);
 
-        var unwritten = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false, Result(persisted: true, samples: 24));
+        var unwritten = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: false, Result(persisted: true, samples: 24));
         Assert.True(unwritten.IsFailure);
         Assert.StartsWith("Could not write a.csv. Nothing was saved.", unwritten.Message);
 
-        var raw = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: true,
-            Result(persisted: true, samples: 24, channels: 2, guidance: SdCardSessionImporter.CalibrationUnknownRawCounts));
+        var raw = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: true,
+            Result(persisted: true, samples: 24, channels: 2, guidance: SdCardImportGuidance.CalibrationUnknownRawCounts));
         Assert.False(raw.IsFailure);
         Assert.Equal(
-            $"Exported {TheFile} to a.csv — 24 samples from 2 channels.\n\n{SdCardSessionImporter.CalibrationUnknownRawCounts}",
+            $"Exported {TheFile} to a.csv — 24 samples from 2 channels.\n\n{SdCardImportGuidance.CalibrationUnknownRawCounts}",
             raw.Message);
 
-        var lost = DeviceLogsViewModel.DescribeCsvExport(TheFile, "a.csv", written: false,
+        var lost = SdCardImportReport.DescribeCsvExport(TheFile, "a.csv", written: false,
             Result(persisted: true, samples: 24), earlierContentLost: true);
         Assert.True(lost.IsFailure);
         Assert.StartsWith("Could not write a.csv, and its earlier content could not be put back.", lost.Message);
-
-        Assert.All([empty, nan, unfinished, unwritten, lost, raw], outcome => Assert.True(outcome.IsExport));
     }
 
     #region Helpers
@@ -467,11 +708,11 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         }
     }
 
-    private RecordingStreamingDevice Usb(ConnectionType connectionType = ConnectionType.Usb, string? relativePath = null)
+    private RecordingStreamingDevice Usb(ConnectionType connectionType = ConnectionType.Usb, string? relativePath = null, long? size = null)
     {
         var device = new RecordingStreamingDevice(Serial, connectionType)
         {
-            SdCardFiles = [new SdCardFile { FileName = TheFile, RelativePath = relativePath ?? TheFile }],
+            SdCardFiles = [new SdCardFile { FileName = TheFile, RelativePath = relativePath ?? TheFile, SizeInBytes = size }],
             SdCardConfiguration = new SdCardDeviceConfiguration
             {
                 AnalogPortCount = 16,
@@ -497,14 +738,19 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         return device;
     }
 
-    private async Task<DeviceLogsViewModel> OpenPane(bool expectListing = true)
+    private async Task<DeviceLogsViewModel> OpenPane(bool expectListing = true, bool onPhone = false)
     {
         var vm = new DeviceLogsViewModel(
-            new RecordingAppLogger(), null, update => update(), _dialogs,
+            new RecordingAppLogger(), null, _dialogs,
             csvExporter: new SdCardCsvExporter(
                 new RecordingAppLogger(),
                 new SdCardLogChannelStore(Path.Combine(_directory, SdCardLogChannelStore.FILE_NAME)),
-                workRoot: _directory));
+                workRoot: _directory))
+        {
+            // The progress shows at once.
+            UiThread = new TestUiThread { PostTo = static action => action() },
+            IsOnPhone = onPhone,
+        };
         _panes.Add(vm);
         vm.SetViewVisible(true);
 
@@ -543,11 +789,28 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     {
         internal List<(string Caption, string Text)> Shown { get; } = [];
 
+        /// <summary>Runs when a dialog opens, so a test can read what the pane shows behind it.</summary>
+        internal Action? OnShow { get; set; }
+
         public Task<MessageBoxResult> ShowAsync(
             string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
         {
+            OnShow?.Invoke();
             Shown.Add((caption, messageBoxText));
             return Task.FromResult(MessageBoxResult.OK);
+        }
+
+        /// <summary>The labels of the extra buttons that were offered.</summary>
+        internal List<string> Actions { get; } = [];
+
+        internal MessageBoxResult ActionAnswer { get; set; } = MessageBoxResult.OK;
+
+        public async Task<MessageBoxResult> ShowWithActionAsync(
+            string messageBoxText, string caption, string actionLabel, MessageBoxImage icon)
+        {
+            Actions.Add(actionLabel);
+            await ShowAsync(messageBoxText, caption, MessageBoxButton.OK, icon);
+            return ActionAnswer;
         }
     }
 

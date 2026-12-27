@@ -4,6 +4,9 @@
 // the correspondence map.
 
 using System.Globalization;
+using Daqifi.Avalonia.Services;
+using Daqifi.Avalonia.Views.Mobile; // MobileAboutViewModel.SupportUri: one support page for both heads
+using Daqifi.SignalLab;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Configuration;
@@ -20,30 +23,26 @@ using Daqifi.Desktop.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Device.SerialDevice;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
-using System.Net.Http;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Daqifi.Core.Device.Network;
 using Daqifi.Core.Device.SdCard;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.ViewModels;
 
 // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel
-public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, ILoggingSessionListHost, IDiskSpaceMonitorHost, IChannelSelectionHost, IDisposable
+public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, ILoggedDataHost, IDiskSpaceMonitorHost, IChannelSelectionHost, ILoggingRunHost, IDisposable
 {
     private readonly AppLogger _appLogger = AppLogger.Instance;
 
@@ -53,16 +52,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// the during-a-flash probe does rather than discarding Core's per-attempt diagnostics.
     /// Production routes it back into <c>DAQifiAppLog.log</c> via <see cref="AppLoggerLoggerProvider"/>.
     /// </summary>
-    private readonly ILogger<FirmwareUpdateService> _firmwareLogger;
 
     #region Private Variables
-    private const int SidePanelWidth = 85;
-    private const int TopToolbarHeight = 30;
-
-    [ObservableProperty]
-    private bool _isBusy;
-    [ObservableProperty]
-    private bool _isLoggedDataBusy;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsAnyDrawerOpen))]
     private bool _isNotificationsOpen;
@@ -70,23 +61,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     [NotifyPropertyChangedFor(nameof(IsAnyDrawerOpen))]
     private bool _isLogSummaryOpen;
     [ObservableProperty]
-    private bool _isLoggingSessionSettingsOpen;
-    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsAnyDrawerOpen))]
     private bool _isLiveGraphSettingsOpen;
-    [ObservableProperty]
-    private bool _networkSettingsApplied;
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasNetworkSettingsError))]
-    private string? _networkSettingsError;
-
-    /// <summary>
-    /// True when <see cref="NetworkSettingsError"/> has a message to display.
-    /// Used to toggle visibility of the inline error row in the Devices drawer.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.HasNetworkSettingsError
-    public bool HasNetworkSettingsError => !string.IsNullOrEmpty(NetworkSettingsError);
-
     /// <summary>
     /// Staged edit buffer for the NAME field in the Devices drawer, seeded from the selected
     /// device's current <see cref="IStreamingDevice.FriendlyName"/> when the drawer opens
@@ -143,14 +119,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ConfirmOverlay
     public ConfirmOverlayViewModel ConfirmOverlay { get; } = new();
 
-    /// <summary>
-    /// Backs the prompt the Devices pane shows before a firmware write (issue #564). A separate
-    /// instance from <see cref="ConfirmOverlay"/>, which the Logged Data pane binds: one shared
-    /// instance would open both panes' overlays at once, and the hidden pane's focus handler would
-    /// then act on a prompt it does not show.
-    /// </summary>
-    public ConfirmOverlayViewModel FirmwareUpdateConfirm { get; } = new();
-
     private SettingsViewModel? _appSettings;
 
     /// <summary>
@@ -162,40 +130,19 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     public SettingsViewModel AppSettings => _appSettings ??= new SettingsViewModel();
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(FlyoutWidth))]
     private int _width = 800;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(FlyoutHeight))]
     private int _height = 600;
     private int _selectedIndex;
-    private WindowState _viewWindowState;
     private readonly IDialogService _dialogService;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(UpdateWifiFirmwareOnlyCommand))]
     // Issue #643: the drawer commands that talk to the device need a selected device.
-    [NotifyCanExecuteChangedFor(nameof(UpdateNetworkConfigurationCommand))]
     [NotifyCanExecuteChangedFor(nameof(SetFriendlyNameCommand))]
-    [NotifyCanExecuteChangedFor(nameof(BrowseForFirmwareCommand))]
     // The RATE chip reads the selected device's rate, so selecting a different device moves it.
     [NotifyPropertyChangedFor(nameof(SelectedStreamingFrequency))]
     private IStreamingDevice? _selectedDevice;
-
-    private LoggingSession _selectedLoggingSession;
-
-    /// <summary>The session the Logged Data pane's flyouts show and rename.</summary>
-    /// <remarks>
-    /// Written by reference. A deleted session's ID is reused, so an ID comparison would keep the
-    /// deleted object selected (#519). <see cref="LoggingSession"/> no longer compares IDs (#680);
-    /// the explicit comparer keeps this setter right if it ever does again.
-    /// </remarks>
-    public LoggingSession SelectedLoggingSession
-    {
-        get => _selectedLoggingSession;
-        set => SetProperty(ref _selectedLoggingSession, value, ReferenceEqualityComparer.Instance);
-    }
-    private bool _isLogging;
 
     [ObservableProperty]
     private bool _isDebugModeEnabled;
@@ -203,49 +150,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     [ObservableProperty]
     private DebugDataCollection _debugData = new();
     private bool _canToggleLogging;
-    [ObservableProperty]
-    private string _loggedDataBusyReason;
-    [ObservableProperty]
-    private string _firmwareFilePath;
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(CancelFirmwareUploadCommand))]
-    [NotifyCanExecuteChangedFor(nameof(UpdateWifiFirmwareOnlyCommand))]
-    private bool _isFirmwareUploading;
-    [ObservableProperty]
-    private bool _isUploadComplete;
-    [ObservableProperty]
-    private bool _hasErrorOccured;
-    [ObservableProperty]
-    private int _uploadFirmwareProgress;
-    [ObservableProperty]
-    private int _uploadWiFiProgress;
-    [ObservableProperty]
-    private string _firmwareUpdateStatusText = string.Empty;
-    [ObservableProperty]
-    private bool _selectedDeviceSupportsFirmwareUpdate;
     private readonly IDbContextFactory<LoggingContext>? _loggingContextFactory;
-    private readonly FirmwareUpdateCoordinator _firmwareCoordinator;
 
-    /// <summary>
-    /// The connect-time WiFi module probe: its once-per-connection cache, cancellation and notices.
-    /// Internal so tests can drive it through the shell that wires it.
-    /// </summary>
-    internal WifiFirmwareProbe WifiFirmwareProbe { get; }
-
-    private readonly LoggingSessionListViewModel _loggingSessionList;
-    private ConnectionDialogViewModel? _connectionDialogViewModel;
-    private string _selectedLoggingMode = "Stream to App";
-    private bool _isLogToDeviceMode;
-    private SdCardLogFormat _selectedSdCardLogFormat = SdCardLogFormat.Protobuf;
-
-    // Disk-space gating + monitoring (pre-logging check, in-session monitor, low/critical handling)
-    // lives in the coordinator (issue #592). Created during window init; null in non-window-init
-    // construction paths, so callers null-check it exactly as the previous monitor field was.
-    private DiskSpaceMonitorCoordinator? _diskSpaceCoordinator;
-    private CancellationTokenSource? _networkSettingsAppliedCts;
     private CancellationTokenSource? _friendlyNameAppliedCts;
     private DispatcherTimer? _loggingElapsedTimer;
-    private long? _loggingStartedAt;
+    private RunClock? _runClock;
 
     /// <summary>
     /// Reads the Live Graph legend's values 4 times a second, and runs only while a session streams.
@@ -254,17 +163,23 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     internal const int LEGEND_VALUE_INTERVAL_MS = 250;
 
     /// <summary>
-    /// The clock <see cref="LoggingElapsed"/> is measured with. Monotonic, so a wall-clock change
-    /// during a run cannot move it. A seam only so the tests can drive time; nothing in the app
-    /// assigns it.
+    /// The clock <see cref="LoggingElapsed"/> is measured with during a stream. Monotonic, so a
+    /// wall-clock change during a run cannot move it. A seam only so the tests can drive time;
+    /// nothing in the app assigns it.
     /// </summary>
     internal TimeProvider LoggingClock = TimeProvider.System;
+
+    /// <summary>
+    /// The same for a log to the SD card. The device logs on while the computer sleeps, so this
+    /// clock counts the sleep too, as the one that finds a log that ended early
+    /// (<see cref="AbstractStreamingDevice.SdLogClock"/>).
+    /// </summary>
+    internal TimeProvider SdLogClock = ClockThroughSleep.Default;
     #endregion
 
     #region Properties
 
     private readonly ObservableCollection<Profile> _fallbackProfiles = [];
-    private readonly ObservableCollection<LoggingSession> _fallbackLoggingSessions = [];
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ConnectedDevices
     public ObservableCollection<IStreamingDevice> ConnectedDevices { get; } = [];
@@ -272,18 +187,36 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     public ObservableCollection<Profile> Profiles => TryGetLoggingManager()?.SubscribedProfiles ?? _fallbackProfiles;
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.NotificationList
-    public ObservableCollection<Notifications> NotificationList { get; } = [];
+    public ObservableCollection<Notifications> NotificationList => _notificationCenter.Notices;
+
+    private readonly NotificationCenter _notificationCenter = new();
+
+    internal PreviousVersionImportOffer PreviousVersionImportOffer { get; }
+
+    /// <summary>
+    /// The number on the bell's badge. <see cref="OnNotificationListCollectionChanged"/> announces it
+    /// on every change of the list.
+    /// </summary>
+    public int NotificationCount => NotificationList.Count;
 
     /// <summary>
     /// True when there is at least one notification. Drives the notifications flyout's list /
     /// empty-state swap, the same way <see cref="HasLoggingSessions"/> drives the Logged Data pane's.
-    /// <para>
-    /// Derived from <see cref="NotificationList"/> and refreshed from its CollectionChanged, NOT from
-    /// <see cref="NotificationCount"/>: several sites add to the list without touching that property,
-    /// so it can lag the list's own Count. Only CollectionChanged fires on every mutation by construction.
-    /// </para>
     /// </summary>
-    public bool HasNotifications => NotificationList.Count > 0;
+    public bool HasNotifications => NotificationCount > 0;
+
+    /// <summary>The firmware of the selected device: its update, its WiFi module, and the newest release.</summary>
+    public FirmwareUpdateViewModel Firmware { get; }
+
+    /// <summary>The sessions on this computer: the list, its search, and what the user does with a session.</summary>
+    public LoggedDataViewModel LoggedData { get; }
+
+    /// <summary>
+    /// The shell's one <see cref="SessionStoreGate"/> (#682). DEVICE LOGS (which gets it at
+    /// construction), IMPORT SD LOG and the import of earlier sessions claim an import from it, and
+    /// DELETE ALL claims the store from it.
+    /// </summary>
+    private readonly SessionStoreGate _sessionStore = new();
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ActiveChannels
     public ObservableCollection<IChannel> ActiveChannels { get; } = [];
@@ -294,749 +227,17 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// The Live Graph legend's rows: <see cref="ActiveInputChannels"/>, each with its live value.
     /// </summary>
     public ObservableCollection<LegendChannelViewModel> LegendChannels { get; } = [];
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.LoggingSessions
-    public ObservableCollection<LoggingSession> LoggingSessions => TryGetLoggingManager()?.LoggingSessions ?? _fallbackLoggingSessions;
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.HasLoggingSessions
-    public bool HasLoggingSessions => LoggingSessions.Count > 0;
-
-    /// <summary>
-    /// The Logged Data empty state. A recording joins <see cref="LoggingSessions"/> only when it
-    /// stops, so while one runs the state says so instead of asking for REC (#1265).
-    /// </summary>
-    public string NoSessionsTitle => IsRecording ? "RECORDING IN PROGRESS" : "NO SESSIONS";
-
-    /// <summary>The line under <see cref="NoSessionsTitle"/>. A recording on the device's SD card
-    /// never joins the list by itself: the user imports it.</summary>
-    public string NoSessionsText =>
-        !IsRecording ? "Turn on REC in Live Graph to record a session, or import an SD card log or a CSV export."
-        : _isLogging && !IsLogToDeviceMode ? RecordingShowsHereText
-        : RecordingOnSdCardText;
-
-    /// <summary>The two recording lines, which the phone's empty state shows too.</summary>
-    internal const string RecordingShowsHereText = "The session shows here when you stop the recording.";
-    internal const string RecordingOnSdCardText =
-        "The device records to its SD card. After you stop the recording, import it from DAQiFi SD CARD.";
-
-    /// <summary>The text in the search box above the Logged Data session list.</summary>
-    public string SessionSearchText
-    {
-        get => _sessionSearchText;
-        set
-        {
-            if (SetProperty(ref _sessionSearchText, value ?? string.Empty))
-            {
-                RefreshSessionSearch();
-            }
-        }
-    }
-    private string _sessionSearchText = string.Empty;
-
-    /// <summary>The sessions that match <see cref="SessionSearchText"/>, or null while the box is
-    /// blank. Kept, not computed on each read, so one keystroke filters the list once.</summary>
-    private IReadOnlyList<LoggingSession>? _sessionSearchMatches;
-
-    /// <summary>
-    /// <see cref="LoggingSessions"/> newest first, as the phone lists them (#1225). One live
-    /// collection that <see cref="RefreshSessionSearch"/> keeps in step one session at a time, so a
-    /// new recording goes in at the top while the selection and the scroll position stay.
-    /// </summary>
-    private readonly ObservableCollection<LoggingSession> _newestFirstSessions = [];
-
-    /// <summary>
-    /// What the session list shows: all the sessions newest first while the search box is blank,
-    /// always the same live collection; otherwise the sessions that match
-    /// (<see cref="LoggingSessionListViewModel.FilterSessions"/>), in the same order.
-    /// </summary>
-    public IEnumerable<LoggingSession> VisibleLoggingSessions =>
-        (IEnumerable<LoggingSession>?)_sessionSearchMatches ?? _newestFirstSessions;
-
-    /// <summary>True when there are sessions but none matches the search, so the list shows
-    /// <see cref="SessionSearchNoMatchText"/> instead of an empty space.</summary>
-    public bool HasNoSessionSearchMatches => _sessionSearchMatches is { Count: 0 } && HasLoggingSessions;
-
-    public string SessionSearchNoMatchText => $"No sessions match '{SessionSearchText.Trim()}'";
-
-    [RelayCommand]
-    private void ClearSessionSearch() => SessionSearchText = string.Empty;
-
-    /// <summary>
-    /// A rename in the session drawer changes <see cref="LoggingSession.Name"/> in place, which no
-    /// collection change reports, so the search is run again when the drawer closes (#732 review).
-    /// Not on each keystroke: the session the user is renaming must stay in the list, and selected,
-    /// until the edit is finished.
-    /// </summary>
-    partial void OnIsLoggingSessionSettingsOpenChanged(bool value)
-    {
-        if (!value && _sessionSearchMatches is not null)
-        {
-            RefreshSessionSearch();
-        }
-    }
-
-    private void RefreshSessionSearch()
-    {
-        LoggingSessionListViewModel.ShowNewestFirst(_newestFirstSessions, LoggingSessions);
-        _sessionSearchMatches = string.IsNullOrWhiteSpace(SessionSearchText)
-            ? null
-            : LoggingSessionListViewModel.FilterSessions(_newestFirstSessions, SessionSearchText);
-        OnPropertyChanged(nameof(VisibleLoggingSessions));
-        OnPropertyChanged(nameof(HasNoSessionSearchMatches));
-        OnPropertyChanged(nameof(SessionSearchNoMatchText));
-    }
+    private SignalLabEngine? _signalLabEngine;
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.Plotter
     public PlotLogger Plotter { get; private set; }
+
+    /// <summary>The spectrum panel of the Live Graph (docs/signal-lab.md). Null until the app has started.</summary>
+    public SignalLabViewModel? SignalLab { get; internal set; }
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DbLogger
-    public DatabaseLogger DbLogger { get; private set; }
+    public DatabaseLogger DbLogger { get; internal set; }
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SummaryLogger
     public SummaryLogger SummaryLogger { get; private set; }
-
-    /// <summary>
-    /// Gets or sets whether a run is on: the devices stream to the app (a preview or a recording,
-    /// see <see cref="IsRecording"/>), or log to their SD cards. The channel, rate, mode and profile
-    /// locks read this, because the device streams in a preview too (#845).
-    /// <para>
-    /// A start records unless <see cref="ToggleStreamCommand"/> asked for a preview, so every
-    /// older writer of this property (the bench rig, the tests) still starts a recording.
-    /// </para>
-    /// <para>
-    /// The getter returns true if the user has toggled logging on, OR if any connected
-    /// device reports it is actively logging to its SD card. Reading from device state
-    /// ensures the value reflects reality even when SD-card logging was started in a
-    /// prior session and the device kept logging across a desktop reconnect. Streaming-
-    /// mode state is not tracked here because <c>IsStreaming</c> is not on the
-    /// <see cref="IStreamingDevice"/> interface; the streaming path updates state
-    /// synchronously through the setter, so the getter only needs to supplement that
-    /// with the SD-card signal.
-    /// </para>
-    /// <para>
-    /// The setter is the single entry point for starting/stopping logging: it gates
-    /// startup on available disk space, starts or stops disk-space monitoring, and
-    /// starts or stops streaming (or SD-card logging) on every connected device. It
-    /// also raises a change notification so all bindings — the logging toggle, the
-    /// "LOGGING ON/OFF" status label, and the LIVE/MODE/RATE header chips — reflect the
-    /// current session state.
-    /// </para>
-    /// <para>
-    /// The START button and the REC switch do not write it to start: they call
-    /// <see cref="StartRunAsync"/>, the same start with the devices commanded off the UI thread
-    /// (#871). A write to this property is synchronous, so its writer sees the outcome at once.
-    /// </para>
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IsLogging
-    public bool IsLogging
-    {
-        get => _isLogging || AnyDeviceActivelyLogging();
-        set
-        {
-            // A start from START or REC is still commanding the devices on another thread (#871).
-            // A stop now could reach a device before its start does and leave it streaming while
-            // the app shows the run as ended, so the stop waits until the start ends, and
-            // StartRunAsync then carries it out. A second start is not needed: one is running.
-            // A REC during a preview that saves its session row waits the same way (#897).
-            if (IsStartingRun)
-            {
-                _stopAfterStart |= !value;
-                OnPropertyChanged(nameof(IsLogging));
-                return;
-            }
-
-            if (value)
-            {
-                // A quit is ending the run and closing the window (#1218).
-                if (_isQuitting)
-                {
-                    OnPropertyChanged(nameof(IsLogging));
-                    return;
-                }
-
-                // The device fan-out runs through LoggingFleet, which commands every device and
-                // collects the refusals rather than letting the first one decide the outcome (#214).
-                // These loops used to be bare: a device whose transport had gone threw
-                // DeviceNotConnectedException out of this setter, and because the setter is written
-                // both by the toggle's two-way binding AND by the disk-space hard stop's
-                // Dispatcher.UIThread.Post, the throw reached the dispatcher and ended the process
-                // mid-session. Same ground as #183, one loop further down.
-                if (CanStartOnDiskSpace(out var warningShown))
-                {
-                    ShowRunOn();
-                    if (OpenRun(warningShown))
-                    {
-                        FinishStart(StartDevices(ConnectedDevices.ToList()));
-                    }
-                }
-
-                return;
-            }
-
-            _isLogging = false;
-            // Notify bindings on the normal start/stop path. The toggle is the binding
-            // source so it flips on its own, but the "LOGGING ON/OFF" status label and
-            // the LIVE/MODE/RATE header chips are consumers that only refresh on this
-            // change notification — without it the label goes stale (toggle reads On
-            // while the label still says "LOGGING OFF").
-            OnPropertyChanged(nameof(IsLogging));
-            var closingRecording = RecordingAboutToClose();
-            // No IsPreview write: LoggingManager puts it back to false itself.
-            LoggingManager.Instance.Active = false;
-            ReportClosedRecording(closingRecording);
-
-            _diskSpaceCoordinator?.StopMonitoring();
-            EndRunState();
-
-            var stop = LoggingFleet.Stop(ConnectedDevices, _appLogger);
-            _lastStopRefused = stop.AnyRefused;
-
-            // A DEVICE LOGS list the device refused while it streamed can be listed now (#780).
-            DeviceLogsViewModel?.NotifyStreamingStopped();
-
-            // The local session has ended regardless — see LoggingFleet.Stop. A device that
-            // would not stop is reported, not obeyed: refusing to end the session over it
-            // would leave the user with a toggle that cannot be turned off.
-            if (stop.AnyRefused)
-            {
-                // ...and the toggle only actually moves if the getter stops counting these
-                // devices as logging. A refused StopSdCardLogging leaves IsLoggingToSdCard
-                // reading true — the command never got through, so the flag is stale, not
-                // evidence — and AnyDeviceActivelyLogging would otherwise put IsLogging
-                // straight back to true and spring the switch back ON. See IsKnownToBeSdLogging.
-                foreach (var refusal in stop.Refusals)
-                {
-                    ForgetSdState(refusal.Device);
-                }
-
-                ReportLoggingProblem(
-                    "Logging Stopped With Errors",
-                    "Logging stopped, but these devices did not confirm it:"
-                    + Environment.NewLine + stop.RefusalSummary);
-            }
-
-            OnPropertyChanged(nameof(IsLogging));
-            OnPropertyChanged(nameof(IsSdCardLoggingActive));
-            RefreshCanToggleLogging();
-        }
-    }
-
-    /// <summary>The first step of a start: the disk-space gate.</summary>
-    /// <param name="warningShown">True when the gate already showed the low-disk warning.</param>
-    /// <returns>False when the start ended here. The reason is already reported.</returns>
-    private bool CanStartOnDiskSpace(out bool warningShown)
-    {
-        // Pre-logging disk-space gate lives in the coordinator: it blocks the start (and shows the
-        // appropriate dialog) when the disk is critically low, or warns when low-but-not-critical.
-        // A preview writes nothing to the disk, so only a recording start is gated (#845).
-        warningShown = false;
-        if (!_isPreview && _diskSpaceCoordinator != null)
-        {
-            var decision = _diskSpaceCoordinator.EvaluateStartLogging();
-            if (!decision.CanStart)
-            {
-                // Notify bindings so TwoWay toggle reverts to false
-                OnPropertyChanged(nameof(IsLogging));
-                return false;
-            }
-
-            warningShown = decision.SuppressInitialWarning;
-        }
-
-        return true;
-    }
-
-    /// <summary>
-    /// The second step of a start: the run reads as on from here. The mode, START WITH AI0 and START
-    /// LIVE PREVIEW refuse while it does, so nothing changes the start from now on.
-    /// </summary>
-    private void ShowRunOn()
-    {
-        DismissRecordingOutcome();
-        _previewWaitsForInput = false;
-        _isLogging = true;
-        // The label and the header chips refresh only on this notification; see the stop path.
-        OnPropertyChanged(nameof(IsLogging));
-    }
-
-    /// <summary>
-    /// The last step of a start before any device is commanded: the session and the disk-space
-    /// monitor.
-    /// </summary>
-    /// <param name="preSessionWarningShown">From <see cref="CanStartOnDiskSpace"/>.</param>
-    /// <returns>False when the start ended here. The reason is already reported.</returns>
-    private bool OpenRun(bool preSessionWarningShown)
-    {
-        // Before Active: the start reads it to decide whether to open a session (#845).
-        LoggingManager.Instance.IsPreview = _isPreview;
-        LoggingManager.Instance.Active = true;
-        // A row StartRunAsync saved ahead of the start and the start did not take (#871).
-        LoggingManager.Instance.DiscardPreparedApplicationSession();
-
-        // A start that could not create its session row reports it here rather than throwing,
-        // because a throw out of this setter travels through the toggle's two-way binding write
-        // into the dispatcher and ends the process (#183). Put the toggle back to OFF and say
-        // why: without this the toggle reads ON, no device is ever told to stream, and the next
-        // stop silently discards a run that never happened.
-        if (LoggingManager.Instance.SessionStartFailure is { } sessionStartFailure)
-        {
-            LoggingManager.Instance.Active = false;
-            _isLogging = false;
-            EndRunState();
-            OnPropertyChanged(nameof(IsLogging));
-            ReportLoggingCouldNotStart(sessionStartFailure);
-            return false;
-        }
-
-        if (!_isPreview)
-        {
-            _diskSpaceCoordinator?.StartMonitoring(suppressInitialWarning: preSessionWarningShown);
-            ReportRefusedScaling();
-        }
-
-        return true;
-    }
-
-    /// <summary>
-    /// The device half of a start. After the devices started, the session stores the rate each one
-    /// streams at, which the start can lower below the rate the user asked for (#980).
-    /// </summary>
-    /// <param name="devices">A snapshot of the fleet.</param>
-    private FleetCommandResult StartDevices(IReadOnlyList<IStreamingDevice> devices)
-    {
-        var start = LoggingFleet.Start(devices, _appLogger);
-        LoggingManager.Instance.RecordStreamingRates(devices);
-        return start;
-    }
-
-    /// <summary>
-    /// The lowered-rate notice in the bell for each device, by serial number, so that the next start
-    /// of the device replaces it (#1254).
-    /// </summary>
-    private readonly Dictionary<string, Notifications> _loweredRateNotices = [];
-
-    /// <summary>
-    /// Tells the user, in the bell, about each device that started at a lower rate than the one
-    /// they set (#980). A device lowers its rate during its start to what its enabled channels can
-    /// sustain, and before this only the log file said so. The RATE chip shows the lower rate; the
-    /// notice says why.
-    /// </summary>
-    /// <remarks>
-    /// One notice per device, for its latest start (#1254): each start that ran removes the
-    /// device's earlier notice, and adds a new one only if that start lowered the rate. A device
-    /// that disconnects takes its notice with it (<see cref="RemoveNotification"/>).
-    /// </remarks>
-    private void ReportLoweredRates(FleetCommandResult start)
-    {
-        foreach (var device in start.Succeeded)
-        {
-            var key = device.DeviceSerialNo ?? string.Empty;
-            if (_loweredRateNotices.Remove(key, out var earlier))
-            {
-                NotificationList.Remove(earlier);
-            }
-
-            if (device.RunningStreamingFrequency < device.StreamingFrequency)
-            {
-                var notice = Notifications.ForDevice(
-                    device.DeviceSerialNo,
-                    $"{device.ShortLabel}: {AbstractStreamingDevice.DescribeLoweredRate(device.StreamingFrequency, device.RunningStreamingFrequency)}");
-                NotificationList.Add(notice);
-                _loweredRateNotices[key] = notice;
-            }
-        }
-
-        NotificationCount = NotificationList.Count;
-    }
-
-    /// <summary>
-    /// The part of a start that runs on the UI thread after the devices answered: what their
-    /// answers mean for the run.
-    /// </summary>
-    /// <param name="start">What each device did with the start command.</param>
-    private void FinishStart(FleetCommandResult start)
-    {
-        // Bookkeeping AFTER the fan-out, never before it. A device that ACCEPTED the start
-        // has just told the app what it is doing, so the doubt an earlier failed stop left
-        // is gone; a device that refused AGAIN is still one this app cannot speak for.
-        //
-        // Clearing up front — which is what this did first — reinstated the stale flag of
-        // an SD device before finding out whether it would accept: on a retry that it
-        // refuses, StartSdCardLogging leaves IsLoggingToSdCard reading true, so the getter
-        // reported logging active and the toggle sprang back ON even as the all-refused
-        // unwind below set _isLogging false.
-        foreach (var accepted in start.Succeeded)
-        {
-            _sdStateUnknownAfterFailedStop.Remove(accepted);
-        }
-
-        foreach (var refusal in start.Refusals)
-        {
-            ForgetSdState(refusal.Device);
-        }
-
-        // Nothing anywhere is recording, so this is not a session — unwind it exactly the
-        // way a failed session row does in BeginStart, rather than leaving the toggle ON over a
-        // fleet that refused. A start with no devices connected at all is not this: it is
-        // the ordinary "arm the session, connect a device next" case and stays ON.
-        if (start.EveryDeviceRefused)
-        {
-            _diskSpaceCoordinator?.StopMonitoring();
-            LoggingManager.Instance.Active = false;
-            _isLogging = false;
-            EndRunState();
-            OnPropertyChanged(nameof(IsLogging));
-            OnPropertyChanged(nameof(IsSdCardLoggingActive));
-            // The run is idle now. START and REC were last refreshed while it still read on: the
-            // end of a background start refreshes them before this unwind (review of #882).
-            RefreshCanToggleLogging();
-            ReportLoggingProblem(
-                "Cannot Start Logging",
-                "Logging could not be started on any connected device." + Environment.NewLine + start.RefusalSummary);
-            return;
-        }
-
-        // A partial refusal keeps the session: the devices that did start are recording,
-        // and taking the run away from them because a sibling declined would lose data
-        // the user asked for. Say which ones are not in the run and why.
-        if (start.AnyRefused)
-        {
-            ReportLoggingProblem(
-                "Some Devices Are Not Logging",
-                "Logging started, but these devices are not part of it:"
-                + Environment.NewLine + start.RefusalSummary);
-        }
-
-        ReportLoweredRates(start);
-
-        OnPropertyChanged(nameof(IsLogging));
-        OnPropertyChanged(nameof(IsSdCardLoggingActive));
-        RefreshCanToggleLogging();
-    }
-
-    /// <summary>
-    /// True while a start from START or REC waits for the devices (#871), or while a REC during a
-    /// preview saves its session row (#897). START reads STARTING, and START, REC and Ctrl/Cmd+L are
-    /// disabled until the start ends.
-    /// </summary>
-    [ObservableProperty]
-    private bool _isStartingRun;
-
-    partial void OnIsStartingRunChanged(bool value) => RefreshCanToggleLogging();
-
-    /// <summary>
-    /// The start that <see cref="IsStartingRun"/> marks is a live preview: START, or the restart
-    /// after a channel click. Set before <see cref="IsStartingRun"/> goes true.
-    /// </summary>
-    private bool _startingPreview;
-
-    /// <summary>
-    /// The Channels pane keeps the clicks it gets during this start and applies them in one restart
-    /// when it ends (#1255). Before, a click during the restart was refused with no sign: 25 of 30
-    /// fast clicks were lost. A recording start says false, so the pane keeps its lock then.
-    /// </summary>
-    bool IChannelSelectionHost.IsStartingPreview => IsStartingRun && _startingPreview;
-
-    /// <summary>A stop that came while a start was still running. See the IsLogging setter.</summary>
-    private bool _stopAfterStart;
-
-    /// <summary>
-    /// Runs the device half of <see cref="StartRunAsync"/>. On the Avalonia UI thread it runs on
-    /// the thread pool, and the await brings the rest of the start back to the UI thread. Anywhere
-    /// else it runs inline, so the start is synchronous there, as the IsLogging setter is: the unit
-    /// tests have no Avalonia dispatcher to come back to.
-    /// </summary>
-    internal Func<Func<FleetCommandResult>, Task<FleetCommandResult>> RunDeviceStart { get; set; } =
-        static work => SynchronizationContext.Current is AvaloniaSynchronizationContext
-            ? Task.Run(work)
-            : Task.FromResult(work());
-
-    /// <summary>
-    /// Runs the session-row save of <see cref="StartRunAsync"/> and of a REC during a preview
-    /// (<see cref="StartRecordingDuringPreviewAsync"/>), on the same rule as
-    /// <see cref="RunDeviceStart"/>: on the thread pool from the Avalonia UI thread, inline anywhere
-    /// else.
-    /// </summary>
-    internal Func<Action, Task> RunSessionSave { get; set; } = static work =>
-    {
-        if (SynchronizationContext.Current is AvaloniaSynchronizationContext)
-        {
-            return Task.Run(work);
-        }
-
-        work();
-        return Task.CompletedTask;
-    };
-
-    /// <summary>
-    /// A start the user asked for: START, START WITH AI0, START LIVE PREVIEW, and the REC switch
-    /// and Ctrl/Cmd+L from idle (#871).
-    /// </summary>
-    /// <remarks>
-    /// The same start as the <see cref="IsLogging"/> setter, but the devices are commanded off the
-    /// UI thread. Each device reads its capability document before it starts (see
-    /// <c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c>), and on the bench board
-    /// that kept the window frozen for approximately 0.4 s on every start, 1.5 s on the first start
-    /// after a connect, and up to the 5 s limit of #547 on a busy device. The order on each device
-    /// does not change: capability read, rate cap, then the start.
-    /// <para>
-    /// A recording also saves its session row off the UI thread, before any device is commanded,
-    /// so the session exists before the first sample. The first row in a process held the window
-    /// for approximately 90 ms (review of #882).
-    /// </para>
-    /// </remarks>
-    private async Task StartRunAsync()
-    {
-        // One start at a time: a second fan-out would race the first on the same devices.
-        if (IsStartingRun)
-        {
-            return;
-        }
-
-        // A quit is ending the run and closing the window (#1218).
-        if (_isQuitting)
-        {
-            RaiseRunStateChanged();
-            return;
-        }
-
-        // The same test as the start in LoggingManager.OnActiveChanged: only a Stream-mode
-        // recording opens a session.
-        var opensSession = !_isPreview && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
-        using var storeClaim = opensSession ? ClaimSessionStoreForRecording() : null;
-        if ((opensSession && storeClaim is null) || !CanStartOnDiskSpace(out var warningShown))
-        {
-            return;
-        }
-
-        ShowRunOn();
-        _stopAfterStart = false;
-        _startingPreview = _isPreview;
-        IsStartingRun = true;
-        FleetCommandResult? start = null;
-        try
-        {
-            if (opensSession)
-            {
-                await RunSessionSave(LoggingManager.Instance.PrepareApplicationSession);
-            }
-
-            if (OpenRun(warningShown))
-            {
-                // A snapshot taken here: ConnectedDevices belongs to the UI thread.
-                var devices = ConnectedDevices.ToList();
-                start = await RunDeviceStart(() => StartDevices(devices));
-            }
-        }
-        finally
-        {
-            IsStartingRun = false;
-        }
-
-        if (start is null)
-        {
-            // OpenRun ended the run and reported why. A stop that came meanwhile has nothing to do.
-            return;
-        }
-
-        FinishStart(start);
-
-        if (_stopAfterStart && _isLogging)
-        {
-            IsLogging = false;
-        }
-    }
-
-    /// <summary>Why a recording cannot start while DELETE ALL replaces the database (review of #914).</summary>
-    internal const string RecordingWaitsForDeleteAllMessage = "Wait for DELETE ALL to finish, then turn REC on again.";
-
-    /// <summary>
-    /// Claims the session store for the session row of a recording start (review of #914). The row
-    /// is saved on another thread, and DELETE ALL replaces the database file on another thread, so
-    /// the two must not overlap: a recording would then record into a deleted session. The start
-    /// holds the claim until its session is open; after that, DELETE ALL sees the recording and
-    /// refuses. Returns null, and tells the user, while DELETE ALL holds the store.
-    /// </summary>
-    private IDisposable? ClaimSessionStoreForRecording()
-    {
-        var claim = _sessionStore.TryBeginImport();
-        if (claim is null)
-        {
-            OnPropertyChanged(nameof(IsRecording));
-            ReportLoggingProblem("Cannot Start Logging", RecordingWaitsForDeleteAllMessage);
-        }
-
-        return claim;
-    }
-
-    /// <summary>
-    /// The current or next stream run is a preview: it feeds the live plot and records nothing
-    /// (#845). Mirrors <see cref="LoggingManager.IsPreview"/>, which this view model is the desktop's
-    /// only writer of; kept here so the getters below never reach the singleton.
-    /// </summary>
-    private bool _isPreview;
-
-    /// <summary>
-    /// The recording was switched on during a preview, so switching it off goes back to that
-    /// preview. A recording started from idle stops the stream when it ends, as LOGGING always did.
-    /// </summary>
-    private bool _recordingReturnsToPreview;
-
-    /// <summary>Clears the run's preview state. Every path that ends a run calls it.</summary>
-    private void EndRunState()
-    {
-        _isPreview = false;
-        _recordingReturnsToPreview = false;
-        _previewWaitsForInput = false;
-    }
-
-    /// <summary>
-    /// True while the run records (#845): a stream with a session open, or a device logging to its
-    /// SD card. The REC switch in the Live Graph header and Ctrl/Cmd+L write it.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Switching it on from idle starts the stream and records from the first sample: what the
-    /// LOGGING switch always did. Switching that recording off stops the stream as well, so a user
-    /// who never presses START sees the same app as before.
-    /// </para>
-    /// <para>
-    /// Switching it on during a preview opens a session from that moment, and switching it off
-    /// again closes the session and goes back to the preview. The stream does not stop.
-    /// </para>
-    /// </remarks>
-    public bool IsRecording
-    {
-        get => IsLogging && !_isPreview;
-        set
-        {
-            if (value == IsRecording)
-            {
-                OnPropertyChanged();
-                return;
-            }
-
-            if (!IsLogging)
-            {
-                // From idle: the stream and the session start together.
-                EndRunState();
-                _ = StartRunAsync();
-                return;
-            }
-
-            if (value)
-            {
-                _ = StartRecordingDuringPreviewAsync();
-            }
-            else if (_recordingReturnsToPreview)
-            {
-                StopRecordingKeepStreaming();
-            }
-            else
-            {
-                IsLogging = false;
-            }
-        }
-    }
-
-    /// <summary>
-    /// True while a stream runs as a preview, with nothing recorded. The header's LIVE chip.
-    /// </summary>
-    public bool IsPreviewing => IsLogging && _isPreview;
-
-    /// <summary>
-    /// Opens a session in the stream that is running, from this moment (#845). The same disk-space
-    /// gate and monitor as a recording start from idle; the same report when the session row
-    /// cannot be written, after which the preview continues.
-    /// </summary>
-    /// <remarks>
-    /// The session row is saved off the UI thread first, as <see cref="StartRunAsync"/> saves it
-    /// (#897): the first row in a process held the window for approximately 70 ms on the bench
-    /// board. The session opens only when the row exists. While the row is saved,
-    /// <see cref="IsStartingRun"/> is true, so REC, START, the channels and the rate are locked as
-    /// during a start, and a stop waits until the save ends.
-    /// </remarks>
-    private async Task StartRecordingDuringPreviewAsync()
-    {
-        // One start at a time: the REC that is saving its row is still in progress.
-        if (IsStartingRun)
-        {
-            return;
-        }
-
-        // A quit is ending the run and closing the window (#1218).
-        if (_isQuitting)
-        {
-            RaiseRunStateChanged();
-            return;
-        }
-
-        using var storeClaim = ClaimSessionStoreForRecording();
-        if (storeClaim is null)
-        {
-            return;
-        }
-
-        var suppressInitialWarning = false;
-        if (_diskSpaceCoordinator != null)
-        {
-            var decision = _diskSpaceCoordinator.EvaluateStartLogging();
-            if (!decision.CanStart)
-            {
-                OnPropertyChanged(nameof(IsRecording));
-                return;
-            }
-
-            suppressInitialWarning = decision.SuppressInitialWarning;
-        }
-
-        DismissRecordingOutcome();
-        _stopAfterStart = false;
-        _startingPreview = false;
-        IsStartingRun = true;
-        try
-        {
-            await RunSessionSave(LoggingManager.Instance.PrepareApplicationSession);
-        }
-        finally
-        {
-            IsStartingRun = false;
-        }
-
-        // A stop came during the save. The run ends, and nothing is recorded.
-        if (_stopAfterStart)
-        {
-            LoggingManager.Instance.DiscardPreparedApplicationSession();
-            IsLogging = false;
-            return;
-        }
-
-        _isPreview = false;
-        // Opens the session in the row saved above.
-        LoggingManager.Instance.IsPreview = false;
-        LoggingManager.Instance.DiscardPreparedApplicationSession();
-        if (LoggingManager.Instance.SessionStartFailure is { } failure)
-        {
-            _isPreview = true;
-            LoggingManager.Instance.IsPreview = true;
-            RaiseRunStateChanged();
-            ReportLoggingCouldNotStart(failure);
-            return;
-        }
-
-        _recordingReturnsToPreview = true;
-        _diskSpaceCoordinator?.StartMonitoring(suppressInitialWarning);
-        ReportRefusedScaling();
-        RaiseRunStateChanged();
-    }
-
-    /// <summary>Closes the session and keeps the stream running as a preview (#845).</summary>
-    private void StopRecordingKeepStreaming()
-    {
-        _diskSpaceCoordinator?.StopMonitoring();
-        _isPreview = true;
-        _recordingReturnsToPreview = false;
-        var closingRecording = RecordingAboutToClose();
-        LoggingManager.Instance.IsPreview = true;
-        ReportClosedRecording(closingRecording);
-        RaiseRunStateChanged();
-    }
 
     private void RaiseRunStateChanged()
     {
@@ -1066,75 +267,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
-        StartPreview();
-    }
-
-    /// <summary>
-    /// True when at least one connected device reports it is actively logging to its SD card.
-    /// Used by the Live Graph to show a "Logging to Device" status panel in place of the
-    /// (necessarily empty) plot, since SD-mode samples never reach the desktop.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IsSdCardLoggingActive
-    public bool IsSdCardLoggingActive => ConnectedDevices.Any(IsKnownToBeSdLogging);
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.AnyDeviceActivelyLogging
-    private bool AnyDeviceActivelyLogging()
-        => ConnectedDevices.Any(IsKnownToBeSdLogging);
-
-    /// <summary>
-    /// Devices whose last stop command was refused, so what this app last recorded about their
-    /// SD-card state is stale rather than informative. Reference identity, because a device's
-    /// value hash moves as its fields do. Cleared on the next start and whenever the connected set
-    /// changes.
-    /// </summary>
-    private readonly HashSet<IStreamingDevice> _sdStateUnknownAfterFailedStop =
-        new(ReferenceComparer<IStreamingDevice>.Instance);
-
-    /// <summary>
-    /// Whether this device is believed to be logging to its SD card.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// <see cref="IStreamingDevice.IsLoggingToSdCard"/> is the ordinary answer, and reading it is
-    /// deliberate: it is what makes the toggle tell the truth after reconnecting to a device that
-    /// kept logging across a desktop restart.
-    /// </para>
-    /// <para>
-    /// The exception is a device whose stop command was REFUSED.
-    /// <c>AbstractStreamingDevice.StopSdCardLogging</c> clears its flag only after the device
-    /// answers, so a refusal leaves the flag reading <c>true</c> — not because the device is known
-    /// to be logging, but because the command never got through. Counting that as "actively
-    /// logging" makes <see cref="IsLogging"/> return true straight after an explicit stop, and the
-    /// toggle springs back ON: the user turns logging off, is told a device did not confirm, and
-    /// watches the switch refuse to move. That is the trap this whole change exists to avoid, so
-    /// the stale value is dropped until the app learns something new about that device.
-    /// </para>
-    /// </remarks>
-    private bool IsKnownToBeSdLogging(IStreamingDevice device)
-        => device.IsLoggingToSdCard && !_sdStateUnknownAfterFailedStop.Contains(device);
-
-    /// <summary>
-    /// Records that this app no longer knows whether <paramref name="device"/> is logging to its SD
-    /// card, because the command that would have told it was refused.
-    /// </summary>
-    /// <remarks>
-    /// Only for a device that is STILL CONNECTED. A logging command can fail by disconnecting — the
-    /// wrapper is torn out of <see cref="ConnectedDevices"/> mid-fan-out, which is the same
-    /// mutation <c>LoggingFleet</c>'s snapshot exists to survive — and by the time the refusal is
-    /// processed here, <see cref="OnConnectedDevicesCollectionChanged"/> has already run its
-    /// cleanup. An entry added afterwards would therefore never be cleaned up: it does nothing
-    /// while the device is gone (the getters only walk connected devices), and if that same wrapper
-    /// instance reconnected it would silently suppress the state the device had just reported.
-    /// </remarks>
-    /// <param name="device">The device whose SD-card state is now unknown.</param>
-    private void ForgetSdState(IStreamingDevice device)
-    {
-        // Reference identity, matching the set's comparer: a device's value equality moves as its
-        // fields do, so Contains() on the collection is not a safe identity test here.
-        if (ConnectedDevices.Any(connected => ReferenceEquals(connected, device)))
-        {
-            _sdStateUnknownAfterFailedStop.Add(device);
-        }
+        Run.StartPreview();
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CanToggleLogging
@@ -1151,10 +284,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     // A preview whose last input changed direction must still offer STOP, but cannot start REC.
     public bool CanToggleRecording => CanToggleLogging && (!IsPreviewing || ActiveInputChannels.Count > 0);
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(NotificationsButtonName))]
-    private int _notificationCount;
 
     /// <summary>
     /// The accessible name of the top bar's bell button (#630). The button shows only an icon and
@@ -1182,37 +311,19 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // The same for a firmware update that is being prepared: the Devices pane that shows its
             // prompt detaches on a tab change, and a "yes" must never arrive for a prompt the user
             // can no longer see — nor a prompt open later for a lookup that finishes now (#564).
-            CancelFirmwareUpdatePreparation();
+            Firmware.CancelFirmwareUpdatePreparation();
             OnPropertyChanged();
         }
     }
 
-    #region Firmware update availability (issue #569)
+    #region The section of a device drawer that a notification opens (issue #569)
     /// <summary>The <see cref="SelectedIndex"/> of the Devices tab in <c>MainWindow.axaml</c>.</summary>
     internal const int DevicesTabIndex = 3;
 
-    private string _latestFirmwareVersion = string.Empty;
-    private Uri? _latestFirmwareReleaseNotesUri;
     private DeviceSectionRequest? _pendingDeviceSection;
 
     /// <summary>A request to open the drawer of the device with <paramref name="Serial"/> at <paramref name="Section"/>.</summary>
     internal sealed record DeviceSectionRequest(string Serial, DeviceDrawerSection Section);
-
-    /// <summary>
-    /// The newest published firmware version, or an empty string until a check has succeeded.
-    /// The Devices drawer shows it beside the installed version.
-    /// </summary>
-    /// <remarks>
-    /// Announced after every check, also when the value did not change: the check records each
-    /// device's comparison (<see cref="RecordFirmwareComparison"/>) before this is written, and
-    /// nothing else announces those results, so this is what tells the drawer to read them again.
-    /// </remarks>
-    // Downstream-only: no upstream counterpart.
-    public string LatestFirmwareVersion => _latestFirmwareVersion;
-
-    /// <summary>The release-notes page of <see cref="LatestFirmwareVersion"/>, or <c>null</c> when it is not known.</summary>
-    // Downstream-only: no upstream counterpart.
-    public Uri? LatestFirmwareReleaseNotesUri => _latestFirmwareReleaseNotesUri;
 
     /// <summary>
     /// Raised when <see cref="ShowFirmwareSection"/> or <see cref="ShowNetworkSection"/> asks for a
@@ -1220,30 +331,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <see cref="TakeDeviceSectionRequest"/>; a pane built after the request takes it when it is built.
     /// </summary>
     internal event EventHandler? DeviceSectionRequested;
-
-    /// <summary>
-    /// Records the newest release and announces it. <paramref name="tag"/> is the GitHub release tag
-    /// (for example <c>v3.9.0</c>); the release-notes link is made from it. The coordinator calls
-    /// this at the end of every version check, through <see cref="IFirmwareUpdateHost"/>.
-    /// </summary>
-    /// <remarks>
-    /// The check can resume off the UI thread, so this can run there. It is deliberately not
-    /// marshalled: it writes two reference fields and raises <c>PropertyChanged</c>, and the only
-    /// listener is <c>DevicesPaneViewModel</c>, which only raises <c>PropertyChanged</c> in turn for
-    /// bindings. Avalonia's <c>InpcPropertyAccessorPlugin</c> subscribes through
-    /// <c>WeakEvents.ThreadSafePropertyChanged</c>, which moves the update to the UI thread before it
-    /// sets a target (issue #264) — the same reasoning as <c>DevicesPaneViewModel.OnSelectedDeviceStateChanged</c>.
-    /// The comparison results the drawer then reads are behind a lock.
-    /// </remarks>
-    public void SetLatestFirmwareRelease(string version, string tag)
-    {
-        _latestFirmwareVersion = version ?? string.Empty;
-        _latestFirmwareReleaseNotesUri = string.IsNullOrWhiteSpace(_latestFirmwareVersion) || string.IsNullOrWhiteSpace(tag)
-            ? null
-            : new Uri($"https://github.com/daqifi/daqifi-nyquist-firmware/releases/tag/{Uri.EscapeDataString(tag)}");
-        OnPropertyChanged(nameof(LatestFirmwareReleaseNotesUri));
-        OnPropertyChanged(nameof(LatestFirmwareVersion));
-    }
 
     /// <summary>
     /// Opens the Devices tab and asks the Devices pane to open <paramref name="device"/>'s drawer at
@@ -1270,63 +357,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             : new DeviceSectionRequest(device.DeviceSerialNo, section);
         SelectedIndex = DevicesTabIndex;
         DeviceSectionRequested?.Invoke(this, EventArgs.Empty);
-    }
-
-    // Keyed by serial with the same rule as DeviceSerials.SameDevice (ordinal, case-insensitive).
-    // Written by the coordinator's version check, which can run off the UI thread; read by the
-    // drawer on the UI thread.
-    private readonly Dictionary<string, FirmwareComparison> _firmwareComparisons =
-        new(StringComparer.OrdinalIgnoreCase);
-
-    private sealed record FirmwareComparison(string DeviceVersion, string LatestVersion, bool IsOutdated);
-
-    /// <summary>
-    /// Records what the version check found for <paramref name="device"/>. The result keeps the
-    /// installed version and the newest version it was made with — the values the comparison used,
-    /// which the coordinator passes in, not the device's version read again after the await — so it stops counting when either
-    /// one changes: after a firmware write, or when a newer release appears.
-    /// </summary>
-    // Downstream-only: no upstream counterpart.
-    public void RecordFirmwareComparison(
-        IStreamingDevice device, string installedVersion, string latestVersion, bool isOutdated)
-    {
-        if (string.IsNullOrWhiteSpace(device.DeviceSerialNo)) return;
-        lock (_firmwareComparisons)
-        {
-            _firmwareComparisons[device.DeviceSerialNo] =
-                new FirmwareComparison(installedVersion ?? string.Empty, latestVersion ?? string.Empty, isOutdated);
-        }
-    }
-
-    /// <summary>
-    /// Whether <paramref name="device"/> is older than <see cref="LatestFirmwareVersion"/>: <c>true</c>
-    /// or <c>false</c> from its own completed comparison, or <c>null</c> when no comparison of its
-    /// installed version with the current newest version has completed — not run yet, or failed.
-    /// </summary>
-    /// <remarks>
-    /// Not the device's <c>IsFirmwareOutdated</c> flag: that flag starts <c>false</c>, so it cannot
-    /// tell "current" from "not compared", and a drawer reading it said "up to date" for a device
-    /// that had just connected while another device had already supplied the newest version
-    /// (review of PR #576).
-    /// </remarks>
-    internal bool? FirmwareComparisonFor(IStreamingDevice? device)
-    {
-        if (device == null || string.IsNullOrWhiteSpace(device.DeviceSerialNo) || _latestFirmwareVersion.Length == 0)
-        {
-            return null;
-        }
-
-        FirmwareComparison? result;
-        lock (_firmwareComparisons)
-        {
-            _firmwareComparisons.TryGetValue(device.DeviceSerialNo, out result);
-        }
-
-        return result != null
-               && result.DeviceVersion == (device.DeviceVersion ?? string.Empty)
-               && result.LatestVersion == _latestFirmwareVersion
-            ? result.IsOutdated
-            : null;
     }
 
     /// <summary>Returns the pending drawer-section request and clears it, or <c>null</c> when none is pending.</summary>
@@ -1384,10 +414,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </summary>
     /// <remarks>
     /// A read-through, not a cached copy. The rate is the device's to change and it does change it:
-    /// <c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c> lowers the rate of each
+    /// <c>StreamRate.PrepareStart</c> lowers the rate of each
     /// start to what the enabled channel set can sustain (7746 Hz for one analog input on the
     /// bench Nq1, against a 22000 Hz advertised ceiling), and
-    /// <c>ClampRateToAdvertisedCeiling</c> lowers it when a re-described device moves that ceiling.
+    /// <c>StreamRate.HoldToCeiling</c> lowers it when a re-described device moves that ceiling.
     /// A copy written only by this setter therefore stated the rate the user last asked for while
     /// the session recorded at another one (issue #282). The lowered rate is
     /// <c>RunningStreamingFrequency</c>, and after the stop the chip shows the rate set again
@@ -1395,8 +425,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// device moves either rate.
     /// <para>
     /// The device holds what it is given to its own 1..<c>MaxStreamingFrequency</c> range, so the
-    /// value read back is not always the one written; the setter announces unconditionally so a
-    /// control that sent a rate the device would not take is told what it got instead.
+    /// value read back is not always the one written; the setter announces unconditionally. That does
+    /// not move a two-way control back to a rate that it already had: a number box does it with
+    /// <see cref="Daqifi.Avalonia.Views.KeptNumber"/>.
     /// </para>
     /// </remarks>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SelectedStreamingFrequency
@@ -1413,7 +444,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // device that's still logging from a previous desktop session.
             // No dialog (issue #773): the drawer disables its FREQUENCY control and says why while
             // logging, so this guard is a safety net, not the user's answer. A refused write is
-            // announced so a control that sent it moves back to the rate the device holds.
+            // announced too.
             if (IsLogging)
             {
                 OnPropertyChanged();
@@ -1445,190 +476,45 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         set => _streamingFrequencyMemory = value;
     }
 
-    // WPF SystemParameters.WorkArea → the main window's screen working area (DIP-scaled).
-    private static Rect? GetMainWindowWorkArea()
-    {
-        if (GetMainWindow() is not { } main)
-        {
-            return null;
-        }
-
-        var screen = main.Screens.ScreenFromWindow(main) ?? main.Screens.Primary;
-        if (screen == null)
-        {
-            return null;
-        }
-
-        return new Rect(0, 0, screen.WorkingArea.Width / screen.Scaling, screen.WorkingArea.Height / screen.Scaling);
-    }
-
-    private static Window? GetMainWindow()
+    internal static Window? GetMainWindow()
         => Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } main }
             ? main
             : null;
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.FlyoutWidth
-    public double FlyoutWidth
-    {
-        get
-        {
-            if (ViewWindowState == WindowState.Maximized && GetMainWindowWorkArea() is { } workArea)
-            {
-                return workArea.Width - SidePanelWidth;
-            }
-            return Width - SidePanelWidth;
-        }
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.FlyoutHeight
-    public double FlyoutHeight
-    {
-        get
-        {
-            if (ViewWindowState == WindowState.Maximized && GetMainWindowWorkArea() is { } workArea)
-            {
-                return workArea.Height - TopToolbarHeight;
-            }
-            return Height - TopToolbarHeight;
-        }
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ViewWindowState
-    public WindowState ViewWindowState
-    {
-        get => _viewWindowState;
-        set
-        {
-            _viewWindowState = value;
-            OnPropertyChanged("FlyoutWidth");
-            OnPropertyChanged("FlyoutHeight");
-        }
-    }
+    /// <summary>
+    /// The mode, the SD card format and the SD state of the connected devices. The shell passes on
+    /// the values that the views and the tools bind, and announces their changes.
+    /// </summary>
+    private readonly LoggingDevices _loggingDevices;
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SelectedLoggingMode
     public string SelectedLoggingMode
     {
-        get => _selectedLoggingMode;
-        set
-        {
-            if (_selectedLoggingMode != value)
-            {
-                // Handle ComboBoxItem content
-                var mode = value;
-                if (value?.Contains("ComboBoxItem") == true)
-                {
-                    mode = value.Split(':').Last().Trim();
-                }
-
-                var isLogToDeviceMode = mode == "Log to Device";
-                var deviceMode = isLogToDeviceMode ? DeviceMode.LogToDevice : DeviceMode.StreamToApp;
-
-                // No mode change during a session (#536). SwitchMode stops each device's stream or
-                // SD log before it changes the mode, and the CurrentMode write below closes the
-                // database session (toward SD) or leaves the run with none (toward streaming) — but
-                // nothing turned the toggle OFF, so it read LOGGING ON over a run recording nothing.
-                // IsLogging, not _isLogging: a device still logging to its SD card after a reconnect
-                // is a session the toggle shows as ON too. The mode buttons are disabled while a
-                // session runs, so this is the backstop for any other route here.
-                if (IsLogging)
-                {
-                    // The radio buttons have already moved themselves; they bind IsLogToDeviceMode
-                    // one way, so announce both properties to put them back.
-                    OnPropertyChanged();
-                    OnPropertyChanged(nameof(IsLogToDeviceMode));
-                    ReportLoggingProblem(
-                        "Cannot Change Logging Mode",
-                        "Stop streaming before you change the logging mode.");
-                    return;
-                }
-
-                // All-or-nothing, and reported rather than thrown (#214). SelectedLoggingMode is a
-                // single value for the whole app, so a fleet that cannot all move is put back where
-                // it was — that rollback already existed. What did not was surviving it: the setter
-                // rethrew afterwards, out of the RelayCommand behind the LOG TO DEVICE radio and
-                // into the dispatcher, which ended the process. The rollback had already restored
-                // every device by then, so the throw's only remaining effect was to close the app.
-                var switched = LoggingFleet.SwitchMode(ConnectedDevices, deviceMode, _appLogger);
-                if (switched.AnyRefused)
-                {
-                    // The fleet is back in its previous mode, so leave _selectedLoggingMode alone
-                    // and re-notify. The radio buttons have already moved themselves, and they bind
-                    // IsLogToDeviceMode one way, so announce both properties (#578 review); without
-                    // IsLogToDeviceMode the drawer kept showing LOG TO DEVICE over a fleet that
-                    // stayed in Stream to App.
-                    OnPropertyChanged();
-                    OnPropertyChanged(nameof(IsLogToDeviceMode));
-
-                    var report =
-                        $"The logging mode was left as \"{_selectedLoggingMode}\" because these devices could not change it:"
-                        + Environment.NewLine + switched.RefusalSummary;
-
-                    // A rollback that itself failed makes the sentence above untrue of part of the
-                    // fleet, so it is never reported alone. The named device is still in the mode
-                    // that was just abandoned, and the next start would log it there — to its SD
-                    // card, with nothing reaching the desktop — while the app showed the other mode.
-                    if (switched.Stranded.Count > 0)
-                    {
-                        report += Environment.NewLine + Environment.NewLine
-                            + "These devices could NOT be put back and are still in the mode that was cancelled. "
-                            + "Reconnect them before logging again:"
-                            + Environment.NewLine + switched.StrandedSummary;
-                    }
-
-                    ReportLoggingProblem("Cannot Change Logging Mode", report);
-                    return;
-                }
-
-                _selectedLoggingMode = value;
-                IsLogToDeviceMode = isLogToDeviceMode;
-                LoggingManager.Instance.CurrentMode = isLogToDeviceMode ? LoggingMode.SdCard : LoggingMode.Stream;
-
-                OnPropertyChanged();
-            }
-        }
+        get => _loggingDevices.SelectedLoggingMode;
+        set => _loggingDevices.SelectedLoggingMode = value;
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IsLogToDeviceMode
-    public bool IsLogToDeviceMode
-    {
-        get => _isLogToDeviceMode;
-        private set
-        {
-            if (_isLogToDeviceMode != value)
-            {
-                _isLogToDeviceMode = value;
-                OnPropertyChanged();
-                RefreshCanToggleLogging();
-            }
-        }
-    }
+    public bool IsLogToDeviceMode => _loggingDevices.IsLogToDeviceMode;
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SelectedSdCardLogFormat
     public SdCardLogFormat SelectedSdCardLogFormat
     {
-        get => _selectedSdCardLogFormat;
-        set
-        {
-            if (_selectedSdCardLogFormat != value)
-            {
-                _selectedSdCardLogFormat = value;
-                foreach (var device in ConnectedDevices.ToList())
-                {
-                    device.SdCardLogFormat = value;
-                }
-                OnPropertyChanged();
-            }
-        }
+        get => _loggingDevices.SelectedSdCardLogFormat;
+        set => _loggingDevices.SelectedSdCardLogFormat = value;
     }
+
+    /// <summary>
+    /// True when a connected device logs to its SD card. The Live Graph then shows its "Logging to
+    /// Device" panel in place of the plot, which gets no samples in that mode.
+    /// </summary>
+    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IsSdCardLoggingActive
+    public bool IsSdCardLoggingActive => _loggingDevices.IsSdCardLoggingActive;
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DeviceLogsViewModel
     public DeviceLogsViewModel DeviceLogsViewModel { get; private set; }
 
     // Re-add properties for manually instantiated commands
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DeleteLoggingSessionCommand
-    public ICommand DeleteLoggingSessionCommand { get; private set; }
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DeleteAllLoggingSessionCommand
-    public AsyncRelayCommand DeleteAllLoggingSessionCommand { get; private set; }
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ToggleChannelVisibilityCommand
     public ICommand ToggleChannelVisibilityCommand { get; private set; }
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ToggleLoggedSeriesVisibilityCommand
@@ -1655,67 +541,37 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <param name="firmwareUpdateService">Firmware update service for PIC32 updates.</param>
     /// <param name="firmwareDownloadService">Firmware download service for package acquisition.</param>
     /// <param name="firmwareLogger">Logger used when creating the default firmware update service.</param>
+    /// <param name="canFlashWifiModule">Whether this computer can flash the WiFi module; null asks the platform. For a test.</param>
     public DaqifiViewModel(
         IDialogService dialogService,
         IFirmwareUpdateService? firmwareUpdateService = null,
         IFirmwareDownloadService? firmwareDownloadService = null,
         ILogger<FirmwareUpdateService>? firmwareLogger = null,
-        IDbContextFactory<LoggingContext>? loggingContextFactory = null)
+        IDbContextFactory<LoggingContext>? loggingContextFactory = null,
+        bool? canFlashWifiModule = null)
     {
         _dialogService = dialogService ?? throw new ArgumentNullException(nameof(dialogService));
         _loggingContextFactory = loggingContextFactory;
+        _loggingDevices = new LoggingDevices(ConnectedDevices, _notificationCenter, _appLogger, this);
+        _loggingDevices.PropertyChanged += (_, e) => OnPropertyChanged(e);
+        Run = new LoggingRun(ConnectedDevices, _loggingDevices, _sessionStore, _appLogger, this);
+        Run.PropertyChanged += (_, e) => OnPropertyChanged(e);
+        NetworkSettings = new NetworkSettingsEditor(() => IsDeviceSetupLockedByRun);
 
-        // Firmware update orchestration and version-checking live in the coordinator (issue #592).
-        // The view model is the composition root: it builds the production service defaults here when
-        // DI supplied none, so the coordinator itself never news up service clients or reaches into
-        // singletons. The view model keeps only the bound properties + thin command bindings and
-        // feeds the coordinator through the IFirmwareUpdateHost seam (which it implements below).
-        var firmwareDownload = firmwareDownloadService ?? CreateDefaultFirmwareDownloadService();
-        var resolvedFirmwareLogger = firmwareLogger ?? NullLogger<FirmwareUpdateService>.Instance;
-        _firmwareLogger = resolvedFirmwareLogger;
-        var firmwareUpdate = firmwareUpdateService
-            ?? CreateDefaultFirmwareUpdateService(firmwareDownload, resolvedFirmwareLogger);
-        _firmwareCoordinator = new FirmwareUpdateCoordinator(
-            this,
-            firmwareUpdate,
-            firmwareDownload,
-            resolvedFirmwareLogger,
-            _appLogger,
-            Common.AppDataPaths.DataDirectory,
-            // Suspend the app-global bootloader watcher's discovery during the PIC32 flash so it doesn't
-            // grab the connected device when it reboots into the bootloader mid-update.
-            watcher: App.ServiceProvider?.GetService<IBootloaderWatcher>());
+        Firmware = new FirmwareUpdateViewModel(
+            this, _notificationCenter, dialogService, _appLogger, firmwareUpdateService, firmwareDownloadService, firmwareLogger, canFlashWifiModule);
 
-        WifiFirmwareProbe = new WifiFirmwareProbe(
-            ConnectionManager.Instance,
-            NotificationList,
-            refreshNotificationCount: () => NotificationCount = NotificationList.Count,
-            isDebugModeEnabled: () => IsDebugModeEnabled,
-            isFirmwareUploading: () => IsFirmwareUploading,
-            probeResultApplied: () => UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged(),
-            appLogger: _appLogger,
-            firmwareLogger: resolvedFirmwareLogger);
-
-        // Logged-data session-list actions (display/export/delete + collection plumbing) live in the
-        // list view model (issue #592). The view model keeps the bound properties + thin command
-        // bindings and feeds the list through the ILoggingSessionListHost seam (implemented below);
-        // the storage purge collaborators are injected here so the list never reaches into
-        // App.DatabasePath / App.ServiceProvider directly.
-        _loggingSessionList = new LoggingSessionListViewModel(
-            this,
-            GetLoggingContextFactory,
-            App.DatabasePath,
-            _appLogger);
+        LoggedData = new LoggedDataViewModel(this, Run, _loggingDevices, _sessionStore, GetLoggingContextFactory, dialogService, _appLogger);
+        LoggedData.PropertyChanged += OnLoggedDataPropertyChanged;
 
         // Track device-side logging/streaming state so the toggle and the Live Graph
         // overlay reflect what's *actually* happening, not just what the user clicked.
         // This catches cases like reconnecting to a device that's still SD-logging from
-        // a previous desktop session, where _isLogging would otherwise stay false.
+        // a previous desktop session, where Run.IsOn would otherwise stay false.
         ConnectedDevices.CollectionChanged += OnConnectedDevicesCollectionChanged;
 
-        // HasNotifications is computed from NotificationList, so it only change-notifies if something
-        // watches the collection itself (see the property's remarks for why NotificationCount won't do).
         NotificationList.CollectionChanged += OnNotificationListCollectionChanged;
+        PreviousVersionImportOffer = new PreviousVersionImportOffer(_notificationCenter.NewSlot(), _sessionStore);
 
         // Daqifi.Desktop.App is the startup host in the Avalonia port (not an Application
         // subclass); App.IsStarted stands in for WPF's `Application.Current as App` null test
@@ -1741,20 +597,29 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
                     // Manage data for plotting
                     LoggingManager.Instance.PropertyChanged += UpdateUi;
-                    _loggingSessionList.AttachCollection(LoggingManager.Instance.LoggingSessions);
+                    LoggedData.AttachCollection(LoggingManager.Instance.LoggingSessions);
                     // The grid lines, precision, time window and time labels the user chose last
                     // run; the defaults (10 s, "Time ago", minor grid lines off) on a new install (#499).
                     Plotter = new PlotLogger(LiveGraphSettingsStore.CreateDefault());
                     Plotter.PropertyChanged += OnPlotChanged;
                     LoggingManager.Instance.AddLogger(Plotter);
 
+                    _signalLabEngine = new SignalLabEngine();
+                    LoggingManager.Instance.AddLogger(_signalLabEngine);
+                    SignalLab = new SignalLabViewModel(_signalLabEngine, Plotter, SignalLabSettingsStore.CreateDefault());
+                    SignalLab.SetChannels(ActiveInputChannels);
+                    AlarmsInBell.Show(SignalLab.Alarms, _notificationCenter.NewSlot, line => _appLogger.Information(line));
+
                     // Database logging
                     DbLogger = new DatabaseLogger(GetLoggingContextFactory());
+                    DbLogger.RecordingGone += LoggedData.OnPlottedRecordingGone;
+                    LoggingManager.Instance.RecordingReplaced += LoggedData.OnRecordingReplaced;
                     LoggingManager.Instance.AddLogger(DbLogger);
 
                     // Device Logs View Model
                     // Shares the shell's gate, so its imports and DELETE ALL never overlap (#682).
-                    DeviceLogsViewModel = new DeviceLogsViewModel(_sessionStore);
+                    // And its confirm overlay, which the Logged Data pane draws over this list too.
+                    DeviceLogsViewModel = new DeviceLogsViewModel(_sessionStore) { ConfirmOverlay = ConfirmOverlay };
                     // Open session on its import dialog (#1214). Here and not in the pane: the user
                     // can go to another tab while the file imports, and an unloaded pane hears nothing.
                     DeviceLogsViewModel.OpenSessionRequested += session => _ = OpenImportedSessionAsync(session);
@@ -1782,7 +647,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
                     // #353: data no longer follows elevation into %ProgramData%. If sessions are
                     // still there, offer to bring them over (checked in the background).
-                    _ = OfferPreviousSessionImportAsync();
+                    _ = PreviousVersionImportOffer.CheckAsync();
 
                     // Summary Logger
                     SummaryLogger = new SummaryLogger();
@@ -1793,7 +658,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     // pre-logging gate, the in-session monitor, and the low/critical handling and reaches
                     // back through the IDiskSpaceMonitorHost seam (implemented below) to stop logging and
                     // present dialogs.
-                    _diskSpaceCoordinator = new DiskSpaceMonitorCoordinator(
+                    Run.DiskSpace = new DiskSpaceMonitorCoordinator(
                         this,
                         new DiskSpaceMonitor(Common.AppDataPaths.DataDirectory),
                         _appLogger);
@@ -1802,6 +667,14 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                     {
                         LoggingManager.Instance.ReloadPersistedLoggingSessions();
                     }
+
+                    // #1181: a recording that a crash cut looks like any other in the list.
+                    RecordingMarker.ReportCut(GetLoggingContextFactory(), AddAppNotification);
+
+                    // After the list above, which writes on this thread: lets the purge that App started
+                    // rewrite a database from before #1039, when nothing writes.
+                    _ = DeletedSamplePurge.Request(GetLoggingContextFactory(), _appLogger,
+                        new DeletedSamplePurge.IdleStore(_sessionStore, () => LoggingManager.IsAppWritingSession));
 
                     // Firewall configuration requires administrator rights. Only attempt it
                     // on an elevated, non-test launch (production). Un-elevated runs (the UI
@@ -1826,43 +699,16 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
 
         // The sessions already loaded; each later change refreshes the list (NotifyLoggingSessionsChanged).
-        RefreshSessionSearch();
+        LoggedData.RefreshSessionSearch();
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.TryGetLoggingManager
-    private static LoggingManager? TryGetLoggingManager()
+    internal static LoggingManager? TryGetLoggingManager()
     {
         return App.ServiceProvider?.GetService<IDbContextFactory<LoggingContext>>() == null
             ? null
             : LoggingManager.Instance;
     }
-
-    /// <summary>
-    /// Builds the production firmware download service used when DI supplies none. Lives here at the
-    /// composition root so <see cref="FirmwareUpdateCoordinator"/> receives a ready-made instance
-    /// rather than constructing its own service clients.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CreateDefaultFirmwareDownloadService
-    private static IFirmwareDownloadService CreateDefaultFirmwareDownloadService()
-    {
-        return new GitHubFirmwareDownloadService(new HttpClient());
-    }
-
-    /// <summary>
-    /// Builds the production PIC32 firmware update service used when DI supplies none.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CreateDefaultFirmwareUpdateService
-    private static IFirmwareUpdateService CreateDefaultFirmwareUpdateService(
-        IFirmwareDownloadService firmwareDownloadService,
-        ILogger<FirmwareUpdateService> logger)
-    {
-        return new FirmwareUpdateService(
-            Daqifi.Core.Communication.Transport.HidTransport.ForPic32Bootloader(),
-            firmwareDownloadService,
-            new ProcessExternalProcessRunner(),
-            logger);
-    }
-
     #endregion
 
     #region Register Command
@@ -1870,8 +716,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.RegisterCommands
     private void RegisterCommands()
     {
-        DeleteLoggingSessionCommand = new AsyncRelayCommand<LoggingSession?>(_loggingSessionList.DeleteSessionAsync);
-        DeleteAllLoggingSessionCommand = new AsyncRelayCommand(_loggingSessionList.DeleteAllSessionsAsync, CanDeleteAllLoggingSession);
         ToggleChannelVisibilityCommand = new RelayCommand<IChannel>(ToggleChannelVisibility);
         ToggleLoggedSeriesVisibilityCommand = new RelayCommand<LoggedSeriesLegendItem>(ToggleLoggedSeriesVisibility);
     }
@@ -1903,57 +747,24 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     #region Command Callback Methods
 
-    #region Updload firmware and update processes
-
-    [RelayCommand(CanExecute = nameof(CanUploadFirmware))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UploadFirmware
-    private Task UploadFirmware()
-    {
-        // The button is disabled during a run (#699); this is the backstop for any other route.
-        if (RefusedDuringRun("Cannot Update Firmware", FirmwareLockedByRunMessage))
-        {
-            return Task.CompletedTask;
-        }
-
-        return _firmwareCoordinator.UploadFirmwareAsync();
-    }
-
-    // Downstream-only: no upstream counterpart.
-    private bool CanUploadFirmware() => !IsDeviceSetupLockedByRun;
-
-    [RelayCommand(CanExecute = nameof(CanCancelFirmwareUpload))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CancelFirmwareUpload
-    private void CancelFirmwareUpload() => _firmwareCoordinator.CancelUpload();
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CanCancelFirmwareUpload
-    private bool CanCancelFirmwareUpload()
-    {
-        return IsFirmwareUploading;
-    }
-
-    #endregion
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowConnectionDialog
     private async Task ShowConnectionDialogAsync()
     {
         var dialogVm = new ConnectionDialogViewModel();
-        _connectionDialogViewModel = dialogVm;
         try
         {
             dialogVm.StartConnectionFinders();
             // Awaited (WPF ShowDialog blocked here): the finally below must run only after
-            // the dialog closes — it releases the VM field and unsubscribes the watcher.
+            // the dialog closes — it unsubscribes the watcher.
             await _dialogService.ShowDialogAsync<ConnectionDialog>(this, dialogVm);
         }
         finally
         {
-            // Release the field reference before closing so the closed VM can be collected and a Close()
-            // side effect can't re-enter through the field. Guarantee the dialog unsubscribes from the
-            // app-global watcher's collection even if the dialog threw before its window opened (otherwise
-            // the lifetime singleton would permanently root the VM). Close() is idempotent, so the normal
-            // window-Closing path that already called it is unaffected; best-effort so it can't mask an
-            // exception from the show attempt.
-            _connectionDialogViewModel = null;
+            // Guarantee the dialog unsubscribes from the app-global watcher's collection even if the
+            // dialog threw before its window opened (otherwise the lifetime singleton would permanently
+            // root the VM). Close() is idempotent, so the normal window-Closing path that already called
+            // it is unaffected; best-effort so it can't mask an exception from the show attempt.
             try
             {
                 dialogVm.Close();
@@ -1998,12 +809,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         IsAppSettingsOpen || IsNotificationsOpen || IsLiveGraphSettingsOpen || IsLogSummaryOpen;
 
     /// <summary>
-    /// Closes whichever right-side panel is open. MainWindow calls it when the pane is dismissed
-    /// from the view — a click on the scrim, or Escape — so the flags, which drive the pane, agree
-    /// with what is on screen. Unlike <see cref="CloseFlyouts"/> it leaves the Logged Data session
-    /// drawer alone: that one is not in this pane.
-    /// </summary>
-    /// <summary>
     /// Escape from anywhere in the window (#615): closes the open right-side panel and reports
     /// whether there was one, so the key is only consumed when it did something.
     /// </summary>
@@ -2018,6 +823,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         return true;
     }
 
+    /// <summary>
+    /// Closes whichever right-side panel is open. MainWindow calls it when the pane is dismissed
+    /// from the view — a click on the scrim, or Escape — so the flags, which drive the pane, agree
+    /// with what is on screen. Unlike <see cref="CloseFlyouts"/> it leaves the Logged Data session
+    /// drawer alone: that one is not in this pane.
+    /// </summary>
     public void CloseDrawers()
     {
         IsAppSettingsOpen = false;
@@ -2059,7 +870,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <summary>The <see cref="SelectedIndex"/> of the Logged Data tab in <c>MainWindow.axaml</c>.</summary>
     internal const int LoggedDataTabIndex = 1;
 
-    private bool CanUseShortcut() => !ConfirmOverlay.IsOpen && !FirmwareUpdateConfirm.IsOpen;
+    private bool CanUseShortcut() => !ConfirmOverlay.IsOpen && !Firmware.FirmwareUpdateConfirm.IsOpen;
 
     /// <summary>Ctrl/Cmd+1 to 5: shows the main tab at <paramref name="index"/>.</summary>
     [RelayCommand(CanExecute = nameof(CanUseShortcut))]
@@ -2068,6 +879,15 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <summary>Ctrl/Cmd+comma: opens the Settings drawer.</summary>
     [RelayCommand(CanExecute = nameof(CanUseShortcut))]
     private void OpenAppSettings() => IsAppSettingsOpen = true;
+
+    /// <summary>A click on the REC switch.</summary>
+    /// <remarks>
+    /// The switch moves itself on a click and binds <see cref="IsRecording"/> one way, so each
+    /// announcement of it puts the switch right. A two-way binding ignores an announcement of the
+    /// value that it already had, so a refused start left the switch on with nothing recording.
+    /// </remarks>
+    [RelayCommand]
+    private void ToggleRecording() => IsRecording = !IsRecording;
 
     /// <summary>Ctrl/Cmd+L: what a click on the REC switch does, and only when it is enabled.</summary>
     /// <remarks>
@@ -2129,9 +949,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     [RelayCommand]
     private void ChooseChannels() => SelectedIndex = ChannelsTabIndex;
 
-    /// <summary>The <see cref="SelectedLoggingMode"/> in which samples reach the live plot.</summary>
-    internal const string StreamToAppMode = "Stream to App";
-
     /// <summary>
     /// START LIVE PREVIEW: what the header's START button does, in Stream to App mode (#845).
     /// </summary>
@@ -2142,17 +959,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     [RelayCommand]
     private void StartLiveView()
     {
-        if (!IsLogging && SwitchToStreamToApp())
+        if (!IsLogging && _loggingDevices.SwitchToStreamToApp())
         {
-            StartPreview();
+            Run.StartPreview();
         }
-    }
-
-    /// <summary>Starts a stream that feeds the live plot and records nothing (#845).</summary>
-    private void StartPreview()
-    {
-        _isPreview = true;
-        _ = StartRunAsync();
     }
 
     /// <summary>
@@ -2183,7 +993,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             }
 
             IsLogging = false;
-            if (_lastStopRefused)
+            if (Run.LastStopRefused)
             {
                 return;
             }
@@ -2192,46 +1002,19 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         applyChange();
         if (LoggingManager.Instance.SubscribedChannels.Any(StreamedInputs.IsStreamedInput))
         {
-            StartPreview();
+            Run.StartPreview();
         }
         else
         {
-            _previewWaitsForInput = true;
+            Run.PreviewWaitsForInput = true;
         }
     }
 
-    /// <summary>
-    /// A channel change stopped the preview because it left no input (#1340). Each start and stop
-    /// of a run and each change of the connected devices clears it.
-    /// </summary>
-    private bool _previewWaitsForInput;
-
     /// <summary>Not in Log to Device mode: a start would then log to the SD card.</summary>
-    bool IChannelSelectionHost.IsPreviewWaitingForInput => _previewWaitsForInput && !IsLogToDeviceMode;
-
-    /// <summary>
-    /// The last stop that the <see cref="IsLogging"/> setter sent was refused by a device, so that
-    /// device can still be streaming.
-    /// </summary>
-    private bool _lastStopRefused;
+    bool IChannelSelectionHost.IsPreviewWaitingForInput => Run.PreviewWaitsForInput && !IsLogToDeviceMode;
 
     /// <summary>STOP RECORDING in the Channels footer: the REC switch going off (#859).</summary>
     void IChannelSelectionHost.StopRecording() => IsRecording = false;
-
-    /// <summary>
-    /// Puts the app in Stream to App mode through <see cref="SelectedLoggingMode"/>, the setter the
-    /// LOGGING MODE buttons write, so the header MODE chip and the drawer show the change and a
-    /// device that refuses it is reported. Returns <c>false</c> when the app is still in Log to Device.
-    /// </summary>
-    private bool SwitchToStreamToApp()
-    {
-        if (IsLogToDeviceMode)
-        {
-            SelectedLoggingMode = StreamToAppMode;
-        }
-
-        return !IsLogToDeviceMode;
-    }
 
     /// <summary>
     /// START WITH AI0: turns on analog input 0 of the first connected device that has one, the way
@@ -2261,7 +1044,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return;
         }
 
-        if (!SwitchToStreamToApp())
+        if (!_loggingDevices.SwitchToStreamToApp())
         {
             return;
         }
@@ -2272,7 +1055,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
 
         LoggingManager.Instance.Subscribe(ai0);
-        StartPreview();
+        Run.StartPreview();
     }
     #endregion
 
@@ -2298,7 +1081,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // Every channel the logger holds for the board, a parked one too (#899).
         ConnectionManager.Instance.ReleaseChannels(deviceToDisconnect);
         ConnectionManager.Instance.Disconnect(deviceToDisconnect);
-        _firmwareCoordinator.RemoveFirmwareNotification(deviceToDisconnect);
+        Firmware.RemoveFirmwareNotification(deviceToDisconnect);
 
         if (deviceToDisconnect.Equals(SelectedDevice))
         {
@@ -2307,18 +1090,56 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     }
 
     /// <summary>
-    /// Ends the run and disconnects every device, with no wait: the part of a quit that runs when the
-    /// app cannot wait (#1218). The stop goes to each device first, and the session closes, so the
-    /// board does not stream on after the app quits. The sample count is saved in the background and
+    /// Ends the run and disconnects every device: the part of a quit that runs when the app cannot
+    /// wait for a question or a save (#1218). The stop goes to each device first, and the session
+    /// closes, so the board does not stream on after the app quits. It waits for the disconnects, up
+    /// to <see cref="QuitStepWait"/> for all of them. The sample count is saved in the background and
     /// is not waited for here; if the process ends first, the next start counts the rows.
+    /// The same limit covers the wait for samples that are not in the database yet, which are lost
+    /// when the process ends, and the wait for the end of a firmware update, which is cancelled.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.Shutdown
     // @port-divergence: upstream only disconnected each device, and nothing called it.
     public void Shutdown()
     {
         SetQuitting(true);
+        var wait = System.Diagnostics.Stopwatch.StartNew();
+        var isUpdatingFirmware = IsUpdatingFirmware;
+        if (isUpdatingFirmware)
+        {
+            Firmware.CancelFirmwareUploadCommand.Execute(null);
+        }
+
         EndRunForQuit();
-        DisconnectAllForQuit();
+        var released = DisconnectAllForQuit();
+        while (QuitHasUnsavedSamples())
+        {
+            if (wait.Elapsed >= QuitStepWait)
+            {
+                ReportLostSamples(wait.Elapsed);
+                break;
+            }
+
+            Thread.Sleep(20);
+        }
+
+        var left = QuitStepWait - wait.Elapsed;
+        if (!released.Wait(left > TimeSpan.Zero ? left : TimeSpan.Zero))
+        {
+            WarnOfSlowRelease();
+        }
+
+        // This blocks the UI thread, where the update's own end runs, so ask Core.
+        while (isUpdatingFirmware && Firmware.IsFlashRunning)
+        {
+            if (wait.Elapsed >= QuitStepWait)
+            {
+                WarnOfUnfinishedUpdate(QuitStepWait);
+                break;
+            }
+
+            Thread.Sleep(50);
+        }
     }
 
     /// <summary>
@@ -2337,31 +1158,67 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     internal TimeSpan QuitStepWait { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// True when the main window must do something before it closes (#1218): a run to end, or a
-    /// device to disconnect.
+    /// The longest wait of a quit for recorded samples that are not in the database yet. Longer than
+    /// <see cref="QuitStepWait"/>, because those samples are lost when the process ends. Only a disk
+    /// that is very slow, or full, gets there.
+    /// </summary>
+    internal TimeSpan QuitSampleWait { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// The longest wait of a quit for a firmware update to end after its cancel. Core erases a
+    /// part-written image first, and gives that erase 45 s.
+    /// </summary>
+    internal TimeSpan QuitFirmwareWait { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// True while the Devices drawer updates the firmware of a device or of its WiFi module. The
+    /// bootloader dialog is not in it: that window refuses to close during its upload (#539).
+    /// </summary>
+    private bool IsUpdatingFirmware =>
+        ConnectionManager.Instance.IsFirmwareUpdateInProgress || Firmware.IsFirmwareUploading;
+
+    /// <summary>True while recorded samples are not in the database yet. A test replaces it.</summary>
+    internal Func<bool> QuitHasUnsavedSamples { get; set; } = static () => LoggingManager.Instance.HasUnsavedSamples;
+
+    /// <summary>
+    /// True when the main window must do something before it closes (#1218): a run to end, a device
+    /// to disconnect, a firmware update to stop, or samples to save. A run also ends when its last
+    /// device leaves, and its samples can still be in memory then.
     /// </summary>
     internal bool HasWorkBeforeQuit =>
-        IsLogging || IsStartingRun || ConnectedDevices.Count > 0 || ConnectionManager.Instance.ConnectedDevices.Count > 0;
+        IsLogging || IsStartingRun || ConnectedDevices.Count > 0 || ConnectionManager.Instance.ConnectedDevices.Count > 0
+        || IsUpdatingFirmware || QuitHasUnsavedSamples();
 
     /// <summary>
     /// True when a quit must ask first (#1218): a recording runs or starts, to the app or to a
-    /// device's SD card. A preview records nothing, so it stops with no question.
+    /// device's SD card, or a firmware update runs. A preview records nothing, so it stops with no
+    /// question.
     /// </summary>
-    internal bool QuitNeedsConfirmation => IsRecording || (IsStartingRun && !_isPreview);
+    internal bool QuitNeedsConfirmation => IsUpdatingFirmware || QuitEndsRecording;
+
+    private bool QuitEndsRecording => IsRecording || (IsStartingRun && !Run.IsPreview);
 
     /// <summary>The question a quit asks while <see cref="QuitNeedsConfirmation"/> is true.</summary>
-    internal string QuitConfirmationMessage => IsLogToDeviceMode || IsSdCardLoggingActive
+    internal string QuitConfirmationMessage => IsUpdatingFirmware
+        ? "A firmware update is in progress. If you quit now, the app stops the update. The device can then "
+          + "have no working firmware until you install the firmware again. "
+          + (QuitEndsRecording
+              ? "A recording is in progress too. Stop both and quit?"
+              : "Stop the update and quit?")
+        : IsLogToDeviceMode || IsSdCardLoggingActive
         ? "A device is logging to its SD card. Stop the logging and quit?"
         : "A recording is in progress. Stop the recording and quit?";
 
     /// <summary>
-    /// Gets the app ready to quit (#1218). While a recording runs it asks first. Then it ends the
+    /// Gets the app ready to quit (#1218). While a recording or a firmware update runs it asks first.
+    /// Then it cancels the update and waits for its end (<see cref="QuitFirmwareWait"/>), ends the
     /// run (the stop goes to each device, and the session closes), waits for the session's sample
-    /// count to be saved, and disconnects each device. Each wait is limited to
-    /// <see cref="QuitStepWait"/>.
+    /// count to be saved, and disconnects the devices. Each wait is limited to
+    /// <see cref="QuitStepWait"/>, except the one for the samples themselves
+    /// (<see cref="QuitSampleWait"/>). The recording is saved before a device can hold the quit.
     /// </summary>
     /// <param name="confirm">Shows the question it is given; true to stop and quit.</param>
-    /// <returns>False when the user chose to keep the recording. Nothing changed then.</returns>
+    /// <returns>False when the user chose to keep the recording or the update. Nothing changed then.</returns>
     internal async Task<bool> PrepareToQuitAsync(Func<string, Task<bool>> confirm)
     {
         var asked = QuitNeedsConfirmation;
@@ -2388,16 +1245,69 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             return false;
         }
 
+        var updateEnded = StopFirmwareUpdateForQuitAsync();
+
         // Awaited, not blocked on: the save sets the count on the UI thread at its end.
+        var waitForSave = System.Diagnostics.Stopwatch.StartNew();
         var save = EndRunForQuit();
         if (await Task.WhenAny(save, Task.Delay(QuitStepWait)) != save)
         {
             _appLogger.Warning($"Quit: the session's sample count was not saved within {QuitStepWait.TotalSeconds:0.#} s. The next start counts the rows.");
         }
 
-        DisconnectAllForQuit();
+        // The next start can count rows, but it cannot get back samples that were not written.
+        while (QuitHasUnsavedSamples() && waitForSave.Elapsed < QuitSampleWait)
+        {
+            await Task.Delay(50);
+        }
+
+        if (QuitHasUnsavedSamples())
+        {
+            ReportLostSamples(waitForSave.Elapsed);
+        }
+
+        // Before the disconnect, which leaves the device of an update alone.
+        await updateEnded;
+
+        var released = DisconnectAllForQuit();
+        if (await Task.WhenAny(released, Task.Delay(QuitStepWait)) != released)
+        {
+            WarnOfSlowRelease();
+        }
+
         return true;
     }
+
+    /// <summary>
+    /// Cancels a firmware update and waits until it has ended. When the process ends during the write,
+    /// Core cannot erase the part-written image.
+    /// </summary>
+    private async Task StopFirmwareUpdateForQuitAsync()
+    {
+        if (!IsUpdatingFirmware) { return; }
+
+        Firmware.CancelFirmwareUploadCommand.Execute(null);
+        var wait = System.Diagnostics.Stopwatch.StartNew();
+        while (IsUpdatingFirmware)
+        {
+            if (wait.Elapsed >= QuitFirmwareWait)
+            {
+                WarnOfUnfinishedUpdate(QuitFirmwareWait);
+                return;
+            }
+
+            await Task.Delay(50);
+        }
+    }
+
+    private void WarnOfUnfinishedUpdate(TimeSpan limit) =>
+        _appLogger.Warning($"Quit: the firmware update did not end within {limit.TotalSeconds:0.#} s after its cancel. The app closes now.");
+
+    private void ReportLostSamples(TimeSpan waited) =>
+        _appLogger.Error($"Quit: some samples were not saved within {waited.TotalSeconds:0.#} s. They are lost.");
+
+    private void WarnOfSlowRelease() =>
+        _appLogger.Warning($"Quit: a device was not released within {QuitStepWait.TotalSeconds:0.#} s. The app closes now.");
 
     /// <summary>
     /// The save of the sample count of the session that ended last. A test replaces it, because the
@@ -2418,15 +1328,29 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
     /// <summary>
     /// Disconnects each device the way the drawer's DISCONNECT does, also a device that this view
-    /// model's list does not hold yet. A device in a firmware update is left alone.
+    /// model's list does not hold yet. A device in a firmware update is left alone. The connections
+    /// are released at the same time, on the pool.
     /// </summary>
-    private void DisconnectAllForQuit()
+    /// <returns>Ends when each connection is released, which can be never.</returns>
+    private Task DisconnectAllForQuit()
     {
+        var releases = new List<Task>();
         foreach (var device in ConnectionManager.Instance.ConnectedDevices.Union(ConnectedDevices).ToList())
         {
             try
             {
+                var releasing = device as AbstractStreamingDevice;
+                if (releasing != null)
+                {
+                    releasing.ReleaseInBackground = true;
+                }
+
                 DisconnectDevice(device);
+
+                if (releasing != null)
+                {
+                    releases.Add(releasing.PendingRelease);
+                }
             }
             catch (Exception ex)
             {
@@ -2434,180 +1358,17 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 _appLogger.Warning(ex, $"Quit: could not disconnect {device.Name}.");
             }
         }
+
+        return Task.WhenAll(releases);
     }
 
-    /// <summary>The drawer's SSID box: the selected device's <see cref="NetworkConfiguration.Ssid"/>.</summary>
-    /// <remarks>
-    /// The drawer used to bind straight to the device's <see cref="NetworkConfiguration"/>, a Core
-    /// class with no change notification, so nothing could check a value as it was typed (issue
-    /// #700). These three properties write to the same object, then check it again.
-    /// </remarks>
+    /// <summary>The NETWORK settings of the selected device in the Devices drawer.</summary>
     // Downstream-only: no upstream counterpart.
-    public string NetworkSsid
-    {
-        get => SelectedDevice?.NetworkConfiguration.Ssid ?? string.Empty;
-        set => EditNetworkConfiguration(configuration => configuration.Ssid = value ?? string.Empty);
-    }
-
-    /// <summary>The drawer's PASSWORD box: the selected device's <see cref="NetworkConfiguration.Password"/>.</summary>
-    // Downstream-only: no upstream counterpart.
-    public string NetworkPassword
-    {
-        get => SelectedDevice?.NetworkConfiguration.Password ?? string.Empty;
-        set => EditNetworkConfiguration(configuration => configuration.Password = value ?? string.Empty);
-    }
-
-    /// <summary>The drawer's SECURITY box. The password rule depends on it.</summary>
-    // Downstream-only: no upstream counterpart.
-    public WifiSecurityType NetworkSecurityType
-    {
-        get => SelectedDevice?.NetworkConfiguration.SecurityType ?? WifiSecurityType.WpaPskPhrase;
-        set => EditNetworkConfiguration(configuration => configuration.SecurityType = value);
-    }
-
-    /// <summary>Why the device cannot take the SSID in the box, or null (issue #700). Shown only
-    /// after the user edits the settings (issue #985).</summary>
-    // Downstream-only: no upstream counterpart.
-    public string? NetworkSsidError => _isNetworkConfigurationEdited ? NetworkSsidProblem : null;
-
-    /// <summary>Why the device cannot take the password in the box, or null (issue #700). Shown
-    /// only after the user edits the settings (issue #985).</summary>
-    // Downstream-only: no upstream counterpart.
-    public string? NetworkPasswordError => _isNetworkConfigurationEdited ? NetworkPasswordProblem : null;
-
-    private string? NetworkSsidProblem =>
-        SelectedDevice is { } device ? WifiSettingsRule.DescribeSsid(device.NetworkConfiguration.Ssid) : null;
-
-    private string? NetworkPasswordProblem =>
-        SelectedDevice is { NetworkConfiguration: var configuration }
-            ? WifiSettingsRule.DescribePassword(configuration.Password, configuration.SecurityType)
-            : null;
-
-    /// <summary>
-    /// True after the user edits SECURITY, SSID or PASSWORD in this drawer (issue #985). The device
-    /// never sends its password back, so for a WPA network the PASSWORD box is always empty when
-    /// the drawer opens. The rule lines wait for an edit, so the drawer does not open on a red
-    /// error. APPLY reads the rule at all times.
-    /// </summary>
-    private bool _isNetworkConfigurationEdited;
-
-    /// <summary>The drawer opens with no rule line (issue #985). Called when it opens.</summary>
-    // Downstream-only: no upstream counterpart.
-    public void HideNetworkSettingsErrors()
-    {
-        _isNetworkConfigurationEdited = false;
-        RaiseNetworkConfigurationChanged();
-    }
-
-    private void EditNetworkConfiguration(Action<NetworkConfiguration> edit)
-    {
-        if (SelectedDevice is not { } device) return;
-        edit(device.NetworkConfiguration);
-        _isNetworkConfigurationEdited = true;
-        RaiseNetworkConfigurationChanged();
-    }
-
-    /// <summary>Makes the NETWORK boxes, their rule lines and APPLY read the selected device's
-    /// settings again. Call on the UI thread: APPLY's button reacts to the command at once.</summary>
-    private void RaiseNetworkConfigurationChanged()
-    {
-        OnPropertyChanged(nameof(NetworkSsid));
-        OnPropertyChanged(nameof(NetworkPassword));
-        OnPropertyChanged(nameof(NetworkSecurityType));
-        OnPropertyChanged(nameof(NetworkSsidError));
-        OnPropertyChanged(nameof(NetworkPasswordError));
-        UpdateNetworkConfigurationCommand.NotifyCanExecuteChanged();
-    }
-
-    [RelayCommand(CanExecute = nameof(CanUpdateNetworkConfiguration))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateNetworkConfiguration
-    public async Task UpdateNetworkConfiguration()
-    {
-        ResetNetworkSettingsStatus();
-
-        // The button is disabled during a run (#699); this is the backstop for any other route. The
-        // apply stops the device's stream first and nothing starts it again, so it would end the
-        // recording while the toggle still read LOGGING ON.
-        if (IsDeviceSetupLockedByRun)
-        {
-            NetworkSettingsError = NetworkSettingsLockedByRunMessage;
-            return;
-        }
-
-        // Guard the happy-path below: a device can disappear while the drawer
-        // is open (disconnect, tab switch, etc.), and the underlying
-        // UpdateNetworkConfiguration() throws when the connection is gone.
-        var device = SelectedDevice;
-        if (device == null)
-        {
-            NetworkSettingsError = "Select a device before applying WiFi settings.";
-            return;
-        }
-        if (!device.IsConnected)
-        {
-            NetworkSettingsError = "Cannot apply WiFi settings — the device is not connected.";
-            return;
-        }
-
-        // APPLY is already disabled for settings the device cannot take (CanUpdateNetworkConfiguration);
-        // ApplyAsync checks them again for a caller that executes the command without asking.
-        var failure = await WifiSettingsRule.ApplyAsync(device, _appLogger);
-        if (failure is null)
-        {
-            _ = ShowNetworkSettingsAppliedStatusAsync();
-        }
-        else
-        {
-            NetworkSettingsError = failure;
-        }
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ResetNetworkSettingsStatus
-    private void ResetNetworkSettingsStatus()
-    {
-        CancelAndDisposeNetworkSettingsCts();
-        NetworkSettingsApplied = false;
-        NetworkSettingsError = null;
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowNetworkSettingsAppliedStatusAsync
-    private async Task ShowNetworkSettingsAppliedStatusAsync()
-    {
-        CancelAndDisposeNetworkSettingsCts();
-        _networkSettingsAppliedCts = new CancellationTokenSource();
-        var token = _networkSettingsAppliedCts.Token;
-
-        NetworkSettingsApplied = true;
-        try
-        {
-            await Task.Delay(TimeSpan.FromSeconds(3), token);
-            NetworkSettingsApplied = false;
-        }
-        catch (TaskCanceledException) { }
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CancelAndDisposeNetworkSettingsCts
-    private void CancelAndDisposeNetworkSettingsCts()
-    {
-        var cts = _networkSettingsAppliedCts;
-        if (cts == null)
-        {
-            return;
-        }
-        _networkSettingsAppliedCts = null;
-        try
-        {
-            cts.Cancel();
-        }
-        finally
-        {
-            cts.Dispose();
-        }
-    }
+    public NetworkSettingsEditor NetworkSettings { get; }
 
     /// <summary>
     /// Sets and persists the selected device's friendly name from <see cref="PendingFriendlyName"/>.
-    /// Mirrors <see cref="UpdateNetworkConfiguration"/>'s guard/status-feedback shape.
+    /// Its guards and result line work as those of <see cref="NetworkSettingsEditor"/>.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SetFriendlyName
     [RelayCommand(CanExecute = nameof(CanSetFriendlyName))]
@@ -2615,6 +1376,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         FriendlyNameApplied = false;
         FriendlyNameError = null;
+
+        if (IsDeviceSetupLockedByRun)
+        {
+            FriendlyNameError = "Stop streaming before you save the name.";
+            return;
+        }
 
         var device = SelectedDevice;
         if (device == null)
@@ -2684,10 +1451,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// SAVE NAME is enabled only for a name the device will accept, so an invalid name cannot be
     /// submitted. The device checks stay in <see cref="SetFriendlyName"/>, which explains them.
     /// It is also disabled while the box holds the name the device already has (issue #1150): a
-    /// save would change nothing.
+    /// save would change nothing. And it is disabled during a run: firmware 3.10.0 and later refuse a
+    /// new name while the device streams, and the app does not read that answer.
     /// </summary>
     private bool CanSetFriendlyName() =>
         CanUseDeviceCommands()
+        && !IsDeviceSetupLockedByRun
         && FriendlyNameRule.Describe(TrimmedPendingFriendlyName) is null
         && TrimmedPendingFriendlyName != (SelectedDevice?.FriendlyName?.Trim() ?? string.Empty);
 
@@ -2701,16 +1470,6 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private bool CanUseDeviceCommands() => DeviceCommandAvailability.IsAvailable(SelectedDevice);
 
     /// <summary>
-    /// APPLY NETWORK SETTINGS: <see cref="CanUseDeviceCommands"/>, no run (#699), and settings the
-    /// device can take as typed (#700), so it cannot save and apply a changed or partial SSID or
-    /// password and then say "Settings applied".
-    /// </summary>
-    // Downstream-only: no upstream counterpart.
-    private bool CanUpdateNetworkConfiguration() =>
-        CanUseDeviceCommands() && !IsDeviceSetupLockedByRun
-        && NetworkSsidProblem is null && NetworkPasswordProblem is null;
-
-    /// <summary>
     /// True while a run is ON or starting (issue #699): a recording, a live preview, a device that
     /// logs to its SD card, or a start that waits for the devices. APPLY NETWORK SETTINGS, the
     /// firmware UPDATE and FLASH WIFI each stop the device's stream or SD log first, and nothing
@@ -2720,22 +1479,30 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // Downstream-only: no upstream counterpart.
     public bool IsDeviceSetupLockedByRun => IsLogging || IsStartingRun;
 
-    /// <summary>Why APPLY NETWORK SETTINGS is refused during a run (#699).</summary>
-    internal const string NetworkSettingsLockedByRunMessage = "Stop streaming before you change the network settings.";
-
-    /// <summary>Why the firmware UPDATE and FLASH WIFI are refused during a run (#699).</summary>
-    internal const string FirmwareLockedByRunMessage = "Stop streaming before you update the firmware.";
-
     /// <summary>
     /// Refuses a firmware command during a run (#699) and says why, as the logging mode does (#536).
     /// Returns true when it refused.
     /// </summary>
-    private bool RefusedDuringRun(string title, string message)
+    public bool RefusedDuringRun(string title, string message)
     {
         if (!IsDeviceSetupLockedByRun) return false;
         ReportLoggingProblem(title, message);
         return true;
     }
+
+    /// <summary>
+    /// Refuses a firmware command while the SD card pane is busy, and says why. The pane is in the main
+    /// window and does not cover the drawer, so UPDATE can be reached during an import.
+    /// </summary>
+    public bool RefusedDuringSdCardTransfer(string title, string message)
+    {
+        if (!IsSdCardTransferRunning) return false;
+        ReportLoggingProblem(title, message);
+        return true;
+    }
+
+    /// <summary>True while the SD card pane lists the files of a card, or imports one or all of them.</summary>
+    private bool IsSdCardTransferRunning => DeviceLogsViewModel?.IsBusy == true;
 
     /// <summary>
     /// Tells the commands and the drawer that read <see cref="IsDeviceSetupLockedByRun"/> to read it
@@ -2754,13 +1521,14 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         if (IsDeviceSetupLockedByRun)
         {
-            _firmwareCoordinator?.CancelPreparation();
+            Firmware.CancelFirmwareUpdatePreparation();
         }
 
         OnPropertyChanged(nameof(IsDeviceSetupLockedByRun));
-        UpdateNetworkConfigurationCommand.NotifyCanExecuteChanged();
-        UploadFirmwareCommand.NotifyCanExecuteChanged();
-        UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged();
+        NetworkSettings.ApplyCommand.NotifyCanExecuteChanged();
+        SetFriendlyNameCommand.NotifyCanExecuteChanged();
+        Firmware.UploadFirmwareCommand.NotifyCanExecuteChanged();
+        Firmware.UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>The last firmware-update state that <see cref="ApplyFirmwareUpdateState"/> saw.</summary>
@@ -2780,9 +1548,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // Downstream-only: no upstream counterpart.
     internal void ApplyFirmwareUpdateState()
     {
-        UpdateNetworkConfigurationCommand.NotifyCanExecuteChanged();
+        NetworkSettings.ApplyCommand.NotifyCanExecuteChanged();
         SetFriendlyNameCommand.NotifyCanExecuteChanged();
-        BrowseForFirmwareCommand.NotifyCanExecuteChanged();
+        Firmware.BrowseForFirmwareCommand.NotifyCanExecuteChanged();
 
         var inProgress = ConnectionManager.Instance.IsFirmwareUpdateInProgress;
         if (inProgress == _firmwareUpdateWasInProgress) return;
@@ -2799,7 +1567,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </remarks>
     private void ClearDrawerStatusLines()
     {
-        ResetNetworkSettingsStatus();
+        NetworkSettings.ClearResult();
         CancelAndDisposeFriendlyNameAppliedCts();
         FriendlyNameApplied = false;
         FriendlyNameError = _pendingFriendlyNameDirty ? FriendlyNameRule.Describe(TrimmedPendingFriendlyName) : null;
@@ -2857,49 +1625,23 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // A firmware update prepared for one device must not prompt, or write, for another (#564).
         if (!ReferenceEquals(oldValue, newValue))
         {
-            CancelFirmwareUpdatePreparation();
+            Firmware.CancelFirmwareUpdatePreparation();
+            // "Name saved" belongs to the device that was written, not to the one shown now.
+            CancelAndDisposeFriendlyNameAppliedCts();
+            FriendlyNameApplied = false;
         }
 
         if (oldValue is INotifyPropertyChanged oldNotifier)
         {
             oldNotifier.PropertyChanged -= OnSelectedDeviceFriendlyNameChanged;
-            oldNotifier.PropertyChanged -= OnSelectedDeviceNetworkConfigurationChanged;
         }
         if (newValue is INotifyPropertyChanged newNotifier)
         {
             newNotifier.PropertyChanged += OnSelectedDeviceFriendlyNameChanged;
-            newNotifier.PropertyChanged += OnSelectedDeviceNetworkConfigurationChanged;
         }
 
-        // The user's edit was to the other device's settings (#985).
-        _isNetworkConfigurationEdited = false;
-        RaiseNetworkConfigurationChanged();
-
-        // A failed update belongs to the device it ran on (#1180).
-        OnPropertyChanged(nameof(SelectedDeviceFirmwareUpdateFailed));
-    }
-
-    /// <summary>
-    /// The device replaces its <see cref="IStreamingDevice.NetworkConfiguration"/> when it reports
-    /// new WiFi settings (#565), on Core's callback thread. The NETWORK boxes and APPLY must then
-    /// read the new instance.
-    /// </summary>
-    // Downstream-only: no upstream counterpart.
-    private void OnSelectedDeviceNetworkConfigurationChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName != nameof(IStreamingDevice.NetworkConfiguration) || sender != SelectedDevice)
-        {
-            return;
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            RaiseNetworkConfigurationChanged();
-        }
-        else
-        {
-            Dispatcher.UIThread.Post(RaiseNetworkConfigurationChanged);
-        }
+        NetworkSettings.Device = newValue;
+        Firmware.OnSelectedDeviceChanged();
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OnSelectedDeviceFriendlyNameChanged
@@ -2971,56 +1713,14 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanUseDeviceCommands))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.BrowseForFirmware
-    public async Task BrowseForFirmwareAsync()
-    {
-        // WinForms OpenFileDialog → StorageProvider picker owned by the app main window
-        // (hal: file_pickers).
-        if (GetMainWindow() is not { } main)
-        {
-            return;
-        }
-
-        var files = await main.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            AllowMultiple = false,
-            FileTypeFilter = new[] { new FilePickerFileType("Firmware Files (*.hex)") { Patterns = new[] { "*.hex" } }.IgnoringCase() }
-        });
-
-        var path = files.Count > 0 ? files[0].TryGetLocalPath() : null;
-        if (path != null)
-        {
-            FirmwareFilePath = path;
-        }
-    }
-
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OpenLiveGraphSettings
     private void OpenLiveGraphSettings()
     {
         // Open first, then close the rest (#615): the pane must not see "no panel open" mid-switch.
         IsLiveGraphSettingsOpen = true;
-        IsLoggingSessionSettingsOpen = false;
+        LoggedData.IsLoggingSessionSettingsOpen = false;
         CloseDrawersExcept(nameof(IsLiveGraphSettingsOpen));
-    }
-
-    /// <summary>
-    /// Starts the WiFi version probe for the connected USB devices and tracks the running task so a
-    /// subsequent flash can await it draining (see <see cref="QuiesceWifiFirmwareProbeAsync"/>) — that
-    /// tracking is load-bearing for the "no probe SCPI during a PIC32 flash" guarantee.
-    /// Triggered on connect and when debug mode is enabled (the probe itself is debug-gated and a no-op
-    /// otherwise). All probe-start paths must go through here, never a bare <c>WifiFirmwareProbe.CheckAsync()</c>.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.TriggerWifiFirmwareProbe
-    private void TriggerWifiFirmwareProbe()
-    {
-        // The FLASH WIFI button's CanExecute reads SelectedDevice.HasWincWifiModule, which comes from
-        // Core's device capabilities — populated asynchronously on connect — so refresh it here (the
-        // probe result also re-notifies once it lands).
-        UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged();
-
-        WifiFirmwareProbe.Start();
     }
 
     [RelayCommand]
@@ -3029,37 +1729,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         // Open first, then close the rest (#615): the pane must not see "no panel open" mid-switch.
         IsLogSummaryOpen = true;
-        IsLoggingSessionSettingsOpen = false;
+        LoggedData.IsLoggingSessionSettingsOpen = false;
         CloseDrawersExcept(nameof(IsLogSummaryOpen));
     }
-
-    [RelayCommand]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CloseLoggedSessionSettings
-    private void CloseLoggedSessionSettings()
-    {
-        IsLoggingSessionSettingsOpen = false;
-    }
-
-    [RelayCommand]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OpenLoggingSessionSettings
-    private void OpenLoggingSessionSettings(LoggingSession? session)
-    {
-        if (session == null)
-        {
-            return;
-        }
-
-        CloseFlyouts();
-        SelectedLoggingSession = session;
-        IsLoggingSessionSettingsOpen = true;
-    }
-
-    // Thin command bindings: the logged-data session-list logic lives in _loggingSessionList
-    // (issue #592). XAML still binds DisplayLoggingSessionCommand / ExportLoggingSessionCommand /
-    // ExportAllLoggingSessionCommand on this view model, so DataContext bindings are unchanged.
-    [RelayCommand]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DisplayLoggingSession
-    private Task DisplayLoggingSession(LoggingSession? session) => _loggingSessionList.DisplaySessionAsync(session);
 
     /// <summary>
     /// Set when an SD import asks to open its session (#1214). The Logged Data pane shows ON THIS
@@ -3081,162 +1753,29 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         SelectedIndex = LoggedDataTabIndex;
         ShowSessionsOnThisComputer = true;
 
-        while (IsLoggedDataBusy)
+        while (LoggedData.IsLoggedDataBusy)
         {
-            await WhenLoggedDataIdleAsync();
+            await LoggedData.WhenLoggedDataIdleAsync();
         }
 
-        var listed = LoggingSessions.FirstOrDefault(s =>
+        var listed = LoggedData.LoggingSessions.FirstOrDefault(s =>
             s.ID == imported.ID && imported.RecordingId is { } id && s.RecordingId == id);
         if (listed is not null)
         {
-            await DisplayLoggingSessionCommand.ExecuteAsync(listed);
+            await LoggedData.DisplayLoggingSessionCommand.ExecuteAsync(listed);
         }
     }
 
-    private Task WhenLoggedDataIdleAsync()
+    private void OnLoggedDataPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnChanged(object? sender, PropertyChangedEventArgs e)
+        // OPEN is disabled while Logged Data loads or deletes (review of PR #1244).
+        if (e.PropertyName == nameof(LoggedDataViewModel.IsLoggedDataBusy))
         {
-            if (e.PropertyName == nameof(IsLoggedDataBusy) && !IsLoggedDataBusy)
-            {
-                PropertyChanged -= OnChanged;
-                idle.TrySetResult();
-            }
-        }
-
-        PropertyChanged += OnChanged;
-        if (!IsLoggedDataBusy)
-        {
-            PropertyChanged -= OnChanged;
-            idle.TrySetResult();
-        }
-
-        return idle.Task;
-    }
-
-    [RelayCommand]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ExportLoggingSession
-    private Task ExportLoggingSession(LoggingSession? session) => _loggingSessionList.ExportSessionAsync(session);
-
-    [RelayCommand(CanExecute = nameof(CanExportAllLoggingSession))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ExportAllLoggingSession
-    private Task ExportAllLoggingSession() => _loggingSessionList.ExportAllSessionsAsync();
-
-    [RelayCommand]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ImportSdCardLogFile
-    private async Task ImportSdCardLogFile()
-    {
-        try
-        {
-            // Win32 OpenFileDialog → StorageProvider picker owned by the app main window
-            // (hal: file_pickers).
-            if (GetMainWindow() is not { } main)
-            {
-                return;
-            }
-
-            var files = await main.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-            {
-                Title = "Select an SD Card Log or a CSV Export to Import",
-                AllowMultiple = false,
-                // Built from Core's own SupportedExtensions, so a format Core gains is offered
-                // here without an edit — and one it drops stops being offered. A .csv is either
-                // a firmware log or an export of this app; the importer tells them apart (#1125).
-                FileTypeFilter = SdCardLogFormatInfo.BuildFilePickerFileTypes()
-            });
-
-            var selectedPath = files.Count > 0 ? files[0].TryGetLocalPath() : null;
-            if (selectedPath == null) return;
-
-            // Claimed for the whole import, so it never overlaps DELETE ALL's purge (#682).
-            using var claim = _sessionStore.TryBeginImport();
-            if (claim is null)
-            {
-                await ShowMessage("Cannot Import", SessionStoreGate.WaitForDeleteAll, MessageBoxButton.OK);
-                return;
-            }
-
-            IsLoggedDataBusy = true;
-            LoggedDataBusyReason = $"Importing {System.IO.Path.GetFileName(selectedPath)}...";
-
-            var loggingContext = App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
-            var importer = new SdCardSessionImporter(loggingContext);
-
-            var progress = new Progress<ImportProgress>(p =>
-            {
-                LoggedDataBusyReason = $"Importing... {p.SamplesProcessed:N0} samples";
-            });
-
-            var result = await Task.Run(() =>
-                importer.ImportFromFileAsync(selectedPath, progress, CancellationToken.None));
-
-            if (result.SessionPersisted)
-            {
-                Dispatcher.UIThread.Invoke(() =>
-                {
-                    LoggingManager.Instance.AddImportedSession(result.Session);
-                });
-            }
-
-            // The sample count and any recovery warnings must agree with device imports.
-            var outcome = DeviceLogsViewModel.DescribeImport(System.IO.Path.GetFileName(selectedPath), result);
-            await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK);
-        }
-        catch (OperationCanceledException)
-        {
-            // User cancelled — do nothing
-        }
-        catch (Exception ex) when (SdCardLogParseFailureClassifier.Classify(ex) is { } parseFailure)
-        {
-            // The parser refused the file. Two things follow from that, and the generic handler
-            // below got both wrong (#515).
-            //
-            // The user is shown the parser's own sentence, which names the offending row and says
-            // what is wrong with it. "Please verify the file is a valid SD card log file" is the
-            // one thing a user cannot check by eye, and it replaced an explanation the app was
-            // already holding.
-            //
-            // And it is logged at Warning, so it raises no Sentry issue: picking a hand-edited,
-            // truncated or non-firmware file is an expected condition, not a fault in this app.
-            // Note the import can still reach here having logged its own Warning from
-            // SdCardSessionImporter — the parse is lazy, so the refusal surfaces mid-write — and
-            // this line is the one that says what the user was told about it.
-            _appLogger.Warning(ex, $"SD card log file import refused: {parseFailure.Explanation}");
-            await ShowMessage("Import Failed", parseFailure.BuildUserMessage(), MessageBoxButton.OK);
-        }
-        catch (Exception ex) when (SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { } storageFault)
-        {
-            // The session could not be saved on this computer: a full disk, or the database
-            // refused the write. The generic handler below told the user to verify the file, which
-            // is not the problem (#698). The sentence comes from the classifier the DEVICE LOGS
-            // import uses, so the two import paths say the same thing for one fault. Only a full
-            // disk is an expected condition (Warning, no Sentry issue).
-            if (storageFault.IsExpectedDeviceCondition)
-            {
-                _appLogger.Warning(ex, $"SD card log file import could not be saved: {storageFault.Guidance}");
-            }
-            else
-            {
-                _appLogger.Error(ex, "Error importing SD card log file");
-            }
-
-            await ShowMessage("Import Failed", storageFault.Guidance, MessageBoxButton.OK);
-        }
-        catch (Exception ex)
-        {
-            _appLogger.Error(ex, "Error importing SD card log file");
-            await ShowMessage("Import Failed",
-                "Failed to import the selected file. Please verify the file is a valid SD card log file and try again.",
-                MessageBoxButton.OK);
-        }
-        finally
-        {
-            IsLoggedDataBusy = false;
-            LoggedDataBusyReason = string.Empty;
+            OpenRecordingOutcomeCommand.NotifyCanExecuteChanged();
         }
     }
+
+    Task ILoggedDataHost.ShowMessageAsync(string title, string message) => ShowMessage(title, message, MessageBoxButton.OK);
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.GetLoggingContextFactory
     private IDbContextFactory<LoggingContext> GetLoggingContextFactory()
@@ -3246,43 +1785,45 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             ?? throw new InvalidOperationException("Logging context factory is not available.");
     }
 
-    /// <summary>
-    /// Re-raises change notifications for the bound session collection and refreshes the
-    /// "export all" / "delete all" command CanExecute state. Internal callers (the
-    /// <see cref="UpdateUi"/> property-changed handler) invoke this directly; the
-    /// <see cref="ILoggingSessionListHost"/> seam adds UI-thread marshalling for the list view model.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.NotifyLoggingSessionsChanged
-    private void NotifyLoggingSessionsChanged()
-    {
-        OnPropertyChanged(nameof(LoggingSessions));
-        OnPropertyChanged(nameof(HasLoggingSessions));
-        // A session added or deleted while the user searches joins or leaves the matches.
-        RefreshSessionSearch();
-        DeleteAllLoggingSessionCommand?.NotifyCanExecuteChanged();
-        ExportAllLoggingSessionCommand.NotifyCanExecuteChanged();
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CanDeleteAllLoggingSession
-    private bool CanDeleteAllLoggingSession()
-    {
-        return LoggingSessions.Count > 0;
-    }
-
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.RebootDevice
-    private void RebootDevice(IStreamingDevice? deviceToReboot)
+    private async Task RebootDevice(IStreamingDevice? deviceToReboot)
     {
-        if (deviceToReboot == null)
+        if (deviceToReboot == null || IsRebootRefusedByUpdate(deviceToReboot))
         {
             return;
         }
 
-        // Issue #538: leave a device in a firmware update untouched — its channels, the
-        // selection the update reads after the write, and its connection.
-        if (ConnectionManager.Instance.IsDeviceBeingUpdated(deviceToReboot))
+        var wasConnected = ConnectionManager.Instance.ConnectedDevices.Contains(deviceToReboot);
+        if (deviceToReboot is AbstractStreamingDevice board)
         {
-            _appLogger.Warning($"Ignoring reboot of {deviceToReboot.Name}: a firmware update is in progress on it.");
+            var otherProgram = await board.AskOtherProgramUseAsync();
+            var question = otherProgram switch
+            {
+                OtherProgramUse.OwnStream => AbstractStreamingDevice.RebootEndsOwnStreamQuestion(IsRecording),
+                OtherProgramUse.Possible => AbstractStreamingDevice.RebootWithoutAnswerQuestion,
+                _ => null
+            };
+            if (question is not null
+                && (await ShowMessage("Reboot", question, MessageBoxButton.YesNo) != MessageBoxResult.Yes
+                    || IsRebootRefusedByUpdate(deviceToReboot)))
+            {
+                return;
+            }
+
+            if (otherProgram == OtherProgramUse.Known
+                || (otherProgram == OtherProgramUse.OwnStream && await board.IsTakenByAnotherProgramAsync()))
+            {
+                _appLogger.Warning($"No reboot of {deviceToReboot.Name}: it streams or logs for another program.");
+                await ShowMessage("Reboot", board.WhyInUse("The device did not reboot."), MessageBoxButton.OK);
+                return;
+            }
+        }
+
+        // During the question an update can have started, and the device can have gone.
+        if (IsRebootRefusedByUpdate(deviceToReboot)
+            || (wasConnected && !ConnectionManager.Instance.ConnectedDevices.Contains(deviceToReboot)))
+        {
             return;
         }
 
@@ -3298,19 +1839,21 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         }
     }
 
+    /// <summary>
+    /// Issue #538: leave a device in a firmware update untouched — its channels, the selection the
+    /// update reads after the write, and its connection.
+    /// </summary>
+    private bool IsRebootRefusedByUpdate(IStreamingDevice device)
+    {
+        if (!ConnectionManager.Instance.IsDeviceBeingUpdated(device)) { return false; }
+
+        _appLogger.Warning($"Ignoring reboot of {device.Name}: a firmware update is in progress on it.");
+        return true;
+    }
+
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OpenHelp
-    private void OpenHelp()
-    {
-        try
-        {
-            Daqifi.Desktop.Helpers.ExternalLaunch.OpenUri("https://www.daqifi.com/support");
-        }
-        catch (Exception ex)
-        {
-            _appLogger.Error(ex, "Error opening help URL");
-        }
-    }
+    private void OpenHelp() => _ = WebLink.OpenAsync(MobileAboutViewModel.SupportUri.AbsoluteUri);
 
     #region Firmware version checking methods
 
@@ -3325,12 +1868,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </remarks>
     internal void AddAppNotification(string message)
     {
-        NotificationList.Add(new Notifications
-        {
-            IsFirmwareUpdate = false,
-            Message = message
-        });
-        NotificationCount = NotificationList.Count;
+        _notificationCenter.Add(new Notifications { Message = message });
     }
 
     /// <summary>
@@ -3376,214 +1914,16 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// Adds the device's first-gap notice. Always: the device raises it once per device per session,
     /// so two of them with the same text are two devices or two sessions (review of PR #663).
     /// </summary>
-    internal void AddStreamGapNotice(Notifications notice)
-    {
-        NotificationList.Add(notice);
-        NotificationCount = NotificationList.Count;
-    }
+    internal void AddStreamGapNotice(Notifications notice) => _notificationCenter.Add(notice);
 
     /// <summary>
     /// Adds <paramref name="message"/> as a notice owned by the device with
     /// <paramref name="deviceSerialNo"/>, unless the same notice for that device is already there.
     /// </summary>
-    internal void AddDeviceNoticeOnce(string? deviceSerialNo, string message)
-    {
+    internal void AddDeviceNoticeOnce(string? deviceSerialNo, string message) =>
         // A device-owned notice, so the per-device pruning in RemoveNotification takes it away when
         // the device disconnects.
-        var notice = Notifications.ForDevice(deviceSerialNo, message);
-
-        if (NotificationList.Any(n => n.Message == notice.Message && n.DeviceSerialNo == notice.DeviceSerialNo))
-        {
-            return;
-        }
-
-        NotificationList.Add(notice);
-        NotificationCount = NotificationList.Count;
-    }
-
-    /// <summary>
-    /// Offers, once, to import sessions left in the machine-wide <c>%ProgramData%\DAQiFi</c>
-    /// database (#353). See <see cref="PreviousSessionImport"/>. The check reads both databases, so
-    /// it runs off the UI thread; it never throws. Skipped in UI-test mode, whose screenshots must
-    /// not depend on what is on the machine.
-    /// </summary>
-    private async Task OfferPreviousSessionImportAsync()
-    {
-        if (Common.AppDataPaths.IsTestMode)
-        {
-            return;
-        }
-
-        try
-        {
-            // Sessions, or saved profiles and settings with no sessions to copy (#512).
-            var import = PreviousVersionImport.ForThisPc(App.DatabasePath);
-            if (await Task.Run(import.CheckOffer) is { } message)
-            {
-                Dispatcher.UIThread.Post(() => ShowPreviousSessionNotice(OfferedImportNotice(import, message)));
-            }
-        }
-        catch (Exception ex)
-        {
-            _appLogger.Error(ex, "Failed to check for sessions from an earlier version");
-        }
-    }
-
-    private Notifications? _previousSessionNotice;
-    private volatile bool _isImportingPreviousSessions;
-
-    /// <summary>
-    /// True while sessions from an earlier version are being copied. An app update waits for it
-    /// (#513). Settable only so tests can stand in for a running import.
-    /// </summary>
-    internal bool IsImportingPreviousSessions
-    {
-        get => _isImportingPreviousSessions;
-        set => _isImportingPreviousSessions = value;
-    }
-
-    /// <summary>The offer (or a retry after a failure): a short line, Import, and Dismiss.</summary>
-    /// <summary>
-    /// The refusal with the size it needs, so a user knows whether freeing a little space is enough
-    /// (#532). Sizes in the same units as the log list and Windows Explorer.
-    /// </summary>
-    internal static string NotEnoughSpaceNotice(long bytesNeeded)
-    {
-        const double GB = 1024.0 * 1024 * 1024;
-        var size = bytesNeeded >= 10 * GB ? $"{bytesNeeded / GB:0} GB"
-            : bytesNeeded >= GB ? $"{bytesNeeded / GB:0.#} GB"
-            : $"{Math.Max(1, Math.Ceiling(bytesNeeded / (1024.0 * 1024))):0} MB";
-        return $"Not enough disk space to import: it needs about {size}.";
-    }
-
-    private Notifications OfferedImportNotice(PreviousVersionImport import, string message) => new()
-    {
-        Message = message,
-        ActionText = "Import",
-        Action = new AsyncRelayCommand(() => ImportPreviousSessionsAsync(import)),
-        Dismiss = new RelayCommand(() =>
-        {
-            import.MarkDone();
-            ShowPreviousSessionNotice(null);
-        }),
-    };
-
-    /// <summary>Replaces the import notification (its text is init-only), or removes it when null.</summary>
-    private void ShowPreviousSessionNotice(Notifications? notice)
-    {
-        var index = _previousSessionNotice is null ? -1 : NotificationList.IndexOf(_previousSessionNotice);
-        if (notice is null)
-        {
-            if (index >= 0) NotificationList.RemoveAt(index);
-        }
-        else if (index >= 0)
-        {
-            NotificationList[index] = notice;
-        }
-        else
-        {
-            NotificationList.Add(notice);
-        }
-
-        _previousSessionNotice = notice;
-        NotificationCount = NotificationList.Count;
-    }
-
-    private void ApplyImportedSessions(ImportOutcome outcome)
-    {
-        try
-        {
-            LoggingManager.Instance.ApplyPersistedSessionChanges(outcome.Removed, outcome.Imported);
-        }
-        catch (Exception ex)
-        {
-            // The sessions are in the database and show at the next launch.
-            _appLogger.Error(ex, "Failed to show imported sessions");
-        }
-    }
-
-    internal async Task ImportPreviousSessionsAsync(PreviousVersionImport import)
-    {
-        if (_isImportingPreviousSessions)
-        {
-            return;
-        }
-
-        // Claimed for the whole import, so it never overlaps DELETE ALL's purge (#682 review: an
-        // import started from the bell while the purge ran reported its session, and the purge then
-        // deleted it). Refused, the offer stays in the bell with the reason.
-        using var claim = _sessionStore.TryBeginImport();
-        if (claim is null)
-        {
-            ShowPreviousSessionNotice(OfferedImportNotice(import, SessionStoreGate.WaitForDeleteAll));
-            return;
-        }
-
-        _isImportingPreviousSessions = true;
-        var shownPercent = -1;
-        var finished = false;
-        void ShowProgress(double fraction)
-        {
-            var percent = (int)(fraction * 100);
-            // A report still queued when the import ends must not cover the result.
-            if (finished || percent == shownPercent) return;
-            shownPercent = percent;
-            ShowPreviousSessionNotice(new Notifications { Message = $"Importing sessions… {percent}%" });
-        }
-
-        var outcome = new ImportOutcome();
-        try
-        {
-            ShowProgress(0);
-            // Created here, on the UI thread, so its callbacks come back to it.
-            var progress = new Progress<double>(ShowProgress);
-            SettingsImportOutcome settings;
-            try
-            {
-                // Saved profiles and the CSV delimiter first (#512), then the sessions.
-                settings = await import.ImportAsync(outcome, progress);
-            }
-            finally
-            {
-                finished = true;
-                // Even after a failure: sessions finished before it, and partial copies it deleted,
-                // must show as they now are.
-                ApplyImportedSessions(outcome);
-            }
-
-            // Not done while anything is left (a session still recording), or when the check
-            // failed and cannot say: offered again next launch.
-            if (await Task.Run(import.Sessions.CheckForSessionsToImport) == false)
-            {
-                import.Sessions.MarkDone();
-            }
-
-            // A profiles or settings part that did not finish (an old file locked, say) keeps a
-            // retry here, even when no session is left (#512 review).
-            ShowPreviousSessionNotice(settings.Complete
-                ? new Notifications { Message = PreviousVersionImport.ResultMessage(outcome.Imported.Count, settings) }
-                : OfferedImportNotice(import, PreviousSettingsImport.RetryMessage));
-        }
-        catch (ImportAlreadyRunningException ex)
-        {
-            _appLogger.Information(ex.Message);
-            ShowPreviousSessionNotice(OfferedImportNotice(import, "Already importing in another DAQiFi window."));
-        }
-        catch (NotEnoughDiskSpaceException ex)
-        {
-            _appLogger.Warning(ex.Message);
-            ShowPreviousSessionNotice(OfferedImportNotice(import, NotEnoughSpaceNotice(ex.BytesNeeded)));
-        }
-        catch (Exception ex)
-        {
-            _appLogger.Error(ex, "Importing sessions from an earlier version failed");
-            ShowPreviousSessionNotice(OfferedImportNotice(import, "Couldn't import the sessions."));
-        }
-        finally
-        {
-            _isImportingPreviousSessions = false;
-        }
-    }
+        _notificationCenter.AddOnce(Notifications.ForDevice(deviceSerialNo, message));
 
     /// <summary>
     /// Tells the user that flipping the logging toggle did not start a session, and why. Called from
@@ -3639,7 +1979,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         AddAppNotification(message);
 
         // Fire-and-forget for the same reason the disk-space gate in this same setter does it: the
-        // toggle's two-way binding is mid-write, so there is nothing here that can await a modal.
+        // caller is a property setter, so there is nothing here that can await a modal.
         // The dialog's own failures are caught rather than left as an unobserved task fault.
         _ = ShowLoggingProblem(title, message);
     }
@@ -3649,7 +1989,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         try
         {
-            await _messageBoxService.ShowAsync(message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            await MessageBox.ShowAsync(message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         catch (Exception ex)
         {
@@ -3664,30 +2004,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// null serial — are exempt so they survive this cleanup.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.RemoveNotification
-    internal void RemoveNotification()
-    {
-        foreach (var notification in NotificationList.ToList())
-        {
-            // A null serial marks a notification with no owning device: the app-update notice (see the
-            // "NotificationCount" case in UpdateUi) and the hotplug-unavailable notice. Exempt exactly
-            // that — a null serial — or they would be removed on the same UpdateUi pass that adds them
-            // (this runs at the end of every UpdateUi) and never appear. Device-owned notifications
-            // still go through the disconnect check below, even if a device reports an empty serial.
-            if (notification.DeviceSerialNo is null)
-            {
-                continue;
-            }
-
-            var deviceIsDisconnected = !ConnectionManager.Instance.ConnectedDevices
-                .Any(device => DeviceSerials.SameDevice(device.DeviceSerialNo, notification.DeviceSerialNo));
-
-            if (deviceIsDisconnected)
-            {
-                NotificationList.Remove(notification);
-            }
-        }
-        NotificationCount = NotificationList.Count;
-    }
+    internal void RemoveNotification() =>
+        _notificationCenter.RemoveForMissingDevices(serial => ConnectionManager.Instance.ConnectedDevices
+            .Any(device => DeviceSerials.SameDevice(device.DeviceSerialNo, serial)));
 
     #endregion
 
@@ -3707,27 +2026,17 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateConnectedDeviceUI
     public Task UpdateConnectedDeviceUI()
     {
-        UploadFirmwareProgress = 0;
-        UploadWiFiProgress = 0;
+        Firmware.UploadFirmwareProgress = 0;
+        Firmware.UploadWiFiProgress = 0;
 
         foreach (var connectedDevice in ConnectionManager.Instance.ConnectedDevices)
         {
-            var SerailDeviceProperty = connectedDevice.GetType().GetProperty("DeviceVersion");
-            var DeviceVersion = SerailDeviceProperty.GetValue(connectedDevice)?.ToString();
-            var latestFirmwareVersion = _firmwareCoordinator.LatestFirmwareVersion;
-            // The coordinator's rule (issue #569). FirmwareVersion.Compare sorts a version that does
-            // not parse before every release, which would mark an unknown version outdated; Core
-            // 1.10.0 offers no update for it, and neither does the app (issue #583).
-            if (FirmwareVersion.TryParse(latestFirmwareVersion, out var latestRelease))
-            {
-                connectedDevice.IsFirmwareOutdated =
-                    FirmwareUpdateCoordinator.CompareWithRelease(DeviceVersion, latestRelease) == true;
-            }
+            Firmware.MarkIfOutdated(connectedDevice);
 
             ConnectedDevices.Add(connectedDevice);
 
             // Sync SD card log format so newly connected devices match the UI selection
-            connectedDevice.SdCardLogFormat = _selectedSdCardLogFormat;
+            connectedDevice.SdCardLogFormat = SelectedSdCardLogFormat;
 
             // Apply the current debug-mode toggle to streaming devices. The DebugDataReceived
             // subscription itself is managed centrally in OnConnectedDevicesCollectionChanged (wired
@@ -3746,6 +2055,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             // (issue #282).
         }
 
+        _loggingDevices.ApplyLoggingModeToDevices();
+
         return Task.CompletedTask;
     }
 
@@ -3757,11 +2068,14 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // changed after insertion. Subscribe/unsubscribe symmetry requires tracking the exact instances.
     private readonly HashSet<IStreamingDevice> _subscribedDevices = new(ReferenceComparer<IStreamingDevice>.Instance);
 
-    // Keeps the flyout's list / empty-state swap in step with the collection it renders. Every add,
-    // remove, clear and replace raises this, including the three add sites that never touch
-    // NotificationCount, so the empty state cannot be left showing over a non-empty list.
+    // Every change of the list comes through here, also one that the firmware code makes, so the
+    // badge and the flyout's empty state always agree with the list.
     private void OnNotificationListCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-        => OnPropertyChanged(nameof(HasNotifications));
+    {
+        OnPropertyChanged(nameof(NotificationCount));
+        OnPropertyChanged(nameof(NotificationsButtonName));
+        OnPropertyChanged(nameof(HasNotifications));
+    }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OnConnectedDevicesCollectionChanged
     private void OnConnectedDevicesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -3775,7 +2089,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // stop a stale flag on a CONNECTED device from holding the logging toggle ON, and keeping
         // it would leak an entry per disconnect for the process's lifetime. A device that
         // reconnects re-reports its state, so the doubt does not survive the reconnect either.
-        _sdStateUnknownAfterFailedStop.RemoveWhere(device => !current.Contains(device));
+        _loggingDevices.ForgetDevicesNotIn(current);
 
         foreach (var stale in _subscribedDevices.Except(current, ReferenceComparer<IStreamingDevice>.Instance).ToList())
         {
@@ -3783,12 +2097,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             _subscribedDevices.Remove(stale);
         }
 
-        var anyAdded = false;
         foreach (var added in current.Except(_subscribedDevices, ReferenceComparer<IStreamingDevice>.Instance).ToList())
         {
             SubscribeDeviceEvents(added);
             _subscribedDevices.Add(added);
-            anyAdded = true;
         }
 
         RaiseLoggingStateChanged();
@@ -3904,38 +2216,39 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             (IsLogging || (IsLogToDeviceMode ? ActiveChannels.Count : ActiveInputChannels.Count) > 0);
 
     /// <summary>
-    /// How long the current logging session has run, as HH:mm:ss, in either logging mode. The
-    /// hours keep counting past 24, because a session can run for days. Reads 00:00:00 while no
-    /// session runs; the header hides the chip then.
+    /// How long the current logging session has run, as HH:mm:ss, in either logging mode. A stream
+    /// counts from its first sample (#1108). The hours keep counting past 24, because a session can
+    /// run for days. Reads 00:00:00 while no session runs and while
+    /// <see cref="IsWaitingForFirstSample"/>; the header hides the chip then.
     /// </summary>
     public string LoggingElapsed
     {
         get
         {
-            if (_loggingStartedAt is not { } start)
-            {
-                return "00:00:00";
-            }
-
-            var elapsed = LoggingClock.GetElapsedTime(start);
+            var elapsed = _runClock?.Elapsed ?? TimeSpan.Zero;
             return $"{(int)elapsed.TotalHours:D2}:{elapsed.Minutes:D2}:{elapsed.Seconds:D2}";
         }
     }
+
+    /// <summary>
+    /// True while a stream runs and has sent no sample yet (#1108). The header then says that it
+    /// waits, in place of LIVE or REC and the clock, because nothing is recorded. The name is the
+    /// phone's, where only a recording waits.
+    /// </summary>
+    public bool IsWaitingForFirstSample => _runClock?.IsWaiting == true;
 
     /// <summary>How long a stream may run with no sample before the Live Graph says what to do (#860).</summary>
     internal static readonly TimeSpan FirstSampleHintDelay = TimeSpan.FromSeconds(10);
 
     /// <summary>
-    /// Whether the session has run for <see cref="FirstSampleHintDelay"/> on the elapsed clock and
-    /// the plot still has no sample. The Live Graph's STARTING STREAM state then shows a
+    /// Whether the stream has waited for its first sample for <see cref="FirstSampleHintDelay"/> and
+    /// the plot still has none. The Live Graph's STARTING STREAM state then shows a
     /// troubleshooting line in place of "Waiting for the first sample" (#860). Announced on each tick
     /// of the elapsed clock, so it needs no timer of its own; false on the first sample and when the
     /// session stops.
     /// </summary>
     public bool IsFirstSampleOverdue =>
-        _loggingStartedAt is { } start
-        && LoggingClock.GetElapsedTime(start) >= FirstSampleHintDelay
-        && Plotter?.HasPlotData != true;
+        _runClock?.Waited >= FirstSampleHintDelay && Plotter?.HasPlotData != true;
 
     /// <summary>
     /// The Live Graph's line when <see cref="IsFirstSampleOverdue"/>: what to do about a stream that
@@ -4009,20 +2322,29 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // Set while a stream to the app runs; null otherwise.
     private StreamStallWatch? _stallWatch;
 
+    // Every device that sent data in this stream is silent. Only a new frame ends it: a pause of the
+    // tick clears the warning, and no data came (review of PR #1365).
+    private bool _streamIsSilent;
+
     /// <summary>
     /// Judges each streaming device for silence: sets <see cref="StreamStallMessage"/>, and treats a
     /// device as lost after <see cref="StreamStallWatch.LostAfter"/>. Runs on the elapsed clock's tick.
     /// </summary>
+    /// <remarks>
+    /// Not while the devices are still starting: they start one after the other, and one that has not
+    /// had its start command yet must not read as silent.
+    /// </remarks>
     private void CheckForStalledStream()
     {
-        if (_stallWatch is null)
+        if (_stallWatch is null || IsStartingRun)
         {
             return;
         }
 
         var warnings = new List<string>();
         var lost = new List<(IStreamingDevice Device, string Reason)>();
-        foreach (var (device, silentFor) in _stallWatch.Poll(DevicesThatMustSendData()))
+        var judged = _stallWatch.Poll(StartedDevicesThatMustSendData());
+        foreach (var (device, silentFor) in judged)
         {
             var rate = device.RunningStreamingFrequency;
             if (silentFor < StreamStallWatch.WarnAfter(rate))
@@ -4041,6 +2363,26 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             }
         }
 
+        if (_stallWatch.FrameCame)
+        {
+            _streamIsSilent = false;
+            // For a REC that came while the stream was silent: the plot had its data already.
+            if (Plotter?.HasPlotData == true) { OnSampleArrived(); }
+        }
+        else if (judged.Count > 0 && warnings.Count == judged.Count)
+        {
+            _streamIsSilent = true;
+        }
+
+        // Another device sent data, so the STARTING STREAM hint does not speak for these (#1108). Only
+        // the devices of the run: one that connected later was not told to start. They get the warning
+        // and are never treated as lost, as when no device sends.
+        warnings.AddRange(_stallWatch.WithoutFirstFrame()
+            .Where(waiting => Run.Devices.Contains(waiting.Device)
+                              && waiting.SilentFor >= StreamStallWatch.WarnAfter(waiting.Device.RunningStreamingFrequency))
+            .Select(waiting => StreamStallWatch.DescribeNoFirstFrame(
+                DeviceLabels.For(waiting.Device), waiting.Device.ConnectionType)));
+
         StreamStallMessage = string.Join(Environment.NewLine, warnings);
         foreach (var (device, reason) in lost)
         {
@@ -4055,6 +2397,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     private IEnumerable<IStreamingDevice> DevicesThatMustSendData() =>
         ConnectedDevices.Where(device => device.Mode == DeviceMode.StreamToApp
             && ActiveInputChannels.Any(channel => channel.DeviceSerialNo == device.DeviceSerialNo));
+
+    /// <summary>
+    /// The same devices, without one that connected after the start. A REC during a preview can start
+    /// such a device later, and its wait for the first frame counts from then, not from its connect.
+    /// </summary>
+    private IEnumerable<IStreamingDevice> StartedDevicesThatMustSendData() =>
+        DevicesThatMustSendData().Where(Run.Devices.Contains);
 
     /// <summary>
     /// Starts the legend's value timer while a session streams, and stops it after. A stop reads the
@@ -4088,6 +2437,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         {
             row.RefreshValue();
         }
+
+        SignalLab?.RefreshAlways();
     }
 
     private void StopLegendValueTimer()
@@ -4124,8 +2475,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         else if (e.PropertyName == nameof(IsRecording))
         {
             OnPropertyChanged(nameof(CanToggleRecording));
-            OnPropertyChanged(nameof(NoSessionsTitle));
-            OnPropertyChanged(nameof(NoSessionsText));
+            LoggedData.RefreshNoSessionsText();
             UpdateLoggingElapsedTimer();
         }
     }
@@ -4144,24 +2494,40 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         var active = IsLogging;
         if (active && _loggingElapsedTimer == null)
         {
-            _loggingStartedAt = LoggingClock.GetTimestamp();
-            _elapsedCountsStream = _isLogging && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
+            _elapsedCountsStream = Run.IsOn && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
+            if (_elapsedCountsStream) { SignalLab?.StartRun(); }
+            // The plot can still hold the last run's trace here, so the wait ends on the plot's next
+            // change to "has data" and not on what it holds now.
+            _runClock = new RunClock(_elapsedCountsStream ? LoggingClock : SdLogClock, waitForSample: _elapsedCountsStream);
             _elapsedCountsRecording = IsRecording;
             // Here, before the start commands the devices (ShowRunOn announces IsLogging first).
             _stallWatch = _elapsedCountsStream ? new StreamStallWatch(LoggingClock, ConnectedDevices) : null;
             _loggingElapsedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _loggingElapsedTimer.Tick += OnLoggingElapsedTimerTick;
             _loggingElapsedTimer.Start();
-            OnPropertyChanged(nameof(LoggingElapsed));
+            RaiseRunClockChanged();
         }
         else if (active && IsRecording != _elapsedCountsRecording)
         {
             // Record on or off during a stream (#845): ELAPSED counts the state the header shows,
-            // so a recording's clock starts at zero, as its session does.
-            _loggingStartedAt = LoggingClock.GetTimestamp();
+            // so a recording's clock starts at zero, as its session does. A stream that still waits
+            // for its first sample goes on waiting, and a recording that starts while the stream is
+            // silent has no sample yet, so it waits too.
             _elapsedCountsRecording = IsRecording;
-            OnPropertyChanged(nameof(LoggingElapsed));
-            OnPropertyChanged(nameof(IsFirstSampleOverdue));
+            if (_streamIsSilent && _stallWatch is not null)
+            {
+                // Frames since the last tick came before REC, so they must not end its wait.
+                _stallWatch.Poll(StartedDevicesThatMustSendData());
+                _streamIsSilent = !_stallWatch.FrameCame;
+            }
+
+            if (!IsWaitingForFirstSample)
+            {
+                _runClock?.Restart(waitForSample: IsRecording && _streamIsSilent);
+                RestartElapsedTick();
+            }
+
+            RaiseRunClockChanged();
         }
         else if (!active && _loggingElapsedTimer != null)
         {
@@ -4171,11 +2537,37 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 OnPropertyChanged(nameof(LastStreamStopTime));
             }
             StopLoggingElapsedTimer();
+            // A run that could not start. A run that the user stops still gives samples here: see NotifyStreamingStopped.
+            if (!LoggingManager.Instance.Active) { SignalLab?.EndRun(); }
             _stallWatch = null;
+            _streamIsSilent = false;
             StreamStallMessage = "";
-            OnPropertyChanged(nameof(LoggingElapsed));
-            OnPropertyChanged(nameof(IsFirstSampleOverdue));
+            RaiseRunClockChanged();
         }
+    }
+
+    /// <summary>A sample of this run reached the app: the wait ends and the clock starts (#1108).</summary>
+    private void OnSampleArrived()
+    {
+        if (_runClock?.SampleArrived() == true)
+        {
+            RestartElapsedTick();
+            RaiseRunClockChanged();
+        }
+    }
+
+    /// <summary>Puts the tick on the clock's full seconds, so the header does not show them up to 1 s late.</summary>
+    private void RestartElapsedTick()
+    {
+        _loggingElapsedTimer?.Stop();
+        _loggingElapsedTimer?.Start();
+    }
+
+    private void RaiseRunClockChanged()
+    {
+        OnPropertyChanged(nameof(IsWaitingForFirstSample));
+        OnPropertyChanged(nameof(LoggingElapsed));
+        OnPropertyChanged(nameof(IsFirstSampleOverdue));
     }
 
     private void StopLoggingElapsedTimer()
@@ -4188,7 +2580,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _loggingElapsedTimer.Stop();
         _loggingElapsedTimer.Tick -= OnLoggingElapsedTimerTick;
         _loggingElapsedTimer = null;
-        _loggingStartedAt = null;
+        _runClock = null;
     }
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OnSdLoggingTimerTick
@@ -4258,10 +2650,15 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             if (Plotter != null) { row.RefreshTraceStyle(Plotter); }
             LegendChannels.Add(row);
         }
+
+        SignalLab?.SetChannels(ActiveInputChannels);
     }
 
     private void OnPlotChanged(object? sender, PropertyChangedEventArgs args)
     {
+        // The plot gets data only on its render tick, so this is on the UI thread.
+        if (args.PropertyName == nameof(PlotLogger.HasPlotData) && Plotter.HasPlotData) { OnSampleArrived(); }
+
         if (args.PropertyName != nameof(PlotLogger.PlotModel)) { return; }
         // The render tick runs on the UI thread, but a new acquisition can clear its
         // predecessor's plot on a worker. The bound collection belongs to the UI.
@@ -4276,25 +2673,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateUi
     public async void UpdateUi(object? sender, PropertyChangedEventArgs args)
     {
-
         switch (args.PropertyName)
         {
-            case "SubscribedProfiles":
-
-                if (LoggingManager.Instance.SubscribedProfiles.Count == 0)
-                { Profiles.Clear(); }
-                foreach (var connectedProfiles in LoggingManager.Instance.SubscribedProfiles)
-                {
-                    if (Profiles.All(x => x.ProfileId != connectedProfiles.ProfileId))
-                    {
-                        Profiles.Add(connectedProfiles);
-                    }
-                }
-                break;
             case "ConnectedDevices":
                 // Every change of the list starts with no run closed by it; see _runClosedByDeviceLoss.
                 _runClosedByDeviceLoss = null;
-                _previewWaitsForInput = false;
+                Run.PreviewWaitsForInput = false;
                 ConnectedDevices.Clear();
                 await UpdateConnectedDeviceUI();
 
@@ -4322,7 +2706,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 // out → "unknown", which is the correct display. The per-connection guard
                 // (in WifiFirmwareProbe) keeps this to one probe each. Go through
                 // TriggerWifiFirmwareProbe so the task is tracked for the pre-flash quiesce.
-                TriggerWifiFirmwareProbe();
+                Firmware.TriggerWifiFirmwareProbe();
                 break;
             case nameof(LoggingManager.SubscribedChannels):
                 UnwatchChannelDirections();
@@ -4341,8 +2725,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 UpdateLegendValueTimer(LoggingManager.Instance.Active);
                 break;
             case nameof(LoggingManager.LoggingSessions):
-                _loggingSessionList.AttachCollection(LoggingManager.Instance.LoggingSessions);
-                NotifyLoggingSessionsChanged();
+                LoggedData.AttachCollection(LoggingManager.Instance.LoggingSessions);
+                LoggedData.NotifyLoggingSessionsChanged();
                 break;
             case "NotifyConnection":
                 var deviceConnection = ConnectionManager.Instance.NotifyConnection;
@@ -4368,12 +2752,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 break;
         }
         RefreshCanToggleLogging();
-        _ = _firmwareCoordinator.RefreshFirmwareUpdatesAsync();
+        _ = Firmware.RefreshFirmwareUpdatesAsync();
         RemoveNotification();
     }
 
     /// <summary>
-    /// Ends the logging session when the LAST connected device has gone, whatever took it: a
+    /// Ends the logging session when the LAST device of the run has gone, whatever took it: a
     /// spontaneous drop (issue #525) or the user's own DISCONNECT or REBOOT (issue #537).
     /// </summary>
     /// <remarks>
@@ -4396,7 +2780,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <para>
     /// <b>Why this lives here rather than in the teardown.</b> The session is this view model's:
     /// the <see cref="IsLogging"/> setter is its single entry point, and only it knows the local
-    /// <c>_isLogging</c> flag, owns the disk-space monitor, and can fan the stop out over the
+    /// <see cref="LoggingRun.IsOn"/> flag, owns the disk-space monitor, and can fan the stop out over the
     /// fleet. <c>ConnectionManager</c> knows about transports and would have to reach back through
     /// a new seam to say any of that. Writing <see cref="IsLogging"/> is also what makes this the
     /// same stop the user's own toggle and the disk-space hard stop perform — the writer is
@@ -4408,8 +2792,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// <b>Why only the LAST device.</b> One device dropping out of a fleet that is still streaming
     /// must not take the run away from the devices that are still recording — the same decision
     /// <c>LoggingFleet</c>'s partial-refusal handling already makes on the start path. So the stop
-    /// is behind "nothing is left connected", and a drop with siblings still present is a no-op
-    /// here.
+    /// is behind "no device of the run is left connected", and a drop with a recording sibling still
+    /// present is a no-op here. A sibling that connected after the start records nothing, so it does
+    /// not keep the run on (<see cref="LoggingRun.Devices"/>, #1352).
     /// </para>
     /// <para>
     /// The count comes from <c>ConnectionManager.Instance.ConnectedDevices</c>, not from this view
@@ -4425,20 +2810,21 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     /// </remarks>
     private void CloseSessionIfNoDeviceIsLeft()
     {
-        if (ConnectionManager.Instance.ConnectedDevices.Count > 0)
+        var connected = ConnectionManager.Instance.ConnectedDevices;
+        if (connected.Count > 0 && (Run.Devices.Count == 0 || connected.Any(Run.Devices.Contains)))
         {
             return;
         }
 
-        // With nothing connected, AnyDeviceActivelyLogging() is false by construction, so this is
-        // reading _isLogging: was there a session of this app's own to close?
+        // Was there a session to close? With nothing connected, IsSdCardLoggingActive is false
+        // by construction, so this is reading Run.IsOn.
         if (!IsLogging)
         {
             return;
         }
 
         _appLogger.Information(
-            "The last connected device went away while logging; closing the session.");
+            "The last device of the run went away while logging; closing the session.");
 
         // Read before the stop: the stop ends the preview state and closes the session.
         var wasRecording = IsRecording;
@@ -4492,7 +2878,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         var closed = _runClosedByDeviceLoss;
         _runClosedByDeviceLoss = null;
 
-        ShowDeviceLostNotice(reason, dropped, RunOutcomeOfDeviceLoss(closed), closed?.Session?.Name, closed?.Save);
+        ShowDeviceLostNotice(reason, dropped, RunOutcomeOfDeviceLoss(closed, dropped), closed?.Session?.Name, closed?.Save);
     }
 
     /// <summary>
@@ -4508,8 +2894,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         Task<long?>? save)
     {
         var state = new DeviceLostNotice.State(reason, outcome, sessionName, null, ReconnectsOnReplug: false,
-            IsWifi: dropped?.ConnectionType == ConnectionType.Wifi);
-        var notice = new ErrorDialogViewModel(string.Empty, DeviceLostNotice.Title);
+            IsWifi: dropped?.ConnectionType == ConnectionType.Wifi,
+            OtherProgram: (dropped as AbstractStreamingDevice)?.LostToOtherProgram ?? OtherProgramUse.None);
+        var notice = new ErrorDialogViewModel(string.Empty, DeviceLostNotice.Title) { IsWarning = true };
         void Show(DeviceLostNotice.State next)
         {
             state = next;
@@ -4524,7 +2911,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         var reconnects = dropped is not null && ReplugReconnector.Watch(
             dropped,
             reconnected => Show(state with { ReconnectedLabel = DeviceLabels.For(reconnected) }),
-            () => Show(state with { ReconnectsOnReplug = false }));
+            use => Show(state with { ReconnectsOnReplug = false, OtherProgram = use }));
         Show(state with { ReconnectsOnReplug = reconnects });
         _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, notice);
 
@@ -4563,8 +2950,17 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     }
 
     /// <summary>What the drop did to the run, for the connection-lost notice.</summary>
-    private DeviceLostNotice.RunOutcome RunOutcomeOfDeviceLoss(ClosedRun? closed)
+    private DeviceLostNotice.RunOutcome RunOutcomeOfDeviceLoss(ClosedRun? closed, IStreamingDevice? dropped)
     {
+        // The board writes this log itself, so the loss of the cable does not have to end it (#1439).
+        if (dropped is { IsLoggingToSdCard: true })
+        {
+            // The list can still hold the dropped device here: see _runClosedByDeviceLoss.
+            return ConnectedDevices.Any(d => !ReferenceEquals(d, dropped) && _loggingDevices.IsKnownToBeSdLogging(d))
+                ? DeviceLostNotice.RunOutcome.SdCardLogOthersContinue
+                : DeviceLostNotice.RunOutcome.SdCardLog;
+        }
+
         if (closed is not null)
         {
             if (!closed.WasRecording)
@@ -4583,12 +2979,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
                 : DeviceLostNotice.RunOutcome.RecordingNotSaved;
         }
 
-        if (!_isLogging || LoggingManager.Instance.CurrentMode != LoggingMode.Stream)
+        if (!Run.IsOn || LoggingManager.Instance.CurrentMode != LoggingMode.Stream)
         {
             return DeviceLostNotice.RunOutcome.None;
         }
 
-        return _isPreview
+        return Run.IsPreview
             ? DeviceLostNotice.RunOutcome.PreviewContinues
             : DeviceLostNotice.RunOutcome.RecordingContinues;
     }
@@ -4598,10 +2994,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     // mechanism); MessageBoxButton.OK maps to MessageBoxButton.OK.
     public async Task<MessageBoxResult> ShowMessage(string title, string message, MessageBoxButton button)
     {
-        return await _messageBoxService.ShowAsync(message, title, button, MessageBoxImage.Information);
+        return await MessageBox.ShowAsync(message, title, button, MessageBoxImage.Information);
     }
 
-    private static readonly IMessageBoxService _messageBoxService = new AvaloniaMessageBoxService();
+    /// <summary>The app's message box. A test puts its own here to read what the user is told.</summary>
+    internal IMessageBoxService MessageBox { get; set; } = new AvaloniaMessageBoxService();
 
     /// <summary>
     /// What installing an update would cut off right now, since installing restarts the app.
@@ -4620,7 +3017,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // write; this view model's covers an upload from the Devices pane; the bootloader watcher's
         // is the only one a manual flash from the connection dialog raises.
         if (ConnectionManager.Instance.IsFirmwareUpdateInProgress
-            || IsFirmwareUploading
+            || Firmware.IsFirmwareUploading
             || App.ServiceProvider?.GetService<IBootloaderWatcher>()?.IsFlashInProgress == true)
         {
             return UpdateBlocker.FirmwareUpdate;
@@ -4628,7 +3025,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         // The SD card pane lives in the main window, so the window count below cannot see it. Its
         // busy flag covers listing the card's files and importing one or all of them.
-        if (DeviceLogsViewModel?.IsBusy == true)
+        if (IsSdCardTransferRunning)
         {
             return UpdateBlocker.SdCardTransfer;
         }
@@ -4636,7 +3033,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // The Logged Data pane: importing a log file from disk, deleting a session, or deleting all.
         // Also the import of sessions from an earlier version, which runs from its notification
         // and commits in batches, so a restart part way leaves a session to import again (#513).
-        if (IsLoggedDataBusy || IsImportingPreviousSessions)
+        if (LoggedData.IsLoggedDataBusy || PreviousVersionImportOffer.IsImporting)
         {
             return UpdateBlocker.LoggedDataBusy;
         }
@@ -4701,10 +3098,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         async (message, title) =>
         {
             IsNotificationsOpen = false;
-            return await _messageBoxService.ShowAsync(message, title, MessageBoxButton.OKCancel, MessageBoxImage.Question)
+            return await MessageBox.ShowAsync(message, title, MessageBoxButton.OKCancel, MessageBoxImage.Question)
                    == MessageBoxResult.OK;
         },
-        ShowUpdateNotice,
+        _notificationCenter.NewSlot().Show,
         // The bell entry's button. Opening the drawer closes the bell (one panel at a time, #615).
         () => IsAppSettingsOpen = true,
         _appLogger,
@@ -4715,562 +3112,17 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // while an update is on offer, and never awaited by the update itself.
         fetchReleasePage: GitHubReleaseNotes.FetchPageAsync,
         // Names the window that holds the restart, so the user knows what to close (#769).
-        holdingWindow: UpdateHoldingWindowTitle);
-
-    private Notifications? _updateNotice;
-
-    /// <summary>Replaces the update notification (its text is init-only), or removes it when null.</summary>
-    private void ShowUpdateNotice(Notifications? notice)
-    {
-        var index = _updateNotice is null ? -1 : NotificationList.IndexOf(_updateNotice);
-        if (notice is null)
-        {
-            if (index >= 0) NotificationList.RemoveAt(index);
-        }
-        else if (index >= 0)
-        {
-            NotificationList[index] = notice;
-        }
-        else
-        {
-            NotificationList.Add(notice);
-        }
-
-        _updateNotice = notice;
-        NotificationCount = NotificationList.Count;
-    }
+        holdingWindow: UpdateHoldingWindowTitle,
+        // A live preview does not hold the restart, and the updater exits with no window close.
+        beforeExit: Shutdown);
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CloseFlyouts
     public void CloseFlyouts()
     {
-        IsLoggingSessionSettingsOpen = false;
+        LoggedData.IsLoggingSessionSettingsOpen = false;
         IsLiveGraphSettingsOpen = false;
         IsLogSummaryOpen = false;
         IsNotificationsOpen = false;
-    }
-
-    /// <summary>
-    /// The serial number of the device whose last firmware update failed, or null (#1180).
-    /// </summary>
-    private string? _failedFirmwareUpdateSerial;
-
-    /// <summary>
-    /// True when the last firmware update (UPDATE or FLASH WIFI) of the selected device failed. The
-    /// drawer then shows a line that says so under the UPDATE button (#1180). Before, only the
-    /// failure dialog said it, and the drawer looked as it did before the update.
-    /// </summary>
-    /// <remarks>
-    /// <see cref="HasErrorOccured"/> is set only on a genuine failure and is cleared when the next
-    /// update starts, so the line goes away with the next attempt. A cancel and a post-flash
-    /// reconnect timeout do not set it. The flag is for the whole app, so the device it belongs to
-    /// is kept too: another device's drawer must not say that its update failed.
-    /// </remarks>
-    // Downstream-only: no upstream counterpart.
-    public bool SelectedDeviceFirmwareUpdateFailed =>
-        HasErrorOccured
-        && _failedFirmwareUpdateSerial is not null
-        && DeviceSerials.SameDevice(SelectedDevice?.DeviceSerialNo, _failedFirmwareUpdateSerial);
-
-    partial void OnHasErrorOccuredChanged(bool value)
-    {
-        // Both update paths set the flag while DeviceBeingUpdated still holds the device. The
-        // selected device is the fallback, for a failure before that is set.
-        _failedFirmwareUpdateSerial = value
-            ? (ConnectionManager.Instance.DeviceBeingUpdated ?? SelectedDevice)?.DeviceSerialNo
-            : null;
-        OnPropertyChanged(nameof(SelectedDeviceFirmwareUpdateFailed));
-    }
-
-    #region IFirmwareUpdateHost implementation
-
-    // The firmware coordinator reaches the view model's bound progress/status properties
-    // (SelectedDevice, FirmwareFilePath, IsFirmwareUploading, UploadFirmwareProgress, etc.)
-    // through their existing public [ObservableProperty] members, which already satisfy the
-    // IFirmwareUpdateHost setters implicitly. Only the members below need an explicit bridge
-    // because they map onto differently-named state or onto desktop singletons the coordinator
-    // intentionally never touches directly.
-
-    /// <summary>
-    /// Devices the firmware version check iterates. Sourced from <see cref="ConnectionManager"/>
-    /// (not the UI-facing <see cref="ConnectedDevices"/> collection) to exactly preserve the
-    /// pre-refactor behavior.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.ConnectedDevices
-    IReadOnlyList<IStreamingDevice> IFirmwareUpdateHost.ConnectedDevices =>
-        ConnectionManager.Instance.ConnectedDevices;
-
-    /// <summary>The shared, bound notification collection the coordinator mutates.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.Notifications
-    ObservableCollection<Notifications> IFirmwareUpdateHost.Notifications => NotificationList;
-
-    /// <summary>Routes the in-progress-update flag to the connection manager.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.DeviceBeingUpdated
-    IStreamingDevice? IFirmwareUpdateHost.DeviceBeingUpdated
-    {
-        set => ConnectionManager.Instance.DeviceBeingUpdated = value;
-    }
-
-    /// <summary>Re-syncs the notification badge after the coordinator adds/removes a notification.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.RefreshNotificationCount
-    void IFirmwareUpdateHost.RefreshNotificationCount() => NotificationCount = NotificationList.Count;
-
-    /// <summary>
-    /// Presents a firmware error dialog on the UI thread. Dialog presentation is a view concern,
-    /// so the coordinator delegates it here and stays free of WPF dependencies.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.ShowFirmwareError
-    void IFirmwareUpdateHost.ShowFirmwareError(string message)
-    {
-        void ShowDialog()
-        {
-            var errorDialogViewModel = new ErrorDialogViewModel(message);
-            _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, errorDialogViewModel);
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            ShowDialog();
-            return;
-        }
-
-        Dispatcher.UIThread.Invoke(ShowDialog);
-    }
-
-    /// <summary>
-    /// Presents the firmware-update success dialog on the UI thread and closes the firmware flyout.
-    /// The coordinator writes the text, which names the device and both versions (issue #570).
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.ShowFirmwareUpdateSucceeded
-    void IFirmwareUpdateHost.ShowFirmwareUpdateSucceeded(string message)
-    {
-        void ShowDialog()
-        {
-            var successDialogViewModel = new SuccessDialogViewModel(message);
-            _ = _dialogService.ShowDialogAsync<SuccessDialog>(this, successDialogViewModel);
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            ShowDialog();
-            CloseFlyouts();
-            return;
-        }
-
-        Dispatcher.UIThread.Invoke(ShowDialog);
-        CloseFlyouts();
-    }
-
-    /// <summary>
-    /// Shows the firmware-update prompt in the Devices pane (issue #564). The affirmative button is
-    /// the danger style because the write can erase the device's WiFi settings and calibration; the
-    /// pane moves focus to CANCEL, so Enter does not start a write.
-    /// </summary>
-    async Task<bool> IFirmwareUpdateHost.ConfirmFirmwareUpdateAsync(
-        string title,
-        string message,
-        CancellationToken cancellationToken)
-    {
-        if (cancellationToken.IsCancellationRequested)
-        {
-            return false;
-        }
-
-        var answer = FirmwareUpdateConfirm.ShowAsync(title, message, "UPDATE", isDestructive: true);
-
-        // The preparation's token closes the prompt, so CancelFirmwareUpdatePreparation is the one
-        // place that ends both a pending lookup and an open prompt. Cancel() runs the callback on
-        // the thread that cancels, which is the UI thread for every caller.
-        await using (cancellationToken.Register(FirmwareUpdateConfirm.Cancel))
-        {
-            return await answer;
-        }
-    }
-
-    /// <summary>
-    /// Ends a firmware update that is being prepared (issue #564): stops a pending release lookup
-    /// and closes an open "Update firmware?" prompt. Called whenever the place the user clicked
-    /// UPDATE goes away — another tab, a closed drawer, another device, the Devices pane detaching —
-    /// so a lookup that finishes later opens nothing. Never stops a write that has already started;
-    /// the drawer's CANCEL UPDATE button does that.
-    /// </summary>
-    public void CancelFirmwareUpdatePreparation() => _firmwareCoordinator.CancelPreparation();
-
-    /// <summary>
-    /// Cancels any in-flight connect-time WiFi firmware probe AND waits for it to fully unwind before
-    /// a PIC32 flash proceeds. Cancelling the token alone does not abort an SCPI exchange already on
-    /// the wire. See <see cref="IFirmwareUpdateHost.QuiesceWifiFirmwareProbeAsync"/>.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.QuiesceWifiFirmwareProbeAsync
-    public Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default) =>
-        WifiFirmwareProbe.QuiesceAsync(cancellationToken);
-
-    #endregion
-
-    #region WiFi-only flash (the probe itself is WifiFirmwareProbe)
-
-    [RelayCommand(CanExecute = nameof(CanUpdateWifiFirmwareOnly))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateWifiFirmwareOnly
-    private async Task UpdateWifiFirmwareOnly()
-    {
-        if (IsFirmwareUploading)
-        {
-            return;
-        }
-
-        // Disabled during a run (#699); this is the backstop for any other route.
-        if (RefusedDuringRun("Cannot Update WiFi Firmware", FirmwareLockedByRunMessage))
-        {
-            return;
-        }
-
-        if (SelectedDevice?.ConnectionType != Device.ConnectionType.Usb ||
-            SelectedDevice is not SerialStreamingDevice serialStreamingDevice)
-        {
-            return;
-        }
-
-        SelectedDeviceSupportsFirmwareUpdate = true;
-        HasErrorOccured = false;
-        IsUploadComplete = false;
-        UploadWiFiProgress = 0;
-
-        ConnectionManager.Instance.DeviceBeingUpdated = SelectedDevice;
-
-        WifiFirmwareProbe.Cancel();
-        _appLogger.AddBreadcrumb("firmware", $"WiFi-only firmware update started for {serialStreamingDevice.Name}");
-
-        try
-        {
-            if (!serialStreamingDevice.ConnectedCoreStreamingDevice.IsConnected)
-            {
-                _appLogger.Error($"Device {serialStreamingDevice.Name} is not connected. Cannot update WiFi firmware on a disconnected device.");
-                NotificationList.Add(new Notifications
-                {
-                    Message = $"Please connect device {DeviceLabels.For(serialStreamingDevice)} before attempting a WiFi firmware update.",
-                    DeviceSerialNo = serialStreamingDevice.DeviceSerialNo
-                });
-
-                return;
-            }
-
-            // The coordinator owns the run's cancellation source, so the Cancel button — which routes
-            // to FirmwareUpdateCoordinator.CancelUpload — signals the token this flash is running on
-            // rather than a second, unrelated source held here (issue #234).
-            await _firmwareCoordinator.UpdateWifiModuleOnlyAsync(serialStreamingDevice);
-
-            IsUploadComplete = true;
-            _appLogger.AddBreadcrumb("firmware", "WiFi firmware update completed");
-
-            // Clear the outdated state and allow a fresh probe on reconnect.
-            SelectedDevice.IsWifiFirmwareOutdated = false;
-            WifiFirmwareProbe.Forget(SelectedDevice);
-            UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged();
-
-            ShowUploadSuccessMessage("WiFi firmware");
-        }
-        catch (OperationCanceledException)
-        {
-            // No FirmwareUpdateStatusText here: the coordinator's finally has already cleared
-            // IsFirmwareUploading by the time this catch runs, and the status line is rendered only
-            // while that flag is true (issue #241). The user's feedback for a cancel is the pane
-            // returning to its idle state; "Canceling firmware update..." — written by
-            // FirmwareUpdateCoordinator.CancelUpload while the run is still unwinding — is the
-            // message they actually see.
-            _appLogger.Warning("WiFi firmware update canceled by user.");
-            _appLogger.AddBreadcrumb("firmware", "WiFi firmware update cancelled", Common.Loggers.BreadcrumbLevel.Warning);
-        }
-        catch (FirmwareUpdateException ex)
-        {
-            // Same carve-out as the combined auto-update path (FirmwareUpdateCoordinator): a
-            // post-flash reconnect timeout means the WINC image was written and its success marker
-            // confirmed, and only the device's serial re-enumeration ran out of time. That is a
-            // device/environmental condition a power-cycle finishes — Warning (no Sentry) and an
-            // "installed, power-cycle" message, not a scary flash-failure dialog telling the user to
-            // re-flash firmware that is already on the board (upstream issue #776).
-            if (FirmwareFailureClassifier.IsPostFlashReconnectTimeout(ex))
-            {
-                _appLogger.AddBreadcrumb(
-                    "firmware",
-                    $"WiFi firmware installed but device did not reconnect: {ex.FailedState}",
-                    Common.Loggers.BreadcrumbLevel.Warning);
-                _appLogger.Warning(
-                    ex,
-                    "WiFi firmware was installed and verified, but the device did not automatically " +
-                    "return to normal mode after the flash. This is a device/environmental condition " +
-                    "(power-cycle recovers it), not an app failure.");
-
-                ShowWifiFirmwareInstalledPowerCycleDialog(ex.FailedState);
-                return;
-            }
-
-            // Set only on the genuine-failure path — see the coordinator's matching comment.
-            HasErrorOccured = true;
-
-            _appLogger.Error(ex, $"WiFi firmware flash failed during '{ex.Operation}' ({ex.FailedState}).");
-            _appLogger.AddBreadcrumb("firmware", $"WiFi firmware update failed: {ex.FailedState}", Common.Loggers.BreadcrumbLevel.Error);
-            ShowWifiFlashFailedDialog();
-        }
-        catch (Exception ex)
-        {
-            HasErrorOccured = true;
-            _appLogger.Error(ex, "Problem Uploading WiFi Firmware");
-            _appLogger.AddBreadcrumb("firmware", "WiFi firmware update failed", Common.Loggers.BreadcrumbLevel.Error);
-            ShowWifiFlashFailedDialog();
-        }
-        finally
-        {
-            ConnectionManager.Instance.DeviceBeingUpdated = null;
-        }
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CanUpdateWifiFirmwareOnly
-    private bool CanUpdateWifiFirmwareOnly()
-    {
-        // Allowed on demand for any USB WINC1500 device — not gated on IsWifiFirmwareOutdated — so the
-        // line can re-flash a module that reports as current (e.g. a prior flash that didn't take).
-        // The command force-flashes regardless of the reported version.
-        //
-        // CanFlashWifiModule is the platform half: off Windows the flash cannot run at all, and this
-        // is the guard that keeps the command from starting one. It matters beyond greying the
-        // button — the body reports success on return, so a run that silently did nothing would be
-        // announced as "WiFi firmware update completed successfully" (issue #330). Same shape as the
-        // HasWincWifiModule term above, which the body likewise does not re-check.
-        return !IsFirmwareUploading
-            && !IsDeviceSetupLockedByRun
-            && SelectedDevice?.ConnectionType == Device.ConnectionType.Usb
-            && SelectedDevice.HasWincWifiModule
-            && FirmwareUpdateCoordinator.CanFlashWifiModule;
-    }
-
-    /// <summary>
-    /// Whether this machine can flash the WINC module. Bound by the device panes so a disabled
-    /// FLASH WIFI button comes with the reason next to it rather than as an unexplained grey pill.
-    /// </summary>
-    public bool CanFlashWifiModule => FirmwareUpdateCoordinator.CanFlashWifiModule;
-
-    /// <summary>
-    /// The reason, for the panes to show when <see cref="CanFlashWifiModule"/> is false. Surfaced
-    /// from the coordinator rather than restated in each view, so the message the pane shows and the
-    /// message the firmware run logs cannot drift apart.
-    /// </summary>
-    public string WifiFlashUnavailableMessage => FirmwareUpdateCoordinator.WifiFlashUnavailableMessage;
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowUploadSuccessMessage
-    private void ShowUploadSuccessMessage(string firmwareLabel)
-    {
-        void ShowDialog()
-        {
-            var successDialogViewModel =
-                new SuccessDialogViewModel($"{firmwareLabel} update completed successfully.");
-            _ = _dialogService.ShowDialogAsync<SuccessDialog>(this, successDialogViewModel);
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            ShowDialog();
-            CloseFlyouts();
-            return;
-        }
-
-        Dispatcher.UIThread.Invoke(ShowDialog);
-        CloseFlyouts();
-    }
-
-    /// <summary>
-    /// User-facing message for a failed WiFi-module flash. A failed WINC bridge/program can leave
-    /// the module in a confused state, so the reliable recovery is a full power-cycle before retrying
-    /// (the cleanup path has already pulled the device out of transparent mode).
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowWifiFlashFailedDialog
-    private void ShowWifiFlashFailedDialog()
-    {
-        void ShowDialog()
-        {
-            var errorDialogViewModel = new ErrorDialogViewModel(
-                "WiFi firmware flash failed. Disconnect the device, ensure power is cycled, and try again.");
-            _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, errorDialogViewModel);
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            ShowDialog();
-            return;
-        }
-
-        Dispatcher.UIThread.Invoke(ShowDialog);
-    }
-
-    /// <summary>
-    /// User-facing message for a WiFi flash that completed but whose post-flash serial reconnect timed
-    /// out. The image is on the module — only the device's return to normal mode is outstanding — so
-    /// the user is told it installed and asked to power-cycle, not that the flash failed (upstream
-    /// issue #776). Presented through the same dialog as a failure because the user still has an
-    /// action to take; the wording, and the Warning-level logging behind it, are what differ.
-    /// </summary>
-    /// <param name="failedState">
-    /// The state Core failed in, which selects the wording. This path only runs on a WiFi-module
-    /// flash, so it is <c>ReconnectingAfterFlash</c> in practice.
-    /// </param>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowWifiFirmwareInstalledPowerCycleDialog
-    private void ShowWifiFirmwareInstalledPowerCycleDialog(FirmwareUpdateState failedState)
-    {
-        void ShowDialog()
-        {
-            var dialogViewModel = new ErrorDialogViewModel(
-                FirmwareFailureClassifier.BuildInstalledButNotReconnectedMessage(failedState));
-            _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, dialogViewModel);
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            ShowDialog();
-            return;
-        }
-
-        Dispatcher.UIThread.Invoke(ShowDialog);
-    }
-
-    #endregion
-
-    #region ILoggingSessionListHost implementation
-
-    // The list view model reaches the view model's bound logged-data state (SelectedLoggingSession,
-    // IsLoggedDataBusy, LoggedDataBusyReason, LoggingSessions) through their existing public members,
-    // which already satisfy the ILoggingSessionListHost setters/getters implicitly. Only the members
-    // below need an explicit bridge because they map onto DbLogger, desktop singletons, or WPF the
-    // list view model intentionally never touches directly.
-
-    /// <summary>True while logging is active. Sourced from <see cref="LoggingManager"/>.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.IsLoggingActive
-    // IsRecording, not Active (#845): a preview writes no row, so DELETE ALL cannot race it. And
-    // IsStartingRun: a recording start saves its session row before IsRecording reads true (review
-    // of #914). The session-store claim of the start is what keeps the purge out; this only makes
-    // DELETE ALL say why.
-    bool ILoggingSessionListHost.IsLoggingActive => LoggingManager.Instance.IsRecording || IsStartingRun;
-
-    /// <summary>True while a stopped session is still being saved. Sourced from <see cref="LoggingManager"/>.</summary>
-    bool ILoggingSessionListHost.IsSavingSession => LoggingManager.Instance.IsSavingSession;
-
-    /// <summary>
-    /// The shell's one <see cref="SessionStoreGate"/> (#682). DEVICE LOGS (which gets it at
-    /// construction), IMPORT SD LOG and the import of earlier sessions claim an import from it, and
-    /// DELETE ALL claims the store from it.
-    /// </summary>
-    SessionStoreGate ILoggingSessionListHost.SessionStore => _sessionStore;
-
-    private readonly SessionStoreGate _sessionStore = new();
-
-    /// <summary>
-    /// Re-raises the session-collection notifications on the UI thread. The list view model calls this
-    /// off the UI thread (from a collection-changed callback or after a background delete), so this
-    /// folds in the dispatcher marshalling the old collection-changed handler performed.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.NotifyLoggingSessionsChanged
-    void ILoggingSessionListHost.NotifyLoggingSessionsChanged()
-    {
-        if (!Dispatcher.UIThread.CheckAccess())
-        {
-            _ = Dispatcher.UIThread.InvokeAsync(NotifyLoggingSessionsChanged);
-            return;
-        }
-
-        NotifyLoggingSessionsChanged();
-    }
-
-    /// <summary>The session the plot shows (#998). Null until a load finishes, and after a clear.</summary>
-    int? ILoggingSessionListHost.DisplayedSessionId => DbLogger.CurrentSession?.ID;
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.DisplaySessionOnPlot
-    void ILoggingSessionListHost.DisplaySessionOnPlot(LoggingSession session) => DbLogger.DisplayLoggingSession(session);
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.DeleteSessionFromDatabase
-    void ILoggingSessionListHost.DeleteSessionFromDatabase(LoggingSession session)
-    {
-        try
-        {
-            DbLogger.DeleteLoggingSession(session);
-        }
-        catch (SessionReplacedException)
-        {
-            // Another writer deleted this recording, or stored a new one at its ID, while the
-            // confirmation was open (#680 review). Nothing was deleted. Show what is stored at that ID
-            // now; the list view model tells the user. Posted, because this runs off the UI thread.
-            var id = session.ID;
-            Dispatcher.UIThread.Post(() => LoggingManager.Instance.ApplyPersistedSessionChanges([id], [id]));
-            throw;
-        }
-    }
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.ClearPlot
-    void ILoggingSessionListHost.ClearPlot() => DbLogger.ClearPlot();
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.SuspendConsumer
-    void ILoggingSessionListHost.SuspendConsumer() => DbLogger.SuspendConsumer();
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.ResumeConsumer
-    void ILoggingSessionListHost.ResumeConsumer() => DbLogger.ResumeConsumer();
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.ClearBuffer
-    void ILoggingSessionListHost.ClearBuffer() => DbLogger.ClearBuffer();
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.DiscardPendingBatch
-    void ILoggingSessionListHost.DiscardPendingBatch() => DbLogger.DiscardPendingBatch();
-
-    /// <summary>
-    /// Builds and presents the single-session export dialog. Kept on the host because the dialog view
-    /// model resolves services from the desktop container and presentation is a WPF concern.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.ShowExportDialogForSessionAsync
-    async Task ILoggingSessionListHost.ShowExportDialogForSessionAsync(int sessionId)
-    {
-        var exportDialogViewModel = new ExportDialogViewModel(sessionId);
-
-        // UI-test hook: when DAQIFI_TEST_EXPORT_PATH is set, export straight to that directory
-        // with no SaveFileDialog (mirrors DAQIFI_TEST_MODE / AppDataPaths). Unset in production,
-        // where the interactive dialog below is used unchanged.
-        if (Common.AppDataPaths.TestExportPath != null)
-        {
-            await exportDialogViewModel.ExportToDirectoryAsync(Common.AppDataPaths.TestExportPath);
-            return;
-        }
-
-        await _dialogService.ShowDialogAsync<ExportDialog>(this, exportDialogViewModel);
-    }
-
-    /// <summary>Builds and presents the "export all" dialog for the supplied sessions.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.ShowExportDialogForSessionsAsync
-    async Task ILoggingSessionListHost.ShowExportDialogForSessionsAsync(IReadOnlyList<LoggingSession> sessions)
-    {
-        var exportDialogViewModel = new ExportDialogViewModel(sessions);
-
-        // UI-test hook: see ShowExportDialogForSessionAsync above. Same seam, so "Export All" is
-        // equally dialog-free and deterministic under automation when the env var is set.
-        if (Common.AppDataPaths.TestExportPath != null)
-        {
-            await exportDialogViewModel.ExportToDirectoryAsync(Common.AppDataPaths.TestExportPath);
-            return;
-        }
-
-        await _dialogService.ShowDialogAsync<ExportDialog>(this, exportDialogViewModel);
-    }
-
-    /// <summary>Routes the list view model's confirmations through the in-pane confirm overlay.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.ShowConfirmAsync
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowConfirm (a forwarder, inlined here: #448)
-    Task<bool> ILoggingSessionListHost.ShowConfirmAsync(string title, string message, string affirmativeLabel, bool isDestructive)
-        => ConfirmOverlay.ShowAsync(title, message, affirmativeLabel, isDestructive);
-
-    /// <summary>Routes the list view model's informational messages through the MahApps message dialog.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.ShowMessageAsync
-    Task ILoggingSessionListHost.ShowMessageAsync(string title, string message)
-        => ShowMessage(title, message, MessageBoxButton.OK);
-
-    #endregion
-
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CanExportAllLoggingSession
-    private bool CanExportAllLoggingSession()
-    {
-        return LoggingSessions.Count > 0;
     }
 
     /// <summary>
@@ -5285,14 +3137,14 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
             DebugData.Clear();
             // WiFi firmware is debug-gated; now that it's visible, read the version for the
             // already-connected devices (the per-connection guard runs it at most once each).
-            TriggerWifiFirmwareProbe();
+            Firmware.TriggerWifiFirmwareProbe();
         }
         else
         {
             _appLogger.Information("[DEBUG_MODE] Debug mode disabled");
             // Hide all WiFi-firmware concerns from the normal view: drop any "WiFi firmware out of
             // date" prompts and forget which devices were checked so re-enabling re-probes fresh.
-            WifiFirmwareProbe.Reset(ConnectedDevices.ToList());
+            Firmware.WifiFirmwareProbe.Reset(ConnectedDevices.ToList());
         }
 
         // Notify all connected devices about debug mode change
@@ -5387,7 +3239,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
     {
         try
         {
-            await _messageBoxService.ShowAsync(message, title, MessageBoxButton.OK, MessageBoxImage.Information);
+            await MessageBox.ShowAsync(message, title, MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception ex)
         {
@@ -5421,11 +3273,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _appUpdate?.Dispose();
 
         // Disk-space gating/monitoring coordinator (owns the IDiskSpaceMonitor and its subscriptions).
-        _diskSpaceCoordinator?.Dispose();
-        _diskSpaceCoordinator = null;
+        Run.DiskSpace?.Dispose();
+        Run.DiskSpace = null;
 
-        // Transient WiFi-settings "applied" status timer.
-        CancelAndDisposeNetworkSettingsCts();
 
         // Transient device-name "applied" status timer.
         CancelAndDisposeFriendlyNameAppliedCts();
@@ -5436,8 +3286,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         if (SelectedDevice is INotifyPropertyChanged selectedNotifier)
         {
             selectedNotifier.PropertyChanged -= OnSelectedDeviceFriendlyNameChanged;
-            selectedNotifier.PropertyChanged -= OnSelectedDeviceNetworkConfigurationChanged;
         }
+        NetworkSettings.Device = null;
 
         // Logging elapsed-time DispatcherTimer.
         StopLoggingElapsedTimer();
@@ -5449,7 +3299,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         // e.g. in non-window-init construction paths.)
         ConnectionManager.Instance.PropertyChanged -= UpdateUi;
         LoggingManager.Instance.PropertyChanged -= UpdateUi;
+        LoggingManager.Instance.RecordingReplaced -= LoggedData.OnRecordingReplaced;
         if (Plotter != null) { Plotter.PropertyChanged -= OnPlotChanged; }
+        SignalLab?.Dispose();
+        _signalLabEngine?.Dispose();
         UnwatchChannelDirections();
         AbstractChannel.ScaleResultsRejected -= OnScaleResultsRejected;
         AbstractStreamingDevice.StreamGapDetected -= OnStreamGapDetected;
@@ -5458,8 +3311,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
 
         // Per-device subscriptions (logging-state PropertyChanged + debug-data) wired up as devices
         // are added in OnConnectedDevicesCollectionChanged. Left subscribed, a device keeps this VM
-        // rooted and a late debug callback would marshal onto the UI thread during shutdown
-        // (OnDebugDataReceived -> DebugData.AddEntry uses Dispatcher.Invoke).
+        // rooted, and a late debug callback would queue work for the UI thread during shutdown.
         foreach (var device in _subscribedDevices)
         {
             UnsubscribeDeviceEvents(device);
@@ -5467,7 +3319,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateHost, IL
         _subscribedDevices.Clear();
 
         // The session-list view model observes the singleton LoggingManager.LoggingSessions collection.
-        _loggingSessionList.DetachCollection();
+        LoggedData.DetachCollection();
 
         // The Logged Data pane's SD list observes ConnectionManager and the selected device (#833).
         DeviceLogsViewModel?.Dispose();

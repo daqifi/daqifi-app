@@ -150,13 +150,13 @@ public class BootloaderHoldServiceTests
         _transport.FailReadNumber = 1;
         using var service = CreateService();
         await service.BeginHoldAsync();
-        await WaitUntilAsync(() => _logger.Warnings.Any(w => w.Contains("keep-alive read failed")));
+        await Eventually.True(() => _logger.Warnings.Any(w => w.Contains("keep-alive read failed")));
         _transport.FailReadNumber = null;
 
         // Re-request until it takes. While the dead loop's task has not yet finished unwinding,
         // BeginHoldAsync is a pure no-op that touches the transport not at all, so repeating the call
         // cannot inflate any count below — it only removes a race on when that task observably completes.
-        await WaitUntilAsync(async () =>
+        await Eventually.True(async () =>
         {
             await service.BeginHoldAsync();
             return _transport.ConnectByPathCalls.Count == 2;
@@ -445,25 +445,6 @@ public class BootloaderHoldServiceTests
     }
 
     #endregion
-
-    private static Task WaitUntilAsync(Func<bool> condition) =>
-        WaitUntilAsync(() => Task.FromResult(condition()));
-
-    private static async Task WaitUntilAsync(Func<Task<bool>> condition)
-    {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-        while (DateTime.UtcNow < deadline)
-        {
-            if (await condition())
-            {
-                return;
-            }
-
-            await Task.Delay(5);
-        }
-
-        Assert.Fail("Timed out waiting for the expected condition.");
-    }
 
     /// <summary>
     /// A fake HID transport that records what the hold does to it and lets a test choose which keep-alive

@@ -22,7 +22,7 @@ public sealed class DeleteAllWhileSavingHostTests
     public void TheShell_ReportsTheSave_UntilTheSessionIsSaved()
     {
         Daqifi.Desktop.App.InitializeMobile();
-        ILoggingSessionListHost host = new DaqifiViewModel(new NullDialogService());
+        ILoggingSessionListHost host = new DaqifiViewModel(new NullDialogService()).LoggedData;
         var counter = typeof(LoggingManager).GetField("_sessionsBeingSaved", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var manager = LoggingManager.Instance;
         var before = (int)counter.GetValue(manager)!;

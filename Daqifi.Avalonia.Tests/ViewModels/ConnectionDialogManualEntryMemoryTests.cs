@@ -21,7 +21,6 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// its own memory file in its own temp directory.
 /// </para>
 /// </summary>
-[Collection(ConnectionManagerSingletonCollection.Name)]
 public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
 {
     private readonly string _directory =
@@ -151,6 +150,48 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
         Assert.Null(new ManualConnectionMemory(MemoryPath).PortName);
     }
 
+    /// <summary>#1317: the connect, the box and the memory all get the full name.</summary>
+    [Fact]
+    public async Task A_port_typed_without_dev_connects_by_its_full_name()
+    {
+        if (OperatingSystem.IsWindows()) { return; }
+
+        using var viewModel = CreateViewModel(new ManualConnectionMemory(MemoryPath));
+        ReplaceConnect(viewModel.Value, DAQiFiConnectionStatus.Connected);
+        SetPrivateField(viewModel.Value, "_isPortAvailable", (Func<string, bool>)(name => name == "/dev/ttyTEST0"));
+        viewModel.Value.ManualPortName = " ttyTEST0 ";
+
+        await viewModel.Value.ConnectManualSerialCommand.ExecuteAsync(null);
+
+        Assert.Equal("/dev/ttyTEST0", viewModel.Value.ManualSerialDevice.PortName);
+        Assert.Equal("/dev/ttyTEST0", viewModel.Value.ManualPortName);
+        Assert.Equal("/dev/ttyTEST0", new ManualConnectionMemory(MemoryPath).PortName);
+    }
+
+    [Fact]
+    public async Task A_port_name_typed_during_the_search_stays_in_the_box()
+    {
+        if (OperatingSystem.IsWindows()) { return; }
+
+        using var viewModel = CreateViewModel(new ManualConnectionMemory(MemoryPath));
+        ReplaceConnect(viewModel.Value, DAQiFiConnectionStatus.Error);
+        using var searchCanFinish = new ManualResetEventSlim();
+        SetPrivateField(viewModel.Value, "_isPortAvailable", (Func<string, bool>)(name =>
+        {
+            searchCanFinish.Wait(TimeSpan.FromSeconds(30));
+            return name == "/dev/ttyTEST0";
+        }));
+        viewModel.Value.ManualPortName = "ttyTEST0";
+
+        var running = viewModel.Value.ConnectManualSerialCommand.ExecuteAsync(null);
+        viewModel.Value.ManualPortName = "ttyTEST1";
+        searchCanFinish.Set();
+        await running;
+
+        Assert.Equal("/dev/ttyTEST0", viewModel.Value.ManualSerialDevice.PortName);
+        Assert.Equal("ttyTEST1", viewModel.Value.ManualPortName);
+    }
+
     [Fact]
     public async Task A_port_refused_by_the_port_check_is_not_remembered()
     {
@@ -198,14 +239,15 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
     {
         using var viewModel = CreateViewModel(new ManualConnectionMemory(MemoryPath));
         var passCanFinish = new TaskCompletionSource();
+        var passStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         SetPrivateField(
             viewModel.Value,
             "_createWifiFinder",
-            (Func<WifiDeviceFinder>)(() => new BlockingWiFiFinder(passCanFinish.Task)));
+            (Func<WifiDeviceFinder>)(() => new BlockingWiFiFinder(passCanFinish.Task, passStarted)));
         SetPrivateField(viewModel.Value, "_createMdnsFinder", (Func<Daqifi.Core.Device.Discovery.IDeviceFinder?>)(static () => null));
-        typeof(ConnectionDialogViewModel)
-            .GetMethod("StartWiFiDiscovery", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(viewModel.Value, null);
+        viewModel.Value.StartWiFiDiscovery();
+        // A scan that is stopped before its first pass ends by itself, and then nothing blocks the stop.
+        await passStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
         Assert.False(viewModel.Value.IsCommandRunning);
 
@@ -268,8 +310,7 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
     #region Harness
     private static ClosingViewModel CreateViewModel(ManualConnectionMemory memory)
     {
-        var viewModel = new ConnectionDialogViewModel(null!, null, memory);
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
+        var viewModel = new ConnectionDialogViewModel(null!, null, memory, new ConnectionManager(() => [], _ => { }));
         SetPrivateField(viewModel, "_isPortAvailable", (Func<string, bool>)(_ => true));
         SetPrivateField(
             viewModel,
@@ -316,10 +357,11 @@ public sealed class ConnectionDialogManualEntryMemoryTests : IDisposable
     /// A WiFi finder that binds no socket and whose pass does not return until the test says so —
     /// so stopping it waits, as stopping a scan on a wedged transport does.
     /// </summary>
-    private sealed class BlockingWiFiFinder(Task passCanFinish) : WifiDeviceFinder
+    private sealed class BlockingWiFiFinder(Task passCanFinish, TaskCompletionSource? passStarted = null) : WifiDeviceFinder
     {
         protected override async Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken)
         {
+            passStarted?.TrySetResult();
             await passCanFinish.ConfigureAwait(false);
             return [];
         }

@@ -23,7 +23,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 ///
 /// <para>
 /// The status has to be read after <em>each</em> device, not once after the loop.
-/// <c>ConnectionStatus</c> is a single shared field on the <c>ConnectionManager</c> singleton and the
+/// <c>ConnectionStatus</c> is a single shared field on the <c>ConnectionManager</c> and the
 /// list is multi-select, so a later device's success would otherwise overwrite an earlier device's
 /// failure and the dialog would close reporting nothing.
 /// </para>
@@ -36,20 +36,9 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// failure reproducible here at all; nothing else about a firmware update is under test.
 /// </para>
 /// </summary>
-[Collection(ConnectionManagerSingletonCollection.Name)]
-public class ConnectionDialogSerialConnectErrorTests : IDisposable
+public class ConnectionDialogSerialConnectErrorTests
 {
-    /// <summary>
-    /// <c>ConnectionManager</c> is a process-wide singleton, so both the firmware gate and the
-    /// connection status are shared between tests. Reset here rather than in each body so a failed
-    /// assertion cannot strand the app-global "a firmware update is running" gate on.
-    /// </summary>
-    public void Dispose()
-    {
-        ConnectionManager.Instance.DeviceBeingUpdated = null;
-        ConnectionManager.Instance.ConnectionStatus = DAQiFiConnectionStatus.Disconnected;
-        GC.SuppressFinalize(this);
-    }
+    private readonly ConnectionManager _connectionManager = new(() => [], _ => { });
 
     [Fact]
     public async Task A_failed_connect_reports_the_device_that_failed_instead_of_closing_the_dialog()
@@ -67,6 +56,8 @@ public class ConnectionDialogSerialConnectErrorTests : IDisposable
             "A failed connect must leave the dialog open — closing it is what made the failure invisible.");
         Assert.NotNull(viewModel.Value.SerialConnectError);
         Assert.Contains("COM-TEST-A", viewModel.Value.SerialConnectError);
+        // The connect used the manager that the dialog got, and not the one of the app.
+        Assert.Equal(DAQiFiConnectionStatus.Error, _connectionManager.ConnectionStatus);
     }
 
     /// <summary>
@@ -145,7 +136,7 @@ public class ConnectionDialogSerialConnectErrorTests : IDisposable
         viewModel.Value.CloseRequested += (_, _) => closeRequested = true;
 
         BlockUsbConnects();
-        using var elsewhere = new ConnectFinishingSuccessfullyElsewhere();
+        using var elsewhere = new ConnectFinishingSuccessfullyElsewhere(_connectionManager);
 
         await ConnectSerialAsync(viewModel.Value, new SerialStreamingDevice("COM-TEST-A"));
 
@@ -170,7 +161,7 @@ public class ConnectionDialogSerialConnectErrorTests : IDisposable
 
         await ConnectSerialAsync(viewModel.Value, new SerialStreamingDevice("COM-TEST-A"));
 
-        Assert.Null(GetPrivateField(viewModel.Value, "_serialFinder"));
+        Assert.Null(viewModel.Value.SerialFinder);
     }
 
     /// <summary>
@@ -253,11 +244,7 @@ public class ConnectionDialogSerialConnectErrorTests : IDisposable
     /// Makes <c>ConnectionManager.Connect</c> refuse USB connects and report <c>Error</c> without
     /// opening anything, by claiming a firmware update is in flight.
     /// </summary>
-    private static void BlockUsbConnects()
-    {
-        ConnectionManager.Instance.ConnectionStatus = DAQiFiConnectionStatus.Disconnected;
-        ConnectionManager.Instance.DeviceBeingUpdated = new TestDevice();
-    }
+    private void BlockUsbConnects() => _connectionManager.DeviceBeingUpdated = new TestDevice();
 
     /// <summary>
     /// A second connect that succeeds while the one under test is in flight — the WiFi tab's
@@ -281,22 +268,26 @@ public class ConnectionDialogSerialConnectErrorTests : IDisposable
     /// </remarks>
     private sealed class ConnectFinishingSuccessfullyElsewhere : IDisposable
     {
+        private readonly ConnectionManager _connectionManager;
         private bool _written;
 
-        public ConnectFinishingSuccessfullyElsewhere() =>
-            ConnectionManager.Instance.PropertyChanged += OnManagerPropertyChanged;
+        public ConnectFinishingSuccessfullyElsewhere(ConnectionManager connectionManager)
+        {
+            _connectionManager = connectionManager;
+            _connectionManager.PropertyChanged += OnManagerPropertyChanged;
+        }
 
         private void OnManagerPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
             if (_written || e.PropertyName != nameof(ConnectionManager.ConnectionStatus)) { return; }
-            if (ConnectionManager.Instance.ConnectionStatus != DAQiFiConnectionStatus.Error) { return; }
+            if (_connectionManager.ConnectionStatus != DAQiFiConnectionStatus.Error) { return; }
 
             _written = true;
-            ConnectionManager.Instance.ConnectionStatus = DAQiFiConnectionStatus.Connected;
+            _connectionManager.ConnectionStatus = DAQiFiConnectionStatus.Connected;
         }
 
         public void Dispose() =>
-            ConnectionManager.Instance.PropertyChanged -= OnManagerPropertyChanged;
+            _connectionManager.PropertyChanged -= OnManagerPropertyChanged;
     }
 
     /// <summary>
@@ -316,35 +307,21 @@ public class ConnectionDialogSerialConnectErrorTests : IDisposable
         await task;
     }
 
-    /// <summary>
-    /// Builds a view model with no bootloader watcher and its UI marshal replaced by a direct call —
-    /// outside a running Avalonia app <c>Dispatcher.UIThread</c> is never pumped, so the production
-    /// marshal's blocking <c>Invoke</c> would never return.
-    /// </summary>
-    private static ClosingViewModel CreateViewModel()
+    /// <summary>Builds a view model with no bootloader watcher.</summary>
+    private ClosingViewModel CreateViewModel()
     {
-        var viewModel = new ConnectionDialogViewModel(null!, null);
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
+        var viewModel = new ConnectionDialogViewModel(null!, null, connectionManager: _connectionManager);
         return new ClosingViewModel(viewModel);
     }
 
     /// <summary>
-    /// Closes the view model at the end of a test, so it stops reacting to the shared
-    /// <c>ConnectionManager</c> singleton once the test is over.
+    /// Closes the view model at the end of a test, which stops any discovery it started.
     /// </summary>
     private sealed class ClosingViewModel(ConnectionDialogViewModel value) : IDisposable
     {
         public ConnectionDialogViewModel Value { get; } = value;
 
         public void Dispose() => Value.Close();
-    }
-
-    private static object? GetPrivateField(ConnectionDialogViewModel viewModel, string fieldName)
-    {
-        var field = typeof(ConnectionDialogViewModel).GetField(
-            fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(field);
-        return field.GetValue(viewModel);
     }
 
     private static void SetPrivateField(ConnectionDialogViewModel viewModel, string fieldName, object? value)

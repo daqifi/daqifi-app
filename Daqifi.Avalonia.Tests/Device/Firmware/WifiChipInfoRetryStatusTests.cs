@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.Reflection;
 using Daqifi.Avalonia.Tests.ViewModels;
 using Daqifi.Avalonia.Tests.Views;
@@ -6,7 +5,6 @@ using Daqifi.Core.Firmware;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Device.SerialDevice;
-using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -34,8 +32,8 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// as Avalonia's dispatcher does, so the <see cref="Progress{T}"/> sink posts to it in the order
 /// production does. Thus these tests can assert the order the user sees, not only that a write
 /// occurred at some time. No hardware: a scripted <see cref="IWifiChipInfoProvider"/> answers for
-/// the module. Three tests spend the app's real two-second pause, so the class takes about eight
-/// seconds.
+/// the module. The pause between the attempts is taken out (<see cref="WifiChipInfoProbeTests"/>
+/// checks its value).
 /// </para>
 ///
 /// <para>
@@ -61,7 +59,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         "Waiting for device to finish starting up before checking WiFi firmware version";
 
     private readonly SerialTestUi _ui = new();
-    private readonly RecordingHost _host = new();
+    private readonly FakeFirmwareUpdateHost _host = new();
     private readonly List<DesktopStreamingDevice> _registered = [];
     private readonly string _dataDirectory =
         Path.Combine(Path.GetTempPath(), "daqifi-wifi-retry-status-tests", Guid.NewGuid().ToString("N"));
@@ -72,13 +70,16 @@ public class WifiChipInfoRetryStatusTests : IDisposable
     /// </summary>
     private FirmwareUpdateCoordinator CreateCoordinator() =>
         new(_host,
-            new UnreachableUpdateService(),
-            new UnreachableDownloadService(),
+            new FakeFirmwareUpdateService { RefuseFlashes = true },
+            new FakeFirmwareDownloadService { RefuseLookups = true, RefuseDownloads = true },
             NullLogger<FirmwareUpdateService>.Instance,
             new RecordingAppLogger(),
             _dataDirectory,
             wifiUpdateModeSettleDelay: TimeSpan.Zero,
-            canFlashWifiModule: false);
+            canFlashWifiModule: false)
+        {
+            ChipInfoRetry = WifiChipInfoProbeTests.FastPolicy(),
+        };
 
     public void Dispose()
     {
@@ -117,7 +118,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
                 $"{Waiting} (attempt 3 of 3)...",
                 FirmwareUpdateCoordinator.WifiFlashUnavailableMessage,
             ],
-            await _ui.Get(() => _host.Writes.ToList()));
+            await _ui.Get(() => _host.StatusWrites.ToList()));
         Assert.Equal(3, device.Queries);
     }
 
@@ -138,7 +139,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
                 $"{Waiting} (attempt 2 of 3)...",
                 $"WiFi firmware already up to date ({MinimumWifiVersion}).",
             ],
-            await _ui.Get(() => _host.Writes.ToList()));
+            await _ui.Get(() => _host.StatusWrites.ToList()));
         Assert.Equal(2, device.Queries);
     }
 
@@ -157,7 +158,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => _ui.RunAsync(() => CreateCoordinator().UpdateWifiModuleAsync(device, cts.Token)));
 
-        Assert.Equal([Checking], await _ui.Get(() => _host.Writes.ToList()));
+        Assert.Equal([Checking], await _ui.Get(() => _host.StatusWrites.ToList()));
         Assert.Equal(1, device.Queries);
     }
 
@@ -179,13 +180,13 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         ConnectionManager.Instance.RegisterConnectedDevice(device);
         _registered.Add(device);
         var shell = ShellReadyToProbe();
-        shell.FirmwareUpdateStatusText = LastUpdateOutcome;
+        shell.Firmware.FirmwareUpdateStatusText = LastUpdateOutcome;
         var statusWrites = new List<string>();
-        shell.PropertyChanged += (_, e) =>
+        shell.Firmware.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(DaqifiViewModel.FirmwareUpdateStatusText))
+            if (e.PropertyName == nameof(FirmwareUpdateViewModel.FirmwareUpdateStatusText))
             {
-                statusWrites.Add(shell.FirmwareUpdateStatusText);
+                statusWrites.Add(shell.Firmware.FirmwareUpdateStatusText);
             }
         };
 
@@ -194,7 +195,23 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         Assert.Equal(2, device.Queries);
         Assert.Equal(MinimumWifiVersion, device.WifiFirmwareVersion);
         Assert.Empty(await _ui.Get(() => statusWrites.ToList()));
-        Assert.Equal(LastUpdateOutcome, shell.FirmwareUpdateStatusText);
+        Assert.Equal(LastUpdateOutcome, shell.Firmware.FirmwareUpdateStatusText);
+    }
+
+    /// <summary>
+    /// The other tests here take the pause out, through a property that each caller has. The app sets
+    /// neither, so both callers use the one policy that <see cref="WifiChipInfoProbeTests"/> checks.
+    /// </summary>
+    [Fact]
+    public void Both_callers_use_the_policy_of_the_app_when_nothing_replaces_it()
+    {
+        var coordinator = new FirmwareUpdateCoordinator(
+            _host, new FakeFirmwareUpdateService(), new FakeFirmwareDownloadService(),
+            NullLogger<FirmwareUpdateService>.Instance, new RecordingAppLogger(), _dataDirectory);
+        var shell = new DaqifiViewModel(new NullDialogService());
+
+        Assert.Same(FirmwareUpdateCoordinator.WifiChipInfoRetryOptions, coordinator.ChipInfoRetry);
+        Assert.Same(FirmwareUpdateCoordinator.WifiChipInfoRetryOptions, shell.Firmware.WifiFirmwareProbe.ChipInfoRetry);
     }
 
     #region Helpers
@@ -202,19 +219,20 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         new() { ChipId = 0x1503A0, FirmwareVersion = version, BuildDate = "2020-01-01" };
 
     /// <summary>
-    /// The shell, with debug mode on and its UI-thread check answering "yes". Debug mode gates the
-    /// probe. The test sets the field behind it, because the property's change handler clears the
-    /// debug log through a blocking <c>Dispatcher.UIThread.Invoke</c>, and with no Avalonia
-    /// application that call never returns. The answer "yes" is true: the probe runs on the
-    /// <see cref="SerialTestUi"/> thread, which stands in for the UI thread. Neither service is
+    /// The shell, with debug mode on. Debug mode gates the probe. The test sets the field behind it,
+    /// because the property's change handler also starts a probe, and the test starts its own. The
+    /// probe runs on the <see cref="SerialTestUi"/> thread, which stands in for the UI thread. Neither
+    /// service is
     /// reached: the probe downloads and flashes nothing.
     /// </summary>
     private static DaqifiViewModel ShellReadyToProbe()
     {
         var shell = new DaqifiViewModel(
-            new NullDialogService(), new UnreachableUpdateService(), new UnreachableDownloadService());
+            new NullDialogService(),
+            new FakeFirmwareUpdateService { RefuseFlashes = true },
+            new FakeFirmwareDownloadService { RefuseLookups = true, RefuseDownloads = true });
         SetPrivateField(shell, "_isDebugModeEnabled", true);
-        SetPrivateField(shell.WifiFirmwareProbe, "_checkUiThreadAccess", (Func<bool>)(() => true));
+        shell.Firmware.WifiFirmwareProbe.ChipInfoRetry = WifiChipInfoProbeTests.FastPolicy();
         return shell;
     }
 
@@ -222,7 +240,7 @@ public class WifiChipInfoRetryStatusTests : IDisposable
     /// Starts the probe the shell wires up, through the method that every trigger reaches (a connect
     /// and debug mode on), and returns its task, so the test can wait until the probe has finished.
     /// </summary>
-    private static Task RunConnectTimeProbe(DaqifiViewModel shell) => shell.WifiFirmwareProbe.CheckAsync();
+    private static Task RunConnectTimeProbe(DaqifiViewModel shell) => shell.Firmware.WifiFirmwareProbe.CheckAsync();
 
     private static void SetPrivateField(object target, string fieldName, object value)
     {
@@ -269,121 +287,17 @@ public class WifiChipInfoRetryStatusTests : IDisposable
         /// <summary>Runs during each query, before it answers.</summary>
         public Action? OnQuery { get; set; }
 
-        public new Task<WifiChipInfo?> GetWifiChipInfoAsync(CancellationToken cancellationToken = default)
+        public new async Task<WifiChipInfo?> GetWifiChipInfoAsync(CancellationToken cancellationToken = default)
         {
             var answer = Queries < _answers.Length ? _answers[Queries] : null;
             Queries++;
             OnQuery?.Invoke();
-            return Task.FromResult(answer);
+
+            // A module never answers inside the call. With no pause between the attempts, an answer
+            // inside the call ends the probe before the UI thread can run the report of a retry.
+            await Task.Yield();
+            return answer;
         }
-    }
-
-    /// <summary>Records every status write, in order.</summary>
-    private sealed class RecordingHost : IFirmwareUpdateHost
-    {
-        public List<string> Writes { get; } = [];
-
-        public DesktopStreamingDevice? SelectedDevice { get; set; }
-
-        public IReadOnlyList<DesktopStreamingDevice> ConnectedDevices { get; } = [];
-
-        public string FirmwareFilePath { get; set; } = string.Empty;
-
-        public bool SelectedDeviceSupportsFirmwareUpdate { get; set; }
-
-        public bool IsFirmwareUploading { get; set; }
-
-        public bool IsUploadComplete { get; set; }
-
-        public bool HasErrorOccured { get; set; }
-
-        public int UploadFirmwareProgress { get; set; }
-
-        public int UploadWiFiProgress { get; set; }
-
-        public string FirmwareUpdateStatusText
-        {
-            set => Writes.Add(value);
-        }
-
-        public ObservableCollection<Notifications> Notifications { get; } = [];
-
-        public DesktopStreamingDevice? DeviceBeingUpdated { get; set; }
-
-        public void RefreshNotificationCount() { }
-
-        public void ShowFirmwareError(string message) { }
-
-        public void ShowFirmwareUpdateSucceeded(string message) { }
-
-        public Task<bool> ConfirmFirmwareUpdateAsync(string title, string message, CancellationToken cancellationToken) =>
-            Task.FromResult(true);
-
-        public Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-    }
-
-    /// <summary>The version check never downloads; a call here fails the test.</summary>
-    private sealed class UnreachableDownloadService : IFirmwareDownloadService
-    {
-        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<string?> DownloadLatestFirmwareAsync(
-            string destinationDirectory,
-            bool includePreRelease = false,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<string?> DownloadFirmwareByTagAsync(
-            string tagName,
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<FirmwareReleaseInfo?> GetLatestWifiReleaseAsync(
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<FirmwareUpdateCheckResult> CheckForUpdateAsync(
-            string deviceVersionString,
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public void InvalidateCache() { }
-    }
-
-    /// <summary>The version check flashes nothing; a call here fails the test.</summary>
-    private sealed class UnreachableUpdateService : IFirmwareUpdateService
-    {
-        public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
-
-#pragma warning disable CS0067 // Part of the interface; nothing in these tests raises it.
-        public event EventHandler<FirmwareUpdateStateChangedEventArgs>? StateChanged;
-#pragma warning restore CS0067
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            FirmwareUpdateTarget? target = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task UpdateWifiModuleAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string firmwarePath,
-            WifiUpdateOptions? options = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
     #endregion
 }

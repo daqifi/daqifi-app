@@ -241,7 +241,7 @@ be run in locked mode.
 This is the current state of the repo, not a forecast. [#96] is the clean case — one
 `NCalcSync` bump, nothing else wrong, `NU1004` on both heads it builds. [#130] fails
 the same way on the Android and iOS heads (it also has an unrelated `NU1605`:
-`EFCore.BulkExtensions.Sqlite` pulls `Microsoft.EntityFrameworkCore.Relational` 10.0.11
+another package pulls `Microsoft.EntityFrameworkCore.Relational` 10.0.11
 against a 10.0.10 pin, which no lock refresh will fix). Both PRs' diffs show the shape:
 two files, both under `Daqifi.Avalonia/`.
 

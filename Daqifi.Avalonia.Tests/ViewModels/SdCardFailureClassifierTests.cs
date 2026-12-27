@@ -1,8 +1,10 @@
+using System.Reflection;
 using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -53,6 +55,43 @@ public class SdCardFailureClassifierTests
 
     #endregion
 
+    #region A busy card
+
+    /// <summary>
+    /// A download that was given up while a read hung holds the card until a new connect. Core uses
+    /// one type for that and for a log that runs, and the text only said "Stop logging, wait a
+    /// moment, and try again": no log runs, and no wait of that length helps.
+    /// </summary>
+    [Fact]
+    public void A_busy_card_names_the_reconnect_that_a_given_up_download_needs()
+    {
+        var failure = SdCardFailureClassifier.Classify(new SdCardBusyException(
+            "A previous SD card download is still in flight, or was abandoned after timing out."));
+
+        Assert.EndsWith("disconnect the device and connect it again.", failure.Guidance, StringComparison.Ordinal);
+        // The same type means a log that runs, too, and that needs no reconnect: the stop comes first.
+        Assert.Contains("stop the log", failure.Guidance, StringComparison.Ordinal);
+        Assert.True(failure.IsExpectedDeviceCondition);
+        Assert.True(failure.IsCardUnavailable);
+    }
+
+    /// <summary>
+    /// The advice for a busy card, a new connect, can end the recording of the other program. The type
+    /// for another program derives from the type for a busy card, so its own arm must win.
+    /// </summary>
+    [Fact]
+    public void A_card_that_another_program_uses_does_not_advise_a_new_connect()
+    {
+        var failure = SdCardFailureClassifier.Classify(new SdCardInUseByOtherClientException());
+
+        Assert.Equal(FailureText.SdCardInUseByAnotherProgram, failure.Guidance);
+        Assert.DoesNotContain("connect", failure.Guidance, StringComparison.Ordinal);
+        Assert.True(failure.IsExpectedDeviceCondition);
+        Assert.True(failure.IsCardUnavailable);
+    }
+
+    #endregion
+
     #region A missing file is not a damaged card
 
     /// <summary>
@@ -70,10 +109,59 @@ public class SdCardFailureClassifierTests
             new SdCardFileNotFoundException("log_20261114.bin", code, [scpiError], scpiError));
 
         Assert.Equal(SdCardFailureClassifier.FILE_NOT_FOUND_GUIDANCE, failure.Guidance);
-        Assert.NotEqual(SdCardFailureClassifier.GENERIC_CARD_GUIDANCE, failure.Guidance);
+        Assert.NotEqual(SdCardFailureClassifier.CARD_FAULT_GUIDANCE, failure.Guidance);
         Assert.DoesNotContain(scpiError, failure.StatusMessage);
         Assert.True(failure.IsExpectedDeviceCondition);
         Assert.False(failure.IsCardUnavailable);
+    }
+
+    /// <summary>
+    /// #1439: the app told the user to reformat a good card, for example when a log holds the text of
+    /// the end-of-file marker. A format erases every recording on the card.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(NotACardFault))]
+    public void An_error_that_is_not_a_card_fault_never_speaks_of_a_format(Exception error, string guidance)
+    {
+        var failure = SdCardFailureClassifier.Classify(error);
+
+        Assert.Equal(guidance, failure.Guidance);
+        Assert.False(failure.IsCardUnavailable);
+    }
+
+    /// <summary>#1439: the panel showed only the technical text. It is now the last part of the text.</summary>
+    [Fact]
+    public void The_technical_text_of_an_error_comes_after_plain_words()
+    {
+        const string technical = "-200,\"Execution error\"";
+
+        Assert.Equal($"The device did not complete the operation. Details: {technical}",
+            SdCardFailureClassifier.Classify(new SdCardOperationException("list failed", [], technical)).StatusMessage);
+        Assert.Equal($"The device reported an error of the SD card. Details: {technical}",
+            SdCardFailureClassifier.Classify(new SdCardFilesystemException([], technical, technical)).StatusMessage);
+        Assert.Equal($"An unexpected error occurred. Details: {technical}",
+            SdCardFailureClassifier.Classify(new InvalidOperationException(technical)).StatusMessage);
+    }
+
+    public static TheoryData<Exception, string> NotACardFault => new()
+    {
+        { new SdCardAmbiguousTransferException("log.bin", bytesReceived: 4096), SdCardFailureClassifier.SHORT_TRANSFER_GUIDANCE },
+        { new SdCardDirectoryNotFoundException([], null, "[Error:5]Failed to open directory [/DAQiFi]", "/DAQiFi"), SdCardFailureClassifier.FILE_NOT_FOUND_GUIDANCE },
+        { new SdCardOperationException("list failed", [], "-200,\"Execution error\""), SdCardFailureClassifier.OPERATION_FAILED_GUIDANCE },
+    };
+
+    /// <summary>Only the card fault text speaks of a format, and it says what a format erases.</summary>
+    [Fact]
+    public void The_only_text_with_a_format_says_that_it_erases_all_recordings()
+    {
+        var texts = typeof(SdCardFailureClassifier)
+            .GetFields(BindingFlags.Static | BindingFlags.NonPublic)
+            .Where(field => field is { IsLiteral: true } && field.FieldType == typeof(string))
+            .Select(field => (string)field.GetRawConstantValue()!)
+            .Where(text => text.Contains("format", StringComparison.OrdinalIgnoreCase));
+
+        Assert.Equal([SdCardFailureClassifier.CARD_FAULT_GUIDANCE], texts);
+        Assert.Contains("erases all recordings on the card, so first copy them", SdCardFailureClassifier.CARD_FAULT_GUIDANCE, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -86,7 +174,7 @@ public class SdCardFailureClassifierTests
         var failure = SdCardFailureClassifier.Classify(
             new SdCardFilesystemException([scpiError], scpiError, scpiError));
 
-        Assert.Equal(SdCardFailureClassifier.GENERIC_CARD_GUIDANCE, failure.Guidance);
+        Assert.Equal(SdCardFailureClassifier.CARD_FAULT_GUIDANCE, failure.Guidance);
         Assert.False(failure.IsCardUnavailable);
     }
 
@@ -165,13 +253,13 @@ public class SdCardFailureClassifierTests
         // Core 1.8.0 types the __TRANSFER_ERROR__ marker. Because the new exception derives from
         // SdCardOperationException, an arm placed below that base arm would never execute — this
         // assertion is what catches that: with the arms in the wrong order the guidance is
-        // GENERIC_CARD_GUIDANCE ("try a different card or reformat"), which is the wrong advice
+        // OPERATION_FAILED_GUIDANCE ("refresh the file list"), which is the wrong advice
         // for one unreadable file on an otherwise healthy card.
         var failure = SdCardFailureClassifier.Classify(
             new SdCardTransferErrorException("log.bin", bytesReceived: 4096));
 
         Assert.Equal(SdCardFailureClassifier.TRANSFER_READ_ERROR_GUIDANCE, failure.Guidance);
-        Assert.NotEqual(SdCardFailureClassifier.GENERIC_CARD_GUIDANCE, failure.Guidance);
+        Assert.NotEqual(SdCardFailureClassifier.OPERATION_FAILED_GUIDANCE, failure.Guidance);
         // Nor the stall's advice: the device answered rather than falling silent, so the SD
         // subsystem is demonstrably alive and the power cycle those arms reach for fixes nothing.
         // Telling a card read error apart from a transport stall is what the new Core type is for.
@@ -352,7 +440,7 @@ public class SdCardFailureClassifierTests
         var failure = SdCardFailureClassifier.Classify(new InvalidDataException(refusal));
 
         Assert.True(failure.IsExpectedDeviceCondition);
-        Assert.Equal(refusal, failure.StatusMessage);
+        Assert.Equal($"{SdCardLogParseFailureClassifier.EXPLANATION} Details: {refusal}", failure.StatusMessage);
         Assert.Equal(SdCardLogParseFailureClassifier.MALFORMED_LOG_GUIDANCE, failure.Guidance);
         Assert.NotEqual(SdCardFailureClassifier.UNEXPECTED_FAILURE_GUIDANCE, failure.Guidance);
     }
@@ -484,6 +572,30 @@ public class SdCardFailureClassifierTests
         Assert.Contains("import could not finish", guidance, StringComparison.Ordinal);
     }
 
+    /// <summary>The phone has no "this computer", and it does not show the data folder of the app.</summary>
+    [Fact]
+    public void On_the_phone_a_storage_fault_names_the_phone()
+    {
+        foreach (var fault in new Exception[] { RealSqliteFull(), new SqliteException("disk I/O error", 10), DiskFullIOException() })
+        {
+            var failure = SdCardFailureClassifier.Classify(fault, onPhone: true);
+
+            Assert.Equal(failure, SdCardFailureClassifier.ClassifyLocalStorageFault(fault, onPhone: true));
+            foreach (var text in new[] { failure.StatusMessage, failure.Guidance })
+            {
+                Assert.Contains("this phone", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("computer", text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("disk", text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("folder", text, StringComparison.OrdinalIgnoreCase);
+            }
+
+            // Only the words differ, not what the failure is.
+            var onComputer = SdCardFailureClassifier.Classify(fault);
+            Assert.Equal(onComputer, failure with { StatusMessage = onComputer.StatusMessage, Guidance = onComputer.Guidance });
+            Storage_guidance_says_a_partial_session_may_remain(failure.Guidance);
+        }
+    }
+
     [Fact]
     public void A_device_fault_is_not_a_local_storage_fault()
     {
@@ -562,7 +674,7 @@ public class SdCardFailureClassifierTests
         var failure = SdCardFailureClassifier.Classify(ex);
 
         Assert.Equal(SdCardFailureClassifier.SHORT_TRANSFER_GUIDANCE, failure.Guidance);
-        Assert.DoesNotContain("reformat", failure.Guidance, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("format", failure.Guidance, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("The device sent only part of this file.", failure.StatusMessage);
         Assert.True(failure.IsExpectedDeviceCondition);
         Assert.False(failure.IsCardUnavailable);

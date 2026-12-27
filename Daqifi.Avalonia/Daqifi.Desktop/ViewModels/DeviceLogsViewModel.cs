@@ -5,7 +5,6 @@
 
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Globalization;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using Avalonia;
@@ -13,11 +12,11 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input.Platform; // Avalonia 12: IClipboard.SetTextAsync is an extension method
 using Avalonia.Platform.Storage;
-using Avalonia.Threading;
 using Daqifi.Desktop.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile; // StorageExportWriter: a picked file can have no path (#587)
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
@@ -69,17 +68,85 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasWifiRefreshPrompt))]
+    [NotifyPropertyChangedFor(nameof(IsBusyBarMoving))]
     [NotifyCanExecuteChangedFor(nameof(RefreshFilesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DeleteFileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportFileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportAllFilesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportFileToCsvCommand))]
     private bool _isBusy;
+
+    /// <summary>
+    /// An import or an export starts only on an idle pane (#1404). <see cref="IsBusy"/> covers the
+    /// pane, and a second operation behind the cover would share its text and its Cancel.
+    /// </summary>
+    private bool IsIdle => !IsBusy;
+
+    /// <summary>
+    /// Refuses a start, and says why: while the pane is busy, and during a firmware update, which
+    /// restarts the device. The update does the same check of <see cref="IsBusy"/>, and both run on
+    /// the UI thread, so they never run together.
+    /// </summary>
+    private async Task<bool> RefuseWhileBusy()
+    {
+        if (!IsBusy && !IsFirmwareUpdateRunning) return false;
+
+        await ReportImportOutcome(new SdCardOutcome(
+            "SD Card In Use",
+            IsBusy
+                ? "The app is busy with the SD card. Wait until it finishes, or cancel it, and then try again."
+                : LockedByFirmwareUpdateMessage,
+            IsFailure: false));
+        return true;
+    }
+
+    /// <summary>Why the SD card cannot be used during a firmware update.</summary>
+    internal const string LockedByFirmwareUpdateMessage =
+        "A firmware update is running, and it restarts the device. Wait until it finishes, and then try again.";
+
+    /// <summary>True from the "yes" to an UPDATE or FLASH WIFI until that run ends, also when it fails.</summary>
+    private static bool IsFirmwareUpdateRunning => ConnectionManager.Instance.IsFirmwareUpdateInProgress;
+
+    /// <summary>A listing that waited for the update runs now.</summary>
+    private void OnFirmwareUpdateInProgressChanged(object? sender, EventArgs e) => UiThread.RunOrPost(RefreshIfStale);
+
+    /// <summary>How much of a log has arrived from the card (#1252); null when that is not known.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsBusyBarMoving))]
+    private int? _busyPercent;
+
+    /// <summary>The busy bar moves from side to side: there is no percentage to show.</summary>
+    public bool IsBusyBarMoving => IsBusy && BusyPercent is null;
+
+    /// <summary>The clock of the download's progress; a test puts its own here.</summary>
+    internal TimeProvider BusyClock = TimeProvider.System;
+
+    /// <summary>
+    /// Shows the progress of <paramref name="file"/> on the busy overlay until it is disposed. It
+    /// writes only while Cancel is offered: "Cancelling..." and "Saving ..." must stay.
+    /// </summary>
+    private SdCardLogProgress ShowProgress(SdCardFile file, string verb, string? place = null) =>
+        new(file, verb, place,
+            (message, percent) =>
+            {
+                if (!CanCancelBusyOperation) { return; }
+                BusyPercent = percent;
+                BusyMessage = message;
+            },
+            update => UiThread.Post(update), BusyClock);
 
     // A refresh, an import and an import-all can overlap (on different devices, say), so busy is a
     // count, not a flag: one finishing must not report the pane idle while another still runs. An
     // app update waits on IsBusy (#503).
     private int _busyOperations;
 
+    /// <summary>Keeps the computer or the phone awake during an operation with the SD card. Settable for the tests.</summary>
+    internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
+
     internal void BeginBusy()
     {
         _busyOperations++;
+        KeepAwake.Acquire();
         IsBusy = true;
     }
 
@@ -116,6 +183,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         if (!CanCancelBusyOperation) return;
 
         CanCancelBusyOperation = false;
+        BusyPercent = null;
         BusyMessage = "Cancelling...";
         _logger.Information("The user cancelled an SD card operation.");
 
@@ -137,31 +205,26 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             if (ct.IsCancellationRequested) return;
             open = true;
             CanCancelBusyOperation = false;
+            BusyPercent = null;
             BusyMessage = message;
         }
 
-        if (_marshalToUiThread != null)
-        {
-            _marshalToUiThread(Close);
-        }
-        else if (Dispatcher.UIThread.CheckAccess())
-        {
-            Close();
-        }
-        else
-        {
-            Dispatcher.UIThread.Invoke(Close);
-        }
-
+        UiThread.Invoke(Close);
         return open;
     }
 
     internal void EndBusy()
     {
-        if (_busyOperations > 0) { _busyOperations--; }
+        if (_busyOperations > 0)
+        {
+            _busyOperations--;
+            KeepAwake.Release();
+        }
+
         if (_busyOperations > 0) { return; }
 
         IsBusy = false;
+        BusyPercent = null;
         BusyMessage = string.Empty;
         CanCancelBusyOperation = false;
         if (_busyCancellation.IsCancellationRequested)
@@ -203,11 +266,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.SdCardErrorGuidance
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(BusyStopLabel))]
-    private string _sdCardErrorGuidance = SdCardFailureClassifier.GENERIC_CARD_GUIDANCE;
+    private string _sdCardErrorGuidance = SdCardFailureClassifier.OPERATION_FAILED_GUIDANCE;
 
     /// <summary>
     /// What the last finished import had to say, as bindable state, or empty when there is nothing
-    /// to report. Set by <see cref="ReportImportOutcome"/> from the same <see cref="ImportOutcome"/>
+    /// to report. Set by <see cref="ReportImportOutcome"/> from the same <see cref="SdCardOutcome"/>
     /// the dialog is built from, so the two surfaces cannot word the same event differently.
     /// </summary>
     /// <remarks>
@@ -223,8 +286,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// desktop head keeps its dialog, and the mobile view binds an inline notice — the same
     /// affordance it already uses for the SD card error panel and the shell uses for a failed
     /// connect. It is deliberately NOT a second message-building path: both surfaces read the one
-    /// <see cref="ImportOutcome"/> that <see cref="DescribeImport"/> or
-    /// <see cref="DescribeImportFailure"/> produced.</para>
+    /// <see cref="SdCardOutcome"/> that <see cref="SdCardImportReport.DescribeImport"/> or
+    /// <see cref="SdCardImportReport.DescribeImportFailure"/> produced.</para>
     /// <para>Not a fix for <c>AvaloniaMessageBoxService</c> itself, which is still mute on mobile
     /// for every one of its other callers and leaves no trace when it drops a message. That is a
     /// wider gap than this view — it is reported in this change's pull request rather than widened
@@ -236,26 +299,33 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private string _importOutcomeMessage = string.Empty;
 
     /// <summary>
+    /// The title of the outcome, the heading of the mobile notice. It is the caption of the desktop
+    /// dialog, so a stopped or cancelled import reads the same on both heads (#1346).
+    /// </summary>
+    [ObservableProperty]
+    private string _importOutcomeTitle = string.Empty;
+
+    /// <summary>
+    /// Whether the mobile notice is amber: an Import All that stopped (#1346), or an import or a CSV
+    /// export that the user cancelled. Neither is a failure, and neither is complete.
+    /// </summary>
+    [ObservableProperty]
+    private bool _importOutcomeIsWarning;
+
+    /// <summary>
     /// Whether <see cref="ImportOutcomeMessage"/> reports a failure rather than a completed import.
     /// Drives the notice's styling; the text itself says what happened either way.
     /// </summary>
     [ObservableProperty]
     private bool _importOutcomeIsFailure;
 
-    /// <summary>
-    /// Whether <see cref="ImportOutcomeMessage"/> reports a CSV export (#334) rather than an import.
-    /// Drives the mobile notice's heading.
-    /// </summary>
-    [ObservableProperty]
-    private bool _importOutcomeIsExport;
-
     /// <summary>True when there is an import outcome to show.</summary>
     public bool HasImportOutcome => !string.IsNullOrEmpty(ImportOutcomeMessage);
 
     /// <summary>
     /// The session that the last single-file import made, which the outcome's Open session action
-    /// opens (#1214). Null after a failure, an Import All summary or an export, and when the notice
-    /// is dismissed.
+    /// opens (#1214). After a failure, the part of the log that is saved (#1478). Null when there is
+    /// none, after an Import All summary or an export, and when the notice is dismissed.
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanOpenImportedSession))]
@@ -266,6 +336,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     /// <summary>The label of the action that opens an imported session, on the dialog and the notice.</summary>
     internal const string OpenSessionLabel = "Open session";
+
+    /// <summary>The label of the action that shows an exported CSV in its folder, as on the Export window.</summary>
+    internal const string OpenFolderLabel = "Open folder";
+
+    /// <summary>Shows a file in the file manager; a test replaces it.</summary>
+    internal Action<string> ShowInFileManager { get; set; } = Helpers.ExternalLaunch.ShowInFileManager;
 
     /// <summary>
     /// Raised when the user asks to see the session that an import made (#1214). The host shows its
@@ -309,8 +385,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // alone: IsConnected must be checked because a device can drop mid-session (silently over
     // WiFi) while still selected — a non-null-but-disconnected Core would otherwise pass the
     // GetConnectedCoreDevice null-guard and run SD ops against a dead transport.
-    // Over WiFi only where Core allows SD file operations over WiFi: firmware newer than 3.9.1,
-    // which has the WiFi SD defect (#857, IStreamingDevice.SupportsSdOverWifi).
+    // Over WiFi only where Core allows SD file operations over WiFi: firmware newer than 3.10.0.
+    // Older firmware can cut a WiFi listing short (#857, IStreamingDevice.SupportsSdOverWifi).
     // SelectedDevice is read exactly once and passed on — the observable property is nullable and
     // could flip to null between two reads under selection/disconnect reentrancy (Qodo
     // "SelectedDevice double-read race").
@@ -337,6 +413,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// guidance send the user to the desktop app instead of to a USB cable on this phone.
     /// </summary>
     public bool CanUseUsb { get; init; } = true;
+
+    /// <summary>True in the mobile pane: a text about the storage then names the phone, not a computer.</summary>
+    public bool IsOnPhone { get; init; }
 
     /// <summary>The mobile pane's no-device text: how the user can connect a device here.</summary>
     public string NoDeviceHint => CanUseUsb ? NoDeviceUsbHint : NoDeviceWifiOnlyHint;
@@ -454,33 +533,27 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.InitialRefreshTask
     internal Task? InitialRefreshTask { get; private set; }
 
-    /// <summary>
-    /// How <see cref="UpdateConnectedDevices"/> reaches the UI thread; null (production) means
-    /// <c>Dispatcher.UIThread</c>. A test seam only: outside a running Avalonia app
-    /// <c>Dispatcher.UIThread</c> binds to whichever thread touches it first and is never pumped, so
-    /// the constructor's own update would hang a test running on any other thread.
-    /// </summary>
-    private readonly Action<Action>? _marshalToUiThread;
+    /// <summary>How the pane reaches the UI thread, which owns its lists.</summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
 
     public DeviceLogsViewModel() : this(null, null) { }
 
     /// <summary>
-    /// The desktop shell's constructor: the pane's imports claim the shell's
-    /// <see cref="SessionStoreGate"/>, the one DELETE ALL claims too (#682).
+    /// The app's constructor: the pane's imports claim the app's one <see cref="SessionStoreGate"/>
+    /// (#682), the shell's on the desktop and <see cref="SessionStoreGate.Phone"/> on the phone.
     /// </summary>
     public DeviceLogsViewModel(SessionStoreGate sessionStore) : this(null, null, sessionStore: sessionStore) { }
 
     /// <summary>
-    /// Test seam: injects the logger, SD card importer, UI-thread marshal, message box and CSV exporter. Production
+    /// Test seam: injects the logger, SD card importer, message box and CSV exporter. Production
     /// uses the parameterless ctor, which passes null so the defaults (<see cref="AppLogger.Instance"/>,
-    /// a real <see cref="SdCardSessionImporter"/>, <c>Dispatcher.UIThread</c> and an
+    /// a real <see cref="SdCardSessionImporter"/> and an
     /// <see cref="AvaloniaMessageBoxService"/>) are used. The message box is how a test reads the
     /// Import All summary — the only place the batch's skip/abort accounting becomes observable.
     /// </summary>
     internal DeviceLogsViewModel(
         IAppLogger? logger,
         ISdCardSessionImporter? importer,
-        Action<Action>? marshalToUiThread = null,
         IMessageBoxService? messageBoxService = null,
         SessionStoreGate? sessionStore = null,
         SdCardCsvExporter? csvExporter = null)
@@ -488,19 +561,24 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         _logger = logger ?? AppLogger.Instance;
         _csvExporter = csvExporter ?? new SdCardCsvExporter();
         PickCsvFile = PickCsvFileAsync;
-        // A pane with no shell (the mobile head, a test) gets a gate of its own: nothing there purges.
+        // A pane with no gate (a test) gets one of its own.
         _sessionStore = sessionStore ?? new SessionStoreGate();
         _importerOverride = importer;
-        _marshalToUiThread = marshalToUiThread;
         _messageBoxService = messageBoxService ?? new AvaloniaMessageBoxService();
 
         ConnectedDevices = new ObservableCollection<IStreamingDevice>();
         DeviceFiles = new ObservableCollection<SdCardFile>();
         DeviceFiles.CollectionChanged += OnDeviceFilesCollectionChanged;
 
-        RefreshFilesCommand = new AsyncRelayCommand(RefreshFilesAsync, () => CanAccessSdCard && !IsBusy);
+        RefreshFilesCommand = new AsyncRelayCommand(
+            async () =>
+            {
+                if (!await RefuseWhileBusy()) { await RefreshFilesAsync(); }
+            },
+            () => CanAccessSdCard && !IsBusy && SelectedDevice is not { IsLoggingToSdCard: true });
 
         ConnectionManager.Instance.PropertyChanged += OnConnectionManagerPropertyChanged;
+        ConnectionManager.Instance.FirmwareUpdateInProgressChanged += OnFirmwareUpdateInProgressChanged;
         try
         {
             UpdateConnectedDevices();
@@ -535,6 +613,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         _disposed = true;
 
         ConnectionManager.Instance.PropertyChanged -= OnConnectionManagerPropertyChanged;
+        ConnectionManager.Instance.FirmwareUpdateInProgressChanged -= OnFirmwareUpdateInProgressChanged;
         WatchSelectedDeviceConnectivity(null);
     }
 
@@ -545,6 +624,13 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasFiles));
         OnPropertyChanged(nameof(SdCardStatusLine));
         OnPropertyChanged(nameof(SdCardStatusCaption));
+
+        // The question asks about a row. When the row goes (a disconnect, another device),
+        // the question goes too, so a late DELETE cannot reach another card (#1286).
+        if (_deleteAsked is { } asked && !DeviceFiles.Contains(asked))
+        {
+            ConfirmOverlay.Cancel();
+        }
     }
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.UpdateConnectedDevices
@@ -594,18 +680,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             RaiseSdGateChanged();
         }
 
-        if (_marshalToUiThread != null)
-        {
-            _marshalToUiThread(Update);
-        }
-        else if (!Dispatcher.UIThread.CheckAccess())
-        {
-            Dispatcher.UIThread.Invoke(Update);
-        }
-        else
-        {
-            Update();
-        }
+        // Does not wait: a connect or a drop on another thread needs no answer from this pane, and
+        // Update reads the devices when it runs.
+        UiThread.RunOrPost(Update);
     }
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.OnSelectedDeviceChanged
@@ -632,26 +709,6 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         RaiseSdGateChanged();
     }
 
-    /// <summary>
-    /// Re-raises the SD-access gate — <see cref="CanAccessSdCard"/>, its dependent visibility
-    /// flags, the connection message, and the refresh command's CanExecute. Invoked on selection
-    /// change and on any connected-set change (issue #1 / Qodo "SD access state stale").
-    /// </summary>
-    /// <remarks>
-    /// A <em>reported</em> disconnect now reaches the gate promptly: the device layer signals
-    /// <c>IsConnected</c> off Core's <c>StateChanged</c> (issue #3) and
-    /// <see cref="WatchSelectedDeviceConnectivity"/> subscribes the selected device, so an explicit
-    /// disconnect, a USB removal, or a Core-detected transport loss updates this without waiting for
-    /// the next connected-set change.
-    /// <para>
-    /// A fully <em>silent</em> TCP death still does not: Core's <c>TcpStreamTransport</c> raises
-    /// <c>StatusChanged</c> only from its connect-failure and <c>DisconnectAsync</c> paths — there is
-    /// no read-error hook or keepalive — so <c>IsConnected</c> stays true until something else
-    /// notices. Filed upstream as daqifi-core#394. Until then the gate can read stale in that case,
-    /// which is a cosmetic staleness only: every SD operation re-checks <c>IsConnected</c> at
-    /// operation time and the download stall watchdog bounds any request issued against a dead link.
-    /// </para>
-    /// </remarks>
     /// <summary>
     /// Points the <c>IsConnected</c> subscription at <paramref name="device"/>, detaching it from
     /// the previously selected device.
@@ -703,7 +760,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // the card, so the list on screen is no longer the card's (#780).
         var sdActivity = everything ||
                          e.PropertyName is nameof(IStreamingDevice.IsLoggingToSdCard) or nameof(IStreamingDevice.Mode);
-        if (!connectivity && !sdActivity)
+        // The device raises this one when a live stream starts or stops, which moves the delete
+        // button's gate (#1286).
+        var streamActivity = e.PropertyName is nameof(IStreamingDevice.RunningStreamingFrequency);
+        if (!connectivity && !sdActivity && !streamActivity)
         {
             return;
         }
@@ -722,35 +782,13 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
             if (connectivity) { RaiseSdGateChanged(); }
             if (sdActivity) { MarkFilesStale(); }
+            DeleteFileCommand.NotifyCanExecuteChanged();
         }
 
-        if (_marshalToUiThread != null)
-        {
-            _marshalToUiThread(Apply);
-            return;
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            Apply();
-            return;
-        }
-
-        // Non-throwing, for the same reason AbstractStreamingDevice.RaiseIsConnectedChanged and
-        // BootloaderWatcher guard theirs: this runs on Core's transport thread, and the disconnect
-        // that triggers it is exactly what app shutdown produces — so Post can be called as the
-        // dispatcher goes away. An escape here would propagate into Core's callback.
-        try
-        {
-            Dispatcher.UIThread.Post(Apply);
-        }
-        catch (Exception)
-        {
-            // Dispatcher unavailable / shutting down — drop the gate refresh; nothing is bound.
-        }
+        UiThread.RunOrPost(Apply);
     }
 
-    /// <summary>Whether a view showing this list is on screen. Set by <c>DeviceLogsVisibility</c>.</summary>
+    /// <summary>Whether a view showing this list is on screen. Set by <c>ViewVisibility</c>.</summary>
     private bool _isViewVisible;
 
     /// <summary>
@@ -776,7 +814,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         if (_isViewVisible == visible) { return; }
 
         _isViewVisible = visible;
+        // A question that the user cannot see must not stay open (#1286).
+        if (!visible && _deleteAsked is not null) { ConfirmOverlay.Cancel(); }
         RefreshIfStale();
+        // The user can have deleted a session since the last visit. An operation reads the marks at its end.
+        if (visible && HasFiles && !IsBusy) { MarkImportedTask = MarkImportedAsync(SelectedDevice); }
     }
 
     /// <summary>
@@ -800,9 +842,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         RefreshIfStale();
     }
 
-    private void MarkFilesStale()
+    /// <summary>Lists the card again: now when the list is on screen and the device is idle, else at the next visit.</summary>
+    internal void MarkFilesStale()
     {
         _filesStale = true;
+        RefreshFilesCommand.NotifyCanExecuteChanged();
         RefreshIfStale();
     }
 
@@ -815,26 +859,27 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// bus, and the device refuses a listing then anyway (<c>EnsureSdOperationsQuiesced</c>). The
     /// stop that ends the session marks the list stale again, so the refresh comes then. Not while
     /// another operation runs either — an import is a transfer on the same card; <see cref="EndBusy"/>
-    /// tries again when it ends.
+    /// tries again when it ends. The end of a firmware update does the same.
     /// </remarks>
     private void RefreshIfStale()
     {
-        if (_disposed || !_filesStale || !_isViewVisible || IsBusy || !CanAccessSdCard)
+        if (_disposed || !_filesStale || !_isViewVisible || IsBusy || IsFirmwareUpdateRunning || _isSaveDialogOpen || !CanAccessSdCard)
         {
             return;
         }
 
-        // IsStreaming is not on IStreamingDevice; an SD session sets it as well as IsLoggingToSdCard.
-        if (SelectedDevice is { IsLoggingToSdCard: true } or AbstractStreamingDevice { IsStreaming: true })
+        if (IsSelectedDeviceRunning)
         {
             // A first visit mid-stream still needs the same guidance as a refused refresh.
             // Keep the pending listing for the stop notification, without touching the device.
-            if (ListsAutomatically && SdCardState == SdCardState.Unknown)
+            // A recording to the card replaces a list too: no row can be imported until the stop,
+            // which lists the card again (#1307).
+            if (SelectedDevice.IsLoggingToSdCard || (ListsAutomatically && SdCardState == SdCardState.Unknown))
             {
                 var reason = SelectedDevice.IsLoggingToSdCard
                     ? SdOperationBlockedReason.SdCardLogging
                     : SdOperationBlockedReason.Streaming;
-                ApplyFailureState(SdCardFailureClassifier.Classify(new SdOperationBlockedException(reason), CanUseUsb));
+                ApplyFailureState(SdCardFailureClassifier.Classify(new SdOperationBlockedException(reason), CanUseUsb, IsOnPhone));
             }
 
             return;
@@ -861,6 +906,21 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>True while the selected device streams or logs to its card.</summary>
+    // IsStreaming is not on IStreamingDevice; an SD session sets it as well as IsLoggingToSdCard.
+    private bool IsSelectedDeviceRunning =>
+        SelectedDevice is { IsLoggingToSdCard: true } or AbstractStreamingDevice { IsStreaming: true };
+
+    /// <summary>
+    /// Re-raises the SD-access gate (<see cref="CanAccessSdCard"/>) and all that depends on it.
+    /// Called when the selection, its connection or the set of connected devices changes.
+    /// </summary>
+    /// <remarks>
+    /// A WiFi link that dies in silence reaches the gate late. Core finds it: TCP keep-alive fails
+    /// the read after about 20 s, or the board does not answer two console keep-alives
+    /// (daqifi-core#1105). Until then <c>IsConnected</c> stays true. That is only a stale display:
+    /// each SD operation checks the connection again.
+    /// </remarks>
     private void RaiseSdGateChanged()
     {
         OnPropertyChanged(nameof(CanAccessSdCard));
@@ -878,6 +938,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(SdCardStatusLine));
         OnPropertyChanged(nameof(SdCardStatusCaption));
         RefreshFilesCommand.NotifyCanExecuteChanged();
+        DeleteFileCommand.NotifyCanExecuteChanged();
 
         // When SD is no longer accessible (e.g. the selected device disconnected), drop the now-stale
         // SD state + file list so SdCardStatusLine doesn't keep showing a phantom "SD card OK · N
@@ -902,17 +963,38 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        BeginBusy();
+        try
+        {
+            await ListFilesAsync(device);
+        }
+        finally
+        {
+            EndBusy();
+        }
+    }
+
+    /// <summary>
+    /// Lists the card of <paramref name="device"/> again, inside a busy operation that the caller
+    /// started. A failure is shown in the pane, not thrown.
+    /// </summary>
+    /// <returns>True when the new listing is on screen.</returns>
+    private async Task<bool> ListFilesAsync(IStreamingDevice device)
+    {
         // This listing is the card as it is now, whatever made the list stale (#780).
         _filesStale = false;
 
         try
         {
-            BeginBusy();
             BusyMessage = "Refreshing files...";
-            SdCardState = SdCardState.Unknown;
-            SdCardErrorMessage = string.Empty;
-
-            DeviceFiles.Clear();
+            // Rows on the screen stay until the new listing is here, so that the user keeps the place
+            // in a long list (#1347).
+            if (!HasFiles)
+            {
+                SdCardState = SdCardState.Unknown;
+                SdCardErrorMessage = string.Empty;
+                DeviceFiles.Clear();
+            }
 
             await Task.Run(() => device.RefreshSdCardFiles());
 
@@ -924,22 +1006,19 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // check-then-set below is atomic w.r.t. the reset — no lock needed.
             if (SelectedDevice != device || !device.IsConnected)
             {
-                return;
+                return false;
             }
 
-            foreach (var file in SortNewestFirst(device.SdCardFiles))
-            {
-                DeviceFiles.Add(file);
-            }
-
-            SdCardState = SdCardState.Ok;
+            ShowListing(device);
+            await MarkImportedAsync(device);
+            return true;
         }
         catch (Exception ex)
         {
             // Route every failure through the classifier: typed Core SD conditions (no card, wedged
             // subsystem, filesystem error) become expected device conditions (Warning, no Sentry) with
             // actionable guidance; anything else keeps the Error path.
-            var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb);
+            var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb, IsOnPhone);
             // Only paint the SD surface if this refresh's device is still the selected one AND is
             // still connected. The selection half mirrors the success path's post-await check and
             // HandleImportFailure, so a stale failure can't overwrite the current device's panel.
@@ -949,6 +1028,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // that reset, contradicting the "Device disconnected" UX.
             if (ReferenceEquals(SelectedDevice, device) && device.IsConnected)
             {
+                DeviceFiles.Clear();
                 ApplyFailureState(failure);
             }
 
@@ -958,12 +1038,86 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // handled by TYPE. Downgrading here based on "is the device still current" instead would
             // also silence a genuine defect that merely coincided with a device switch.
             LogFailure(ex, failure, $"Failed to refresh SD card files on device {device.DeviceSerialNo}");
-        }
-        finally
-        {
-            EndBusy();
+            return false;
         }
     }
+
+    /// <summary>
+    /// Shows the files that the last listing of <paramref name="device"/> gave. When the listing only
+    /// lacks some of the rows, as after a delete, just those rows go: a list that is cleared scrolls to
+    /// its start, and the user loses the place (#1286).
+    /// </summary>
+    private void ShowListing(IStreamingDevice device)
+    {
+        // The question asks about the listing before this one, also when its row stays (#1286).
+        if (_deleteAsked is not null)
+        {
+            ConfirmOverlay.Cancel();
+        }
+
+        var listed = SortNewestFirst(device.SdCardFiles).ToList();
+        var gone = new List<SdCardFile>();
+        var kept = 0;
+        foreach (var row in DeviceFiles)
+        {
+            if (kept < listed.Count && IsSameLog(row, listed[kept]))
+            {
+                kept++;
+            }
+            else
+            {
+                gone.Add(row);
+            }
+        }
+
+        if (kept == listed.Count)
+        {
+            gone.ForEach(row => DeviceFiles.Remove(row));
+        }
+        else
+        {
+            DeviceFiles.Clear();
+            listed.ForEach(DeviceFiles.Add);
+        }
+
+        SdCardState = SdCardState.Ok;
+    }
+
+    /// <summary>The database that has the imported sessions; a test replaces it. Null outside the app.</summary>
+    internal IDbContextFactory<LoggingContext>? Database { get; init; } =
+        App.ServiceProvider?.GetService<IDbContextFactory<LoggingContext>>();
+
+    /// <summary>The last read of the marks that a visit started. Exposed so a test can await it.</summary>
+    internal Task? MarkImportedTask { get; private set; }
+
+    /// <summary>
+    /// Marks the rows that the app has a complete imported session of (#1286). The database decides, so
+    /// the mark goes away with the session. When it cannot be read, no row has a mark: a user deletes a log with
+    /// a mark from the card, and IMPORT ALL leaves it out, so it must not be an old one.
+    /// </summary>
+    private async Task MarkImportedAsync(IStreamingDevice device)
+    {
+        if (Database is not { } database) return;
+
+        // The rows of this device. After the read, the list can hold the rows of another one.
+        var rows = DeviceFiles.ToList();
+        try
+        {
+            var imported = await Task.Run(
+                () => new ImportedSessionStore(database, _logger).CompleteImportsFrom(device.DeviceSerialNo));
+            // Not without a size: the log can have changed since the import.
+            rows.ForEach(row => row.IsImported =
+                row.SizeInBytes is { } bytes && imported.Contains((row.RelativePath, row.CreatedDate, bytes)));
+        }
+        catch (Exception ex)
+        {
+            rows.ForEach(row => row.IsImported = false);
+            _logger.Warning(ex, "Could not read which SD card logs are already imported");
+        }
+    }
+
+    private static bool IsSameLog(SdCardFile a, SdCardFile b) =>
+        a.RelativePath == b.RelativePath && a.CreatedDate == b.CreatedDate && a.SizeInBytes == b.SizeInBytes;
 
     /// <summary>
     /// Orders a listing newest first, so the file the last session wrote is the first row rather
@@ -980,14 +1134,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.CopyDiagnosticInfo
     private async Task CopyDiagnosticInfoAsync()
     {
+        var copied = false;
         try
         {
-            // WPF Clipboard.SetText → async clipboard of the TopLevel that shows the app.
-            if (TopLevel.GetTopLevel(ClipboardHost(Application.Current?.ApplicationLifetime))?.Clipboard is { } clipboard)
-            {
-                await clipboard.SetTextAsync(DiagnosticInfo());
-            }
-            else
+            copied = await CopyText(DiagnosticInfo());
+            if (!copied)
             {
                 _logger.Warning("Failed to copy diagnostic info: the app has no clipboard to copy to");
             }
@@ -996,20 +1147,47 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         {
             _logger.Warning($"Failed to copy diagnostic info to clipboard: {ex.Message}");
         }
+
+        if (copied) { _ = ShowDiagnosticsCopiedAsync(); }
+
+        // The phone's notice says both. The desktop says "Copied" on the button, and a dialog is only
+        // for the failure.
+        await ReportImportOutcome(
+            copied
+                ? new SdCardOutcome("Copied", "Paste the diagnostics into your message to support.", IsFailure: false)
+                : new SdCardOutcome("Copy Failed", "The diagnostics were not copied. Try again, or send a screenshot of this page to support.", IsFailure: true),
+            showDialog: !copied);
+    }
+
+    /// <summary>True for three seconds after a copy: the desktop button then says "Copied", as Copy
+    /// device info does.</summary>
+    [ObservableProperty]
+    private bool _diagnosticsCopied;
+
+    // The timer of an earlier copy must not hide the "Copied" of a later one.
+    private int _diagnosticsCopiedCount;
+
+    private async Task ShowDiagnosticsCopiedAsync()
+    {
+        var count = ++_diagnosticsCopiedCount;
+        DiagnosticsCopied = true;
+        await Task.Delay(TimeSpan.FromSeconds(3), BusyClock);
+        if (count == _diagnosticsCopiedCount) { DiagnosticsCopied = false; }
     }
 
     /// <summary>
-    /// The control whose TopLevel owns the clipboard and the save picker: the main window on the
-    /// desktop, the main view on a phone. The phone runs under <see cref="ISingleViewApplicationLifetime"/>, which has no
-    /// main window, so Copy diagnostics copied nothing there before (#853). The lifetime interfaces
-    /// cannot be implemented outside Avalonia and the test project runs no Avalonia platform, so no
-    /// unit test reaches this; the phone copy is checked on a device.
+    /// Puts a text on the clipboard; a test replaces it. False when the app has no clipboard.
     /// </summary>
-    private static Control? ClipboardHost(IApplicationLifetime? lifetime) => lifetime switch
+    internal Func<string, Task<bool>> CopyText { get; set; } = static async text =>
     {
-        IClassicDesktopStyleApplicationLifetime { MainWindow: { } main } => main,
-        ISingleViewApplicationLifetime { MainView: { } view } => view,
-        _ => null,
+        // WPF Clipboard.SetText → async clipboard of the TopLevel that shows the app.
+        if (TopLevel.GetTopLevel(WebLink.MainControl(Application.Current?.ApplicationLifetime))?.Clipboard is not { } clipboard)
+        {
+            return false;
+        }
+
+        await clipboard.SetTextAsync(text);
+        return true;
     };
 
     /// <summary>
@@ -1031,7 +1209,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         return sb.ToString();
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ImportFile
     private async Task ImportFile(SdCardFile? file)
     {
@@ -1039,6 +1217,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // it or misattribute a failure to a different device's drawer.
         var device = SelectedDevice;
         if (file == null || device == null || !CanAccessSdCard) return;
+        if (await RefuseWhileBusy()) return;
 
         // A notice from the previous import is cleared before this one starts: the mobile head shows
         // it inline rather than in a modal the user has to dismiss, so leaving it up would have the
@@ -1049,46 +1228,38 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         using var claim = _sessionStore.TryBeginImport();
         if (claim is null)
         {
-            await ReportImportOutcome(new ImportOutcome("Cannot Import", SessionStoreGate.WaitForDeleteAll, IsFailure: false));
+            await ReportImportOutcome(new SdCardOutcome("Cannot Import", SessionStoreGate.WaitForDeleteAll, IsFailure: false));
             return;
         }
+
+        // Reported after EndBusy, so that "Downloading ..." does not stay behind the dialog (#1307).
+        SdCardOutcome? outcome = null;
+        LoggingSession? importedSession = null;
+        var showDialog = true;
 
         try
         {
             var ct = BeginCancellableBusy();
-            BusyMessage = $"Downloading {file.DisplayName}...";
+            using var progress = ShowProgress(file, "Importing");
 
             var importer = ResolveImporter();
-
-            var progress = new Progress<ImportProgress>(p =>
-            {
-                BusyMessage = $"Importing {file.DisplayName}... {p.SamplesProcessed:N0} samples";
-            });
 
             var result = await Task.Run(() =>
                 importer.ImportFromDeviceAsync(device, file.RelativePath, progress, ct));
 
             if (result.SessionPersisted)
             {
-                AddImportedSession(result.Session);
+                AddImportedSession(result);
+                importedSession = result.Session;
+                await MarkImportedAsync(device);
             }
 
-            await ReportImportOutcome(
-                DescribeImport(file.DisplayName, result), importedSession: result.SessionPersisted ? result.Session : null);
-        }
-        catch (SdCardDownloadCancelledException)
-        {
-            // The user cancelled during the download (#1252). Not a failure, but the board can need
-            // a reconnect (daqifi-core#1215), and only the user can do that.
-            await ReportImportOutcome(new ImportOutcome(
-                "Import Cancelled",
-                $"You cancelled the import of {file.DisplayName}. Nothing was imported.\n\n{SdCardDownloadCancelledException.ReconnectAdvice}",
-                IsFailure: false));
+            outcome = SdCardImportReport.DescribeImport(file.DisplayName, result);
         }
         catch (OperationCanceledException)
         {
-            // The user cancelled after the download (#1252): the importer kept no session and no
-            // file, the board is as it was, and the user needs no message about what they did.
+            // The user cancelled (#1252): the importer kept no session and no file, Core puts the
+            // board back, and the user needs no message about what they did.
         }
         catch (Exception ex)
         {
@@ -1099,16 +1270,23 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // modal for the same event looks broken, so only the inline notice gets the import's
             // sentence. Any other failure (a full disk, a bad file) keeps its dialog: the device
             // going away does not explain it.
-            var announcedElsewhere = !device.IsConnected && IsConnectionLoss(ex);
-            await ReportImportOutcome(DescribeImportFailure(file.DisplayName, failure), showDialog: !announcedElsewhere);
+            showDialog = device.IsConnected || !IsConnectionLoss(ex);
+            var kept = KeptImport.AddToList(ex, UiThread, _logger);
+            importedSession = kept?.Session;
+            outcome = SdCardImportReport.DescribeImportFailure(file.DisplayName, failure, kept);
         }
         finally
         {
             EndBusy();
         }
+
+        if (outcome != null)
+        {
+            await ReportImportOutcome(outcome, showDialog, importedSession);
+        }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ImportAllFiles
     private async Task ImportAllFiles()
     {
@@ -1117,9 +1295,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // HasFiles, not only CanAccessSdCard: after a card-wide failure the old rows can still be in
         // DeviceFiles under the error panel, and a second batch would only fail the same way (#815).
         if (device == null || !HasFiles) return;
+        if (await RefuseWhileBusy()) return;
 
-        var filesToImport = DeviceFiles.ToList();
-        var outcome = new ImportAllOutcome { TotalCount = filesToImport.Count };
+        var listed = DeviceFiles.ToList();
+        SdCardOutcome report;
 
         ClearImportOutcome();
 
@@ -1127,13 +1306,21 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         using var claim = _sessionStore.TryBeginImport();
         if (claim is null)
         {
-            await ReportImportOutcome(new ImportOutcome("Cannot Import", SessionStoreGate.WaitForDeleteAll, IsFailure: false));
+            await ReportImportOutcome(new SdCardOutcome("Cannot Import", SessionStoreGate.WaitForDeleteAll, IsFailure: false));
             return;
         }
 
         try
         {
             var ct = BeginCancellableBusy();
+
+            // Read again, so that a log whose session the user deleted is not left out (#1286).
+            await MarkImportedAsync(device);
+            var filesToImport = listed.Where(file => !file.IsImported).ToList();
+            var outcome = new ImportAllOutcome
+            {
+                TotalCount = filesToImport.Count, AlreadyImportedCount = listed.Count - filesToImport.Count,
+            };
 
             var importer = ResolveImporter();
 
@@ -1150,14 +1337,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 // can go away mid-batch, and CoreDevice stays non-null, so the downstream null-guard
                 // still passes and each remaining file would be issued against a dead transport.
                 //
-                // Covers a disconnect Core actually reports — an explicit Disconnect(), a USB
-                // removal, or a transport-signalled loss (Core's DeviceState.Lost). It does NOT
-                // cover a fully silent TCP death: Core's TcpStreamTransport raises StatusChanged
-                // only from its connect-failure and DisconnectAsync paths (no read-error hook or
-                // keepalive), so IsConnected stays true and this check cannot see it. That case is
-                // caught instead by the download stall watchdog, whose SdCardTransferStalledException
-                // classifies card-unavailable and breaks below — costing one stall timeout for the
-                // batch rather than one per remaining file.
+                // This sees each loss that Core has reported. A WiFi link that dies in silence is
+                // reported late (see RaiseSdGateChanged). If the next download starts before that,
+                // it ends with the loss or at the stall limit, and the batch stops below: one wait
+                // for the batch, not one for each file.
                 if (!device.IsConnected)
                 {
                     outcome.DisconnectedMidBatch = true;
@@ -1165,14 +1348,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 }
 
                 var file = filesToImport[i];
-                BusyMessage = $"Importing file {i + 1} of {filesToImport.Count}: {file.DisplayName}...";
-
                 try
                 {
-                    var progress = new Progress<ImportProgress>(p =>
-                    {
-                        BusyMessage = $"Importing {file.DisplayName} ({i + 1}/{filesToImport.Count})... {p.SamplesProcessed:N0} samples";
-                    });
+                    using var progress = ShowProgress(file, "Importing", $"file {i + 1} of {filesToImport.Count}");
 
                     var result = await Task.Run(() =>
                         importer.ImportFromDeviceAsync(device, file.RelativePath, progress, ct));
@@ -1191,14 +1369,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                         continue;
                     }
 
-                    AddImportedSession(result.Session);
+                    AddImportedSession(result);
 
                     // Imported, and still with something to say — readings that were NaN and had
                     // to be left out (#412). Not a skip (the file did import), so it gets its own
                     // line in the summary rather than being counted as one.
                     if (result.OutcomeGuidance.Length > 0)
                     {
-                        outcome.RecordNotice(result.OutcomeGuidance);
+                        outcome.RecordNotice(result.OutcomeGuidance, result.GuidanceNamesFile ? file.DisplayName : null);
                     }
 
                     if (result.TimestampQuality.HasDegenerateTimeAxis)
@@ -1208,16 +1386,19 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
                     outcome.ImportedCount++;
                 }
-                catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     // Not a skip: the file was not tried to the end. The importer kept nothing of it.
                     outcome.Cancelled = true;
-                    outcome.CancelledDuringDownload = ex is SdCardDownloadCancelledException;
                     break;
                 }
                 catch (Exception ex)
                 {
                     var failure = HandleImportFailure(ex, file.RelativePath, device);
+                    if (KeptImport.AddToList(ex, UiThread, _logger) is { } kept)
+                    {
+                        outcome.KeptParts.Add((file.DisplayName, kept.Amount));
+                    }
 
                     // The SD subsystem is unusable, not just this one file — every remaining file
                     // would fail the same multi-second way, so stop rather than grinding through them.
@@ -1235,25 +1416,31 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 }
             }
 
-            await ReportImportOutcome(new ImportOutcome(
-                outcome.Cancelled ? "Import Cancelled"
-                    : outcome.PartialFiles.Count == 0 ? "Import Complete"
-                    : outcome.ImportedCount > 0 ? "Partial Import" : "Incomplete Recordings",
-                BuildImportAllSummary(outcome), IsFailure: false));
+            await MarkImportedAsync(device);
+            report = SdCardImportReport.DescribeImportAll(outcome);
         }
         catch (Exception ex)
         {
             _logger.Error(ex, "Error importing all files");
-            await ReportImportOutcome(new ImportOutcome(
+            report = new SdCardOutcome(
                 "Import Failed",
                 "Import failed. Please check the device connection and try again.",
-                IsFailure: true));
+                IsFailure: true);
         }
         finally
         {
             EndBusy();
         }
+
+        // After EndBusy, as in ImportFile.
+        await ReportImportOutcome(report);
     }
+
+    /// <summary>
+    /// The save dialog of a CSV export is open. An automatic listing waits for its end, or the export
+    /// that the user just gave a file would be refused (review of PR #1416).
+    /// </summary>
+    private bool _isSaveDialogOpen;
 
     /// <summary>
     /// Writes one SD card log straight to a CSV file the user picks, with no session in the app
@@ -1265,40 +1452,52 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// WiFi SD defect (<see cref="CanAccessSdCard"/>). No <see cref="SessionStoreGate"/> claim: the
     /// app's session store is not touched. A failure is classified and reported as an import's is.
     /// </remarks>
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(IsIdle))]
     private async Task ExportFileToCsv(SdCardFile? file)
     {
         // Snapshot the device up front (see ImportFile).
         var device = SelectedDevice;
         if (file == null || device == null || !CanAccessSdCard) return;
+        if (await RefuseWhileBusy()) return;
 
         ClearImportOutcome();
 
         IStorageFile? destination;
+        _isSaveDialogOpen = true;
         try
         {
             destination = await PickCsvFile(SuggestedCsvName(file));
+            _isSaveDialogOpen = false;
         }
         catch (Exception ex)
         {
+            _isSaveDialogOpen = false;
+            RefreshIfStale();
             _logger.Error(ex, "Problem showing the SD card CSV export file picker.");
-            await ReportImportOutcome(new ImportOutcome(
-                "Export Failed", "Could not open the save dialog. Please try again.", IsFailure: true, IsExport: true));
+            await ReportImportOutcome(new SdCardOutcome(
+                "Export Failed", "Could not open the save dialog. Please try again.", IsFailure: true));
             return;
         }
 
-        if (destination == null) return; // the user backed out of the picker
+        if (destination == null) // the user backed out of the picker
+        {
+            RefreshIfStale();
+            return;
+        }
 
+        // Reported after EndBusy, as in ImportFile.
+        SdCardOutcome? report = null;
+        string? savedPath = null;
+        var showDialog = true;
         using (destination)
         {
+            // The user can start something behind a save dialog that does not hold the app's window.
+            if (await RefuseWhileBusy()) return;
+
             try
             {
                 var ct = BeginCancellableBusy();
-                BusyMessage = $"Downloading {file.DisplayName}...";
-                var progress = new Progress<ImportProgress>(p =>
-                {
-                    BusyMessage = $"Exporting {file.DisplayName}... {p.SamplesProcessed:N0} samples";
-                });
+                using var progress = ShowProgress(file, "Exporting");
 
                 SdCardImportResult? result = null;
                 bool written;
@@ -1352,119 +1551,215 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     earlierContentLost = outcome == StorageExportWriter.ReplaceOutcome.EarlierContentLost;
                 }
 
-                await ReportImportOutcome(DescribeCsvExport(file.DisplayName, destination.Name, written, result, earlierContentLost));
+                // The full path where there is one (the desktop), so the user can find the file (#1318).
+                savedPath = written ? LocalPathOf(destination) : null;
+                report = SdCardImportReport.DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost, IsOnPhone);
             }
-            catch (OperationCanceledException ex)
+            catch (OperationCanceledException)
             {
-                // The user cancelled (#1252). No CSV was written: the exporter puts it in the picked
-                // file only when it is complete, and a file that the picker made is removed. A cancel
-                // during the download is said, because the board can need a reconnect.
-                if (ex is SdCardDownloadCancelledException)
-                {
-                    await ReportImportOutcome(new ImportOutcome(
-                        "Export Cancelled",
-                        $"You cancelled the export of {file.DisplayName}. No CSV was written.\n\n{SdCardDownloadCancelledException.ReconnectAdvice}",
-                        IsFailure: false, IsExport: true));
-                }
+                // The user cancelled (#1252), which needs no message. No CSV was written: the exporter
+                // puts it in the picked file only when it is complete, and a file that the picker made
+                // is removed.
             }
             catch (Exception ex)
             {
                 var classified = HandleImportFailure(ex, file.RelativePath, device);
                 // As ImportFile: a device that went away was announced already (#890).
-                var announcedElsewhere = !device.IsConnected && IsConnectionLoss(ex);
-                await ReportImportOutcome(
-                    new ImportOutcome(
-                        "Export Failed", $"Could not export {file.DisplayName}.\n\n{classified.Guidance}", IsFailure: true, IsExport: true),
-                    showDialog: !announcedElsewhere);
+                showDialog = device.IsConnected || !IsConnectionLoss(ex);
+                // The guidance of a storage fault speaks of an import and of the session it leaves.
+                var reason = SdCardFailureClassifier.ClassifyLocalStorageFault(ex, IsOnPhone) is { } storageFault
+                    ? $"{storageFault.StatusMessage} Make sure that the {(IsOnPhone ? "phone" : "disk")} has free space, and export the file again."
+                    : classified.Guidance;
+                report = new SdCardOutcome(
+                    "Export Failed", $"Could not export {file.DisplayName}.\n\n{reason}", IsFailure: true);
             }
             finally
             {
                 EndBusy();
             }
         }
+
+        if (report != null)
+        {
+            await ReportImportOutcome(report, showDialog, savedPath: savedPath);
+        }
     }
 
     /// <summary>
-    /// Words the outcome of a CSV export that did not throw (#334). Pure, so the wording can be
-    /// asserted without a device or a dialog (see <see cref="DescribeImport"/>).
+    /// The question that <see cref="DeleteFile"/> asks. The desktop shell gives its own, which the
+    /// Logged Data pane draws over both of its halves. The phone view draws this one.
     /// </summary>
-    /// <param name="fileName">The log on the card.</param>
-    /// <param name="destinationName">The name of the picked file.</param>
-    /// <param name="written">Whether the picked file holds the complete CSV.</param>
-    /// <param name="result">What the import of the log said, or <c>null</c> when it did not run.</param>
-    /// <param name="earlierContentLost">The copy into a file that had content failed, and the
-    /// content could not be put back (#943).</param>
-    internal static ImportOutcome DescribeCsvExport(
-        string fileName, string destinationName, bool written, SdCardImportResult? result, bool earlierContentLost = false)
+    public ConfirmOverlayViewModel ConfirmOverlay { get; init; } = new();
+
+    /// <summary>The log that the open question asks about, or null.</summary>
+    private SdCardFile? _deleteAsked;
+
+    /// <summary>
+    /// The SD card can be used and nothing else uses the device: no stream, no recording and no
+    /// other operation of this pane.
+    /// </summary>
+    private bool CanDeleteFile => CanAccessSdCard && !IsBusy && !IsSelectedDeviceRunning;
+
+    /// <summary>
+    /// Deletes one log from the SD card, after a question (#1286). The row stays until the device
+    /// confirms the delete, and then the card is listed again.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanDeleteFile))]
+    private async Task DeleteFile(SdCardFile? file)
     {
-        if (result is not { SessionPersisted: true })
-        {
-            // The import's own sentence names the session list, which a CSV export never touches,
-            // so the cases are worded here (review of PR #939).
-            if (result is { SamplesImported: > 0 })
-            {
-                // The samples were read, but the private session could not be finished: a fault on
-                // this computer, not on the board or the log.
-                return new ImportOutcome(
-                    "Export Failed",
-                    $"Could not export {fileName}. Its samples were read, but this computer could not finish processing them, so no CSV was written. " +
-                    "Make sure that the computer has free disk space, then try again.",
-                    IsFailure: true, IsExport: true);
-            }
+        // Snapshot the device up front (see ImportFile).
+        var device = SelectedDevice;
+        if (file == null || device == null || !CanDeleteFile || ConfirmOverlay.IsOpen) return;
+        if (await RefuseWhileBusy()) return;
 
-            // Nothing went wrong, the log held nothing to write, so it is not red (see DescribeImport).
-            if (result is { HasIncompleteData: true })
-            {
-                return new ImportOutcome("Incomplete Recording",
-                    $"{fileName} has no usable readings. No CSV was written.{DescribeIncompleteData(result)}",
-                    IsFailure: false, IsExport: true);
-            }
-            var why = result is { ReadingsDropped: > 0 }
-                ? $"Every reading in {fileName} was NaN (it had no numeric value)"
-                : $"{fileName} holds no samples";
-            return new ImportOutcome("Export Complete", $"{why}, so no CSV was written.", IsFailure: false, IsExport: true);
+        ClearImportOutcome();
+
+        bool confirmed;
+        _deleteAsked = file;
+        try
+        {
+            confirmed = await ConfirmOverlay.ShowAsync(
+                "Delete log from the SD card?", DeleteQuestion(file), affirmativeLabel: "DELETE", isDestructive: true);
+        }
+        finally
+        {
+            _deleteAsked = null;
         }
 
-        if (earlierContentLost)
+        // The answer arrives one turn of the UI thread after the click, so check the row once more.
+        // Another device means other rows, so this covers a device change too.
+        if (!confirmed || !DeviceFiles.Contains(file) || await RefuseWhileBusy()) return;
+
+        SdCardOutcome? outcome;
+
+        // No Cancel on the overlay (#1252): after a cancel the user could not know if the log is
+        // gone. Core limits the wait for each reply, so a device that does not answer ends this.
+        BeginBusy();
+        try
         {
-            return new ImportOutcome(
-                "Export Failed",
-                $"Could not write {destinationName}, and its earlier content could not be put back. " +
-                "A copy of the earlier content is kept in the app's temporary files; its location is in the app log.",
-                IsFailure: true, IsExport: true);
+            BusyMessage = $"Deleting {file.DisplayName}...";
+            outcome = await DeleteAndListAsync(device, file);
+        }
+        finally
+        {
+            EndBusy();
         }
 
-        if (!written)
+        if (outcome != null)
         {
-            return new ImportOutcome(
-                "Export Failed",
-                $"Could not write {destinationName}. Nothing was saved. Make sure that the location can be written to and has free space.",
-                IsFailure: true, IsExport: true);
+            // On the desktop, the row that goes away is enough for a good delete: no dialog.
+            await ReportImportOutcome(outcome, showDialog: outcome.IsFailure);
         }
-
-        var message = $"Exported {fileName} to {destinationName} — {result.SamplesImported:N0} " +
-                      $"{(result.SamplesImported == 1 ? "sample" : "samples")}" +
-                      (result.ChannelCount > 0
-                          ? $" from {result.ChannelCount} {(result.ChannelCount == 1 ? "channel" : "channels")}."
-                          : ".");
-
-        // The import's notes apply to the CSV as they do to a session: NaN readings left out, names
-        // by position, raw counts (#412, #777, #801). The CSV holds what an import would.
-        if (result.OutcomeGuidance.Length > 0)
-        {
-            message += $"\n\n{result.OutcomeGuidance}";
-        }
-
-        message += DescribeIncompleteData(result);
-        var timestampWarning = result.TimestampQuality.BuildUserWarning();
-        if (timestampWarning != null)
-        {
-            message += $"\n\nWarning: {timestampWarning}";
-        }
-
-        return new ImportOutcome(result.HasIncompleteData ? "Partial Export" : "Export Complete",
-            message, IsFailure: false, IsExport: true);
     }
+
+    /// <summary>What the user must know before a delete: which log, its size, and that it is final.</summary>
+    internal static string DeleteQuestion(SdCardFile file) =>
+        $"{file.DisplayName}\nSize: {(file.SizeInBytes is null ? "unknown" : file.SizeDisplay)}\n\n" +
+        "You cannot undo this. The data stays in this app only if you imported the log.";
+
+    /// <summary>
+    /// Sends the delete and lists the card again. Returns what to tell the user, or null when the
+    /// pane itself shows why the result is not known.
+    /// </summary>
+    private async Task<SdCardOutcome?> DeleteAndListAsync(IStreamingDevice device, SdCardFile file)
+    {
+        try
+        {
+            // The path, never the bare name: two folders can hold the same name (#1085).
+            await Task.Run(() => device.DeleteSdCardFileAsync(file.RelativePath));
+        }
+        catch (Exception ex)
+        {
+            var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb, IsOnPhone);
+            LogFailure(ex, failure, $"Error deleting {file.RelativePath} from device {device.DeviceSerialNo}");
+
+            // The app did not send the delete.
+            if (ex is SdOperationBlockedException)
+            {
+                return DeleteFailed($"{file.DisplayName} was not deleted.\n\n{failure.Guidance}");
+            }
+
+            // Core sends the delete and the listing together, so the user can have pulled the card
+            // between them. There is no card to look at, so the result is not known.
+            if (ex is SdCardNotPresentException)
+            {
+                if (ReferenceEquals(SelectedDevice, device))
+                {
+                    ApplyFailureState(failure);
+                }
+
+                return DeleteFailed(
+                    $"The app could not confirm that {file.DisplayName} was deleted. The device reports no SD card.\n\n" +
+                    "To see if the log is still on the SD card, put the same card back and refresh the file list.");
+            }
+
+            // For an error that the classifier has only general advice for, show the error. The format
+            // advice must not show here: a format erases every other log on the card.
+            var reason = failure.Guidance is SdCardFailureClassifier.CARD_FAULT_GUIDANCE or SdCardFailureClassifier.OPERATION_FAILED_GUIDANCE
+                ? failure.StatusMessage
+                : failure.Guidance;
+
+            return await IsStillOnCardAsync(device, file) switch
+            {
+                true => DeleteFailed($"Could not delete {file.DisplayName}. It is still on the SD card.\n\n{reason}"),
+                // The card has the last word: a reply can be lost after the device did the delete.
+                false => Deleted(file),
+                null => DeleteFailed(
+                    $"The app could not confirm that {file.DisplayName} was deleted.\n\n{reason}\n\n" +
+                    "To see if the log is still on the SD card, refresh the file list."),
+            };
+        }
+
+        // Not when another device was selected since, or this one is gone: these are not its rows.
+        // Core reports no error when the device gave none, also if the log is still on the card.
+        if (!ReferenceEquals(SelectedDevice, device) || !CanAccessSdCard || !await ListFilesAsync(device)) return null;
+
+        return IsListed(device, file)
+            ? DeleteFailed($"Could not delete {file.DisplayName}. It is still on the SD card. The device reported no error.")
+            : Deleted(file);
+    }
+
+    private static SdCardOutcome Deleted(SdCardFile file) =>
+        new("Log Deleted", $"{file.DisplayName} was deleted from the SD card.", IsFailure: false);
+
+    private static SdCardOutcome DeleteFailed(string message) =>
+        new("Delete Failed", message, IsFailure: true);
+
+    /// <summary>
+    /// After a delete that failed: reads the card to see if <paramref name="file"/> is still on it,
+    /// and shows that listing. Null when the card could not be read; the rows then stay as they are.
+    /// </summary>
+    private async Task<bool?> IsStillOnCardAsync(IStreamingDevice device, SdCardFile file)
+    {
+        if (!device.IsConnected) return null;
+
+        try
+        {
+            await Task.Run(() => device.RefreshSdCardFiles());
+        }
+        catch (Exception ex)
+        {
+            LogFailure(ex, SdCardFailureClassifier.Classify(ex, CanUseUsb, IsOnPhone),
+                $"Failed to list the SD card after a delete that failed on device {device.DeviceSerialNo}");
+            return null;
+        }
+
+        // As after a delete that succeeded.
+        if (ReferenceEquals(SelectedDevice, device) && CanAccessSdCard)
+        {
+            ShowListing(device);
+            await MarkImportedAsync(device);
+        }
+
+        return IsListed(device, file);
+    }
+
+    /// <summary>
+    /// Whether the last listing of <paramref name="device"/> holds the path of <paramref name="file"/>.
+    /// Compared as Core does: the card's file system ignores case.
+    /// </summary>
+    private static bool IsListed(IStreamingDevice device, SdCardFile file) => device.SdCardFiles.Any(
+        listed => string.Equals(listed.RelativePath, file.RelativePath, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// The name the CSV save picker suggests for <paramref name="file"/>: the log's own name without
@@ -1483,7 +1778,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     private static async Task<IStorageFile?> PickCsvFileAsync(string suggestedName)
     {
-        if (TopLevel.GetTopLevel(ClipboardHost(Application.Current?.ApplicationLifetime)) is not { } top)
+        if (TopLevel.GetTopLevel(WebLink.MainControl(Application.Current?.ApplicationLifetime)) is not { } top)
         {
             return null;
         }
@@ -1493,6 +1788,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             Title = "Export SD card log to CSV",
             // No extension in the name: the picker appends DefaultExtension.
             SuggestedFileName = suggestedName,
+            // Documents, as the export of a session (#1318). A phone's picker keeps its own start.
+            SuggestedStartLocation = OperatingSystem.IsIOS() || OperatingSystem.IsAndroid()
+                ? null
+                : await top.StorageProvider.TryGetWellKnownFolderAsync(WellKnownFolder.Documents),
             DefaultExtension = ExportFileNamer.CsvExtension,
             FileTypeChoices =
             [
@@ -1517,129 +1816,6 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     private readonly SdCardCsvExporter _csvExporter;
 
-    /// <summary>
-    /// How many skipped file names the completion dialog lists before collapsing the rest into a
-    /// count. A card carrying dozens of empty logs would otherwise produce a dialog taller than
-    /// the screen.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.MAX_LISTED_SKIPPED_FILES
-    private const int MAX_LISTED_SKIPPED_FILES = 5;
-
-    /// <summary>
-    /// Builds the text of the "Import Complete" dialog from what the batch actually did.
-    ///
-    /// Skipped files are reported as skipped, by name, with the advice that applies to them — not
-    /// as a card-wide abort, and not as a bare "N file(s) failed to import." with no way to tell
-    /// which. Telling the user to power-cycle the device because one log file was empty sent them
-    /// after a fault that was not there and hid the fact that every other file imported fine.
-    /// </summary>
-    /// <param name="outcome">What the batch imported, skipped, and stopped at.</param>
-    /// <returns>The message body shown in the completion dialog.</returns>
-    // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.BuildImportAllSummary
-    internal static string BuildImportAllSummary(ImportAllOutcome outcome)
-    {
-        ArgumentNullException.ThrowIfNull(outcome);
-
-        var message = new StringBuilder();
-        message.Append(CultureInfo.CurrentCulture, $"Imported {outcome.ImportedCount} of {outcome.TotalCount} files.");
-
-        if (outcome.PartialFiles.Count > 0)
-        {
-            message.Append("\n\nSome readings were left out. Keep these original files.");
-            foreach (var file in outcome.PartialFiles.Take(MAX_LISTED_SKIPPED_FILES))
-            {
-                message.Append(CultureInfo.CurrentCulture, $"\n  • {file.Name} — ");
-                if (file.Truncated)
-                {
-                    message.Append("incomplete final record");
-                }
-
-                if (file.Skipped > 0)
-                {
-                    if (file.Truncated)
-                    {
-                        message.Append(", ");
-                    }
-
-                    message.Append(CultureInfo.CurrentCulture,
-                        $"{file.Skipped:N0} unreadable {(file.Skipped == 1 ? "row" : "rows")}");
-                }
-            }
-
-            var remaining = outcome.PartialFiles.Count - MAX_LISTED_SKIPPED_FILES;
-            if (remaining > 0)
-            {
-                message.Append(CultureInfo.CurrentCulture, $"\n  • ...and {remaining} more. See the app log for all affected files.");
-            }
-        }
-
-        if (outcome.SkippedFiles.Count > 0)
-        {
-            message.Append(CultureInfo.CurrentCulture, $"\n\nSkipped {outcome.SkippedFiles.Count} file(s).");
-            message.Append(" You can retry any of them on their own from the file list.");
-
-            foreach (var fileName in outcome.SkippedFiles.Take(MAX_LISTED_SKIPPED_FILES))
-            {
-                message.Append(CultureInfo.CurrentCulture, $"\n  • {fileName}");
-            }
-
-            var undisplayed = outcome.SkippedFiles.Count - MAX_LISTED_SKIPPED_FILES;
-            if (undisplayed > 0)
-            {
-                message.Append(CultureInfo.CurrentCulture, $"\n  • ...and {undisplayed} more");
-            }
-
-            // One line per distinct reason: a card holding both an empty log and a corrupt one
-            // needs both pieces of advice, but a card holding ten empty logs needs it once.
-            foreach (var guidance in outcome.SkipGuidance)
-            {
-                message.Append(CultureInfo.CurrentCulture, $"\n\n{guidance}");
-            }
-        }
-
-        // Deduped the same way, but about files that DID import — the batch is not going to name
-        // them one by one, and the advice is the same for all of them.
-        foreach (var notice in outcome.Notices)
-        {
-            message.Append(CultureInfo.CurrentCulture, $"\n\n{notice}");
-        }
-
-        if (outcome.Cancelled)
-        {
-            // The files that imported are named by the count above; the rest are still on the card.
-            // Import All again would import the kept files a second time, so it is not the advice.
-            message.Append("\n\nImport stopped: you cancelled it. The imported files are kept. You can ");
-            message.Append("import the remaining files one at a time from the file list.");
-            if (outcome.CancelledDuringDownload)
-            {
-                message.Append(CultureInfo.CurrentCulture, $"\n\n{SdCardDownloadCancelledException.ReconnectAdvice}");
-            }
-        }
-        else if (outcome.DisconnectedMidBatch)
-        {
-            // Say so explicitly: without this a batch cut short by a disconnect reports the same
-            // "Import Complete" summary as a finished one, and the user has no way to tell that
-            // the untouched files were skipped rather than imported.
-            message.Append("\n\nImport stopped early: the device disconnected. Reconnect and run ");
-            message.Append("Import All again to pick up the remaining files.");
-        }
-        else if (outcome.AbortingFailure != null)
-        {
-            message.Append(CultureInfo.CurrentCulture,
-                $"\n\nImport stopped at {outcome.AbortedOnFile}: {outcome.AbortingFailure.Guidance}");
-        }
-
-        if (outcome.TimestampWarningCount > 0)
-        {
-            message.Append(CultureInfo.CurrentCulture,
-                $"\n\nWarning: {outcome.TimestampWarningCount} file(s) contain samples with no device");
-            message.Append(" timestamp; those samples were placed at the session start time, so their");
-            message.Append(" time spacing is not meaningful.");
-        }
-
-        return message.ToString();
-    }
-
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ResolveImporter
     private ISdCardSessionImporter ResolveImporter()
     {
@@ -1653,22 +1829,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     }
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.AddImportedSession
-    private static void AddImportedSession(LoggingSession session)
-    {
-        if (!Dispatcher.UIThread.CheckAccess())
-        {
-            Dispatcher.UIThread.Invoke(() => LoggingManager.Instance.AddImportedSession(session));
-        }
-        else
-        {
-            LoggingManager.Instance.AddImportedSession(session);
-        }
-    }
+    private void AddImportedSession(SdCardImportResult result) =>
+        // Waits: the report that follows offers the user this session, so the list must have it.
+        UiThread.Invoke(() => LoggingManager.Instance.AddImportedSession(result.Session, result.ReplacedSessions));
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.HandleImportFailure
     private SdCardFailure HandleImportFailure(Exception ex, string fileName, IStreamingDevice device)
     {
-        var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb);
+        var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb, IsOnPhone);
         // Only paint the card-wide SD panel for a DEVICE-WIDE failure (IsCardUnavailable) that is still
         // the selected device. A per-file failure (empty file, one corrupt file, a momentary stall) is
         // surfaced by the import summary dialog instead — painting the card-wide Error panel for it
@@ -1715,107 +1883,6 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// What a finished import has to say, in the terms every surface reports it in. Built once and
-    /// handed to <see cref="ReportImportOutcome"/>, which puts it on both of them.
-    /// </summary>
-    /// <param name="Title">Dialog caption on the desktop head; not shown by the inline notice,
-    /// which gets its register from <paramref name="IsFailure"/> instead.</param>
-    /// <param name="Message">The sentence(s) the user reads, identical on both heads.</param>
-    /// <param name="IsFailure">Whether this reports an import that failed.</param>
-    /// <param name="IsExport">Whether this reports a CSV export (#334) rather than an import.</param>
-    internal sealed record ImportOutcome(string Title, string Message, bool IsFailure, bool IsExport = false);
-
-    /// <summary>
-    /// Words the outcome of one import that did not throw: a persisted session, or a run that
-    /// produced no finished session at all.
-    /// </summary>
-    /// <remarks>
-    /// Pure and <c>static</c> so the wording can be asserted without a device, a dialog or a
-    /// dispatcher. That matters more than it looks: the persisted branch is unreachable from a
-    /// unit test driving the view model, because <c>AddImportedSession</c> reaches
-    /// <c>LoggingManager.Instance</c> through <c>Dispatcher.UIThread.Invoke</c> and this test
-    /// project builds no Avalonia lifetime (see <c>DeviceLogsImportBatchTests</c>' remarks). Split
-    /// out here, the success sentence is testable; left inline in the command, it was not.
-    /// </remarks>
-    internal static ImportOutcome DescribeImport(string fileName, SdCardImportResult result)
-    {
-        string message;
-        if (result.SessionPersisted)
-        {
-            // Says what landed, not just that something did. A bare "Successfully imported" left
-            // the user with no way to tell a full log from one truncated to a handful of samples,
-            // and on mobile this sentence is the ONLY confirmation an import ever produced
-            // (issue #521) — the desktop head at least writes a row to its session list in view.
-            var action = result.HasIncompleteData ? "Partially imported" : "Imported";
-            message = $"{action} {fileName} — {result.SamplesImported:N0} " +
-                      $"{(result.SamplesImported == 1 ? "sample" : "samples")}";
-
-            // Says what the count counts: one sample per channel per time point (#777).
-            message += result.ChannelCount > 0
-                ? $" from {result.ChannelCount} {(result.ChannelCount == 1 ? "channel" : "channels")}."
-                : ".";
-
-            // A persisted session can still owe the user a word — readings that were NaN
-            // and had to be left out of an otherwise good import (#412).
-            if (result.OutcomeGuidance.Length > 0)
-            {
-                message += $"\n\n{result.OutcomeGuidance}";
-            }
-        }
-        else
-        {
-            // Nothing threw, but no finished session came of it — an empty log, or samples
-            // that could not be recorded as a completed session. The importer says which;
-            // reporting a successful import here would name a session that is not there, or
-            // is there flagged as incomplete.
-            message = $"{fileName}: {result.OutcomeGuidance}";
-        }
-
-        message += DescribeIncompleteData(result);
-        var timestampWarning = result.TimestampQuality.BuildUserWarning();
-        if (timestampWarning != null)
-        {
-            message += $"\n\nWarning: {timestampWarning}";
-        }
-
-        // Not IsFailure even when no session was persisted: nothing went wrong with the device or
-        // the app, the log simply had nothing in it. Painting it red would have a card of empty
-        // logs — what an interrupted recording leaves behind — read as a card of errors.
-        var title = result.HasIncompleteData
-            ? result.SessionPersisted ? "Partial Import" : "Incomplete Recording"
-            : "Import Complete";
-        return new ImportOutcome(title, message, IsFailure: false);
-    }
-
-    private static string DescribeIncompleteData(SdCardImportResult result)
-    {
-        if (!result.HasIncompleteData)
-        {
-            return string.Empty;
-        }
-
-        var warning = result.TruncatedFinalRow
-            ? "The recording ends partway through its final set of readings. That incomplete set was left out. "
-            : string.Empty;
-        if (result.RowsSkipped > 0)
-        {
-            warning += result.RowsSkipped == 1
-                ? "1 row could not be read and was left out. "
-                : $"{result.RowsSkipped:N0} rows could not be read and were left out. ";
-        }
-
-        return $"\n\n{warning}Keep the original file.";
-    }
-
-    /// <summary>
-    /// Words an import that threw, from the failure <see cref="SdCardFailureClassifier"/> already
-    /// classified. The sentence is <see cref="SdCardFailure.Guidance"/>, unchanged — this method
-    /// composes nothing of its own beyond naming the file.
-    /// </summary>
-    internal static ImportOutcome DescribeImportFailure(string fileName, SdCardFailure failure) =>
-        new("Import Failed", $"Could not import {fileName}.\n\n{failure.Guidance}", IsFailure: true);
-
-    /// <summary>
     /// Puts one outcome on every surface this view model has: the inline notice both heads can
     /// bind, and the modal dialog only the desktop head can show.
     /// </summary>
@@ -1829,14 +1896,17 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// <param name="showDialog">False when another dialog already reports the same event (#890).</param>
     /// <param name="importedSession">The session the import made, which both surfaces then offer to
     /// open (#1214); null when there is none to open.</param>
+    /// <param name="savedPath">The full path of the CSV that an export wrote, which the desktop dialog
+    /// then offers to show in its folder (#1318); null when there is none.</param>
     internal async Task ReportImportOutcome(
-        ImportOutcome outcome, bool showDialog = true, LoggingSession? importedSession = null)
+        SdCardOutcome outcome, bool showDialog = true, LoggingSession? importedSession = null, string? savedPath = null)
     {
         // The flag before the message: HasImportOutcome — what the notice's visibility binds to —
         // changes with the message, so setting the message last means the notice is never shown for
         // an instant carrying the previous outcome's colour and heading.
+        ImportOutcomeTitle = outcome.Title;
+        ImportOutcomeIsWarning = outcome.IsWarning || outcome.IsCancelled;
         ImportOutcomeIsFailure = outcome.IsFailure;
-        ImportOutcomeIsExport = outcome.IsExport;
         ImportedSession = importedSession;
         ImportOutcomeMessage = outcome.Message;
 
@@ -1845,9 +1915,21 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (savedPath is not null)
+        {
+            if (await _messageBoxService.ShowWithActionAsync(
+                    outcome.Message, outcome.Title, OpenFolderLabel, MessageBoxImage.Information) == MessageBoxResult.Yes)
+            {
+                ShowInFileManager(savedPath);
+            }
+
+            return;
+        }
+
         if (importedSession is null)
         {
-            await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK);
+            await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK,
+                outcome.IsWarning ? MessageBoxImage.Warning : MessageBoxImage.Information);
             return;
         }
 
@@ -1880,128 +1962,23 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private void ClearImportOutcome()
     {
         ImportOutcomeMessage = string.Empty;
+        ImportOutcomeTitle = string.Empty;
+        ImportOutcomeIsWarning = false;
         ImportOutcomeIsFailure = false;
-        ImportOutcomeIsExport = false;
         ImportedSession = null;
     }
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.ShowMessage
     // MahApps ShowMessageAsync on the MetroWindow → IMessageBoxService (dialog_service
     // mechanism); MessageDialogStyle.Affirmative maps to MessageBoxButton.OK.
-    private async Task ShowMessage(string title, string message, MessageBoxButton button)
+    private async Task ShowMessage(
+        string title, string message, MessageBoxButton button, MessageBoxImage icon = MessageBoxImage.Information)
     {
-        await _messageBoxService.ShowAsync(message, title, button, MessageBoxImage.Information);
+        await _messageBoxService.ShowAsync(message, title, button, icon);
     }
 
     private readonly IMessageBoxService _messageBoxService;
 
     /// <summary>Claimed by each import before it writes, so it never overlaps DELETE ALL (#682).</summary>
     private readonly SessionStoreGate _sessionStore;
-}
-
-/// <summary>
-/// What an "Import All" run did, in the terms its completion dialog reports. Accumulated as the
-/// batch runs and handed to <see cref="DeviceLogsViewModel.BuildImportAllSummary"/>, which is
-/// separated out so the wording can be unit-tested without a dialog or a device.
-/// </summary>
-// @port: Daqifi.Desktop.ViewModels.ImportAllOutcome
-internal sealed class ImportAllOutcome
-{
-    private readonly List<string> _skippedFiles = [];
-    private readonly List<string> _skipGuidance = [];
-    private readonly List<string> _notices = [];
-    private readonly List<(string Name, bool Truncated, int Skipped)> _partialFiles = [];
-
-    // Independent of whether any samples were recovered. A cut first row is also a skipped file.
-    public IReadOnlyList<(string Name, bool Truncated, int Skipped)> PartialFiles => _partialFiles;
-
-    public void RecordIncompleteData(string fileName, SdCardImportResult result)
-    {
-        if (result.HasIncompleteData)
-        {
-            _partialFiles.Add((fileName, result.TruncatedFinalRow, result.RowsSkipped));
-        }
-    }
-
-    /// <summary>How many files the batch started with.</summary>
-    // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.TotalCount
-    public int TotalCount { get; init; }
-
-    /// <summary>How many files imported successfully.</summary>
-    // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.ImportedCount
-    public int ImportedCount { get; set; }
-
-    /// <summary>How many imported sessions carried at least one substituted timestamp.</summary>
-    // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.TimestampWarningCount
-    public int TimestampWarningCount { get; set; }
-
-    /// <summary>
-    /// Files that failed for a reason that may be specific to them, in list order. The batch
-    /// carried on past each of these, and the user can still retry them individually.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.SkippedFiles
-    public IReadOnlyList<string> SkippedFiles => _skippedFiles;
-
-    /// <summary>
-    /// The distinct guidance sentences the skipped files produced, in first-seen order. Deduped
-    /// so ten empty logs read out their advice once rather than ten times.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.SkipGuidance
-    public IReadOnlyList<string> SkipGuidance => _skipGuidance;
-
-    /// <summary>
-    /// Things that need saying about files that DID import, in first-seen order and deduped.
-    /// Downstream addition: a log some of whose readings were NaN imports fine and still owes the
-    /// user a word (#412), which is neither a skip nor a silence.
-    /// </summary>
-    public IReadOnlyList<string> Notices => _notices;
-
-    /// <summary>Records a note about a file that imported successfully.</summary>
-    /// <param name="notice">What the user should know. Deduped, so it must carry no file name.</param>
-    public void RecordNotice(string notice)
-    {
-        if (!_notices.Contains(notice))
-        {
-            _notices.Add(notice);
-        }
-    }
-
-    /// <summary>
-    /// The card-wide failure that ended the batch early, or <c>null</c> if it ran to completion.
-    /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.AbortingFailure
-    public SdCardFailure? AbortingFailure { get; set; }
-
-    /// <summary>The file the batch stopped at, set with <see cref="AbortingFailure"/>.</summary>
-    // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.AbortedOnFile
-    public string? AbortedOnFile { get; set; }
-
-    /// <summary>
-    /// True when the batch stopped because the device went away mid-run. Port-only: this app
-    /// re-checks <c>IDevice.IsConnected</c> on every iteration, which upstream does not, and a
-    /// batch cut short that way has no failing file to name.
-    /// </summary>
-    public bool DisconnectedMidBatch { get; set; }
-
-    /// <summary>True when the user stopped the batch with the overlay's Cancel (#1252).</summary>
-    public bool Cancelled { get; set; }
-
-    /// <summary>True when that cancel stopped a download, after which the board can need a reconnect.</summary>
-    public bool CancelledDuringDownload { get; set; }
-
-    /// <summary>
-    /// Records a file the batch skipped and carried on past.
-    /// </summary>
-    /// <param name="fileName">The file that failed.</param>
-    /// <param name="guidance">What the user should do about it.</param>
-    // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.RecordSkip
-    public void RecordSkip(string fileName, string guidance)
-    {
-        _skippedFiles.Add(fileName);
-
-        if (!_skipGuidance.Contains(guidance))
-        {
-            _skipGuidance.Add(guidance);
-        }
-    }
 }

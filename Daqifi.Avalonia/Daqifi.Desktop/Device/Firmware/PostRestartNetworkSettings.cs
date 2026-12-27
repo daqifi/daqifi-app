@@ -11,7 +11,8 @@ namespace Daqifi.Desktop.Device.Firmware;
 /// reply did not state, not a value of "none".
 /// </summary>
 /// <param name="Mode">The WiFi mode, or null when the reply had no valid mode.</param>
-/// <param name="Ssid">The SSID, or null when the reply had no SSID.</param>
+/// <param name="Ssid">The SSID as the device reports it, or null when the reply had no SSID. A space at its
+/// start or end is a part of the name.</param>
 /// <param name="SecurityType">
 /// The security type. Never null in a value that <see cref="PostRestartNetworkSettings.FromStatus"/>
 /// makes: a full status that has no security field means an open network (see there).
@@ -149,7 +150,7 @@ public static class PostRestartNetworkSettings
             (uint)WifiMode.SelfHosted => WifiMode.SelfHosted,
             _ => null,
         };
-        var ssid = string.IsNullOrWhiteSpace(message.Ssid) ? null : message.Ssid.Trim();
+        var ssid = string.IsNullOrWhiteSpace(message.Ssid) ? null : message.Ssid;
 
         // A reply with neither a mode nor an SSID has no WiFi section to read: its absent security
         // field then says nothing about the network.

@@ -32,14 +32,14 @@ namespace Daqifi.Avalonia.Tests;
 /// handle when it is disposed, so a temp directory can be deleted without dropping a pool first.
 /// Pooling buys a test nothing — every database here is a throwaway file used by one test.</para>
 ///
-/// <para>The one exception is deliberate and already contained. <c>DeviceRefusalCrashTests</c> does
-/// not build a connection string at all — it stands the real app host up with
-/// <c>App.InitializeMobile()</c> and uses the <c>IDbContextFactory</c> that registers, which is
+/// <para>The one exception is deliberate and already contained. The classes of
+/// <c>AppHostCollection</c> do not build a connection string at all — they stand the real app host up
+/// with <c>App.InitializeMobile()</c> and use the <c>IDbContextFactory</c> that registers, which is
 /// production's own pooled <c>Data source=</c> (<c>App.cs</c>). Those connections stay pooled
-/// because they are the shipping app's, so that class remains exposed to the window described
-/// above; <c>AppHostCollection</c>'s <c>DisableParallelization</c> is what keeps it out of the way,
-/// and it is scoped to exactly that one class. Do not "simplify" it away — <c>App.ServiceProvider</c>
-/// is static, so an app host cannot be made per-test.</para>
+/// because they are the shipping app's, so those classes remain exposed to the window described
+/// above; <c>AppHostCollection</c>'s <c>DisableParallelization</c> is what keeps them out of the way.
+/// Do not "simplify" it away — <c>App.ServiceProvider</c> is static, so an app host cannot be made
+/// per-test.</para>
 ///
 /// <para>Two different things hold this, because one check cannot reach both.
 /// <c>TestDatabasePoolingTests</c> pins THIS CLASS — that what it hands out is actually unpooled,
@@ -80,6 +80,30 @@ internal static class TestDatabase
     /// </summary>
     internal static DbContextOptions<LoggingContext> Options(SqliteConnection connection) =>
         new DbContextOptionsBuilder<LoggingContext>().UseSqlite(connection).Options;
+
+    /// <summary>
+    /// The same session with the identity of the row that the database holds at its ID, as a session
+    /// that the list loaded has. The plot opens no other (<c>SessionDataRepository.IsStillStored</c>).
+    /// </summary>
+    internal static LoggingSession AsStored(this LoggingSession session, string databasePath)
+    {
+        using var context = Contexts(databasePath).CreateDbContext();
+        session.RecordingId = context.Sessions.Where(s => s.ID == session.ID).Select(s => s.RecordingId).SingleOrDefault();
+        return session;
+    }
+
+    /// <summary>
+    /// The registration that another running window holds (<see cref="DatabaseMigrator.RegisterWindow"/>).
+    /// A process holds only one of its own, so this adds the file, as another process does. Dispose it
+    /// as the end of that window.
+    /// </summary>
+    internal static FileStream RegisterAsAnotherWindow(string databasePath)
+    {
+        var directory = DatabaseMigrator.WindowLocksDirectory(databasePath);
+        Directory.CreateDirectory(directory);
+        return new FileStream(Path.Combine(directory, Guid.NewGuid().ToString("N") + ".lock"),
+            FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, bufferSize: 1, FileOptions.DeleteOnClose);
+    }
 
     private sealed class TestContextFactory(string databasePath) : IDbContextFactory<LoggingContext>
     {

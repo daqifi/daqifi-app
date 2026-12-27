@@ -29,9 +29,9 @@ public partial class DeviceLegendGroup : ObservableObject
     // Replaces the upstream TruncatedSerialNo ("...4104", the decimal serial's tail).
     public string DeviceLabel { get; }
 
-    /// <summary>The serial in the hex form the app shows, for the header's tooltip.</summary>
+    /// <summary>The serial in the hex form the app shows, for the header's tooltip. Null, so no tooltip, when it is not known.</summary>
     // Downstream-only (issue #836).
-    public string SerialDisplay => DeviceSerials.ToDisplay(DeviceSerialNo);
+    public string? SerialDisplay => DeviceSerials.NamesADevice(DeviceSerialNo) ? DeviceSerials.ToDisplay(DeviceSerialNo) : null;
 
     /// <summary>
     /// Configured sampling frequency in Hz for this device, captured at log start.

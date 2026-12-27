@@ -202,7 +202,7 @@ public sealed class LiveGraphEmptyStateActionTests : IDisposable
     {
         Assert.Equal(["SwitchMode(StreamToApp)", "InitializeStreaming"], device.Commands);
         Assert.False(_viewModel.IsLogToDeviceMode);
-        Assert.Equal(DaqifiViewModel.StreamToAppMode, _viewModel.SelectedLoggingMode);
+        Assert.Equal(LoggingDevices.StreamToAppMode, _viewModel.SelectedLoggingMode);
         Assert.Equal(LoggingMode.Stream, LoggingManager.Instance.CurrentMode);
         Assert.True(_viewModel.IsLogging);
         Assert.True(LoggingManager.Instance.Active);

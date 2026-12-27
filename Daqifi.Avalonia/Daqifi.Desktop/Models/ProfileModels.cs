@@ -43,12 +43,14 @@ public partial class Profile : ObservableObject
 /// <summary>A device that a profile activation configured, and the rate and inputs it gave the device.</summary>
 /// <param name="Device">The device object the activation configured.</param>
 /// <param name="SamplingFrequency">The rate it set.</param>
-/// <param name="Inputs">The channels it turned on, by channel type and input number.</param>
+/// <param name="Inputs">
+/// The channels it turned on, by channel type and input number, with the settings it gave each.
+/// </param>
 // Downstream-only: no upstream counterpart.
 internal sealed record ActivatedDevice(
     Daqifi.Desktop.Device.IStreamingDevice Device,
     int SamplingFrequency,
-    IReadOnlyList<(string Type, int Index)> Inputs);
+    IReadOnlyList<(string Type, int Index, ChannelUserSettings? Settings)> Inputs);
 
 // @port: Daqifi.Desktop.Models.ProfileDevice
 public partial class ProfileDevice : ObservableObject
@@ -76,13 +78,25 @@ public partial class ProfileDevice : ObservableObject
     private string deviceSerialNo;
 
     /// <summary>
-    /// The label the profile editor shows for this entry ("Nyquist 1 E898"), the rule the other
-    /// screens use (<see cref="Daqifi.Desktop.Device.DeviceLabels.ForStored"/>, issue #836). The
-    /// stored part number gives the type; an entry without one uses its stored device name.
+    /// The label the profile editor shows for this entry, the rule the other screens use:
+    /// <see cref="FriendlyName"/>, else "Nyquist 1 E898"
+    /// (<see cref="Daqifi.Desktop.Device.DeviceLabels.ForStored"/>, issue #836). The stored part
+    /// number gives the type; an entry without one uses its stored device name.
     /// </summary>
     // Downstream-only: no upstream counterpart.
-    public string DeviceLabel => Daqifi.Desktop.Device.DeviceLabels.ForStored(
-        string.IsNullOrWhiteSpace(DevicePartName) ? DeviceName : DevicePartName, DeviceSerialNo);
+    public string DeviceLabel => string.IsNullOrWhiteSpace(FriendlyName)
+        ? Daqifi.Desktop.Device.DeviceLabels.ForStored(
+            string.IsNullOrWhiteSpace(DevicePartName) ? DeviceName : DevicePartName, DeviceSerialNo)
+        : FriendlyName;
+
+    /// <summary>
+    /// The name the owner gave the board, or blank: it has none, or the profile was saved before
+    /// the name was stored (issue #1415). The board can be away, so the profile keeps it.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DeviceLabel))]
+    private string? friendlyName;
     [ObservableProperty]
     private string macAddress;
     [ObservableProperty]
@@ -155,12 +169,14 @@ public partial class ProfileDevice : ObservableObject
 
     /// <summary>
     /// The FREQ box in the profile editor (issue #798): <see cref="SamplingFrequency"/>, held to
-    /// 1 Hz .. <see cref="MaxSamplingFrequency"/>, so it takes any exact rate the slider range holds.
+    /// <see cref="MaxSamplingFrequency"/>, so it takes any exact rate the slider range holds. A number
+    /// below 1 Hz is refused.
     /// </summary>
     /// <remarks>
     /// The box does not raise the ceiling; a matched connected board does, see
-    /// <see cref="MaxSamplingFrequency"/>. A held value is announced, so the box shows the rate
-    /// the profile keeps, not the number that was typed.
+    /// <see cref="MaxSamplingFrequency"/>. When the user leaves the box, it shows the rate
+    /// the profile keeps, not the number that was typed
+    /// (<see cref="Daqifi.Avalonia.Views.KeptNumber"/>).
     /// </remarks>
     // Downstream-only: no upstream counterpart.
     public int SamplingFrequencyInput
@@ -168,7 +184,7 @@ public partial class ProfileDevice : ObservableObject
         get => SamplingFrequency;
         set
         {
-            var held = Math.Clamp(value, 1, MaxSamplingFrequency);
+            var held = value < 1 ? SamplingFrequency : Math.Min(value, MaxSamplingFrequency);
             if (held == SamplingFrequency)
             {
                 OnPropertyChanged();
@@ -245,4 +261,12 @@ public partial class ProfileChannel : ObservableObject
     // Downstream-only: upstream profiles hold only the name and the type.
     [ObservableProperty]
     private int? index;
+
+    /// <summary>
+    /// The name, scaling and colour the channel had when the profile was saved, which activation
+    /// gives back (issue #999). <see langword="null"/> in a profile saved before they were stored:
+    /// activation then leaves those settings of the channel as they are.
+    /// </summary>
+    // Downstream-only: upstream profiles do not hold them.
+    public ChannelUserSettings? Settings { get; init; }
 }

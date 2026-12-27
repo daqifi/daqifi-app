@@ -39,12 +39,6 @@ public class StreamingFrequencyRangeTests
         /// reaches it the way the real subclasses do rather than through reflection.
         /// </summary>
         public void Sync(DaqifiDevice coreDevice) => SyncFromCoreDevice(coreDevice);
-
-        /// <summary>
-        /// The re-clamp both acquisition paths run immediately before handing the rate to Core.
-        /// Reached the same way the base class's own subclasses reach it.
-        /// </summary>
-        public void ClampForHandoff() => ClampRateToAdvertisedCeiling();
     }
 
     private static TestDevice DeviceAdvertising(int maxSamplingRate)
@@ -194,16 +188,40 @@ public class StreamingFrequencyRangeTests
         Assert.Equal(50, device.StreamingFrequency);
     }
 
-    [Fact]
-    public void Storing_a_new_rate_still_raises_PropertyChanged()
+    /// <summary>
+    /// The drawer shows the rate that was set, and the RATE chip the rate the device runs at. A new
+    /// rate changes both while the device is idle, and only the first while it streams.
+    /// </summary>
+    [Theory]
+    [InlineData(false, 250, new[] { "StreamingFrequency", "RunningStreamingFrequency" })]
+    [InlineData(true, 250, new[] { "StreamingFrequency" })]
+    [InlineData(false, 5000, new[] { "StreamingFrequency", "RunningStreamingFrequency" })]   // lowered to 1000
+    [InlineData(false, AbstractStreamingDevice.DefaultStreamingFrequency, new string[0])]    // no change
+    public void A_new_rate_announces_what_it_changes(bool streaming, int rate, string[] announced)
     {
         var device = DeviceAdvertising(1000);
+        device.IsStreaming = streaming;
         var raised = new List<string?>();
         device.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
 
-        device.StreamingFrequency = 250;
+        device.StreamingFrequency = rate;
 
-        Assert.Contains(nameof(AbstractStreamingDevice.StreamingFrequency), raised);
+        Assert.Equal(announced, raised);
+    }
+
+    /// <summary>A rate that a new, lower ceiling corrects is announced as one that the user sets.</summary>
+    [Fact]
+    public void A_ceiling_that_lowers_the_rate_announces_the_rate()
+    {
+        var device = DeviceAdvertising(22000);
+        device.StreamingFrequency = 5000;
+        device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
+        var raised = new List<string?>();
+        device.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        device.Rate.HoldToCeiling();
+
+        Assert.Equal(["StreamingFrequency", "RunningStreamingFrequency"], raised);
     }
 
     // ---- A ceiling that moves under a rate already chosen ---------------------------------
@@ -256,7 +274,7 @@ public class StreamingFrequencyRangeTests
         // besides. Acquisition starting in that window must not hand Core the old rate.
         device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
 
-        device.ClampForHandoff();
+        device.Rate.HoldToCeiling();
 
         Assert.Equal(1000, device.StreamingFrequency);
 
@@ -272,7 +290,7 @@ public class StreamingFrequencyRangeTests
         var device = DeviceAdvertising(1000);
         device.StreamingFrequency = 250;
 
-        device.ClampForHandoff();
+        device.Rate.HoldToCeiling();
 
         Assert.Equal(250, device.StreamingFrequency);
     }

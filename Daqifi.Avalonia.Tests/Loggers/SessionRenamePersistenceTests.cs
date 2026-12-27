@@ -48,9 +48,9 @@ public sealed class SessionRenamePersistenceTests : IDisposable
     [Fact]
     public async Task A_typed_name_reaches_the_sessions_row()
     {
-        SeedSession();
+        var session = SeedSession();
 
-        await Manager().PersistSessionNameAsync(SessionId, "Bench run 3");
+        await Manager().PersistSessionNameAsync(session, "Bench run 3");
 
         Assert.Equal("Bench run 3", StoredName());
     }
@@ -74,9 +74,9 @@ public sealed class SessionRenamePersistenceTests : IDisposable
     [InlineData("   ")]
     public async Task Clearing_the_box_stores_a_blank_name_and_the_row_reloads_as_the_default_label(string? cleared)
     {
-        SeedSession();
+        var session = SeedSession();
 
-        await Manager().PersistSessionNameAsync(SessionId, cleared);
+        await Manager().PersistSessionNameAsync(session, cleared);
 
         Assert.Equal(string.Empty, StoredName());
 
@@ -95,7 +95,7 @@ public sealed class SessionRenamePersistenceTests : IDisposable
     [Fact]
     public async Task A_write_that_cannot_reach_the_database_still_surfaces_to_the_caller()
     {
-        SeedSession();
+        var session = SeedSession();
 
         // What a half-finished "Delete All" leaves at the same path: a valid, table-less database
         // (the shape DeleteAllSessionsRecoveryTests uses for the same purpose).
@@ -103,7 +103,7 @@ public sealed class SessionRenamePersistenceTests : IDisposable
         File.WriteAllBytes(DatabasePath, []);
 
         await Assert.ThrowsAnyAsync<SqliteException>(
-            () => Manager().PersistSessionNameAsync(SessionId, "Bench run 3"));
+            () => Manager().PersistSessionNameAsync(session, "Bench run 3"));
     }
 
     /// <summary>
@@ -116,7 +116,7 @@ public sealed class SessionRenamePersistenceTests : IDisposable
     {
         SeedSession();
 
-        await Manager().PersistSessionNameAsync(SessionId + 99, "Ghost");
+        await Manager().PersistSessionNameAsync(new LoggingSession(SessionId + 99, "Gone"), "Ghost");
 
         Assert.Equal(SeededName, StoredName());
         Assert.Equal(1L, ScalarLong("SELECT COUNT(*) FROM Sessions"));
@@ -130,12 +130,12 @@ public sealed class SessionRenamePersistenceTests : IDisposable
     [Fact]
     public async Task A_cancelled_write_leaves_the_row_alone()
     {
-        SeedSession();
+        var session = SeedSession();
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => Manager().PersistSessionNameAsync(SessionId, "Superseded", cancelled.Token));
+            () => Manager().PersistSessionNameAsync(session, "Superseded", cancelled.Token));
 
         Assert.Equal(SeededName, StoredName());
     }
@@ -144,7 +144,8 @@ public sealed class SessionRenamePersistenceTests : IDisposable
 
     private LoggingManager Manager() => new(TestDatabase.Contexts(DatabasePath), ProfilePath);
 
-    private void SeedSession()
+    /// <summary>Stores a session, and returns it as the list holds it.</summary>
+    private LoggingSession SeedSession()
     {
         DatabaseMigrator.ApplyMigrations(TestDatabase.Contexts(DatabasePath), DatabasePath);
 
@@ -156,6 +157,9 @@ public sealed class SessionRenamePersistenceTests : IDisposable
         insert.Parameters.AddWithValue("$start", "2026-01-01 00:00:00");
         insert.Parameters.AddWithValue("$name", SeededName);
         insert.ExecuteNonQuery();
+
+        using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
+        return context.Sessions.Single(session => session.ID == SessionId);
     }
 
     /// <summary>

@@ -3,19 +3,17 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.Common.Loggers;
 using System.Globalization;
 using System.IO;
-using System.Xml;
-using System.Xml.Linq;
 using System.Collections.ObjectModel;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using CommunityToolkit.Mvvm.ComponentModel;
-using Avalonia.Threading;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.Logger;
@@ -26,24 +24,9 @@ public partial class LoggingManager : ObservableObject
     #region Private Variables
     // @port: Daqifi.Desktop.Logger.LoggingManager.Instance
     private readonly AppLogger AppLogger = AppLogger.Instance;
-    // Use the shared per-user data directory (AppDataPaths) so the profiles XML sits with the
-    // database and logs, in a location the process can always write, instead of upstream's
-    // admin-owned %ProgramData% file.
-    private static string ProfileAppDirectory = Daqifi.Desktop.Common.AppDataPaths.DataDirectory;
-    // Path.Combine, not upstream's `ProfileAppDirectory + "\\..."` — see the same fix in
-    // DaqifiSettings. On macOS/Linux the backslash is a legal filename character, so the
-    // concatenation silently writes `DAQiFi\DAQifiProfilesConfiguration.xml` beside the data
-    // directory rather than inside it. Identical result on Windows.
-    private static readonly string ProfileSettingsXmlPath = Path.Combine(ProfileAppDirectory, "DAQifiProfilesConfiguration.xml");
     private readonly IDbContextFactory<LoggingContext> _loggingContext;
-
-    /// <summary>
-    /// The profiles file, behind one object that owns reading it, writing it and recovering a
-    /// damaged one — see <see cref="ProfileXmlStore"/> for why (#184). Constructed with a path
-    /// rather than reading the static one itself, which is what lets a test point it at a
-    /// throwaway directory instead of the developer's real profiles.
-    /// </summary>
-    private readonly ProfileXmlStore _profileStore;
+    private readonly ConnectionManager _connectionManager;
+    private readonly ProfileLibrary _profiles;
 
     /// <summary>
     /// Serializes writers of <see cref="SubscribedChannels"/>. Readers never take it -- they read a
@@ -220,6 +203,15 @@ public partial class LoggingManager : ObservableObject
             // a session opened later in the run records the names the plot already shows.
             FixRecordedNames(SubscribedChannels);
 
+            // Before the session opens: a frame that arrives while only some channels are connected
+            // starts with no session open, so no part of it is saved (#1455). A start whose session
+            // fails leaves the channels connected; HandleChannelUpdate's own
+            // _hasActiveApplicationSession guard is what keeps samples out of the database.
+            foreach (var channel in SubscribedChannels.ToList())
+            {
+                channel.OnChannelUpdated += HandleChannelUpdate;
+            }
+
             if (IsPreview)
             {
                 // A preview opens no session, so nothing can fail here.
@@ -228,14 +220,6 @@ public partial class LoggingManager : ObservableObject
             else
             {
                 OpenApplicationSession();
-            }
-
-            // Resubscribe channels. Reached whether or not the session was created, so a failed
-            // start leaves the channel wiring exactly as it found it; HandleChannelUpdate's own
-            // _hasActiveApplicationSession guard is what keeps samples out of the database.
-            foreach (var channel in SubscribedChannels.ToList())
-            {
-                channel.OnChannelUpdated += HandleChannelUpdate;
             }
         }
     }
@@ -284,6 +268,9 @@ public partial class LoggingManager : ObservableObject
             {
                 channel.HoldScaling();
             }
+
+            _gaps = new RecordingGaps();
+            _gaps.Add(_recordedChannels);
         }
 
         lock (_sessionGate)
@@ -296,6 +283,9 @@ public partial class LoggingManager : ObservableObject
 
     /// <summary>The channels whose scaling the open session holds. Empty when no session is open.</summary>
     private IReadOnlyList<IChannel> _recordedChannels = [];
+
+    /// <summary>The gaps in the streams of the open session's devices (#662), or null when no session is open.</summary>
+    private RecordingGaps? _gaps;
 
     /// <summary>
     /// What to tell the user when a recording opens with scaling on for a channel whose expression
@@ -338,15 +328,16 @@ public partial class LoggingManager : ObservableObject
         }
 
         _recordedChannels = [];
+        var gaps = _gaps?.Count();
+        _gaps = null;
 
         if (hadSession && Session != null)
         {
+            // First: a crash after the stop did not cut the recording (#1181).
+            RecordingMarker.Release(Session.RecordingId);
             if (hadSamples)
             {
-                if (!LoggingSessions.Any(s => s.ID == Session.ID))
-                {
-                    LoggingSessions.Add(Session);
-                }
+                ListNewRecording(Session);
 
                 // Finalize the session by recording its sample count so the
                 // list view never has to count rows. Runs on a background
@@ -360,7 +351,7 @@ public partial class LoggingManager : ObservableObject
                 {
                     try
                     {
-                        return PersistSessionSampleCount(sessionToFinalize);
+                        return PersistSessionSampleCount(sessionToFinalize, gaps);
                     }
                     finally
                     {
@@ -370,7 +361,7 @@ public partial class LoggingManager : ObservableObject
             }
             else
             {
-                DeleteLoggingSessionIfPresent(Session.ID);
+                DeleteLoggingSessionIfPresent(Session);
             }
         }
     }
@@ -416,8 +407,15 @@ public partial class LoggingManager : ObservableObject
     /// without setting them. A session row saved before its run starts takes its channel names from
     /// here, because the start fixes the names only after the row is saved (#1003).
     /// </summary>
-    internal static Dictionary<IChannel, string> RecordedNamesFor(IEnumerable<IChannel> channels)
+    /// <param name="channels">The channels of the recording.</param>
+    /// <param name="nameOf">
+    /// The name to use for a channel, or null for the name it has now. A caller that copied the names
+    /// earlier gives them here, so a rename since then has no effect (#1355).
+    /// </param>
+    internal static Dictionary<IChannel, string> RecordedNamesFor(
+        IEnumerable<IChannel> channels, Func<IChannel, string>? nameOf = null)
     {
+        nameOf ??= channel => channel.Name;
         var names = new Dictionary<IChannel, string>(ReferenceEqualityComparer.Instance);
         foreach (var device in channels.GroupBy(c => c.DeviceSerialNo ?? string.Empty, StringComparer.OrdinalIgnoreCase))
         {
@@ -425,7 +423,12 @@ public partial class LoggingManager : ObservableObject
             foreach (var channel in device.OrderBy(c => c.Type).ThenBy(c => c.Index))
             {
                 var label = channel.PhysicalName;
-                var name = string.IsNullOrWhiteSpace(channel.Name) ? label : channel.Name;
+                var name = nameOf(channel);
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    name = label;
+                }
+
                 var unique = name;
                 if (!taken.Add(unique))
                 {
@@ -476,7 +479,7 @@ public partial class LoggingManager : ObservableObject
             // A channel was renamed, added or removed, or its scaling changed, while the row was
             // saved, so its channel list does not describe the samples (#1003, #1276). This start
             // saves its own row.
-            DeleteLoggingSessionIfPresent(prepared.ID);
+            DeleteLoggingSessionIfPresent(prepared);
             row = null;
         }
 
@@ -569,7 +572,7 @@ public partial class LoggingManager : ObservableObject
     {
         if (Interlocked.Exchange(ref _preparedSessionRow, null)?.Session is { } unused)
         {
-            DeleteLoggingSessionIfPresent(unused.ID);
+            DeleteLoggingSessionIfPresent(unused);
         }
     }
 
@@ -580,7 +583,7 @@ public partial class LoggingManager : ObservableObject
     /// <remarks>
     /// The session row is saved before any device starts, so that the first sample has a session.
     /// But each device lowers its rate during its start to what its enabled channels can sustain
-    /// (<c>AbstractStreamingDevice.HoldRateToCurrentConfigurationCap</c>), so the row held the rate
+    /// (<c>StreamRate.PrepareStart</c>), so the row held the rate
     /// the user asked for: 22000 Hz for a recording made at 3518 Hz. Logged Data shows the stored
     /// rate. Only a rate that changed is written. Runs on any thread, and never throws: the
     /// recording goes on with the first rate if the write fails.
@@ -613,7 +616,8 @@ public partial class LoggingManager : ObservableObject
 
                 var rate = device.RunningStreamingFrequency;
                 context.SessionDeviceMetadata
-                    .Where(m => m.LoggingSessionID == session.ID && m.DeviceSerialNo == metadata.DeviceSerialNo)
+                    .Where(m => m.LoggingSessionID == session.ID && m.DeviceSerialNo == metadata.DeviceSerialNo
+                                && context.Sessions.Any(s => s.ID == session.ID && s.RecordingId == session.RecordingId))
                     .ExecuteUpdate(setters => setters.SetProperty(m => m.SamplingFrequencyHz, rate));
                 metadata.SamplingFrequencyHz = rate;
             }
@@ -636,7 +640,8 @@ public partial class LoggingManager : ObservableObject
             {
                 // Shared with SdCardSessionImporter — see SessionIdAllocator for why the ID has to
                 // clear all three related tables and not just Sessions.
-                var newId = SessionIdAllocator.NextSessionId(context);
+                var newId = DeletedRecordings.NextRecordingId(
+                    context.Database.GetDbConnection(), SessionIdAllocator.NextSessionId(context));
                 // "Session 1", "Session 2" …, not the ID: the first ID is 0 and an SD import takes
                 // IDs too (issue #836).
                 var name = DefaultSessionName.Next(context);
@@ -644,7 +649,7 @@ public partial class LoggingManager : ObservableObject
                 // A fresh object, assigned to Session only once it is saved (#519). Adding the
                 // previous run's object instead would attach that run's metadata, which collides
                 // with this run's when a stopped-empty run's ID is reused.
-                var session = new LoggingSession(newId, name);
+                var session = new LoggingSession(newId, name) { UtcOffsetMinutes = LoggingSession.ToOffsetMinutes(DateTimeOffset.Now.Offset) };
                 // Before the save, so the backfill cannot see the row before it knows the row is ours.
                 _recordingsCreatedHere.TryAdd(session.RecordingId!.Value, 0);
                 context.Sessions.Add(session);
@@ -684,6 +689,7 @@ public partial class LoggingManager : ObservableObject
                 }
 
                 context.SaveChanges();
+                RecordingMarker.Hold(context.Database.GetDbConnection().DataSource, session.RecordingId.Value);
 
                 return new SessionRow(session, null, channels);
             }
@@ -729,11 +735,6 @@ public partial class LoggingManager : ObservableObject
     private int _sessionsBeingSaved;
 
     /// <summary>
-    /// True after logging stops until the session is fully saved: its buffered samples written and
-    /// its sample count recorded, both of which run in the background. An app update waits on this,
-    /// since restarting would lose that data (#503).
-    /// </summary>
-    /// <summary>
     /// The background save of the last session a stop closed with samples: it completes with the
     /// sample count committed to the database, or with null when the save could not be confirmed
     /// (the writer still held samples after its wait, or the count failed). The connection-lost
@@ -748,19 +749,31 @@ public partial class LoggingManager : ObservableObject
     /// </summary>
     internal TimeSpan SessionSaveWait { get; set; } = TimeSpan.FromSeconds(10);
 
-    public bool IsSavingSession =>
-        Volatile.Read(ref _sessionsBeingSaved) > 0
-        || Loggers?.OfType<DatabaseLogger>().Any(l => l.HasUnsavedSamples) == true;
+    /// <summary>How a session save puts its result on the UI thread.</summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
 
-    // Chains to the constructor below rather than repeating its body. That also keeps this file's
-    // warning count where it was: CS8618 is reported once per constructor that does NOT chain, so
-    // adding a second independent one would have duplicated the two _session/_selectedProfile
-    // warnings this type already carries.
-    //
-    // The app's instance reads the profiles file here, once per process, on every head (#544).
-    // The read used to sit in DaqifiViewModel's startup, which only the desktop MainWindow
-    // constructs, so Android and iOS never read the file and showed 0 SAVED after every restart.
-    // The test constructor below does not read it: its callers drive the load themselves.
+    /// <summary>
+    /// True after logging stops until the session is fully saved: its buffered samples written and
+    /// its sample count recorded, both of which run in the background. An app update waits on this,
+    /// since restarting would lose that data (#503).
+    /// </summary>
+    public bool IsSavingSession =>
+        Volatile.Read(ref _sessionsBeingSaved) > 0 || HasUnsavedSamples;
+
+    /// <summary>
+    /// True while the app's manager records, or saves a recording that stopped. Does not make the
+    /// manager when nothing needed it yet, so the start-up can ask on any thread (#1039).
+    /// </summary>
+    internal static bool IsAppWritingSession =>
+        Volatile.Read(ref _instance) is { } app && (app.IsRecording || app.IsSavingSession);
+
+    /// <summary>True while samples are not in the database yet. They are lost if the process ends now.</summary>
+    internal bool HasUnsavedSamples =>
+        Loggers?.OfType<DatabaseLogger>().Any(l => l.HasUnsavedSamples) == true;
+
+    // The app's instance reads the profiles file here, once per process, on every head (#544). A view
+    // model must not do it: Android and iOS do not make the desktop's. The constructor below does not
+    // read the file: its callers, the tests, load it themselves.
     private LoggingManager()
         : this(App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>())
     {
@@ -782,12 +795,19 @@ public partial class LoggingManager : ObservableObject
     /// Profiles XML file to read and write. Defaults to the real one under the application data
     /// directory; a test passes a throwaway path so it never touches the developer's profiles.
     /// </param>
-    internal LoggingManager(IDbContextFactory<LoggingContext> loggingContext, string? profileSettingsPath = null)
+    /// <param name="connectionManager">
+    /// Holds the connected devices that a new session names; <see cref="ConnectionManager.Instance"/> when null.
+    /// </param>
+    internal LoggingManager(
+        IDbContextFactory<LoggingContext> loggingContext,
+        string? profileSettingsPath = null,
+        ConnectionManager? connectionManager = null)
     {
+        _connectionManager = connectionManager ?? ConnectionManager.Instance;
         Loggers = [];
         // _subscribedChannels starts empty via its field initializer; it has no setter (copy-on-write).
         _loggingContext = loggingContext;
-        _profileStore = new ProfileXmlStore(profileSettingsPath ?? ProfileSettingsXmlPath);
+        _profiles = new ProfileLibrary(profileSettingsPath ?? ProfileLibrary.DefaultFilePath);
     }
 
     public static LoggingManager Instance =>
@@ -796,311 +816,30 @@ public partial class LoggingManager : ObservableObject
     #endregion
 
     #region Profile Subscription
+    // ProfileLibrary has the profiles and their file. The panes and the import use them through here.
 
-    #region Profile feature Properties
+    /// <inheritdoc cref="ProfileLibrary.Profiles"/>
+    public ObservableCollection<Profile> SubscribedProfiles => _profiles.Profiles;
 
-    [ObservableProperty] private ObservableCollection<Profile> _subscribedProfiles = [];
+    /// <inheritdoc cref="ProfileLibrary.Add"/>
+    public bool SubscribeProfile(Profile profile) => _profiles.Add(profile);
 
-    [ObservableProperty]
-    private Profile _selectedProfile;
-    #endregion
-
-    // @port: Daqifi.Desktop.Logger.LoggingManager.SubscribeProfile
-    /// <summary>
-    /// Saves a profile and adds it to <see cref="SubscribedProfiles"/>.
-    /// </summary>
-    /// <returns><c>true</c> when the profile was written to disk.</returns>
-    /// <remarks>
-    /// Diverges from upstream, which returns void and adds to the collection unconditionally. That
-    /// is #184's silent data loss: <see cref="AddAndRemoveProfileXml"/> swallowed its own failure,
-    /// so a profile that had never been persisted still appeared in the pane, looked saved, and
-    /// was gone at the next launch.
-    /// </remarks>
-    public bool SubscribeProfile(Profile profile)
-    {
-        try
-        {
-            if (SubscribedProfiles.Contains(profile)) { return true; }
-
-            if (!AddAndRemoveProfileXml(profile, true))
-            {
-                return false;
-            }
-
-            SubscribedProfiles.Add(profile);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Error(ex, "Error Subscribe Profile");
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// The one-shot message telling the user that their profiles file was damaged and where it
-    /// went, or <c>null</c> when there is nothing to report. Surfaced by the Profiles pane, which
-    /// is where someone wondering what happened to their profiles is looking.
-    /// </summary>
-    public string? TakeProfileRecoveryNotice() => _profileStore.TakeQuarantineNotice();
-
-    // @port: Daqifi.Desktop.Logger.LoggingManager.UpdateProfileInXml
-    /// <summary>
-    /// Writes an edited profile back to the file.
-    /// </summary>
-    /// <returns><c>true</c> when the edit reached disk.</returns>
-    /// <remarks>
-    /// Upstream edits the existing element field by field and gives up when the profile is not in
-    /// the file. This replaces the element wholesale, and ADDS it when it is missing, for two
-    /// reasons. Upstream's version silently dropped every device edit whenever the element had no
-    /// <c>&lt;Devices&gt;</c> child, because <c>devicesElement?.RemoveAll()</c> and
-    /// <c>devicesElement?.Add(...)</c> both no-op on a null. And once a damaged file has been
-    /// quarantined the file is empty while the pane still holds the user's profiles, so "not in
-    /// the file" is a state the app has to write its way out of rather than refuse for ever —
-    /// which is the whole complaint in #184.
-    /// </remarks>
-    public bool UpdateProfileInXml(Profile profile)
-    {
-        try
-        {
-            // Under the writers' lock, so a save in another window is not lost (#512 review).
-            _profileStore.Edit(doc =>
-            {
-                var updated = BuildProfileElement(profile);
-                var existing = FindProfileElement(doc, profile.ProfileId);
-
-                if (existing != null)
-                {
-                    existing.ReplaceWith(updated);
-                }
-                else
-                {
-                    AppLogger.Warning($"Profile with ID {profile.ProfileId} was not in the profiles file; writing it back.");
-                    doc.Root?.Add(updated);
-                }
-
-                return true;
-            });
-            return true;
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Error(ex, "Error updating profile in XML");
-            return false;
-        }
-    }
-
-    // @port: Daqifi.Desktop.Logger.LoggingManager.AddAndRemoveProfileXml
-    /// <summary>
-    /// Adds or removes a profile in the file. A null <paramref name="profile"/> only ensures the
-    /// file exists — how startup creates it on a fresh install.
-    /// </summary>
-    /// <returns><c>true</c> when the file was written.</returns>
-    /// <remarks>
-    /// Diverges from upstream by reporting failure to the caller instead of swallowing it into a
-    /// log line, and by no longer touching <see cref="SubscribedProfiles"/>: the removal used to
-    /// happen here, BEFORE the save, so a failed write left the profile gone from the pane and
-    /// still in the file, reappearing at the next launch (#184). The collection is the caller's
-    /// business now, and it is updated only once the write has actually succeeded.
-    /// </remarks>
-    public bool AddAndRemoveProfileXml(Profile? profile, bool AddProfileFlag)
-    {
-        try
-        {
-            // Under the writers' lock, so a save in another window is not lost (#512 review).
-            _profileStore.Edit(doc =>
-            {
-                if (profile != null)
-                {
-                    if (AddProfileFlag)
-                    {
-                        doc.Root?.Add(BuildProfileElement(profile));
-                    }
-                    else
-                    {
-                        FindProfileElement(doc, profile.ProfileId)?.Remove();
-                    }
-                }
-
-                return true;
-            });
-            return true;
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Error(ex, "Error Setting Selected profile");
-            return false;
-        }
-    }
-
-    // @port: Daqifi.Desktop.Logger.LoggingManager.LoadProfilesFromXml
-    /// <summary>
-    /// Replaces <see cref="SubscribedProfiles"/> with what the profiles file holds, and returns it.
-    /// </summary>
-    /// <remarks>
-    /// The collection is NOT cleared up front. Upstream cleared it before attempting the load, so
-    /// a file that failed to parse emptied the Profiles pane while the file on disk still held
-    /// every profile — a load destroying state it never successfully replaced (#184). A failed
-    /// load now leaves the pane exactly as it was, and the unreadable file has been moved aside so
-    /// that saving works again.
-    /// </remarks>
-    public List<Profile> LoadProfilesFromXml()
-    {
-        if (!_profileStore.TryLoad(out var loadedProfiles))
-        {
-            return SubscribedProfiles.ToList();
-        }
-
-        SubscribedProfiles.Clear();
-        foreach (var profile in loadedProfiles)
-        {
-            SubscribedProfiles.Add(profile);
-        }
-
-        return loadedProfiles;
-    }
-
-    /// <summary>
-    /// The startup read of the profiles file: creates it on a fresh install, moves a damaged one
-    /// aside (the Profiles pane reports it once, see <see cref="TakeProfileRecoveryNotice"/>), and
-    /// fills <see cref="SubscribedProfiles"/>.
-    /// </summary>
-    /// <remarks>
-    /// Called by the app's instance as it is created, which is what makes it run once and on every
-    /// head. Neither call throws — each reports a failure by its return value and its log line —
-    /// so a bad file cannot fail the construction that every logging feature depends on.
-    /// </remarks>
-    internal void LoadSavedProfiles()
-    {
-        AddAndRemoveProfileXml(null, false);
-        LoadProfilesFromXml();
-    }
-
-    /// <summary>
-    /// Saves each of <paramref name="candidates"/> whose ID is not in the profiles file and not on
-    /// display, in one write, and then shows them. Used by the import from an earlier version
-    /// (#512). A profile that is already here is never replaced, even when the two differ.
-    /// </summary>
-    /// <remarks>
-    /// Both are checked. The file, because another copy of the app may have written to it since
-    /// this one loaded it. The display, because after a damaged file was moved aside the pane can
-    /// hold profiles that the new file does not have yet. The read, the check and the write are one
-    /// step under the writers' lock (<see cref="ProfileXmlStore.Edit"/>), so a profile that another
-    /// window saves meanwhile is kept. The same write records that the import ran
-    /// (<see cref="ProfileXmlStore.ImportRecordAttribute"/>), so the record exists exactly when
-    /// the work does. When the file already has the record, nothing is added and nothing is
-    /// written: a profile missing then was deleted by the user (#512 review round 3).
-    /// </remarks>
-    /// <returns>The profiles added, in the order given.</returns>
-    /// <exception cref="IOException">The profiles file could not be read or written. Nothing was added.</exception>
-    /// <exception cref="UnauthorizedAccessException">As above.</exception>
-    internal List<Profile> AddProfilesNotYetSaved(IEnumerable<Profile> candidates)
-    {
-        var added = new List<Profile>();
-
-        _profileStore.Edit(doc =>
-        {
-            // The import ran here before: a profile missing now was deleted by the user, so nothing
-            // is added and nothing is written (#512 review round 3).
-            if (ProfileXmlStore.HasImportRecord(doc))
-            {
-                return false;
-            }
-
-            foreach (var profile in candidates)
-            {
-                // The file check also catches the same ID twice in candidates: the first is in doc by now.
-                if (FindProfileElement(doc, profile.ProfileId) is not null
-                    || SubscribedProfiles.Any(p => p.ProfileId == profile.ProfileId))
-                {
-                    continue;
-                }
-
-                doc.Root?.Add(BuildProfileElement(profile));
-                added.Add(profile);
-            }
-
-            // In the same write as the profiles, so a run cut off at any point leaves both or
-            // neither (#512 review round 3). Written even when nothing was added: the import ran.
-            ProfileXmlStore.SetImportRecord(doc);
-            return true;
-        });
-
-        foreach (var profile in added)
-        {
-            SubscribedProfiles.Add(profile);
-        }
-
-        return added;
-    }
-
-    /// <summary>The profiles file this manager reads and writes.</summary>
-    internal string ProfilesFilePath => _profileStore.FilePath;
-
-    /// <summary>
-    /// Whether this user's profiles file records that the import from an earlier version ran or
-    /// was dismissed. The import asks this first, so a finished part ends before the old file is
-    /// read (#512 review round 4). Read only; <c>false</c> when the file cannot be read, and the
-    /// import then finds out under the writers' lock.
-    /// </summary>
-    internal bool HasEarlierVersionImportRecord()
-    {
-        try
-        {
-            ProfileXmlStore.ReadWithoutRepair(_profileStore.FilePath, out var recorded);
-            return recorded;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Records in the profiles file that the import from an earlier version is finished with,
-    /// without adding anything: what the user's Dismiss means. Best effort: logged, never thrown.
-    /// </summary>
-    /// <returns>Whether the file now has the record.</returns>
-    internal bool RecordEarlierVersionImport()
-    {
-        try
-        {
-            _profileStore.Edit(doc =>
-            {
-                ProfileXmlStore.SetImportRecord(doc);
-                return true;
-            });
-            return true;
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Warning(ex, "Could not record that the import of profiles from an earlier DAQiFi version is finished with");
-            return false;
-        }
-    }
+    /// <inheritdoc cref="ProfileLibrary.Update"/>
+    public bool UpdateProfileInXml(Profile profile) => _profiles.Update(profile);
 
     // @port: Daqifi.Desktop.Logger.LoggingManager.UnsubscribeProfile
     /// <summary>
-    /// Deletes a profile from the file and from <see cref="SubscribedProfiles"/>.
+    /// Deletes a profile from the file and from <see cref="SubscribedProfiles"/>, and empties the
+    /// channel selection.
     /// </summary>
-    /// <returns><c>true</c> when the profile is gone from both.</returns>
+    /// <returns><c>true</c> when the profile is gone from both, also when it was not there.</returns>
     public bool UnsubscribeProfile(Profile profile)
     {
         try
         {
-            var subscribedProfile = SubscribedProfiles.FirstOrDefault(x => x.ProfileId == profile.ProfileId);
-            if (subscribedProfile == null)
-            {
-                // Already not subscribed: nothing to do, and nothing failed.
-                return true;
-            }
+            if (SubscribedProfiles.FirstOrDefault(x => x.ProfileId == profile.ProfileId) is not { } saved) { return true; }
+            if (!_profiles.Remove(saved)) { return false; }
 
-            if (!AddAndRemoveProfileXml(subscribedProfile, false))
-            {
-                return false;
-            }
-
-            SubscribedProfiles.Remove(subscribedProfile);
             ClearChannelList();
             return true;
         }
@@ -1111,107 +850,26 @@ public partial class LoggingManager : ObservableObject
         }
     }
 
-    /// <summary>
-    /// Builds the <c>&lt;Profile&gt;</c> element written to the file.
-    /// </summary>
-    /// <remarks>
-    /// ONE builder for both writers. They used to be separate and disagreed about the same file:
-    /// the add path always emitted <c>&lt;Channels&gt;</c> and put <c>&lt;SamplingFrequency&gt;</c>
-    /// after it, while the update path omitted <c>&lt;Channels&gt;</c> when no channel was active
-    /// and ordered the two the other way round. The reader carried a comment explaining the
-    /// difference; it now only has to explain the older files.
-    /// <para>
-    /// Every text value goes through <see cref="XmlText"/>, because one character that XML cannot
-    /// hold made <c>XDocument.Save</c> throw and the whole profile was not saved (see that method).
-    /// </para>
-    /// </remarks>
-    private static XElement BuildProfileElement(Profile profile) =>
-        new("Profile",
-            new XElement("Name", XmlText(profile.Name)),
-            new XElement("ProfileID", profile.ProfileId),
-            new XElement("CreatedOn", profile.CreatedOn),
-            new XElement("Devices",
-                from device in profile.Devices
-                select new XElement("Device",
-                    new XElement("DeviceName", XmlText(device.DeviceName)),
-                    new XElement("DevicePartNumber", XmlText(device.DevicePartName)),
-                    new XElement("MACAddress", XmlText(device.MacAddress)),
-                    new XElement("DeviceSerialNo", XmlText(device.DeviceSerialNo)),
-                    // The serial as the app shows it, for a person who edits the file (#553). Left
-                    // out when the stored serial is not a decimal number, so it never names a
-                    // different board. A hand edit the reader could not read is written back as
-                    // it is, so a save does not turn it into the board of the decimal serial.
-                    (device.InvalidSerialHex ?? Daqifi.Core.Device.DeviceIdentity.FormatSerialHex(device.DeviceSerialNo)) is { } hex
-                        ? new XElement(ProfileXmlStore.DeviceSerialHexElement, XmlText(hex))
-                        : null,
-                    new XElement("Channels",
-                        from channel in device.Channels
-                        where channel.IsChannelActive
-                        select new XElement("Channel",
-                            new XElement("Name", XmlText(channel.Name)),
-                            new XElement("Type", XmlText(channel.Type)),
-                            new XElement("IsActive", channel.IsChannelActive),
-                            // Left out when unknown, so a file stays in the shape older readers know.
-                            channel.Index is int index ? new XElement("Index", index) : null
-                        )
-                    ),
-                    new XElement("SamplingFrequency", device.SamplingFrequency)
-                )
-            )
-        );
+    /// <inheritdoc cref="ProfileLibrary.Load"/>
+    public List<Profile> LoadProfilesFromXml() => _profiles.Load();
 
-    /// <summary>
-    /// <paramref name="text"/> with each character that XML 1.0 cannot hold replaced by U+FFFD,
-    /// the Unicode replacement character.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// <c>XDocument.Save</c> throws <see cref="ArgumentException"/> for a control character such as
-    /// U+0007, for a lone surrogate such as U+D800 and for U+FFFE and U+FFFF. Only the profile
-    /// name is checked before a save (the Profiles pane refuses it). A channel name comes from the
-    /// NAME box, which takes anything the user pastes, and the device fields come from the board.
-    /// So one such character in one channel name stopped the whole profile saving, and the only
-    /// trace was an error in the log.
-    /// </para>
-    /// <para>
-    /// Replace, not drop: the rest of the name stays as it was, the user can see where the
-    /// character was, and two names that differed only by that character do not both become the
-    /// shorter name. U+FFFD is valid XML, so the name reads back the same and saves again
-    /// unchanged. A valid surrogate pair, such as an emoji, is kept.
-    /// </para>
-    /// </remarks>
-    // Downstream-only: upstream let the writer throw.
-    internal static string? XmlText(string? text)
-    {
-        if (text is null || text.All(XmlConvert.IsXmlChar))
-        {
-            return text;
-        }
+    /// <inheritdoc cref="ProfileLibrary.LoadAtStartup"/>
+    internal void LoadSavedProfiles() => _profiles.LoadAtStartup();
 
-        var chars = text.ToCharArray();
-        for (var i = 0; i < chars.Length; i++)
-        {
-            if (i + 1 < chars.Length && XmlConvert.IsXmlSurrogatePair(chars[i + 1], chars[i]))
-            {
-                i++;
-            }
-            else if (!XmlConvert.IsXmlChar(chars[i]))
-            {
-                chars[i] = '\uFFFD';
-            }
-        }
+    /// <inheritdoc cref="ProfileLibrary.TakeRecoveryNotice"/>
+    public string? TakeProfileRecoveryNotice() => _profiles.TakeRecoveryNotice();
 
-        return new string(chars);
-    }
+    /// <inheritdoc cref="ProfileLibrary.FilePath"/>
+    internal string ProfilesFilePath => _profiles.FilePath;
 
-    /// <summary>
-    /// Finds a profile element by id, tolerating entries with no <c>&lt;ProfileID&gt;</c> at all —
-    /// a cast to <c>Guid</c> throws on those, which would take out the whole operation over one
-    /// damaged entry.
-    /// </summary>
-    private static XElement? FindProfileElement(XDocument document, Guid profileId) =>
-        document.Descendants("Profile")
-            .FirstOrDefault(p => (Guid?)p.Element("ProfileID") == profileId);
+    /// <inheritdoc cref="ProfileLibrary.AddNotYetSaved"/>
+    internal List<Profile> AddProfilesNotYetSaved(IEnumerable<Profile> candidates) => _profiles.AddNotYetSaved(candidates);
+
+    /// <inheritdoc cref="ProfileLibrary.HasImportRecord"/>
+    internal bool HasEarlierVersionImportRecord() => _profiles.HasImportRecord();
+
+    /// <inheritdoc cref="ProfileLibrary.RecordImport"/>
+    internal bool RecordEarlierVersionImport() => _profiles.RecordImport();
 
     #endregion
 
@@ -1238,6 +896,7 @@ public partial class LoggingManager : ObservableObject
             {
                 channel.HoldScalingOf(recorded.FirstOrDefault(x => AbstractChannel.IsSameInput(x, channel)));
                 _recordedChannels = [.. recorded, channel];
+                _gaps?.Add([channel]);
             }
 
             // Only attach streaming handlers if in Stream mode
@@ -1380,7 +1039,7 @@ public partial class LoggingManager : ObservableObject
         // Snapshot inputs before iterating to avoid concurrent-modification
         // exceptions on the underlying mutable lists.
         var subscribedChannelsSnapshot = channels.Keys.ToList();
-        var connectedDevicesSnapshot = ConnectionManager.Instance.ConnectedDevices?.ToList()
+        var connectedDevicesSnapshot = _connectionManager.ConnectedDevices?.ToList()
             ?? new List<IStreamingDevice>();
 
         // A device with a blank serial gets a row too, under the blank serial its samples carry, so
@@ -1513,6 +1172,14 @@ public partial class LoggingManager : ObservableObject
                 frame.IsOpen = true;
                 frame.TimestampTicks = sample.TimestampTicks;
                 frame.SessionEpoch = _hasActiveApplicationSession ? _sessionEpoch : null;
+
+                // Only until the session has its first frame of this thread. After that, the
+                // handler sees each frame from its first sample.
+                if (frame.SessionEpoch is { } epoch && frame.LastStartedEpoch != epoch)
+                {
+                    if (StartedBeforeThisSample(sender, sample)) { frame.SessionEpoch = null; }
+                    else { frame.LastStartedEpoch = epoch; }
+                }
             }
 
             if (frame.SessionEpoch == _sessionEpoch)
@@ -1525,6 +1192,34 @@ public partial class LoggingManager : ObservableObject
         {
             if (logger is not DatabaseLogger) { logger.Log(sample); }
         }
+    }
+
+    /// <summary>
+    /// Whether the device already sent another channel's sample of the frame that
+    /// <paramref name="sample"/> is in (#1455).
+    /// </summary>
+    /// <remarks>
+    /// The phone's device streams before a recording, with nothing connected to its channels. A
+    /// start in the middle of a frame then sees one of its later samples first. A channel keeps its
+    /// last sample also when nothing listens, and the thread that delivers this sample wrote it, so
+    /// a channel with this timestamp had its sample of the frame before. Only channels of the same
+    /// device count: two devices can send the same timestamp.
+    /// </remarks>
+    private bool StartedBeforeThisSample(object sender, DataSample sample)
+    {
+        if (sender is not IChannel channel) { return false; }
+
+        foreach (var other in SubscribedChannels)
+        {
+            if (AbstractChannel.IsSameDevice(channel, other)
+                && !AbstractChannel.IsSameInput(channel, other)
+                && other.ActiveSample?.TimestampTicks == sample.TimestampTicks)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -1581,6 +1276,12 @@ public partial class LoggingManager : ObservableObject
         /// </summary>
         public int? SessionEpoch;
 
+        /// <summary>
+        /// The <see cref="_sessionEpoch"/> of the last session that has a frame of this thread from
+        /// the frame's first sample on (<see cref="StartedBeforeThisSample"/>).
+        /// </summary>
+        public int? LastStartedEpoch;
+
         /// <summary>The samples to save when the frame ends.</summary>
         public readonly List<DataSample> Samples = [];
     }
@@ -1596,23 +1297,7 @@ public partial class LoggingManager : ObservableObject
     {
         using var context = _loggingContext.CreateDbContext();
 
-        // A session row with no samples is litter from a logging session that was started and
-        // abandoned without recording anything — EXCEPT while an import owns the row. An import
-        // commits its Sessions row before the first sample is parsed, so without the status test
-        // this purge deletes a live import's row out from under it. That hazard is why
-        // GetLoggingSessionsSnapshot below exists at all; the test makes it impossible rather
-        // than merely avoided by which method a caller happens to pick.
-        var emptySessions = context.Sessions
-            .Where(session => session.Status != SessionStatus.Importing
-                              && !context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
-            .ToList();
-
-        if (emptySessions.Count > 0)
-        {
-            context.Sessions.RemoveRange(emptySessions);
-            context.SaveChanges();
-        }
-
+        RemoveAbandonedEmptySessions(context);
         MarkAbandonedImportsFailed(context);
 
         // Sweep orphan SessionDeviceMetadata rows whose Sessions row is gone.
@@ -1637,14 +1322,68 @@ public partial class LoggingManager : ObservableObject
         // GROUP BY query, then UPDATEd. Subsequent loads pay no cost.
         BackfillMissingSampleCounts(context);
 
+        var chunked = SampleChunkStore.ReadSessionIds(context);
         var sessions = context.Sessions
             .AsNoTracking()
             .Include(session => session.DeviceMetadata)
-            .Where(session => context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
+            .Where(session => chunked.Contains(session.ID) || context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
             .OrderBy(session => session.ID)
             .ToList();
         SetDurations(context, sessions);
         return new ObservableCollection<LoggingSession>(sessions);
+    }
+
+    /// <summary>
+    /// Removes the session rows with no samples that a crash left behind. Downstream addition.
+    /// </summary>
+    /// <remarks>
+    /// A recording saves its row before its first sample, so the row of a live run in another window
+    /// looks the same. Removing that one lost the recording: its ID went to the next recording, and the
+    /// samples of the run went into that one. An import also saves its row first. So only rows with no
+    /// writer left go (<see cref="RecordingsWithNoWriter"/>); the others wait for a later start. No list
+    /// shows an empty row meanwhile.
+    /// </remarks>
+    private void RemoveAbandonedEmptySessions(LoggingContext context)
+    {
+        try
+        {
+            // A recording of SampleChunkStore is not empty. If one comes after this read, the store refuses the delete.
+            var chunked = SampleChunkStore.ReadSessionIds(context);
+            var ended = RecordingsWithNoWriter(context, context.Sessions
+                .Where(s => !chunked.Contains(s.ID) && !context.Samples.Any(sample => sample.LoggingSessionID == s.ID)));
+            if (ended.Count == 0) { return; }
+
+            context.Sessions
+                .Where(s => ended.Contains(s.RecordingId) && !chunked.Contains(s.ID)
+                            && !context.Samples.Any(sample => sample.LoggingSessionID == s.ID))
+                .ExecuteDelete();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error(ex, "Failed to remove empty sessions on startup.");
+        }
+    }
+
+    /// <summary>
+    /// The identities of those <paramref name="sessions"/> that nothing writes to any more: no import
+    /// owns the row, this process did not create it for a recording, and no other window is open.
+    /// With another window open there are none, because only that window knows if it still records.
+    /// </summary>
+    private List<Guid?> RecordingsWithNoWriter(LoggingContext context, IQueryable<LoggingSession> sessions)
+    {
+        // Read the rows first, and the identities and the windows second. A row that this process
+        // creates has its identity recorded before it is saved, and a window is registered before it
+        // saves one, so any row this query sees is checked.
+        var ended = sessions
+            .Where(s => s.Status != SessionStatus.Importing)
+            .Select(s => s.RecordingId)
+            .ToList()
+            .Where(recording => recording is { } id && !_recordingsCreatedHere.ContainsKey(id))
+            .ToList();
+
+        return ended.Count > 0 && DatabaseMigrator.AnotherWindowCanWrite(context.Database.GetDbConnection().DataSource)
+            ? []
+            : ended;
     }
 
     /// <summary>
@@ -1728,10 +1467,13 @@ public partial class LoggingManager : ObservableObject
     {
         using var context = _loggingContext.CreateDbContext();
         BackfillMissingSampleCounts(context);
+        context.Database.OpenConnection();
+        using var snapshot = SessionDataRepository.BeginSnapshot(context.Database.GetDbConnection());
+        var chunked = SampleChunkStore.ReadSessionIds(context);
         var sessions = context.Sessions
             .AsNoTracking()
             .Include(session => session.DeviceMetadata)
-            .Where(session => context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
+            .Where(session => chunked.Contains(session.ID) || context.Samples.Any(sample => sample.LoggingSessionID == session.ID))
             .OrderBy(session => session.ID)
             .ToList();
         SetDurations(context, sessions);
@@ -1773,9 +1515,15 @@ public partial class LoggingManager : ObservableObject
             return [];
         }
 
+        context.Database.OpenConnection();
+        using var snapshot = SessionDataRepository.BeginSnapshot(context.Database.GetDbConnection());
         long lowest = DateTime.MinValue.Ticks, highest = DateTime.MaxValue.Ticks;
+        var chunked = SampleChunkStore.ReadTotals(context.Database.GetDbConnection(), sessionIds.Count == 1 ? sessionIds.First() : null)
+            .Where(session => sessionIds.Contains(session.Key))
+            .ToDictionary(session => session.Key, session => TimeSpan.FromTicks(session.Value.LastTicks - session.Value.FirstTicks));
+        var inRows = sessionIds.Where(id => !chunked.ContainsKey(id)).ToList();
         return context.Sessions
-            .Where(session => sessionIds.Contains(session.ID))
+            .Where(session => inRows.Contains(session.ID))
             .Select(session => new
             {
                 session.ID,
@@ -1788,8 +1536,13 @@ public partial class LoggingManager : ObservableObject
             })
             .AsEnumerable()
             .Where(b => b.First.HasValue && b.Last.HasValue)
-            .ToDictionary(b => b.ID, b => TimeSpan.FromTicks(b.Last!.Value - b.First!.Value));
+            .Select(b => KeyValuePair.Create(b.ID, TimeSpan.FromTicks(b.Last!.Value - b.First!.Value)))
+            .Concat(chunked)
+            .ToDictionary();
     }
+
+    /// <summary>An import removed this session, because the new session has all its samples (#1209). On the UI thread.</summary>
+    internal event Action<LoggingSession>? RecordingReplaced;
 
     /// <summary>
     /// Adds a session that an import has finished to <see cref="LoggingSessions"/>, with its
@@ -1797,8 +1550,20 @@ public partial class LoggingManager : ObservableObject
     /// them. The importer writes the metadata in a context of its own, so its object has none.
     /// Call on the UI thread. Downstream addition (#1220).
     /// </summary>
-    public void AddImportedSession(LoggingSession session)
+    /// <param name="session">The session.</param>
+    /// <param name="replaced">The incomplete imports that the import removed from the database (#1209).</param>
+    public void AddImportedSession(LoggingSession session, IReadOnlyCollection<LoggingSession>? replaced = null)
     {
+        foreach (var gone in replaced ?? [])
+        {
+            foreach (var listed in LoggingSessions.Where(s => s.RecordingId == gone.RecordingId).ToList())
+            {
+                LoggingSessions.Remove(listed);
+            }
+
+            RecordingReplaced?.Invoke(gone);
+        }
+
         try
         {
             using var context = _loggingContext.CreateDbContext();
@@ -1816,6 +1581,27 @@ public partial class LoggingManager : ObservableObject
         {
             // The row is still worth listing without its duration.
             AppLogger.Error(ex, $"Failed to read the duration of imported session {session.ID}");
+        }
+
+        ListNewRecording(session);
+    }
+
+    /// <summary>
+    /// Lists a recording that this window stored, once. An entry of another recording with its ID goes:
+    /// another window deleted that recording, and the plot reads by ID, so the entry would show the
+    /// samples of the new recording under the old name.
+    /// </summary>
+    private void ListNewRecording(LoggingSession session)
+    {
+        var sameId = LoggingSessions.Where(s => s.ID == session.ID).ToList();
+        if (sameId.Any(s => s.RecordingId is not null && s.RecordingId == session.RecordingId))
+        {
+            return;
+        }
+
+        foreach (var stale in sameId)
+        {
+            LoggingSessions.Remove(stale);
         }
 
         LoggingSessions.Add(session);
@@ -1847,26 +1633,29 @@ public partial class LoggingManager : ObservableObject
     /// there. A caller that still sends <c>null</c> is normalized here rather than rejected: it
     /// means the same thing.</para>
     /// </remarks>
-    /// <param name="sessionId">The session to rename. A row that is no longer there is a no-op.</param>
+    /// <param name="session">The session to rename. Nothing is written when its row is not in the
+    /// database any more, also when another recording has its ID now.</param>
     /// <param name="name">The new name. <c>null</c> or blank stores <see cref="string.Empty"/>, which
     /// reloads as the default <c>"Session {ID}"</c> label.</param>
     /// <param name="cancellationToken">Cancelled by the caller when another keystroke supersedes this write.</param>
     public async Task PersistSessionNameAsync(
-        int sessionId, string? name, CancellationToken cancellationToken = default)
+        LoggingSession session, string? name, CancellationToken cancellationToken = default)
     {
         await using var context = await _loggingContext.CreateDbContextAsync(cancellationToken);
-        var tracked = await context.Sessions.FindAsync([sessionId], cancellationToken);
-        if (tracked != null)
-        {
-            tracked.Name = string.IsNullOrWhiteSpace(name) ? string.Empty : name;
-            await context.SaveChangesAsync(cancellationToken);
-        }
+
+        // The write below runs on the caller's thread, the UI thread, so it must not wait there (#1039).
+        await DeletedSamplePurge.StopRewrite(context.Database.GetDbConnection().DataSource).WaitAsync(cancellationToken);
+        var stored = string.IsNullOrWhiteSpace(name) ? string.Empty : name;
+        await context.Sessions
+            .Where(s => s.ID == session.ID && s.RecordingId != null && s.RecordingId == session.RecordingId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.Name, stored), cancellationToken);
     }
 
     /// <summary>
     /// Persists <see cref="LoggingSession.SampleCount"/> for the given session
     /// by running a single COUNT against the Samples table. Called when a
-    /// session ends so the list view can surface the count without a query.
+    /// session ends so the list view can surface the count without a query. It also stores
+    /// <paramref name="gaps"/> (#662).
     /// </summary>
     // @port: Daqifi.Desktop.Logger.LoggingManager.PersistSessionSampleCount
     /// <returns>
@@ -1875,7 +1664,7 @@ public partial class LoggingManager : ObservableObject
     /// count, so <see cref="BackfillMissingSampleCounts"/> repairs it at the next start of the app
     /// (not before: it does not count a recording of this process, see #1181).
     /// </returns>
-    private long? PersistSessionSampleCount(LoggingSession session)
+    private long? PersistSessionSampleCount(LoggingSession session, (long Gaps, TimeSpan Time)? gaps)
     {
         try
         {
@@ -1883,8 +1672,9 @@ public partial class LoggingManager : ObservableObject
             // disk before counting. Without this, the COUNT can race the
             // background consumer and persist a permanent undercount, since
             // BackfillMissingSampleCounts only repairs null values.
+            // Only for this session: the next recording can have started, and its samples come all the time.
             var dbLogger = Loggers?.OfType<DatabaseLogger>().FirstOrDefault();
-            if (dbLogger?.WaitForIdle(SessionSaveWait) == false)
+            if (dbLogger?.WaitForIdle(SessionSaveWait, session.ID) == false)
             {
                 // The writer did not drain within the wait (slow or failing writes). A count now would be an
                 // undercount, and the backfill only repairs a null count. So the count stays null:
@@ -1894,14 +1684,28 @@ public partial class LoggingManager : ObservableObject
                 return null;
             }
 
+            long? gapCount = gaps?.Gaps;
+            var missingSeconds = gaps?.Time.TotalSeconds;
             using var context = _loggingContext.CreateDbContext();
-            var count = context.Samples.LongCount(s => s.LoggingSessionID == session.ID);
+            var count = SampleChunkStore.CountSamples(context, session.ID);
 
-            var tracked = context.Sessions.FirstOrDefault(s => s.ID == session.ID);
-            if (tracked != null)
+            // A plain UPDATE, not SaveChanges. SaveChanges reads a row back ("RETURNING"), and then the
+            // library does not wait when the commit finds the database locked: the save failed at once
+            // and the count was lost. That occurs in a database that could not switch to WAL (#1315).
+            // Only into the row of this recording: another writer can delete it while the save waits,
+            // and its ID can go to a new recording (as in SessionDataRepository.DeleteSession).
+            var updated = session.RecordingId is { } recording
+                ? context.Sessions
+                    .Where(s => s.ID == session.ID && s.RecordingId == recording)
+                    .ExecuteUpdate(setters => setters
+                        .SetProperty(s => s.SampleCount, (long?)count)
+                        .SetProperty(s => s.GapCount, gapCount)
+                        .SetProperty(s => s.MissingSeconds, missingSeconds))
+                : 0;
+            if (updated != 1)
             {
-                tracked.SampleCount = count;
-                context.SaveChanges();
+                AppLogger.Warning($"Sample count for session {session.ID} not saved: its row is not in the database any more.");
+                return null;
             }
 
             // The desktop list shows the row from the stop on, so it reads the duration here (#1220).
@@ -1922,7 +1726,9 @@ public partial class LoggingManager : ObservableObject
             // million-sample sessions, so it never runs in production.
             if (Daqifi.Desktop.Common.AppDataPaths.IsTestMode)
             {
-                var distinctPositions = context.Samples
+                context.Database.OpenConnection();
+                using var chunked = ChunkedSession.TryOpen(context.Database.GetDbConnection(), session.ID);
+                var distinctPositions = chunked?.CountPositions() ?? context.Samples
                     .Where(s => s.LoggingSessionID == session.ID)
                     .Select(s => new { s.TimestampTicks, s.DeviceName, s.DeviceSerialNo, s.ChannelName })
                     .Distinct()
@@ -1933,20 +1739,14 @@ public partial class LoggingManager : ObservableObject
 
             // Marshal the in-memory mutation onto the UI thread so the
             // PropertyChanged notification fires on the dispatcher and
-            // bindings update safely (WPF Application.Current.Dispatcher -> Dispatcher.UIThread).
-            if (!Dispatcher.UIThread.CheckAccess())
-            {
-                Dispatcher.UIThread.Invoke(() =>
-                {
-                    session.SampleCount = count;
-                    session.Duration = duration;
-                });
-            }
-            else
+            // bindings update safely.
+            UiThread.Invoke(() =>
             {
                 session.SampleCount = count;
                 session.Duration = duration;
-            }
+                session.GapCount = gapCount;
+                session.MissingSeconds = missingSeconds;
+            });
 
             return count;
         }
@@ -1964,34 +1764,36 @@ public partial class LoggingManager : ObservableObject
     /// </summary>
     /// <remarks>
     /// A session counted here must have no writer left: a count taken while samples still arrive
-    /// is too low, and nothing repairs a low count. So two kinds of row wait (#1181). A row that this
+    /// is too low, and nothing repairs a low count. So three kinds of row wait (#1181). A row that this
     /// process created for a recording gets its count from this process when the recording stops.
     /// A row that an import writes (<see cref="SessionStatus.Importing"/>) gets its count when the
-    /// import ends. What is left is a row whose writer has ended, for example a recording that a
-    /// force-stop or a crash cut.
+    /// import ends. While another window is open, every row waits for a later start, because that
+    /// window can record into it. What is left (<see cref="RecordingsWithNoWriter"/>) is a row whose
+    /// writer has ended, for example a recording that a force-stop or a crash cut.
     /// </remarks>
     // @port: Daqifi.Desktop.Logger.LoggingManager.BackfillMissingSampleCounts
     private void BackfillMissingSampleCounts(LoggingContext context)
     {
         try
         {
-            // Read the rows first and our own identities second: a row that this process creates
-            // has its identity recorded before it is saved, so any row this query sees is checked.
-            var sessionsMissingCount = context.Sessions
-                .AsNoTracking()
-                .Where(s => s.SampleCount == null && s.Status != SessionStatus.Importing)
-                .Select(s => new { s.ID, s.RecordingId })
-                .ToList()
-                .Where(s => s.RecordingId is not { } id || !_recordingsCreatedHere.ContainsKey(id))
-                .Select(s => s.ID)
-                .ToList();
+            // An older build counts only the marker of a recording of SampleChunkStore, so it can have saved a count of 1.
+            var chunked = SampleChunkStore.ReadSessionIds(context);
+            var ended = RecordingsWithNoWriter(
+                context, context.Sessions.Where(s => s.SampleCount == null || (s.SampleCount <= 1 && chunked.Contains(s.ID))));
+            if (ended.Count == 0) { return; }
 
-            if (sessionsMissingCount.Count == 0) { return; }
+            foreach (var (id, totals) in SampleChunkStore.ReadTotals(context.Database.GetDbConnection()))
+            {
+                context.Sessions
+                    .Where(s => s.ID == id && ended.Contains(s.RecordingId) && (s.SampleCount == null || s.SampleCount <= 1)
+                                && s.Status != SessionStatus.Importing)
+                    .ExecuteUpdate(setters => setters.SetProperty(s => s.SampleCount, (long?)totals.Rows));
+            }
 
             // One UPDATE that counts and writes together, and only while the row still has no count
             // and no import owns it. A count that another writer saved after the read above stays.
             context.Sessions
-                .Where(s => sessionsMissingCount.Contains(s.ID)
+                .Where(s => ended.Contains(s.RecordingId)
                             && s.SampleCount == null
                             && s.Status != SessionStatus.Importing)
                 .ExecuteUpdate(setters => setters.SetProperty(
@@ -2038,11 +1840,13 @@ public partial class LoggingManager : ObservableObject
             return;
         }
 
+        // The session open now is listed when it stops, not before.
+        var recording = RecordingSessionId();
         using var context = _loggingContext.CreateDbContext();
         var written = context.Sessions
             .AsNoTracking()
             .Include(session => session.DeviceMetadata)
-            .Where(session => writtenIds.Contains(session.ID))
+            .Where(session => writtenIds.Contains(session.ID) && session.RecordingId != recording)
             .OrderBy(session => session.ID)
             .ToList();
         SetDurations(context, written);
@@ -2059,61 +1863,48 @@ public partial class LoggingManager : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Deletes the row of a session that got no samples, if the row is still in the database.
+    /// </summary>
+    /// <remarks>
+    /// The row must still be this recording, as in <see cref="SessionDataRepository.DeleteSession"/>.
+    /// A second window removes an empty row when it starts, and its next recording gets the ID. A
+    /// delete by ID alone removed that recording.
+    /// </remarks>
     // @port: Daqifi.Desktop.Logger.LoggingManager.DeleteLoggingSessionIfPresent
-    private void DeleteLoggingSessionIfPresent(int sessionId)
+    private void DeleteLoggingSessionIfPresent(LoggingSession session)
     {
-        var existingSession = LoggingSessions.FirstOrDefault(session => session.ID == sessionId);
-        if (existingSession != null)
+        RecordingMarker.Release(session.RecordingId);
+        var listed = LoggingSessions.FirstOrDefault(s => s.RecordingId == session.RecordingId);
+        if (listed != null)
         {
-            LoggingSessions.Remove(existingSession);
+            LoggingSessions.Remove(listed);
         }
 
         try
         {
             using var context = _loggingContext.CreateDbContext();
-            var connection = context.Database.GetDbConnection();
-            connection.Open();
+            using var transaction = context.Database.BeginTransaction();
 
-            using var transaction = connection.BeginTransaction();
+            // Before the session row, which is kept while the recording has chunks. Without the commit, they stay.
+            SampleChunkStore.Delete(context.Database.GetDbConnection(), session.ID);
 
-            using (var cmd = connection.CreateCommand())
+            // The check and the delete are one statement. SQL never finds a missing identity equal.
+            if (context.Database.ExecuteSql(
+                    $"DELETE FROM Sessions WHERE ID = {session.ID} AND RecordingId = {session.RecordingId}") == 0)
             {
-                cmd.Transaction = transaction;
-                cmd.CommandText = "DELETE FROM Samples WHERE LoggingSessionID = @id";
-                var param = cmd.CreateParameter();
-                param.ParameterName = "@id";
-                param.Value = sessionId;
-                cmd.Parameters.Add(param);
-                cmd.ExecuteNonQuery();
+                AppLogger.Information($"Empty session {session.ID} was not deleted: its row is not in the database any more.");
+                return;
             }
 
-            using (var cmd = connection.CreateCommand())
-            {
-                cmd.Transaction = transaction;
-                cmd.CommandText = "DELETE FROM SessionDeviceMetadata WHERE LoggingSessionID = @id";
-                var param = cmd.CreateParameter();
-                param.ParameterName = "@id";
-                param.Value = sessionId;
-                cmd.Parameters.Add(param);
-                cmd.ExecuteNonQuery();
-            }
-
-            using (var cmd = connection.CreateCommand())
-            {
-                cmd.Transaction = transaction;
-                cmd.CommandText = "DELETE FROM Sessions WHERE ID = @id";
-                var param = cmd.CreateParameter();
-                param.ParameterName = "@id";
-                param.Value = sessionId;
-                cmd.Parameters.Add(param);
-                cmd.ExecuteNonQuery();
-            }
-
+            // The foreign keys delete these too, but only on a connection that has them on.
+            context.Database.ExecuteSql($"DELETE FROM SessionDeviceMetadata WHERE LoggingSessionID = {session.ID}");
+            context.Database.ExecuteSql($"DELETE FROM Samples WHERE LoggingSessionID = {session.ID}");
             transaction.Commit();
         }
         catch (Exception ex)
         {
-            AppLogger.Error(ex, $"Failed to delete logging session {sessionId}");
+            AppLogger.Error(ex, $"Failed to delete logging session {session.ID}");
         }
     }
 

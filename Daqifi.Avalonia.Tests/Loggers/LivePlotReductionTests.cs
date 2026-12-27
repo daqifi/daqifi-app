@@ -15,7 +15,7 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 /// </summary>
 /// <remarks>
 /// On the app-host collection for the same reason as <see cref="LivePlotFollowAndPauseTests"/>. With
-/// no render the plot assumes <see cref="PlotLogger.DEFAULT_PLOT_WIDTH_PX"/> pixels.
+/// no render the plot assumes <see cref="LivePointBuffers.DEFAULT_PLOT_WIDTH_PX"/> pixels.
 /// </remarks>
 [Collection(AppHostCollection.Name)]
 public class LivePlotReductionTests
@@ -38,7 +38,7 @@ public class LivePlotReductionTests
         var all = plotter.LoggedPoints.Values.Single();
         var drawn = Drawn(plotter);
         Assert.Equal(300_000, all.Count);
-        Assert.InRange(drawn.Count, 1, 4 * (int)PlotLogger.DEFAULT_PLOT_WIDTH_PX + 4);
+        Assert.InRange(drawn.Count, 1, 4 * (int)LivePointBuffers.DEFAULT_PLOT_WIDTH_PX + 4);
         Assert.Equal(all[^1], drawn[^1]);
         Assert.Equal(all.Max(p => p.Y), drawn.Max(p => p.Y));
         Assert.Equal(all.Min(p => p.Y), drawn.Min(p => p.Y));
@@ -113,7 +113,7 @@ public class LivePlotReductionTests
 
         var ai1 = plotter.LoggedChannels[("SN-1", "AI1")];
         var drawn = (List<DataPoint>)ai1.ItemsSource;
-        Assert.InRange(drawn.Count, 1, 4 * (int)PlotLogger.DEFAULT_PLOT_WIDTH_PX + 4);
+        Assert.InRange(drawn.Count, 1, 4 * (int)LivePointBuffers.DEFAULT_PLOT_WIDTH_PX + 4);
         Assert.Equal(plotter.LoggedPoints[("SN-1", "AI1")][^1], drawn[^1]);
     }
 
@@ -215,7 +215,7 @@ public class LivePlotReductionTests
 
         // While a drag of the window edge goes on, the copies keep the old column width.
         var next = 120_000;
-        for (var sync = 1; sync < PlotLogger.WIDTH_SETTLE_SYNCS; sync++)
+        for (var sync = 1; sync < LivePointBuffers.WIDTH_SETTLE_SYNCS; sync++)
         {
             SvgExporter.ExportToString(plotter.PlotModel, 1600, 500, isDocument: false);
             Feed(plotter, next, next + 1, Ticks1kHz);

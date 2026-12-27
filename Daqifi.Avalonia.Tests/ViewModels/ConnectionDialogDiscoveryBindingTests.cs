@@ -1,3 +1,4 @@
+using Daqifi.Desktop;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 
@@ -160,12 +161,10 @@ public class ConnectionDialogDiscoveryBindingTests
 ///
 /// <para>
 /// Asserted through the observable contract rather than by looking for the attributes, so hand-written
-/// notification would satisfy it too. In the <c>ConnectionManager</c> singleton collection because the
-/// view model's constructor subscribes to that singleton; nothing here starts discovery, opens a port
-/// or touches a socket.
+/// notification would satisfy it too. Nothing here starts discovery, opens a port or touches a
+/// socket.
 /// </para>
 /// </summary>
-[Collection(ConnectionManagerSingletonCollection.Name)]
 public class ConnectionDialogScanningOverlayRefreshTests
 {
     [Theory]
@@ -178,7 +177,7 @@ public class ConnectionDialogScanningOverlayRefreshTests
     public void Changing_what_an_overlay_gate_is_computed_from_re_raises_the_gate(
         string sourceMember, object newValue, string gate)
     {
-        var viewModel = new ConnectionDialogViewModel(null!, null);
+        var viewModel = new ConnectionDialogViewModel(null!, null, connectionManager: new ConnectionManager(() => [], _ => { }));
         try
         {
             var raised = new List<string?>();

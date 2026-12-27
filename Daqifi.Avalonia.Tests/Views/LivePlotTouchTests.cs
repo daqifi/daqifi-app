@@ -586,6 +586,37 @@ public class LivePlotTouchTests
         else { Assert.DoesNotContain("V", reading); }
     }
 
+    /// <summary>
+    /// Review of PR #1591: after a change of the expression, the cursor read a small value of the
+    /// earlier expression as 0.000. Three expressions scale the samples of one block here.
+    /// </summary>
+    [Theory]
+    [InlineData(0, "0.000200")]
+    [InlineData(4, "0.000200")]
+    [InlineData(5, "0.000")]
+    [InlineData(9, "0.000")]
+    [InlineData(10, "0.0002")]
+    [InlineData(1999, "0.0002")]
+    public void Each_sample_in_a_block_keeps_the_decimals_of_its_expression(int held, string reading)
+    {
+        var hold = new FakeHold();
+        var series = new ChannelSeries("AI0", 0xFF00FF00, 3000);
+        for (var i = 0; i < 2000; i++)
+        {
+            series.ScaledDecimals = i < 5 ? 6 : i < 10 ? 3 : 4;
+            series.Append(0.0002, i * 0.01, isScaled: true);
+        }
+        var plot = new LivePlot { Series = [series], PointPeriod = 0.01, ScheduleHold = hold.Schedule };
+        plot.RefreshCopies(plot.Series!);
+        plot.SetTraceArea(0, 1999);
+
+        Press(plot, Touch(), held);
+        hold.Elapse();
+
+        Assert.Equal(held, plot.CursorIndex(0));
+        Assert.Equal(" " + reading, plot.LegendReading(0).Replace(',', '.'));
+    }
+
     /// <summary>The unit bits follow the samples when the oldest leave a full buffer.</summary>
     [Fact]
     public void The_unit_of_each_sample_holds_in_a_rolling_buffer()
@@ -639,6 +670,45 @@ public class LivePlotTouchTests
     }
 
     /// <summary>
+    /// Issue #1313: a digital input has a trace too. The long press works with no analog input, reads
+    /// the level at the cursor, and the levels are no part of the value axis of the analog inputs.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_cursor_reads_the_level_of_a_digital_input(bool withAnalog)
+    {
+        var hold = new FakeHold();
+        var digital = new ChannelSeries("DIO5", 0xFF00FF00, 2000, isDigital: true);
+        var analog = new ChannelSeries("AI0", 0xFFFF0000, 2000);
+        for (var i = 0; i <= 1000; i++)
+        {
+            digital.Append(i is >= 400 and < 600 ? 1 : 0, i * 0.01);
+            analog.Append(2.5, i * 0.01);
+        }
+        var plot = new LivePlot
+        {
+            Series = withAnalog ? [analog, digital] : [digital], PointPeriod = 0.01, ScheduleHold = hold.Schedule,
+        };
+        var at = withAnalog ? 1 : 0;
+        var (ranges, _) = plot.CopySeries(plot.Series!);
+        plot.SetTraceArea(0, Width);
+        Assert.Equal(withAnalog, ranges.ShowVolts);
+        Assert.Equal(withAnalog, ranges.Min <= ranges.Max);
+        if (withAnalog) { Assert.Equal((2.5, 2.5), (ranges.Min, ranges.Max)); }
+        Assert.Equal((0, 10), (ranges.TMin, ranges.TMax));
+        Assert.Equal(" LOW", plot.LegendReading(at));
+
+        var finger = Touch();
+        Press(plot, finger, 399);
+        hold.Elapse();
+        Assert.Equal(" LOW", plot.LegendReading(at));
+
+        Move(plot, finger, 400);
+        Assert.Equal(" HIGH", plot.LegendReading(at));
+    }
+
+    /// <summary>
     /// A frozen plot changes only its sample count, which it shapes four times a second, so the
     /// render timer redraws it that often. A gesture redraws it at once.
     /// </summary>
@@ -663,7 +733,7 @@ public class LivePlotTouchTests
         var pill = Assert.Single(root.Descendants(avalonia + "Button"),
             b => ((string?)b.Attribute("Classes"))?.Split(' ').Contains("livePill") == true);
 
-        Assert.Equal("RecRow", (string?)pill.Parent!.Attribute(x + "Name"));
+        Assert.Contains(pill.Ancestors(), e => (string?)e.Attribute(x + "Name") == "RecRow");
         Assert.Equal("{Binding #Plot.IsFrozen}", (string?)pill.Attribute("IsVisible"));
         Assert.Equal("OnResumeLiveTapped", (string?)pill.Attribute("Click"));
         Assert.NotNull(typeof(MobileShellView).GetMethod("OnResumeLiveTapped",

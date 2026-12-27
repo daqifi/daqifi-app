@@ -47,7 +47,7 @@ public class DesktopAutomationNameTests
     [
         "Button", "RepeatButton", "ToggleButton", "SplitButton", "ToggleSplitButton",
         "DropDownButton", "HyperlinkButton", "CheckBox", "RadioButton", "ToggleSwitch",
-        "MenuItem", "TabItem", "InvokableTabItem", "ListBoxItem", "Slider", "NumericUpDown", "ComboBox",
+        "MenuItem", "TabItem", "InvokableTabItem", "ListBoxItem", "Slider", "NumericUpDown", "ComboBox", "DrawerComboBox",
         // The app's own ToggleButton under each Channels tile (ChannelsPanePrototype.axaml.cs).
         "ChannelTileToggle",
         // A text field: VoiceOver read an unnamed one as "text field" only (#824: the two profile
@@ -58,7 +58,7 @@ public class DesktopAutomationNameTests
     /// <summary>Controls whose peer does not derive a name from content: only the attribute names them.</summary>
     private static readonly HashSet<string> NamedOnlyByAttribute =
     [
-        "TabItem", "InvokableTabItem", "Slider", "NumericUpDown", "ComboBox", "ToggleSwitch",
+        "TabItem", "InvokableTabItem", "Slider", "NumericUpDown", "ComboBox", "DrawerComboBox", "ToggleSwitch",
         // Its peer does not read the label above it, and a placeholder is not a name.
         "TextBox",
     ];

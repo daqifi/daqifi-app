@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Daqifi.Desktop.Exporter;
+using Daqifi.Desktop.View;
 
 namespace Daqifi.Avalonia.Views.Mobile;
 
@@ -22,18 +23,10 @@ public partial class LoggedSessionsMobileView : UserControl
             if (TopLevel.GetTopLevel(this) is { } top) { _lastTap = e.GetPosition(top); }
         }, RoutingStrategies.Tunnel, handledEventsToo: true);
 
-        // Detach fires only when the shell reassigns the content host (Storage → Channels/Profiles);
-        // release the viewer + pending confirm immediately on that path. The IsVisible-only exit paths
-        // (the Stream/home tab and the APP LOGS↔DEVICE LOGS pivot don't detach) are instead covered by
-        // Reload()'s on-re-entry reset, so returning to Storage always shows the fresh list.
-        DetachedFromVisualTree += (_, _) =>
-        {
-            if (DataContext is LoggedSessionsMobileViewModel vm)
-            {
-                vm.ConfirmOverlay.Cancel();
-                vm.CloseViewerCommand.Execute(null);
-            }
-        };
+        // Each change of the page: the Channels and Profiles tabs detach this view, and the Live Graph
+        // tab and the DEVICE LOGS pivot only hide it. Settings and Notifications cover the page and the
+        // user comes back to it, so they are no change of the page.
+        ViewVisibility<LoggedSessionsMobileViewModel>.Track(this, static (vm, visible) => vm.SetViewVisible(visible));
     }
 
     /// <summary>The part of the viewer's height that the portrait legend can take (#1137).</summary>

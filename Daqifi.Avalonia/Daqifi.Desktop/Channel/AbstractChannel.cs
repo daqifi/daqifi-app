@@ -135,6 +135,15 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     // @port: Daqifi.Desktop.Channel.AbstractChannel.DeviceName
     public string DeviceName { get; set; }
 
+    /// <summary>The device of the channel, or null without one. Downstream-only (issue #662).</summary>
+    [NotMapped]
+    internal IStreamingDevice? Owner => _owner;
+
+    /// <summary>The short label of the channel's device (<see cref="IStreamingDevice.ShortLabel"/>), or null without one.</summary>
+    // Downstream-only (issue #816).
+    [NotMapped]
+    public string? DeviceLabel => _owner?.ShortLabel;
+
     // @port: Daqifi.Desktop.Channel.AbstractChannel.DeviceSerialNo
     public string DeviceSerialNo { get; set; }
 
@@ -286,7 +295,10 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     public bool AppliesScaling => IsScalingActive && HasValidExpression;
 
     /// <summary>The scaling that an open recording keeps: no expression for raw values.</summary>
-    private sealed record HeldScaling(Expression? Expression);
+    private sealed record HeldScaling(Expression? Expression, byte Decimals);
+
+    // For the samples that Expression scales. Written on the UI thread before Expression is.
+    private byte _scaledDecimals;
 
     // Written on the UI thread when a recording opens or closes, read on the device reader thread.
     private HeldScaling? _heldScaling;
@@ -294,7 +306,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     /// <inheritdoc />
     public void HoldScaling()
     {
-        Hold(new HeldScaling(AppliesScaling ? Expression : null));
+        Hold(new HeldScaling(AppliesScaling ? Expression : null, _scaledDecimals));
         if (ShowsScaleExpressionError)
         {
             ScaleResultsRejected?.Invoke(this);
@@ -303,7 +315,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
 
     /// <inheritdoc />
     public void HoldScalingOf(IChannel? recorded) =>
-        Hold((recorded as AbstractChannel)?._heldScaling ?? new HeldScaling(null));
+        Hold((recorded as AbstractChannel)?._heldScaling ?? new HeldScaling(null, 0));
 
     /// <inheritdoc />
     public void ReleaseScaling() => Hold(null);
@@ -324,10 +336,45 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     /// </summary>
     private void ValidateScaleExpression()
     {
-        if (string.IsNullOrWhiteSpace(_scaledExpression))
+        // Built and checked in a local, and published only once it has passed. The device
+        // reader thread scales every sample with whatever Expression holds, so publishing first
+        // let it evaluate text nobody had checked: typing "x*2" passes through "x*", and a
+        // sample landing in that window threw, was dropped and counted as rejected after the
+        // count above was reset. Validating the published instance also had both threads
+        // writing its Parameters at once. Now the UI thread is done with the instance before
+        // the reader can see it.
+        if (!TryReadScaleExpression(_scaledExpression, out var expression, out var error))
         {
-            Reject(InvalidExpressionMessage);
+            Reject(error);
             return;
+        }
+
+        _scaledDecimals = ScaleExpressionReader.DecimalsOf(expression!);
+        Expression = expression;
+        HasValidExpression = true;
+        ScaleExpressionError = InvalidExpressionMessage;
+    }
+
+    /// <summary>
+    /// Makes a new expression from <paramref name="text"/>, or says why the app refuses it. The one
+    /// check of scale text, for the SCALING box and for the expression that an SD card log was
+    /// recorded with (#1345).
+    /// </summary>
+    internal static bool TryReadScaleExpression(string text, out Expression? expression, out string error) =>
+        TryReadExpression(text, ScaleExpressionReader.ScaleInput, "USE x", out expression, out error);
+
+    /// <summary>
+    /// The same check for a text whose inputs are <paramref name="inputs"/> and not <c>x</c>: a math
+    /// channel. <paramref name="nameHint"/> says which names the user can write.
+    /// </summary>
+    internal static bool TryReadExpression(
+        string text, IReadOnlyList<string> inputs, string nameHint, out Expression? expression, out string error)
+    {
+        expression = null;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            error = InvalidExpressionMessage;
+            return false;
         }
 
         // Bound the text BEFORE it reaches NCalc. This is the one place user-entered
@@ -337,26 +384,18 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         // process dies with the logging session in it. Both bounds are pure functions of the
         // text, so the same expression is accepted or refused identically on an idle laptop
         // and a thrashing one (#311).
-        if (_scaledExpression.Length > MaxScaleExpressionLength)
+        if (text.Length > MaxScaleExpressionLength)
         {
-            Reject($"EXPRESSION TOO LONG (LIMIT {MaxScaleExpressionLength} CHARACTERS)");
-            return;
+            error = $"EXPRESSION TOO LONG (LIMIT {MaxScaleExpressionLength} CHARACTERS)";
+            return false;
         }
 
-        if (DeepestParenthesisNesting(_scaledExpression) > MaxScaleExpressionDepth)
+        if (DeepestParenthesisNesting(text) > MaxScaleExpressionDepth)
         {
-            Reject($"TOO MANY NESTED PARENTHESES (LIMIT {MaxScaleExpressionDepth})");
-            return;
+            error = $"TOO MANY NESTED PARENTHESES (LIMIT {MaxScaleExpressionDepth})";
+            return false;
         }
 
-        // Built and checked in a local, and published only once it has passed. The device
-        // reader thread scales every sample with whatever Expression holds, so publishing first
-        // let it evaluate text nobody had checked: typing "x*2" passes through "x*", and a
-        // sample landing in that window threw, was dropped and counted as rejected after the
-        // count above was reset. Validating the published instance also had both threads
-        // writing its Parameters at once. Now the UI thread is done with the instance before
-        // the reader can see it.
-        //
         // No wall-clock deadline around this parse, deliberately. An earlier revision of this
         // PR wrapped it in a 250 ms CancellationTokenSource as a backstop against the depth
         // counting disagreeing with NCalc's grammar a third time. That made the guard
@@ -367,15 +406,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         // A guard that refuses valid input is a worse defect than the freeze it was insuring
         // against, and the insurance was never load-bearing: see MaxScaleExpressionDepth for
         // why the caps bound a contiguous run of '(' lexically, whatever the grammar does.
-        if (!ScaleExpressionReader.TryRead(_scaledExpression, out var expression, out var error))
-        {
-            Reject(error);
-            return;
-        }
-
-        Expression = expression;
-        HasValidExpression = true;
-        ScaleExpressionError = InvalidExpressionMessage;
+        return ScaleExpressionReader.TryRead(text, inputs, nameHint, out expression, out error);
     }
 
     /// <summary>
@@ -500,7 +531,8 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
             // sample the expression could not scale. A non-null expression has already been
             // validated, so HasValidExpression is not consulted here. A recording keeps the
             // scaling that it started with.
-            var expression = Volatile.Read(ref _heldScaling) is { } held ? held.Expression
+            var held = Volatile.Read(ref _heldScaling);
+            var expression = held is not null ? held.Expression
                 : IsScalingActive ? Expression
                 : null;
 
@@ -511,7 +543,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
                 SampleReceived?.Invoke(this, EventArgs.Empty);
             }
 
-            if (expression != null && value != null && !TryScale(expression, value))
+            if (expression != null && value != null && !TryScale(expression, value, held?.Decimals ?? _scaledDecimals))
             {
                 // Dropped, not published: the previous sample stays the active one, and no logger
                 // sees this one. A gap in the data is true; the raw value in scaled units is not,
@@ -558,29 +590,18 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     /// INVALID EXPRESSION about an expression that was valid (#540).
     /// </para>
     /// </remarks>
-    private bool TryScale(Expression expression, DataSample sample)
+    private bool TryScale(Expression expression, DataSample sample, byte decimals)
     {
-        try
+        if (!ScaleExpressionReader.TryScale(expression, sample.Value, out var scaledValue, out var reason))
         {
-            var scaledValue = ScaleExpressionReader.Evaluate(expression, sample.Value);
-
-            if (double.IsFinite(scaledValue))
-            {
-                sample.Value = scaledValue;
-                sample.IsScaled = true;
-                return true;
-            }
-
-            RecordRejectedScaleResult(
-                $"the scale expression gave {scaledValue.ToString("R", System.Globalization.CultureInfo.InvariantCulture)} " +
-                $"for the input {sample.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}");
-        }
-        catch (Exception ex)
-        {
-            RecordRejectedScaleResult($"the scale expression failed: {ex.Message}");
+            RecordRejectedScaleResult(reason);
+            return false;
         }
 
-        return false;
+        sample.Value = scaledValue;
+        sample.IsScaled = true;
+        sample.ScaledDecimals = decimals;
+        return true;
     }
 
     /// <summary>
@@ -781,7 +802,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     /// blank serials as equal made input 0 of a second such board the same channel as the first's,
     /// so its readings were never recorded (PR #678 review).
     /// </summary>
-    private static bool IsSameDevice(IChannel left, IChannel right)
+    internal static bool IsSameDevice(IChannel left, IChannel right)
     {
         var leftOwner = (left as AbstractChannel)?._owner;
         var rightOwner = (right as AbstractChannel)?._owner;

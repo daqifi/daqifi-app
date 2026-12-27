@@ -7,8 +7,10 @@ using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Helpers;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using OxyPlot;
+using SQLitePCL;
 using System.Data.Common;
 using System.Diagnostics;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -141,7 +143,7 @@ public sealed class SessionDataRepository
     #endregion
 
     /// <summary>The time limit of the top-up in <see cref="LoadSampledData"/>; a test sets its own.</summary>
-    internal TimeSpan TopUpBudget { get; init; } = TOP_UP_BUDGET;
+    internal TimeSpan TopUpBudget { get; set; } = TOP_UP_BUDGET;
 
     #region Constructor
     /// <summary>
@@ -183,9 +185,14 @@ public sealed class SessionDataRepository
     /// </para>
     /// </summary>
     /// <param name="sessionId">The session to load.</param>
+    /// <param name="drawsPartialBatch">
+    /// False for a caller that draws the batch only when it is the whole session, as the phone viewer.
+    /// The read of a larger session then stops when it has found every channel that the session lists,
+    /// which is nearly always in the first frame (#1136). The channels are the same in both cases.
+    /// </param>
     /// <returns>The discovered channels, their seeded-and-filled point lists, the first timestamp, and whether the batch holds the whole session.</returns>
     // @port: Daqifi.Desktop.Logger.SessionDataRepository.LoadInitialSession
-    internal InitialSessionLoad LoadInitialSession(int sessionId)
+    internal InitialSessionLoad LoadInitialSession(int sessionId, bool drawsPartialBatch = true)
     {
         using var context = _loggingContext.CreateDbContext();
         context.ChangeTracker.AutoDetectChangesEnabled = false;
@@ -197,6 +204,11 @@ public sealed class SessionDataRepository
         if (snapshot is null)
         {
             return InitialSessionLoad.Empty;
+        }
+
+        using (var chunked = ChunkedSession.TryOpen(context.Database.GetDbConnection(), sessionId))
+        {
+            if (chunked is not null) { return LoadInitialSession(chunked, sessionId, drawsPartialBatch); }
         }
 
         var baseQuery = context.Samples.AsNoTracking()
@@ -244,12 +256,25 @@ public sealed class SessionDataRepository
 
         var firstTicks = firstReadableTicks.Value;
 
-        // Load the initial batch for fast display (100K rows, ~16ms via index) and discover the channels
-        // in the same pass: a (serial, channel) key gets its point list, and its Type and Color, from the
-        // first row the batch reads for it. A channel need not have a row at the first timestamp — a
-        // second device starts on its own clock, and a scale expression can refuse a channel's first
-        // reading (#540) — so discovery must not look at that one timestamp only (#677). Keying the
-        // dictionary also collapses duplicate rows of a channel to one series (#572).
+        // The batch holds the whole session when no readable row comes after INITIAL_LOAD_POINTS of
+        // them: one step past that many rows on the composite index, not a COUNT.
+        var readWholeSession = !readableQuery.OrderBy(s => s.TimestampTicks).Skip(INITIAL_LOAD_POINTS).Any();
+
+        // The listed channels that the batch has not found yet, when it can stop at the last of them.
+        // Null when it cannot, also when a row has a channel that no list names.
+        HashSet<(string DeviceSerialNo, string Name)>? notFound = null;
+        if (!readWholeSession && !drawsPartialBatch
+            && LoadChannelLists(sessionId) is { ListsEveryDevice: true } lists)
+        {
+            notFound = lists.Channels.ToHashSet();
+        }
+
+        // Load the initial batch for fast display and discover the channels in the same pass: a
+        // (serial, channel) key gets its point list, and its Type and Color, from the first row the
+        // batch reads for it. A channel need not have a row at the first timestamp — a second device
+        // starts on its own clock, and a scale expression can refuse a channel's first reading (#540) —
+        // so discovery must not look at that one timestamp only (#677). Keying the dictionary also
+        // collapses duplicate rows of a channel to one series (#572).
         //
         // The origin is known before the loop starts — it is the readable minimum, and the batch is
         // ordered by the same column — so the delta is a subtraction of two values already inside the
@@ -257,46 +282,46 @@ public sealed class SessionDataRepository
         var discovered = new List<SessionChannelInfo>();
         var points = new Dictionary<(string deviceSerial, string channelName), List<DataPoint>>();
         var firstTime = new DateTime(firstTicks);
-        var rowsRead = 0;
         var lastTicks = firstTicks;
-        foreach (var sample in readableQuery
-            .OrderBy(s => s.TimestampTicks)
-            // A legacy store can hold NULL in Color (#231), and the model maps it as required, so a
-            // plain read of it throws. The CASE makes the read nullable: its condition is true for every
-            // row here (readableQuery already holds it), but EF cannot prove that and so checks for NULL.
-            .Select(s => new
-            {
-                s.ChannelName,
-                s.DeviceSerialNo,
-                s.Type,
-                Color = s.TimestampTicks >= MIN_READABLE_TICKS ? s.Color : null,
-                // The same nullable read, for the same reason: the model maps DeviceName as required.
-                DeviceName = s.TimestampTicks >= MIN_READABLE_TICKS ? s.DeviceName : null,
-                s.TimestampTicks,
-                s.Value
-            })
-            .Take(INITIAL_LOAD_POINTS)
-            .AsEnumerable())
+        using (var batch = context.Database.GetDbConnection().CreateCommand())
         {
-            var key = (sample.DeviceSerialNo, sample.ChannelName);
-            if (!points.TryGetValue(key, out var channelPoints))
-            {
-                channelPoints = [];
-                points[key] = channelPoints;
-                discovered.Add(new SessionChannelInfo(
-                    sample.ChannelName, sample.DeviceSerialNo, sample.Type, sample.Color!, sample.DeviceName));
-            }
+            batch.CommandText = @"
+                SELECT ChannelName, DeviceSerialNo, TimestampTicks, Value, Type, Color, DeviceName
+                FROM Samples
+                WHERE LoggingSessionID = @id
+                  AND TimestampTicks >= @from
+                  AND TimestampTicks <= @maxReadable
+                ORDER BY TimestampTicks
+                LIMIT @limit";
+            AddParameter(batch, "@id", sessionId);
+            AddParameter(batch, "@from", firstTicks);
+            AddParameter(batch, "@maxReadable", MAX_READABLE_TICKS);
+            AddParameter(batch, "@limit", INITIAL_LOAD_POINTS);
 
-            channelPoints.Add(new DataPoint((sample.TimestampTicks - firstTicks) / 10000.0, sample.Value));
-            rowsRead++;
-            lastTicks = sample.TimestampTicks;
+            using var reader = (SqliteDataReader)batch.ExecuteReader();
+            var rows = new SampleRows<List<DataPoint>>((deviceSerial, channelName) =>
+            {
+                if (notFound?.Remove((deviceSerial, channelName)) == false) { notFound = null; }
+
+                // A legacy store can hold NULL in Color (#231) and in DeviceName.
+                discovered.Add(new SessionChannelInfo(
+                    channelName, deviceSerial, (ChannelType)reader.GetInt32(4),
+                    (reader.IsDBNull(5) ? null : reader.GetString(5))!,
+                    reader.IsDBNull(6) ? null : reader.GetString(6)));
+                return points[(deviceSerial, channelName)] = [];
+            });
+            while (reader.Read())
+            {
+                rows.Read(reader, out lastTicks, out var value)!.Add(new DataPoint((lastTicks - firstTicks) / 10000.0, value));
+                if (notFound is { Count: 0 }) { break; }
+            }
         }
 
-        // A full batch did not read the whole session, so a channel whose first row comes after it (a
+        // The batch did not read the whole session, so a channel whose first row comes after it (a
         // second device that started late, a channel whose readings were refused for a long time, or a
         // channel after the cut on one timestamp of an SD import) is not in it yet (#677). Its points
         // come later: Phase 2 seeks, or the single-tick value spread.
-        if (rowsRead == INITIAL_LOAD_POINTS)
+        if (!readWholeSession)
         {
             foreach (var channel in FindChannelsAfterBatch(sessionId, readableQuery, lastTicks, points))
             {
@@ -307,12 +332,55 @@ public sealed class SessionDataRepository
 
         var channels = WithSessionDeviceNames(sessionId, DeduplicateChannelInfo(discovered, LoadRecordedChannels(sessionId)));
 
-        // A batch that is not full holds every readable row. A full one holds them all only when no
-        // readable row comes after it: one step past the batch on the composite index, not a COUNT.
-        var readWholeSession = rowsRead < INITIAL_LOAD_POINTS
-            || !readableQuery.OrderBy(s => s.TimestampTicks).Skip(INITIAL_LOAD_POINTS).Any();
-
         return new InitialSessionLoad(channels, points, firstTime, readWholeSession);
+    }
+
+    /// <summary>
+    /// The initial load of a recording of <see cref="SampleChunkStore"/>, which lists its channels, so none
+    /// has to be looked for.
+    /// </summary>
+    private InitialSessionLoad LoadInitialSession(ChunkedSession chunked, int sessionId, bool drawsPartialBatch)
+    {
+        var points = new Dictionary<(string deviceSerial, string channelName), List<DataPoint>>();
+        var ofChannel = new List<DataPoint>[chunked.Channels.Count];
+        for (var i = 0; i < ofChannel.Length; i++)
+        {
+            // A channel whose colour changed is there two times. It is one line.
+            var key = KeyOf(chunked.Channels[i]);
+            if (!points.TryGetValue(key, out var list)) { points[key] = list = []; }
+            ofChannel[i] = list;
+        }
+
+        var readWholeSession = chunked.Rows <= INITIAL_LOAD_POINTS;
+        if (readWholeSession || drawsPartialBatch)
+        {
+            var rows = chunked.ReadRows();
+            for (var n = 0; n < INITIAL_LOAD_POINTS && rows.Read(); n++)
+            {
+                ofChannel[rows.Channel].Add(new DataPoint((rows.Ticks - chunked.FirstTicks) / 10000.0, rows.Value));
+            }
+        }
+
+        var channels = chunked.Channels.Select(channel => new SessionChannelInfo(
+            channel.Label.ChannelName, channel.Label.DeviceSerialNo, channel.Label.Type, channel.Label.Color, channel.Label.DeviceName));
+        return new InitialSessionLoad(
+            WithSessionDeviceNames(sessionId, DeduplicateChannelInfo(channels, LoadRecordedChannels(sessionId))),
+            points, new DateTime(chunked.FirstTicks), readWholeSession);
+    }
+
+    private static (string deviceSerial, string channelName) KeyOf(ChunkedChannel channel) =>
+        (channel.Label.DeviceSerialNo, channel.Label.ChannelName);
+
+    /// <summary>
+    /// Whether the database still holds this recording at its ID. Ask it after the reads, before their
+    /// result is shown. The reads are by ID, which another window can delete and give to a new recording;
+    /// a <see cref="LoggingSession.RecordingId"/> is given once. So a yes proves that every read before
+    /// this call was from this recording. A session with no identity is never a match.
+    /// </summary>
+    internal bool IsStillStored(LoggingSession session)
+    {
+        using var context = _loggingContext.CreateDbContext();
+        return context.Sessions.Any(s => s.ID == session.ID && s.RecordingId != null && s.RecordingId == session.RecordingId);
     }
 
     /// <summary>
@@ -323,6 +391,13 @@ public sealed class SessionDataRepository
     internal int CountReadableSamples(int sessionId)
     {
         using var context = _loggingContext.CreateDbContext();
+        context.Database.OpenConnection();
+        using var snapshot = BeginSnapshot(context.Database.GetDbConnection());
+        if (SampleChunkStore.ReadTotals(context.Database.GetDbConnection(), sessionId).TryGetValue(sessionId, out var chunked))
+        {
+            return (int)Math.Min(int.MaxValue, chunked.Rows);
+        }
+
         return context.Samples.AsNoTracking().Count(s => s.LoggingSessionID == sessionId
             && s.TimestampTicks >= MIN_READABLE_TICKS && s.TimestampTicks <= MAX_READABLE_TICKS);
     }
@@ -393,6 +468,48 @@ public sealed class SessionDataRepository
         {
             _appLogger.Error(ex, "Failed to load the recorded channels");
             return ([], false);
+        }
+    }
+
+    /// <summary>
+    /// Reads the sample rows of a query that starts with ChannelName, DeviceSerialNo, TimestampTicks,
+    /// Value, and gives the point list for the channel of each row.
+    /// <para>
+    /// A session load reads up to 300,000 rows of a few channels. Two new strings and a dictionary
+    /// lookup for each row were most of the time to open a recording on a phone, and SQLite itself was
+    /// a small part (#1136). So this compares the bytes of the two columns with the channels seen
+    /// before, and makes strings only for a new channel. The rows of a frame repeat in one order, so
+    /// the channel after the last one is nearly always the right one.
+    /// </para>
+    /// </summary>
+    /// <param name="pointsOf">
+    /// Gives the point list of a channel (serial, name) at its first row, or null when the caller does
+    /// not want the channel.
+    /// </param>
+    private sealed class SampleRows<TPoints>(Func<string, string, TPoints?> pointsOf) where TPoints : class
+    {
+        private readonly List<(byte[] Name, byte[] Serial, TPoints? Points)> _seen = [];
+        private int _next;
+
+        public TPoints? Read(SqliteDataReader reader, out long ticks, out double value)
+        {
+            var row = reader.Handle!;
+            ticks = raw.sqlite3_column_int64(row, 2);
+            value = raw.sqlite3_column_double(row, 3);
+            var name = raw.sqlite3_column_blob(row, 0);
+            var serial = raw.sqlite3_column_blob(row, 1);
+            for (var i = 0; i < _seen.Count; i++)
+            {
+                if (_next == _seen.Count) { _next = 0; }
+                var seen = _seen[_next++];
+                if (name.SequenceEqual(seen.Name) && serial.SequenceEqual(seen.Serial)) { return seen.Points; }
+            }
+
+            byte[] nameBytes = name.ToArray(), serialBytes = serial.ToArray();
+            var points = pointsOf(reader.GetString(1), reader.GetString(0));
+            _seen.Add((nameBytes, serialBytes, points));
+            _next = _seen.Count;
+            return points;
         }
     }
 
@@ -577,6 +694,11 @@ public sealed class SessionDataRepository
             return null;
         }
 
+        using (var chunked = ChunkedSession.TryOpen(connection, sessionId))
+        {
+            if (chunked is not null) { return LoadSampledData(chunked, localPoints, out coverage); }
+        }
+
         // Get time bounds via index (instant). Bounding both ends by the readable range is what keeps
         // `new DateTime(minTicks)` below from throwing, and it also settles the seek arithmetic: with
         // minTicks and maxTicks both inside the DateTime range, `minTicks + i * tickStep` stays below
@@ -639,9 +761,7 @@ public sealed class SessionDataRepository
 
         seekCmd.Prepare();
 
-        // Track which timestamps we've already added to avoid duplicates
-        // from overlapping batches
-        var lastAddedTimestamp = new Dictionary<(string, string), long>();
+        var rows = new SampleRows<List<DataPoint>>((deviceSerial, channelName) => localPoints.GetValueOrDefault((deviceSerial, channelName)));
 
         // Use <= so the final iteration (i == SAMPLED_POINTS_PER_CHANNEL)
         // seeks at maxTicks, ensuring the session tail is always included
@@ -654,30 +774,17 @@ public sealed class SessionDataRepository
             var seekTimestamp = SeekAt(i);
             seekTParam.Value = seekTimestamp;
 
-            using var reader = seekCmd.ExecuteReader();
+            using var reader = (SqliteDataReader)seekCmd.ExecuteReader();
             var rowsRead = 0;
             var lastTicks = seekTimestamp;
             while (reader.Read())
             {
-                var channelName = reader.GetString(0);
-                var deviceSerialNo = reader.GetString(1);
-                var timestampTicks = reader.GetInt64(2);
-                var value = reader.GetDouble(3);
+                var points = rows.Read(reader, out lastTicks, out var value);
                 rowsRead++;
-                lastTicks = timestampTicks;
 
-                var key = (deviceSerialNo, channelName);
-
-                // Skip duplicate timestamps from overlapping batches
-                if (lastAddedTimestamp.TryGetValue(key, out var lastT) && timestampTicks <= lastT)
-                {
-                    continue;
-                }
-
-                lastAddedTimestamp[key] = timestampTicks;
-
-                var deltaTime = (timestampTicks - localFirstTime.Ticks) / 10000.0;
-                if (localPoints.TryGetValue(key, out var points))
+                // Overlapping batches read some rows twice. Keep one point for each timestamp.
+                var deltaTime = (lastTicks - minTicks) / 10000.0;
+                if (points is not null && (points.Count == 0 || deltaTime > points[^1].X))
                 {
                     points.Add(new DataPoint(deltaTime, value));
                 }
@@ -722,6 +829,260 @@ public sealed class SessionDataRepository
         }
 
         return localFirstTime;
+    }
+
+    /// <summary>
+    /// The most samples of a chunked recording that its first picture reads in full: about 0.1 s on a
+    /// desktop and 0.2 s on a phone.
+    /// </summary>
+    private const long MAX_DECODED_FOR_FIRST_PICTURE = 16_000_000;
+
+    /// <summary>
+    /// The full-range picture of a recording of <see cref="SampleChunkStore"/>: the lowest and the highest of each part of the time range, or for
+    /// a long one the first, lowest, highest and last sample of each chunk, which is about one second.
+    /// </summary>
+    internal static DateTime? LoadSampledData(
+        ChunkedSession chunked, Dictionary<(string deviceSerial, string channelName), List<DataPoint>> localPoints,
+        out SeekCoverage? coverage, long maxDecoded = MAX_DECODED_FOR_FIRST_PICTURE)
+    {
+        coverage = null;
+        long first = chunked.FirstTicks, last = chunked.LastTicks;
+        if (first >= last) { return null; }
+
+        // The points are not all samples, so a step between two of them is not a gap in the recording.
+        coverage = new SeekCoverage(0, first);
+        coverage.Record(1, first, last + 1);
+        if (chunked.Rows <= maxDecoded)
+        {
+            var envelope = ReadEnvelope(
+                chunked, first, last, first, localPoints.ToDictionary(channel => channel.Key, _ => false),
+                new Dictionary<string, int>(), SAMPLED_POINTS_PER_CHANNEL / 2, CancellationToken.None);
+            foreach (var (key, points) in envelope.Points) { localPoints[key].AddRange(points); }
+        }
+        else
+        {
+            // Two samples can have one time, and two chunks one range of time, so the order is known only when all are here.
+            // One sample can be more than one of the four.
+            foreach (var channel in chunked.ReadSummaries().GroupBy(part => KeyOf(chunked.Channels[part.Channel]), part => part.Summary))
+            {
+                if (!localPoints.TryGetValue(channel.Key, out var points)) { continue; }
+                points.AddRange(channel
+                    .SelectMany(summary => new[] { summary.First, summary.Min, summary.Max, summary.Last })
+                    .Distinct()
+                    .OrderBy(sample => sample.Ticks)
+                    .Select(sample => new DataPoint((sample.Ticks - first) / 10000.0, sample.Value)));
+            }
+        }
+
+        return new DateTime(first);
+    }
+
+    /// <summary>
+    /// Reads every sample of a session and gives, for each channel, the lowest and the highest of each of
+    /// <paramref name="parts"/> parts of the time range, and the gaps. <see cref="LoadSampledData"/> is
+    /// fast because it leaves rows out (97% of a 10-minute 16-channel session), so a pulse of one sample
+    /// is mostly not in it. A viewer shows that picture first and this one after it.
+    /// </summary>
+    /// <param name="session">The session to read.</param>
+    /// <param name="firstTime">The time of X = 0, which <see cref="LoadSampledData"/> returned.</param>
+    /// <param name="holdsValue">The channels to read, and whether the line of each holds its value (digital).</param>
+    /// <param name="parts">The number of parts of the time range.</param>
+    /// <param name="cancellationToken">Stops the read, which takes some seconds for a long session.</param>
+    /// <returns>Null when the database does not hold this recording any more (<see cref="IsStillStored"/>).</returns>
+    internal SampleEnvelope? LoadEnvelope(
+        LoggingSession session, DateTime firstTime,
+        IReadOnlyDictionary<(string deviceSerial, string channelName), bool> holdsValue, int parts,
+        CancellationToken cancellationToken)
+    {
+        var rates = LoadSessionDeviceFrequency(session.ID);
+        using var context = _loggingContext.CreateDbContext();
+        var connection = context.Database.GetDbConnection();
+        connection.Open();
+        using var snapshot = TryBeginSessionSnapshot(connection, session.ID);
+        if (snapshot is null) { return null; }
+
+        var lastTicks = SampleChunkStore.ReadTotals(connection, session.ID).TryGetValue(session.ID, out var chunked)
+            ? chunked.LastTicks
+            : FirstTicks(context.Samples.AsNoTracking().Where(s => s.LoggingSessionID == session.ID
+                && s.TimestampTicks >= MIN_READABLE_TICKS && s.TimestampTicks <= MAX_READABLE_TICKS), descending: true);
+        if (lastTicks is null) { return null; }
+
+        var envelope = ReadEnvelope(connection, session.ID, firstTime.Ticks, lastTicks.Value,
+            firstTime.Ticks, holdsValue, rates, parts, cancellationToken);
+        return IsStillStored(session) ? envelope : null;
+    }
+
+    /// <summary>
+    /// The read of <see cref="LoadEnvelope"/> for a part of a session, from <paramref name="fromTicks"/>
+    /// to <paramref name="toTicks"/> (included). About 0.3 s for a million rows on a desktop. It holds
+    /// only the reduced points in memory. A zoom also reads a little next to the visible range, for the ends
+    /// of the line. The samples outside <paramref name="visibleFrom"/> to <paramref name="visibleTo"/> on the
+    /// X axis have parts of their own, so a pulse there does not hide a lower one in the visible range, and
+    /// they are not in the means.
+    /// </summary>
+    internal static SampleEnvelope ReadEnvelope(
+        DbConnection connection, int sessionId, long fromTicks, long toTicks, long originTicks,
+        IReadOnlyDictionary<(string deviceSerial, string channelName), bool> holdsValue,
+        IReadOnlyDictionary<string, int> rates, int parts, CancellationToken cancellationToken,
+        double visibleFrom = double.NegativeInfinity, double visibleTo = double.PositiveInfinity)
+    {
+        fromTicks = Math.Max(fromTicks, MIN_READABLE_TICKS);
+        toTicks = Math.Min(toTicks, MAX_READABLE_TICKS);
+        using var snapshot = BeginSnapshot(connection);
+        using (var chunked = ChunkedSession.TryOpen(connection, sessionId))
+        {
+            if (chunked is not null)
+            {
+                return ReadEnvelope(
+                    chunked, fromTicks, toTicks, originTicks, holdsValue, rates, parts, cancellationToken, visibleFrom, visibleTo);
+            }
+        }
+
+        var envelopes = EnvelopesOf(holdsValue, rates);
+        var parting = new Parts(fromTicks, toTicks, originTicks, parts, visibleFrom, visibleTo);
+
+        using var command = connection.CreateCommand();
+        command.CommandText = @"
+            SELECT ChannelName, DeviceSerialNo, TimestampTicks, Value
+            FROM Samples
+            WHERE LoggingSessionID = @id
+              AND TimestampTicks BETWEEN @from AND @to
+            ORDER BY TimestampTicks";
+        AddParameter(command, "@id", sessionId);
+        AddParameter(command, "@from", fromTicks);
+        AddParameter(command, "@to", toTicks);
+
+        using (var reader = (SqliteDataReader)command.ExecuteReader())
+        {
+            var rows = new SampleRows<ChannelEnvelope>((deviceSerial, channelName) => envelopes.GetValueOrDefault((deviceSerial, channelName)));
+            for (var n = 0; reader.Read(); n++)
+            {
+                if (n % 1024 == 0) { cancellationToken.ThrowIfCancellationRequested(); }
+
+                var channel = rows.Read(reader, out var ticks, out var value);
+                if (channel is not null) { parting.Add(channel, ticks, value); }
+            }
+        }
+
+        return Finish(envelopes);
+    }
+
+    /// <summary>The envelope of a recording of <see cref="SampleChunkStore"/>, with one thread for each channel.</summary>
+    private static SampleEnvelope ReadEnvelope(
+        ChunkedSession chunked, long fromTicks, long toTicks, long originTicks,
+        IReadOnlyDictionary<(string deviceSerial, string channelName), bool> holdsValue,
+        IReadOnlyDictionary<string, int> rates, int parts, CancellationToken cancellationToken,
+        double visibleFrom = double.NegativeInfinity, double visibleTo = double.PositiveInfinity)
+    {
+        var envelopes = EnvelopesOf(holdsValue, rates);
+        var parting = new Parts(fromTicks, toTicks, originTicks, parts, visibleFrom, visibleTo);
+        var ofChannel = chunked.Channels.Select(channel => envelopes.GetValueOrDefault(KeyOf(channel))).ToArray();
+
+        // Two channels with one key (a colour that changed, say) are one line, so their samples must come in
+        // one time order. So must those of a device whose clock went back.
+        if (chunked.HasColumnsInOrder() && chunked.Channels.DistinctBy(KeyOf).Count() == ofChannel.Length)
+        {
+            chunked.ReadColumns(fromTicks, toTicks, (channel, ticks, values) =>
+            {
+                if (ofChannel[channel] is not { } envelope) { return; }
+                for (var i = 0; i < ticks.Length; i++) { parting.Add(envelope, ticks[i], values[i]); }
+            }, cancellationToken);
+            return Finish(envelopes);
+        }
+
+        var rows = chunked.ReadRows(fromTicks, toTicks);
+        for (var n = 0; rows.Read(); n++)
+        {
+            if (n % 1024 == 0) { cancellationToken.ThrowIfCancellationRequested(); }
+            if (ofChannel[rows.Channel] is { } envelope) { parting.Add(envelope, rows.Ticks, rows.Value); }
+        }
+
+        return Finish(envelopes);
+    }
+
+    private static Dictionary<(string deviceSerial, string channelName), ChannelEnvelope> EnvelopesOf(
+        IReadOnlyDictionary<(string deviceSerial, string channelName), bool> holdsValue, IReadOnlyDictionary<string, int> rates) =>
+        holdsValue.ToDictionary(channel => channel.Key, channel => new ChannelEnvelope(
+            channel.Value, rates.TryGetValue(channel.Key.deviceSerial, out var hz) && hz > 0 ? new(hz) : null));
+
+    private static SampleEnvelope Finish(Dictionary<(string deviceSerial, string channelName), ChannelEnvelope> envelopes)
+    {
+        var gaps = new LoggedPlotGaps();
+        return new SampleEnvelope(
+            envelopes.ToDictionary(channel => channel.Key, channel => channel.Value.Finish(gaps, channel.Key)), gaps,
+            envelopes.ToDictionary(channel => channel.Key, channel => channel.Value.Means));
+    }
+
+    /// <summary>Gives each sample to its part of the time range.</summary>
+    private readonly struct Parts(long fromTicks, long toTicks, long originTicks, int parts, double visibleFrom, double visibleTo)
+    {
+        private readonly long _partTicks = Math.Max(1, (toTicks - fromTicks) / parts + 1);
+
+        public void Add(ChannelEnvelope channel, long ticks, double value)
+        {
+            var x = (ticks - originTicks) / 10000.0;
+            var side = x < visibleFrom ? 0 : x > visibleTo ? 2 : 1;
+            channel.Add((ticks - fromTicks) / _partTicks * 3 + side, new DataPoint(x, value), isInMean: side == 1);
+        }
+    }
+
+    /// <summary>What a read of every sample gives: the reduced line of each channel, the gaps, and the mean
+    /// of each part. The mean of the reduced line itself is wrong: one pulse in 200 samples is half of the
+    /// two points that stand for them.</summary>
+    internal sealed record SampleEnvelope(
+        Dictionary<(string deviceSerial, string channelName), List<DataPoint>> Points, LoggedPlotGaps Gaps,
+        Dictionary<(string deviceSerial, string channelName), List<PartMean>> Means);
+
+    /// <summary>The reduced line of one channel while <see cref="ReadEnvelope"/> reads its samples.</summary>
+    private sealed class ChannelEnvelope(bool holdsValue, LoggedPlotGaps.Finder? gapFinder)
+    {
+        private readonly List<DataPoint> _points = [];
+        private MinMaxBucket _bucket;
+        private PartMean _mean;
+        private long _part = -1;
+        private DataPoint _last;
+
+        public List<PartMean> Means { get; } = [];
+
+        public void Add(long part, DataPoint point, bool isInMean)
+        {
+            if (_part < 0)
+            {
+                // The line starts and ends at the first and the last sample, not at an extreme near them.
+                _points.Add(point);
+            }
+            else
+            {
+                gapFinder?.Add(_last.X, point.X);
+            }
+
+            if (part != _part)
+            {
+                MoveBucket();
+                _part = part;
+            }
+
+            _bucket.Add(point);
+            if (isInMean) { _mean.Add(point); }
+            _last = point;
+        }
+
+        public List<DataPoint> Finish(LoggedPlotGaps gaps, (string deviceSerial, string channelName) key)
+        {
+            gapFinder?.Finish(gaps, key);
+            MoveBucket();
+            if (_points.Count > 0 && _last.X > _points[^1].X) { _points.Add(_last); }
+            return _points;
+        }
+
+        private void MoveBucket()
+        {
+            _bucket.MoveTo(_points, holdsValue);
+            if (_mean.Count > 0) { Means.Add(_mean); }
+            _mean = default;
+            // The first sample can be an extreme of the first part too.
+            if (_points.Count > 1 && _points[1].Equals(_points[0])) { _points.RemoveAt(1); }
+        }
     }
 
     /// <summary>
@@ -981,6 +1342,21 @@ public sealed class SessionDataRepository
         }
 
         using var context = contextFactory.CreateDbContext();
+        context.Database.OpenConnection();
+        using var snapshot = BeginSnapshot(context.Database.GetDbConnection());
+        using (var chunked = ChunkedSession.TryOpen(context.Database.GetDbConnection(), sessionId))
+        {
+            if (chunked is not null)
+            {
+                foreach (var channel in chunked.ReadSummaries().GroupBy(part => KeyOf(chunked.Channels[part.Channel]), part => part.Summary))
+                {
+                    if (result.TryGetValue(channel.Key, out var points)) { AddSpread(points, channel.Min(s => s.Min.Value), channel.Max(s => s.Max.Value)); }
+                }
+
+                return result;
+            }
+        }
+
         var spreads = context.Samples.AsNoTracking()
             .Where(s => s.LoggingSessionID == sessionId)
             .Where(s => s.TimestampTicks >= MIN_READABLE_TICKS && s.TimestampTicks <= MAX_READABLE_TICKS)
@@ -1001,14 +1377,16 @@ public sealed class SessionDataRepository
                 continue;
             }
 
-            points.Add(new DataPoint(0, spread.MinValue));
-            if (spread.MaxValue > spread.MinValue)
-            {
-                points.Add(new DataPoint(0, spread.MaxValue));
-            }
+            AddSpread(points, spread.MinValue, spread.MaxValue);
         }
 
         return result;
+
+        static void AddSpread(List<DataPoint> points, double min, double max)
+        {
+            points.Add(new DataPoint(0, min));
+            if (max > min) { points.Add(new DataPoint(0, max)); }
+        }
     }
     #endregion
 
@@ -1016,8 +1394,8 @@ public sealed class SessionDataRepository
     /// <summary>
     /// Loads the device labels a session stored when it started
     /// (<see cref="SessionDeviceMetadata.DeviceLabel"/>, issue #836). Empty for a session recorded
-    /// before that column existed and for an import; the legend then makes each label from the
-    /// stored name and serial.
+    /// before that column existed and for an import from a device the app does not know; the legend
+    /// then makes each label from the stored name and serial.
     /// </summary>
     /// <param name="sessionId">The session whose device labels to load.</param>
     /// <returns>Map of device serial number to its stored label.</returns>
@@ -1109,6 +1487,35 @@ public sealed class SessionDataRepository
 
     #region Delete
     /// <summary>
+    /// Starts a read transaction on the open <paramref name="connection"/>, if it has none. A read that first asks
+    /// which store has a recording needs it: <see cref="RecordingConverter"/> can move the recording, and the purge can
+    /// remove rows, between the answer and the read.
+    /// </summary>
+    internal static IDisposable BeginSnapshot(DbConnection connection)
+    {
+        if (SQLitePCL.raw.sqlite3_get_autocommit(((SqliteConnection)connection).Handle) == 0) { return new Restore(() => { }); }
+        using (var begin = connection.CreateCommand())
+        {
+            begin.CommandText = "BEGIN";
+            begin.ExecuteNonQuery();
+        }
+
+        return new Restore(() =>
+        {
+            try
+            {
+                using var end = connection.CreateCommand();
+                end.CommandText = "ROLLBACK";
+                end.ExecuteNonQuery();
+            }
+            catch (Exception)
+            {
+                // SQLite already ended it (an error in a read does that). Nothing was written.
+            }
+        });
+    }
+
+    /// <summary>
     /// Starts a read transaction on <paramref name="connection"/> and checks, as its first read, that
     /// session <paramref name="sessionId"/> has its row (and, when <paramref name="recordingId"/> is
     /// given, that the row is that recording). Every read before the result is disposed then sees the
@@ -1125,26 +1532,7 @@ public sealed class SessionDataRepository
     /// </remarks>
     internal static IDisposable? TryBeginSessionSnapshot(DbConnection connection, int sessionId, Guid? recordingId = null)
     {
-        using (var begin = connection.CreateCommand())
-        {
-            begin.CommandText = "BEGIN";
-            begin.ExecuteNonQuery();
-        }
-
-        var snapshot = new Restore(() =>
-        {
-            try
-            {
-                using var end = connection.CreateCommand();
-                end.CommandText = "ROLLBACK";
-                end.ExecuteNonQuery();
-            }
-            catch (Exception)
-            {
-                // SQLite already ended it (an error in a read does that). Nothing was written.
-            }
-        });
-
+        var snapshot = BeginSnapshot(connection);
         try
         {
             using var check = connection.CreateCommand();
@@ -1167,10 +1555,12 @@ public sealed class SessionDataRepository
     }
 
     /// <summary>
-    /// Waits for a background removal of deleted sessions' samples that starts after this call
-    /// (<see cref="DeletedSamplePurge"/>). For tests, and for a caller that needs the samples gone.
+    /// Asks for a background removal of deleted sessions' samples (<see cref="DeletedSamplePurge"/>). With
+    /// <paramref name="idle"/>, it can also rewrite a database from before #1039. The result completes when
+    /// the samples are gone and their space is given back, which waits for a reader. Only tests wait for it.
     /// </summary>
-    internal Task WhenDeletedSamplesRemoved() => DeletedSamplePurge.Request(_loggingContext, _appLogger);
+    internal Task WhenDeletedSamplesRemoved(DeletedSamplePurge.IdleStore? idle = null) =>
+        DeletedSamplePurge.Request(_loggingContext, _appLogger, idle);
 
     /// <summary>
     /// Turns foreign keys off on <paramref name="connection"/> until the result is disposed, then puts
@@ -1217,6 +1607,10 @@ public sealed class SessionDataRepository
     /// The stored row with the session's ID is gone, holds another recording (another
     /// <see cref="LoggingSession.RecordingId"/>), or either side has no identity. Nothing was deleted.
     /// </exception>
+    /// <exception cref="SessionNotFinishedException">
+    /// The recording has no saved end, and another window is open that can still record it. Nothing was
+    /// deleted.
+    /// </exception>
     /// <exception cref="Exception">Rethrown when the delete transaction fails.</exception>
     // @port: Daqifi.Desktop.Logger.SessionDataRepository.DeleteSession
     public void DeleteSession(LoggingSession session)
@@ -1226,11 +1620,13 @@ public sealed class SessionDataRepository
         {
             using var context = _loggingContext.CreateDbContext();
             var connection = context.Database.GetDbConnection();
+            _ = DeletedSamplePurge.StopRewrite(connection.DataSource);
             connection.Open();
 
             // Off, so that the Sessions delete does not cascade into Samples: that is the slow delete
             // (#1138). Declared before the transaction, so it is disposed after it.
             using var foreignKeys = ForeignKeysOff(connection);
+            using var deletion = DeletedRecordings.Begin(connection, session.ID);
             using var transaction = connection.BeginTransaction();
 
             // The stored row with this ID must still be the recording the caller holds (#680 review).
@@ -1247,7 +1643,7 @@ public sealed class SessionDataRepository
             using (var cmd = connection.CreateCommand())
             {
                 cmd.Transaction = transaction;
-                cmd.CommandText = "SELECT RecordingId FROM Sessions WHERE ID = @id";
+                cmd.CommandText = "SELECT RecordingId, SampleCount FROM Sessions WHERE ID = @id";
                 AddParameter(cmd, "@id", session.ID);
                 using var reader = cmd.ExecuteReader();
                 var stored = reader.Read() && !reader.IsDBNull(0) ? reader.GetGuid(0) : (Guid?)null;
@@ -1255,7 +1651,18 @@ public sealed class SessionDataRepository
                 {
                     throw new SessionReplacedException(session.ID);
                 }
+
+                // A recording has no sample count until its window saved the last sample. Another window
+                // can still write to such a row: a delete would lose the rest of its samples, or put
+                // them into the next recording that gets the ID.
+                if (reader.IsDBNull(1) && DatabaseMigrator.AnotherWindowCanWrite(connection.DataSource))
+                {
+                    throw new SessionNotFinishedException(session.ID);
+                }
             }
+
+            // Before the session row, which is kept while the recording has chunks.
+            SampleChunkStore.Delete(connection, session.ID);
 
             using (var cmd = connection.CreateCommand())
             {
@@ -1278,8 +1685,9 @@ public sealed class SessionDataRepository
             DeletedSamplePurge.RecordPending(connection, transaction, session.ID);
 
             transaction.Commit();
+            deletion.Committed();
         }
-        catch (SessionReplacedException)
+        catch (Exception ex) when (ex is SessionReplacedException or SessionNotFinishedException)
         {
             // Nothing was deleted (the transaction rolls back unused). Expected, not a fault: the
             // caller tells the user and shows what is stored now.

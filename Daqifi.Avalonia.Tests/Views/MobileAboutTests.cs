@@ -36,7 +36,8 @@ public class MobileAboutTests
 
     [Fact]
     public void Support_is_the_page_the_desktop_help_button_opens() =>
-        Assert.Contains($"\"{MobileAboutViewModel.SupportUri}\"", Read("Daqifi.Avalonia/Daqifi.Desktop/ViewModels/DaqifiViewModel.cs"));
+        Assert.Contains("OpenHelp() => _ = WebLink.OpenAsync(MobileAboutViewModel.SupportUri.AbsoluteUri);",
+            Read("Daqifi.Avalonia/Daqifi.Desktop/ViewModels/DaqifiViewModel.cs"));
 
     [Fact]
     public void The_licenses_page_reads_the_embedded_notices()
@@ -74,9 +75,8 @@ public class MobileAboutTests
         };
         foreach (var license in named)
         {
-            // The ones without a standard text: public domain, and a license that the component's
-            // own link gives.
-            if (license is "Public domain" or "EFCore.BulkExtensions Dual License Agreement") { continue; }
+            // The public domain has no license text.
+            if (license is "Public domain") { continue; }
 
             var keys = textFor.Keys.Where(key => Regex.IsMatch(license, $@"(^|\W){Regex.Escape(key)}(\W|$)")).ToList();
             Assert.True(keys.Count > 0, $"The license \"{license}\" has no full text on the page. Add it to ThirdPartyNotices.txt.");

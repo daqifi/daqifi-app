@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Helpers;
+using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Avalonia.Views;
 
@@ -448,15 +449,21 @@ public sealed partial class LivePlot
 
     /// <summary>
     /// The legend's reading for series <paramref name="si"/>: its latest value, or with the cursor
-    /// its value at the cursor, with the unit of that sample.
+    /// its value at the cursor, with the unit of that sample or the level of a digital input.
     /// </summary>
     internal string LegendReading(int si)
     {
         var count = _sampleCounts[si];
+        // A digital input reads HIGH or LOW, as in the Channels tab.
+        if (Series![si].IsDigital)
+        {
+            var index = HasCursor ? CursorIndex(si) : count - 1;
+            return " " + ChannelValueFormatter.Format(index < 0 ? null : _samples[si][index], isAnalog: false, isScaled: false);
+        }
         if (count == 0) { return " waiting…"; }
-        if (!HasCursor) { return FormatReading(_samples[si][count - 1], _latestIsScaled[si], CultureInfo.CurrentCulture); }
+        if (!HasCursor) { return FormatReading(_samples[si][count - 1], _latestIsScaled[si], CultureInfo.CurrentCulture, SampleDecimals(si, count - 1)); }
         var at = CursorIndex(si);
-        return at < 0 ? " —" : FormatReading(_samples[si][at], SampleIsScaled(si, at), CultureInfo.CurrentCulture);
+        return at < 0 ? " —" : FormatReading(_samples[si][at], SampleIsScaled(si, at), CultureInfo.CurrentCulture, SampleDecimals(si, at));
     }
 
     /// <summary>
@@ -468,6 +475,13 @@ public sealed partial class LivePlot
     {
         var offset = at - _firstBlockStarts[si];
         return (_blocks[si][offset / ChannelSeries.BlockSize].ScaledMask & (1 << (offset % ChannelSeries.BlockSize))) != 0;
+    }
+
+    /// <summary>The decimals of scaled sample <paramref name="at"/>: its expression can differ from the latest one.</summary>
+    private int SampleDecimals(int si, int at)
+    {
+        var offset = at - _firstBlockStarts[si];
+        return 3 + (int)((_blocks[si][offset / ChannelSeries.BlockSize].DecimalsCode >> (2 * (offset % ChannelSeries.BlockSize))) & 3);
     }
 
     /// <summary>The first of the first <paramref name="count"/> times that is at or after <paramref name="t"/>; <paramref name="count"/> when none is.</summary>
@@ -538,7 +552,7 @@ public sealed partial class LivePlot
 
     /// <summary>The cursor's line, and a dot on each channel's sample at the cursor.</summary>
     private void DrawCursorLine(DrawingContext ctx, IReadOnlyList<ChannelSeries> series,
-        Rect plotArea, double viewStart, double scale, double min, double max)
+        Rect plotArea, double viewStart, double scale)
     {
         if (!HasCursor) { return; }
         var x = plotArea.Left + (_cursorTime - viewStart) * scale;
@@ -550,7 +564,7 @@ public sealed partial class LivePlot
             var v = _samples[si][i];
             if (!double.IsFinite(v)) { continue; }
             var point = new Point(plotArea.Left + (_times[si][i] - viewStart) * scale,
-                plotArea.Top + plotArea.Height * (1 - (v - min) / (max - min)));
+                _valueScales[si].Y(v));
             ctx.DrawEllipse(BrushFor(series[si].ColorArgb), null, point, 3, 3);
         }
     }

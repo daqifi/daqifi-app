@@ -129,16 +129,16 @@ public class SessionSearchViewModelTests
     public void A_blank_search_lists_one_live_collection_newest_first_and_clearing_a_search_gives_it_back()
     {
         var vm = NewViewModel();
-        var blank = vm.VisibleLoggingSessions;
-        Assert.Equal(LoggingSessionListViewModel.SortNewestFirst(vm.LoggingSessions), blank);
+        var blank = vm.LoggedData.VisibleLoggingSessions;
+        Assert.Equal(LoggingSessionListViewModel.SortNewestFirst(vm.LoggedData.LoggingSessions), blank);
 
-        vm.SessionSearchText = "no session is called this";
-        Assert.NotSame(blank, vm.VisibleLoggingSessions);
+        vm.LoggedData.SessionSearchText = "no session is called this";
+        Assert.NotSame(blank, vm.LoggedData.VisibleLoggingSessions);
 
-        vm.ClearSessionSearchCommand.Execute(null);
-        Assert.Equal(string.Empty, vm.SessionSearchText);
-        Assert.Same(blank, vm.VisibleLoggingSessions);
-        Assert.False(vm.HasNoSessionSearchMatches);
+        vm.LoggedData.ClearSessionSearchCommand.Execute(null);
+        Assert.Equal(string.Empty, vm.LoggedData.SessionSearchText);
+        Assert.Same(blank, vm.LoggedData.VisibleLoggingSessions);
+        Assert.False(vm.LoggedData.HasNoSessionSearchMatches);
     }
 
     /// <summary>
@@ -157,22 +157,22 @@ public class SessionSearchViewModelTests
         LoggingSession[] added = [take1, take2, import];
         foreach (var session in added)
         {
-            vm.LoggingSessions.Add(session);
+            vm.LoggedData.LoggingSessions.Add(session);
         }
 
         try
         {
-            vm.SessionSearchText = "order check";
-            Assert.Equal([take2, take1, import], vm.VisibleLoggingSessions);
+            vm.LoggedData.SessionSearchText = "order check";
+            Assert.Equal([take2, take1, import], vm.LoggedData.VisibleLoggingSessions);
 
-            vm.SessionSearchText = string.Empty;
-            Assert.Equal([take2, take1, import], vm.VisibleLoggingSessions.Where(added.Contains));
+            vm.LoggedData.SessionSearchText = string.Empty;
+            Assert.Equal([take2, take1, import], vm.LoggedData.VisibleLoggingSessions.Where(added.Contains));
         }
         finally
         {
             foreach (var session in added)
             {
-                vm.LoggingSessions.Remove(session);
+                vm.LoggedData.LoggingSessions.Remove(session);
             }
         }
     }
@@ -182,15 +182,15 @@ public class SessionSearchViewModelTests
     {
         var vm = NewViewModel();
         var changed = new List<string?>();
-        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        vm.LoggedData.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
 
-        vm.SessionSearchText = "  no session is called this ";
+        vm.LoggedData.SessionSearchText = "  no session is called this ";
 
-        Assert.Empty(vm.VisibleLoggingSessions);
-        Assert.Equal("No sessions match 'no session is called this'", vm.SessionSearchNoMatchText);
+        Assert.Empty(vm.LoggedData.VisibleLoggingSessions);
+        Assert.Equal("No sessions match 'no session is called this'", vm.LoggedData.SessionSearchNoMatchText);
         // Only with sessions to search: with none, the pane's own "NO SESSIONS" state shows instead.
-        Assert.Equal(vm.HasLoggingSessions, vm.HasNoSessionSearchMatches);
-        Assert.Contains(nameof(DaqifiViewModel.VisibleLoggingSessions), changed);
-        Assert.Contains(nameof(DaqifiViewModel.HasNoSessionSearchMatches), changed);
+        Assert.Equal(vm.LoggedData.HasLoggingSessions, vm.LoggedData.HasNoSessionSearchMatches);
+        Assert.Contains(nameof(LoggedDataViewModel.VisibleLoggingSessions), changed);
+        Assert.Contains(nameof(LoggedDataViewModel.HasNoSessionSearchMatches), changed);
     }
 }

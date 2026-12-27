@@ -1,3 +1,4 @@
+using Daqifi.Avalonia.Tests.Views;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop;
@@ -305,6 +306,46 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
 
         Assert.Contains(expected, lines);
     }
+
+    /// <summary>A tap on Copy diagnostics changed nothing on the phone, also when nothing was copied.</summary>
+    [Fact]
+    public async Task Copy_diagnostics_says_that_the_text_was_copied()
+    {
+        Wifi();
+        var vm = OpenPane();
+        string? copied = null;
+        vm.CopyText = text => { copied = text; return Task.FromResult(true); };
+        var clock = new ManualClock();
+        vm.BusyClock = clock;
+
+        await vm.CopyDiagnosticInfoCommand.ExecuteAsync(null);
+
+        Assert.Equal(vm.DiagnosticInfo(), copied);
+        Assert.True(vm.HasImportOutcome);
+        Assert.False(vm.ImportOutcomeIsFailure);
+        Assert.Equal("Copied", vm.ImportOutcomeTitle);
+
+        // The desktop shows no notice: its button says "Copied" for a short time.
+        Assert.True(vm.DiagnosticsCopied);
+        clock.FireTimers();
+        await Eventually.True(() => !vm.DiagnosticsCopied);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Copy_diagnostics_that_fails_says_what_to_do_next(bool throws)
+    {
+        Wifi();
+        var vm = OpenPane();
+        vm.CopyText = _ => throws ? throw new InvalidOperationException("no clipboard") : Task.FromResult(false);
+
+        await vm.CopyDiagnosticInfoCommand.ExecuteAsync(null);
+
+        Assert.False(vm.DiagnosticsCopied);
+        Assert.True(vm.ImportOutcomeIsFailure);
+        Assert.StartsWith("The diagnostics were not copied. Try again", vm.ImportOutcomeMessage, StringComparison.Ordinal);
+    }
     #endregion
 
     #region Helpers
@@ -325,7 +366,7 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
     private DeviceLogsViewModel OpenPane()
     {
         // Run marshalled work inline on the calling thread.
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null, update => update());
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), null);
         _panes.Add(vm);
         vm.SetViewVisible(true);
         return vm;

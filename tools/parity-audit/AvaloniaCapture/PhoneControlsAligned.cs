@@ -58,7 +58,8 @@ internal static partial class AvaloniaCapture
                         var editor = new ProfilesMobileView { DataContext = profiles };
                         InPhoneWindow(editor, width, height, scale, () =>
                         {
-                            Report(name, $"{label} edit profile, {kind}", CheckBoxProblems(editor, 16));
+                            Report(name, $"{label} edit profile, {kind}",
+                                [.. CheckBoxProblems(editor, 16), .. DeviceNameProblems(editor, profiles)]);
                             profiles.IsNewProfile = true;
                             Pump();
                             Report(name, $"{label} new profile, {kind}", CheckBoxProblems(editor, 17));
@@ -212,6 +213,27 @@ internal static partial class AvaloniaCapture
         return problems;
     }
 
+    /// <summary>The longest name a device takes, with wide characters.</summary>
+    private const string LongestDeviceName = "Kiln MMMM WWWW MMMM WWWW MMMM 1";
+
+    /// <summary>The card of a saved profile shows the full device name and the full serial (#1415).</summary>
+    private static List<string> DeviceNameProblems(Control view, ProfilesPaneViewModel vm)
+    {
+        var problems = new List<string>();
+        var serial = Daqifi.Desktop.Device.DeviceSerials.ToDisplay(vm.SelectedProfile!.Devices[0].DeviceSerialNo);
+        foreach (var shown in new[] { LongestDeviceName, serial })
+        {
+            var text = view.GetVisualDescendants().OfType<TextBlock>().SingleOrDefault(t => t.IsEffectivelyVisible && t.Text == shown);
+            if (text?.FindAncestorOfType<WrapPanel>() is not { } header) { problems.Add($"no text '{shown}'"); continue; }
+            var right = text.TranslatePoint(new Point(text.Bounds.Width, 0), header)!.Value.X;
+            if (right > header.Bounds.Width + 0.5 || text.TextLayout.WidthIncludingTrailingWhitespace > text.Bounds.Width + 1)
+            {
+                problems.Add(FormattableString.Invariant($"'{shown}' ends at {right:0} px in a card of {header.Bounds.Width:0} px"));
+            }
+        }
+        return problems;
+    }
+
     private static double Left(Visual visual, Visual view) => Middle(visual, view).X - visual.Bounds.Width / 2;
 
     private static TextBlock? Label(Control control) => control.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault();
@@ -233,7 +255,10 @@ internal static partial class AvaloniaCapture
     /// <summary>A stored profile to edit, and one connected device for a new profile, each with 16 channels.</summary>
     private static void PoseProfiles(ProfilesPaneViewModel vm, string[] names)
     {
-        var stored = new ProfileDevice { DeviceName = SeedDeviceName, DeviceSerialNo = SeedSerialNumber, Channels = [] };
+        var stored = new ProfileDevice
+        {
+            DeviceName = SeedDeviceName, FriendlyName = LongestDeviceName, DeviceSerialNo = SeedSerialNumber, Channels = [],
+        };
         var connected = new NewProfileDeviceItem { Device = SeedSerialDevice(), IsSelected = true };
         for (var i = 0; i < 16; i++)
         {

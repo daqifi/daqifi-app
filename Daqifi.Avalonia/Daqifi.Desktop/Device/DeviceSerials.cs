@@ -1,6 +1,7 @@
 // Avalonia-only: no upstream counterpart, so no @port marker.
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using Daqifi.Core.Device;
 
 namespace Daqifi.Desktop.Device;
@@ -59,8 +60,7 @@ namespace Daqifi.Desktop.Device;
 /// <para>
 /// This class does not change any stored value. The serial is part of the SQLite key for session
 /// device metadata and is what saved profiles hold, so changing it would orphan existing data.
-/// Only the rendering changes, through <see cref="ToDisplay"/> and <see cref="ToShortDisplay"/>, at
-/// the point a serial is shown.
+/// Only the rendering changes, through <see cref="ToDisplay"/>, at the point a serial is shown.
 /// </para>
 /// </remarks>
 public static class DeviceSerials
@@ -72,9 +72,18 @@ public static class DeviceSerials
     private const int HexWidth = 16;
 
     /// <summary>
-    /// The number of trailing characters the short form keeps.
+    /// What an import stores for a log that states no serial, and for a CSV export of one device, which
+    /// states none. It is a key: the rate of the session, and so the breaks at a gap, are found by it, and
+    /// an empty serial has no rate. A person must not see it.
     /// </summary>
-    private const int ShortLength = 4;
+    internal const string NotStated = "Unknown";
+
+    /// <summary>
+    /// Whether a stored serial names one device. Two sessions with <see cref="NotStated"/> can be of two
+    /// devices, and a label must not show it as a serial (#1431).
+    /// </summary>
+    public static bool NamesADevice([NotNullWhen(true)] string? serial) =>
+        !string.IsNullOrWhiteSpace(serial) && !string.Equals(serial, NotStated, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether two STORED serial numbers name the same device.
@@ -123,16 +132,4 @@ public static class DeviceSerials
         ?? (serial is { Length: HexWidth } && serial[0] == '0' && serial.All(Uri.IsHexDigit)
             ? serial.ToUpperInvariant()
             : serial ?? string.Empty);
-
-    /// <summary>
-    /// The last four characters of <see cref="ToDisplay"/>, behind an ellipsis — the compact form
-    /// the live plot's tracker uses. A display form of four characters or fewer is shown whole.
-    /// </summary>
-    /// <param name="serial">The stored serial, normally decimal.</param>
-    /// <returns>The short display form of <paramref name="serial"/>.</returns>
-    public static string ToShortDisplay(string? serial)
-    {
-        var display = ToDisplay(serial);
-        return display.Length > ShortLength ? "..." + display[^ShortLength..] : display;
-    }
 }

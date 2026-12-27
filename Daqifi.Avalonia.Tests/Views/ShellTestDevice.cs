@@ -2,7 +2,9 @@ using System.Reflection;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
+using Daqifi.Core.Device.Network;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Device.Firmware;
 using Xunit;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
 
@@ -14,7 +16,7 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// nothing here reads what the wrapper sends, and the silent transport these tests pair it with
 /// would not answer it anyway.
 /// </summary>
-internal sealed class ShellTestDevice : AbstractStreamingDevice
+internal sealed class ShellTestDevice : AbstractStreamingDevice, Daqifi.Desktop.Device.IStreamingDevice
 {
     public ShellTestDevice(string name)
     {
@@ -25,6 +27,24 @@ internal sealed class ShellTestDevice : AbstractStreamingDevice
     public ConnectionType Connection { get; set; } = ConnectionType.Wifi;
 
     public override ConnectionType ConnectionType => Connection;
+
+    /// <summary>What the device reports after an apply. Unset, it has the settings it was sent.</summary>
+    internal Func<ReportedNetworkSettings?>? ReportsNetworkSettings { get; set; }
+
+    public Task<ReportedNetworkSettings?> ReadNetworkSettingsAsync() => Task.FromResult(ReportsNetworkSettings is { } report
+        ? report()
+        : new ReportedNetworkSettings(NetworkConfiguration.Mode, NetworkConfiguration.Ssid, NetworkConfiguration.SecurityType));
+
+    /// <summary>Whether the device reports a connection. Unset, its Core device says it.</summary>
+    internal bool? Connected { get; set; }
+
+    public override bool IsConnected => Connected ?? base.IsConnected;
+
+    /// <summary>What the device answers to the WiFi state query. Unset, it does not know the query.</summary>
+    internal Func<WifiLinkState?>? ReportsWifiLink { get; set; }
+
+    protected override Task<WifiLinkState?> ReadWifiLinkStateAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(ReportsWifiLink?.Invoke());
 
     /// <summary>
     /// When true, SD-card commands (an SD log stop) go to the same Core device, as they do for a
@@ -42,8 +62,12 @@ internal sealed class ShellTestDevice : AbstractStreamingDevice
         get { lock (_sent) { return _sent.ToList(); } }
     }
 
+    /// <summary>When set, every message the wrapper sends throws this.</summary>
+    public Exception? SendFailure { get; set; }
+
     protected override void SendMessage(IOutboundMessage<string> message)
     {
+        if (SendFailure is { } failure) { throw failure; }
         lock (_sent) { _sent.Add(message.Data); }
     }
 
@@ -80,11 +104,7 @@ internal sealed class ShellTestDevice : AbstractStreamingDevice
     /// The handler <c>Connect</c> subscribes to Core's <c>StateChanged</c>, for a test that drops the
     /// transport. Its notifications arrive on the calling thread, in the device's own order.
     /// </summary>
-    public void ForwardCoreStatus(object? sender, DeviceStateChangedEventArgs e)
-    {
-        CheckUiThreadAccess = static () => true;
-        OnCoreStatusChanged(sender, e);
-    }
+    public void ForwardCoreStatus(object? sender, DeviceStateChangedEventArgs e) => OnCoreStatusChanged(sender, e);
 
     public void SyncFromCore(DaqifiDevice coreDevice) => SyncFromCoreDevice(coreDevice);
 
@@ -99,20 +119,8 @@ internal sealed class ShellTestDevice : AbstractStreamingDevice
         var adopt = typeof(MobileShellViewModel).GetMethod(
             "AdoptConnectedDevice", BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(adopt);
+        // The shell drops a device that is not connected. One with no Core device stands for a connected one.
+        if (CoreDevice is null) { Connected ??= true; }
         adopt.Invoke(shell, [this]);
-    }
-
-    /// <summary>
-    /// Makes the start that runs now run at <paramref name="hz"/>, as a start whose enabled
-    /// channels cannot sustain the rate that was set does (#980, #1254). The cap writes the rate
-    /// of the start, which is private, so it is reached by name.
-    /// </summary>
-    public void RunAtLoweredRate(int hz)
-    {
-        var started = typeof(AbstractStreamingDevice).GetField(
-            "_startedRateHz", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(started);
-        started.SetValue(this, hz);
-        Assert.Equal(hz, RunningStreamingFrequency);
     }
 }

@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Avalonia.Controls;
+using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device;
@@ -67,6 +68,29 @@ public sealed class DeviceLostNoticeTextTests
     }
 
     /// <summary>
+    /// #1439: a board with its own power goes on with its log when the cable is pulled, and the notice
+    /// said nothing about it, so the log seemed lost. It must not promise a complete log: a board with
+    /// only USB power goes off with the cable.
+    /// </summary>
+    [Theory]
+    [InlineData(RunOutcome.SdCardLog, "", "The app does not start a new log.")]
+    [InlineData(RunOutcome.SdCardLogOthersContinue, " The other connected devices continue to log.",
+        "It does not log again now. It logs in the next run that you start.")]
+    public void A_board_that_logged_to_its_card_can_still_log_and_the_notice_says_where_the_log_is(
+        RunOutcome outcome, string others, string lastLine)
+    {
+        var state = new DeviceLostNotice.State(Reason, outcome, null, null, ReconnectsOnReplug: true);
+
+        Assert.Equal(
+            string.Join(Gap, Reason, DeviceLostNotice.SdCardLogText + others,
+                "Plug the cable in again. The app then connects the device again."),
+            DeviceLostNotice.Compose(state));
+        Assert.Equal(
+            string.Join(Gap, "Nyquist 1 0441 is connected again.", DeviceLostNotice.SdCardLogEndedText + others, lastLine),
+            DeviceLostNotice.Compose(state with { ReconnectedLabel = "Nyquist 1 0441" }));
+    }
+
+    /// <summary>
     /// Review of PR #894: a run that continues on the other devices is still running, so the
     /// notice does not tell the user to push START. It says that the board that is back does not
     /// join that run.
@@ -112,7 +136,7 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
     public DeviceLostNoticeShellTests()
     {
         Daqifi.Desktop.App.InitializeMobile();
-        _viewModel = new DaqifiViewModel(_dialogs, firmwareDownloadService: new DroppedDeviceSessionStopTests.OfflineDownloadService());
+        _viewModel = new DaqifiViewModel(_dialogs, firmwareDownloadService: new FakeFirmwareDownloadService());
     }
 
     public void Dispose()
@@ -182,6 +206,56 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
     }
 
     /// <summary>
+    /// A restart ends the stream of the other program or the recording, so the notice must not ask for
+    /// it as it does for another WiFi board.
+    /// </summary>
+    [Theory]
+    [InlineData(OtherProgramUse.Known,
+        "Another program gets data from the device, so the app did not connect it again. " +
+        "When that program has finished, connect the device from the Devices tab.")]
+    [InlineData(OtherProgramUse.SdCard,
+        "The device is recording to its SD card, so the app did not connect it again. " +
+        "When that recording has ended, connect the device from the Devices tab.")]
+    public void A_board_in_use_is_to_be_connected_later(OtherProgramUse use, string advice)
+    {
+        var notice = DropWifiDevice(use);
+
+        Assert.EndsWith(
+            Environment.NewLine + Environment.NewLine +
+            advice,
+            notice.ErrorMessage);
+        Assert.DoesNotContain("switch the device off", notice.ErrorMessage);
+    }
+
+    /// <summary>
+    /// The board gave no clear answer. The notice must warn about the other program first, and must
+    /// keep the step that brings back a board whose console stopped answering (#1262).
+    /// </summary>
+    [Fact]
+    public void A_board_with_no_clear_answer_gets_a_warning_and_then_the_way_out()
+    {
+        var notice = DropWifiDevice(OtherProgramUse.Possible);
+
+        Assert.EndsWith(
+            Environment.NewLine + Environment.NewLine +
+            "Another program can be using the device. If you restart it now, that program gets no more " +
+            "data. Connect it from the Devices tab. If it does not connect and no other program uses it, " +
+            "switch the device off and then on, wait 30 s, and connect again.",
+            notice.ErrorMessage);
+    }
+
+    private ErrorDialogViewModel DropWifiDevice(OtherProgramUse use)
+    {
+        var device = new Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice(
+            System.Net.IPAddress.Loopback, 9760, "Nq1-BUSY") { LostToOtherProgram = use };
+        ConnectionManager.Instance.RegisterConnectedDevice(device);
+        _registered.Add(device);
+        _viewModel.ConnectedDevices.Add(device);
+
+        return DropDevice(device);
+    }
+
+    /// <summary>
     /// #1262: a WiFi board whose console stopped answering accepts the next connect and does not
     /// answer it either. The notice must name the step that brings it back. A USB board does not
     /// get that step.
@@ -243,6 +317,22 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
         var notice = DropDevice(device);
 
         Assert.Contains("Nothing was saved.", notice.ErrorMessage);
+    }
+
+    /// <summary>#1439: the notice said nothing about a log that the board itself writes.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_drop_during_a_log_to_the_SD_card_says_where_the_log_is(bool anotherLogs)
+    {
+        var dropping = AConnectedDevice("Nq1-SD-DROP");
+        dropping.StartSdCardLogging();
+        if (anotherLogs) { AConnectedDevice("Nq1-SD-STAYS").StartSdCardLogging(); }
+
+        var notice = DropDevice(dropping);
+
+        Assert.Contains(DeviceLostNotice.SdCardLogText, notice.ErrorMessage);
+        Assert.Equal(anotherLogs, notice.ErrorMessage.Contains("The other connected devices continue to log."));
     }
 
     [Fact]
@@ -308,6 +398,9 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
         Assert.Equal(DeviceLostNotice.Title, notice.Title);
         Assert.EndsWith("Plug the cable in again. The app then connects the device again.", notice.ErrorMessage);
         Assert.False(notice.IsGoodNews);
+        // A pulled cable is not a failure of the app, so the icon is amber, not red.
+        Assert.True(notice.IsWarning);
+        Assert.False(new ErrorDialogViewModel("A real error").IsWarning);
         Assert.True(reconnector.IsWatching);
 
         await reconnector.PollOnceAsync();

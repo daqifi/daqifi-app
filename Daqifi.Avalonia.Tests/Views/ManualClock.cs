@@ -2,7 +2,7 @@ namespace Daqifi.Avalonia.Tests.Views;
 
 /// <summary>
 /// A clock that moves only when the test moves it. Its timers fire only when the test calls
-/// <see cref="FireTimers"/>.
+/// <see cref="FireTimers"/> or <see cref="FireDueTimers"/>.
 /// </summary>
 internal sealed class ManualClock : TimeProvider
 {
@@ -17,7 +17,7 @@ internal sealed class ManualClock : TimeProvider
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
-        var timer = new ManualTimer(callback, state);
+        var timer = new ManualTimer(callback, state) { DueAt = _ticks + dueTime.Ticks };
         _timers.Add(timer);
         return timer;
     }
@@ -29,9 +29,17 @@ internal sealed class ManualClock : TimeProvider
         foreach (var timer in _timers.Where(t => !t.IsDisposed).ToList()) { timer.Fire(); }
     }
 
+    /// <summary>Fires the timers whose time has come. For one-shot timers, as <c>Task.Delay</c> makes.</summary>
+    public void FireDueTimers()
+    {
+        foreach (var timer in _timers.Where(t => !t.IsDisposed && t.DueAt <= _ticks).ToList()) { timer.Fire(); }
+    }
+
     private sealed class ManualTimer(TimerCallback callback, object? state) : ITimer
     {
         public bool IsDisposed { get; private set; }
+
+        public long DueAt { get; init; }
 
         public void Fire() => callback(state);
 

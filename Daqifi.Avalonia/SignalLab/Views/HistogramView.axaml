@@ -1,0 +1,68 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:DataType="lab:HistogramViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.HistogramView">
+
+    <!-- The bars and the statistics. The statistics are at the side of a wide view and below a high one. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <Style Selector="StackPanel.stat">
+            <Setter Property="Spacing" Value="2"/>
+            <Setter Property="Margin" Value="0,0,8,8"/>
+        </Style>
+    </UserControl.Styles>
+
+    <DockPanel>
+        <Border x:Name="Statistics" DockPanel.Dock="Right"
+                BorderBrush="{DynamicResource BorderDim}" BorderThickness="1,0,0,0"
+                Padding="14,10,6,2"
+                IsVisible="{Binding HasResult}">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <UniformGrid x:Name="StatisticsGrid" Columns="2" VerticalAlignment="Top" AutomationProperties.Name="Statistics">
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="MEAN" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Mean}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="STD DEV" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Deviation}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="RMS" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Rms}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="PEAK-PEAK" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding PeakToPeak}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="MIN" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Minimum}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="MAX" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Maximum}" Classes="readoutValue"/>
+                    </StackPanel>
+                </UniformGrid>
+            </ScrollViewer>
+        </Border>
+
+        <Panel>
+            <labviews:HistogramPlot Histogram="{Binding Histogram}"
+                               Trace="{Binding Signal.Color, FallbackValue={x:Null}}"
+                               Unit="{Binding Unit}"
+                               Text="{DynamicResource TextPrimary}"
+                               AxisText="{DynamicResource TextSecondary}"
+                               Grid="{DynamicResource BorderDim}"
+                               Chip="{DynamicResource SurfaceActive}"/>
+            <TextBlock Text="{Binding Message}"
+                       IsVisible="{Binding !HasResult}"
+                       Classes="emptyBody" Margin="16,0"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Panel>
+    </DockPanel>
+</UserControl>

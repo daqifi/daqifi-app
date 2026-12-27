@@ -1,0 +1,25 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Daqifi.Avalonia.Views.WebLinkAnswer">
+  <!-- What a web link shows when it cannot open (#1417), in a flyout in the middle of the window, on
+       the phone and on the desktop. See WebLink. -->
+  <UserControl.Resources>
+    <!-- The flyout around this card, in the colours of the app. -->
+    <ControlTheme x:Key="Card" TargetType="FlyoutPresenter" BasedOn="{StaticResource {x:Type FlyoutPresenter}}">
+      <Setter Property="Background" Value="{DynamicResource SurfaceRaised}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBright}" />
+    </ControlTheme>
+  </UserControl.Resources>
+
+  <StackPanel Spacing="10" Margin="4">
+    <TextBlock Text="Couldn't open the browser" TextWrapping="Wrap"
+               FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
+               Foreground="{DynamicResource TextPrimary}" />
+    <TextBlock x:Name="Hint" Text="Copy this address and open it in a browser:" TextWrapping="Wrap"
+               FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondary}" />
+    <TextBlock x:Name="AddressText" TextWrapping="Wrap"
+               FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextPrimary}" />
+    <Button x:Name="CopyButton" Theme="{StaticResource AccentPillButton}" Content="Copy address"
+            HorizontalAlignment="Stretch" MinHeight="44" Click="OnCopy" />
+  </StackPanel>
+</UserControl>

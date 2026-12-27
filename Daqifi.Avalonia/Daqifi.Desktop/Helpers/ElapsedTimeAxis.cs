@@ -173,7 +173,7 @@ public sealed class ElapsedTimeAxis : LinearAxis
     /// The time between two samples of the plotted session, in milliseconds, when it is known: the
     /// tracker then rounds its time to that resolution (issue #1193). NaN (the default) shows every
     /// digit of the timestamp. The session plots set it from the stored sample rate
-    /// (<c>PlotModelFactory.SetTrackerSampleRate</c>); the Live Graph does not yet.
+    /// (<c>PlotModelFactory.SetTrackerSampleRate</c>); the Live Graph sets it from the samples (#1211).
     /// </summary>
     public double TrackerSampleIntervalMs { get; set; } = double.NaN;
 

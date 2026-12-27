@@ -1,4 +1,3 @@
-using System.Runtime.Versioning;
 using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device.Discovery;
 using Daqifi.Desktop.Device.SerialDevice;
@@ -19,8 +18,8 @@ public class SerialPortPermissionTests
     private const string Port = "/dev/ttyACM0";
     private const string Guess = "The port may be in use by another application or the device is not responding.";
 
-    private static readonly Func<string, bool> Denied = _ => true;
-    private static readonly Func<string, bool> Allowed = _ => false;
+    private static readonly BusySerialPort[] Denied = [Busy(Port, BusySerialPortReason.AccessDenied)];
+    private static readonly BusySerialPort[] Allowed = [Busy(Port), Busy("/dev/ttyACM1", BusySerialPortReason.AccessDenied)];
 
     [Fact]
     public void The_message_names_the_port_the_command_and_the_new_login()
@@ -54,46 +53,11 @@ public class SerialPortPermissionTests
         Assert.Equal("dialout", SerialPortPermission.SerialGroupFrom(etcGroup));
     }
 
-    /// <summary>
-    /// A node with no permissions at all is denied on Linux. On macOS it is not, because only Linux
-    /// asks: that guard keeps Windows and macOS as they were.
-    /// </summary>
-    [UnixOnlyFact("Windows has no Unix file mode to remove.")]
-    public void A_node_without_permission_is_denied_on_linux_only()
-    {
-        if (OperatingSystem.IsWindows()) { Assert.Fail("No UnixFileMode on Windows."); return; }
-        Assert.NotEqual("root", Environment.UserName); // root passes every access check.
-
-        WithUnreadableFile(path => Assert.Equal(OperatingSystem.IsLinux(), SerialPortPermission.IsDenied(path)));
-    }
-
-    /// <summary>The control: on Linux a node that this user may read and write is not denied.</summary>
-    [LinuxOnlyFact("access(2) is asked only on Linux.")]
-    public void On_linux_a_node_with_permission_is_not_denied()
-    {
-        var path = Path.Combine(Path.GetTempPath(), $"daqifi-test-1240-{Guid.NewGuid():N}");
-        File.WriteAllText(path, string.Empty);
-        try
-        {
-            Assert.False(SerialPortPermission.IsDenied(path));
-        }
-        finally
-        {
-            File.Delete(path);
-        }
-    }
-
-    [Fact]
-    public void A_port_that_does_not_exist_is_not_denied()
-    {
-        Assert.False(SerialPortPermission.IsDenied("/dev/daqifi-test-1240-missing"));
-    }
-
     /// <summary>The USB tab (#1240): a busy port that this user may not open gets the permission text.</summary>
     [Fact]
     public void The_discovery_hint_for_a_port_this_user_may_not_open_says_how_to_get_access()
     {
-        var hint = SerialPortHolderCheck.DescribeBusyPorts([Busy(Port)], ownProcessId: 1, deniedPorts: [Port]);
+        var hint = SerialPortHolderCheck.DescribeBusyPorts(Denied, ownProcessId: 1);
 
         Assert.Equal(SerialPortPermission.Describe(Port), hint);
     }
@@ -106,7 +70,7 @@ public class SerialPortPermissionTests
     public void The_permission_hint_comes_before_a_named_holder()
     {
         var hint = SerialPortHolderCheck.DescribeBusyPorts(
-            [Busy("/dev/ttyACM1", "cat"), Busy(Port)], ownProcessId: 1, deniedPorts: [Port]);
+            [Busy("/dev/ttyACM1", BusySerialPortReason.InUse, "cat"), .. Denied], ownProcessId: 1);
 
         Assert.Equal(SerialPortPermission.Describe(Port), hint);
     }
@@ -115,7 +79,7 @@ public class SerialPortPermissionTests
     [Fact]
     public void A_busy_port_this_user_may_open_keeps_the_in_use_hint()
     {
-        var hint = SerialPortHolderCheck.DescribeBusyPorts([Busy(Port)], ownProcessId: 1, deniedPorts: []);
+        var hint = SerialPortHolderCheck.DescribeBusyPorts([Busy(Port)], ownProcessId: 1);
 
         Assert.Equal(
             "Another program has /dev/ttyACM0 open. If your DAQiFi device is on this port, close that program to find the device.",
@@ -126,10 +90,10 @@ public class SerialPortPermissionTests
     public void A_port_that_this_app_has_connected_gives_no_permission_hint()
     {
         Assert.Null(SerialPortHolderCheck.DescribeBusyPorts(
-            [Busy(Port)], ownProcessId: 1, ownPorts: [Port], deniedPorts: [Port]));
+            Denied, ownProcessId: 1, ownPorts: [Port]));
     }
 
-    /// <summary>Manual USB (#1240): Core's AccessDenied that the check confirms gets the permission text.</summary>
+    /// <summary>Manual USB (#1240): Core's AccessDenied that the last scan confirms gets the permission text.</summary>
     [Fact]
     public void A_connect_denied_by_permission_says_how_to_get_access()
     {
@@ -175,29 +139,14 @@ public class SerialPortPermissionTests
     private static SerialPortConnectException ConnectFailure(SerialPortConnectFailure reason) =>
         new(Port, reason, $"Access to the port '{Port}' is denied.", new UnauthorizedAccessException());
 
-    private static BusySerialPort Busy(string portName, params string[] holderNames) =>
+    private static BusySerialPort Busy(
+        string portName, BusySerialPortReason reason = BusySerialPortReason.InUse, params string[] holderNames) =>
         new()
         {
             PortName = portName,
+            Reason = reason,
             Holders = [.. holderNames.Select((name, i) => new SerialPortHolder { ProcessId = 100 + i, ProcessName = name })],
         };
-
-    [UnsupportedOSPlatform("windows")]
-    private static void WithUnreadableFile(Action<string> test)
-    {
-        var path = Path.Combine(Path.GetTempPath(), $"daqifi-test-1240-{Guid.NewGuid():N}");
-        File.WriteAllText(path, string.Empty);
-        try
-        {
-            File.SetUnixFileMode(path, UnixFileMode.None);
-            test(path);
-        }
-        finally
-        {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            File.Delete(path);
-        }
-    }
 }
 
 /// <summary>

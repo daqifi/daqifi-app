@@ -17,8 +17,9 @@ namespace Daqifi.Avalonia.Tests;
 /// <para>
 /// That failure is rare, never reproduces on demand, and reaches real hardware on a developer's
 /// machine when it does — the worst possible shape for a CI signal, so the fix is to stop the
-/// interleaving rather than to retry it. Membership costs these classes their parallelism against
-/// each other and nothing else; the rest of the suite still runs in parallel around them.
+/// interleaving rather than to retry it. The cost: <c>DisableParallelization</c> runs these classes
+/// one at a time, and only after all the classes that run in parallel. So a class that does not need
+/// the singleton must not be here.
 /// </para>
 ///
 /// <para>

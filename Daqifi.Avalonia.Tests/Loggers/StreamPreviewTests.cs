@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Reflection;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
@@ -25,6 +24,12 @@ public sealed class StreamPreviewTests : IDisposable
 {
     private const string Serial = "SERIAL-PREVIEW";
 
+    /// <summary>
+    /// Only stops a hang. A save must end with the right count; how fast it is depends on the load of
+    /// the test machine (#1315).
+    /// </summary>
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(60);
+
     private readonly string _directory =
         Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "preview-" + Guid.NewGuid().ToString("N"));
 
@@ -40,14 +45,13 @@ public sealed class StreamPreviewTests : IDisposable
         var path = Path.Combine(_directory, "DAQiFiDatabase.db");
         _contexts = TestDatabase.Contexts(path);
         DatabaseMigrator.ApplyMigrations(_contexts, path);
+        DatabaseMigrator.EnableWriteAheadLog(path); // as the app does at its start
         _manager = new LoggingManager(_contexts, Path.Combine(_directory, "profiles.xml"))
         {
-            CurrentMode = LoggingMode.Stream
+            CurrentMode = LoggingMode.Stream,
+            SessionSaveWait = HangGuard
         };
         _writer = new DatabaseLogger(_contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(_writer, (Action<Action>)(action => action()));
         _manager.AddLogger(_plot);
         _manager.AddLogger(_writer);
         _manager.Subscribe(_channel);
@@ -257,7 +261,8 @@ public sealed class StreamPreviewTests : IDisposable
         var pausing = new PausingLogger();
         var manager = new LoggingManager(_contexts, Path.Combine(_directory, "profiles2.xml"))
         {
-            CurrentMode = LoggingMode.Stream
+            CurrentMode = LoggingMode.Stream,
+            SessionSaveWait = HangGuard
         };
         manager.AddLogger(pausing);
         manager.AddLogger(_writer);
@@ -290,24 +295,20 @@ public sealed class StreamPreviewTests : IDisposable
         manager.IsPreview = true; // REC off while the sample is still being routed
         pausing.Release.Set();
         await publish.WaitAsync(TimeSpan.FromSeconds(10));
-        await WaitUntilSaved();
+        var confirmed = await manager.LastSessionSave.WaitAsync(HangGuard);
 
         using var context = _contexts.CreateDbContext();
         var rows = context.Samples.LongCount(s => s.LoggingSessionID == session.ID);
         var stored = context.Sessions.Single(s => s.ID == session.ID).SampleCount;
         Assert.Equal(1, rows);
         Assert.Equal(rows, stored);
+        Assert.Equal(rows, confirmed);
         manager.Active = false;
     }
 
     /// <summary>
     /// The same guarantee under load: a stream that never pauses while REC goes on and off again and
-    /// again. Every session's saved count must equal its rows.
-    /// <para>
-    /// A count that is still missing at the deadline is tolerated (about one run in five, one of the
-    /// six sessions here): this project parks each finalisation on the UI marshal, so the pool is
-    /// short of threads. The app repairs a missing count at the next load; it never repairs a wrong one.
-    /// </para>
+    /// again. Every session must get its saved count, and it must equal the session's rows.
     /// </summary>
     [Fact]
     public async Task Rec_on_and_off_during_a_busy_stream_saves_counts_that_match_the_rows()
@@ -321,7 +322,6 @@ public sealed class StreamPreviewTests : IDisposable
             while (!stop.IsCancellationRequested) { Sample(Interlocked.Increment(ref value)); Thread.Sleep(1); }
         });
 
-        // Few rounds: each finalisation parks a pool thread on the UI marshal (see WaitUntilSaved).
         for (var i = 0; i < 6; i++)
         {
             _manager.IsPreview = false;
@@ -332,12 +332,10 @@ public sealed class StreamPreviewTests : IDisposable
 
         stop.Cancel();
         await publisher.WaitAsync(TimeSpan.FromSeconds(10));
-        await WaitUntilSaved(requireAll: false);
+        await Eventually.True(() => !_manager.IsSavingSession, saw: () => $"writer busy={_writer.HasUnsavedSamples}");
 
         using var context = _contexts.CreateDbContext();
-        var saved = context.Sessions.Where(s => s.SampleCount != null).ToList();
-        Assert.True(saved.Count >= 2, "Fewer than two sessions were saved.");
-        foreach (var session in saved)
+        foreach (var session in context.Sessions.ToList())
         {
             Assert.Equal(context.Samples.LongCount(s => s.LoggingSessionID == session.ID), session.SampleCount);
         }
@@ -541,37 +539,6 @@ public sealed class StreamPreviewTests : IDisposable
     }
 
     #endregion
-
-    /// <summary>
-    /// Waits until every session row that has samples also has its saved count. Read from SQLite,
-    /// not from <see cref="LoggingManager.IsSavingSession"/>: the finalisation writes the count and
-    /// then marshals the in-memory copy to a UI thread that this project does not run, so its task
-    /// never ends here.
-    /// </summary>
-    /// <param name="requireAll">
-    /// False: return at the deadline even if some count is still missing. A missing count is
-    /// repaired by the backfill at the next load; a WRONG count is never repaired, and that is what
-    /// the caller checks.
-    /// </param>
-    private async Task WaitUntilSaved(bool requireAll = true)
-    {
-        var deadline = DateTime.UtcNow.AddSeconds(20);
-        while (DateTime.UtcNow < deadline)
-        {
-            await using var context = await _contexts.CreateDbContextAsync();
-            var unsaved = await context.Sessions.CountAsync(s =>
-                s.SampleCount == null && context.Samples.Any(x => x.LoggingSessionID == s.ID));
-            if (unsaved == 0 && !_writer.HasUnsavedSamples) { return; }
-            await Task.Delay(50);
-        }
-
-        if (!requireAll && !_writer.HasUnsavedSamples) { return; }
-
-        await using var final = await _contexts.CreateDbContextAsync();
-        var state = string.Join("; ", final.Sessions.ToList().Select(s =>
-            $"{s.ID}: count={s.SampleCount?.ToString() ?? "null"} rows={final.Samples.LongCount(x => x.LoggingSessionID == s.ID)}"));
-        Assert.Fail($"A stopped session's count was not saved in time. {state}; writer busy={_writer.HasUnsavedSamples}");
-    }
 
     private sealed class CountingLogger : ILogger
     {

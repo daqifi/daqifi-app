@@ -14,7 +14,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using System.ComponentModel;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
-using Avalonia.Threading;
+using Daqifi.Desktop.Helpers;
 using CoreDeviceErrorEventArgs = Daqifi.Core.Device.DeviceErrorEventArgs;
 using CoreSendFailedEventArgs = Daqifi.Core.Communication.Producers.MessageSendFailedEventArgs<string>;
 using DeviceErrorSource = Daqifi.Core.Device.DeviceErrorSource;
@@ -52,19 +52,8 @@ public partial class ConnectionManager : ObservableObject
     /// <inheritdoc cref="_subscribedChannels" />
     private readonly Action<IChannel>? _unsubscribeChannel;
 
-    /// <summary>
-    /// How teardown reaches the UI thread. Null in the singleton, which uses
-    /// <see cref="PostToUiThread"/>; set by the test constructor to run inline.
-    /// </summary>
-    /// <remarks>
-    /// <see cref="Dispatcher"/><c>.UIThread</c> outside a running Avalonia application binds to
-    /// whichever thread touched it first and queues everything else until something pumps it —
-    /// which in a test host is never. Injecting the marshal is what makes the teardown assertions
-    /// deterministic instead of dependent on the test runner's thread scheduling. The marshalling
-    /// itself is Avalonia plumbing shared with every other producer in this class; what these tests
-    /// are for is what happens once the teardown runs.
-    /// </remarks>
-    private readonly Action<Action>? _postToUiThread;
+    /// <summary>How the teardown of a device reaches the UI thread, which owns the device list.</summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
 
     /// <summary>
     /// Where <see cref="Connect"/> reads the rate the user last chose (#770) and the name, scaling
@@ -129,7 +118,7 @@ public partial class ConnectionManager : ObservableObject
     /// <remarks>
     /// Empty means "no specific reason", and the notification falls back to its generic wording.
     /// Written and read on the UI thread only: every producer marshals through
-    /// <see cref="PostToUiThread"/> first, and the single consumer is
+    /// <see cref="UiThread"/> first, and the single consumer is
     /// <c>DaqifiViewModel</c>'s <c>NotifyConnection</c> handler.
     /// </remarks>
     // @port: Daqifi.Desktop.ConnectionManager.LastDisconnectReason
@@ -183,8 +172,8 @@ public partial class ConnectionManager : ObservableObject
             }
 
             // When the update ends, reconcile the device whose teardown we suppressed during the flash.
-            // On a successful flash Core reconnected it (IsConnected == true) and there's nothing to do;
-            // but on a failed reconnect (e.g. a JumpingToApplication timeout) it is still in ConnectedDevices with
+            // On a successful flash Core reconnected it (IsConnected == true) and it only needs its
+            // selected channels again; but on a failed reconnect (e.g. a JumpingToApplication timeout) it is still in ConnectedDevices with
             // a dead transport, so without this it would show as connected forever and block a clean
             // reconnect. Tear it down now, matching the normal disconnect path (issue #738 follow-up).
             if (previous != null && value == null)
@@ -198,7 +187,8 @@ public partial class ConnectionManager : ObservableObject
 
     /// <summary>
     /// After a firmware update ends, tears down the just-updated device iff Core's post-flash reconnect
-    /// left it disconnected. A successful update reconnects the device (no-op here); a failed one leaves
+    /// left it disconnected. A successful update reconnects the device, which then only gets its
+    /// selected channels back (<see cref="TurnOnSelectedChannelsAgain"/>); a failed one leaves
     /// a stale entry the desktop's teardown paths deliberately skipped during the flash, so reconcile it
     /// exactly as a normal disconnect would (unsubscribe channels, Disconnect). Teardown ONLY — see the
     /// note below on why the port does not raise the generic disconnect alarm here.
@@ -206,37 +196,78 @@ public partial class ConnectionManager : ObservableObject
     // @port: Daqifi.Desktop.ConnectionManager.ReconcileDeviceAfterUpdate
     private void ReconcileDeviceAfterUpdate(IStreamingDevice device)
     {
-        // @port-divergence: upstream marshals via UiThreadHelper.InvokeOnUiThread and, after the
-        // teardown, sets a SCOPED LastDisconnectReason ("… did not reconnect after the firmware update.
-        // Power-cycle …") which its NotifyConnection handler surfaces as that specific message. The port
-        // has no LastDisconnectReason — its NotifyConnection handler shows a FIXED generic "Device
-        // disconnected unexpectedly." So raising NotifyConnection here would pop that alarming,
-        // contradictory dialog right after the firmware coordinator already showed the correct outcome
-        // dialog (e.g. the JumpingToApplication "firmware installed, power-cycle" message) — two conflicting
-        // dialogs for one event. Instead do teardown ONLY: Unsubscribe + Disconnect clean up the stale
-        // entry (the device-list UI updates from the resulting ConnectedDevices change), and all user
-        // messaging is left to the firmware coordinator, which owns the success/failure dialog. Marshal
-        // with the port's Dispatcher.UIThread.Post (non-blocking; this setter can fire from the firmware
-        // task's continuation thread).
-        Dispatcher.UIThread.Post(() =>
+        // @port-divergence: upstream also shows a disconnect message here. The port does not: the
+        // firmware coordinator has already shown the result of the update, and a second dialog could
+        // contradict it.
+        //
+        // Always posted, also from the UI thread, and not RunOrPost as in OnDeviceConnectionLost. The
+        // caller clears DeviceBeingUpdated in the finally block of the update. A disconnect in there
+        // would run before the update has cleaned up, and an exception from it would stop the cleanup.
+        UiThread.Post(() =>
         {
             // Post is deferred, so a NEW firmware update for this device may have started between the
             // clear that queued this and now (rapid consecutive updates). If so, defer to that update
             // rather than tearing down a device that is being flashed again — the same #738 invariant
             // the ConnectionLost teardown (OnDeviceConnectionLost) guards. Also nothing to do if it
-            // reconnected cleanly or was already removed by another path.
-            if (IsDeviceBeingUpdated(device) || !ConnectedDevices.Contains(device) || device.IsConnected)
+            // was already removed by another path.
+            if (IsDeviceBeingUpdated(device) || !ConnectedDevices.Contains(device))
             {
                 return;
             }
 
+            if (device.IsConnected)
+            {
+                foreach (var pin in device.DataChannels.OfType<DigitalChannel>())
+                {
+                    pin.ShowPinStateAfterRestart();
+                }
+
+                TurnOnSelectedChannelsAgain(device);
+                return;
+            }
+
+            // Before the release below, which empties the logger's set for this device (#878).
+            RememberChannelSet(device);
+
             foreach (var channel in device.DataChannels)
             {
-                LoggingManager.Instance.Unsubscribe(channel);
+                UnsubscribeChannel(channel);
             }
 
             Disconnect(device);
         });
+    }
+
+    /// <summary>
+    /// Turns on again, on the board, the channels the logger holds for <paramref name="device"/>. The
+    /// firmware starts with every channel off, and an update restarts the board behind the same device
+    /// object, so no connect restores the selection. Without this a digital channel still showed as
+    /// on but gave no data, and START with only the old selection was refused by the board.
+    /// </summary>
+    /// <remarks>
+    /// Harmless for a board that did not restart: it gets the set it already has. Best effort: a
+    /// failure is logged, and the user can still pick channels by hand. The guard on the app services
+    /// is the one in <see cref="RestoreChannelSet"/>.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    private void TurnOnSelectedChannelsAgain(IStreamingDevice device)
+    {
+        if (_subscribedChannels == null && App.ServiceProvider is null) { return; }
+
+        try
+        {
+            var subscribed = SubscribedChannels();
+            var channels = device.DataChannels.Where(subscribed.Contains).ToList();
+            if (channels.Count == 0) { return; }
+
+            device.AddChannels(channels);
+            AppLogger.Instance.Information(
+                $"Turned on {channels.Count} selected channel(s) of {device.DeviceDisplayName} again after the firmware update.");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Could not turn on the selected channels of {device.DeviceDisplayName} after the firmware update.");
+        }
     }
 
     /// <summary>
@@ -280,31 +311,26 @@ public partial class ConnectionManager : ObservableObject
 
     /// <summary>
     /// Test-only constructor: an isolated manager with its own <see cref="ConnectedDevices"/> list,
-    /// channel release routed somewhere a test can observe, and its UI marshal run inline.
+    /// and channel release routed somewhere a test can observe.
     /// </summary>
     /// <remarks>
-    /// Two things about the singleton make it untestable, and this constructor replaces exactly
-    /// those two. Its teardown path calls <c>LoggingManager.Instance</c>, whose constructor needs a
-    /// running Avalonia application; and its UI marshal queues onto a dispatcher nothing pumps
-    /// outside the app. See <see cref="_unsubscribeChannel"/> and <see cref="_postToUiThread"/>.
-    /// Nothing else differs: the teardown, the firmware-update carve-out, the subscription
-    /// bookkeeping and the notification are all the production code.
+    /// The singleton's teardown path calls <c>LoggingManager.Instance</c>, whose constructor needs a
+    /// running Avalonia application. See <see cref="_unsubscribeChannel"/>. Nothing else differs: the
+    /// teardown, the firmware-update carve-out, the subscription bookkeeping and the notification are
+    /// all the production code.
     /// </remarks>
     internal ConnectionManager(
         Func<IReadOnlyList<IChannel>> subscribedChannels,
         Action<IChannel> unsubscribeChannel,
-        Action<Action> postToUiThread,
         DaqifiSettings? settings = null,
         Action<IChannel>? subscribeChannel = null)
     {
         ArgumentNullException.ThrowIfNull(subscribedChannels);
         ArgumentNullException.ThrowIfNull(unsubscribeChannel);
-        ArgumentNullException.ThrowIfNull(postToUiThread);
 
         ConnectedDevices = [];
         _subscribedChannels = subscribedChannels;
         _unsubscribeChannel = unsubscribeChannel;
-        _postToUiThread = postToUiThread;
         _settings = () => settings;
         _subscribeChannel = subscribeChannel ?? (_ => { });
     }
@@ -350,11 +376,46 @@ public partial class ConnectionManager : ObservableObject
             ? _subscribedChannels()
             : LoggingManager.Instance.SubscribedChannels;
 
+    #endregion
+
+    #region Names of the connected devices (issue #816)
+
+    /// <summary>The devices whose names <see cref="NameDevicesApart"/> follows.</summary>
+    private List<AbstractStreamingDevice> _namedDevices = [];
+
+    /// <summary>Before the event, so that a view that now reads the devices gets the names they have together.</summary>
+    protected override void OnPropertyChanged(PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ConnectedDevices)) { NameDevicesApart(); }
+        base.OnPropertyChanged(e);
+    }
+
     /// <summary>
-    /// Marshals teardown onto the UI thread — see <see cref="_postToUiThread"/> for why this is
-    /// indirect rather than a direct <see cref="PostToUiThread"/> call.
+    /// Gives each connected device the part of its serial that its label needs next to the others
+    /// (<see cref="DeviceLabels.Together"/>): two devices can have one friendly name.
     /// </summary>
-    private void MarshalToUiThread(Action action) => (_postToUiThread ?? PostToUiThread)(action);
+    private void NameDevicesApart()
+    {
+        var devices = ConnectedDevices.OfType<AbstractStreamingDevice>().ToList();
+        foreach (var gone in _namedDevices.Except(devices)) { gone.PropertyChanged -= OnNamePartChanged; }
+        foreach (var added in devices.Except(_namedDevices)) { added.PropertyChanged += OnNamePartChanged; }
+        _namedDevices = devices;
+
+        var alone = devices.Select(d => (Label: DeviceLabels.Alone(d), Serial: (string?)d.DeviceSerialNo)).ToList();
+        foreach (var (device, label) in devices.Zip(DeviceLabels.TogetherInPieces(alone)))
+        {
+            device.LabelSuffix = label.Serial;
+        }
+    }
+
+    private void OnNamePartChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(IStreamingDevice.FriendlyName) or nameof(IStreamingDevice.DeviceSerialNo)
+            or nameof(IStreamingDevice.DeviceType) or nameof(IStreamingDevice.DevicePartNumber))
+        {
+            UiThread.RunOrPost(NameDevicesApart);
+        }
+    }
 
     #endregion
 
@@ -443,7 +504,10 @@ public partial class ConnectionManager : ObservableObject
             var isConnected = await Task.Run(() => device.Connect());
             if (!isConnected)
             {
-                return DAQiFiConnectionStatus.Error;
+                // A CANCEL in the question before a take-over is the user's choice, not an error.
+                return device is AbstractStreamingDevice { WasTakeOverDeclined: true }
+                    ? DAQiFiConnectionStatus.Disconnected
+                    : DAQiFiConnectionStatus.Error;
             }
 
             // Check again after connection (in case serial number wasn't available before connect)
@@ -567,7 +631,7 @@ public partial class ConnectionManager : ObservableObject
     /// <para>
     /// The rate is held to the device's own maximum here. The cap of the enabled channel set is
     /// not known yet: at connect nothing is enabled, and the device reports no cap. The start
-    /// applies that cap (<c>HoldRateToCurrentConfigurationCap</c>). That cap changes the device's
+    /// applies that cap (<c>StreamRate.PrepareStart</c>). That cap changes the device's
     /// rate only, not the remembered choice, so the next connect asks for the user's rate again.
     /// </para>
     /// <para>
@@ -700,7 +764,8 @@ public partial class ConnectionManager : ObservableObject
     /// </para>
     /// <para>
     /// So it must run before the channels are released: the drawer's DISCONNECT and REBOOT call it
-    /// first, and so does the drop teardown. <see cref="Disconnect(IStreamingDevice)"/> and
+    /// first, and so do the drop teardown and the cleanup after a firmware update whose device did
+    /// not come back. <see cref="Disconnect(IStreamingDevice)"/> and
     /// <see cref="Reboot"/> call it too, for every other caller; after an earlier call that does
     /// nothing, so a set with its channels already released does not replace the real one.
     /// </para>
@@ -721,9 +786,7 @@ public partial class ConnectionManager : ObservableObject
             var serial = device.DeviceSerialNo;
             if (string.IsNullOrWhiteSpace(serial) || _channelSetRecorded.TryGetValue(device, out _)) { return; }
 
-            // By serial number, as the drop teardown releases them: the device's own channel list
-            // can be empty for a moment while Core rebuilds it (see ChannelsToRelease, review of
-            // PR #884).
+            // The same channels that the teardown releases.
             ChannelSets.Remember(serial, ChannelsToRelease(device).Select(c => (c.Type, c.Index)));
             _channelSetRecorded.AddOrUpdate(device, new object());
         }
@@ -790,8 +853,8 @@ public partial class ConnectionManager : ObservableObject
     /// </para>
     /// <para>
     /// Keyed by the device's serial number, so a device without one records nothing. Only the
-    /// inputs the device has at the connect are followed. An active profile applied after this
-    /// sets the active channels and the rate only, so it does not undo these settings.
+    /// inputs the device has at the connect are followed. An active profile applied again after this
+    /// leaves the settings of a device with a serial number as they are.
     /// Best effort: a failure is logged and the connect goes on with the defaults.
     /// </para>
     /// </remarks>
@@ -852,31 +915,57 @@ public partial class ConnectionManager : ObservableObject
     }
 
     /// <summary>
-    /// Gives <paramref name="channel"/> remembered settings. The expression goes first, so scaling
-    /// is turned on with its expression in place. A colour that is not a colour is ignored, and the
-    /// channel keeps its default colour.
+    /// Gives <paramref name="channel"/> the settings, in place of all those it has. The expression
+    /// goes first, so scaling is turned on with its expression in place. A colour that is not a
+    /// colour gives the default colour of the input, and an expression that the app refuses gives
+    /// raw values (<see cref="IChannel.ShowsScaleExpressionError"/>).
     /// </summary>
     internal static void ApplyChannelSettings(IChannel channel, ChannelUserSettings settings)
     {
         channel.Name = settings.Name;
-        if (settings.ScaleExpression is not null)
-        {
-            channel.ScaleExpression = settings.ScaleExpression;
-        }
+        channel.ScaleExpression = settings.ScaleExpression ?? string.Empty;
         channel.IsScalingActive = settings.IsScalingActive;
-        if (settings.Color is not null && Color.TryParse(settings.Color, out var color))
+        channel.ChannelColorBrush = settings.Color is not null && Color.TryParse(settings.Color, out var color)
+            ? new ImmutableSolidColorBrush(color)
+            : ChannelColorManager.Instance.ColorFor(channel.Type, channel.Index);
+    }
+
+    /// <summary>
+    /// Gives channels of connected devices the settings that a profile holds for them (issue #999).
+    /// A channel with none keeps those it has. They are recorded as a change by the user is, with
+    /// one write of the settings file for all of them.
+    /// </summary>
+    internal void GiveChannelSettings(IEnumerable<(IChannel Channel, ChannelUserSettings? Settings)> given)
+    {
+        void Give()
         {
-            channel.ChannelColorBrush = new ImmutableSolidColorBrush(color);
+            foreach (var (channel, settings) in given)
+            {
+                if (settings is not null) { ApplyChannelSettings(channel, settings); }
+            }
         }
+
+        if (_settings() is { } store) { store.SaveChannelSettingsOnce(Give); }
+        else { Give(); }
     }
 
     /// <summary>
     /// The settings of <paramref name="channel"/> as <see cref="DaqifiSettings"/> remembers them, or
     /// <c>null</c> when they are all the defaults: the name of the pin, no expression, scaling off
-    /// and the default colour of the input. A colour equal to the default is stored as no colour,
-    /// so it follows the default palette when that changes.
+    /// and the default colour of the input.
     /// </summary>
     internal static ChannelUserSettings? ChannelSettingsOf(IChannel channel)
+    {
+        var settings = AllChannelSettingsOf(channel);
+        return settings == new ChannelUserSettings(channel.PhysicalName, null, false, null) ? null : settings;
+    }
+
+    /// <summary>
+    /// The settings of <paramref name="channel"/>, also when they are the defaults, as a profile
+    /// holds them. A colour equal to the default is stored as no colour, so it follows the default
+    /// palette when that changes.
+    /// </summary>
+    internal static ChannelUserSettings AllChannelSettingsOf(IChannel channel)
     {
         var color = DataSample.FormatColor(channel.ChannelColorBrush);
         if (color == DataSample.FormatColor(ChannelColorManager.Instance.ColorFor(channel.Type, channel.Index)))
@@ -885,8 +974,7 @@ public partial class ConnectionManager : ObservableObject
         }
 
         var expression = string.IsNullOrEmpty(channel.ScaleExpression) ? null : channel.ScaleExpression;
-        var isDefault = channel.Name == channel.PhysicalName && expression is null && !channel.IsScalingActive && color is null;
-        return isDefault ? null : new ChannelUserSettings(channel.Name, expression, channel.IsScalingActive, color);
+        return new ChannelUserSettings(channel.Name, expression, channel.IsScalingActive, color);
     }
 
     /// <summary>
@@ -974,31 +1062,8 @@ public partial class ConnectionManager : ObservableObject
     /// last. Counts every active channel on the device, not just the analog ones a given screen
     /// happens to be streaming.
     /// </summary>
-    internal static int ActiveChannelCount(IStreamingDevice device)
-    {
-        // Never let telemetry break teardown. DataChannels is a plain List<IChannel> that Core's
-        // background events rebuild wholesale (Clear + AddRange in RefreshChannels), so counting
-        // it from the UI thread can throw "collection was modified". That throw would land after
-        // the device was removed but before the context was set, stranding precisely the stale
-        // tags this call exists to clear — and it would escape into callers, only some of which
-        // wrap the unregister in a best-effort catch. A wrong channel count on one event is not
-        // worth any of that.
-        // Catch broadly on purpose. "Collection was modified" is only the tidiest way this
-        // fails: List<T> writes _items, _size and _version without a barrier, so a read racing
-        // AddRange's Grow can index past the end (IndexOutOfRangeException), and one landing
-        // inside Clear's Array.Clear can hand the predicate a null channel (NullReferenceException)
-        // — on ARM, which is every Android install. Narrowing to InvalidOperationException would
-        // let those escape RegisterConnectedDevice into UsbDeviceConnector's outer catch, which
-        // tears the device down and reports a SUCCESSFUL connect as a failure (audit #ec1ca58).
-        try
-        {
-            return device.DataChannels?.Count(c => c.IsActive) ?? 0;
-        }
-        catch (Exception)
-        {
-            return 0;
-        }
-    }
+    internal static int ActiveChannelCount(IStreamingDevice device) =>
+        device.DataChannels.Count(channel => channel.IsActive);
 
     public void UnregisterConnectedDevice(IStreamingDevice device)
     {
@@ -1189,7 +1254,7 @@ public partial class ConnectionManager : ObservableObject
         // thread by Connect/Disconnect, and NotifyConnection's change notification runs
         // DaqifiViewModel.UpdateUi synchronously, and done off-thread it can throw back into Core's
         // thread — so everything below has to be marshalled.
-        MarshalToUiThread(() =>
+        UiThread.RunOrPost(() =>
         {
             // The device being flashed drops its transport when it reboots mid-update — an expected
             // part of the flash that Core reconnects itself. Tearing it down here would dispose the
@@ -1290,22 +1355,20 @@ public partial class ConnectionManager : ObservableObject
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Asks the LOGGER what it is holding rather than asking the device what it owns, because only
-    /// the first question can be answered atomically. <c>DataChannels</c> is a plain <c>List</c>
-    /// that Core's background events rebuild wholesale (<c>Clear</c> then <c>AddRange</c>), so a
-    /// copy of it can legitimately come back short — or empty — without throwing anything, and
-    /// every channel missed that way stays in the logger marked active for the process lifetime,
-    /// still counting toward <c>CanToggleLogging</c>. That is the leak this whole class now exists
-    /// to close, reintroduced through a race. <c>SubscribedChannels</c> has no such window: it is
-    /// published copy-on-write, so a reader always gets a complete, immutable list.
+    /// Asks the logger what it holds, and not the device what it has: a channel that Core no longer
+    /// reports is gone from the device's list, but the logger can still hold it. A channel that stays
+    /// there counts toward <c>CanToggleLogging</c> until the app closes.
     /// </para>
     /// <para>
     /// Matching is by serial number, ordinally — serials are opaque identifiers, and it is the same
     /// discriminator <c>LoggingManager.Unsubscribe</c> resolves by. A device with no serial number
     /// cannot be matched that way (a blank serial would sweep up every other unidentified device's
-    /// channels), so that case alone falls back to the device's own list, best-effort and guarded:
-    /// this runs inside an action posted to the dispatcher, and an escaping exception would take the
-    /// whole teardown with it and leave the device connected, with nothing to catch it.
+    /// channels), so that case alone falls back to the device's own list.
+    /// </para>
+    /// <para>
+    /// Guarded, because the first use of <c>LoggingManager.Instance</c> builds it, and that can throw.
+    /// This runs inside an action posted to the dispatcher: an exception would end the teardown and
+    /// leave the device connected, with nothing to catch it.
     /// </para>
     /// </remarks>
     private List<IChannel> ChannelsToRelease(IStreamingDevice device)
@@ -1320,7 +1383,7 @@ public partial class ConnectionManager : ObservableObject
                     .ToList();
             }
 
-            return device.DataChannels?.ToList() ?? [];
+            return device.DataChannels.ToList();
         }
         catch (Exception ex)
         {
@@ -1491,48 +1554,17 @@ public partial class ConnectionManager : ObservableObject
     // @port: Daqifi.Desktop.ConnectionManager.IsDeviceBeingUpdated
     public bool IsDeviceBeingUpdated(IStreamingDevice device)
     {
-        var updating = DeviceBeingUpdated;
-        if (updating == null)
-        {
-            return false;
-        }
-
-        if (ReferenceEquals(updating, device))
-        {
-            return true;
-        }
-
-        return !string.IsNullOrWhiteSpace(updating.DeviceSerialNo)
-            && DeviceSerials.SameDevice(updating.DeviceSerialNo, device.DeviceSerialNo);
+        return DeviceBeingUpdated is { } updating && IsSameBoard(updating, device);
     }
 
     /// <summary>
-    /// Marshals a UI-state change onto the UI thread from a device callback, without letting a
-    /// dispatcher that is shutting down escape back into the caller.
+    /// Whether two connected-device objects are the same board: the same object, or the same serial
+    /// number when there is one. A board that was unplugged and plugged in again has a new object.
     /// </summary>
-    /// <remarks>
-    /// <see cref="Dispatcher.Post"/> can throw once the dispatcher is going away, and this runs on
-    /// Core's transport thread. Same reasoning, and the same shape, as <c>BootloaderWatcher</c>'s UI
-    /// marshal: if the dispatcher is gone the update is simply dropped, which is the right outcome
-    /// at shutdown.
-    /// </remarks>
-    private static void PostToUiThread(Action action)
-    {
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        try
-        {
-            Dispatcher.UIThread.Post(action);
-        }
-        catch (Exception)
-        {
-            // Dispatcher unavailable / shutting down — drop the UI update.
-        }
-    }
+    internal static bool IsSameBoard(IStreamingDevice left, IStreamingDevice right) =>
+        ReferenceEquals(left, right)
+        || (!string.IsNullOrWhiteSpace(left.DeviceSerialNo)
+            && DeviceSerials.SameDevice(left.DeviceSerialNo, right.DeviceSerialNo));
 
     /// <summary>
     /// Checks if a device is already connected by comparing serial numbers.

@@ -46,11 +46,11 @@ public sealed class SummaryDeviceIdentityTests : IDisposable
         var a = devices[0];
         var b = devices[1];
 
-        Assert.Equal(("Nyquist", "101"), (a.Name, a.SerialNumber));
+        Assert.Equal((DeviceLabels.For(first.Device), "101"), (a.Name, a.SerialNumber));
         Assert.Equal(1, a.StreamGapCount);
         Assert.Equal(6, a.Snapshot.TotalSampleCount);
 
-        Assert.Equal(("Nyquist", "202"), (b.Name, b.SerialNumber));
+        Assert.Equal((DeviceLabels.For(second.Device), "202"), (b.Name, b.SerialNumber));
         Assert.Equal(0, b.StreamGapCount);
         Assert.Equal(8, b.Snapshot.TotalSampleCount);
     }
@@ -67,10 +67,27 @@ public sealed class SummaryDeviceIdentityTests : IDisposable
         Feed(board, 0, 1, 2, 3, 6, 7);
 
         var device = Assert.Single(_summary.Devices);
-        Assert.Equal(("Nyquist", "101"), (device.Name, device.SerialNumber));
+        Assert.Equal((DeviceLabels.For(board.Device), "101"), (device.Name, device.SerialNumber));
         Assert.Equal(1, device.StreamGapCount);
         Assert.Equal(6, device.Snapshot.TotalSampleCount);
         Assert.All(board.Device.DeviceMessages, message => Assert.Equal("101", message.DeviceSerialNo));
+    }
+
+    /// <summary>
+    /// #816: the section has the name that the owner gives the board, also when that changes during the
+    /// stream. The device makes the text again only then: it is on the message of each frame.
+    /// </summary>
+    [Fact]
+    public void A_board_that_is_renamed_during_the_stream_gets_its_new_name()
+    {
+        var board = Board("Nyquist", "101");
+        Feed(board, 0, 1);
+        Assert.Same(board.Device.DeviceMessages[0].DeviceLabel, board.Device.DeviceMessages[1].DeviceLabel);
+
+        board.Device.FriendlyName = "Kiln rig";
+        Feed(board, 2);
+
+        Assert.Equal("Kiln rig", Assert.Single(_summary.Devices).Name);
     }
 
     /// <summary>

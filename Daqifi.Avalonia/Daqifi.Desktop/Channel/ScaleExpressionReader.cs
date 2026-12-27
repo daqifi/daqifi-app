@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using NCalc;
 using NCalc.Exceptions;
@@ -6,10 +7,14 @@ namespace Daqifi.Desktop.Channel;
 
 /// <summary>
 /// The one place that turns the text of a SCALING box into an NCalc expression and evaluates it.
-/// The check at entry and the scaling of each sample both use it, so they cannot disagree (#1276).
+/// The check at entry, the scaling of each live sample and the import of an SD card log (#1345) all
+/// use it, so they cannot disagree (#1276).
 /// </summary>
 internal static partial class ScaleExpressionReader
 {
+    /// <summary>The one input of a scale expression: the raw value.</summary>
+    internal static readonly IReadOnlyList<string> ScaleInput = ["x"];
+
     private const string PowerOfPowerMessage = "USE PARENTHESES FOR A POWER OF A POWER: (x^2)^3";
     private const string SignedExponentMessage = "USE PARENTHESES FOR A SIGN IN AN EXPONENT: 10^(-x)";
     private const string MultiplyMessage = "WRITE * TO MULTIPLY: 2*x, NOT 2x";
@@ -25,9 +30,12 @@ internal static partial class ScaleExpressionReader
     /// when the text changes, never for a sample.
     /// </remarks>
     /// <param name="text">The text of the box, already inside the length and nesting limits.</param>
+    /// <param name="inputs">The names that get a value for each sample.</param>
+    /// <param name="nameHint">What the message about an unknown name tells the user to write.</param>
     /// <param name="expression">The expression, or null when the text is refused.</param>
     /// <param name="error">Why the text is refused, for the label under the box; otherwise empty.</param>
-    internal static bool TryRead(string text, out Expression? expression, out string error)
+    internal static bool TryRead(
+        string text, IReadOnlyList<string> inputs, string nameHint, out Expression? expression, out string error)
     {
         expression = null;
 
@@ -61,14 +69,20 @@ internal static partial class ScaleExpressionReader
                 before, m => m.Groups["signed"] is { Success: true, Value: var signed } ? $"**({signed})" : m.Value);
         }
 
-        var candidate = new Expression(translated, ExpressionOptions.IgnoreCaseAtBuiltInFunctions)
+        // NoCache, because UseDoubles changes the tree, which the cache shares between expressions.
+        var candidate = new Expression(translated,
+            ExpressionOptions.IgnoreCaseAtBuiltInFunctions | ExpressionOptions.NoCache)
         {
             Parameters = { ["pi"] = Math.PI }
         };
 
         try
         {
-            Evaluate(candidate, 1);
+            // Null when the text is not readable: the check then throws the reason.
+            candidate.LogicalExpression = candidate.GetLogicalExpression();
+            UseDoubles(candidate.LogicalExpression);
+            foreach (var input in inputs) { candidate.Parameters[input] = 1.0; }
+            _ = Convert.ToDouble(candidate.Evaluate());
             expression = candidate;
             error = string.Empty;
             return true;
@@ -79,7 +93,7 @@ internal static partial class ScaleExpressionReader
         }
         catch (NCalcParameterNotDefinedException ex)
         {
-            error = $"UNKNOWN NAME {ex.ParameterName}, USE x";
+            error = $"UNKNOWN NAME {ex.ParameterName}, {nameHint}";
         }
         catch (NCalcEvaluationException ex) when (ex.Message.Contains("() takes", StringComparison.Ordinal))
         {
@@ -101,11 +115,101 @@ internal static partial class ScaleExpressionReader
             mistake.IsMatch(bare) && !new Expression(mistake.Replace(bare, correction)).HasErrors();
     }
 
+    /// <summary>
+    /// Makes each whole number in the expression a double, as x is. NCalc reads it as an integer, and
+    /// an integer product wraps with no error: 3600*1000*1000*x gave -694967296 for 1.
+    /// </summary>
+    private static void UseDoubles(LogicalExpression? node)
+    {
+        switch (node)
+        {
+            case ValueExpression { Value: int or long } number:
+                number.Value = Convert.ToDouble(number.Value);
+                break;
+            case UnaryExpression unary:
+                UseDoubles(unary.Expression);
+                break;
+            case BinaryExpression binary:
+                UseDoubles(binary.LeftExpression);
+                UseDoubles(binary.RightExpression);
+                if (binary.Type == BinaryExpressionType.Div)
+                {
+                    // NCalc divides a comparison by an integer only: (x > 2)/10. An integer 1 first
+                    // makes its value a double, and changes no other value.
+                    binary.LeftExpression = new BinaryExpression(
+                        BinaryExpressionType.Div, binary.LeftExpression, new ValueExpression(1));
+                }
+
+                break;
+            case TernaryExpression ternary:
+                UseDoubles(ternary.LeftExpression);
+                UseDoubles(ternary.MiddleExpression);
+                UseDoubles(ternary.RightExpression);
+                break;
+            case Function function:
+                UseDoubles(function.Parameters);
+                break;
+            case LogicalExpressionList list:
+                foreach (var item in list) { UseDoubles(item); }
+                break;
+        }
+    }
+
     /// <summary>The value of <paramref name="expression"/> for the raw value <paramref name="x"/>.</summary>
     internal static double Evaluate(Expression expression, double x)
     {
         expression.Parameters["x"] = x;
         return Convert.ToDouble(expression.Evaluate());
+    }
+
+    /// <summary>
+    /// Scales one value. False when a valid expression has no finite result for this value (the root
+    /// of a negative number, 1 / x at zero); the caller must then drop the value (#540).
+    /// </summary>
+    /// <param name="reason">Why there is no result, for the log; otherwise empty.</param>
+    internal static bool TryScale(Expression expression, double x, out double scaled, out string reason)
+    {
+        reason = string.Empty;
+        try
+        {
+            scaled = Evaluate(expression, x);
+            if (double.IsFinite(scaled))
+            {
+                return true;
+            }
+
+            reason = $"the scale expression gave {scaled.ToString("R", CultureInfo.InvariantCulture)} " +
+                     $"for the input {x.ToString("R", CultureInfo.InvariantCulture)}";
+        }
+        catch (Exception ex)
+        {
+            scaled = double.NaN;
+            reason = $"the scale expression failed: {ex.Message}";
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The decimals, 3 to 6, that show 4 significant digits of the range of results that
+    /// <paramref name="expression"/> gives for an analog input (-10 V to 10 V). A result below 0.001 does
+    /// not read as 0.000 then, and all values of one channel have the same decimals.
+    /// </summary>
+    internal static byte DecimalsOf(Expression expression)
+    {
+        double min = double.PositiveInfinity, max = double.NegativeInfinity;
+        foreach (var volts in (ReadOnlySpan<double>)[-10, -5, -1, 0, 1, 5, 10])
+        {
+            // An expression can have no result for some of them, such as the root of a negative value.
+            if (!TryScale(expression, volts, out var scaled, out _)) { continue; }
+            min = Math.Min(min, scaled);
+            max = Math.Max(max, scaled);
+        }
+
+        var range = max - min;
+        return range > 0 && double.IsFinite(range)
+            ? (byte)Math.Clamp(3 - Math.Floor(Math.Log10(range)), 3, 6)
+            : (byte)3;
     }
 
     // NCalc's two forms of string (with \ as the escape) and its two forms of delimited name.

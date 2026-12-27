@@ -68,7 +68,6 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
         device.AttachCore(core);
         device.SyncFromCore(core);
         device.DeviceSerialNo = serial;   // after the sync, so a saved profile matches this device again
-        device.MarshalChannelNotification = notify => notify();
         return (transport, core, device);
     }
 
@@ -127,7 +126,8 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
 
         await TapAi1WhileCoreParksTheEnableAsync(whileWaiting: () => { });
 
-        await WaitUntil(() => _shell.IsStreaming);
+        // The start sets the status last.
+        await Eventually.True(() => _shell.IsStreaming && _shell.Status.StartsWith("Streaming", StringComparison.Ordinal));
         Assert.Equal([0, 1], ActiveAnalogIndexes());
         Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
         Assert.StartsWith("Streaming 2 channels @", _shell.Status, StringComparison.Ordinal);
@@ -156,7 +156,8 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             Assert.False(_shell.IsStreaming, "The tap started a stream before the change went out.");
         });
 
-        await WaitUntil(() => _shell.IsStreaming);
+        // The start sets the status last.
+        await Eventually.True(() => _shell.IsStreaming && _shell.Status.StartsWith("Streaming", StringComparison.Ordinal));
         Assert.False(_shell.IsWaitingForChannelChange);
         Assert.True(_shell.StreamToggleCommand.CanExecute(null));
         Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
@@ -234,7 +235,7 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             Assert.False(_shell.IsStreaming);
 
             await holdB.ReleaseAsync();
-            await WaitUntil(() => _shell.IsStreaming);
+            await Eventually.True(() => _shell.IsStreaming);
             Assert.False(_shell.IsWaitingForChannelChange);
             Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
         }
@@ -256,7 +257,7 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
 
         Assert.False(_shell.IsStreaming);
         Assert.Empty(ActiveAnalogIndexes());
-        Assert.Equal("Select at least one channel to stream.", _shell.Status);
+        Assert.Equal("Select at least one input below or on the Channels tab.", _shell.Status);
         Assert.True(_transport.WaitForSentText("SYSTem:StopStreamData", SendTimeout));
         Assert.DoesNotContain("SYSTem:StartStreamData", _transport.SentText, StringComparison.Ordinal);
         Assert.True(ChannelsTab.IsWaitingForInput, "The Channels tab does not say why the stream stopped.");
@@ -346,9 +347,8 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             held.Enqueue(() => done.SetResult(work()));
             return done.Task;
         };
-        var posts = new Queue<Action>();
-        SetPaneField("_marshalToUiThread", action => action());
-        SetPaneField("_postToUiThread", posts.Enqueue);
+        var ui = new TestUiThread { IsThisThread = true };
+        ChannelsTab.UiThread = ui;
 
         var previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(null); // so that the end of a held start runs inline
@@ -363,7 +363,7 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             while (held.TryDequeue(out var endStart))
             {
                 endStart();
-                while (posts.TryDequeue(out var post)) { post(); }
+                ui.RunPosted();
             }
 
             Assert.Equal([taps[^1]], shown);
@@ -379,14 +379,6 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
     }
 
     /// <summary>The test project pumps no dispatcher, so the pane's posted work runs through the test.</summary>
-    private void SetPaneField(string name, Action<Action> run)
-    {
-        var field = typeof(ChannelsPaneViewModel).GetField(
-            name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        Assert.NotNull(field);
-        field.SetValue(ChannelsTab, run);
-    }
-
     /// <summary>#1340: Stop after the stream started again stays a stop.</summary>
     [Fact]
     public void Nothing_starts_after_Stop()
@@ -448,7 +440,7 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
             await hold.ReleaseAsync();
         }
 
-        await WaitUntil(() => _shell.IsStreaming);
+        await Eventually.True(() => _shell.IsStreaming);
         Assert.Equal([1], ActiveAnalogIndexes());
         Assert.Equal("AI1", Assert.Single(_shell.Series).Name);
         AssertOneStopThenOneStart();
@@ -535,6 +527,54 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
         Assert.Equal("Streaming 2 channels @ 10 Hz", _shell.Status);
     }
 
+    /// <summary>
+    /// The picker follows the profile's rate in a post to the UI thread, which runs after the
+    /// restart. The plot must hold the time for the profile's rate, not for the rate before it.
+    /// </summary>
+    [Fact]
+    public async Task A_profile_activated_during_a_stream_sizes_the_plot_for_its_own_rate()
+    {
+        var profile = CaptureAi0AndAi1At10Hz();
+        _shell.SampleRate = 1000;
+        StartStream();
+        Assert.Equal(15_000, _shell.Series[0].Capacity);
+        List<Action> queued = [];
+        _shell.PostToUiThread = queued.Add;
+
+        await ProfilesTab.ActivateProfileCommand.ExecuteAsync(profile);
+
+        Assert.True(_shell.IsStreaming, $"The stream did not start again ({_shell.Status}).");
+        Assert.Equal("Streaming 2 channels @ 10 Hz", _shell.Status);
+        Assert.All(_shell.Series, series => Assert.Equal(600, series.Capacity));
+
+        foreach (var action in queued.ToList()) { action(); }
+
+        Assert.Equal(10, _shell.SampleRate);
+        Assert.True(_shell.IsStreaming);
+    }
+
+    /// <summary>
+    /// The phone gives back the name and the scaling of a channel as the desktop does (#999), before
+    /// the stream starts again, so the graph shows the name that the profile holds.
+    /// </summary>
+    [Fact]
+    public async Task A_profile_activated_during_a_stream_gives_the_channel_names_and_scaling_back()
+    {
+        Analog(1).Name = "Oven";
+        Analog(1).ScaleExpression = "x * 100";
+        Analog(1).IsScalingActive = true;
+        var profile = CaptureAi0AndAi1At10Hz();
+        Analog(1).Name = "Fridge";
+        Analog(1).IsScalingActive = false;
+        StartStream();
+
+        await ProfilesTab.ActivateProfileCommand.ExecuteAsync(profile);
+
+        Assert.True(_shell.IsStreaming, $"The stream did not start again ({_shell.Status}).");
+        Assert.Equal(["AI0", "Oven"], _shell.Series.Select(s => s.Name));
+        Assert.True(Analog(1).AppliesScaling);
+    }
+
     /// <summary>A profile turned off during the stream clears the device, so the stream stays stopped.</summary>
     [Fact]
     public async Task A_profile_turned_off_during_a_stream_clears_the_device_and_stops_the_stream()
@@ -548,7 +588,7 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
         Assert.False(profile.IsProfileActive);
         Assert.False(_shell.IsStreaming);
         Assert.Empty(ActiveAnalogIndexes());
-        Assert.Equal("Select at least one channel to stream.", _shell.Status);
+        Assert.Equal("Select at least one input below or on the Channels tab.", _shell.Status);
     }
 
     /// <summary>A refused stop leaves the profile off and the device as it was, and the tab says why.</summary>
@@ -672,16 +712,6 @@ public sealed class MobileShellStreamChangeRestartTests : IDisposable
                 await _release.Task.ConfigureAwait(false);
             });
             Assert.True(_holding.Task.Wait(SendTimeout), "Arrangement: the device was not held.");
-        }
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow + SendTimeout;
-        while (!condition())
-        {
-            Assert.True(DateTime.UtcNow < deadline, "Timed out waiting for the condition.");
-            await Task.Delay(20);
         }
     }
 

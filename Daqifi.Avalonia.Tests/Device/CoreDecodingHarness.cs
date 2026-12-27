@@ -1,5 +1,6 @@
 using Xunit;
 using Daqifi.Core.Communication.Messages;
+using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.Capabilities;
 using Daqifi.Desktop.Channel;
@@ -139,7 +140,7 @@ internal sealed class CoreDecodingHarness : IDisposable
     /// A real Core streaming device that can be handed a frame, and whose capability-document read
     /// answers at once with nothing instead of waiting three seconds for a board.
     /// </summary>
-    internal sealed class FrameFeedingCoreDevice(CapturingTransport transport)
+    internal sealed class FrameFeedingCoreDevice(IStreamTransport transport)
         : TestCoreDevice("core", transport, NullLogger.Instance)
     {
         /// <summary>Hands Core a stream frame, as its consumer thread does.</summary>
@@ -198,6 +199,13 @@ internal sealed class CoreDecodingHarness : IDisposable
             InitializeProtocolHandler();
             SyncFromCoreDevice(core);
         }
+
+        /// <summary>Reports the device as lost, as Core does when the transport drops.</summary>
+        public void ReplayCoreLost() =>
+            OnCoreStatusChanged(CoreDevice!, new DeviceStateChangedEventArgs(DeviceState.Ready, DeviceState.Lost));
+
+        /// <summary>The teardown of a disconnect whose stop did not work.</summary>
+        public void Clean() => CleanupConnection();
 
         /// <summary>Re-runs the channel sync a later status message triggers.</summary>
         public void Resync(DaqifiStreamingDevice core) => SyncFromCoreDevice(core);

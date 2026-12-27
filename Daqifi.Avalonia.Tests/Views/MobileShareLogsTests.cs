@@ -127,7 +127,7 @@ public sealed class MobileShareLogsTests : IDisposable
         var about = NewAbout();
 
         var first = about.ShareLogsAsync(anchor: null);
-        await WaitUntil(() => _sharer.Shares.Count == 1);
+        await Eventually.True(() => _sharer.Shares.Count == 1);
         await about.ShareLogsAsync(anchor: null);
         release.SetResult();
         await first;
@@ -190,16 +190,6 @@ public sealed class MobileShareLogsTests : IDisposable
             using var reader = new StreamReader(entry.Open());
             return (entry.FullName, reader.ReadToEnd());
         }).ToList();
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        while (!condition())
-        {
-            Assert.True(DateTime.UtcNow < deadline, "timed out");
-            await Task.Delay(10);
-        }
     }
 
     private sealed class FakeSharer(string directory) : IFileSharer

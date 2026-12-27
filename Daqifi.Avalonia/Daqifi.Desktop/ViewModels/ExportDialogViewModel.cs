@@ -4,6 +4,7 @@
 // the correspondence map.
 
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
@@ -33,6 +34,9 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     private const string EXPORT_FILE = "the export file";
 
     private readonly List<int> _sessionsIds;
+
+    /// <summary>The sessions to export. For the tests.</summary>
+    internal IReadOnlyList<int> SessionIds => _sessionsIds;
     private string _exportFilePath = string.Empty;
 
     /// <summary>
@@ -140,7 +144,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         {
             _exportFilePath = value ?? string.Empty;
             ExportLocationError = ExportFileNamer.DestinationNameError(
-                _writesIntoFolder ? ExportFileNamer.TypedFolder(_exportFilePath) : ExportFileNamer.CompleteCsvPath(_exportFilePath));
+                _writesIntoFolder ? ExportFileNamer.TypedFolder(_exportFilePath) : CompleteFilePath(_exportFilePath));
             OnPropertyChanged();
             OnPropertyChanged(nameof(ExportLocationError));
             // WPF CommandManager.InvalidateRequerySuggested() has no Avalonia analog;
@@ -190,7 +194,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// <c>AVLN2000</c> at build time rather than a silently blank warning line at run time. Which
     /// <i>attribute</i> the binding feeds is still nobody's business but the binding facts test's.
     /// </summary>
-    public bool IsAverageQuantityValid => !ExportAverageSelected || AverageWindow >= MINIMUM_AVERAGE_WINDOW;
+    public bool IsAverageQuantityValid => ExportAsPage || !ExportAverageSelected || AverageWindow >= MINIMUM_AVERAGE_WINDOW;
     #endregion
 
     #region Commands
@@ -361,7 +365,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         }
 
         var typed = ExportFileNamer.TypedPath(text);
-        var file = ExportFileNamer.CompleteCsvPath(text);
+        var file = CompleteFilePath(text);
         if (!Path.IsPathFullyQualified(typed)) { return Path.GetFullPath(file, _baseFolder ?? Environment.CurrentDirectory); }
 
         // Not on the UI thread: a network share can take seconds to answer.
@@ -472,6 +476,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// <param name="destination">The full path the box stands for; see <see cref="DestinationAsync"/>.</param>
     internal FilePickerSaveOptions ExportFilePickerOptions(string destination)
     {
+        if (ExportAsPage) { return PagePickerOptions(destination); }
+
         var sessionId = _sessionsIds[0];
         return new FilePickerSaveOptions
         {
@@ -528,12 +534,17 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         _cts?.Cancel();
     }
 
+    /// <summary>Keeps the computer or the phone awake during an export. Settable for the tests.</summary>
+    internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
+
     [RelayCommand(CanExecute = nameof(CanExport))]
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.ExportLoggingSessions
     private async Task ExportLoggingSessions()
     {
         if (string.IsNullOrWhiteSpace(ExportFilePath) || ExportLocationError is not null) { return; }
+        if (ExportAsPage && !CanExportPage) { return; }
 
+        using var awake = KeepAwake.Hold();
         IsPreparingExport = true;
         IsExporting = true;
         IsExportComplete = false;
@@ -627,6 +638,14 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                         continue;
                     }
 
+                    if (DescribeUnfinishedSave(loggingSession, target.Filepath) is { } message)
+                    {
+                        // The file would hold a part of the session under an "Export complete".
+                        failures.Add(new ExportFailure(target.Filepath, new InvalidOperationException(message), message));
+                        AppLogger.Instance.Warning($"Skipping export for session {target.SessionId}: {message}");
+                        continue;
+                    }
+
                     live.Add((loggingSession, target.Filepath));
                 }
 
@@ -665,7 +684,9 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
 
                     try
                     {
-                        var wroteFile = ExportAllSelected
+                        var wroteFile = ExportAsPage
+                            ? await ExportPageAsync(session, filepath, progress, cancellationToken)
+                            : ExportAllSelected
                             ? ExportAllSamples(session, filepath, progress, cancellationToken, i, live.Count)
                             : ExportAverageSelected
                               && ExportAverageSamples(session, filepath, progress, cancellationToken, i, live.Count);
@@ -684,8 +705,13 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                         // A file that appeared at the destination after the checks above, which the
                         // final move refused to replace. Said plainly, and not an error to report.
                         var appeared = ex is IOException && !ReplaceConfirmed(filepath) && Path.Exists(filepath);
-                        failures.Add(new ExportFailure(filepath, ex, appeared ? AlreadyExistsMessage(filepath) : null));
-                        if (appeared)
+                        var pageMessage = DescribePageFailure(ex);
+                        failures.Add(new ExportFailure(filepath, ex, appeared ? AlreadyExistsMessage(filepath) : pageMessage));
+                        if (pageMessage != null)
+                        {
+                            AppLogger.Instance.Warning(ex, $"Session {session.ID} was not exported as a web page: {pageMessage}");
+                        }
+                        else if (appeared)
                         {
                             AppLogger.Instance.Warning(ex, $"Export of session {session.ID} did not replace '{filepath}', which appeared during the export.");
                         }
@@ -772,7 +798,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                 ExportSucceeded = !failed;
                 ExportResultMessage = failed
                     ? failureReason ?? "Export failed. Please try again."
-                    : "Export complete";
+                    : PageResultMessage() ?? "Export complete";
                 IsExportComplete = true;
             }
 
@@ -791,11 +817,13 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         IsExportComplete = false;
         ExportProgress = 0;
         ExportResultMessage = null;
+        if (ExportAsPage && _pageContents == null) { PageContentsTask = ReadPageContentsAsync(); }
     }
 
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.CanExport
     private bool CanExport =>
-        !string.IsNullOrWhiteSpace(ExportFilePath) && ExportLocationError is null && IsAverageQuantityValid;
+        !string.IsNullOrWhiteSpace(ExportFilePath) && ExportLocationError is null && IsAverageQuantityValid
+        && (!ExportAsPage || CanExportPage);
 
     /// <summary>
     /// Opens the export destination in the platform's file manager: the folder itself for a
@@ -803,76 +831,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// </summary>
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.OpenExportLocation
-    private void OpenExportLocation()
-    {
-        try
-        {
-            if (string.IsNullOrWhiteSpace(ExportFilePath)) { return; }
-
-            if (Directory.Exists(ExportFilePath))
-            {
-                RevealInFileManager(ExportFilePath, selectTarget: false);
-            }
-            else if (File.Exists(ExportFilePath))
-            {
-                RevealInFileManager(ExportFilePath, selectTarget: true);
-            }
-            else
-            {
-                var directory = Path.GetDirectoryName(ExportFilePath);
-                if (!string.IsNullOrEmpty(directory) && Directory.Exists(directory))
-                {
-                    RevealInFileManager(directory, selectTarget: false);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Instance.Warning(ex, $"Could not open export location '{ExportFilePath}'.");
-        }
-    }
-
-    /// <summary>
-    /// Shows <paramref name="path"/> in the host's file manager. Upstream hard-codes
-    /// <c>explorer.exe</c>, which is inert on the non-Windows desktops this port exists to serve,
-    /// so the launcher is chosen per OS: Explorer on Windows, Finder (<c>open</c>) on macOS, and
-    /// the desktop-portal handler (<c>xdg-open</c>) on Linux.
-    /// </summary>
-    /// <param name="path">Absolute path to a file or a directory.</param>
-    /// <param name="selectTarget">When true, <paramref name="path"/> is a file that should be
-    /// revealed inside its folder rather than opened. <c>xdg-open</c> has no reveal verb, so on
-    /// Linux this degrades to opening the containing folder.</param>
-    private static void RevealInFileManager(string path, bool selectTarget)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            // Explorer's /select takes one comma-joined argument and rejects the escaping
-            // ArgumentList would apply, so this one keeps the raw argument string.
-            var arguments = selectTarget ? $"/select,\"{path}\"" : $"\"{path}\"";
-            ExternalLaunch.Start(new ProcessStartInfo("explorer.exe", arguments) { UseShellExecute = true })?.Dispose();
-            return;
-        }
-
-        var startInfo = new ProcessStartInfo { UseShellExecute = false };
-
-        if (OperatingSystem.IsMacOS())
-        {
-            // Absolute path on purpose: a .app launched from Finder inherits a minimal PATH, and
-            // /usr/bin/open is a fixed location on macOS. "-R" is Finder's reveal-and-select verb,
-            // the direct analogue of Explorer's "/select,".
-            startInfo.FileName = "/usr/bin/open";
-            if (selectTarget) { startInfo.ArgumentList.Add("-R"); }
-            startInfo.ArgumentList.Add(path);
-        }
-        else
-        {
-            // Resolved from PATH: xdg-open's location varies by distribution.
-            startInfo.FileName = "xdg-open";
-            startInfo.ArgumentList.Add(selectTarget ? Path.GetDirectoryName(path) ?? path : path);
-        }
-
-        ExternalLaunch.Start(startInfo)?.Dispose();
-    }
+    private void OpenExportLocation() => ExternalLaunch.ShowInFileManager(ExportFilePath);
 
     /// <returns>Whether the CSV was written; see <see cref="OptimizedLoggingSessionExporter.ExportLoggingSession"/>.</returns>
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.ExportAllSamples
@@ -990,6 +949,20 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         failure.Message ?? (DestinationFailureClassifier.IsBlocked(failure.Error) || DestinationFailureClassifier.IsDiskFull(failure.Error)
             ? DestinationFailureClassifier.Describe(failure.Error, failure.Filepath, EXPORT_FILE)
             : $"Could not export '{Path.GetFileName(failure.Filepath)}' because of an unexpected error. The log has the details.");
+
+    /// <summary>Why the session may not have all of its samples in the database yet, or null when it has.</summary>
+    private string? DescribeUnfinishedSave(LoggingSession session, string filepath)
+    {
+        if (SessionSaveState.IsStillSaving(session))
+        {
+            return $"'{Path.GetFileName(filepath)}' was not written, because its session is still being saved. Wait for the save to finish, then export it again.";
+        }
+
+        using var context = _loggingContext.CreateDbContext();
+        return SessionSaveState.AnotherWindowCanSave(session, context.Database.GetDbConnection().DataSource)
+            ? $"'{Path.GetFileName(filepath)}' was not written, because another DAQiFi window can still save samples of its session. Stop the recording there, or close that window, then export it again."
+            : null;
+    }
 
     /// <summary>
     /// Logs one session that could not be written, once. A destination fault — including a path
@@ -1118,6 +1091,11 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                 ID = s.ID,
                 // The CSV header names the unit from it: raw counts must not export as volts (#801).
                 AnalogValuesAreRawCounts = s.AnalogValuesAreRawCounts,
+                // SessionSaveState reads it.
+                SampleCount = s.SampleCount,
+                // Only the web page shows these two.
+                Name = s.Name,
+                Status = s.Status,
             }).FirstOrDefaultAsync();
         return loggingSession;
     }
@@ -1148,6 +1126,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         ExportAllSelected = true;
         ExportAverageSelected = false;
         ExportRelativeTime = false;
+        ExportAsPage = false;
         return ExportLoggingSessionsCommand.ExecuteAsync(null);
     }
     #endregion
@@ -1161,6 +1140,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.Dispose
     public void Dispose()
     {
+        StopReadingPageContents();
+
         var cts = _cts;
         _cts = null;
         if (cts != null)

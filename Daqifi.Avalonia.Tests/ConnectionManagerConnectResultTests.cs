@@ -29,13 +29,12 @@ namespace Daqifi.Avalonia.Tests;
 public class ConnectionManagerConnectResultTests
 {
     /// <summary>
-    /// A manager with its own device list, no logger subscriptions and its UI marshal run inline.
+    /// A manager with its own device list, and no logger subscriptions.
     /// Everything about the connect path itself is production code.
     /// </summary>
     private static ConnectionManager NewManager() =>
         new(() => new List<IChannel>(),
-            _ => { },
-            action => action());
+            _ => { });
 
     /// <summary>
     /// The defect, at the level it lives at. Two connects, one after the other; the first fails and

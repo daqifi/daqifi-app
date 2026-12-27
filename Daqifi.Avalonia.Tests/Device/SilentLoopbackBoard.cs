@@ -6,21 +6,33 @@ namespace Daqifi.Avalonia.Tests.Device;
 
 /// <summary>
 /// A loopback "board" whose WiFi console stopped answering (#1262): it accepts each TCP connection,
-/// reads what the app sends, and never writes a byte back. The connection stays open until the
+/// reads what the app sends, and gives no status. The connection stays open until the
 /// app closes it or the board is disposed.
 /// </summary>
+/// <remarks>
+/// With <c>saysItIsFree</c>, it answers only the first question of a connect, whether it streams. The
+/// connect of a board that answers nothing at all ends at that question.
+/// </remarks>
 internal sealed class SilentLoopbackBoard : IDisposable
 {
+    /// <summary>
+    /// How long a connect waits for the status that this board never sends. Short, because the wait
+    /// always goes to its end. <see cref="UsbStreamingDeviceConnectTests"/> spends the app's real one.
+    /// </summary>
+    public static readonly TimeSpan StatusWait = TimeSpan.FromMilliseconds(200);
+
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
     private readonly byte[]? _identityReply;
+    private readonly bool _saysItIsFree;
 
     /// <param name="identityReply">
     /// When set, the board answers each <c>*IDN?</c> with this line and sends nothing else: a board
     /// that answers text but sends no status, so it is not silent.
     /// </param>
-    public SilentLoopbackBoard(string? identityReply = null)
+    public SilentLoopbackBoard(string? identityReply = null, bool saysItIsFree = true)
     {
+        _saysItIsFree = saysItIsFree;
         _identityReply = identityReply is null ? null : Encoding.ASCII.GetBytes(identityReply + "\r\n");
         _listener.Start();
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -56,8 +68,6 @@ internal sealed class SilentLoopbackBoard : IDisposable
                 int read;
                 while ((read = await stream.ReadAsync(buffer, _stop.Token)) > 0)
                 {
-                    if (_identityReply is null) { continue; }
-
                     for (var i = 0; i < read; i++)
                     {
                         if (buffer[i] != (byte)'\n')
@@ -66,9 +76,15 @@ internal sealed class SilentLoopbackBoard : IDisposable
                             continue;
                         }
 
-                        if (line.ToString().Trim() == "*IDN?")
+                        var command = line.ToString().Trim();
+                        if (command == "*IDN?" && _identityReply is not null)
                         {
                             await stream.WriteAsync(_identityReply, _stop.Token);
+                        }
+                        else if (ScriptedReplyTransport.IsConnectQuestion(command) && _saysItIsFree)
+                        {
+                            await stream.WriteAsync(
+                                Encoding.ASCII.GetBytes(ScriptedReplyTransport.ConnectAnswer(null) + "\r\n"), _stop.Token);
                         }
 
                         line.Clear();

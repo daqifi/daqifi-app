@@ -58,13 +58,15 @@ public class UsbStreamingDeviceConnectTests
     {
         // A board that answers the setup commands and never answers the status request. Core waits
         // its 8 s, asks *IDN? to say why, and throws. The wrapper adds no wait of its own, so the
-        // reason the connect keeps is Core's.
+        // reason the connect keeps is Core's. The other tests of a silent board set a short wait;
+        // this one spends the wait of the app, so it takes about 12 s.
         var transport = ScriptedReplyTransport.Board(status: null);
         var device = new UsbStreamingDevice(transport, "DAQiFi Nq1");
 
         Assert.False(device.Connect());
 
         var timeout = Assert.IsType<ChannelPopulationTimeoutException>(device.LastConnectError);
+        Assert.Contains("did not report its channel configuration within 8s.", timeout.Message, StringComparison.Ordinal);
         Assert.False(timeout.IsDeviceResponding);
         Assert.True(transport.Commands.Count(command => command == StatusQuery) > 1,
             "Core re-sends the status request while it waits.");

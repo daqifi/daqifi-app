@@ -24,8 +24,6 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// </remarks>
 public sealed class MobileShareSessionTests : IDisposable
 {
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
-
     private readonly string _root =
         Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "mobile-share-" + Guid.NewGuid().ToString("N"));
 
@@ -205,7 +203,7 @@ public sealed class MobileShareSessionTests : IDisposable
         };
 
         appLogs.RefreshSessions();
-        await WaitIdleAsync(appLogs);
+        await Eventually.True(() => appLogs.Loaded && !appLogs.IsBusy);
 
         Assert.True(sawBusy, "Arrangement: the reload never ran.");
         Assert.DoesNotContain(true, overlay);
@@ -242,18 +240,8 @@ public sealed class MobileShareSessionTests : IDisposable
             NewExporter = NewExporter,
         };
         // The constructor starts the first load; a share while it holds IsBusy is dropped.
-        await WaitIdleAsync(appLogs);
+        await Eventually.True(() => appLogs.Loaded && !appLogs.IsBusy);
         return appLogs;
-    }
-
-    private static async Task WaitIdleAsync(LoggedSessionsMobileViewModel appLogs)
-    {
-        var deadline = DateTime.UtcNow + Timeout;
-        while (!appLogs.Loaded || appLogs.IsBusy)
-        {
-            Assert.True(DateTime.UtcNow < deadline, "the APP LOGS load never finished");
-            await Task.Delay(10);
-        }
     }
 
     /// <summary>Stores a session with one analog channel and <paramref name="timestamps"/> samples,

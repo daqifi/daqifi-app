@@ -165,7 +165,7 @@ public sealed class KeyboardInsetTests
     {
         var elements = ShellElements().ToList();
         var ipBox = elements.FindIndex(e => (string?)e.Attribute("Text") == "{Binding ManualIp}");
-        var status = elements.FindIndex(e => (string?)e.Attribute("Text") == "{Binding Status}");
+        var status = elements.FindIndex(e => (string?)e.Attribute("Classes") == "status");
         Assert.True(ipBox >= 0 && status >= 0, "The IP box or the status line is gone.");
         Assert.True(ipBox < status, "The status line is above the IP row again.");
     }
@@ -197,8 +197,8 @@ public sealed class KeyboardInsetTests
     [Fact]
     public void Without_a_device_the_status_keeps_a_four_line_height()
     {
-        var status = Assert.Single(ShellElements(), e => (string?)e.Attribute("Text") == "{Binding Status}");
-        Assert.Contains("status", ((string?)status.Attribute("Classes"))?.Split(' ') ?? []);
+        var status = Assert.Single(ShellElements(), e => (string?)e.Attribute("Classes") == "status");
+        Assert.Equal("{Binding Status}", (string?)status.Attribute("Text"));
         Assert.Equal("{Binding !IsConnected}", (string?)status.Attribute("Classes.noDevice"));
         Assert.Null(status.Attribute("MinHeight"));
         // Both values are tokens, so that they follow the Android font size (#865).

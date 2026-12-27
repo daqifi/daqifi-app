@@ -28,14 +28,10 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// </para>
 ///
 /// <para>
-/// In the <c>ConnectionManager</c> singleton collection because <c>StartSerialDiscovery</c> reads
-/// <c>ConnectionManager.Instance.IsFirmwareUpdateInProgress</c> and refuses to start while it is
-/// set — a sibling class flipping that flag in parallel would silently skip the code under test.
 /// No SQLite, no app host, and nothing here opens a serial port: the finder is replaced through
 /// the view model's own factory seam by one that never probes.
 /// </para>
 /// </summary>
-[Collection(ConnectionManagerSingletonCollection.Name)]
 public class ConnectionDialogSerialListTests
 {
     /// <summary>
@@ -48,7 +44,7 @@ public class ConnectionDialogSerialListTests
         using var viewModel = CreateViewModel();
         SeedDiscoveredDevice(viewModel.Value, "COM-STALE");
 
-        InvokePrivate(viewModel.Value, "StartSerialDiscovery");
+        viewModel.Value.StartSerialDiscovery();
 
         Assert.Empty(viewModel.Value.AvailableSerialDevices);
         Assert.True(
@@ -68,7 +64,7 @@ public class ConnectionDialogSerialListTests
         using var viewModel = CreateViewModel();
         var stillListed = SeedDiscoveredDevice(viewModel.Value, "COM-RETRY");
 
-        InvokePrivate(viewModel.Value, "ResumeSerialDiscoveryKeepingDiscoveredDevices");
+        viewModel.Value.ResumeSerialDiscoveryKeepingDiscoveredDevices();
 
         Assert.Same(stillListed, Assert.Single(viewModel.Value.AvailableSerialDevices));
         Assert.False(viewModel.Value.IsSerialDiscoveryScanning);
@@ -83,12 +79,12 @@ public class ConnectionDialogSerialListTests
     public void Both_entry_points_recreate_the_finder()
     {
         using var fresh = CreateViewModel();
-        InvokePrivate(fresh.Value, "StartSerialDiscovery");
-        Assert.NotNull(GetPrivateField(fresh.Value, "_serialFinder"));
+        fresh.Value.StartSerialDiscovery();
+        Assert.NotNull(fresh.Value.SerialFinder);
 
         using var resumed = CreateViewModel();
-        InvokePrivate(resumed.Value, "ResumeSerialDiscoveryKeepingDiscoveredDevices");
-        Assert.NotNull(GetPrivateField(resumed.Value, "_serialFinder"));
+        resumed.Value.ResumeSerialDiscoveryKeepingDiscoveredDevices();
+        Assert.NotNull(resumed.Value.SerialFinder);
     }
 
     /// <summary>
@@ -103,15 +99,15 @@ public class ConnectionDialogSerialListTests
     {
         using var viewModel = CreateViewModel();
 
-        InvokePrivate(viewModel.Value, "StartSerialDiscovery");
-        var retiredFinder = GetPrivateField(viewModel.Value, "_serialFinder");
+        viewModel.Value.StartSerialDiscovery();
+        var retiredFinder = viewModel.Value.SerialFinder;
         Assert.NotNull(retiredFinder);
 
         // Stop and start again, exactly as the firmware-flash resume does. Awaited rather than faked,
         // because the stop is what retires the finder whose late callback this test is about.
-        await StopSerialDiscoveryAsync(viewModel.Value);
-        InvokePrivate(viewModel.Value, "StartSerialDiscovery");
-        Assert.NotSame(retiredFinder, GetPrivateField(viewModel.Value, "_serialFinder"));
+        await viewModel.Value.StopSerialDiscoveryAsync();
+        viewModel.Value.StartSerialDiscovery();
+        Assert.NotSame(retiredFinder, viewModel.Value.SerialFinder);
 
         RaiseDiscovery(viewModel.Value, retiredFinder, "COM-GHOST");
 
@@ -128,8 +124,8 @@ public class ConnectionDialogSerialListTests
     {
         using var viewModel = CreateViewModel();
 
-        InvokePrivate(viewModel.Value, "StartSerialDiscovery");
-        var currentFinder = GetPrivateField(viewModel.Value, "_serialFinder");
+        viewModel.Value.StartSerialDiscovery();
+        var currentFinder = viewModel.Value.SerialFinder;
 
         RaiseDiscovery(viewModel.Value, currentFinder, "COM-REAL");
 
@@ -154,8 +150,8 @@ public class ConnectionDialogSerialListTests
     {
         using var viewModel = CreateViewModel();
 
-        InvokePrivate(viewModel.Value, "StartSerialDiscovery");
-        var currentFinder = GetPrivateField(viewModel.Value, "_serialFinder");
+        viewModel.Value.StartSerialDiscovery();
+        var currentFinder = viewModel.Value.SerialFinder;
 
         RaiseDiscovery(viewModel.Value, currentFinder, "COM-REPEAT");
         var first = Assert.Single(viewModel.Value.AvailableSerialDevices);
@@ -177,8 +173,8 @@ public class ConnectionDialogSerialListTests
     public void A_discovered_board_is_titled_by_its_label_once_its_type_is_known()
     {
         using var viewModel = CreateViewModel();
-        InvokePrivate(viewModel.Value, "StartSerialDiscovery");
-        var currentFinder = GetPrivateField(viewModel.Value, "_serialFinder");
+        viewModel.Value.StartSerialDiscovery();
+        var currentFinder = viewModel.Value.SerialFinder;
 
         RaiseDiscovery(viewModel.Value, currentFinder, Nq1OnPort("COM-NQ1", Daqifi.Core.Device.DeviceType.Unknown));
         var row = Assert.Single(viewModel.Value.AvailableSerialDevices);
@@ -202,8 +198,8 @@ public class ConnectionDialogSerialListTests
     public void A_discovered_board_is_titled_by_its_friendly_name_and_a_refresh_updates_it()
     {
         using var viewModel = CreateViewModel();
-        InvokePrivate(viewModel.Value, "StartSerialDiscovery");
-        var currentFinder = GetPrivateField(viewModel.Value, "_serialFinder");
+        viewModel.Value.StartSerialDiscovery();
+        var currentFinder = viewModel.Value.SerialFinder;
 
         RaiseDiscovery(viewModel.Value, currentFinder, Nq1OnPort("COM-NAMED", Daqifi.Core.Device.DeviceType.Nyquist1, "Bench Nq1"));
         var row = Assert.Single(viewModel.Value.AvailableSerialDevices);
@@ -246,8 +242,8 @@ public class ConnectionDialogSerialListTests
     {
         using var viewModel = CreateViewModel();
 
-        InvokePrivate(viewModel.Value, "StartSerialDiscovery");
-        var currentFinder = GetPrivateField(viewModel.Value, "_serialFinder");
+        viewModel.Value.StartSerialDiscovery();
+        var currentFinder = viewModel.Value.SerialFinder;
 
         RaiseDiscovery(viewModel.Value, currentFinder, "COM-GONE");
         RaiseDiscovery(viewModel.Value, currentFinder, "COM-STAYS");
@@ -270,8 +266,8 @@ public class ConnectionDialogSerialListTests
     {
         using var viewModel = CreateViewModel();
 
-        InvokePrivate(viewModel.Value, "StartSerialDiscovery");
-        var currentFinder = GetPrivateField(viewModel.Value, "_serialFinder");
+        viewModel.Value.StartSerialDiscovery();
+        var currentFinder = viewModel.Value.SerialFinder;
 
         RaiseDiscovery(viewModel.Value, currentFinder, "COM-ONLY");
         Assert.False(viewModel.Value.IsSerialDiscoveryScanning);
@@ -292,12 +288,12 @@ public class ConnectionDialogSerialListTests
     {
         using var viewModel = CreateViewModel();
 
-        InvokePrivate(viewModel.Value, "StartSerialDiscovery");
-        var retiredFinder = GetPrivateField(viewModel.Value, "_serialFinder");
+        viewModel.Value.StartSerialDiscovery();
+        var retiredFinder = viewModel.Value.SerialFinder;
 
-        await StopSerialDiscoveryAsync(viewModel.Value);
-        InvokePrivate(viewModel.Value, "StartSerialDiscovery");
-        var currentFinder = GetPrivateField(viewModel.Value, "_serialFinder");
+        await viewModel.Value.StopSerialDiscoveryAsync();
+        viewModel.Value.StartSerialDiscovery();
+        var currentFinder = viewModel.Value.SerialFinder;
         Assert.NotSame(retiredFinder, currentFinder);
 
         RaiseDiscovery(viewModel.Value, currentFinder, "COM-KEEP");
@@ -367,14 +363,11 @@ public class ConnectionDialogSerialListTests
     }
 
     /// <summary>
-    /// A view model with no bootloader watcher, its UI marshal replaced by a direct call (outside a
-    /// running Avalonia app <c>Dispatcher.UIThread</c> is never pumped) and its serial finder
-    /// replaced by one that never touches a port.
+    /// A view model with no bootloader watcher, and its serial finder replaced by one that never touches a port.
     /// </summary>
     private static ClosingViewModel CreateViewModel()
     {
-        var viewModel = new ConnectionDialogViewModel(null!, null);
-        SetPrivateField(viewModel, "_marshalToUiThread", (Action<Action>)(action => action()));
+        var viewModel = new ConnectionDialogViewModel(null!, null, connectionManager: new ConnectionManager(() => [], _ => { }));
         SetPrivateField(
             viewModel,
             "_createSerialFinder",
@@ -403,31 +396,6 @@ public class ConnectionDialogSerialListTests
     {
         protected override Task<IReadOnlyList<IDeviceInfo>> RunPassAsync(CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<IDeviceInfo>>([]);
-    }
-
-    /// <summary>Awaits the dialog's own serial stop, so the finder is really retired.</summary>
-    private static async Task StopSerialDiscoveryAsync(ConnectionDialogViewModel viewModel)
-    {
-        var method = typeof(ConnectionDialogViewModel).GetMethod(
-            "StopSerialDiscoveryAsync", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(method);
-        await Assert.IsAssignableFrom<Task>(method.Invoke(viewModel, null));
-    }
-
-    private static void InvokePrivate(ConnectionDialogViewModel viewModel, string methodName)
-    {
-        var method = typeof(ConnectionDialogViewModel).GetMethod(
-            methodName, BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(method);
-        method.Invoke(viewModel, null);
-    }
-
-    private static object? GetPrivateField(ConnectionDialogViewModel viewModel, string fieldName)
-    {
-        var field = typeof(ConnectionDialogViewModel).GetField(
-            fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(field);
-        return field.GetValue(viewModel);
     }
 
     private static void SetPrivateField(ConnectionDialogViewModel viewModel, string fieldName, object? value)

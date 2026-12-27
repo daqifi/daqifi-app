@@ -1,0 +1,63 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:lab="using:Daqifi.SignalLab"
+             x:DataType="lab:AlarmsViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.AlarmNotices">
+
+    <!-- The notice of the alarms, over the live graph. Red while a signal is past its limit, amber when that
+         is over. It stays until the user closes it: an alarm that nobody saw must not go away by itself. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <Style Selector="Border.alarm">
+            <Setter Property="Background" Value="{DynamicResource SurfaceRaised}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource StatusAmber}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="14,6,6,6"/>
+            <Setter Property="Margin" Value="0,0,0,6"/>
+        </Style>
+        <Style Selector="Border.alarm.active">
+            <Setter Property="BorderBrush" Value="{DynamicResource StatusRed}"/>
+        </Style>
+        <Style Selector="i|Icon.bell">
+            <Setter Property="Foreground" Value="{DynamicResource StatusAmber}"/>
+        </Style>
+        <Style Selector="i|Icon.bell.active">
+            <Setter Property="Foreground" Value="{DynamicResource StatusRed}"/>
+        </Style>
+    </UserControl.Styles>
+
+    <!-- Three of them, and the rest scroll: they must not hide the whole graph. -->
+    <ScrollViewer MaxHeight="156" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding HasNotices}">
+        <ItemsControl ItemsSource="{Binding Notices}">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="lab:AlarmViewModel">
+                    <Border Classes="alarm" Classes.active="{Binding IsActive}">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                            <i:Icon Value="mdi-bell-ring-outline" FontSize="16" VerticalAlignment="Center"
+                                    Classes="bell" Classes.active="{Binding IsActive}"/>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold"
+                                           AutomationProperties.LiveSetting="Assertive"
+                                           FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextPrimary}"
+                                           TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="{Binding Detail}" FontSize="{DynamicResource FontSizeFootnote}"
+                                           Foreground="{DynamicResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                            <Button Grid.Column="2" Classes="labIcon" MinWidth="36" MinHeight="36"
+                                    Command="{Binding $parent[ItemsControl].((lab:AlarmsViewModel)DataContext).DismissCommand}"
+                                    CommandParameter="{Binding}"
+                                    AutomationProperties.Name="{Binding Name, StringFormat='Close the alarm of {0}'}"
+                                    ToolTip.Tip="Close. The next time it comes again">
+                                <i:Icon Value="mdi-close" FontSize="14" Foreground="{DynamicResource TextSecondary}"/>
+                            </Button>
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </ScrollViewer>
+</UserControl>

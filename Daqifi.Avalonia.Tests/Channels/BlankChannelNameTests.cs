@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Tests.ViewModels;
 using Daqifi.Avalonia.Views;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
@@ -17,6 +18,7 @@ namespace Daqifi.Avalonia.Tests.Channels;
 /// list. A blank name now reads as the hardware name on the channel itself, so no screen can show it
 /// blank. The NAME box has its own text, which stays empty while the user types a new name.
 /// </summary>
+[Collection(AppHostCollection.Name)]
 public sealed class BlankChannelNameTests
 {
     public BlankChannelNameTests() => Daqifi.Desktop.App.InitializeMobile();

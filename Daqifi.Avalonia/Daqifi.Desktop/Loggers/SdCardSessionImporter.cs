@@ -3,21 +3,13 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
-using System.Globalization;
 using System.IO;
-using System.Runtime.CompilerServices;
-using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Device.SdCard;
-using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels; // SdCardFailureClassifier.ClassifyLocalStorageFault (a full disk is not an Error)
-using EFCore.BulkExtensions;
 using Microsoft.EntityFrameworkCore;
-using ChannelType = Daqifi.Core.Channel.ChannelType;
-using Avalonia.Media;
-using Avalonia.Threading;
 
 namespace Daqifi.Desktop.Loggers;
 
@@ -60,25 +52,15 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// the number and quietly testing nothing if it ever changes.
     /// </summary>
     internal const int BatchSize = 1000;
-    private readonly IDbContextFactory<LoggingContext> _loggingContext;
     private readonly IAppLogger _logger;
     private readonly SdCardLogChannelStore _channelStore;
+    private readonly ImportedSessionStore _sessions;
+    private readonly IDbContextFactory<LoggingContext> _loggingContext;
 
-    /// <summary>
-    /// How long the desktop waits for the device to deliver more of an SD card file before it
-    /// gives up. The deadline is reset on every chunk received, so this bounds a stall, not the
-    /// total transfer — a large file downloading steadily is never cut off.
-    ///
-    /// Deliberately longer than Core's own empty-transfer retry window (~50s observed): when the
-    /// SD subsystem is wedged, Core's typed SdCardEmptyTransferException carries a better message
-    /// than a bare timeout, so it must be allowed to win the race. This watchdog is the backstop
-    /// for the case Core cannot detect — a transfer that simply never completes, which otherwise
-    /// left the UI sitting on a busy overlay indefinitely (issue #754).
-    /// </summary>
-    // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT
-    internal static readonly TimeSpan DOWNLOAD_STALL_TIMEOUT = TimeSpan.FromSeconds(90);
+    /// <inheritdoc cref="SdCardFileDownloader.DefaultStallTimeout"/>
+    internal static readonly TimeSpan DOWNLOAD_STALL_TIMEOUT = SdCardFileDownloader.DefaultStallTimeout;
 
-    private readonly TimeSpan _downloadStallTimeout;
+    private readonly SdCardFileDownloader _downloader;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SdCardSessionImporter"/> class.
@@ -93,28 +75,40 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// Test seam: constructs an importer with a shortened download stall timeout so the watchdog
     /// can be exercised without a 90-second unit test, and optionally a logger other than
     /// <see cref="AppLogger.Instance"/> so a test can see which level an outcome was logged at,
-    /// and optionally a channel store other than <see cref="SdCardLogChannelStore.Default"/>.
+    /// and optionally a channel store other than <see cref="SdCardLogChannelStore.Default"/>, and optionally
+    /// the format of the stored samples other than the one of the settings.
     /// </summary>
     internal SdCardSessionImporter(
         IDbContextFactory<LoggingContext> loggingContext,
         TimeSpan downloadStallTimeout,
         IAppLogger? logger = null,
-        SdCardLogChannelStore? channelStore = null)
+        SdCardLogChannelStore? channelStore = null,
+        Func<bool>? newRecordingsInChunks = null)
     {
-        _loggingContext = loggingContext;
-        _downloadStallTimeout = downloadStallTimeout;
         _logger = logger ?? AppLogger.Instance;
+        _downloader = new SdCardFileDownloader(_logger, downloadStallTimeout);
         _channelStore = channelStore ?? SdCardLogChannelStore.Default;
+        _sessions = newRecordingsInChunks is null
+            ? new ImportedSessionStore(loggingContext, _logger)
+            : new ImportedSessionStore(loggingContext, _logger) { NewRecordingsInChunks = newRecordingsInChunks };
+        _loggingContext = loggingContext;
     }
 
     /// <summary>
     /// Imports an SD card log file from a local file path.
     /// </summary>
+    /// <param name="filePath">The log, or a CSV export of this app.</param>
+    /// <param name="progress">Optional import progress.</param>
+    /// <param name="ct">Cancels the import.</param>
+    /// <param name="connectedDevices">
+    /// The devices that are connected now, which can give the board of the log its name (#1424).
+    /// </param>
     // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.ImportFromFileAsync
     public async Task<SdCardImportResult> ImportFromFileAsync(
         string filePath,
         IProgress<ImportProgress>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlyCollection<IStreamingDevice>? connectedDevices = null)
     {
         _logger.Information($"Starting file import from '{Path.GetFileName(filePath)}'");
 
@@ -139,6 +133,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         var recordedChannels = string.IsNullOrWhiteSpace(fileSerial)
             ? null
             : _channelStore.Find(fileSerial, Path.GetFileName(filePath));
+        var fits = true;
         if (RecordedAnalog(recordedChannels) is { } analog)
         {
             var width = await AnalogWidthAsync(logSession, ct);
@@ -150,12 +145,31 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             else
             {
                 LogRecordDoesNotFit(logSession.FileName, width, analog);
+                fits = false;
             }
         }
 
         return await ImportSessionAsync(
             logSession, progress, ct,
-            new ImportChannelHints(recordedChannels?.Digital, DeviceAnalogPortCount: 0), feedback);
+            new ImportChannelHints(recordedChannels?.Digital, DeviceAnalogPortCount: 0,
+                Scales: fits ? recordedChannels?.Scales : null, Names: fits ? recordedChannels?.Names : null,
+                Colors: fits ? recordedChannels?.Colors : null,
+                DeviceLabel: KnownLabelOf(fileSerial, connectedDevices)), feedback);
+    }
+
+    /// <summary>
+    /// The name of the board that wrote a file, or <c>null</c> when the app does not know it: the file
+    /// must state the serial, and that board is connected or has an earlier session with a label.
+    /// </summary>
+    private string? KnownLabelOf(string? serial, IReadOnlyCollection<IStreamingDevice>? connectedDevices)
+    {
+        if (!DeviceSerials.NamesADevice(serial))
+        {
+            return null;
+        }
+
+        var connected = connectedDevices?.FirstOrDefault(device => DeviceSerials.SameDevice(device.DeviceSerialNo, serial));
+        return connected?.ShortLabel ?? _sessions.LastLabelOf(serial);
     }
 
     /// <inheritdoc />
@@ -187,10 +201,17 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 $"'{fileName}' cannot be converted to volts. The import was not started.");
         }
 
-        // Download to temp file, bounded by a stall watchdog. Core exposes no timeout on either
-        // public DownloadSdCardFileAsync overload, so the desktop has to impose the bound itself or
-        // a silent device leaves the import hanging forever (issue #754).
-        var downloadResult = await DownloadAfterACancelAsync(device, fileName, ct);
+        // Also before the download, because a disconnect clears the channels. Only for a sentence to
+        // the user: the expressions on the device now are never used for a log, because they can
+        // have changed since it was recorded (#1345).
+        var deviceHasScaling = device.DataChannels.ToList()
+            .Any(channel => channel is { IsAnalog: true, AppliesScaling: true });
+
+        // Also before the download: the name that a recording from this device stores (#1424).
+        var deviceLabel = device.ShortLabel;
+
+        var downloadResult = await _downloader.DownloadAsync(device, fileName, progress, ct);
+        progress?.Report(new ImportProgress(0, null)); // The download is over; the parse starts.
 
         if (string.IsNullOrEmpty(downloadResult.FilePath))
         {
@@ -253,15 +274,15 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             // bound to this path is used. A record that fits the log is bound to the path below, so a
             // later log of the same name in another folder cannot take it over.
             var leafName = Path.GetFileName(fileName);
-            var nameIsUnique = device.SdCardFiles.Count(f =>
-                string.Equals(f.FileName, leafName, StringComparison.OrdinalIgnoreCase)) <= 1;
-            var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName, nameIsUnique);
+            bool NameIsUnique(string name) => device.SdCardFiles.Count(f =>
+                string.Equals(f.FileName, name, StringComparison.OrdinalIgnoreCase)) <= 1;
+            var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName, NameIsUnique);
+            var fits = true;
             var feedback = new ParseFeedback();
             var parseOptions = new SdCardParseOptions
             {
                 Progress = feedback,
                 ConfigurationOverride = deviceConfig,
-                AnalogChannelNumbers = RecordedAnalog(recordedChannels),
             };
 
             _logger.Information(
@@ -286,31 +307,42 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 throw new SdCardLogFromAnotherDeviceException(fileName, mismatch.FileSerialNumber, device.DeviceSerialNo);
             }
 
-            if (parseOptions.AnalogChannelNumbers is { } analog
-                && await AnalogWidthAsync(logSession, ct) is var width
-                && !RecordFits(width, analog))
+            // The width is measured on a parse without the record. Core leaves out the values of an
+            // entry that holds fewer than the channel list it was given (daqifi-core#1272), so a
+            // record that is too large would hide the values that show it does not fit.
+            if (RecordedAnalog(recordedChannels) is { } analog)
             {
-                // A record of another size cannot be the set that wrote the log. Parse again
-                // without it, so the values are named and scaled by position, and say so.
-                LogRecordDoesNotFit(logSession.FileName, width, analog);
-                fileStream.Position = 0;
-                logSession = await SdCardLogFile.ParseAsync(
-                    fileStream, downloadResult.FileName, parseOptions with { AnalogChannelNumbers = null }, ct);
+                var width = await AnalogWidthAsync(logSession, ct);
+                fits = RecordFits(width, analog);
+                if (fits)
+                {
+                    parseOptions = parseOptions with { AnalogChannelNumbers = analog };
+                    fileStream.Position = 0;
+                    logSession = await SdCardLogFile.ParseAsync(
+                        fileStream, downloadResult.FileName, parseOptions, ct);
+                }
+                else
+                {
+                    // A record of another size cannot be the set that wrote the log, so the values
+                    // stay named and scaled by position. Say so.
+                    LogRecordDoesNotFit(logSession.FileName, width, analog);
+                }
             }
-            else if (recordedChannels is not null)
+
+            if (fits && recordedChannels is not null)
             {
                 _channelStore.Bind(device.DeviceSerialNo, fileName, recordedChannels);
             }
 
-            // Two folders hold this name and neither record can be tied to this log (#1085, review
-            // of PR #1189). The values would be named AI0, AI1, ... and converted with the
+            // Two folders hold this name, or the name of the recording this is a part of, and neither
+            // record can be tied to this log (#1085, review of PR #1189). The values would be named AI0, AI1, ... and converted with the
             // calibration of those channels, which can be another channel's, so the volts would be
             // wrong and nothing would show it. Keep the raw counts instead, labelled as counts, and
             // say why. Not when the log names its channels, and not when it holds every channel:
             // then the position is the channel number.
             var sameNameElsewhere = false;
             if (recordedChannels is null
-                && !nameIsUnique
+                && !(NameIsUnique(leafName) && NameIsUnique(SdCardLogChannelStore.RecordingNameOf(leafName)))
                 && logSession.AnalogChannelNumbers is null
                 && await AnalogWidthAsync(logSession, ct) is var observed and > 0
                 && observed != deviceConfig.AnalogPortCount)
@@ -327,7 +359,11 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 
             var result = await ImportSessionAsync(
                 logSession, progress, ct,
-                new ImportChannelHints(recordedChannels?.Digital, deviceConfig.AnalogPortCount, sameNameElsewhere), feedback);
+                new ImportChannelHints(
+                    recordedChannels?.Digital, deviceConfig.AnalogPortCount, sameNameElsewhere,
+                    fits ? recordedChannels?.Scales : null, deviceHasScaling, fits ? recordedChannels?.Names : null,
+                    fits ? recordedChannels?.Colors : null, deviceLabel, new SdCardLogSource(device.DeviceSerialNo, fileName, fileInfo.Length)),
+                feedback);
 
             _logger.Information(
                 $"Imported '{fileName}' from device {device.DeviceSerialNo}: " +
@@ -349,311 +385,6 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 }
             }
         }
-    }
-
-    /// <summary>
-    /// How long after this app cancelled a download on a device a busy refusal from Core is taken
-    /// as that download still unwinding (#1252), and how often the new download is tried again in
-    /// that time.
-    /// </summary>
-    internal static readonly TimeSpan BusyAfterCancelWindow = TimeSpan.FromSeconds(5);
-    internal static readonly TimeSpan BusyAfterCancelRetryInterval = TimeSpan.FromMilliseconds(200);
-
-    /// <summary>
-    /// How long after this app cancelled a download on a device a failed echo-off step full of
-    /// device output is taken as the rest of the cancelled file still arriving (#1252,
-    /// daqifi-core#1215). The board sends the whole file whatever the host does; after a cancel
-    /// about halfway into a 7.5 MB file, the rest took between 13 and 20 s. This is the limit, not
-    /// the wait: each try ends as soon as the link is quiet and echo-off is confirmed.
-    /// </summary>
-    internal static readonly TimeSpan TrailingFileAfterCancelWindow = TimeSpan.FromMinutes(2);
-
-    // When this app last cancelled a download on each device. Weak, so a device that goes away is
-    // not kept alive by it.
-    private static readonly ConditionalWeakTable<IStreamingDevice, StrongBox<long>>
-        CancelledDownloads = new();
-
-    /// <summary>
-    /// Downloads as <see cref="DownloadWithStallWatchdogAsync"/> does, and tries again while a
-    /// download that the user cancelled on this device has not finished on the board. Two cases
-    /// (both daqifi-core#1215, Core 2.2.0):
-    /// <list type="bullet">
-    /// <item><description>
-    /// Core refuses a new download with <see cref="SdCardBusyException"/> until the cancelled
-    /// transfer's worker returns from its read, which on USB takes up to one 500 ms read. Tried
-    /// again only in <see cref="BusyAfterCancelWindow"/>: any other busy refusal (a log, a format)
-    /// reaches the caller at once, as before.
-    /// </description></item>
-    /// <item><description>
-    /// The board keeps sending the rest of the cancelled file. The next download's echo-off step
-    /// reads those bytes as its answer, and Core fails it with
-    /// <see cref="Daqifi.Core.Device.DeviceCommandFailedException"/> after about 14 s (bench, PR #1259). Each such try
-    /// takes in more of the file, so the next try finds a quieter link. Tried again only in
-    /// <see cref="TrailingFileAfterCancelWindow"/>, only for the echo-off command, and only when the
-    /// device did answer something: a silent device is a real fault and reaches the caller at once.
-    /// </description></item>
-    /// </list>
-    /// The user's Cancel stops the wait as it stops the download.
-    /// </summary>
-    private async Task<SdCardDownloadResult> DownloadAfterACancelAsync(
-        IStreamingDevice device, string fileName, CancellationToken ct)
-    {
-        while (true)
-        {
-            try
-            {
-                var result = await DownloadWithStallWatchdogAsync(device, fileName, ct);
-                CancelledDownloads.Remove(device);
-                return result;
-            }
-            catch (SdCardBusyException) when (SinceTheLastCancel(device) < BusyAfterCancelWindow)
-            {
-                _logger.Information($"The SD card of {device.DeviceSerialNo} is still busy with a cancelled download; trying '{fileName}' again.");
-                await Task.Delay(BusyAfterCancelRetryInterval, ct);
-            }
-            catch (Daqifi.Core.Device.DeviceCommandFailedException ex) when (IsTheRestOfACancelledFile(device, ex))
-            {
-                _logger.Information($"{device.DeviceSerialNo} still sends the rest of a cancelled download ({ex.RawDeviceResponse.Sum(line => line.Length)} characters in the answer to '{ex.Command}'); trying '{fileName}' again.");
-                await Task.Delay(BusyAfterCancelRetryInterval, ct);
-            }
-        }
-    }
-
-    private static TimeSpan SinceTheLastCancel(IStreamingDevice device)
-        => CancelledDownloads.TryGetValue(device, out var at)
-            ? System.Diagnostics.Stopwatch.GetElapsedTime(Volatile.Read(ref at.Value))
-            : TimeSpan.MaxValue;
-
-    private static bool IsTheRestOfACancelledFile(IStreamingDevice device, Daqifi.Core.Device.DeviceCommandFailedException ex)
-        => ex.ErrorCode == null
-            && ex.Command == ScpiMessageProducer.DisableDeviceEcho.Data
-            && ex.RawDeviceResponse.Count > 0
-            && SinceTheLastCancel(device) < TrailingFileAfterCancelWindow;
-
-    private static SdCardDownloadCancelledException DownloadCancelled(
-        IStreamingDevice device, string fileName, Exception inner, CancellationToken ct)
-    {
-        CancelledDownloads.AddOrUpdate(device, new StrongBox<long>(System.Diagnostics.Stopwatch.GetTimestamp()));
-        return new SdCardDownloadCancelledException(fileName, inner, ct);
-    }
-
-    /// <summary>
-    /// Downloads <paramref name="fileName"/> while watching for a stalled transfer: the deadline
-    /// restarts every time the device delivers another chunk, so only a device that goes quiet
-    /// trips it.
-    /// </summary>
-    /// <exception cref="SdCardTransferStalledException">
-    /// Thrown when no data arrives for <see cref="_downloadStallTimeout"/>, or when Core abandons
-    /// the download on its own hard deadline. Core's own stalls — a transport that returned an
-    /// empty read or closed — already arrive as this type and pass through untouched, carrying the
-    /// <see cref="SdCardTransferStalledException.Reason"/> that decides what the user is told.
-    /// The reason is <see cref="SdCardTransferStallReason.TransportClosed"/> when the device
-    /// reports its connection lost or is disconnected during the download, or is no longer
-    /// connected when the download runs out of time (#890).
-    /// </exception>
-    // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.DownloadWithStallWatchdogAsync
-    internal async Task<SdCardDownloadResult> DownloadWithStallWatchdogAsync(
-        IStreamingDevice device,
-        string fileName,
-        CancellationToken ct)
-    {
-        using var stallCts = new CancellationTokenSource();
-
-        // Cancelled when the device goes away during the download (#890): Core reports the
-        // connection lost (a USB unplug, known in about 2 s), or the user disconnects it, which
-        // raises no ConnectionLost, only an IsConnected change. Before this nothing told the
-        // download, so it ran on to the stall deadline and then told the user to power-cycle a
-        // device whose cable came out. Core races the transfer against this token, so the
-        // download ends at once even when its worker is parked in serial I/O.
-        using var connectionLostCts = new CancellationTokenSource();
-        void CancelOnDrop()
-        {
-            // ConnectionLost is raised on Core's transport thread, and ConnectionManager's
-            // teardown handler is on the same event. CancelAsync runs the download's unwind on the
-            // pool, not here, and nothing may throw into the event: that would stop the teardown.
-            try
-            {
-                _ = connectionLostCts.CancelAsync();
-            }
-            catch (ObjectDisposedException)
-            {
-                // The download already ended; nothing is left to cancel.
-            }
-        }
-
-        // A drop raises ConnectionLost before anything cancels the download; the user's
-        // DISCONNECT never raises it. So this tells the two apart for the message.
-        var dropped = false;
-        void OnConnectionLost(object? sender, ConnectionLostEventArgs e)
-        {
-            Volatile.Write(ref dropped, true);
-            CancelOnDrop();
-        }
-
-        void OnPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-        {
-            if (e.PropertyName == nameof(IStreamingDevice.IsConnected) && !device.IsConnected)
-            {
-                CancelOnDrop();
-            }
-        }
-
-        var notifier = device as System.ComponentModel.INotifyPropertyChanged;
-
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
-            ct, stallCts.Token, connectionLostCts.Token);
-
-        // How much of the file arrived before it stalled, so the stall report carries the same
-        // diagnostic Core's own stalls do. Written from the progress callback and read from the
-        // catch blocks, which can be different threads.
-        long bytesReceived = 0;
-        var elapsed = System.Diagnostics.Stopwatch.StartNew();
-
-        stallCts.CancelAfter(_downloadStallTimeout);
-        var transferProgress = new SynchronousProgress<SdCardTransferProgress>(report =>
-        {
-            // Another chunk arrived, so the device is alive — restart the deadline.
-            Volatile.Write(ref bytesReceived, report.BytesReceived);
-
-            try
-            {
-                stallCts.CancelAfter(_downloadStallTimeout);
-            }
-            catch (ObjectDisposedException)
-            {
-                // The download already finished and disposed the source; nothing left to extend.
-            }
-        });
-
-        device.ConnectionLost += OnConnectionLost;
-        if (notifier != null)
-        {
-            notifier.PropertyChanged += OnPropertyChanged;
-        }
-
-        try
-        {
-            // A drop just before the subscriptions raised no event here, so ask once.
-            if (!device.IsConnected)
-            {
-                Volatile.Write(ref dropped, true);
-                connectionLostCts.Cancel();
-            }
-
-            return await device.DownloadSdCardFileAsync(fileName, transferProgress, linkedCts.Token);
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested
-            && (connectionLostCts.IsCancellationRequested || ex is Daqifi.Core.Device.DeviceNotConnectedException))
-        {
-            // DeviceNotConnectedException: the user's DISCONNECT disposes the Core device, and the
-            // download can throw this ("disposing or disconnecting") before the IsConnected change
-            // reaches the handler above. A drop raises ConnectionLost first, so `dropped` still
-            // tells the two apart.
-            // Whatever the download threw after the device went away (the cancel above, a
-            // transport fault, a stall), that is the cause. The user must be told that, not that
-            // the device stopped responding. A user cancel still wins.
-            if (!Volatile.Read(ref dropped))
-            {
-                throw new SdCardImportDisconnectedException(fileName, ex);
-            }
-
-            throw new SdCardTransferStalledException(
-                fileName,
-                Volatile.Read(ref bytesReceived),
-                SdCardTransferStallReason.TransportClosed,
-                elapsed.Elapsed,
-                ex);
-        }
-        catch (OperationCanceledException) when (stallCts.IsCancellationRequested && !ct.IsCancellationRequested)
-        {
-            // Distinguish our watchdog from a caller-requested cancel: only the watchdog becomes a
-            // stall, so a genuine user cancel still propagates as OperationCanceledException.
-            //
-            // Reported as TransferTimeout rather than NoDataReceived because that is what it means
-            // to the classifier: the deadline this importer imposes on a transfer elapsed with the
-            // file incomplete. NoDataReceived is Core's ordinary per-read stall, which gives up in
-            // well under a second and says far less about the device (see SdCardFailureClassifier).
-            throw new SdCardTransferStalledException(
-                fileName,
-                Volatile.Read(ref bytesReceived),
-                StallReasonFor(device),
-                _downloadStallTimeout);
-        }
-        catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
-        {
-            // The user cancelled the download (#1252). Its own type, so the caller can say that the
-            // board may need a reconnect (daqifi-core#1215).
-            throw DownloadCancelled(device, fileName, ex, ct);
-        }
-        catch (TimeoutException ex)
-        {
-            // Core 2.0 reports its own overall download deadline as a typed
-            // SdCardTransferStalledException with Reason TransferTimeout (SdCardFileReceiver), so
-            // that case no longer comes through here. Core 1.7.0 surfaced it as a bare
-            // TimeoutException, which is why this catch was added. It stays as a guard: a transport
-            // read can still throw TimeoutException out of the download (issue #923).
-            // Unnormalised, that would fall through to the classifier's default arm — a Sentry issue
-            // plus "check the device connection" — the exact #754 regression this catch exists to
-            // prevent.
-            //
-            // Caught by type rather than by message, and deliberately not tied to one Core throw
-            // site. What makes the normalisation safe is the *scope*: a timeout out of the download
-            // call is by definition a transfer that did not complete, whereas a TimeoutException
-            // from anywhere else in the import says nothing about the SD card and must keep the
-            // generic Error path. Core's exception is preserved as the inner one.
-            //
-            // Note that Core's own typed stalls do not come through here at all:
-            // SdCardTransferStalledException derives from SdCardOperationException, not
-            // TimeoutException, so it propagates to the classifier untouched — with its Reason,
-            // which is the whole point of the type.
-            //
-            // A caller-requested cancel wins over all of that. Over serial the read does not
-            // observe the token, so pressing cancel can surface as a transport timeout rather than
-            // a cancellation — and reporting that back as a device fault would tell the user their
-            // hardware failed when in fact they stopped it themselves.
-            if (ct.IsCancellationRequested)
-            {
-                throw DownloadCancelled(device, fileName, ex, ct);
-            }
-
-            // The elapsed time, not the desktop's stall window: reaching a deadline here means
-            // progress kept arriving inside every one of this importer's windows, so reporting the
-            // window would misstate how long the user actually waited.
-            throw new SdCardTransferStalledException(
-                fileName,
-                Volatile.Read(ref bytesReceived),
-                StallReasonFor(device),
-                elapsed.Elapsed,
-                ex);
-        }
-        finally
-        {
-            device.ConnectionLost -= OnConnectionLost;
-            if (notifier != null)
-            {
-                notifier.PropertyChanged -= OnPropertyChanged;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Why a download that ran out of time stopped. A device that is no longer connected lost its
-    /// link (#890), and a power cycle does not fix that; a connected one stopped responding.
-    /// </summary>
-    private static SdCardTransferStallReason StallReasonFor(IStreamingDevice device) =>
-        device.IsConnected
-            ? SdCardTransferStallReason.TransferTimeout
-            : SdCardTransferStallReason.TransportClosed;
-
-    /// <summary>
-    /// An <see cref="IProgress{T}"/> that invokes its handler inline instead of posting to the
-    /// captured <see cref="SynchronizationContext"/> like <see cref="Progress{T}"/> does. The
-    /// stall watchdog must observe progress the moment it happens; a callback queued behind a
-    /// busy UI thread would let the deadline expire on a healthy transfer.
-    /// </summary>
-    private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
-    {
-        public void Report(T value) => handler(value);
     }
 
     // Progress<T> posts asynchronously and could deliver the last report after the dialog.
@@ -699,19 +430,13 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             $"TimestampFreq={logSession.TimestampFrequencyHz} Hz " +
             $"(source: {logSession.TimestampFrequencySource})");
 
-        // Held until this method returns: while it is, no copy of the app's startup cleanup flags
-        // the Importing row below as abandoned (#510; see ImportLease).
-        string? databasePath;
-        using (var context = _loggingContext.CreateDbContext())
-        {
-            databasePath = context.Database.GetDbConnection().DataSource;
-        }
-
-        using var lease = ImportLease.HoldLive(databasePath);
-
-        // Create the logging session in the database. It is committed before a single sample is
-        // parsed, and marked SessionStatus.Importing until this method decides otherwise.
-        var session = CreateSession(logSession);
+        using var lease = _sessions.HoldLease();
+        var importedAt = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, LocalZone);
+        var session = _sessions.Create(
+            $"SD Import - {Path.GetFileNameWithoutExtension(logSession.FileName)}", logSession.CreatedDate ?? importedAt.DateTime,
+            source: logSession.CreatedDate is null ? null : hints.Source,
+            // The clock of the device wrote a date in the name, and nothing says which zone it was in.
+            utcOffset: logSession.CreatedDate is null ? importedAt.Offset : null);
 
         // Only Fallback is worth a warning, and only Fallback is actually a problem: it is the
         // one outcome where the frequency is a guess rather than something the file or the
@@ -729,19 +454,39 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 "factor.");
         }
 
-        var (samplesProcessed, readingsDropped, channelCount, analogSource, rawCounts) = await WriteSamplesAsync(
-            logSession, session, timestampQuality, hints, progress, ct);
+        // A log with no date in its name has no start time, so Core starts it at the time of the parse,
+        // in UTC. The app stores clock readings, as SessionStart is.
+        var writer = new SdCardSampleWriter(_sessions, _logger, session, logSession, hints, progress, ct)
+        {
+            UtcOffset = logSession.CreatedDate == null ? importedAt.Offset : TimeSpan.Zero,
+        };
+        await WriteSamplesAsync(writer, logSession, session, timestampQuality, hints.Digital, ct);
 
-        _logger.Information($"Imported {samplesProcessed} samples for session '{session.Name}' (ID={session.ID})");
+        _logger.Information($"Imported {writer.Written} samples for session '{session.Name}' (ID={session.ID})");
 
-        if (readingsDropped > 0)
+        if (writer.NaNDropped > 0)
         {
             // Once per import, at Warning: a NaN is a property of the user's file, not a fault in
             // the app, so it is not a Sentry event — and a channel whose every reading is NaN must
             // not write a line per sample.
             _logger.Warning(
-                $"SD card import of '{logSession.FileName}' left out {readingsDropped:N0} reading(s) of NaN, " +
-                "which the database cannot store; every other reading was written.");
+                $"SD card import of '{logSession.FileName}' left out {writer.NaNDropped:N0} reading(s) of NaN, " +
+                "which the database cannot store.");
+        }
+
+        if (writer.NotScaled > 0)
+        {
+            // Once per import, as for NaN: a bad expression can reject every sample of a long log.
+            _logger.Warning(
+                $"SD card import of '{logSession.FileName}' left out {writer.NotScaled:N0} reading(s) that the " +
+                $"recorded scale expression could not scale. The first: {writer.FirstNotScaled}.");
+        }
+
+        if (writer.OtherUnit > 0)
+        {
+            _logger.Warning(
+                $"SD card file '{logSession.FileName}' has raw ADC counts and volts, and no calibration to convert " +
+                $"the counts. {writer.OtherUnit:N0} reading(s) in the other unit than the first one were left out.");
         }
 
         if (timestampQuality.HasDegenerateTimeAxis)
@@ -762,8 +507,10 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 
         bool sessionPersisted;
         string outcomeGuidance;
+        var guidanceNamesFile = false;
+        IReadOnlyList<LoggingSession> replaced = [];
 
-        if (samplesProcessed == 0)
+        if (writer.Written == 0)
         {
             // A log that parsed to nothing. The file itself may be perfectly legitimate — a 0-byte
             // log is what an interrupted logging session leaves on a FAT card — so this is not an
@@ -777,70 +524,52 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 $"DeviceConfig present: {config != null}. Removing the empty session row.");
 
             // A log whose every reading was NaN held samples, so "no samples" would be untrue.
-            var whyEmpty = readingsDropped > 0
+            var whyEmpty = writer.NotScaled > 0
+                ? "The scale expression of the recording gave no valid result for any reading, so nothing could be stored"
+                : writer.NaNDropped > 0
                 ? "Every reading in the log was NaN (it had no numeric value), so nothing could be stored"
                 : truncated || skipped > 0 ? "No complete readings could be recovered" : "The log contained no samples";
 
             sessionPersisted = false;
-            outcomeGuidance = RemoveSessions([session.ID])
-                ? $"{whyEmpty}, so no session was created."
-                : $"{whyEmpty}. The empty session entry it had already created "
-                  + "could not be removed, so it will appear in the session list as an incomplete "
-                  + "import until you delete it.";
+            outcomeGuidance = SdCardImportGuidance.NothingStored(whyEmpty, entryRemoved: _sessions.Remove(session));
         }
         else
         {
             // Record the sample count on the session so the list view can show it without falling
             // back to the lazy backfill on the next reload — we already have the exact count
             // locally — and, in the same write, retire the Importing marker.
-            sessionPersisted = FinalizeSession(
-                session, samplesProcessed, SessionStatus.Complete, SessionNameFor(session, analogSource), rawCounts);
+            var leftOutData = truncated || skipped > 0 || writer.NotScaled > 0 || writer.OtherUnit > 0;
+            sessionPersisted = _sessions.Finish(
+                session, writer.Written, SessionStatus.Complete, SessionNameFor(session, writer.AnalogSource), writer.RawCounts,
+                leftOutData);
 
             if (sessionPersisted)
             {
-                outcomeGuidance = string.Empty;
-            }
-            else
-            {
-                // The samples are committed but the session could not be marked finished, so the
-                // row still reads as an import in progress. Reporting success here would put a
-                // session in the list that the next launch flags as incomplete with no
-                // explanation.
-                outcomeGuidance =
-                    "The samples were imported, but the session could not be recorded as finished. "
-                    + "It will appear in the session list as an incomplete import. Import the file "
-                    + "again for a complete session, then delete the incomplete one.";
+                replaced = _sessions.RemoveIncompleteImportsOf(session, writer.RawCounts, ct);
+                if (leftOutData) { session.SourceLogPath = null; } // as in the row
             }
 
-            if (readingsDropped > 0)
-            {
-                // Free of the count and the file name, like every other OutcomeGuidance sentence,
-                // so Import All reads it out once for a card of affected logs. The count is in the
-                // Warning above.
-                outcomeGuidance = outcomeGuidance.Length > 0
-                    ? $"{NaNReadingsLeftOut} {outcomeGuidance}"
-                    : NaNReadingsLeftOut;
-            }
-
-            // A channel name that is a guess must say so, or the user reads "AI0" as a fact (#777).
-            if (analogSource == AnalogChannelSource.Position)
-            {
-                outcomeGuidance = outcomeGuidance.Length > 0
-                    ? $"{AnalogNamesByPosition} {outcomeGuidance}"
-                    : AnalogNamesByPosition;
-            }
-
-            // Counts must never read as volts (#801). The plot axis and the CSV header say so too.
-            if (rawCounts)
+            if (writer.RawCounts)
             {
                 _logger.Warning(
                     $"SD card file '{logSession.FileName}' states no calibration and no connected device " +
                     "supplied one, so its analog values were stored as raw ADC counts, not volts.");
-                var countsReason = hints.SameNameInAnotherFolder ? SameNameRawCounts : CalibrationUnknownRawCounts;
-                outcomeGuidance = outcomeGuidance.Length > 0
-                    ? $"{countsReason} {outcomeGuidance}"
-                    : countsReason;
             }
+
+            var noRecordOfScaling = hints is { Scales: null, DeviceHasScaling: true } && writer.AnalogSource != AnalogChannelSource.None;
+            guidanceNamesFile = writer.ScalingNotUsed || noRecordOfScaling || writer.NotScaled > 0 || writer.OtherUnit > 0;
+            outcomeGuidance = SdCardImportGuidance.Join(
+                !writer.RawCounts ? null
+                    : hints.SameNameInAnotherFolder ? SdCardImportGuidance.SameNameRawCounts
+                    : SdCardImportGuidance.CalibrationUnknownRawCounts,
+                writer.ScalingNotUsed ? SdCardImportGuidance.RecordedScalingNotUsed
+                    : noRecordOfScaling ? SdCardImportGuidance.NoRecordOfScaling : null,
+                writer.NotScaled > 0 ? SdCardImportGuidance.ReadingsNotScaledLeftOut : null,
+                writer.OtherUnit > 0 ? SdCardImportGuidance.OtherUnitLeftOut : null,
+                writer.AnalogSource == AnalogChannelSource.Position ? SdCardImportGuidance.AnalogNamesByPosition : null,
+                writer.NaNDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
+                replaced.Count > 0 ? SdCardImportGuidance.IncompleteImportReplaced : null,
+                sessionPersisted ? null : SdCardImportGuidance.SessionNotFinished);
         }
 
         return new SdCardImportResult
@@ -849,58 +578,18 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             TruncatedFinalRow = truncated,
             RowsSkipped = skipped,
             TimestampQuality = timestampQuality,
-            SamplesImported = samplesProcessed,
-            ChannelCount = channelCount,
-            ReadingsDropped = readingsDropped,
+            SamplesImported = writer.Written,
+            ChannelCount = writer.ChannelCount,
+            ReadingsDropped = writer.NaNDropped,
+            ReadingsNotScaled = writer.NotScaled,
             SessionPersisted = sessionPersisted,
-            OutcomeGuidance = outcomeGuidance
+            ReplacedSessions = replaced,
+            OutcomeGuidance = outcomeGuidance,
+            GuidanceNamesFile = guidanceNamesFile
         };
     }
 
-    /// <summary>
-    /// What the user is told when a log's values were kept as raw counts because another folder
-    /// holds a log of the same name (#1085). Not <see cref="CalibrationUnknownRawCounts"/>: this log
-    /// was read through the device that recorded it, and the reason is the name.
-    /// </summary>
-    internal const string SameNameRawCounts =
-        "Another folder on the SD card holds a log with the same name, so the app cannot tell which "
-        + "channels this log recorded. Its values are raw counts, not volts.";
-
-    /// <summary>What the user is told when an import left out NaN readings but kept the rest.</summary>
-    private const string NaNReadingsLeftOut =
-        "Some readings in the log were NaN (they had no numeric value) and were left out; "
-        + "every other reading was imported.";
-
-    /// <summary>What the user is told when the analog values could not be scaled to volts (#801).</summary>
-    internal const string CalibrationUnknownRawCounts =
-        "Calibration unknown: values are raw counts, not volts. To get volts, import the log "
-        + "through the device that recorded it.";
-
-    /// <summary>What the user is told when nothing says which channel each analog value is.</summary>
-    internal const string AnalogNamesByPosition =
-        "The log does not say which analog channels it recorded, so the analog channels are named "
-        + "by their position in the log (AI0, AI1, ...), not by their channel number.";
-
-    /// <summary>Where the channel number of each analog value in an imported log came from (#777).</summary>
-    internal enum AnalogChannelSource
-    {
-        /// <summary>The log held no analog values.</summary>
-        None,
-
-        /// <summary>
-        /// Core named them: from the log itself, or from the record this app kept when it started
-        /// the log (<see cref="SdCardParseOptions.AnalogChannelNumbers"/>).
-        /// </summary>
-        Named,
-
-        /// <summary>The log holds a value for every analog channel the connected device has.</summary>
-        AllChannels,
-
-        /// <summary>Nothing: the values are named by their position.</summary>
-        Position
-    }
-
-    /// <summary>What an import knows about the channels of a log (#777).</summary>
+    /// <summary>What an import knows about the channels of a log (#777) and about its device.</summary>
     /// <param name="Digital">The digital channel numbers recorded when the log started, or <c>null</c>.</param>
     /// <param name="DeviceAnalogPortCount">
     /// How many analog channels the connected device has, or <c>0</c> without a device.
@@ -909,10 +598,34 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// Another folder on the card holds a log of the same name, and the app could not tell which
     /// channels this one recorded, so its analog values were kept as raw counts (#1085).
     /// </param>
+    /// <param name="Scales">
+    /// The scale expressions of the recording by analog channel number (#1345), or <c>null</c> when
+    /// its scaling is not known.
+    /// </param>
+    /// <param name="DeviceHasScaling">Whether a channel of the connected device has scaling on now.</param>
+    /// <param name="Names">
+    /// The names of the recording by input ("AI5", "DIO0"), or <c>null</c> when they are not known: a
+    /// channel then has the name of its input.
+    /// </param>
+    /// <param name="Colors">
+    /// The colours of the recording by input, or <c>null</c> when they are not known: a channel then has
+    /// the default colour of its number (#1378).
+    /// </param>
+    /// <param name="DeviceLabel">
+    /// The name of the device for <see cref="SessionDeviceMetadata.DeviceLabel"/>, or <c>null</c> when it
+    /// is not known (#1424).
+    /// </param>
+    /// <param name="Source">The log on the SD card, or <c>null</c> for a file on this computer (#1209).</param>
     internal sealed record ImportChannelHints(
         IReadOnlyList<int>? Digital = null,
         int DeviceAnalogPortCount = 0,
-        bool SameNameInAnotherFolder = false);
+        bool SameNameInAnotherFolder = false,
+        IReadOnlyDictionary<int, string>? Scales = null,
+        bool DeviceHasScaling = false,
+        IReadOnlyDictionary<string, string>? Names = null,
+        IReadOnlyDictionary<string, string>? Colors = null,
+        string? DeviceLabel = null,
+        SdCardLogSource? Source = null);
 
     /// <summary>
     /// The analog channels of <paramref name="recorded"/> to give the parse, or <c>null</c> when
@@ -946,12 +659,13 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// entry holds any or the log cannot be read that far.
     /// </summary>
     /// <remarks>
-    /// Core measures the width of a <c>.bin</c> log while it scans for the configuration
-    /// (daqifi-core#1100), but not of a CSV or JSON log, and not past the end of that scan. Then
-    /// the width is read from the first entry that holds analog values. The samples are re-read
-    /// from the start on each enumeration, so this costs only the read up to that entry. A file
-    /// that fails to parse here is reported as width 0; the import that follows meets the same
-    /// failure and handles it.
+    /// Core measures the width while it scans for the configuration (daqifi-core#1100), but not past
+    /// the end of that scan, and not of a CSV log with no header. Then the width is read from the
+    /// first entry that holds analog values. To test a record, give this a session that was parsed
+    /// without it: with a channel list, Core leaves out the values of an entry that is shorter than
+    /// the list. The samples are re-read from the start on each enumeration, so this costs only the
+    /// read up to that entry. A file that fails to parse here is reported as width 0; the import that
+    /// follows meets the same failure and handles it.
     /// </remarks>
     private static async Task<int> AnalogWidthAsync(SdCardLogSession logSession, CancellationToken ct)
     {
@@ -979,173 +693,52 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     }
 
     /// <summary>
-    /// The channel number of each analog value in an entry of <paramref name="valueCount"/> values,
-    /// and where it came from (#777). The device writes only the enabled channels' values, in
-    /// ascending channel order.
+    /// Reads all entries of <paramref name="logSession"/> and gives them to <paramref name="writer"/>.
+    /// When the read or the write fails, it ends the session (<see cref="EndUnfinished"/>) and throws.
     /// </summary>
-    /// <param name="valueCount">How many analog values the entry holds.</param>
-    /// <param name="named">The channel numbers Core gave the entry, or <c>null</c> when it named none.</param>
-    /// <param name="deviceAnalogPortCount">How many analog channels the connected device has, or <c>0</c>.</param>
+    /// <param name="writer">Writes the samples, and counts them.</param>
+    /// <param name="logSession">The log.</param>
+    /// <param name="session">The session the import created.</param>
+    /// <param name="timestampQuality">Sees each entry.</param>
+    /// <param name="recordedDigital">The digital channel numbers recorded when the log started, or <c>null</c>.</param>
+    /// <param name="ct">Cancels the import.</param>
     /// <remarks>
-    /// <para>Core scales each raw count with the coefficients of the channel it names, so a name and
-    /// a calibration always agree (daqifi-core#1088).</para>
-    /// <para>The port count is the connected device's, never the one the log states: a CSV or JSON
-    /// log states the number of columns it has, which is the width, not the device's channel count.
-    /// The channels enabled on the device now are never used; they can have changed since the log.</para>
-    /// </remarks>
-    internal static (IReadOnlyList<int> Numbers, AnalogChannelSource Source) ResolveAnalogChannels(
-        int valueCount,
-        IReadOnlyList<int>? named,
-        int deviceAnalogPortCount)
-    {
-        if (named != null)
-        {
-            return (named, AnalogChannelSource.Named);
-        }
-
-        var byPosition = Enumerable.Range(0, valueCount).ToArray();
-        return deviceAnalogPortCount > 0 && valueCount == deviceAnalogPortCount
-            // Every channel the device has was in the log, so the position IS the channel number.
-            ? (byPosition, AnalogChannelSource.AllChannels)
-            : (byPosition, AnalogChannelSource.Position);
-    }
-
-    /// <summary>
-    /// Parses <paramref name="logSession"/> and bulk-inserts its samples against
-    /// <paramref name="session"/>, returning how many were committed, how many NaN readings were
-    /// left out because the database cannot store them, how many channels got samples, where
-    /// the analog channel numbers came from, and whether the analog values are raw counts.
-    /// </summary>
-    /// <remarks>
-    /// <para>Extracted from <see cref="ImportSessionAsync"/> so the whole parse can sit inside one
-    /// try/catch. It had none: the <c>Sessions</c> row is committed before parsing starts and each
-    /// batch commits on its own, so a parser that threw part way through a truncated or garbage
-    /// file left both behind with nothing recording that the import never finished — and the next
-    /// launch reloaded that as an ordinary, complete-looking session with silently truncated data.</para>
-    /// <para>Channels (#777). An analog value is named by the channel number Core gives it (see
-    /// <see cref="ResolveAnalogChannels"/>); it was named by its position, so a log of AI5 alone
-    /// imported as AI0. A digital channel gets rows only if it was enabled. With a record of
-    /// the log, that is the recorded set. Without one, a channel that was not logged cannot be told
+    /// <para>Digital channels (#777). A digital channel gets rows only if it was enabled. With a record
+    /// of the log, that is the recorded set. Without one, a channel that was not logged cannot be told
     /// from a channel that stayed low — the log then holds no digital port and the parser reads
     /// that as 0 — so only the bits that are set somewhere in the log get rows. Those bits are
     /// known only at the end of the log, so their rows are written in a second pass over it, which
-    /// runs only when there is such a bit. Before, every port of the device got a row per entry,
-    /// which added 16 channels of 0 to a log with no digital channel and made the count 17 times
-    /// too high.</para>
+    /// runs only when there is such a bit.</para>
     /// <para>Time points (#800). In a log with analog values, an entry with no analog values gets no
-    /// digital row either, so every channel has one row per analog time point.</para>
+    /// digital row either, so no channel has a row between the analog time points. An analog entry
+    /// with no digital data gets no digital row, as in a live recording and in the CSV export of Core
+    /// (daqifi-core#1290): the log does not say what the lines were.</para>
     /// </remarks>
-    private async Task<(long Written, long NaNDropped, int Channels, AnalogChannelSource AnalogSource, bool RawCounts)> WriteSamplesAsync(
+    private async Task WriteSamplesAsync(
+        SdCardSampleWriter writer,
         SdCardLogSession logSession,
         LoggingSession session,
         ImportTimestampQuality timestampQuality,
-        ImportChannelHints hints,
-        IProgress<ImportProgress>? progress,
+        IReadOnlyList<int>? recordedDigital,
         CancellationToken ct)
     {
-        var config = logSession.DeviceConfig;
-        var deviceSerialNo = config?.DeviceSerialNumber ?? "Unknown";
-        var deviceName = config?.DevicePartNumber
-                         ?? Path.GetFileNameWithoutExtension(logSession.FileName);
-
-        // Decided at the first entry that holds analog values.
-        IReadOnlyList<int>? analogChannels = null;
-        var analogSource = AnalogChannelSource.None;
-
         // The recorded digital channels, or null until the first pass has found the set bits. The
         // entry holds the port in 32 bits, so a channel number past that has no bit to read.
-        IReadOnlyList<int>? digitalChannels = hints.Digital?.Where(bit => bit is >= 0 and < 32).ToList();
-        var digitalPortMask = DigitalPortMask(config?.DigitalPortCount ?? 0);
+        var digitalChannels = recordedDigital?.Where(bit => bit is >= 0 and < 32).ToList();
+        var digitalPortMask = DigitalPortMask(logSession.DeviceConfig?.DigitalPortCount ?? 0);
         uint digitalBitsSeen = 0;
 
-        // An entry with digital data and no analog values gets no digital rows when the log has
-        // analog values elsewhere (#800): it is not a time point of the analog channels, and its
-        // digital row gave each digital channel one row more than each analog channel. A log with
-        // no analog values at all is a digital-only log, and every entry is a time point. The width
-        // reads only up to the first analog entry, so it costs a full read of a digital-only log.
+        // A log with no analog values at all is a digital-only log, and every entry is a time point. The
+        // width reads only up to the first analog entry, so it costs a full read of a digital-only log.
         // Set inside the try below, so a cancel during that read is handled like any other.
         var logHasAnalog = false;
-        bool WritesDigital(SdCardLogEntry entry) => !logHasAnalog || entry.AnalogValues.Count > 0;
+        bool IsTimePoint(SdCardLogEntry entry) => !logHasAnalog || entry.AnalogValues.Count > 0;
         long digitalOnlyEntries = 0;
         DateTime? firstDigitalOnlyEntry = null;
 
-        // Whether the analog values are raw ADC counts (#801). Core scales a raw count only when it
-        // has a full-scale count, from the file or the connected device, and says whether it did
-        // (RawAdcCodesScaled). A value the device calibrated itself (a .bin float, a CSV value in
-        // volts or millivolts) is not in raw ADC codes, so it is volts either way (daqifi-core#1089).
-        var allValuesAreRawCodes = true;
-        bool RawCounts() => !logSession.RawAdcCodesScaled
-                            && analogChannels != null
-                            && allValuesAreRawCodes;
-
-        // What the Sessions row says now. The row is created in volts; each batch that changes the
-        // answer writes it in the transaction that commits the batch, so a session whose import
-        // stops (a crash, or a failed final update) never shows raw counts as volts (review of
-        // PR #1189). The final update writes it again.
-        var persistedRawCounts = false;
-
-        // The colour text of each channel that gets a sample, rendered once on first use.
-        var channelColors = new Dictionary<string, string>();
-
-        // The channels that have a committed row, for the session's channel list (#1158).
-        var committedChannels = new HashSet<string>(StringComparer.Ordinal);
-
         // The rate the log was recorded at, from the steps between its time points (#1214).
         var rate = new ImportedSampleRate();
-
-        // Bulk-insert samples
-        var batch = new List<DataSample>();
-        long samplesProcessed = 0;
-        long readingsDropped = 0;
-        var sampleIndex = 0;
-
-        void AddSample(string channelName, ChannelType type, int channel, double value, SdCardLogEntry entry) =>
-            batch.Add(new DataSample
-            {
-                LoggingSessionID = session.ID,
-                ChannelName = channelName,
-                DeviceName = deviceName,
-                DeviceSerialNo = deviceSerialNo,
-                Color = ColorFor(channelColors, channelName, type, channel),
-                Type = type,
-                Value = value,
-                TimestampTicks = entry.Timestamp.Ticks
-            });
-
-        void AddDigitalSamples(SdCardLogEntry entry, IReadOnlyList<int> bits)
-        {
-            foreach (var bit in bits)
-            {
-                AddSample($"DI{bit}", ChannelType.Digital, bit, (entry.DigitalData & (1u << bit)) != 0 ? 1.0 : 0.0, entry);
-            }
-        }
-
-        async Task FlushAsync(bool onlyIfFull)
-        {
-            if (batch.Count == 0 || (onlyIfFull && batch.Count < BatchSize))
-            {
-                return;
-            }
-
-            var rawCounts = RawCounts();
-            await FlushBatchAsync(batch, ct, rawCounts == persistedRawCounts ? null : (session.ID, rawCounts));
-            persistedRawCounts = rawCounts;
-            // Only a committed row puts its channel in the list (#1158): a channel whose rows are
-            // still in the buffer when an import stops has no row, and a listed channel with no row
-            // makes Logged Data search the whole session for it. A colour is given when a sample is
-            // buffered, so a new channel in this batch shows as a colour that is not committed yet.
-            if (committedChannels.Count < channelColors.Count)
-            {
-                foreach (var sample in batch)
-                {
-                    committedChannels.Add(sample.ChannelName);
-                }
-            }
-
-            samplesProcessed += batch.Count;
-            batch.Clear();
-            progress?.Report(new ImportProgress(samplesProcessed, null));
-        }
+        var entriesRead = 0;
 
         try
         {
@@ -1154,75 +747,36 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             await foreach (var entry in logSession.Samples.WithCancellation(ct))
             {
                 // Log first and second sample for diagnostics (to verify timestamps are spaced correctly)
-                if (sampleIndex < 2)
+                if (entriesRead < 2)
                 {
                     _logger.Information(
-                        $"Sample[{sampleIndex}]: AnalogValues.Count={entry.AnalogValues.Count}, " +
+                        $"Sample[{entriesRead}]: AnalogValues.Count={entry.AnalogValues.Count}, " +
                         $"DigitalData=0x{entry.DigitalData:X8}, Timestamp={entry.Timestamp:O}");
+                    entriesRead++;
                 }
 
-                sampleIndex++;
                 timestampQuality.Observe(entry);
+                writer.AddAnalog(entry);
 
-                if (analogChannels == null && entry.AnalogValues.Count > 0)
-                {
-                    (analogChannels, analogSource) = ResolveAnalogChannels(
-                        entry.AnalogValues.Count, entry.AnalogChannelNumbers, hints.DeviceAnalogPortCount);
-                    LogAnalogChannels(logSession.FileName, entry.AnalogValues.Count, analogChannels, analogSource);
-                }
-
-                if (entry.AnalogValues.Count > 0 && entry.SourceAnalogValueUnit != SdCardAnalogValueUnit.RawAdcCodes)
-                {
-                    allValuesAreRawCodes = false;
-                }
-
-                // A JSON log names the channels reading by reading, so each entry's own list wins.
-                var entryChannels = entry.AnalogChannelNumbers ?? analogChannels;
-
-                // Create analog samples
-                for (var i = 0; i < entry.AnalogValues.Count; i++)
-                {
-                    // The live path's rule (#294, SessionSampleWriter.Add): SQLite's REAL has no
-                    // NaN and Microsoft.Data.Sqlite refuses to bind one, so a NaN in the batch
-                    // failed the whole import — everything the parser had not reached yet was
-                    // lost with it (#412). Core's parsers pass one through: the CSV parser accepts
-                    // "NaN"/"nan", and the .bin float leg takes the float as-is. NaN only, like
-                    // #294: an infinity stores and reads back, so dropping it would discard a
-                    // reading the database would have kept.
-                    if (double.IsNaN(entry.AnalogValues[i]))
-                    {
-                        readingsDropped++;
-                        continue;
-                    }
-
-                    // A value past the width of the first entry has no channel number; it keeps its
-                    // position rather than being dropped. Firmware writes every enabled channel in
-                    // each analog entry, so this does not occur in a device log.
-                    var channel = i < entryChannels!.Count ? entryChannels[i] : i;
-                    AddSample($"AI{channel}", ChannelType.Analog, channel, entry.AnalogValues[i], entry);
-                }
-
-                // An entry that gets digital rows is a time point of every channel (#800).
-                if (WritesDigital(entry))
-                {
-                    rate.Observe(entry.Timestamp);
-                }
-
-                if (!WritesDigital(entry))
+                if (!IsTimePoint(entry))
                 {
                     digitalOnlyEntries++;
                     firstDigitalOnlyEntry ??= entry.Timestamp;
                 }
-                else if (digitalChannels != null)
-                {
-                    AddDigitalSamples(entry, digitalChannels);
-                }
                 else
                 {
-                    digitalBitsSeen |= entry.DigitalData & digitalPortMask;
+                    rate.Observe(entry.Timestamp);
+                    if (digitalChannels != null)
+                    {
+                        writer.AddDigital(entry, digitalChannels);
+                    }
+                    else
+                    {
+                        digitalBitsSeen |= entry.DigitalData & digitalPortMask;
+                    }
                 }
 
-                await FlushAsync(onlyIfFull: true);
+                writer.CommitFullBatch();
             }
 
             if (digitalOnlyEntries > 0)
@@ -1231,13 +785,11 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     $"SD card file '{logSession.FileName}': {digitalOnlyEntries:N0} " +
                     $"entr{(digitalOnlyEntries == 1 ? "y" : "ies")} held digital data " +
                     $"and no analog values (first at {firstDigitalOnlyEntry:O}); they got no digital rows, " +
-                    "so every channel has one row per analog time point.");
+                    "so no channel has a row between the analog time points.");
             }
 
             if (digitalChannels == null && digitalBitsSeen != 0)
             {
-                // No record says which digital channels were logged: the bits that were set are
-                // the only evidence, and they are known only now (see remarks).
                 var bitsSet = Enumerable.Range(0, 32).Where(bit => (digitalBitsSeen & (1u << bit)) != 0).ToList();
                 _logger.Information(
                     $"SD card file '{logSession.FileName}' has no channel record; writing the digital " +
@@ -1246,77 +798,73 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 
                 await foreach (var entry in logSession.Samples.WithCancellation(ct))
                 {
-                    if (WritesDigital(entry))
+                    if (IsTimePoint(entry))
                     {
-                        AddDigitalSamples(entry, bitsSet);
-                        await FlushAsync(onlyIfFull: true);
+                        writer.AddDigital(entry, bitsSet);
+                        writer.CommitFullBatch();
                     }
                 }
             }
 
-            // Flush remaining samples
-            await FlushAsync(onlyIfFull: false);
-            ListChannels(session, deviceSerialNo, deviceName, committedChannels, RateOf(logSession, rate));
+            writer.Commit();
+            writer.ListChannels(RateOf(logSession, rate));
         }
         catch (Exception ex)
         {
-            // The import is over and it did not finish — a truncated or garbage file, or a device
-            // that died mid-transfer (a cancel by the user is the one exception, below). Whatever
-            // landed before this point stays: batches commit as they go, the source log is usually
-            // damaged in a way a re-import cannot get past, and destroying the prefix would be the
-            // one outcome the user cannot undo. What must not survive is the session pretending to be finished.
-            //
-            // The parse is lazy — logSession.Samples is parsed as it is enumerated above — so a
-            // row Core refuses arrives HERE, not at the ParseAsync call that built the session.
-            // That is why the level is decided here too: a refused file is the user's input, not
-            // a fault in this app, and an Error line is a Sentry event (#515).
-            var parseFailure = SdCardLogParseFailureClassifier.Classify(ex);
-
-            if (ex is OperationCanceledException && ct.IsCancellationRequested)
-            {
-                // The user stopped the import (#1252). The log itself is not changed, so a new
-                // import gets all of it, and a fragment kept here is only a row to delete.
-                _logger.Information(
-                    $"SD card import of '{logSession.FileName}' was cancelled after {samplesProcessed} samples; " +
-                    $"removing session {session.ID}");
-                RemoveSessions([session.ID]);
-            }
-            else if (samplesProcessed == 0)
-            {
-                // Nothing was written, so there is nothing to preserve and nothing for a marker to
-                // point at. The failure dialog is the report; the database goes back to how it was.
-                LogImportFailure(ex, parseFailure,
-                    $"SD card import of '{logSession.FileName}' failed before any sample was written; " +
-                    $"removing session {session.ID}");
-                RemoveSessions([session.ID]);
-            }
-            else
-            {
-                LogImportFailure(ex, parseFailure,
-                    $"SD card import of '{logSession.FileName}' failed after {samplesProcessed} samples; " +
-                    $"session {session.ID} keeps them and is flagged as an incomplete import");
-                ListChannels(session, deviceSerialNo, deviceName, committedChannels, RateOf(logSession, rate));
-                FinalizeSession(
-                    session, samplesProcessed, SessionStatus.ImportFailed, SessionNameFor(session, analogSource), RawCounts());
-            }
-
+            EndUnfinished(ex, writer, logSession, session, rate, ct);
             throw;
         }
-
-        // Every channel with a colour got at least one sample: a colour is given on first use.
-        return (samplesProcessed, readingsDropped, channelColors.Count, analogSource, RawCounts());
     }
 
-    /// <summary>Writes where an import's analog names came from (#777).</summary>
-    private void LogAnalogChannels(
-        string fileName,
-        int valueCount,
-        IReadOnlyList<int> channels,
-        AnalogChannelSource source)
+    /// <summary>
+    /// Ends the session of an import that did not finish: a truncated or garbage file, a refused write,
+    /// or a cancel by the user.
+    /// </summary>
+    /// <remarks>
+    /// Batches commit as they go, and what they committed stays: the source log is usually damaged in a
+    /// way a re-import cannot get past, and destroying the prefix would be the one outcome the user
+    /// cannot undo. What must not survive is the session pretending to be finished. The caller gets the
+    /// session that stays with the exception (<see cref="KeptImport"/>).
+    /// </remarks>
+    private void EndUnfinished(
+        Exception ex, SdCardSampleWriter writer, SdCardLogSession logSession, LoggingSession session,
+        ImportedSampleRate rate, CancellationToken ct)
     {
-        var names = string.Join(", ", channels.Select(channel => $"AI{channel}"));
-        _logger.Information(
-            $"SD card file '{fileName}': {valueCount} analog value(s) per entry, named {names} (source: {source})");
+        if (ex is OperationCanceledException && ct.IsCancellationRequested)
+        {
+            // The user stopped the import (#1252). The log itself is not changed, so a new
+            // import gets all of it, and a fragment kept here is only a row to delete.
+            _logger.Information(
+                $"SD card import of '{logSession.FileName}' was cancelled after {writer.Written} samples; " +
+                $"removing session {session.ID}");
+            _sessions.Remove(session);
+            return;
+        }
+
+        // The parse is lazy, so a row Core refuses arrives here, and not at the ParseAsync call that
+        // built the session. That is why the level is decided here too: a refused file is the user's
+        // input, not a fault in this app, and an Error line is a Sentry event (#515).
+        var parseFailure = SdCardLogParseFailureClassifier.Classify(ex);
+        if (writer.Written == 0)
+        {
+            // Nothing was written, so there is nothing to preserve and nothing for a marker to
+            // point at. The failure dialog is the report; the database goes back to how it was.
+            LogImportFailure(ex, parseFailure,
+                $"SD card import of '{logSession.FileName}' failed before any sample was written; " +
+                $"removing session {session.ID}");
+            _sessions.Remove(session);
+            return;
+        }
+
+        LogImportFailure(ex, parseFailure,
+            $"SD card import of '{logSession.FileName}' failed after {writer.Written} samples; " +
+            $"session {session.ID} keeps them and is flagged as an incomplete import");
+        writer.ListChannels(RateOf(logSession, rate));
+        if (_sessions.Finish(
+                session, writer.Written, SessionStatus.ImportFailed, SessionNameFor(session, writer.AnalogSource), writer.RawCounts))
+        {
+            KeptImport.Record(ex, session, writer.Written);
+        }
     }
 
     /// <summary>The bits of the digital port that a channel can sit on, for a port of <paramref name="portCount"/> lines.</summary>
@@ -1346,109 +894,16 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     {
         if (parseFailure != null)
         {
-            _logger.Warning(ex, $"{context}. {parseFailure.Explanation}");
+            _logger.Warning(ex, $"{context}. {parseFailure.Details}");
         }
-        else if (SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { IsExpectedDeviceCondition: true } diskFull)
+        else if (SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { IsExpectedDeviceCondition: true })
         {
-            _logger.Warning(ex, $"{context}. {diskFull.Guidance}");
+            // Not the guidance for the user: it names a computer, and this code runs on a phone too.
+            _logger.Warning(ex, $"{context}. The local storage is full.");
         }
         else
         {
             _logger.Error(ex, context);
-        }
-    }
-
-    /// <summary>
-    /// Commits the <c>Sessions</c> row this import will write into.
-    /// </summary>
-    /// <remarks>
-    /// Two imports of one file produce the same session name, and nothing here deduplicates them:
-    /// re-importing a file adds a second session rather than replacing the first. That is the
-    /// behaviour the app has always shipped — the UI offers no overwrite — and the session a given
-    /// import owns is the only row it ever touches.
-    /// </remarks>
-    // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.CreateSession
-    private LoggingSession CreateSession(SdCardLogSession logSession)
-    {
-        using var context = _loggingContext.CreateDbContext();
-
-        var sessionName = $"SD Import - {Path.GetFileNameWithoutExtension(logSession.FileName)}";
-
-        // Shared with LoggingManager.OnActiveChanged. This used to be MAX(Sessions.ID) + 1, the
-        // narrow version LoggingManager's own comment warns against: it can hand out an ID orphan
-        // rows in Samples or SessionDeviceMetadata still reference, and the composite PK on
-        // SessionDeviceMetadata then rejects the insert.
-        var newId = SessionIdAllocator.NextSessionId(context);
-
-        var session = new LoggingSession(newId, sessionName)
-        {
-            SessionStart = logSession.CreatedDate ?? DateTime.Now,
-
-            // Committed BEFORE a single sample is parsed, so from this moment until the import
-            // finishes the row must not read as a finished session. Everything that reads the
-            // Sessions table keys off this: the startup purge leaves the row alone while it says
-            // Importing, and startup flags any row still saying it as failed.
-            Status = SessionStatus.Importing
-        };
-
-        context.Sessions.Add(session);
-        context.SaveChanges();
-
-        return session;
-    }
-
-    /// <summary>
-    /// Writes the session's device row with the list of the channels that the import committed rows
-    /// for (#1158). Without a list, Logged Data finds the channels of a session larger than its first
-    /// batch with a DISTINCT read of every later row, about 2 s for a 10-minute 16-channel log. A
-    /// recorded session writes its list when it starts (<c>LoggingManager</c>); an import knows its
-    /// channels only at the end.
-    /// <para>
-    /// Each channel's input is its stored name and it is not scaled, so the CSV headers and the units
-    /// are the same as for an import with no list. The log states its timestamp clock, not the rate
-    /// it was recorded at, so the rate comes from the steps between its timestamps
-    /// (<see cref="ImportedSampleRate"/>, #1214); 0 when they are not regular, which every reader
-    /// takes as not known. A failure here costs only load time, so it is a warning and the import
-    /// goes on.
-    /// </para>
-    /// <para>The row is also put on the session object, which the caller adds to the session list
-    /// after the import, so the list row shows the rate at once and not only after a restart.</para>
-    /// </summary>
-    private void ListChannels(
-        LoggingSession session, string deviceSerialNo, string deviceName, ICollection<string> channelNames, int samplingFrequencyHz)
-    {
-        var sessionId = session.ID;
-
-        // An import that wrote no row removes its session, so it needs no list.
-        if (channelNames.Count == 0)
-        {
-            return;
-        }
-
-        try
-        {
-            var metadata = new SessionDeviceMetadata
-            {
-                LoggingSessionID = sessionId,
-                DeviceSerialNo = deviceSerialNo,
-                DeviceName = deviceName,
-                SamplingFrequencyHz = samplingFrequencyHz,
-                Channels = SessionDeviceMetadata.SerializeChannels(
-                    channelNames.Select(name => new RecordedChannel(name, name, Scaled: false)))
-            };
-
-            using (var context = _loggingContext.CreateDbContext())
-            {
-                context.SessionDeviceMetadata.Add(metadata);
-                context.SaveChanges();
-            }
-
-            // Not published yet: nothing binds to the session until the caller lists it.
-            session.DeviceMetadata.Add(metadata);
-        }
-        catch (Exception ex)
-        {
-            _logger.Warning($"Could not store the channel list of imported session {sessionId}: {ex.Message}");
         }
     }
 
@@ -1462,104 +917,6 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         return hz;
     }
 
-    /// <summary>
-    /// Records how an import ended on its own session row: the sample count it actually wrote and
-    /// whether it finished. Downstream addition.
-    /// </summary>
-    /// <param name="session">The session the import created.</param>
-    /// <param name="samplesProcessed">Samples committed for it.</param>
-    /// <param name="status">
-    /// <see cref="SessionStatus.Complete"/> when the parse ran to the end of the file,
-    /// <see cref="SessionStatus.ImportFailed"/> when it did not.
-    /// </param>
-    /// <param name="name">The name the session keeps.</param>
-    /// <param name="rawCounts">Whether its analog values are raw ADC counts, not volts (#801).</param>
-    /// <returns>
-    /// <c>true</c> when the row was found and updated. <c>false</c> means the write did not land —
-    /// the row was gone, or the database refused it — and the caller must not report a finished
-    /// import: a row whose status write does not land stays <see cref="SessionStatus.Importing"/>,
-    /// which the next launch flags as failed, and the samples belong to a session nobody has been
-    /// told is incomplete.
-    /// </returns>
-    /// <remarks>
-    /// A single conditional UPDATE rather than read-modify-write, so nothing can be lost to a
-    /// concurrent writer between the read and the save, and the row count answers the "did it
-    /// actually happen" question the return value reports.
-    /// </remarks>
-    private bool FinalizeSession(
-        LoggingSession session, long samplesProcessed, SessionStatus status, string name, bool rawCounts)
-    {
-        var recorded = false;
-
-        try
-        {
-            using var ctx = _loggingContext.CreateDbContext();
-            recorded = ctx.Sessions
-                .Where(s => s.ID == session.ID)
-                .ExecuteUpdate(setters => setters
-                    .SetProperty(s => s.SampleCount, samplesProcessed)
-                    .SetProperty(s => s.Status, status)
-                    .SetProperty(s => s.Name, name)
-                    .SetProperty(s => s.AnalogValuesAreRawCounts, rawCounts)) > 0;
-
-            if (!recorded)
-            {
-                _logger.Error(null,
-                    $"Session {session.ID} was gone by the time its import finished; " +
-                    $"{samplesProcessed} sample(s) may be left without a session.");
-                return false;
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.Error(ex, $"Failed to record the outcome of the import into session {session.ID}");
-            return false;
-        }
-
-        // Only once the database agrees, and outside the try: the in-memory copy must not claim an
-        // outcome the row does not have, and a dispatcher fault is not a reason to call a
-        // successful, committed import unrecorded.
-        //
-        // Marshal onto the UI thread: this importer is invoked from background tasks, and both
-        // properties raise PropertyChanged for bindings (WPF Application.Current.Dispatcher ->
-        // Dispatcher.UIThread).
-        //
-        // Post, not Invoke. Nothing waits on this — it is a notification for whatever ends up
-        // bound to the session, and the caller only adds it to the session list AFTER this method
-        // returns, itself on the UI thread, so the queued mutation is applied first either way.
-        // Invoke blocks the importing thread until a dispatcher loop drains the job, which is a
-        // hang wherever no loop is running: a headless test host is the obvious one, and it is
-        // what made the import untestable at all.
-        try
-        {
-            if (!Dispatcher.UIThread.CheckAccess())
-            {
-                Dispatcher.UIThread.Post(() => ApplyToSession(session, samplesProcessed, status, name, rawCounts));
-            }
-            else
-            {
-                ApplyToSession(session, samplesProcessed, status, name, rawCounts);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.Warning(
-                $"Imported session {session.ID} was recorded, but its in-memory copy could not be " +
-                $"refreshed: {ex}");
-        }
-
-        return true;
-    }
-
-    private static void ApplyToSession(
-        LoggingSession session, long samplesProcessed, SessionStatus status, string name, bool rawCounts)
-    {
-        session.SampleCount = samplesProcessed;
-        session.Status = status;
-        session.Name = name;
-        session.AnalogValuesAreRawCounts = rawCounts;
-    }
-
     /// <summary>Appended to the session name when the analog names are positions.</summary>
     internal const string NamesByPositionSuffix = " (channel numbers unknown)";
 
@@ -1571,100 +928,6 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     private static string SessionNameFor(LoggingSession session, AnalogChannelSource source) =>
         source == AnalogChannelSource.Position ? session.Name + NamesByPositionSuffix : session.Name;
 
-    /// <summary>
-    /// Deletes the session row this import created, for an import that ends with nothing in it.
-    /// Downstream addition.
-    /// </summary>
-    /// <param name="sessionIds">The sessions to remove.</param>
-    /// <returns><c>true</c> when the rows are gone; <c>false</c> when the delete failed, in which
-    /// case the caller must not tell the user the session does not exist.</returns>
-    /// <remarks>
-    /// <para>Two callers, both leaving the database with no half-state. A parse that threw before
-    /// the first batch landed has nothing worth keeping and no reason to leave a marker the user
-    /// cannot act on — the failure dialog is the report. A log that parsed to zero entries is a
-    /// legitimately empty file, and the caller is told so; what it must not do is persist a row
-    /// that every reader in the app treats as nonexistent and the startup purge silently deletes
-    /// at the next launch.</para>
-    /// <para>All three tables, in one transaction, even for a session with no samples: SQLite's
-    /// cascade only fires with <c>PRAGMA foreign_keys=ON</c> for the connection, so a delete must
-    /// not assume it can leave orphans behind — an orphan <c>Samples</c> or
-    /// <c>SessionDeviceMetadata</c> row is exactly what makes a later session ID collide (see
-    /// <see cref="SessionIdAllocator"/>).</para>
-    /// <para>Deleting nothing is success: the goal is that the rows are not there, and another
-    /// process may have removed them already.</para>
-    /// </remarks>
-    private bool RemoveSessions(IReadOnlyCollection<int> sessionIds)
-    {
-        if (sessionIds.Count == 0)
-        {
-            return true;
-        }
-
-        try
-        {
-            using var context = _loggingContext.CreateDbContext();
-            using var transaction = context.Database.BeginTransaction();
-
-            context.Samples.Where(s => sessionIds.Contains(s.LoggingSessionID)).ExecuteDelete();
-            context.SessionDeviceMetadata.Where(m => sessionIds.Contains(m.LoggingSessionID)).ExecuteDelete();
-            context.Sessions.Where(s => sessionIds.Contains(s.ID)).ExecuteDelete();
-
-            transaction.Commit();
-            return true;
-        }
-        catch (Exception ex)
-        {
-            _logger.Error(ex,
-                $"Failed to remove session(s) {string.Join(", ", sessionIds)} left behind by an import");
-            return false;
-        }
-    }
-
-    // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.FlushBatchAsync
-    /// <param name="units">
-    /// When set, the session whose <c>AnalogValuesAreRawCounts</c> is written in the same
-    /// transaction as the batch, so the batch is never committed under the wrong unit (#801).
-    /// </param>
-    private async Task FlushBatchAsync(
-        List<DataSample> batch, CancellationToken ct, (int SessionId, bool RawCounts)? units = null)
-    {
-        ct.ThrowIfCancellationRequested();
-
-        using var context = _loggingContext.CreateDbContext();
-        using var transaction = context.Database.BeginTransaction();
-        if (units is { } u)
-        {
-            context.Sessions.Where(s => s.ID == u.SessionId)
-                .ExecuteUpdate(set => set.SetProperty(s => s.AnalogValuesAreRawCounts, u.RawCounts));
-        }
-        context.BulkInsert(batch);
-        transaction.Commit();
-    }
-
-    /// <summary>
-    /// The colour of <paramref name="channelName"/> in this import: the default colour of its
-    /// channel number, the one the live channel has (#863). It took the next entry of the
-    /// app-wide colour counter, so AI0 was red in a live session and blue in the import of the
-    /// same board. Upstream gave one to every port of the device up front, used or not.
-    /// </summary>
-    // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.AssignChannelColors
-    private static string ColorFor(
-        Dictionary<string, string> channelColors, string channelName, ChannelType type, int channel)
-    {
-        if (!channelColors.TryGetValue(channelName, out var color))
-        {
-            // WPF Brush.ToString(culture) → ISolidColorBrush.Color.ToString(), the
-            // recorded #AARRGGBB dialect shared with DataSample.
-            var brush = ChannelColorManager.Instance.ColorFor(type, channel);
-            // A blank colour is one the readers already replace with a fallback (#231).
-            color = brush is ISolidColorBrush solid
-                ? solid.Color.ToString()
-                : brush.ToString() ?? string.Empty;
-            channelColors[channelName] = color;
-        }
-
-        return color;
-    }
 }
 
 /// <summary>
@@ -1682,6 +945,9 @@ public sealed class SdCardImportResult
     // @port: Daqifi.Desktop.Loggers.SdCardImportResult.Session
     public required LoggingSession Session { get; init; }
 
+    /// <summary>The incomplete imports of the same log that this import removed from the database (#1209).</summary>
+    public IReadOnlyList<LoggingSession> ReplacedSessions { get; init; } = [];
+
     /// <summary>
     /// How many samples the import wrote. Downstream addition.
     /// </summary>
@@ -1698,6 +964,18 @@ public sealed class SdCardImportResult
     /// the SD card CSV export can tell a log of NaN readings from an empty one (#334).
     /// </summary>
     public long ReadingsDropped { get; init; }
+
+    /// <summary>
+    /// How many readings the import left out because the scale expression of the recording gave no
+    /// valid result for them (#1345).
+    /// </summary>
+    public long ReadingsNotScaled { get; init; }
+
+    /// <summary>
+    /// <see cref="OutcomeGuidance"/> says that values of this log are not scaled or are left out for
+    /// their scale or unit (#1345), so an Import All must name the log beside it.
+    /// </summary>
+    public bool GuidanceNamesFile { get; init; }
 
     /// <summary>Core discarded an incomplete final record. Keep all preceding complete samples.</summary>
     public bool TruncatedFinalRow { get; init; }
@@ -1765,4 +1043,13 @@ public class ImportProgress
         SamplesProcessed = samplesProcessed;
         EstimatedTotal = estimatedTotal;
     }
+
+    /// <summary>
+    /// How much of the log has arrived from the SD card, or null when the download is over (#1252).
+    /// Core 2.2.0 reports no total: the caller has it from the card's list.
+    /// </summary>
+    public long? BytesDownloaded { get; private init; }
+
+    /// <summary>The log is on its way from the SD card, and this much of it has arrived.</summary>
+    public static ImportProgress Downloading(long bytes) => new(0, null) { BytesDownloaded = bytes };
 }

@@ -4,8 +4,9 @@
 // the correspondence map.
 
 using System.Collections.ObjectModel;
-using CommunityToolkit.Mvvm.ComponentModel;
 using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using Daqifi.Desktop.Helpers;
 
 namespace Daqifi.Desktop.Models;
 
@@ -93,44 +94,73 @@ public partial class DebugDataCollection : ObservableObject
 {
     private const int MaxEntries = 100;
 
+    /// <summary>How this collection, which a view shows, reaches the UI thread.</summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
+
     [ObservableProperty]
     private ObservableCollection<DebugDataModel> _entries = new();
 
     [ObservableProperty]
     private DebugDataModel? _latestEntry;
 
+    // The entries that the UI thread has not taken yet, and whether it was asked to take them.
+    // Both are read and written under the lock of the queue.
+    private readonly Queue<DebugDataModel> _pending = new();
+    private bool _isUpdateQueued;
+
+    /// <summary>
+    /// Shows <paramref name="entry"/> as the newest one. Does not wait for the UI thread: the caller
+    /// is the thread that reads the stream, and a reader that waits for a busy UI loses frames.
+    /// </summary>
     // @port: Daqifi.Desktop.Models.DebugDataCollection.AddEntry
     public void AddEntry(DebugDataModel entry)
     {
-        // Ensure we're on the UI thread
-        if (!Dispatcher.UIThread.CheckAccess())
+        lock (_pending)
         {
-            Dispatcher.UIThread.Invoke(() => AddEntry(entry));
+            // The list would drop the older ones too, so a UI that stops cannot fill the memory.
+            if (_pending.Count == MaxEntries) { _pending.Dequeue(); }
+            _pending.Enqueue(entry);
+
+            if (_isUpdateQueued) { return; }
+            _isUpdateQueued = true;
+        }
+
+        if (UiThread.IsCurrent)
+        {
+            ShowPending();
             return;
         }
 
-        Entries.Insert(0, entry);
+        // Background, so that frames that come faster than the UI shows them do not hold up clicks.
+        UiThread.Post(ShowPending, DispatcherPriority.Background);
+    }
 
-        // Keep only the most recent entries
-        while (Entries.Count > MaxEntries)
+    private void ShowPending()
+    {
+        DebugDataModel[] added;
+        lock (_pending)
         {
-            Entries.RemoveAt(Entries.Count - 1);
+            _isUpdateQueued = false;
+            added = [.. _pending];
+            _pending.Clear();
         }
 
-        LatestEntry = entry;
+        // Clear() can have taken them.
+        if (added.Length == 0) { return; }
+
+        foreach (var entry in added) { Entries.Insert(0, entry); }
+        while (Entries.Count > MaxEntries) { Entries.RemoveAt(Entries.Count - 1); }
+        LatestEntry = added[^1];
     }
 
     // @port: Daqifi.Desktop.Models.DebugDataCollection.Clear
     public void Clear()
     {
-        // Ensure we're on the UI thread
-        if (!Dispatcher.UIThread.CheckAccess())
+        UiThread.Invoke(() =>
         {
-            Dispatcher.UIThread.Invoke(() => Clear());
-            return;
-        }
-
-        Entries.Clear();
-        LatestEntry = null;
+            lock (_pending) { _pending.Clear(); }
+            Entries.Clear();
+            LatestEntry = null;
+        });
     }
 }

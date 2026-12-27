@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+using Avalonia.Media;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device.SdCard;
@@ -159,7 +160,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
         Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
         Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(5.0, v, precision: 9));
-        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
+        Assert.Equal(SdCardImportGuidance.AnalogNamesByPosition, result.OutcomeGuidance);
     }
 
     /// <summary>
@@ -175,7 +176,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         var result = await Importer().ImportFromDeviceAsync(device, FileName);
 
         Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
-        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
+        Assert.Equal(SdCardImportGuidance.AnalogNamesByPosition, result.OutcomeGuidance);
     }
 
     /// <summary>
@@ -201,7 +202,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
         Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
         Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(5.0, v, precision: 9));
-        Assert.Equal(SdCardSessionImporter.AnalogNamesByPosition, result.OutcomeGuidance);
+        Assert.Equal(SdCardImportGuidance.AnalogNamesByPosition, result.OutcomeGuidance);
         Assert.Contains(_log.Warnings, w => w.Contains("does not name them", StringComparison.Ordinal));
     }
 
@@ -221,7 +222,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
         Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
         Assert.Equal(
-            $"{SdCardSessionImporter.CalibrationUnknownRawCounts} {SdCardSessionImporter.AnalogNamesByPosition}",
+            $"{SdCardImportGuidance.CalibrationUnknownRawCounts} {SdCardImportGuidance.AnalogNamesByPosition}",
             result.OutcomeGuidance);
         Assert.Contains(_log.Warnings, w => w.Contains("does not name them", StringComparison.Ordinal));
     }
@@ -326,7 +327,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
         // No device and no calibration in the file: the values are raw counts as well (#801).
         Assert.Equal(
-            $"{SdCardSessionImporter.CalibrationUnknownRawCounts} {SdCardSessionImporter.AnalogNamesByPosition}",
+            $"{SdCardImportGuidance.CalibrationUnknownRawCounts} {SdCardImportGuidance.AnalogNamesByPosition}",
             result.OutcomeGuidance);
     }
 
@@ -341,7 +342,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
         Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
         // No device and no calibration in the file: the only note is that the values are raw counts.
-        Assert.Equal(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance);
+        Assert.Equal(SdCardImportGuidance.CalibrationUnknownRawCounts, result.OutcomeGuidance);
     }
 
     /// <summary>
@@ -466,7 +467,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
             Assert.True(context.Sessions.Single(s => s.ID == result.Session.ID).AnalogValuesAreRawCounts);
         }
         Assert.Equal(
-            $"{SdCardSessionImporter.SameNameRawCounts} {SdCardSessionImporter.AnalogNamesByPosition}",
+            $"{SdCardImportGuidance.SameNameRawCounts} {SdCardImportGuidance.AnalogNamesByPosition}",
             result.OutcomeGuidance);
     }
 
@@ -554,7 +555,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         var result = await Importer().ImportFromDeviceAsync(device, "P001/" + FileName);
 
         Assert.Equal(16, result.ChannelCount);
-        Assert.DoesNotContain(SdCardSessionImporter.SameNameRawCounts, result.OutcomeGuidance);
+        Assert.DoesNotContain(SdCardImportGuidance.SameNameRawCounts, result.OutcomeGuidance);
         using var context = Factory().CreateDbContext();
         Assert.False(context.Sessions.Single(s => s.ID == result.Session.ID).AnalogValuesAreRawCounts);
     }
@@ -661,6 +662,45 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     }
 
     /// <summary>
+    /// Firmware 3.9.1 and older leave the digital value out of an analog message when more than one
+    /// waits. The log does not say what the lines were then, so the entry gets no digital row, with a
+    /// record and without one. A 0 there showed a line that stays high as if it went low.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_entry_with_no_digital_data_gets_no_digital_row(bool recorded)
+    {
+        var session = new SdCardLogSession(FileName, SampleBase, DigitalPorts(16), Backlog());
+        var hints = recorded
+            ? new SdCardSessionImporter.ImportChannelHints(Digital: [0])
+            : new SdCardSessionImporter.ImportChannelHints();
+
+        var result = await Importer().ImportSessionAsync(session, null, CancellationToken.None, hints);
+
+        Assert.Equal([1, 1], ValuesOf(result.Session.ID, "DI0"));
+        Assert.Equal([0, 1, 2, 3], ValuesOf(result.Session.ID, "AI0"));
+
+        static async IAsyncEnumerable<SdCardLogEntry> Backlog()
+        {
+            for (var i = 0; i < 4; i++)
+            {
+                var hasDigital = i is 0 or 3;
+                yield return new SdCardLogEntry
+                {
+                    Timestamp = SampleBase.AddMilliseconds(i * 10),
+                    AnalogValues = [i],
+                    DigitalData = hasDigital ? 1u : 0u,
+                    HasDigitalData = hasDigital,
+                    AnalogTimestamps = null,
+                    SourceAnalogValueUnit = SdCardAnalogValueUnit.Volts,
+                };
+                await Task.Yield();
+            }
+        }
+    }
+
+    /// <summary>
     /// A digital-only log has no analog values in any entry, so every entry is a time point and
     /// gets its digital row, with a record and without one.
     /// </summary>
@@ -708,7 +748,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         Assert.All(values.Skip(1), v => Assert.Equal(2048.0, v));
         var saved = StoredSession(result.Session.ID);
         Assert.True(saved.AnalogValuesAreRawCounts);
-        Assert.StartsWith(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
+        Assert.StartsWith(SdCardImportGuidance.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
         var csv = await ExportThroughTheDialog(saved.ID);
         Assert.Contains($"AI0 ({LoggingSessionSampleSource.RAW_COUNTS_UNIT})", csv[0], StringComparison.Ordinal);
         Assert.DoesNotContain("(V)", csv[0], StringComparison.Ordinal);
@@ -730,7 +770,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(5.0, v, precision: 9));
         var saved = StoredSession(result.Session.ID);
         Assert.False(saved.AnalogValuesAreRawCounts);
-        Assert.DoesNotContain(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
+        Assert.DoesNotContain(SdCardImportGuidance.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
         var header = (await ExportThroughTheDialog(saved.ID))[0];
         Assert.DoesNotContain(LoggingSessionSampleSource.RAW_COUNTS_UNIT, header, StringComparison.Ordinal);
         Assert.Contains("AI0 (V)", header, StringComparison.Ordinal);
@@ -753,7 +793,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
         Assert.All(ValuesOf(result.Session.ID, "AI0"), v => Assert.Equal(volts, v, precision: 6));
         Assert.False(StoredSession(result.Session.ID).AnalogValuesAreRawCounts);
-        Assert.DoesNotContain(SdCardSessionImporter.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
+        Assert.DoesNotContain(SdCardImportGuidance.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -777,25 +817,59 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// The record the device makes when it starts a log is the channel set Core reports for it
     /// (daqifi-core#1100): the enabled analog and digital channels, ascending. Core also sets the
     /// digital port enable from its own set, so the app sends none of its own: the board gets one.
+    /// The record also keeps the scale expression of each channel that applies one (#1345): not one
+    /// that is off, and not one that the app refuses. The names are those of a recording to the app that
+    /// starts now, so two equal names stay apart, and a later rename does not change them. The same
+    /// applies to the colours (#1378).
     /// </summary>
-    [Fact]
-    public async Task Starting_a_log_records_the_channels_Core_reports_and_sends_one_port_enable()
+    [Theory]
+    [InlineData("x * 2", false)]
+    [InlineData("x * * 2", true)]
+    public async Task Starting_a_log_records_the_channels_Core_reports_and_sends_one_port_enable(
+        string scaleOfAi7, bool ai7ScalingOn)
     {
         // Core 2.1.0 empties the device's error queue before an SD log start (daqifi-core#1131).
         using var device = new CoreBackedBenchDevice(analogInputs: 8, digitalChannels: 2, usb: true, answersErrorQueue: true);
         device.DeviceSerialNo = "SD917" + Guid.NewGuid().ToString("N");
-        device.AddChannel(device.AddAnalogInput(7, "AI7"));
-        device.AddChannel(device.AddAnalogInput(5, "AI5"));
+        var ai7 = device.AddAnalogInput(7, "AI7");
+        var ai5 = device.AddAnalogInput(5, "AI5");
+        device.AddChannel(ai7);
+        device.AddChannel(ai5);
+        ai5.ScaleExpression = "x * 10 + 5";
+        ai5.IsScalingActive = true;
+        ai7.ScaleExpression = scaleOfAi7;
+        ai7.IsScalingActive = ai7ScalingOn;
+        ai5.Name = ai7.Name = "Motor temp";
+        ai5.ChannelColorBrush = Brush.Parse("#123456");
+        var defaultOfAi7 = ai7.ChannelColorText!;
         device.SwitchMode(DeviceMode.LogToDevice);
+
+        // The user renames an input after the start command and before the board confirms it. The
+        // log keeps the names and the colours it started with (#1355, #1378).
+        var renamed = 0;
+        device.AfterSend = command =>
+        {
+            if (command.StartsWith("SYSTem:StartStreamData", StringComparison.Ordinal))
+            {
+                ai5.Name = "Pump";
+                ai5.ChannelColorBrush = Brush.Parse("#654321");
+                renamed++;
+            }
+        };
 
         await Task.Run(device.StartSdCardLogging).WaitAsync(TimeSpan.FromSeconds(30));
 
+        Assert.Equal(1, renamed);
         Assert.Single(device.Sent, command => command.StartsWith("DIO:PORt:ENAble", StringComparison.Ordinal));
         var fileName = Regex.Match(string.Join('\n', device.Sent), @"log_\d{8}_\d{6}\.bin").Value;
         var recorded = SdCardLogChannelStore.Default.Find(device.DeviceSerialNo, fileName);
         Assert.NotNull(recorded);
         Assert.Equal([5, 7], recorded.Analog);
         Assert.Empty(recorded.Digital);
+        Assert.Equal(new Dictionary<int, string> { [5] = "x * 10 + 5" }, recorded.Scales);
+        Assert.Equal(
+            new Dictionary<string, string> { ["AI5"] = "Motor temp", ["AI7"] = "Motor temp (AI7)" }, recorded.Names);
+        Assert.Equal(new Dictionary<string, string> { ["AI5"] = "#ff123456", ["AI7"] = defaultOfAi7 }, recorded.Colors);
     }
 
     /// <summary>The record is found by serial and file name, and survives a new store instance.</summary>    /// <summary>The record is found by serial and file name, and survives a new store instance.</summary>
@@ -814,15 +888,104 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         Assert.Null(reopened.Find(Serial, "log_20261205_101501.bin"));
     }
 
-    /// <summary>A split part of a recorded log, and a path to it, find the log's record.</summary>
-    [Fact]
-    public void A_split_part_of_a_log_finds_the_logs_record()
+    /// <summary>
+    /// A split part of a recorded log, and a path to it, find the log's record. The firmware names a
+    /// part with <c>-N</c> ahead of the extension, from 1 to 9999 and with no zero in front.
+    /// </summary>
+    [Theory]
+    [InlineData("log_20261205_101500-1.bin", true)]
+    [InlineData("P001/log_20261205_101500-12.bin", true)]
+    [InlineData("log_20261205_101500-9999.bin", true)]
+    [InlineData("P001/log_20261205_101500.bin", true)]
+    [InlineData("log_20261205_1015001.bin", false)]
+    [InlineData("log_20261205_101500_0001.bin", false)]
+    [InlineData("log_20261205_101500-x.bin", false)]
+    [InlineData("log_20261205_101500-.bin", false)]
+    [InlineData("log_20261205_101500-0.bin", false)]
+    [InlineData("log_20261205_101500-01.bin", false)]
+    [InlineData("log_20261205_101500-10000.bin", false)]
+    [InlineData("log_20261205_101500-1.csv", false)]
+    public void A_split_part_of_a_log_finds_the_logs_record(string name, bool found)
     {
         _store.Record(Serial, FileName, new SdCardLogChannels([5], []));
 
-        Assert.NotNull(_store.Find(Serial, "log_20261205_101500_0001.bin"));
-        Assert.NotNull(_store.Find(Serial, "0001/log_20261205_101500.bin"));
-        Assert.Null(_store.Find(Serial, "log_20261205_1015001.bin"));
+        Assert.Equal(found, _store.Find(Serial, name) is not null);
+    }
+
+    /// <summary>
+    /// A log whose own name ends as a part's does has its own record. That one wins over the record of
+    /// the log it looks like a part of, also when the other is newer or is bound to the folder.
+    /// </summary>
+    [Fact]
+    public void A_log_with_a_name_like_a_part_finds_its_own_record_first()
+    {
+        _store.Record(Serial, "pump-2.bin", new SdCardLogChannels([1], []));
+        _store.Record(Serial, "pump.bin", new SdCardLogChannels([5], []));
+        _store.Bind(Serial, "P001/pump.bin", new SdCardLogChannels([5], []));
+
+        Assert.Equal([1], _store.Find(Serial, "pump-2.bin")!.Analog);
+        Assert.Equal([1], _store.Find(Serial, "P001/pump-2.bin")!.Analog);
+        Assert.Equal([5], _store.Find(Serial, "P001/pump-3.bin")!.Analog);
+    }
+
+    /// <summary>
+    /// The board goes on in <c>log_...-1.bin</c> after a write error or at the size limit. The import of
+    /// that part names and scales its values with the record of the recording, as the first file.
+    /// </summary>
+    [Fact]
+    public async Task A_split_part_is_imported_with_the_channels_of_its_recording()
+    {
+        const string part = "log_20261205_101500-1.bin";
+        _store.Record(Serial, FileName, new SdCardLogChannels([5], []));
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+
+        var result = await Importer().ImportFromDeviceAsync(device, part);
+
+        Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
+        Assert.All(ValuesOf(result.Session.ID, "AI5"), v => Assert.Equal(2.6, v, precision: 9));
+    }
+
+    /// <summary>
+    /// Two folders hold the recording's name, or the part's (#1085), so the record can belong to either
+    /// recording. The part does not take it, and is kept as raw counts like the first file.
+    /// </summary>
+    [Theory]
+    [InlineData(FileName)]
+    [InlineData("log_20261205_101500-1.bin")]
+    public async Task A_split_part_does_not_take_a_record_that_two_recordings_can_own(string nameInP002)
+    {
+        const string part = "P001/log_20261205_101500-1.bin";
+        _store.Record(Serial, FileName, new SdCardLogChannels([5], []));
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+        device.SdCardFiles =
+        [
+            new SdCardFile { FileName = FileName, RelativePath = "P001/" + FileName },
+            new SdCardFile { FileName = Path.GetFileName(part), RelativePath = part },
+            new SdCardFile { FileName = nameInP002, RelativePath = "P002/" + nameInP002 },
+        ];
+
+        var result = await Importer().ImportFromDeviceAsync(device, part);
+
+        AssertKeptAsCountsBecauseOfTheName(result);
+    }
+
+    /// <summary>
+    /// Review of PR #1502: a CSV log and a binary log can have one name with two extensions. The record
+    /// of the CSV log is bound to the folder, but it is not the record of the binary log or its part.
+    /// </summary>
+    [Theory]
+    [InlineData("P001/log_20261205_101500.bin")]
+    [InlineData("P001/log_20261205_101500-1.bin")]
+    public async Task A_record_of_a_log_with_another_extension_is_not_used(string path)
+    {
+        _store.Bind(Serial, Path.ChangeExtension(path, ".csv"), new SdCardLogChannels([1], []));
+        _store.Record(Serial, FileName, new SdCardLogChannels([5], []));
+        var device = Nyquist(enabledAnalog: [5], configure: DifferentAi0AndAi5);
+
+        var result = await Importer().ImportFromDeviceAsync(device, path);
+
+        Assert.Equal(["AI5"], ChannelsOf(result.Session.ID));
+        Assert.All(ValuesOf(result.Session.ID, "AI5"), v => Assert.Equal(2.6, v, precision: 9));
     }
 
     /// <summary>A second record of the same log replaces the first; a bad line is skipped.</summary>
@@ -1092,7 +1255,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         {
             ct.ThrowIfCancellationRequested();
             var values = Enumerable.Range(0, entries[i].Analog).Select(k => i + 0.25 * k).ToArray();
-            yield return new SdCardLogEntry { Timestamp = SampleBase.AddMilliseconds(i * 10), AnalogValues = values, DigitalData = entries[i].Digital, AnalogTimestamps = null, SourceAnalogValueUnit = SdCardAnalogValueUnit.Volts };
+            yield return new SdCardLogEntry { Timestamp = SampleBase.AddMilliseconds(i * 10), AnalogValues = values, DigitalData = entries[i].Digital, HasDigitalData = true, AnalogTimestamps = null, SourceAnalogValueUnit = SdCardAnalogValueUnit.Volts };
             await Task.Yield();
         }
     }
@@ -1114,6 +1277,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
                 AnalogValues = values,
                 AnalogChannelNumbers = named,
                 DigitalData = digital(i),
+                HasDigitalData = true,
                 AnalogTimestamps = null,
                 SourceAnalogValueUnit = SdCardAnalogValueUnit.Volts,
             };

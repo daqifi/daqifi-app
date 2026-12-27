@@ -26,10 +26,10 @@ public sealed class LegendChannelViewModel : ObservableObject, IDisposable
     /// <summary>Creates a row for <paramref name="channel"/> and reads its current value.</summary>
     /// <param name="channel">The channel this row shows.</param>
     /// <param name="deviceLabel">The short device name under the channel name, or null for none.</param>
-    public LegendChannelViewModel(IChannel channel, string? deviceLabel = null)
+    public LegendChannelViewModel(IChannel channel, DeviceLabel? deviceLabel = null)
     {
         Channel = channel;
-        DeviceLabel = deviceLabel;
+        DeviceParts = deviceLabel;
         Value = ChannelValueFormatter.Format(channel);
         if (channel is INotifyPropertyChanged notifier)
         {
@@ -43,7 +43,7 @@ public sealed class LegendChannelViewModel : ObservableObject, IDisposable
     /// change (#776 review). <see cref="Dispose"/> stops following it.
     /// </summary>
     private LegendChannelViewModel(IChannel channel, IStreamingDevice device)
-        : this(channel, device.ShortLabel)
+        : this(channel, DeviceLabels.InPieces(device))
     {
         _device = device;
         if (device is INotifyPropertyChanged notifier)
@@ -74,13 +74,19 @@ public sealed class LegendChannelViewModel : ObservableObject, IDisposable
     /// when the legend shows one device only, where a device line in every row says nothing
     /// (issue #776).
     /// </summary>
-    public string? DeviceLabel { get; private set; }
+    public string? DeviceLabel => DeviceParts?.Text;
+
+    /// <summary><see cref="DeviceLabel"/> in its two pieces, which the row shows.</summary>
+    public DeviceLabel? DeviceParts { get; private set; }
 
     /// <summary>
     /// The row's tooltip: the full channel name, which the row cuts with an ellipsis when it is
     /// long, then the device label when the row shows one, then <see cref="ToggleHint"/> (#803).
     /// </summary>
     public string ToolTipText => ToolTipFor(Channel.Name, DeviceLabel);
+
+    /// <summary>The row's name for a screen reader: the channel, then the device when the row shows one.</summary>
+    public string AutomationName => string.IsNullOrEmpty(DeviceLabel) ? Channel.Name : $"{Channel.Name}, {DeviceLabel}";
 
     /// <summary>
     /// A legend tooltip: <paramref name="channelName"/>, <paramref name="deviceLabel"/> when it is
@@ -128,16 +134,20 @@ public sealed class LegendChannelViewModel : ObservableObject, IDisposable
     private void OnDevicePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(IStreamingDevice.ShortLabel)) return;
-        var label = _device!.ShortLabel;
-        if (label == DeviceLabel) return;
-        DeviceLabel = label;
+        var label = DeviceLabels.InPieces(_device!);
+        if (label == DeviceParts) return;
+        DeviceParts = label;
+        OnPropertyChanged(nameof(DeviceParts));
         OnPropertyChanged(nameof(DeviceLabel));
         OnPropertyChanged(nameof(ToolTipText));
+        OnPropertyChanged(nameof(AutomationName));
     }
 
     private void OnChannelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(IChannel.Name)) OnPropertyChanged(nameof(ToolTipText));
+        if (e.PropertyName != nameof(IChannel.Name)) return;
+        OnPropertyChanged(nameof(ToolTipText));
+        OnPropertyChanged(nameof(AutomationName));
     }
 
     /// <summary>Stops following the channel's and the device's names. Safe to call more than once.</summary>

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Reflection;
 using Daqifi.Avalonia.Tests.ViewModels;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Messages;
@@ -32,12 +31,7 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 /// <see cref="DatabaseLogger"/> over a migrated SQLite file and a real <see cref="PlotLogger"/>. The
 /// CSV is the file the production exporter writes; Logged Data is the repository the pane reads.
 /// </para>
-/// <para>
-/// On the app-host collection because <see cref="PlotLogger"/> creates its series through
-/// <c>LoggingManager.Instance</c>.
-/// </para>
 /// </remarks>
-[Collection(AppHostCollection.Name)]
 public sealed class ChannelRenameDuringLoggingTests : IDisposable
 {
     private const string Serial = "SN-668";
@@ -49,6 +43,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "rename-" + Guid.NewGuid().ToString("N"));
 
     private readonly IDbContextFactory<LoggingContext> _contexts;
+    private readonly ConnectionManager _connectionManager = new(() => [], _ => { });
     private readonly LoggingManager _manager;
     private readonly DatabaseLogger _writer;
     private readonly PlotLogger _plot;
@@ -59,21 +54,16 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
 
     public ChannelRenameDuringLoggingTests()
     {
-        Daqifi.Desktop.App.InitializeMobile();
-
         Directory.CreateDirectory(_directory);
         var path = Path.Combine(_directory, "DAQiFiDatabase.db");
         _contexts = TestDatabase.Contexts(path);
         DatabaseMigrator.ApplyMigrations(_contexts, path);
-        _manager = new LoggingManager(_contexts, Path.Combine(_directory, "profiles.xml"))
+        _manager = new LoggingManager(_contexts, Path.Combine(_directory, "profiles.xml"), _connectionManager)
         {
             CurrentMode = LoggingMode.Stream
         };
         _writer = new DatabaseLogger(_contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(_writer, (Action<Action>)(action => action()));
-        _plot = new PlotLogger();
+        _plot = new PlotLogger(_manager);
         _manager.AddLogger(_plot);
 
         _device = new BenchDevice { Name = DeviceName, DeviceSerialNo = Serial };
@@ -215,7 +205,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
     public async Task A_renamed_channel_is_exported_under_its_name_and_its_input()
     {
         _ai1.Name = "Light sensor";
-        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        _connectionManager.ConnectedDevices.Add(_device);
         LoggingSession session;
         try
         {
@@ -223,7 +213,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         }
         finally
         {
-            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+            _connectionManager.ConnectedDevices.Remove(_device);
         }
 
         Assert.Equal(["AI0", "Light sensor [AI1]"], Export(session).Channels);
@@ -241,7 +231,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         var alpha = new AnalogChannel(_device, new CoreAnalogChannel(10)) { Name = "Alpha" };
         _device.DataChannels.Add(zeta);
         _device.DataChannels.Add(alpha);
-        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        _connectionManager.ConnectedDevices.Add(_device);
         LoggingSession session;
         try
         {
@@ -267,7 +257,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         }
         finally
         {
-            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+            _connectionManager.ConnectedDevices.Remove(_device);
         }
 
         string[] hardwareOrder = ["AI0", "Zeta", "Alpha"];
@@ -292,7 +282,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         _ai1.Name = "Probe A";
         _ai1.ScaleExpression = "x * 100";
         _ai1.IsScalingActive = true;
-        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        _connectionManager.ConnectedDevices.Add(_device);
         LoggingSession session;
         try
         {
@@ -303,7 +293,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         }
         finally
         {
-            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+            _connectionManager.ConnectedDevices.Remove(_device);
         }
 
         AssertListedAsSamplesCarry(session, "Probe B");
@@ -319,7 +309,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         _ai1.Name = "Probe A";
         _ai1.ScaleExpression = "x * 100";
         _ai1.IsScalingActive = true;
-        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        _connectionManager.ConnectedDevices.Add(_device);
         LoggingSession session;
         try
         {
@@ -330,7 +320,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         }
         finally
         {
-            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+            _connectionManager.ConnectedDevices.Remove(_device);
         }
 
         AssertListedAsSamplesCarry(session, "Probe B");
@@ -350,18 +340,18 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
     {
         _ai1.ScaleExpression = expression;
         _ai1.IsScalingActive = true;
-        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        _connectionManager.ConnectedDevices.Add(_device);
         LoggingSession session;
         var told = new List<AbstractChannel>();
-        AbstractChannel.ScaleResultsRejected += told.Add;
+        AbstractChannel.ScaleResultsRejected += Listen;
         try
         {
             session = await Record(() => Frames(5), prepareFirst: true);
         }
         finally
         {
-            AbstractChannel.ScaleResultsRejected -= told.Add;
-            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+            AbstractChannel.ScaleResultsRejected -= Listen;
+            _connectionManager.ConnectedDevices.Remove(_device);
         }
 
         Assert.False(ListedAsScaled(session, "AI1"));
@@ -370,6 +360,12 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         Assert.All(csv.Rows, row => Assert.Equal(Ai1Reading, row[1]));
         Assert.Same(_ai1, Assert.Single(told));
         Assert.Contains("AI1: the app cannot use the scale expression", _ai1.RejectedScaleResultsNotification, StringComparison.Ordinal);
+
+        // The event is static, so it also tells of the channels of other tests that run at the same time.
+        void Listen(AbstractChannel channel)
+        {
+            if (channel == _ai0 || channel == _ai1) { told.Add(channel); }
+        }
     }
 
     /// <summary>
@@ -388,7 +384,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
     {
         _ai1.ScaleExpression = before;
         _ai1.IsScalingActive = onBefore;
-        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        _connectionManager.ConnectedDevices.Add(_device);
         LoggingSession first, second;
         try
         {
@@ -405,7 +401,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         }
         finally
         {
-            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+            _connectionManager.ConnectedDevices.Remove(_device);
         }
 
         Assert.Equal(Enumerable.Repeat(during, 7), Values(first, "AI1"));
@@ -426,7 +422,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
     {
         _ai1.ScaleExpression = before;
         _ai1.IsScalingActive = true;
-        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        _connectionManager.ConnectedDevices.Add(_device);
         LoggingSession session;
         try
         {
@@ -440,7 +436,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         }
         finally
         {
-            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+            _connectionManager.ConnectedDevices.Remove(_device);
         }
 
         var path = Path.Combine(_directory, $"scaling-{Guid.NewGuid():N}.csv");
@@ -489,7 +485,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
     {
         _ai1.ScaleExpression = "x * 100";
         _ai1.IsScalingActive = true;
-        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        _connectionManager.ConnectedDevices.Add(_device);
         LoggingSession session;
         try
         {
@@ -499,7 +495,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         }
         finally
         {
-            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+            _connectionManager.ConnectedDevices.Remove(_device);
         }
 
         Assert.Equal(5, Values(session, "AI1").Count);
@@ -560,7 +556,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         _device.Name = "DAQiFi-95AC";
         _device.FriendlyName = "Kiln rig";
         var liveLabel = _device.ShortLabel;
-        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        _connectionManager.ConnectedDevices.Add(_device);
         LoggingSession session;
         try
         {
@@ -568,7 +564,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         }
         finally
         {
-            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+            _connectionManager.ConnectedDevices.Remove(_device);
         }
 
         using (var context = _contexts.CreateDbContext())
@@ -596,7 +592,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
     {
         Assert.NotNull(_ai0.ChannelColorText);
         Assert.NotNull(_ai1.ChannelColorText);
-        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        _connectionManager.ConnectedDevices.Add(_device);
         LoggingSession session;
         try
         {
@@ -604,7 +600,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         }
         finally
         {
-            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+            _connectionManager.ConnectedDevices.Remove(_device);
         }
 
         using (var context = _contexts.CreateDbContext())
@@ -635,7 +631,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
     public async Task A_rename_between_runs_keeps_the_colour_and_device_name_of_the_second_session()
     {
         _ai1.Name = "Probe A";
-        ConnectionManager.Instance.ConnectedDevices.Add(_device);
+        _connectionManager.ConnectedDevices.Add(_device);
         LoggingSession second;
         try
         {
@@ -645,7 +641,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         }
         finally
         {
-            ConnectionManager.Instance.ConnectedDevices.Remove(_device);
+            _connectionManager.ConnectedDevices.Remove(_device);
         }
 
         var loggedData = new SessionDataRepository(_contexts, new RecordingAppLogger()).LoadInitialSession(second.ID);
@@ -664,7 +660,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         var blank = new BenchDevice { Name = DeviceName, DeviceSerialNo = string.Empty };
         var ai0 = new AnalogChannel(blank, new CoreAnalogChannel(0)) { Name = "AI0" };
         blank.DataChannels.Add(ai0);
-        ConnectionManager.Instance.ConnectedDevices.Add(blank);
+        _connectionManager.ConnectedDevices.Add(blank);
         LoggingSession session;
         try
         {
@@ -679,7 +675,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         }
         finally
         {
-            ConnectionManager.Instance.ConnectedDevices.Remove(blank);
+            _connectionManager.ConnectedDevices.Remove(blank);
         }
 
         using var context = _contexts.CreateDbContext();

@@ -91,9 +91,6 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
             CurrentMode = LoggingMode.Stream
         };
         using var logger = new DatabaseLogger(contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
         manager.AddLogger(logger);
 
         var channels = specs.Select(s =>
@@ -201,9 +198,6 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
 
         var repository = new SessionDataRepository(contexts, new RecordingAppLogger());
         using var logger = new DatabaseLogger(contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
 
         foreach (var (id, rows) in sessions)
         {
@@ -232,7 +226,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
                     $"its series holds {load.Points[key].Count}, or they differ in time or value");
             }
 
-            logger.DisplayLoggingSession(new LoggingSession(id, $"Session {id}"));
+            logger.DisplayLoggingSession(new LoggingSession(id, $"Session {id}").AsStored(path));
             Assert.Equal(
                 expected.Keys.OrderBy(k => k).ToList(),
                 logger.PlotModel.Series.OfType<LineSeries>()
@@ -285,6 +279,79 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
     }
 
     /// <summary>
+    /// The phone viewer does not draw the Phase-1 batch of a session larger than
+    /// <see cref="SessionDataRepository.INITIAL_LOAD_POINTS"/>, so it stops the read when it has found
+    /// each channel that the session lists (#1136). With no list, with an empty one, or when a device
+    /// starts late, it reads on. The plot must stay the same: the channels, in the order the full batch
+    /// gives them, and for each of them the points of the full-range load, each one a stored row. Two
+    /// late devices have the same inputs, so only the place of their first rows gives their order. The
+    /// names and serials differ only in their last characters, because the loader compares their bytes.
+    /// </summary>
+    [Theory]
+    [InlineData("all", 0, 9)]
+    [InlineData("all", 5_000, 15_009)]
+    [InlineData("empty", 0, SessionDataRepository.INITIAL_LOAD_POINTS)]
+    [InlineData("none", 0, SessionDataRepository.INITIAL_LOAD_POINTS)]
+    [InlineData("none", 5_000, SessionDataRepository.INITIAL_LOAD_POINTS)]
+    public void The_phone_plots_a_large_session_without_the_batch_it_does_not_draw(
+        string storedLists, int lateDevicesStart, int expectedRowsRead)
+    {
+        var path = Path.Combine(_directory, "DAQiFiDatabase.db");
+        var contexts = TestDatabase.Contexts(path);
+        DatabaseMigrator.ApplyMigrations(contexts, path);
+
+        string[] names = ["AI1", "AI10", "AI1 °C"];
+        const int frames = 30_000;
+        string[] serials = ["S1", "S12", "S123"];
+        var rows = new List<Row>(serials.Length * names.Length * frames);
+        for (var frame = 0; frame < frames; frame++)
+        {
+            foreach (var serial in frame < lateDevicesStart ? ["S1"] : serials)
+            {
+                foreach (var name in names)
+                {
+                    rows.Add(new Row(serial, name, Start + frame * FramePeriodTicks, rows.Count % 1009));
+                }
+            }
+        }
+
+        Insert(path, 1, rows);
+        if (storedLists != "none")
+        {
+            foreach (var serial in serials) { ListChannels(path, 1, serial, storedLists == "all" ? names : []); }
+        }
+
+        var repository = new SessionDataRepository(contexts, new RecordingAppLogger());
+        var phaseOne = repository.LoadInitialSession(1, drawsPartialBatch: false);
+        Assert.False(phaseOne.ReadWholeSession);
+        Assert.Equal(expectedRowsRead, phaseOne.Points.Values.Sum(p => p.Count));
+
+        var fullBatch = repository.LoadInitialSession(1);
+        Assert.Equal(SessionDataRepository.INITIAL_LOAD_POINTS, fullBatch.Points.Values.Sum(p => p.Count));
+        Assert.Equal(fullBatch.Channels, phaseOne.Channels);
+        var fullRange = fullBatch.Channels.ToDictionary(c => (c.DeviceSerialNo, c.ChannelName), _ => new List<DataPoint>());
+        Assert.NotNull(repository.LoadSampledData(1, fullBatch.Channels.Count, fullRange));
+
+        var viewer = new Daqifi.Avalonia.Views.Mobile.LoggedSessionsMobileViewModel(
+            () => [], action => { action(); return Task.CompletedTask; });
+        var plot = viewer.BuildSessionPlot(repository, new LoggingSession(1, "Session"), CancellationToken.None);
+
+        Assert.NotNull(plot);
+        var stored = rows.ToLookup(r => (r.Serial, r.Name), r => new DataPoint((r.Ticks - Start) / 10000.0, r.Value));
+        var series = plot.Value.model.Series.OfType<LineSeries>().ToList();
+        Assert.Equal(fullBatch.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)), series.Select(s => ((string, string))s.Tag));
+        foreach (var line in series)
+        {
+            var key = ((string Serial, string Name))line.Tag;
+            // Without the gap markers.
+            var points = ((IEnumerable<DataPoint>)line.ItemsSource).Where(p => p.IsDefined()).ToList();
+            Assert.Equal(fullRange[key], points);
+            Assert.True(points.Count > SessionDataRepository.SAMPLED_POINTS_PER_CHANNEL / 2, $"{key}: {points.Count} points");
+            Assert.Empty(points.Except(stored[key]));
+        }
+    }
+
+    /// <summary>
     /// The batch can end in the middle of one timestamp. An SD import whose timestamps could not be
     /// rebuilt puts every row on one tick, so 100,000 rows of one channel can come before the first
     /// row of another. The old first-timestamp query found both, so the batch scan must too (review
@@ -318,10 +385,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
             load.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList());
 
         using var logger = new DatabaseLogger(contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
-        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
+        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1").AsStored(path));
 
         var s2 = Assert.Single(logger.PlotModel.Series.OfType<LineSeries>(),
             s => s.Tag is (string serial, string _) && serial == "S2");
@@ -389,10 +453,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         }
 
         using var logger = new DatabaseLogger(contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
-        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
+        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1").AsStored(path));
 
         var s2 = logger.PlotModel.Series.OfType<LineSeries>()
             .Where(s => s.Tag is (string serial, string _) && serial == "S2")
@@ -466,10 +527,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
             load.Channels.Select(c => (c.DeviceSerialNo, c.ChannelName)).OrderBy(k => k).ToList());
 
         using var logger = new DatabaseLogger(contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
-        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
+        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1").AsStored(path));
         var late = Assert.Single(logger.PlotModel.Series.OfType<LineSeries>(),
             series => series.Tag is (string serial, string _) && serial == "");
         Assert.Equal([2.0, 3.0], ((IEnumerable<DataPoint>)late.ItemsSource!).Select(p => p.Y));
@@ -594,13 +652,11 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         Assert.All(zoom[("S2", "AI0")], p => Assert.InRange(p.X, halfX, (end - Start) / 10000.0));
         Assert.All(fastBefore, kv => Assert.Equal(kv.Value, zoom[kv.Key]));
 
-        // The desktop Logged Data pane, with the default time limit: the full-range trace, then the
-        // zoom refresh over the second half.
-        using var logger = new DatabaseLogger(contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
-        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1"));
+        // The desktop Logged Data pane: the full-range trace, then the zoom refresh over the second
+        // half. With the limit of the app, a busy test machine got 128 of the 149 rows (#1315).
+        using var logger = new DatabaseLogger(contexts) { TopUpBudget = TimeSpan.FromMinutes(1) };
+        logger.DisplayLoggingSession(new LoggingSession(1, "Session 1").AsStored(path));
+        await Eventually.True(() => !logger.IsRefiningData, "The read of every sample did not finish.");
         int TracePoints() => ((IEnumerable<DataPoint>)Assert.Single(logger.PlotModel.Series.OfType<LineSeries>(),
             s => s.Tag is (string serial, string _) && serial == "S2").ItemsSource!).Count();
         Assert.True(TracePoints() >= 0.9 * slowRows, $"desktop: S2 trace has {TracePoints()} of {slowRows} rows");
@@ -609,17 +665,20 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
             .GetMethod("FetchViewportDataFromDb", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(logger, [halfX, (end - Start) / 10000.0]);
 
-        // Await the refresh; do not spin for it (#1179). The refresh is a Task.Run from this
-        // pool thread, so it waits in this thread's own queue. A spin keeps the thread, and on a
-        // busy pool no other thread takes the work: the refresh did not finish in 30 s.
-        var refreshEnd = DateTime.UtcNow + TimeSpan.FromSeconds(30);
-        while (logger.IsRefiningData)
-        {
-            Assert.True(DateTime.UtcNow < refreshEnd, "the zoom refresh did not finish");
-            await Task.Delay(10);
-        }
+        await Eventually.True(() => !logger.IsRefiningData, "The zoom refresh did not finish.");
 
         Assert.True(TracePoints() >= 0.9 * inHalf, $"desktop zoom: S2 trace has {TracePoints()} of {inHalf} rows");
+    }
+
+    /// <summary>The app stops the top-up after 1 s, so that a very large session still opens fast (#945).</summary>
+    [Fact]
+    public void The_app_gives_the_top_up_one_second()
+    {
+        var contexts = TestDatabase.Contexts(Path.Combine(_directory, "DAQiFiDatabase.db"));
+
+        Assert.Equal(TimeSpan.FromSeconds(1), new SessionDataRepository(contexts, new RecordingAppLogger()).TopUpBudget);
+        using var logger = new DatabaseLogger(contexts);
+        Assert.Equal(TimeSpan.FromSeconds(1), logger.TopUpBudget);
     }
 
     [Fact]

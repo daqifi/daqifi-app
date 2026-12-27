@@ -128,6 +128,24 @@ public class LoggedDataPanePrototypeBindingTests
     }
 
     /// <summary>
+    /// A session that could not be read leaves none open, so the user clicked a session and read "NO
+    /// SESSION SELECTED". The same panel must say what occurred instead, with one text or the other.
+    /// </summary>
+    [Fact]
+    public void A_session_that_cannot_be_read_does_not_say_that_none_is_selected()
+    {
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var noSession = XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants()
+            .Single(element => element.Attribute(x + "Name")?.Value == "NoSessionOpenState");
+        string? ShownWith(string title) => noSession.Descendants()
+            .SingleOrDefault(element => element.Attribute("Text")?.Value == title)?
+            .Parent!.Attribute("IsVisible")?.Value;
+
+        Assert.Equal("{Binding DbLogger.SessionOpenFailed}", ShownWith("SESSION NOT LOADED"));
+        Assert.Equal("{Binding !DbLogger.SessionOpenFailed}", ShownWith("NO SESSION SELECTED"));
+    }
+
+    /// <summary>
     /// Issue #986: the segments said APP LOGS and DEVICE LOGS, which a new user reads as the app's
     /// diagnostic log. The empty state said "Start logging", but since #845 START records nothing;
     /// it must name the Live Graph's REC switch. The AutomationIds stay, so tests and tools still
@@ -148,10 +166,10 @@ public class LoggedDataPanePrototypeBindingTests
         // The words are the view model's, because they follow the recording (#1265):
         // NoSessionsStateTests has them.
         var empty = root.Descendants()
-            .Single(element => element.Attribute("Text")?.Value == "{Binding NoSessionsTitle}")
+            .Single(element => element.Attribute("Text")?.Value == "{Binding LoggedData.NoSessionsTitle}")
             .Parent!;
-        Assert.Equal("{Binding !HasLoggingSessions}", empty.Attribute("IsVisible")?.Value);
-        Assert.Equal("{Binding NoSessionsText}", empty.Elements()
+        Assert.Equal("{Binding !LoggedData.HasLoggingSessions}", empty.Attribute("IsVisible")?.Value);
+        Assert.Equal("{Binding LoggedData.NoSessionsText}", empty.Elements()
             .Single(element => element.Attribute("Classes")?.Value == "emptyBody")
             .Attribute("Text")?.Value);
         Assert.Contains("REC ON", BindingFacts.Source("Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/LiveGraphPane.axaml"),
@@ -166,7 +184,7 @@ public class LoggedDataPanePrototypeBindingTests
     public void The_import_button_names_both_kinds_of_file_it_takes()
     {
         var import = XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants()
-            .Single(element => element.Attribute("Command")?.Value == "{Binding ImportSdCardLogFileCommand}");
+            .Single(element => element.Attribute("Command")?.Value == "{Binding LoggedData.ImportSdCardLogFileCommand}");
 
         Assert.Equal("↑  IMPORT FILE", import.Attribute("Content")?.Value);
         Assert.Equal("Import an SD card log or a CSV export of this app", import.Attribute(XName.Get("ToolTip.Tip"))?.Value);
@@ -188,8 +206,8 @@ public class LoggedDataPanePrototypeBindingTests
 
         Assert.Equal(
             [
-                ("{Binding SelectedLoggingSession.DurationDisplay}", "{Binding SelectedLoggingSession.HasDurationDisplay}"),
-                ("—", "{Binding !SelectedLoggingSession.HasDurationDisplay}"),
+                ("{Binding LoggedData.SelectedLoggingSession.DurationDisplay}", "{Binding LoggedData.SelectedLoggingSession.HasDurationDisplay}"),
+                ("—", "{Binding !LoggedData.SelectedLoggingSession.HasDurationDisplay}"),
             ],
             values);
     }

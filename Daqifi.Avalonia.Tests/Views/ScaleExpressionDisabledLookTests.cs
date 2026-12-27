@@ -73,4 +73,29 @@ public class ScaleExpressionDisabledLookTests
             ["SelectedChannel.IsScalingActive", "!SelectedChannel.IsScalingLocked"],
             enabled.Elements(Avalonia + "Binding").Select(b => (string?)b.Attribute("Path")));
     }
+
+    /// <summary>
+    /// #1307: a view with its own copy of the pill button must dim it too when it is off, as the
+    /// shared one does (#613). The copy of the Channels pane did not, so CLEAR ALL looked on during
+    /// a recording.
+    /// </summary>
+    [Fact]
+    public void Every_pill_button_theme_has_a_disabled_look()
+    {
+        var root = Path.Combine(BindingFacts.RepoRoot(), "Daqifi.Avalonia");
+        var themes = Directory.EnumerateFiles(root, "*.axaml", SearchOption.AllDirectories)
+            .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                           && !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .SelectMany(file => XDocument.Load(file).Descendants(Avalonia + "ControlTheme")
+                .Where(theme => theme.Attributes().Any(a => a.Name.LocalName == "Key" && a.Value == "PillButton"))
+                .Select(theme => (File: Path.GetFileName(file), Theme: theme)))
+            .ToList();
+
+        Assert.Contains(themes, t => t.File == "Shell.axaml");
+        Assert.Contains(themes, t => t.File == "ChannelsPanePrototype.axaml");
+        Assert.All(themes, t => Assert.True(
+            t.Theme.Elements(Avalonia + "Style").Any(style =>
+                (string?)style.Attribute("Selector") == "^:disabled" && Setter(style, "Opacity") is not null),
+            $"{t.File}: its PillButton theme has no ^:disabled style that sets Opacity."));
+    }
 }

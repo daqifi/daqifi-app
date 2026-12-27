@@ -59,7 +59,7 @@ public sealed class StreamGapNoticeTests : IDisposable
         Assert.Equal(0.08, _harness.Device.StreamGapTime.TotalSeconds, precision: 6);
         var notice = Assert.Single(notices);
         Assert.Equal(
-            AbstractStreamingDevice.DescribeStreamGap(_harness.Device.ShortLabel, gapsCoreFound[0]),
+            StreamLossReport.DescribeGap(_harness.Device.ShortLabel, gapsCoreFound[0]),
             notice.Message);
     }
 
@@ -220,7 +220,7 @@ public sealed class StreamGapNoticeTests : IDisposable
 
     /// <summary>
     /// The text says when the first gap started: at the frame before it, so the gap frame's time
-    /// less the interval. It gives no length (see <c>DescribeStreamGap</c>).
+    /// less the interval. It gives no length (see <c>DescribeGap</c>).
     /// </summary>
     [Theory]
     [InlineData(7.0, "The data stream from the device had its first gap at 14:03:12.")]
@@ -233,7 +233,7 @@ public sealed class StreamGapNoticeTests : IDisposable
         {
             var gap = new TimestampGapEventArgs(new DateTime(2026, 11, 20, 14, 3, 19), seconds, 123);
 
-            var text = AbstractStreamingDevice.DescribeStreamGap("Nyquist 1", gap);
+            var text = StreamLossReport.DescribeGap("Nyquist 1", gap);
 
             Assert.StartsWith("Nyquist 1: samples are missing. ", text);
             Assert.Contains(expected, text);

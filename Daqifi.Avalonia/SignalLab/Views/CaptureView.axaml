@@ -1,0 +1,104 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:DataType="lab:CaptureViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.CaptureView">
+
+    <!-- The capture and its measurements. These are at the side of a wide view and below a high one. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <Style Selector="StackPanel.stat">
+            <Setter Property="Spacing" Value="2"/>
+            <Setter Property="Margin" Value="0,0,8,8"/>
+        </Style>
+    </UserControl.Styles>
+
+    <DockPanel>
+        <Border x:Name="Statistics" DockPanel.Dock="Right"
+                BorderBrush="{DynamicResource BorderDim}" BorderThickness="1,0,0,0"
+                Padding="14,10,6,2"
+                IsVisible="{Binding HasResult}">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                    <TextBlock Text="{Binding Status}" Classes="readoutLabel" Margin="0,0,0,8" IsVisible="{Binding !IsRecorded}"
+                               AutomationProperties.AutomationId="CaptureStatus"/>
+                    <UniformGrid x:Name="SummaryGrid" IsVisible="{Binding !Cursors.IsOn}" Columns="2" VerticalAlignment="Top" AutomationProperties.Name="Measurements">
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="FREQUENCY" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Frequency}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="PEAK-PEAK" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding PeakToPeak}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="RMS" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Rms}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="MEAN" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Mean}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="MIN" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Minimum}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="MAX" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Maximum}" Classes="readoutValue"/>
+                    </StackPanel>
+                </UniformGrid>
+                    <UniformGrid x:Name="CursorGrid" IsVisible="{Binding Cursors.IsOn}" Columns="2" VerticalAlignment="Top" AutomationProperties.Name="Between the cursors">
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="A TO B" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Cursors.DeltaTime, FallbackValue=—}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="1 / TIME" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Cursors.Rate, FallbackValue=—}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="B - A" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Cursors.First.Delta, FallbackValue=—}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="PEAK-PEAK" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Cursors.First.PeakToPeak, FallbackValue=—}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="RMS" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Cursors.First.Rms, FallbackValue=—}" Classes="readoutValue"/>
+                    </StackPanel>
+                    <StackPanel Classes="stat">
+                        <TextBlock Text="MEAN" Classes="readoutLabel"/>
+                        <TextBlock Text="{Binding Cursors.First.Mean, FallbackValue=—}" Classes="readoutValue"/>
+                    </StackPanel>
+                    </UniformGrid>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
+        <Panel>
+            <labviews:CapturePlot x:Name="Plot" Capture="{Binding Capture}"
+                               Signals="{Binding Traces}"
+                               Level="{Binding Level, Mode=TwoWay}" IsKept="{Binding IsKept}"
+                               Accent="{DynamicResource Accent}"
+                               Trace="{Binding SourceColor}"
+                               Unit="{Binding SourceUnit}"
+                               Text="{DynamicResource TextPrimary}"
+                               AxisText="{DynamicResource TextSecondary}"
+                               Grid="{DynamicResource BorderDim}"
+                               Chip="{DynamicResource SurfaceActive}"/>
+            <labviews:CursorOverlay Plot="{Binding #Plot}" Cursors="{Binding Cursors}" IsVisible="{Binding Cursors.IsOn}"
+                                    Line="{DynamicResource TextPrimary}" OnLine="{DynamicResource Surface}"
+                                    AutomationProperties.Name="Cursors. The left and right keys move one, and the up and down keys change to the other."/>
+            <TextBlock Text="{Binding Message}"
+                       IsVisible="{Binding !HasResult}"
+                       Classes="emptyBody" Margin="16,0"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Panel>
+    </DockPanel>
+</UserControl>

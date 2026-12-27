@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Text.RegularExpressions;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
-using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Models;
@@ -226,12 +225,5 @@ public sealed class ProfileRateCeilingTests : IDisposable
     /// </summary>
     private LoggingManager NewManager() =>
         new(new UnusedContextFactory(), Path.Combine(_directory, "DAQifiProfilesConfiguration.xml"));
-
-    /// <summary>Profiles are XML, not the database; an attempt to open a context here is a mistake.</summary>
-    private sealed class UnusedContextFactory : IDbContextFactory<LoggingContext>
-    {
-        public LoggingContext CreateDbContext() =>
-            throw new InvalidOperationException("Profile persistence must not touch the database.");
-    }
     #endregion
 }

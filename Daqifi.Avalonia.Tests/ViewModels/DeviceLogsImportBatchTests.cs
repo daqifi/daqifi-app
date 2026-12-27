@@ -100,6 +100,19 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.DoesNotContain("Import stopped", summary);
     }
 
+    /// <summary>#1307: the busy overlay stayed behind the summary although the batch was over.</summary>
+    [Fact]
+    public async Task The_busy_overlay_is_gone_when_the_summary_opens()
+    {
+        var (vm, _, _) = await PaneWithThreeFiles();
+        bool? busy = null;
+        _dialogs.OnShow = () => busy = vm.IsBusy;
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.False(busy);
+    }
+
     /// <summary>
     /// And the other side of it: with no card in the slot every remaining file would fail the same
     /// way, so the batch stops instead of re-proving it once per file.
@@ -115,9 +128,9 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.Equal([FileA, FileB], importer.Requested);
         Assert.DoesNotContain(FileC, importer.Requested);
 
-        // Reported as where the run stopped, not as one more skipped file.
-        var summary = ImportAllSummary();
-        Assert.Contains($"Import stopped at {FileB}:", summary);
+        // Reported as where the run stopped, not as one more skipped file, and never as complete (#1346).
+        var summary = ImportStoppedSummary(vm);
+        Assert.StartsWith($"Imported 0 of 3 files.\n\nImport stopped at {FileB}:", summary);
         Assert.Contains("Skipped 1 file(s).", summary);
         Assert.DoesNotContain($"• {FileB}", summary);
     }
@@ -190,7 +203,8 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         await vm.ImportAllFilesCommand.ExecuteAsync(null);
 
         Assert.Equal([FileA], importer.Requested);
-        Assert.Contains("Import stopped early: the device disconnected.", ImportAllSummary());
+        Assert.StartsWith(
+            "Imported 0 of 3 files.\n\nImport stopped early: the device disconnected.", ImportStoppedSummary(vm));
     }
     #endregion
 
@@ -346,11 +360,11 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
 
     /// <summary>
     /// The defect: a download from a card that sends nothing held the pane for the 90 s stall
-    /// timeout, with no way out. Cancel ends it at once. It is not a failure, but the user is told
-    /// that the board can need a reconnect, which Core 2.2.0 does not do (daqifi-core#1215).
+    /// timeout, with no way out. Cancel ends it at once. The user gets no message about what they did
+    /// themselves: Core puts the board back (daqifi-core#1221).
     /// </summary>
     [Fact]
-    public async Task Cancel_ends_a_stalled_download_at_once_and_says_the_board_can_need_a_reconnect()
+    public async Task Cancel_ends_a_stalled_download_at_once_and_says_nothing()
     {
         var (vm, _, importer) = await PaneWithThreeFiles();
         importer.StallsOn = FileA;
@@ -366,33 +380,59 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
 
         Assert.False(vm.IsBusy);
         Assert.False(vm.CanCancelBusyOperation);
-        var dialog = Assert.Single(_dialogs.Shown);
-        Assert.Equal("Import Cancelled", dialog.Caption);
-        Assert.StartsWith($"You cancelled the import of {FileA}. Nothing was imported.", dialog.Text);
-        Assert.Contains(SdCardDownloadCancelledException.ReconnectAdvice, dialog.Text);
-        Assert.False(vm.ImportOutcomeIsFailure);
-        Assert.Equal(dialog.Text, vm.ImportOutcomeMessage);
+        Assert.Empty(_dialogs.Shown);
+        Assert.Equal(string.Empty, vm.ImportOutcomeMessage);
     }
 
     /// <summary>
-    /// A cancel after the download (while the log is parsed) leaves the board as it was, so the
-    /// user gets no message about what they did themselves.
+    /// An import took minutes and did not keep the computer awake, so a phone locked its screen and iOS
+    /// suspended the app. It holds one request until the import ends, however it ends, and none
+    /// while the outcome waits for the user.
     /// </summary>
-    [Fact]
-    public async Task A_cancel_after_the_download_says_nothing()
+    [Theory]
+    [InlineData("complete", false)]
+    [InlineData("complete", true)]
+    [InlineData("failure", false)]
+    [InlineData("failure", true)]
+    [InlineData("connection lost", false)]
+    [InlineData("connection lost", true)]
+    [InlineData("cancel", false)]
+    [InlineData("cancel", true)]
+    public async Task An_import_keeps_the_computer_awake_until_it_ends(string end, bool all)
     {
-        var (vm, _, importer) = await PaneWithThreeFiles();
-        importer.StallsOn = FileA;
-        importer.StallIsADownload = false;
+        var (vm, device, importer) = await PaneWithThreeFiles();
+        var keepAwake = new RecordingKeepAwake();
+        vm.KeepAwake = keepAwake;
+        var during = new List<int>();
+        var behindDialog = new List<int>();
+        _dialogs.OnShow = () => behindDialog.Add(keepAwake.Held);
+        importer.OnImport = _ =>
+        {
+            during.Add(keepAwake.Held);
+            if (end == "connection lost") { device.IsConnected = false; }
+        };
+        if (end == "failure") { importer.Failures[FileA] = new SdCardNotPresentException(rawDeviceResponse: []); }
+        if (end == "connection lost")
+        {
+            importer.Failures[FileA] = new SdCardTransferStalledException(
+                FileA, bytesReceived: 0, SdCardTransferStallReason.TransportClosed, TimeSpan.FromSeconds(1));
+        }
 
-        var import = vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
-        await importer.Stalled.Task.WaitAsync(TimeSpan.FromSeconds(15));
-        vm.CancelBusyOperationCommand.Execute(null);
+        if (end == "cancel") { importer.StallsOn = FileA; }
+
+        var import = all ? vm.ImportAllFilesCommand.ExecuteAsync(null) : vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+        if (end == "cancel")
+        {
+            await importer.Stalled.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            vm.CancelBusyOperationCommand.Execute(null);
+        }
+
         await import.WaitAsync(HangGuard);
 
-        Assert.False(vm.IsBusy);
-        Assert.Empty(_dialogs.Shown);
-        Assert.Equal(string.Empty, vm.ImportOutcomeMessage);
+        Assert.NotEmpty(during);
+        Assert.All(during, held => Assert.Equal(1, held));
+        Assert.All(behindDialog, held => Assert.Equal(0, held));
+        Assert.Equal(0, keepAwake.Held);
     }
 
     /// <summary>
@@ -413,8 +453,7 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
 
         Assert.Equal([FileA, FileB], importer.Requested);
         Assert.Equal([false, false], importer.ArrivedCancelled);
-        Assert.Equal(2, _dialogs.Shown.Count);
-        Assert.Contains(RecordingSessionImporter.NoSamplesGuidance, _dialogs.Shown[1].Text);
+        Assert.Contains(RecordingSessionImporter.NoSamplesGuidance, Assert.Single(_dialogs.Shown).Text);
     }
 
     /// <summary>
@@ -435,11 +474,101 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.Equal([FileA, FileB], importer.Requested);
         Assert.False(vm.IsBusy);
         var summary = Assert.Single(_dialogs.Shown, d => d.Caption == "Import Cancelled").Text;
+        Assert.Equal("Import Cancelled", vm.ImportOutcomeTitle);
+        Assert.True(vm.ImportOutcomeIsWarning);
         Assert.StartsWith("Imported 0 of 3 files.", summary);
         Assert.Contains("you cancelled it", summary);
         Assert.Contains($"• {FileA}", summary);
         Assert.DoesNotContain($"• {FileB}", summary);
-        Assert.Contains(SdCardDownloadCancelledException.ReconnectAdvice, summary);
+    }
+
+    /// <summary>
+    /// Bytes that arrive after a Cancel do not write over "Cancelling...", and the bar does not stay
+    /// filled. Before the Cancel the bar shows the part that arrived.
+    /// </summary>
+    [Fact]
+    public async Task Bytes_after_a_cancel_do_not_replace_the_cancelling_text()
+    {
+        var (vm, _, importer) = await PaneWithThreeFiles();
+        var clock = new Views.ManualClock();
+        vm.BusyClock = clock;
+        importer.StallsOn = FileA;
+        var import = vm.ImportFileCommand.ExecuteAsync(new SdCardFile { FileName = FileA, SizeInBytes = 1000 });
+        await importer.Stalled.Task.WaitAsync(HangGuard);
+        importer.Progress!.Report(ImportProgress.Downloading(250));
+        clock.FireTimers();
+        Assert.Equal($"Downloading {FileA}...\n250 of 1000 B", vm.BusyMessage);
+        Assert.Equal(25, vm.BusyPercent);
+        Assert.False(vm.IsBusyBarMoving);
+
+        // Read in the same step as the Cancel: the import ends soon after it, on another thread.
+        var after = new List<(string, int?, bool)>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(vm.BusyMessage) || !vm.BusyMessage.StartsWith("Cancelling")) { return; }
+            importer.Progress!.Report(ImportProgress.Downloading(500));
+            clock.FireTimers();
+            after.Add((vm.BusyMessage, vm.BusyPercent, vm.IsBusyBarMoving));
+        };
+        vm.CancelBusyOperationCommand.Execute(null);
+        await import.WaitAsync(HangGuard);
+
+        Assert.Equal([("Cancelling...", (int?)null, true)], after);
+        Assert.Empty(_dialogs.Shown);
+        Assert.Equal(string.Empty, vm.BusyMessage);
+        Assert.Equal(0, clock.LiveTimers);
+    }
+
+    /// <summary>The bytes arrive on Core's thread many times a second. The text changes on the UI thread only.</summary>
+    [Fact]
+    public async Task The_progress_waits_for_the_ui_thread()
+    {
+        var (vm, _, importer) = await PaneWithThreeFiles();
+        var ui = new TestUiThread();
+        vm.UiThread = ui;
+        var clock = new Views.ManualClock();
+        vm.BusyClock = clock;
+        importer.StallsOn = FileA;
+        var import = vm.ImportFileCommand.ExecuteAsync(new SdCardFile { FileName = FileA, SizeInBytes = 1000 });
+        await importer.Stalled.Task.WaitAsync(HangGuard);
+
+        importer.Progress!.Report(ImportProgress.Downloading(250));
+        clock.FireTimers();
+        Assert.NotEqual(25, vm.BusyPercent);
+        ui.RunPosted();
+        Assert.Equal(25, vm.BusyPercent);
+
+        vm.CancelBusyOperationCommand.Execute(null);
+        await import.WaitAsync(HangGuard);
+    }
+
+    /// <summary>IMPORT ALL says which file of how many arrives, and each file starts at its own zero.</summary>
+    [Fact]
+    public async Task Import_all_shows_which_file_arrives_and_how_much_of_it()
+    {
+        var (vm, _, importer) = await PaneWithThreeFiles();
+        var clock = new Views.ManualClock();
+        vm.BusyClock = clock;
+        vm.DeviceFiles = [.. new[] { FileA, FileB, FileC }.Select(name => new SdCardFile { FileName = name, SizeInBytes = 1000 })];
+        var seen = new List<(string, int?)>();
+        importer.OnImport = _ =>
+        {
+            seen.Add((vm.BusyMessage, vm.BusyPercent));
+            importer.Progress!.Report(ImportProgress.Downloading(400));
+            clock.FireTimers();
+            seen.Add((vm.BusyMessage, vm.BusyPercent));
+        };
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal(
+            new[] { FileA, FileB, FileC }.SelectMany((name, i) => new (string, int?)[]
+            {
+                ($"Downloading file {i + 1} of 3: {name}...\n0 of 1000 B", null),
+                ($"Downloading file {i + 1} of 3: {name}...\n400 of 1000 B", 40),
+            }),
+            seen);
+        Assert.Equal(0, clock.LiveTimers);
     }
 
     /// <summary>
@@ -525,7 +654,7 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         var failed = Assert.Single(_dialogs.Shown, d => d.Caption == "Import Failed");
         Assert.StartsWith($"Could not import {Bucketed} (P001).", failed.Text);
         Assert.Contains(SdCardFailureClassifier.SHORT_TRANSFER_GUIDANCE, failed.Text);
-        Assert.DoesNotContain("reformat", failed.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("format", failed.Text, StringComparison.OrdinalIgnoreCase);
 
         _dialogs.Shown.Clear();
         await vm.ImportAllFilesCommand.ExecuteAsync(null);
@@ -533,7 +662,7 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         var summary = ImportAllSummary();
         Assert.Contains($"• {Bucketed} (P001)", summary);
         Assert.Contains(SdCardFailureClassifier.SHORT_TRANSFER_GUIDANCE, summary);
-        Assert.DoesNotContain("reformat", summary, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("format", summary, StringComparison.OrdinalIgnoreCase);
         // Per file: the batch went on to the log after it.
         Assert.Equal("P002/" + Bucketed, importer.Requested[^1]);
 
@@ -592,7 +721,11 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
     private DeviceLogsViewModel OpenPane(RecordingSessionImporter importer, SessionStoreGate? store = null)
     {
         // Marshal inline. Disposed on teardown, so it ignores later tests' devices.
-        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, update => update(), _dialogs, store);
+        var vm = new DeviceLogsViewModel(new RecordingAppLogger(), importer, _dialogs, store)
+        {
+            // The progress shows at once.
+            UiThread = new TestUiThread { PostTo = static action => action() },
+        };
         _panes.Add(vm);
         vm.SetViewVisible(true);
         return vm;
@@ -601,6 +734,22 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
     /// <summary>The body of the one "Import Complete" dialog the batch ended with.</summary>
     private string ImportAllSummary() =>
         Assert.Single(_dialogs.Shown, d => d.Caption == "Import Complete").Text;
+
+    /// <summary>
+    /// The body of the one dialog of a batch that stopped (#1346): "Import Stopped" as a warning, and
+    /// the phone's notice has the same title, text and look.
+    /// </summary>
+    private string ImportStoppedSummary(DeviceLogsViewModel vm)
+    {
+        var (caption, text) = Assert.Single(_dialogs.Shown);
+        Assert.Equal("Import Stopped", caption);
+        Assert.Equal(MessageBoxImage.Warning, _dialogs.LastIcon);
+        Assert.Equal(caption, vm.ImportOutcomeTitle);
+        Assert.Equal(text, vm.ImportOutcomeMessage);
+        Assert.True(vm.ImportOutcomeIsWarning);
+        Assert.False(vm.ImportOutcomeIsFailure);
+        return text;
+    }
 
     /// <summary>Waits out the SD listing the current selection started.</summary>
     private static async Task Settle(DeviceLogsViewModel vm)
@@ -646,12 +795,8 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
 
         internal TaskCompletionSource Stalled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        /// <summary>
-        /// True (the default): the stall is in the download, and a cancel ends it as the real
-        /// importer does, with <see cref="SdCardDownloadCancelledException"/>. False: the stall is
-        /// after the download, and a cancel is a plain <see cref="OperationCanceledException"/>.
-        /// </summary>
-        internal bool StallIsADownload { get; set; } = true;
+        /// <summary>What the last request reports its progress to.</summary>
+        internal IProgress<ImportProgress>? Progress { get; private set; }
 
         /// <summary>Whether each request's token was already cancelled when it arrived, in order.</summary>
         internal List<bool> ArrivedCancelled { get; } = [];
@@ -665,6 +810,7 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
             Requested.Add(fileName);
             Devices.Add(device);
             ArrivedCancelled.Add(ct.IsCancellationRequested);
+            Progress = progress;
             OnImport?.Invoke(fileName);
 
             if (fileName == StallsOn)
@@ -690,15 +836,7 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         private async Task<SdCardImportResult> StallUntilCancelled(CancellationToken ct)
         {
             Stalled.TrySetResult();
-            try
-            {
-                await Task.Delay(Timeout.Infinite, ct);
-            }
-            catch (OperationCanceledException ex) when (StallIsADownload)
-            {
-                throw new SdCardDownloadCancelledException(StallsOn!, ex, ct);
-            }
-
+            await Task.Delay(Timeout.Infinite, ct);
             throw new InvalidOperationException("unreachable");
         }
     }
@@ -708,12 +846,20 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
     {
         internal List<(string Caption, string Text)> Shown { get; } = [];
 
+        /// <summary>Runs when a dialog opens, so a test can read what the pane shows behind it.</summary>
+        internal Action? OnShow { get; set; }
+
         public Task<MessageBoxResult> ShowAsync(
             string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
         {
+            OnShow?.Invoke();
             Shown.Add((caption, messageBoxText));
+            LastIcon = icon;
             return Task.FromResult(MessageBoxResult.OK);
         }
+
+        /// <summary>The icon of the last dialog.</summary>
+        internal MessageBoxImage LastIcon { get; private set; }
     }
     #endregion
 }

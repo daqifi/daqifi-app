@@ -1,4 +1,6 @@
 using System.Reflection;
+using CommunityToolkit.Mvvm.Input;
+using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.Logger;
@@ -102,10 +104,10 @@ public sealed class UpdateBlockerConditionTests : IDisposable
     [Fact]
     public void FirmwareUploadFromTheDevicesPane_HoldsTheUpdate_UntilItEnds()
     {
-        _viewModel.IsFirmwareUploading = true;
+        _viewModel.Firmware.IsFirmwareUploading = true;
         Assert.Equal(UpdateBlocker.FirmwareUpdate, _viewModel.CurrentUpdateBlocker());
 
-        _viewModel.IsFirmwareUploading = false;
+        _viewModel.Firmware.IsFirmwareUploading = false;
         Assert.Equal(UpdateBlocker.None, _viewModel.CurrentUpdateBlocker());
     }
 
@@ -116,10 +118,10 @@ public sealed class UpdateBlockerConditionTests : IDisposable
     [Fact]
     public void LoggedDataBusy_HoldsTheUpdate_UntilItEnds()
     {
-        _viewModel.IsLoggedDataBusy = true;
+        _viewModel.LoggedData.IsLoggedDataBusy = true;
         Assert.Equal(UpdateBlocker.LoggedDataBusy, _viewModel.CurrentUpdateBlocker());
 
-        _viewModel.IsLoggedDataBusy = false;
+        _viewModel.LoggedData.IsLoggedDataBusy = false;
         Assert.Equal(UpdateBlocker.None, _viewModel.CurrentUpdateBlocker());
     }
 
@@ -202,6 +204,46 @@ public sealed class UpdateBlockerConditionTests : IDisposable
         Assert.Equal(0, service.Applies);
     }
 
+    /// <summary>
+    /// A live preview does not hold the restart. The updater exits the app itself, so the window never
+    /// closes and its quit does not run: the board got no stop and streamed on over USB until the next
+    /// connect.
+    /// </summary>
+    [Fact]
+    public async Task RestartToUpdate_DuringAPreview_StopsTheDeviceAndDisconnectsItBeforeTheAppExits()
+    {
+        var device = new RecordingStreamingDevice("Nq1-UPDATE");
+        ConnectionManager.Instance.RegisterConnectedDevice(device);
+        _viewModel.ConnectedDevices.Add(device);
+        var service = new OneUpdateService();
+        var before = AppUpdates.Current;
+        AppUpdates.Current = service;
+        try
+        {
+            _viewModel.ToggleStreamCommand.Execute(null);
+            Assert.True(_viewModel.IsPreviewing);
+
+            // The app's own notifier. Its notification goes through the dispatcher, which no test runs.
+            const BindingFlags field = BindingFlags.Instance | BindingFlags.NonPublic;
+            var notifier = (AppUpdateNotifier)typeof(AppUpdateViewModel).GetField("_notifier", field)!.GetValue(_viewModel.AppUpdate)!;
+            await notifier.InstallAsync(new AppUpdateOffer("3.4.0", null));
+            var ready = (Notifications)typeof(AppUpdateNotifier).GetField("_shown", field)!.GetValue(notifier)!;
+            Assert.Equal("Restart to update", ready.ActionText);
+            service.OnExit = () => service.SentBeforeExit = device.CommandsBeforeDisconnect ?? [];
+            await ((IAsyncRelayCommand)ready.Action!).ExecuteAsync(null);
+
+            Assert.Equal(1, service.Applies);
+            Assert.Contains("StopStreaming", service.SentBeforeExit);
+            Assert.DoesNotContain(device, ConnectionManager.Instance.ConnectedDevices);
+        }
+        finally
+        {
+            AppUpdates.Current = before;
+            _viewModel.IsLogging = false;
+            ConnectionManager.Instance.UnregisterConnectedDevice(device);
+        }
+    }
+
     /// <summary>How each of the ticket's three states starts and ends, through the flags the app sets.</summary>
     private (Action Start, Action Stop) StateSwitch(string state)
     {
@@ -216,7 +258,7 @@ public sealed class UpdateBlockerConditionTests : IDisposable
             case "sd card":
                 // The app creates the pane only in a started host; the test puts one in place, as
                 // UpdateBlockerImportTests does.
-                var deviceLogs = new DeviceLogsViewModel(new RecordingAppLogger(), importer: null, marshalToUiThread: a => a());
+                var deviceLogs = new DeviceLogsViewModel(new RecordingAppLogger(), importer: null);
                 typeof(DaqifiViewModel).GetProperty(nameof(DaqifiViewModel.DeviceLogsViewModel))!
                     .SetValue(_viewModel, deviceLogs);
                 return (deviceLogs.BeginBusy, deviceLogs.EndBusy);
@@ -245,7 +287,17 @@ public sealed class UpdateBlockerConditionTests : IDisposable
             return Task.CompletedTask;
         }
 
-        public void ApplyAndRestart(AppUpdateOffer offer) => Applies++;
+        /// <summary>Where the real service exits the process.</summary>
+        public Action? OnExit { get; set; }
+
+        public IReadOnlyList<string> SentBeforeExit { get; set; } = [];
+
+        public void ApplyAndRestart(AppUpdateOffer offer, Action beforeExit)
+        {
+            Applies++;
+            beforeExit();
+            OnExit?.Invoke();
+        }
 
         public bool IsInstallInUseElsewhere() => false;
     }

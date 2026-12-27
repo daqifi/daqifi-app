@@ -28,27 +28,27 @@ public sealed class OpenImportedSessionTests
         Daqifi.Desktop.App.InitializeMobile();
         var vm = new DaqifiViewModel(new NullDialogService());
         var imported = new LoggingSession(91_214, "SD Import - log_20261217_185744");
-        vm.LoggingSessions.Add(imported);
+        vm.LoggedData.LoggingSessions.Add(imported);
         try
         {
             vm.SelectedIndex = DaqifiViewModel.LiveGraphTabIndex;
-            vm.IsLoggedDataBusy = true;
+            vm.LoggedData.IsLoggedDataBusy = true;
 
             var open = vm.OpenImportedSessionAsync(imported);
 
             Assert.Equal(DaqifiViewModel.LoggedDataTabIndex, vm.SelectedIndex);
             Assert.True(vm.ShowSessionsOnThisComputer);
             Assert.False(open.IsCompleted);
-            Assert.NotSame(imported, vm.SelectedLoggingSession);
+            Assert.NotSame(imported, vm.LoggedData.SelectedLoggingSession);
 
-            vm.IsLoggedDataBusy = false;
+            vm.LoggedData.IsLoggedDataBusy = false;
             await open.WaitAsync(Timeout);
 
-            Assert.Same(imported, vm.SelectedLoggingSession);
+            Assert.Same(imported, vm.LoggedData.SelectedLoggingSession);
         }
         finally
         {
-            vm.LoggingSessions.Remove(imported);
+            vm.LoggedData.LoggingSessions.Remove(imported);
         }
     }
 
@@ -63,18 +63,18 @@ public sealed class OpenImportedSessionTests
         var vm = new DaqifiViewModel(new NullDialogService());
         var imported = new LoggingSession(91_215, "SD Import - log_20261217_185744");
         var reused = new LoggingSession(91_215, "Session_91215");
-        vm.LoggingSessions.Add(reused);
+        vm.LoggedData.LoggingSessions.Add(reused);
         try
         {
             await vm.OpenImportedSessionAsync(imported).WaitAsync(Timeout);
 
-            Assert.NotSame(reused, vm.SelectedLoggingSession);
-            Assert.NotSame(imported, vm.SelectedLoggingSession);
+            Assert.NotSame(reused, vm.LoggedData.SelectedLoggingSession);
+            Assert.NotSame(imported, vm.LoggedData.SelectedLoggingSession);
             Assert.Equal(DaqifiViewModel.LoggedDataTabIndex, vm.SelectedIndex);
         }
         finally
         {
-            vm.LoggingSessions.Remove(reused);
+            vm.LoggedData.LoggingSessions.Remove(reused);
         }
     }
     #endregion
@@ -106,6 +106,55 @@ public sealed class OpenImportedSessionTests
 
         Assert.False(appLogs.IsViewerOpen);
         Assert.Equal(LoggedSessionsMobileViewModel.ImportedSessionGone, appLogs.StatusMessage);
+    }
+
+    /// <summary>The user left the page while the list was read again: nothing opens behind the page that shows.</summary>
+    [Fact]
+    public async Task The_phone_opens_nothing_on_a_page_that_the_user_left()
+    {
+        var imported = new LoggingSession(7, "SD Import - log_20261217_185744");
+        var appLogs = await LoadedAppLogs(() => [imported]);
+
+        await appLogs.OpenImportedSessionAsync(imported, static () => false).WaitAsync(Timeout);
+
+        Assert.False(appLogs.IsViewerOpen);
+        Assert.NotEqual(LoggedSessionsMobileViewModel.ImportedSessionGone, appLogs.StatusMessage);
+    }
+
+    /// <summary>
+    /// The import ended while an export or a share still ran on IN THIS APP, and that holds the list.
+    /// Open session waits for it, as on the desktop, reads the list with the new session and goes on.
+    /// Before, it said that the session was gone, and the list stayed without it.
+    /// </summary>
+    [Fact]
+    public async Task The_phone_waits_for_a_running_export_before_it_opens_the_session()
+    {
+        var imported = new LoggingSession(7, "SD Import - log_20261217_185744");
+        LoggingSession[] stored = [];
+        var appLogs = await LoadedAppLogs(() => stored);
+        stored = [imported];
+        appLogs.IsBusy = true;
+        LoggingSession? listedAtTheEnd = null;
+        var isShown = true;
+
+        var open = appLogs.OpenImportedSessionAsync(imported, () =>
+        {
+            // This check comes after the read of the list.
+            listedAtTheEnd = appLogs.FindListed(imported);
+            return isShown;
+        });
+
+        Assert.NotEqual(LoggedSessionsMobileViewModel.ImportedSessionGone, appLogs.StatusMessage);
+        Assert.False(open.IsCompleted, "Open session did not wait for the export");
+
+        // The real viewer needs a dispatcher, so the test stops before it.
+        isShown = false;
+        appLogs.StatusMessage = "Exported 1 session to log.csv.";
+        appLogs.IsBusy = false;
+        await open.WaitAsync(Timeout);
+
+        Assert.Same(imported, listedAtTheEnd);
+        Assert.Equal("Exported 1 session to log.csv.", appLogs.StatusMessage);
     }
 
     /// <summary>A deleted import with no replacement opens no empty plot either.</summary>
@@ -157,12 +206,7 @@ public sealed class OpenImportedSessionTests
     private static async Task<LoggedSessionsMobileViewModel> LoadedAppLogs(Func<IReadOnlyList<LoggingSession>> snapshot)
     {
         var appLogs = new LoggedSessionsMobileViewModel(snapshot, action => { action(); return Task.CompletedTask; });
-        var deadline = DateTime.UtcNow + Timeout;
-        while (!appLogs.Loaded || appLogs.IsBusy)
-        {
-            Assert.True(DateTime.UtcNow < deadline, "the APP LOGS load never finished");
-            await Task.Delay(10);
-        }
+        await Eventually.True(() => appLogs.Loaded && !appLogs.IsBusy);
 
         return appLogs;
     }

@@ -9,6 +9,9 @@ namespace Daqifi.Desktop.Logger;
 /// </summary>
 internal sealed class LoggedPlotGaps
 {
+    /// <summary>How many steps set the observed period.</summary>
+    private const int OBSERVED_STEPS = 257;
+
     private readonly Dictionary<(string, string), List<double>> _breaks = [];
 
     internal static LoggedPlotGaps Find(
@@ -55,7 +58,7 @@ internal sealed class LoggedPlotGaps
     /// </summary>
     private static double ObservedPeriod(List<DataPoint> samples, SessionDataRepository.SeekCoverage? coverage)
     {
-        Span<double> steps = stackalloc double[257];
+        Span<double> steps = stackalloc double[OBSERVED_STEPS];
         var count = 0;
         var unreadIndex = 0;
         for (var i = 1; i < samples.Count && count < steps.Length; i++)
@@ -68,9 +71,52 @@ internal sealed class LoggedPlotGaps
             }
         }
 
-        if (count < 3) { return 0; }
-        steps[..count].Sort();
-        return steps[(count - 1) / 2];
+        return MedianStep(steps[..count]);
+    }
+
+    /// <summary>The median, or 0 for fewer than three steps. Sorts <paramref name="steps"/>.</summary>
+    private static double MedianStep(Span<double> steps)
+    {
+        if (steps.Length < 3) { return 0; }
+        steps.Sort();
+        return steps[(steps.Length - 1) / 2];
+    }
+
+    /// <summary>Finds the gaps of one channel, by the rules of <see cref="Find"/>, while every sample of it
+    /// is read in time order. So the samples do not have to be in memory.</summary>
+    internal sealed class Finder(int hz)
+    {
+        private readonly double[] _steps = new double[OBSERVED_STEPS];
+        private readonly List<(double At, double Step)> _breaks = [];
+        private double _threshold = TimestampGapDetector.DefaultGapThresholdMultiplier * 1000.0 / hz;
+        private int _count;
+
+        internal void Add(double left, double right)
+        {
+            var step = right - left;
+            if (step <= 0) { return; }
+
+            if (step > _threshold) { _breaks.Add((right, step)); }
+            if (_count < _steps.Length)
+            {
+                _steps[_count++] = step;
+                if (_count == _steps.Length) { UseObservedPeriod(); }
+            }
+        }
+
+        /// <summary>Stores the gaps in <paramref name="gaps"/>. Call it once, after the last sample.</summary>
+        internal void Finish(LoggedPlotGaps gaps, (string deviceSerial, string channelName) key)
+        {
+            if (_count < _steps.Length) { UseObservedPeriod(); }
+            if (_breaks.Count > 0) { gaps._breaks[key] = _breaks.ConvertAll(gap => gap.At); }
+        }
+
+        private void UseObservedPeriod()
+        {
+            _threshold = Math.Max(_threshold,
+                TimestampGapDetector.DefaultGapThresholdMultiplier * MedianStep(_steps.AsSpan(0, _count)));
+            _breaks.RemoveAll(gap => gap.Step <= _threshold);
+        }
     }
 
     /// <summary>Insert OxyPlot's line breaks only in the final display list. Even when min/max

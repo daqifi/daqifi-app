@@ -78,8 +78,8 @@ public class ReleaseNotesLinkTests
 
     /// <summary>
     /// The flyout opens a link in one place, behind the scheme check, so every link wired to its
-    /// handler gets that check. It opens it through <c>ExternalLaunch</c>, so the browser does not
-    /// keep the install folder open (#1165).
+    /// handler gets that check. It opens it through <c>WebLink</c>, which tells the user when the
+    /// browser does not open (#1417).
     /// </summary>
     [Fact]
     public void The_flyouts_handler_starts_the_browser_only_behind_the_scheme_check()
@@ -87,7 +87,7 @@ public class ReleaseNotesLinkTests
         var source = BindingFacts.Source(Flyout);
 
         Assert.Equal(0, Count(source, "Process.Start("));
-        Assert.Equal(1, Count(source, "ExternalLaunch.OpenUri"));
-        Assert.Contains("Navigate((sender as Control)?.Tag);", source, StringComparison.Ordinal);
+        Assert.Equal(1, Count(source, "WebLink.OpenAsync"));
+        Assert.Contains("Navigate(link?.Tag, address => _ = WebLink.OpenAsync(address, link));", source, StringComparison.Ordinal);
     }
 }

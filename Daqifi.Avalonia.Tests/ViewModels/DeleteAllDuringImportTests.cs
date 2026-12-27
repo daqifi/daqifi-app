@@ -3,7 +3,6 @@ using Daqifi.Desktop.DialogService;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
-using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
@@ -192,7 +191,7 @@ public class DeleteAllDuringImportTests
 
         public LoggingSession SelectedLoggingSession { set { } }
 
-        public int? DisplayedSessionId => null;
+        public LoggingSession? DisplayedSession => null;
 
         public bool IsLoggingSessionSettingsOpen { set { } }
 
@@ -275,14 +274,14 @@ public sealed class DeleteAllImportHostTests : IDisposable
         var started = false;
         var import = Import(() => { started = true; return Manager(); });
 
-        using (var purge = ((ILoggingSessionListHost)viewModel).SessionStore.TryBeginPurge())
+        using (var purge = ((ILoggingSessionListHost)viewModel.LoggedData).SessionStore.TryBeginPurge())
         {
             Assert.NotNull(purge);
-            await viewModel.ImportPreviousSessionsAsync(import);
+            await viewModel.PreviousVersionImportOffer.ImportAsync(import);
         }
 
         Assert.False(started);
-        Assert.False(viewModel.IsImportingPreviousSessions);
+        Assert.False(viewModel.PreviousVersionImportOffer.IsImporting);
         var offer = Assert.Single(viewModel.NotificationList);
         Assert.Equal(SessionStoreGate.WaitForDeleteAll, offer.Message);
         Assert.Equal("Import", offer.ActionText);
@@ -292,7 +291,7 @@ public sealed class DeleteAllImportHostTests : IDisposable
     public async Task TheEarlierVersionImport_HoldsTheStoreWhileItRuns_SoDeleteAllCannotClaimIt()
     {
         var viewModel = NewViewModel();
-        var store = ((ILoggingSessionListHost)viewModel).SessionStore;
+        var store = ((ILoggingSessionListHost)viewModel.LoggedData).SessionStore;
         var purgeDuringImport = "not tried";
         var import = Import(() =>
         {
@@ -301,7 +300,7 @@ public sealed class DeleteAllImportHostTests : IDisposable
             return Manager();
         });
 
-        await viewModel.ImportPreviousSessionsAsync(import);
+        await viewModel.PreviousVersionImportOffer.ImportAsync(import);
 
         Assert.Equal("refused", purgeDuringImport);
         using var after = store.TryBeginPurge();
@@ -324,10 +323,4 @@ public sealed class DeleteAllImportHostTests : IDisposable
 
     private LoggingManager Manager() =>
         new(new UnusedContextFactory(), Path.Combine(Current, PreviousSettingsImport.ProfilesFileName));
-
-    private sealed class UnusedContextFactory : IDbContextFactory<LoggingContext>
-    {
-        public LoggingContext CreateDbContext() =>
-            throw new InvalidOperationException("Profile persistence must not touch the database.");
-    }
 }

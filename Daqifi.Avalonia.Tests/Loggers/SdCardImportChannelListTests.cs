@@ -1,5 +1,4 @@
 using System.Data.Common;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Logger;
@@ -185,6 +184,7 @@ public sealed class SdCardImportChannelListTests : IDisposable
                 AnalogValues = [.. channels.Select(k => (i % 100) * 0.01 + k)],
                 AnalogChannelNumbers = channels,
                 DigitalData = digital(i),
+                HasDigitalData = true,
                 AnalogTimestamps = null,
                 SourceAnalogValueUnit = SdCardAnalogValueUnit.Volts,
             };
@@ -202,9 +202,6 @@ public sealed class SdCardImportChannelListTests : IDisposable
     {
         var contexts = new CountingContexts(DatabasePath);
         using var logger = new DatabaseLogger(contexts);
-        typeof(DatabaseLogger)
-            .GetField("_marshalToUiThread", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(logger, (Action<Action>)(action => action()));
         logger.DisplayLoggingSession(session);
         Assert.Equal(AnalogChannels, logger.PlotModel.Series.Count);
         return contexts.Instructions;

@@ -6,7 +6,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Xml;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Channel;
@@ -76,7 +75,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     [ObservableProperty] private Profile? _selectedProfile;
 
     // Downstream-only: no upstream counterpart.
-    partial void OnSelectedProfileChanged(Profile? value) => RaiseEditCeilings();
+    partial void OnSelectedProfileChanged(Profile? value) => UpdateEditFromConnectedDevices();
 
     /// <summary>Mirrors <see cref="LoggingManager.Active"/> to drive the locked-out UI state.</summary>
     [ObservableProperty] private bool _isLoggingActive;
@@ -112,15 +111,16 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
     /// <summary>
     /// Sampling frequency (Hz) of the new-profile form: its FREQ box, and the slider at the nearest
-    /// stop. Held to 1 Hz .. <see cref="NewProfileMaxFrequency"/>; a held value is announced, so
-    /// the box shows the rate the form keeps, not the number that was typed (issue #798).
+    /// stop. Held to <see cref="NewProfileMaxFrequency"/>; a number below 1 Hz is refused. When the
+    /// user leaves the box, it shows the rate the form keeps, not the number that was typed (issue
+    /// #798, <see cref="Daqifi.Avalonia.Views.KeptNumber"/>).
     /// </summary>
     public int NewProfileFrequency
     {
         get => _newProfileFrequency;
         set
         {
-            var held = Math.Clamp(value, 1, NewProfileMaxFrequency);
+            var held = value < 1 ? _newProfileFrequency : Math.Min(value, NewProfileMaxFrequency);
             if (!SetProperty(ref _newProfileFrequency, held))
             {
                 OnPropertyChanged();
@@ -183,6 +183,23 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.HasDrawerError
     public bool HasDrawerError => !string.IsNullOrEmpty(DrawerError);
+
+    /// <summary>
+    /// The answer to a tap is at the top of the drawer: its error, or the profile it shows now. Both
+    /// heads scroll there, because the buttons are at the end of the same page. An event, because the
+    /// same refusal again, or EDIT on the open profile again, changes no property.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public event Action? DrawerTopRequested;
+
+    /// <summary>
+    /// Raised before the drawer's values are read: a save, an activation, or the end of an edit. A rate
+    /// box writes its number when it loses the focus, and Escape, a click on the scrim, Back on the phone
+    /// and a press from a screen reader do not take the focus from it. The view writes that number now
+    /// (<see cref="Daqifi.Avalonia.Views.KeptNumber.Write"/>), or it would be lost.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    public event Action? DrawerValuesNeeded;
 
     /// <summary>True when <see cref="Notice"/> has something to say.</summary>
     // Downstream-only: no upstream counterpart.
@@ -261,7 +278,8 @@ public partial class ProfilesPaneViewModel : ObservableObject
             : $"serial number {DeviceSerials.ToDisplay(pd.DeviceSerialNo)}";
         // The device by the label the profile list shows (ProfileDevice.DeviceLabel, issue #816), not
         // the raw stored name ("Nq1" or a WiFi host name).
-        var hasName = !string.IsNullOrWhiteSpace(pd.DeviceName) || !string.IsNullOrWhiteSpace(pd.DevicePartName);
+        var hasName = !string.IsNullOrWhiteSpace(pd.FriendlyName)
+            || !string.IsNullOrWhiteSpace(pd.DeviceName) || !string.IsNullOrWhiteSpace(pd.DevicePartName);
         var device = hasName ? $"\"{pd.DeviceLabel}\" ({identifier})" : identifier;
         return $"This profile is for the device {device}, which is not connected. " +
                "The profile does not change a different device. Connect that device, or save the profile again from the connected device.";
@@ -459,15 +477,8 @@ public partial class ProfilesPaneViewModel : ObservableObject
         }
     }
 
-    /// <summary>
-    /// Runs an action on the UI thread: inline when already there, else posted. A test runs it
-    /// inline, because the test project pumps no dispatcher (as <c>ChannelsPaneViewModel</c> does).
-    /// </summary>
-    internal Action<Action> MarshalToUiThread { get; set; } = static action =>
-    {
-        if (Dispatcher.UIThread.CheckAccess()) action();
-        else Dispatcher.UIThread.Post(action);
-    };
+    /// <summary>How the pane reaches the UI thread, which owns the list of the new-profile form.</summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
 
     /// <summary>
     /// A device connected or disconnected. The device list can change off the UI thread (the
@@ -477,10 +488,10 @@ public partial class ProfilesPaneViewModel : ObservableObject
     private void OnConnectionManagerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(ConnectionManager.ConnectedDevices))
-            MarshalToUiThread(() =>
+            UiThread.RunOrPost(() =>
             {
                 ReconcileNewDeviceItems();
-                RaiseEditCeilings();
+                UpdateEditFromConnectedDevices();
             });
     }
 
@@ -491,13 +502,20 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// from a 22000 Hz board kept 1000 when 22000 was typed. The ceiling only rises; a rate above
     /// what a board can run is clamped when the profile is applied. Runs when the drawer gets a
     /// profile (EDIT, DUPLICATE, an activation refusal) and when a board connects.
+    /// <para>
+    /// An entry also takes the name its own board has now (#1415): the owner can name the board after
+    /// the profile was saved, and an older profile holds no name.
+    /// </para>
     /// </summary>
     // Downstream-only: no upstream counterpart.
-    private void RaiseEditCeilings()
+    private void UpdateEditFromConnectedDevices()
     {
         if (SelectedProfile is not { } profile) return;
         foreach (var (entry, device) in MatchProfileToConnected(profile))
+        {
             entry.RaiseMaxSamplingFrequency(device.MaxStreamingFrequency);
+            if (IsSavedDevice(entry, device)) entry.FriendlyName = device.FriendlyName;
+        }
     }
 
     /// <summary>
@@ -611,13 +629,14 @@ public partial class ProfilesPaneViewModel : ObservableObject
         // one being edited. Save that one first, and keep it open when the write fails (#541).
         if (!ReferenceEquals(profile, SelectedProfile) && SaveOpenEdit() is { } unsaved)
         {
-            DrawerError = unsaved;
+            ShowDrawerError(unsaved);
             return;
         }
         DrawerError = ProfileRecoveryNotice();
         SelectedProfile = profile;
         IsNewProfile = false;
         IsDrawerOpen = true;
+        DrawerTopRequested?.Invoke();
     }
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.OpenNewDrawer
@@ -630,7 +649,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         }
         if (SaveOpenEdit() is { } unsaved)
         {
-            DrawerError = unsaved;
+            ShowDrawerError(unsaved);
             return;
         }
         DrawerError = ProfileRecoveryNotice();
@@ -650,6 +669,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         RefreshCanSaveNewProfile();
 
         IsDrawerOpen = true;
+        DrawerTopRequested?.Invoke();
     }
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.CloseDrawer
@@ -660,7 +680,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         // drawer stays open with the reason, and the close button retries.
         if (SaveOpenEdit() is { } unsaved)
         {
-            DrawerError = unsaved;
+            ShowDrawerError(unsaved);
             return;
         }
 
@@ -684,6 +704,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     // Downstream-only: extracted from CloseDrawer.
     private string? SaveOpenEdit()
     {
+        DrawerValuesNeeded?.Invoke();
         if (IsNewProfile || SelectedProfile == null) return null;
         return ProfileNameProblem(SelectedProfile.Name)
                ?? (_writeProfile(SelectedProfile) ? null : ProfileWriteFailureMessage("save your changes to this profile"));
@@ -695,6 +716,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     private async Task ActivateProfile(Profile? profile)
     {
         if (profile == null) return;
+        DrawerValuesNeeded?.Invoke();
         Notice = string.Empty;
 
         if (RefusedWhileLogging()) return;
@@ -735,11 +757,13 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
         // Case 2 (post-confirm) and Case 3 (no profile active): activate the new one.
         DrawerError = string.Empty;
+        string? notApplied = null;
         ChangeDevices(() =>
         {
             if (anyActive != null) DeactivateProfile(anyActive);
-            ApplyProfileToDevices(profile, newMatches);
+            notApplied = ApplyProfileToDevices(profile, newMatches);
         });
+        if (notApplied != null) ShowError(profile, notApplied);
     }
 
     /// <summary>
@@ -785,7 +809,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         {
             _logger.AddBreadcrumb("profile", "Blocked activate while a stream starts");
             Notice = StreamStartingNotice;
-            if (IsDrawerOpen) DrawerError = StreamStartingNotice;
+            if (IsDrawerOpen) ShowDrawerError(StreamStartingNotice);
             return true;
         }
 
@@ -793,7 +817,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
         _logger.AddBreadcrumb("profile", "Blocked activate while logging active");
         Notice = LoggingActiveNotice;
-        if (IsDrawerOpen) DrawerError = LoggingActiveNotice;
+        if (IsDrawerOpen) ShowDrawerError(LoggingActiveNotice);
         return true;
     }
 
@@ -942,11 +966,12 @@ public partial class ProfilesPaneViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Apply the channel + frequency intent of a profile to its matched devices: clear each device
-    /// with <see cref="ClearDevice"/>, then set the streaming frequency, add the profile's active
-    /// channels and subscribe them. Records the devices in <see cref="Profile.ActivatedDevices"/>
-    /// and flips <see cref="Profile.IsProfileActive"/> last.
+    /// Apply a profile to its matched devices: clear each device with <see cref="ClearDevice"/>, give
+    /// the profile's channels the name, scaling and colour it holds (#999), then set the streaming
+    /// frequency, add the channels and subscribe them. Records the devices in
+    /// <see cref="Profile.ActivatedDevices"/> and flips <see cref="Profile.IsProfileActive"/> last.
     /// </summary>
+    /// <returns>What could not be applied, for the drawer, or <see langword="null"/>.</returns>
     /// <remarks>
     /// Activation clears first because a profile is the device's whole channel set, not an
     /// addition to it (#520). <see cref="AbstractStreamingDevice.AddChannels"/> writes the ADC
@@ -955,33 +980,82 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// on before stayed active and subscribed in the app.
     /// </remarks>
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.ApplyProfileToDevices
-    private void ApplyProfileToDevices(Profile profile, Dictionary<ProfileDevice, IStreamingDevice> matches)
+    private string? ApplyProfileToDevices(Profile profile, Dictionary<ProfileDevice, IStreamingDevice> matches)
     {
-        var applied = matches.Select(m => Apply(m.Value, m.Key.SamplingFrequency, ResolveChannels(m.Key, m.Value))).ToList();
+        // Resolved before any name changes: an older entry finds its channel by the name.
+        var resolved = matches
+            .Select(m => (Entry: m.Key, Device: m.Value, Channels: ResolveChannels(m.Key, m.Value)))
+            .ToList();
+
+        var applied = resolved
+            .Select(r => Apply(r.Device, r.Entry.SamplingFrequency, r.Channels.Select(c => (c.Channel, c.Entry.Settings)).ToList()))
+            .ToList();
 
         profile.ActivatedDevices.Clear();
         profile.ActivatedDevices.AddRange(applied);
         profile.IsProfileActive = true;
         _logger.AddBreadcrumb("profile", $"Profile activated: {profile.Name}");
+
+        return NotAppliedMessage(profile.Name, resolved
+            .SelectMany(r => r.Entry.Channels.Where(e => e.IsChannelActive).Select(entry => (
+                Entry: entry,
+                Label: resolved.Count == 1 ? entry.Name : $"{entry.Name} ({r.Device.DeviceDisplayName})",
+                Channel: (IChannel?)r.Channels.FirstOrDefault(c => ReferenceEquals(c.Entry, entry)).Channel))));
     }
 
     /// <summary>
-    /// Clear the device, set the rate, add and subscribe the channels, and say what was applied.
+    /// What the drawer says when a profile is on but the app could not apply all of it (#999): a
+    /// channel that the device does not have, a scale expression that the app refuses, or a colour
+    /// that is not a colour. One line for each problem, with its channels. The rest of the profile
+    /// is applied. <see langword="null"/> when all of it is.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private static string? NotAppliedMessage(
+        string profileName, IEnumerable<(ProfileChannel Entry, string Label, IChannel? Channel)> channels)
+    {
+        var all = channels.ToList();
+        string[] problems =
+        [
+            Line("Not on the device", c => c.Channel == null),
+            Line("Raw values, bad scale expression",
+                c => c.Entry.Settings != null && c.Channel is { ShowsScaleExpressionError: true }),
+            Line("Default colour, bad colour in the profile",
+                c => c.Channel != null && c.Entry.Settings?.Color is { } color && !global::Avalonia.Media.Color.TryParse(color, out _)),
+        ];
+        problems = [.. problems.Where(line => line.Length > 0)];
+        return problems.Length == 0
+            ? null
+            : string.Join('\n', [$"'{profileName}' is active, but the app could not apply all of it.", .. problems]);
+
+        string Line(string problem, Func<(ProfileChannel Entry, string Label, IChannel? Channel), bool> hasProblem)
+        {
+            var labels = all.Where(hasProblem).Select(c => c.Label).ToList();
+            return labels.Count == 0 ? string.Empty : $"• {problem}: {string.Join(", ", labels)}";
+        }
+    }
+
+    /// <summary>
+    /// Clear the device, give the channels their settings, set the rate, add and subscribe the
+    /// channels, and say what was applied. A channel with no settings keeps those it has. The
+    /// settings change while every channel is off, so no value mixes two scalings.
     /// </summary>
     // Downstream-only: extracted from ApplyProfileToDevices so a reconnect can apply one device again.
-    private static ActivatedDevice Apply(IStreamingDevice device, int rate, List<IChannel> channels)
+    private static ActivatedDevice Apply(
+        IStreamingDevice device, int rate, List<(IChannel Channel, ChannelUserSettings? Settings)> given)
     {
+        var channels = given.Select(g => g.Channel).ToList();
         ClearDevice(device);
+        ConnectionManager.Instance.GiveChannelSettings(given);
         device.StreamingFrequency = rate;
         device.AddChannels(channels);
         foreach (var ch in channels) LoggingManager.Instance.Subscribe(ch);
-        return new ActivatedDevice(device, rate, channels.Select(c => (c.TypeString, c.Index)).ToList());
+        return new ActivatedDevice(device, rate, given.Select(g => (g.Channel.TypeString, g.Channel.Index, g.Settings)).ToList());
     }
 
     /// <summary>
     /// Apply each active profile again to a board that its activation configured and that has
     /// connected again (<see cref="IsSameBoard"/>): the same rate and the same inputs, by channel
-    /// type and input number. The new device object replaces the old one in
+    /// type and input number, and for a board with no serial number their settings (#999). The new device object replaces the old one in
     /// <see cref="Profile.ActivatedDevices"/>. The active flag does not change (#829).
     /// </summary>
     /// <remarks>
@@ -1007,9 +1081,14 @@ public partial class ProfilesPaneViewModel : ObservableObject
                 if (profile.ActivatedDevices.Any(a => ReferenceEquals(a.Device, device))) continue;
                 if (profile.ActivatedDevices.FirstOrDefault(a => IsSameBoard(a.Device, device)) is not { } previous) continue;
 
+                // The connect gave a board with a serial number its last settings back, and the user
+                // can have changed them since the activation. A board without one has the defaults.
+                var remembered = !string.IsNullOrWhiteSpace(device.DeviceSerialNo);
                 var channels = previous.Inputs
-                    .Select(input => device.DataChannels.FirstOrDefault(c => c.TypeString == input.Type && c.Index == input.Index))
-                    .OfType<IChannel>()
+                    .SelectMany(input => device.DataChannels
+                        .Where(c => c.TypeString == input.Type && c.Index == input.Index)
+                        .Take(1)
+                        .Select(c => (c, remembered ? null : input.Settings)))
                     .ToList();
                 if (channels.Count != previous.Inputs.Count)
                 {
@@ -1085,7 +1164,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         device.RemoveAllChannels();
     }
 
-    /// <summary>The connected device's channels that a profile entry switches on.</summary>
+    /// <summary>The connected device's channels that a profile entry switches on, each with its entry.</summary>
     /// <remarks>
     /// An entry that holds the input number it captured resolves by type and input number: the name
     /// is a label, and two channels can share one, so by name a profile that captured only the
@@ -1095,16 +1174,16 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// <see cref="AmbiguousOlderEntry"/> refuses the case where a name alone cannot say which.
     /// </remarks>
     // Downstream-only: extracted from ApplyProfileToDevices so activation can check it first.
-    private static List<IChannel> ResolveChannels(ProfileDevice pd, IStreamingDevice device)
+    private static List<(ProfileChannel Entry, IChannel Channel)> ResolveChannels(ProfileDevice pd, IStreamingDevice device)
     {
-        var resolved = new List<IChannel>();
+        var resolved = new List<(ProfileChannel Entry, IChannel Channel)>();
         foreach (var entry in pd.Channels.Where(c => c.IsChannelActive))
         {
             var channel = device.DataChannels.FirstOrDefault(x =>
                 x.TypeString == entry.Type.Trim()
                 && (entry.Index is int index ? x.Index == index : x.Name == entry.Name.Trim())
-                && !resolved.Contains(x));
-            if (channel != null) resolved.Add(channel);
+                && resolved.All(r => !ReferenceEquals(r.Channel, x)));
+            if (channel != null) resolved.Add((entry, channel));
         }
 
         return resolved;
@@ -1135,7 +1214,15 @@ public partial class ProfilesPaneViewModel : ObservableObject
         SelectedProfile = profile;
         IsNewProfile = false;
         IsDrawerOpen = true;
+        ShowDrawerError(message);
+    }
+
+    /// <summary>Shows a refusal in the open drawer.</summary>
+    // Downstream-only: no upstream counterpart.
+    private void ShowDrawerError(string message)
+    {
         DrawerError = message;
+        DrawerTopRequested?.Invoke();
     }
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.DeleteProfile
@@ -1161,7 +1248,16 @@ public partial class ProfilesPaneViewModel : ObservableObject
         SelectedProfile = null;
         CloseDrawer();
 
-        if (!LoggingManager.Instance.UnsubscribeProfile(profile))
+        // The delete also empties the channel list, but the channels that the user turned on by hand
+        // stay on at the board. Put them back, or the next recording does not have them.
+        var turnedOn = LoggingManager.Instance.SubscribedChannels;
+        var deleted = LoggingManager.Instance.UnsubscribeProfile(profile);
+        foreach (var channel in turnedOn)
+        {
+            LoggingManager.Instance.Subscribe(channel);
+        }
+
+        if (!deleted)
         {
             ShowError(profile, ProfileWriteFailureMessage("delete this profile"));
         }
@@ -1181,14 +1277,14 @@ public partial class ProfilesPaneViewModel : ObservableObject
     {
         if (LoggingManager.Instance.Active)
         {
-            DrawerError = "Cannot delete a profile while logging is active.";
+            ShowDrawerError("Cannot delete a profile while logging is active.");
             return true;
         }
 
         var active = profile.IsProfileActive ? profile : Profiles.FirstOrDefault(p => p.IsProfileActive);
         if (active == null) return false;
 
-        DrawerError = DeleteWhileActiveMessage(profile, active);
+        ShowDrawerError(DeleteWhileActiveMessage(profile, active));
         return true;
     }
 
@@ -1212,7 +1308,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         // The drawer shows the copy next, so save an edit open on the original first (#541).
         if (SaveOpenEdit() is { } unsaved)
         {
-            DrawerError = unsaved;
+            ShowDrawerError(unsaved);
             return;
         }
 
@@ -1225,6 +1321,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
             {
                 DeviceName = pd.DeviceName,
                 DevicePartName = pd.DevicePartName,
+                FriendlyName = pd.FriendlyName,
                 DeviceSerialNo = pd.DeviceSerialNo,
                 InvalidSerialHex = pd.InvalidSerialHex,
                 MacAddress = pd.MacAddress,
@@ -1236,13 +1333,14 @@ public partial class ProfilesPaneViewModel : ObservableObject
                     Type = c.Type,
                     IsChannelActive = c.IsChannelActive,
                     Index = c.Index,
+                    Settings = c.Settings,
                 }).ToList(),
             })),
         };
 
         if (!LoggingManager.Instance.SubscribeProfile(copy))
         {
-            DrawerError = ProfileWriteFailureMessage("save the copy of this profile");
+            ShowDrawerError(ProfileWriteFailureMessage("save the copy of this profile"));
             return;
         }
 
@@ -1250,6 +1348,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         SelectedProfile = copy;
         IsNewProfile = false;
         IsDrawerOpen = true;
+        DrawerTopRequested?.Invoke();
     }
 
     /// <summary>
@@ -1269,10 +1368,11 @@ public partial class ProfilesPaneViewModel : ObservableObject
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.SaveNewProfile
     private void SaveNewProfile()
     {
+        DrawerValuesNeeded?.Invoke();
         if (!CanSaveNewProfile()) return;
         if (ProfileNameProblem(NewProfileName) is { } nameProblem)
         {
-            DrawerError = nameProblem;
+            ShowDrawerError(nameProblem);
             return;
         }
 
@@ -1292,35 +1392,37 @@ public partial class ProfilesPaneViewModel : ObservableObject
             {
                 DeviceName = device.Name,
                 DevicePartName = device.DevicePartNumber,
+                FriendlyName = device.FriendlyName,
                 DeviceSerialNo = device.DeviceSerialNo,
                 MacAddress = device.MacAddress,
                 SamplingFrequency = NewProfileFrequency,
                 Channels = [],
             };
 
-            foreach (var channelItem in deviceItem.ChannelItems.Where(c => c.IsSelected))
-            {
-                pd.Channels.Add(new ProfileChannel
-                {
-                    Name = channelItem.Channel.Name,
-                    Type = channelItem.Channel.TypeString,
-                    Index = channelItem.Channel.Index,
-                    IsChannelActive = true,
-                    SerialNo = channelItem.Channel.DeviceSerialNo,
-                });
-            }
-
+            pd.Channels.AddRange(deviceItem.ChannelItems.Where(c => c.IsSelected).Select(c => Capture(c.Channel)));
             profile.Devices.Add(pd);
         }
 
         if (!LoggingManager.Instance.SubscribeProfile(profile))
         {
-            DrawerError = ProfileWriteFailureMessage("save this profile");
+            ShowDrawerError(ProfileWriteFailureMessage("save this profile"));
             return;
         }
 
         CloseDrawer();
     }
+
+    /// <summary>The profile entry that switches a channel on with the settings it has now (#999).</summary>
+    // Downstream-only: extracted from SaveNewProfile and SaveCurrentSettings.
+    private static ProfileChannel Capture(IChannel channel) => new()
+    {
+        Name = channel.Name,
+        Type = channel.TypeString,
+        Index = channel.Index,
+        IsChannelActive = true,
+        SerialNo = channel.DeviceSerialNo,
+        Settings = ConnectionManager.AllChannelSettingsOf(channel),
+    };
 
     // @port: Daqifi.Desktop.ViewModels.ProfilesPaneViewModel.SaveCurrentSettings
     private void SaveCurrentSettings()
@@ -1328,7 +1430,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         var connected = ConnectionManager.Instance.ConnectedDevices.ToList();
         if (connected.Count == 0)
         {
-            DrawerError = "No devices connected.";
+            ShowDrawerError("No devices connected.");
             return;
         }
 
@@ -1338,14 +1440,14 @@ public partial class ProfilesPaneViewModel : ObservableObject
             : NewProfileName.Trim();
         if (ProfileNameProblem(name) is { } nameProblem)
         {
-            DrawerError = nameProblem;
+            ShowDrawerError(nameProblem);
             return;
         }
         // A capture with no channel on saved a profile that only switched channels off (#1002). A
         // device with every channel off is still captured when another device has one on (#530).
         if (!connected.Any(d => d.DataChannels.Any(c => c.IsActive)))
         {
-            DrawerError = NothingToCaptureMessage;
+            ShowDrawerError(NothingToCaptureMessage);
             return;
         }
 
@@ -1364,19 +1466,13 @@ public partial class ProfilesPaneViewModel : ObservableObject
             {
                 DeviceName = device.Name,
                 DevicePartName = device.DevicePartNumber,
+                FriendlyName = device.FriendlyName,
                 DeviceSerialNo = device.DeviceSerialNo,
                 MacAddress = device.MacAddress,
                 SamplingFrequency = device.StreamingFrequency,
                 Channels = ChannelOrder.ByHardwarePlace(device.DataChannels.ToList())
                     .Where(c => c.IsActive)
-                    .Select(c => new ProfileChannel
-                    {
-                        Name = c.Name,
-                        Type = c.TypeString,
-                        Index = c.Index,
-                        IsChannelActive = true,
-                        SerialNo = c.DeviceSerialNo,
-                    })
+                    .Select(Capture)
                     .ToList(),
             };
             profile.Devices.Add(pd);
@@ -1384,7 +1480,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
 
         if (!LoggingManager.Instance.SubscribeProfile(profile))
         {
-            DrawerError = ProfileWriteFailureMessage("save this profile");
+            ShowDrawerError(ProfileWriteFailureMessage("save this profile"));
             return;
         }
 
@@ -1398,7 +1494,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// </summary>
     private static string ProfileWriteFailureMessage(string attempt) =>
         $"Could not {attempt} — the profiles file could not be written. " +
-        "Check that you have permission to write it and that the disk is not full, then try again.";
+        "Check that you have permission to write it and that the storage is not full, then try again.";
 
     /// <summary>
     /// What the app notification says when the pane closed on an edit it could not write. The

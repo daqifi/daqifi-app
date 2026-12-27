@@ -3,6 +3,7 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
+using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Channel;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using Daqifi.Core.Device.Network;
@@ -63,6 +64,22 @@ public interface IStreamingDevice : IDevice
     void StartSdCardLogging();
     // @port: Daqifi.Desktop.Device.IStreamingDevice.StopSdCardLogging
     void StopSdCardLogging();
+
+    /// <summary>
+    /// Asks the device for an answer after <see cref="StopSdCardLogging"/>, which only queues the
+    /// stop. True when the device answered and refused nothing, so the log on the card is closed; the
+    /// device does not say if a write to the file failed. False when that is not known. Never throws. Downstream addition (#1318).
+    /// </summary>
+    Task<bool> ConfirmSdCardLoggingStoppedAsync(CancellationToken cancellationToken) => Task.FromResult(false);
+
+    /// <summary>
+    /// After <see cref="ConfirmSdCardLoggingStoppedAsync"/>: asks the device if the log is, or can be,
+    /// shorter than the recording. The device ends a log by itself (a full card, or a card that failed
+    /// or was taken out), and another program that connects ends it too. Null when nothing shows that,
+    /// or when the device does not say. Never throws. Downstream addition.
+    /// </summary>
+    Task<ShortSdLog?> FindShortSdLogAsync(CancellationToken cancellationToken) => Task.FromResult<ShortSdLog?>(null);
+
     // @port: Daqifi.Desktop.Device.IStreamingDevice.RefreshSdCardFiles
     void RefreshSdCardFiles();
     // @port: Daqifi.Desktop.Device.IStreamingDevice.UpdateSdCardFiles
@@ -198,6 +215,11 @@ public interface IStreamingDevice : IDevice
     // @port: Daqifi.Desktop.Device.IStreamingDevice.SetFriendlyName
     void SetFriendlyName(string name);
 
+    /// <summary>
+    /// The channels of the device. Core changes them on its own thread, and other threads read them
+    /// with no lock. So a change assigns a new, complete list, and never changes the list in place.
+    /// Read the property once and use that list.
+    /// </summary>
     // @port: Daqifi.Desktop.Device.IStreamingDevice.DataChannels
     List<IChannel> DataChannels { get; set; }
 
@@ -297,6 +319,18 @@ public interface IStreamingDevice : IDevice
     Task UpdateNetworkConfiguration();
 
     /// <summary>
+    /// The WiFi settings that the device itself reports now, or <c>null</c> when they are not known.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="UpdateNetworkConfiguration"/> gets no answer: it completes also when the device
+    /// refuses the settings. Firmware 3.9.1 refuses an apply for up to 30 s after another one, and
+    /// keeps its old settings; its status reply gives the settings in use. Only a USB device can
+    /// answer: an apply ends a WiFi connection.
+    /// </remarks>
+    // Downstream-only: no upstream counterpart.
+    Task<ReportedNetworkSettings?> ReadNetworkSettingsAsync() => Task.FromResult<ReportedNetworkSettings?>(null);
+
+    /// <summary>
     /// What the device's WiFi is doing now, as last read by <see cref="RefreshWifiLinkStateAsync"/>,
     /// or <c>null</c> when that is not known (issue #775).
     /// </summary>
@@ -307,6 +341,13 @@ public interface IStreamingDevice : IDevice
     WifiLinkState? WifiLinkState => null;
 
     /// <summary>
+    /// True while an SD card file operation (list, download, delete) or the start of a stream or log
+    /// uses the connection. A read that can wait must wait then.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    bool IsConnectionBusy => false;
+
+    /// <summary>
     /// Reads <see cref="WifiLinkState"/> from the device again. It never throws for a device that
     /// cannot answer; the state then becomes <c>null</c>.
     /// </summary>
@@ -315,7 +356,7 @@ public interface IStreamingDevice : IDevice
 
     /// <summary>
     /// Whether Core lets SD file operations (list, download, delete) run over WiFi on this device:
-    /// Core's <c>DeviceFeature.SdFileTransferOverWifi</c>, which needs firmware newer than 3.9.1
+    /// Core's <c>DeviceFeature.SdFileTransferOverWifi</c>, which needs firmware newer than 3.10.0
     /// (daqifi-core#1101, app #857). Says nothing about USB, where they always run.
     /// </summary>
     /// <remarks>

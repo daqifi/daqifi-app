@@ -107,7 +107,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
     /// the buffer, and clear once that batch lands.
     /// </summary>
     [Fact]
-    public void Unsaved_samples_are_reported_until_they_land()
+    public async Task Unsaved_samples_are_reported_until_they_land()
     {
         using var writer = NewWriter();
         Assert.False(writer.HasUnsavedSamples);
@@ -116,8 +116,8 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
         writer.Add(Sample(1.5));
         Assert.True(writer.HasUnsavedSamples);
 
-        // Long enough for the consumer to take the sample and fail its commit at least once.
-        Thread.Sleep(600);
+        // A second attempt shows that the first one failed and that the consumer still holds the batch.
+        await Eventually.True(() => _contexts.CreateCount >= 2, "the failed batch was not retried");
         Assert.True(writer.HasUnsavedSamples);
 
         _contexts.FailCreates = false;
@@ -140,7 +140,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
     /// and this pins the outcome rather than the placement.</para>
     /// </summary>
     [Fact]
-    public void A_batch_whose_commit_fails_is_retried_and_lands_exactly_once()
+    public async Task A_batch_whose_commit_fails_is_retried_and_lands_exactly_once()
     {
         _contexts.FailCreates = true;
         using var writer = NewWriter();
@@ -151,9 +151,10 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
 
         // Drained out of the buffer and stranded in the consumer's own batch — invisible to the
         // buffer count, which is exactly why the writer tracks it separately.
-        Assert.True(
-            WaitUntil(() => writer.PendingRetryCount == 3, TimeSpan.FromSeconds(15)),
-            $"the failed batch was never retained (PendingRetryCount={writer.PendingRetryCount})");
+        await Eventually.True(
+            () => writer.PendingRetryCount == 3,
+            "the failed batch was never retained",
+            saw: () => writer.PendingRetryCount);
         Assert.Equal(0, CountSamples());
 
         _contexts.FailCreates = false;
@@ -182,15 +183,13 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
     /// whole timeout rather than returning on an empty buffer.</para>
     /// </summary>
     [Fact]
-    public void WaitForIdle_does_not_report_idle_while_a_failed_batch_is_stranded()
+    public async Task WaitForIdle_does_not_report_idle_while_a_failed_batch_is_stranded()
     {
         _contexts.FailCreates = true;
         using var writer = NewWriter();
 
         writer.Add(Sample(1));
-        Assert.True(
-            WaitUntil(() => writer.PendingRetryCount > 0, TimeSpan.FromSeconds(15)),
-            "the failed batch was never retained");
+        await Eventually.True(() => writer.PendingRetryCount > 0, "the failed batch was never retained");
 
         var stopwatch = Stopwatch.StartNew();
         var drained = writer.WaitForIdle(TimeSpan.FromMilliseconds(600));
@@ -218,7 +217,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
     /// not be.</para>
     /// </summary>
     [Fact]
-    public void WaitForIdle_overrides_the_retry_backoff_so_a_recovered_database_is_not_left_waiting()
+    public async Task WaitForIdle_overrides_the_retry_backoff_so_a_recovered_database_is_not_left_waiting()
     {
         _contexts.FailCreates = true;
         using var writer = NewWriter();
@@ -227,9 +226,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
 
         // Five failed attempts puts the cooldown at 16 polls (~1.6s), comfortably longer than
         // either measurement window below.
-        Assert.True(
-            WaitUntil(() => _contexts.CreateCount >= 5, TimeSpan.FromSeconds(20)),
-            $"the batch was not retried (attempts={_contexts.CreateCount})");
+        await Eventually.True(() => _contexts.CreateCount >= 5, "the batch was not retried", saw: () => _contexts.CreateCount);
 
         var beforeQuietWindow = _contexts.CreateCount;
         Thread.Sleep(1000);
@@ -258,16 +255,17 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
     /// healed first.</para>
     /// </summary>
     [Fact]
-    public void DiscardPendingBatch_drops_a_stranded_batch_so_a_purge_cannot_repopulate_the_database()
+    public async Task DiscardPendingBatch_drops_a_stranded_batch_so_a_purge_cannot_repopulate_the_database()
     {
         _contexts.FailCreates = true;
         using var writer = NewWriter();
 
         writer.Add(Sample(1));
         writer.Add(Sample(2));
-        Assert.True(
-            WaitUntil(() => writer.PendingRetryCount == 2, TimeSpan.FromSeconds(15)),
-            $"the failed batch was never retained (PendingRetryCount={writer.PendingRetryCount})");
+        await Eventually.True(
+            () => writer.PendingRetryCount == 2,
+            "the failed batch was never retained",
+            saw: () => writer.PendingRetryCount);
 
         // Exactly the sequence LoggingSessionListViewModel's purge issues.
         writer.SuspendConsumer();
@@ -279,9 +277,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
         _contexts.FailCreates = false;
         writer.ResumeConsumer();
 
-        Assert.True(
-            WaitUntil(() => writer.PendingRetryCount == 0, TimeSpan.FromSeconds(10)),
-            "the stranded batch was never dropped");
+        await Eventually.True(() => writer.PendingRetryCount == 0, "the stranded batch was never dropped");
 
         writer.WaitForIdle(TimeSpan.FromSeconds(5));
         Assert.Equal(0, CountSamples());
@@ -323,15 +319,13 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
     /// throws cannot swallow it and leave the streak looking unresolved.</para>
     /// </summary>
     [Fact]
-    public void A_streak_of_failures_is_reported_once_and_so_is_the_recovery()
+    public async Task A_streak_of_failures_is_reported_once_and_so_is_the_recovery()
     {
         _contexts.FailCreates = true;
         using var writer = NewWriter();
 
         writer.Add(Sample(1));
-        Assert.True(
-            WaitUntil(() => _contexts.CreateCount >= 4, TimeSpan.FromSeconds(20)),
-            $"the batch was not retried (attempts={_contexts.CreateCount})");
+        await Eventually.True(() => _contexts.CreateCount >= 4, "the batch was not retried", saw: () => _contexts.CreateCount);
 
         Assert.Single(_appLogger.Errors);
 
@@ -721,18 +715,6 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
     {
         using var context = Verification();
         return context.Samples.Count();
-    }
-
-    private static bool WaitUntil(Func<bool> condition, TimeSpan timeout)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < deadline)
-        {
-            if (condition()) { return true; }
-            Thread.Sleep(20);
-        }
-
-        return condition();
     }
 
     /// <summary>

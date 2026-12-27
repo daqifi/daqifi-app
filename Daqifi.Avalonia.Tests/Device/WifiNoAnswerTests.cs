@@ -17,7 +17,10 @@ public sealed class WifiNoAnswerTests
     public async Task A_board_that_accepts_and_sends_nothing_did_not_answer()
     {
         using var board = new SilentLoopbackBoard();
-        var device = new DaqifiStreamingDevice(IPAddress.Loopback, board.Port, "Mute board");
+        var device = new DaqifiStreamingDevice(IPAddress.Loopback, board.Port, "Mute board")
+        {
+            ChannelPopulationTimeout = SilentLoopbackBoard.StatusWait,
+        };
 
         Assert.False(await Task.Run(device.Connect));
 
@@ -29,8 +32,8 @@ public sealed class WifiNoAnswerTests
 
     /// <summary>
     /// A board that answers <c>*IDN?</c> but sends no status is not silent, and nor is one that
-    /// sends lines that cannot be read. Core says so in its timeout, and switching the board off
-    /// and on is not the step for them.
+    /// sends lines that cannot be read. Core says so in its timeout, and the app then says that the
+    /// board answered.
     /// </summary>
     [Theory]
     [InlineData("DAQiFi,Nyquist1,0,3.9.1", true)]
@@ -39,15 +42,32 @@ public sealed class WifiNoAnswerTests
         string identityReply, bool readable)
     {
         using var board = new SilentLoopbackBoard(identityReply);
-        var device = new DaqifiStreamingDevice(IPAddress.Loopback, board.Port, "Talking board");
+        var device = new DaqifiStreamingDevice(IPAddress.Loopback, board.Port, "Talking board")
+        {
+            ChannelPopulationTimeout = SilentLoopbackBoard.StatusWait,
+        };
 
         Assert.False(await Task.Run(device.Connect));
 
         Assert.True(device.LastConnectOpenedLink);
         var timeout = Assert.IsType<ChannelPopulationTimeoutException>(device.LastConnectError);
+        Assert.Contains($"within {SilentLoopbackBoard.StatusWait.TotalSeconds:0.#}s.", timeout.Message, StringComparison.Ordinal);
         Assert.Equal(readable, timeout.IsDeviceResponding);
         Assert.Equal(readable ? 0 : 1, timeout.UnreadableResponseLines);
         Assert.False(WifiNoAnswer.IsConnectFailure(device));
+        Assert.NotNull(WifiNoAnswer.AnsweredProblem(timeout));
+    }
+
+    /// <summary>An error reply during the setup also comes from a board that the network reaches.</summary>
+    [Fact]
+    public void Only_an_error_that_needs_an_answer_from_the_board_says_that_it_answered()
+    {
+        const string refusal = "-200,\"Execution error\"";
+        Assert.Equal("The device returned an error during setup.", WifiNoAnswer.AnsweredProblem(
+            new Daqifi.Core.Device.ScpiInitializationErrorException("init", [refusal], refusal)));
+        Assert.Null(WifiNoAnswer.AnsweredProblem(new ChannelPopulationTimeoutException("nothing came back")));
+        Assert.Null(WifiNoAnswer.AnsweredProblem(new TimeoutException("no reply")));
+        Assert.Null(WifiNoAnswer.AnsweredProblem(null));
     }
 
     [Fact]

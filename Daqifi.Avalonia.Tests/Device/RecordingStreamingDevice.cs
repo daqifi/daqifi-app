@@ -3,6 +3,7 @@ using Daqifi.Core.Device.Network;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Models;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
@@ -102,6 +103,12 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
         IsLoggingToSdCard = false;
         AnnounceSdCardLogging();
     }
+
+    /// <summary>What the device answers after an SD stop (#1318). The default confirms it at once.</summary>
+    internal Func<CancellationToken, Task<bool>> SdStopConfirmation { get; set; } = _ => Task.FromResult(true);
+
+    public Task<bool> ConfirmSdCardLoggingStoppedAsync(CancellationToken cancellationToken) =>
+        SdStopConfirmation(cancellationToken);
 
     private void AnnounceSdCardLogging()
     {
@@ -203,7 +210,7 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public bool IsFirmwareOutdated { get; set; }
 
-    public DeviceType DeviceType => DeviceType.Unknown;
+    public DeviceType DeviceType { get; init; } = DeviceType.Unknown;
 
     public bool HasWincWifiModule => false;
 
@@ -268,9 +275,13 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
     /// what the real device does when it refuses a listing while it streams.</summary>
     internal Exception? SdListingRefusal { get; set; }
 
+    /// <summary>Runs during a listing, before it is served or refused.</summary>
+    internal Action? OnSdListing { get; set; }
+
     public void RefreshSdCardFiles()
     {
         Interlocked.Increment(ref _sdCardListings);
+        OnSdListing?.Invoke();
         if (SdListingRefusal is { } refusal)
         {
             throw refusal;
@@ -350,6 +361,13 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
             : Task.CompletedTask;
     }
 
+    /// <summary>What the device reports after an apply. Unset, it has the settings it was sent.</summary>
+    internal Func<ReportedNetworkSettings?>? ReportsNetworkSettings { get; set; }
+
+    public Task<ReportedNetworkSettings?> ReadNetworkSettingsAsync() => Task.FromResult(ReportsNetworkSettings is { } report
+        ? report()
+        : new ReportedNetworkSettings(NetworkConfiguration.Mode, NetworkConfiguration.Ssid, NetworkConfiguration.SecurityType));
+
     /// <summary>
     /// What <see cref="DownloadSdCardFileAsync"/> does. Unset, the download is not supported. Issue
     /// #548's tests set it to write a log file and then take the device's channels away before
@@ -357,14 +375,23 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
     /// </summary>
     internal Func<string, CancellationToken, Task<SdCardDownloadResult>>? OnDownload { get; set; }
 
+    /// <summary>What the last download reports its bytes to, as Core does for each chunk (#1252).</summary>
+    internal IProgress<SdCardTransferProgress>? DownloadProgress { get; private set; }
+
     public Task<SdCardDownloadResult> DownloadSdCardFileAsync(
         string fileName,
         IProgress<SdCardTransferProgress>? progress = null,
-        CancellationToken ct = default) =>
-        OnDownload?.Invoke(fileName, ct) ?? throw new NotSupportedException();
+        CancellationToken ct = default)
+    {
+        DownloadProgress = progress;
+        return OnDownload?.Invoke(fileName, ct) ?? throw new NotSupportedException();
+    }
 
-    public Task DeleteSdCardFileAsync(string fileName, CancellationToken ct = default)
-        => throw new NotSupportedException();
+    /// <summary>What <see cref="DeleteSdCardFileAsync"/> does. Unset, the delete is not supported.</summary>
+    internal Func<string, Task>? OnDelete { get; set; }
+
+    public Task DeleteSdCardFileAsync(string fileName, CancellationToken ct = default) =>
+        OnDelete?.Invoke(fileName) ?? throw new NotSupportedException();
 
     /// <summary>
     /// What <see cref="GetSdCardParseConfiguration"/> returns. Null by default: a device with no

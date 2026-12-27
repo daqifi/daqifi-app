@@ -3,6 +3,7 @@ using System.Xml.Linq;
 using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device.Firmware;
+using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 
@@ -36,7 +37,7 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
 
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
-    private readonly ScriptedUpdateService _updates = new();
+    private readonly FakeFirmwareUpdateService _updates = new() { RefuseWifiFlash = true };
     private readonly RecordingAppLogger _logger = new();
     private readonly string _hexFile = Path.Combine(Path.GetTempPath(), $"daqifi-672-{Guid.NewGuid():N}.hex");
 
@@ -52,7 +53,7 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
 
     private FirmwareDialogViewModel CreateViewModel() =>
         new(hidDeviceName: "DAQiFi Bootloader",
-            firmwareDownloadService: new NoReleaseDownloadService(),
+            firmwareDownloadService: new FakeFirmwareDownloadService { RefuseDownloads = true },
             firmwareUpdateService: _updates,
             appLogger: _logger)
         {
@@ -72,7 +73,7 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
     public async Task A_failed_flash_shows_Core_s_recovery_guidance(Pic32FlashCondition condition)
     {
         var failure = CoreFlashFailures.For(condition);
-        _updates.Failure = failure.Exception;
+        _updates.Pic32Failure = failure.Exception;
         var viewModel = CreateViewModel();
 
         await UploadAsync(viewModel);
@@ -85,7 +86,7 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
     [Fact]
     public async Task A_failure_Core_did_not_describe_shows_the_fixed_sentence()
     {
-        _updates.Failure = new InvalidOperationException("The HID device was removed.");
+        _updates.Pic32Failure = new InvalidOperationException("The HID device was removed.");
         var viewModel = CreateViewModel();
 
         await UploadAsync(viewModel);
@@ -95,18 +96,75 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
     }
 
     /// <summary>
+    /// Core refuses a damaged or cut-short .hex file before it sends anything to the device
+    /// (daqifi-core#1254). The dialog says so, and no Sentry event is sent.
+    /// </summary>
+    [Fact]
+    public async Task A_refused_firmware_file_tells_the_user_to_get_the_file_again()
+    {
+        _updates.Pic32Failure = new InvalidDataException("Firmware HEX file is incomplete.");
+        var viewModel = CreateViewModel();
+
+        await UploadAsync(viewModel);
+
+        Assert.Equal(FirmwareFailureClassifier.FileRefusedMessage, ShownErrorText(viewModel));
+        Assert.False(viewModel.IsUploadComplete);
+        Assert.Empty(_logger.Errors);
+    }
+
+    /// <summary>
+    /// Review of PR #1482: the next try after a refused automatic download gets a new copy. A file
+    /// the user chose stays the choice.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_retry_after_a_refused_file_downloads_again_unless_the_user_chose_the_file(bool chosen)
+    {
+        var newCopy = _hexFile + ".new.hex";
+        File.WriteAllText(newCopy, ":00000001FF\n");
+        try
+        {
+            var downloads = new FakeFirmwareDownloadService { LatestFirmwarePath = _hexFile, RefuseDownloads = chosen };
+            var viewModel = new FirmwareDialogViewModel(
+                hidDeviceName: "DAQiFi Bootloader",
+                firmwareDownloadService: downloads,
+                firmwareUpdateService: _updates,
+                appLogger: _logger)
+            {
+                SelectedFirmware = new FirmwareOption { DeviceModel = "DAQiFi", Version = "3.9.1" },
+                FirmwareFilePath = chosen ? _hexFile : string.Empty,
+            };
+            _updates.Pic32Failure = new InvalidDataException("Firmware HEX file is incomplete.");
+            await UploadAsync(viewModel);
+
+            downloads.LatestFirmwarePath = newCopy;
+            _updates.Pic32Failure = null;
+            await UploadAsync(viewModel);
+
+            Assert.Equal(chosen ? [_hexFile, _hexFile] : [_hexFile, newCopy], _updates.FlashedPaths);
+            Assert.Equal(chosen ? 0 : 2, downloads.LatestFirmwareDownloadCount);
+            Assert.True(viewModel.IsUploadComplete);
+        }
+        finally
+        {
+            File.Delete(newCopy);
+        }
+    }
+
+    /// <summary>
     /// The guidance belongs to the upload that failed. A retry starts with no error line, so the user
     /// never reads the earlier board state as the state of the run in progress.
     /// </summary>
     [Fact]
     public async Task A_new_upload_starts_without_the_previous_guidance()
     {
-        _updates.Failure = CoreFlashFailures.For(Pic32FlashCondition.PossiblyHalfFlashed).Exception;
+        _updates.Pic32Failure = CoreFlashFailures.For(Pic32FlashCondition.PossiblyHalfFlashed).Exception;
         var viewModel = CreateViewModel();
         await UploadAsync(viewModel);
         Assert.NotNull(ShownErrorText(viewModel));
 
-        _updates.Failure = null;
+        _updates.Pic32Failure = null;
         _updates.ParkUntilCancelled = true;
         var retry = viewModel.UploadFirmwareCommand.ExecuteAsync(null);
         await _updates.Started.Task.WaitAsync(Timeout);
@@ -129,7 +187,7 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
     public async Task Installed_but_not_back_is_a_success_with_a_power_cycle_hint()
     {
         var failure = CoreFlashFailures.For(Pic32FlashCondition.ProgrammedNotConfirmed);
-        _updates.Failure = failure.Exception;
+        _updates.Pic32Failure = failure.Exception;
         var viewModel = CreateViewModel();
 
         await UploadAsync(viewModel);
@@ -156,6 +214,78 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
     }
     #endregion
 
+    #region A canceled upload
+    /// <summary>
+    /// A cancel after the CRC check comes too late: the firmware is installed. The dialog went back to
+    /// its start page with no word about it, as if nothing had been written.
+    /// </summary>
+    [Fact]
+    public async Task A_cancel_after_the_firmware_is_installed_says_that_it_is_installed()
+    {
+        var viewModel = CreateViewModel();
+        _updates.CancelPic32FlashWith(Pic32FlashCondition.ProgrammedNotConfirmed, () => viewModel.CancelUploadFirmwareCommand.Execute(null));
+
+        await UploadAsync(viewModel);
+
+        Assert.True(viewModel.IsUploadComplete);
+        Assert.Null(ShownErrorText(viewModel));
+        Assert.Contains("The new firmware was already installed", ShownCompletionTexts(viewModel).Last(), StringComparison.Ordinal);
+    }
+
+    /// <summary>A cancel after the erase leaves the board with no firmware, which the user must know.</summary>
+    [Theory]
+    [InlineData(Pic32FlashCondition.CleanBootloader, "has no firmware")]
+    [InlineData(Pic32FlashCondition.PossiblyHalfFlashed, "incomplete")]
+    public async Task A_cancel_after_the_erase_says_what_is_on_the_device(Pic32FlashCondition condition, string expected)
+    {
+        var viewModel = CreateViewModel();
+        _updates.CancelPic32FlashWith(condition, () => viewModel.CancelUploadFirmwareCommand.Execute(null));
+
+        await UploadAsync(viewModel);
+
+        Assert.False(viewModel.IsUploadComplete);
+        Assert.Contains(expected, ShownErrorText(viewModel) ?? string.Empty, StringComparison.Ordinal);
+        Assert.Empty(_logger.Errors);
+    }
+
+    /// <summary>
+    /// A cancel before the erase leaves the board as the dialog found it, in firmware mode and still in
+    /// the list, so there is nothing to tell.
+    /// </summary>
+    [Fact]
+    public async Task A_cancel_before_the_erase_shows_nothing()
+    {
+        var viewModel = CreateViewModel();
+        _updates.CancelPic32FlashWith(Pic32FlashCondition.NotChanged, () => viewModel.CancelUploadFirmwareCommand.Execute(null));
+
+        await UploadAsync(viewModel);
+
+        Assert.False(viewModel.IsUploadComplete);
+        Assert.Null(ShownErrorText(viewModel));
+    }
+
+    /// <summary>A timeout of the download is an OperationCanceledException too, but no user canceled.</summary>
+    [Fact]
+    public async Task A_download_that_times_out_is_a_failure_and_not_a_cancel()
+    {
+        var downloads = new FakeFirmwareDownloadService
+        {
+            OnFirmwareDownload = () => throw new TaskCanceledException("The request timed out.", new TimeoutException()),
+        };
+        var viewModel = new FirmwareDialogViewModel(
+            hidDeviceName: "DAQiFi Bootloader", firmwareDownloadService: downloads, firmwareUpdateService: _updates, appLogger: _logger)
+        {
+            SelectedFirmware = new FirmwareOption { DeviceModel = "DAQiFi", Version = "3.9.1" },
+        };
+
+        await UploadAsync(viewModel);
+
+        Assert.Equal(1, downloads.LatestFirmwareDownloadCount);
+        Assert.Equal("Sorry, something went wrong uploading the firmware.  :(", ShownErrorText(viewModel));
+        Assert.Equal(0, _updates.Pic32FlashCount);
+    }
+    #endregion
+
     #region Both rules: the log level
     /// <summary>
     /// A genuine failure is an Error (a Sentry event) with Core's guidance beside it. An installed
@@ -168,7 +298,7 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
     public async Task The_failure_is_logged_at_the_level_the_device_drawer_uses(Pic32FlashCondition condition)
     {
         var failure = CoreFlashFailures.For(condition);
-        _updates.Failure = failure.Exception;
+        _updates.Pic32Failure = failure.Exception;
         var viewModel = CreateViewModel();
 
         await UploadAsync(viewModel);
@@ -251,93 +381,6 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
                 $"{View}: '{attribute}' names no public member of {nameof(FirmwareDialogViewModel)}.");
         var value = property.GetValue(viewModel);
         return match.Groups[1].Value == "!" ? !(bool)value! : value;
-    }
-    #endregion
-
-    #region Fakes
-    /// <summary>
-    /// A PIC32 flash that throws <see cref="Failure"/>, succeeds when it is null, or with
-    /// <see cref="ParkUntilCancelled"/> runs until it is cancelled.
-    /// </summary>
-    private sealed class ScriptedUpdateService : IFirmwareUpdateService
-    {
-        public Exception? Failure { get; set; }
-
-        public bool ParkUntilCancelled { get; set; }
-
-        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
-
-#pragma warning disable CS0067 // Part of the interface; nothing in these tests raises it.
-        public event EventHandler<FirmwareUpdateStateChangedEventArgs>? StateChanged;
-#pragma warning restore CS0067
-
-        public Task UpdateFirmwareAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string hexFilePath,
-            FirmwareUpdateTarget? target = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => Flash(cancellationToken);
-
-        public Task UpdateWifiModuleAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            string firmwarePath,
-            WifiUpdateOptions? options = null,
-            IProgress<FirmwareUpdateProgress>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException("The bootloader dialog never flashes the WiFi module.");
-
-        public Task<WifiFirmwareStatus> CheckWifiFirmwareStatusAsync(
-            Daqifi.Core.Device.IStreamingDevice device,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        private Task Flash(CancellationToken cancellationToken)
-        {
-            Started.TrySetResult();
-            if (Failure is not null)
-            {
-                return Task.FromException(Failure);
-            }
-
-            return ParkUntilCancelled
-                ? Task.Delay(System.Threading.Timeout.Infinite, cancellationToken)
-                : Task.CompletedTask;
-        }
-    }
-
-    /// <summary>A release feed with no release, so the dialog's option load finishes at once.</summary>
-    private sealed class NoReleaseDownloadService : IFirmwareDownloadService
-    {
-        public Task<string?> DownloadLatestFirmwareAsync(
-            string destinationDirectory,
-            bool includePreRelease = false,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException("These uploads flash a browsed file.");
-
-        public Task<WifiFirmwareDownloadResult?> DownloadWifiFirmwareAsync(
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<string?> DownloadFirmwareByTagAsync(
-            string tagName,
-            string destinationDirectory,
-            IProgress<int>? progress = null,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => Task.FromResult<FirmwareReleaseInfo?>(null);
-
-        public Task<FirmwareReleaseInfo?> GetLatestWifiReleaseAsync(CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
-
-        public Task<FirmwareUpdateCheckResult> CheckForUpdateAsync(
-            string deviceVersionString,
-            bool includePreRelease = false,
-            CancellationToken cancellationToken = default) => throw new NotSupportedException();
-
-        public void InvalidateCache() { }
     }
     #endregion
 }

@@ -40,6 +40,8 @@ public sealed class ChannelSeries
         /// each sample its own unit (#1230).
         /// </summary>
         public ushort ScaledMask;
+        /// <summary>Two bits for each sample: its <see cref="ChannelSeries.ScaledDecimals"/> - 3.</summary>
+        internal uint DecimalsCode;
     }
 
     private readonly double[] _buffer;
@@ -56,9 +58,10 @@ public sealed class ChannelSeries
     internal readonly record struct Units(bool HasScaledData, bool LatestIsScaled);
     private Units _units;
 
-    public ChannelSeries(string name, uint colorArgb, int capacity)
+    public ChannelSeries(string name, uint colorArgb, int capacity, bool isDigital = false)
     {
         Name = name;
+        IsDigital = isDigital;
         ColorArgb = colorArgb;
         _buffer = new double[capacity];
         _times = new double[capacity];
@@ -66,8 +69,15 @@ public sealed class ChannelSeries
     }
 
     public string Name { get; }
+    /// <summary>A digital input: its values are 0 and 1, and the live plot gives it a lane (#1313).</summary>
+    public bool IsDigital { get; }
     /// <summary>0xAARRGGBB.</summary>
     public uint ColorArgb { get; }
+    /// <summary>
+    /// The decimals, 3 to 6, of the scaled samples that <see cref="Append"/> takes from now on
+    /// (<c>DataSample.ScaledDecimals</c>). Set on the thread that appends.
+    /// </summary>
+    internal int ScaledDecimals { get; set; }
     public double Latest { get; private set; }
     public bool HasData => _count > 0;
     /// <summary>Largest number of samples this series can hold — the size a
@@ -114,7 +124,11 @@ public sealed class ChannelSeries
                 block.MaxStep = step;
             }
             if (step < 0) { block.HasBackwardStep = true; }
-            if (isScaled) { block.ScaledMask |= (ushort)(1 << at); }
+            if (isScaled)
+            {
+                block.ScaledMask |= (ushort)(1 << at);
+                block.DecimalsCode |= (uint)(Math.Clamp(ScaledDecimals, 3, 6) - 3) << (2 * at);
+            }
             if (!double.IsFinite(value))
             {
                 block.HasNonFinite = true;

@@ -16,8 +16,7 @@ namespace Daqifi.Avalonia.Tests.Device.Firmware;
 /// </summary>
 /// <remarks>
 /// No hardware and no process-wide state: an isolated <see cref="ConnectionManager"/> holds the
-/// devices, and a scripted <see cref="IWifiChipInfoProvider"/> answers for each module. The probe's
-/// UI-thread check answers "yes", so it never reaches the dispatcher. Each answer is a readable
+/// devices, and a scripted <see cref="IWifiChipInfoProvider"/> answers for each module. Each answer is a readable
 /// version, so Core's retry pause runs only in the cancel test, which cancels inside it.
 /// </remarks>
 public class WifiFirmwareProbeTests
@@ -28,23 +27,24 @@ public class WifiFirmwareProbeTests
 
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
-    private readonly ConnectionManager _connections = new(() => Array.Empty<IChannel>(), _ => { }, action => action());
+    private readonly ConnectionManager _connections = new(() => Array.Empty<IChannel>(), _ => { });
     private readonly ObservableCollection<Notifications> _notifications = [];
+    private readonly TestUiThread _ui = new();
     private bool _debugMode = true;
     private bool _uploading;
-    private int _notificationCount;
     private int _resultsApplied;
 
     private WifiFirmwareProbe CreateProbe() =>
         new(_connections,
             _notifications,
-            refreshNotificationCount: () => _notificationCount = _notifications.Count,
             isDebugModeEnabled: () => _debugMode,
             isFirmwareUploading: () => _uploading,
-            probeResultApplied: () => _resultsApplied++,
+            probeResultApplied: () => { Assert.True(_ui.IsCurrent); _resultsApplied++; },
             appLogger: new RecordingAppLogger(),
-            firmwareLogger: NullLogger.Instance,
-            checkUiThreadAccess: () => true);
+            firmwareLogger: NullLogger.Instance)
+        {
+            UiThread = _ui,
+        };
 
     private ScriptedWincDevice Connect(string serial, params WifiChipInfo?[] answers)
     {
@@ -188,12 +188,10 @@ public class WifiFirmwareProbeTests
         Assert.True(device.IsWifiFirmwareOutdated);
         var notice = Assert.Single(_notifications);
         Assert.True(notice.IsWifiFirmwareUpdate);
-        Assert.Equal(1, _notificationCount);
 
         // Debug mode off then on again: the notice goes, and the module is read again.
         probe.Reset(_connections.ConnectedDevices);
         Assert.Empty(_notifications);
-        Assert.Equal(0, _notificationCount);
         await probe.CheckAsync();
 
         Assert.Equal(2, device.Queries);
@@ -213,7 +211,6 @@ public class WifiFirmwareProbeTests
         probe.Forget(device);
 
         Assert.Empty(_notifications);
-        Assert.Equal(0, _notificationCount);
         await probe.CheckAsync();
         Assert.Equal(2, device.Queries);
     }

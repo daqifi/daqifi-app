@@ -157,6 +157,60 @@ public sealed class StreamStallWatchTests
         Assert.Equal(TimeSpan.Zero, judged[other]);
     }
 
+    /// <summary>
+    /// #1108: one device sends and another never does. The silent one counts from the other's first
+    /// frame, so a slow start of the whole stream is not counted against it.
+    /// </summary>
+    [Fact]
+    public void A_device_without_a_first_frame_is_reported_from_the_first_frame_of_another()
+    {
+        var other = new RecordingStreamingDevice("SN-2");
+        var watch = new StreamStallWatch(_clock, [_device, other]);
+        for (var second = 0; second < 8; second++)
+        {
+            Poll();
+            Assert.All(watch.WithoutFirstFrame(), w => Assert.Equal(TimeSpan.Zero, w.SilentFor));
+        }
+
+        for (var second = 0; second <= 6; second++)
+        {
+            other.ReceivedStreamFrameCount++;
+            Poll();
+            var (device, silentFor) = Assert.Single(watch.WithoutFirstFrame());
+            Assert.Same(_device, device);
+            Assert.Equal(TimeSpan.FromSeconds(second), silentFor);
+        }
+
+        _device.ReceivedStreamFrameCount++;
+        Poll();
+        Assert.Empty(watch.WithoutFirstFrame());
+
+        void Poll()
+        {
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            watch.Poll([_device, other]);
+        }
+    }
+
+    /// <summary>A device with no input on has nothing to send, so its wait starts with its first input.</summary>
+    [Fact]
+    public void A_device_that_joins_the_list_late_waits_from_then()
+    {
+        var other = new RecordingStreamingDevice("SN-2");
+        var watch = new StreamStallWatch(_clock, [_device, other]);
+        for (var second = 0; second < 10; second++)
+        {
+            other.ReceivedStreamFrameCount++;
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            watch.Poll([other]);
+        }
+
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        watch.Poll([_device, other]);
+
+        Assert.Equal(TimeSpan.FromSeconds(1), Assert.Single(watch.WithoutFirstFrame()).SilentFor);
+    }
+
     [Theory]
     [InlineData(ConnectionType.Wifi, "No data from Nq1 E898 for 8 s. Check the WiFi connection.")]
     [InlineData(ConnectionType.Usb, "No data from Nq1 E898 for 8 s. Check the USB cable.")]

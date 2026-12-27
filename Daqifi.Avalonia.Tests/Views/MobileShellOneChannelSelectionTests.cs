@@ -188,21 +188,12 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         _shell.StreamToggleCommand.Execute(null);
 
         Assert.False(_shell.IsStreaming);
-        Assert.Equal("Select at least one channel to stream.", _shell.Status);
+        Assert.Equal("Select at least one input below or on the Channels tab.", _shell.Status);
         Assert.Empty(ActiveAnalogIndexes());
         Assert.True(_shell.ShowChannelSelectionHint);
 
-        // A render tick during Core's Clear + AddRange can see a null channel on ARM.
-        _device.DataChannels.Insert(0, null!);
-        try
-        {
-            _shell.RefreshChannelSelectionHint();
-            Assert.True(_shell.ShowChannelSelectionHint);
-        }
-        finally
-        {
-            _device.DataChannels.RemoveAt(0);
-        }
+        _shell.RefreshChannelSelectionHint();
+        Assert.True(_shell.ShowChannelSelectionHint);
 
         _shell.Channels[1].IsSelected = true;
         Assert.False(_shell.ShowChannelSelectionHint);
@@ -230,7 +221,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         _shell.StreamToggleCommand.Execute(null);
         Assert.False(_shell.IsStreaming);
         Assert.False(_shell.IsRecording);
-        Assert.Equal("Select at least one channel to stream.", _shell.Status);
+        Assert.Equal("Select at least one input below or on the Channels tab.", _shell.Status);
         Assert.True(pin.IsActive);
         Assert.True(pin.IsOutput);
     }
@@ -251,7 +242,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
         Assert.True(_shell.IsStreaming, $"Streaming did not start ({_shell.Status}).");
         Assert.StartsWith("Streaming 1 channel @", _shell.Status, StringComparison.Ordinal);
-        Assert.Empty(_shell.Series);   // the live plot draws analog inputs only
+        Assert.Equal("DIO0", Assert.Single(_shell.Series).Name);   // the live plot draws it too (#1313)
         Digital(0).ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
         Assert.Equal(1, _shell.TotalSamples);
 
@@ -266,7 +257,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
     /// <summary>Review of PR #841: with AI0 and DIO0 active, the start summary counts both.</summary>
     [Fact]
-    public void An_analog_and_a_digital_input_both_stream_and_only_the_analog_one_is_plotted()
+    public void An_analog_and_a_digital_input_both_stream_and_both_are_plotted()
     {
         Connect();
         _shell.SelectNoChannelsCommand.Execute(null);
@@ -277,7 +268,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
         Assert.True(_shell.IsStreaming, $"Streaming did not start ({_shell.Status}).");
         Assert.StartsWith("Streaming 2 channels @", _shell.Status, StringComparison.Ordinal);
-        Assert.Equal("AI0", Assert.Single(_shell.Series).Name);
+        Assert.Equal(["AI0", "DIO0"], _shell.Series.Select(s => s.Name));
         Digital(0).ActiveSample = new DataSample { Value = 1, TimestampTicks = 1 };
         Analog(0).ActiveSample = new DataSample { Value = 2, TimestampTicks = 2 };
         Assert.Equal(2, _shell.TotalSamples);
@@ -285,10 +276,10 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
     /// <summary>
     /// DIO0 shares index 0 with AI0. With both streaming, a DIO0 sample is counted but must never
-    /// be drawn on the AI0 trace: the series holds AI0's values only.
+    /// be drawn on the AI0 trace: each series holds the values of its own input only.
     /// </summary>
     [Fact]
-    public void With_AI0_and_DIO0_streaming_only_AI0_is_plotted_and_DIO0_is_counted()
+    public void With_AI0_and_DIO0_streaming_each_has_its_own_trace_and_both_are_counted()
     {
         Connect();
         _shell.SelectNoChannelsCommand.Execute(null);
@@ -302,13 +293,16 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         _clock.Advance(TimeSpan.FromMilliseconds(50));
         _shell.PollActiveSamples();
 
-        var series = Assert.Single(_shell.Series);
-        Assert.Equal("AI0", series.Name);
-        var points = new double[series.Capacity];
-        var times = new double[series.Capacity];
-        var count = series.CopyTo(points, times);
-        Assert.Equal([2.5], points.Take(count));
+        Assert.Equal(["AI0", "DIO0"], _shell.Series.Select(s => s.Name));
+        Assert.Equal([2.5], Points(_shell.Series[0]));
+        Assert.Equal([1], Points(_shell.Series[1]));
         Assert.Equal(2, _shell.TotalSamples);
+
+        static double[] Points(Daqifi.Avalonia.Services.ChannelSeries series)
+        {
+            var points = new double[series.Capacity];
+            return points[..series.CopyTo(points, new double[series.Capacity])];
+        }
     }
 
     /// <summary>
@@ -394,7 +388,8 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
             await operation.WaitAsync(Patience);
         }
 
-        await WaitUntil(() => _shell.IsStreaming);
+        // The start sets the status last.
+        await Eventually.True(() => _shell.IsStreaming && _shell.Status.StartsWith("Streaming", StringComparison.Ordinal));
         Assert.All(_shell.Channels, toggle => Assert.True(toggle.IsSelected));
         Assert.StartsWith($"Streaming {AnalogPorts} channels @", _shell.Status, StringComparison.Ordinal);
     }
@@ -414,11 +409,11 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
             _shell.StreamToggleCommand.Execute(null);
             Assert.Equal("Turning on the channels. Streaming starts when they are on.", _shell.Status);
 
-            _clock.Advance(MobileShellViewModel.ConnectDefaultWindow);
+            _clock.Advance(ConnectDefault.Window);
             _clock.FireTimers();
 
             Assert.False(_shell.IsStreaming);
-            Assert.Equal("Select at least one channel to stream.", _shell.Status);
+            Assert.Equal("Select at least one input below or on the Channels tab.", _shell.Status);
         }
         finally
         {
@@ -442,7 +437,7 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
 
             (_core, _device) = NewDevice();
             Connect();
-            _clock.Advance(MobileShellViewModel.ConnectDefaultWindow);
+            _clock.Advance(ConnectDefault.Window);
             _clock.FireTimers();
 
             Assert.False(_shell.IsStreaming, "The Start queued on the first connection ran on the second.");
@@ -452,6 +447,150 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         {
             await release();
         }
+    }
+
+    /// <summary>A box the user changes replaces the connect default, so the Start that waited for it does not run.</summary>
+    [Fact]
+    public async Task A_box_changed_by_hand_cancels_the_queued_Start()
+    {
+        var release = await HoldTheDeviceAsync(_core);
+        try
+        {
+            Connect();
+            _shell.StreamToggleCommand.Execute(null);
+
+            _shell.Channels[0].IsSelected = true;   // still off: Core holds the default
+
+            // No start comes any more, so the status must not promise one.
+            Assert.Equal("The channels changed. Tap Start to stream.", _shell.Status);
+        }
+        finally
+        {
+            await release();
+        }
+        await Eventually.True(() => SelectedInPicker().Length == AnalogPorts);
+        _clock.Advance(ConnectDefault.Window);
+        _clock.FireTimers();
+
+        Assert.False(_shell.IsStreaming, "The queued Start ran after the user changed the set.");
+    }
+
+    [Fact]
+    public async Task A_disconnect_cancels_the_queued_Start_and_its_timer()
+    {
+        var release = await HoldTheDeviceAsync(_core);
+        try
+        {
+            Connect();
+            _shell.StreamToggleCommand.Execute(null);
+            Assert.Equal(1, _clock.LiveTimers);
+
+            _shell.DisconnectCommand.Execute(null);
+
+            Assert.Equal(0, _clock.LiveTimers);
+        }
+        finally
+        {
+            await release();
+        }
+        Assert.False(_shell.IsStreaming);
+        Assert.StartsWith("Disconnected from", _shell.Status, StringComparison.Ordinal);
+    }
+
+    /// <summary>The timer can be late. A tap after the window does not wait for it.</summary>
+    [Fact]
+    public async Task Start_tapped_after_the_window_does_not_wait()
+    {
+        var release = await HoldTheDeviceAsync(_core);
+        try
+        {
+            Connect();
+            _clock.Advance(ConnectDefault.Window);
+
+            _shell.StreamToggleCommand.Execute(null);
+
+            Assert.Equal("Select at least one input below or on the Channels tab.", _shell.Status);
+        }
+        finally
+        {
+            await release();
+        }
+    }
+
+    /// <summary>
+    /// The Start runs in a posted callback. A device that leaves between the post and the callback
+    /// must not be started, and neither must the one that replaced it.
+    /// </summary>
+    [Fact]
+    public async Task A_posted_Start_does_not_run_on_the_next_device()
+    {
+        var posted = await PostTheQueuedStartAsync();
+
+        (_core, _device) = NewDevice();
+        Connect();
+        while (posted.TryDequeue(out var action)) { action(); }
+
+        Assert.False(_shell.IsStreaming, "The Start of the first device ran on the second.");
+    }
+
+    /// <summary>Review of PR #1363: a box changed between the post and the callback cancels the Start too.</summary>
+    [Fact]
+    public async Task A_box_changed_by_hand_cancels_a_posted_Start()
+    {
+        var posted = await PostTheQueuedStartAsync();
+        await Eventually.True(() => SelectedInPicker().Length == AnalogPorts);
+
+        _shell.Channels[0].IsSelected = false;
+        while (posted.TryDequeue(out var action)) { action(); }
+
+        Assert.False(_shell.IsStreaming, $"A set the user changed started with no new tap ({_shell.Status}).");
+        Assert.Equal([1, 2, 3], SelectedInPicker());
+    }
+
+    /// <summary>
+    /// Review of PR #1370: Core syncs the channel list on its own thread, also while Start reads it.
+    /// With a list that was cleared and filled, about 1 start in 25 failed here. Each start asks the
+    /// board first, which takes 0.3 s.
+    /// </summary>
+    [Fact]
+    public async Task Start_streams_all_channels_while_Core_syncs_the_list()
+    {
+        Connect();
+        using var stop = new CancellationTokenSource();
+        var syncing = Task.Run(() => { while (!stop.IsCancellationRequested) { _device.SyncFromCore(_core); } });
+        try
+        {
+            for (var i = 0; i < 100; i++)
+            {
+                _shell.StreamToggleCommand.Execute(null);
+                Assert.StartsWith($"Streaming {AnalogPorts} channels @", _shell.Status, StringComparison.Ordinal);
+                _shell.StreamToggleCommand.Execute(null);
+            }
+        }
+        finally
+        {
+            stop.Cancel();
+            await syncing.WaitAsync(Patience);
+        }
+    }
+
+    /// <summary>Taps Start while Core holds the default, lets the default land, and returns the posted callbacks, not run yet.</summary>
+    private async Task<System.Collections.Concurrent.ConcurrentQueue<Action>> PostTheQueuedStartAsync()
+    {
+        var posted = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+        var release = await HoldTheDeviceAsync(_core);
+        try
+        {
+            Connect();
+            _shell.StreamToggleCommand.Execute(null);
+            _shell.PostToUiThread = posted.Enqueue;
+        }
+        finally
+        {
+            await release();
+        }
+        await Eventually.True(() => !posted.IsEmpty);
+        return posted;
     }
 
     /// <summary>The picker shows the channel's current name, so a rename on the Channels tab shows there too.</summary>
@@ -488,8 +627,6 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         device.AttachCore(core);
         device.SyncFromCore(core);
         device.DeviceSerialNo = Serial;   // after the sync, which takes Core's (empty) serial
-        // No dispatcher runs in the test project: announce each channel change inline.
-        device.MarshalChannelNotification = notify => notify();
         return (core, device);
     }
 
@@ -550,16 +687,6 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
             release.TrySetResult();
             await operation.WaitAsync(Patience);
         };
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow + Patience;
-        while (!condition())
-        {
-            Assert.True(DateTime.UtcNow < deadline, "Timed out waiting for the condition.");
-            await Task.Delay(20);
-        }
     }
 
     /// <summary>Returns a check that reads whether <paramref name="toggle"/> announced a selection change.</summary>

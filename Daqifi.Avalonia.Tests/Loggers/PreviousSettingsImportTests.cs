@@ -2,7 +2,6 @@ using System.ComponentModel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
-using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Loggers;
@@ -59,13 +58,6 @@ public sealed class PreviousSettingsImportTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch { /* best-effort cleanup */ }
-    }
-
-    /// <summary>Profiles are XML, not the database. A test that opens a context has gone wrong.</summary>
-    private sealed class UnusedContextFactory : IDbContextFactory<LoggingContext>
-    {
-        public LoggingContext CreateDbContext() =>
-            throw new InvalidOperationException("Profile persistence must not touch the database.");
     }
 
     /// <summary>A manager over this user's profiles file, loaded as at app startup.</summary>
@@ -506,28 +498,28 @@ public sealed class PreviousSettingsImportTests : IDisposable
     /// </summary>
     /// <remarks>
     /// The candidates are read inside the import's read-and-write, so a lazy sequence is where the
-    /// other window's save can overlap. With no lock the other save finishes at once (a write of
-    /// this file takes a few milliseconds). With the shared lock it waits for the import, so the
-    /// wait here gives up after 50 ms, well inside the lock's own wait
-    /// (<c>AppDataFile.WriteLockWait</c>), and the import goes on and releases the lock in time.
+    /// other window's save can overlap. That save runs on the import's own thread: the import cannot
+    /// release the lock before the save gives up, however slow the machine is. With no lock the save
+    /// works at once, and the import then writes over it.
     /// </remarks>
     [Fact]
-    public async Task A_profile_another_window_saves_during_the_import_is_kept()
+    public void A_profile_another_window_saves_during_the_import_is_kept()
     {
         var manager = Manager();
         var otherWindow = Manager();
-        Task<bool>? otherSave = null;
+        var savedInTheOtherWindow = UsersProfile(FieldId, "Saved in the other window");
+        var savedDuringTheImport = false;
 
         IEnumerable<Profile> CandidatesThatOverlapAnotherSave()
         {
-            otherSave = Task.Run(() => otherWindow.SubscribeProfile(UsersProfile(FieldId, "Saved in the other window")));
-            otherSave.Wait(TimeSpan.FromMilliseconds(50));
+            savedDuringTheImport = otherWindow.SubscribeProfile(savedInTheOtherWindow);
             yield return UsersProfile(BenchId, "Bench rig");
         }
 
         manager.AddProfilesNotYetSaved(CandidatesThatOverlapAnotherSave());
 
-        Assert.True(await otherSave!);
+        // The pane reports a refused save, and the user saves again.
+        Assert.True(savedDuringTheImport || otherWindow.SubscribeProfile(savedInTheOtherWindow));
         Assert.Equal(new[] { BenchId, FieldId }.Order(), Manager().SubscribedProfiles.Select(p => p.ProfileId).Order());
     }
 

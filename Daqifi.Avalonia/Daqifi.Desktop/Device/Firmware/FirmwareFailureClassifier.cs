@@ -2,6 +2,7 @@
 // (post-5ecf5ffd shape). The `// @port:` markers name the upstream symbols, matching
 // the convention every other file in this folder carries.
 
+using System.IO;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Common.Loggers;
 
@@ -37,6 +38,11 @@ public static class FirmwareFailureClassifier
     internal const string WIFI_INSTALLED_NO_RECONNECT_MESSAGE =
         "WiFi firmware was installed successfully, but the device did not return to normal mode on " +
         "its own. Please power-cycle the device (unplug and replug its USB cable), then reconnect.";
+
+    /// <summary>Shown when Core refuses the .hex file before it sends anything to the device.</summary>
+    internal const string FileRefusedMessage =
+        "The firmware file is damaged or incomplete, so the update did not start. The firmware on the " +
+        "device did not change. Download the firmware file again, then start the update again.";
     #endregion
 
     #region Public Methods
@@ -136,11 +142,11 @@ public static class FirmwareFailureClassifier
     /// <see cref="BuildInstalledButNotReconnectedMessage"/>: the firmware is installed, power-cycle.
     /// </description></item>
     /// <item><description>
-    /// Every other failure is logged at Error. The text is a summary, then Core's
+    /// Every other failure is logged at Error. The text says that the update did not complete, then Core's
     /// <see cref="FirmwareUpdateException.RecoveryGuidance"/>. Core owns that guidance: since Core
     /// 1.10.0 it says what the failed flash left on the board (<see cref="Pic32FlashCondition"/>: not
     /// changed, a clean bootloader that is safe to re-flash, or possibly half-flashed), so the app
-    /// must not write its own.
+    /// must not write its own. It can add with <paramref name="nextStep"/> where its window does that.
     /// </description></item>
     /// </list>
     /// <para>
@@ -151,8 +157,9 @@ public static class FirmwareFailureClassifier
     /// </summary>
     /// <param name="exception">The exception Core threw. Never null.</param>
     /// <param name="logger">Where the failure is logged.</param>
+    /// <param name="nextStep">A sentence after Core's guidance when the firmware is not installed, or null.</param>
     /// <returns>Whether the firmware is installed, and the text to show the user.</returns>
-    public static FirmwareFailureReport Report(FirmwareUpdateException exception, IAppLogger logger)
+    public static FirmwareFailureReport Report(FirmwareUpdateException exception, IAppLogger logger, string? nextStep = null)
     {
         ArgumentNullException.ThrowIfNull(exception);
         ArgumentNullException.ThrowIfNull(logger);
@@ -185,15 +192,43 @@ public static class FirmwareFailureClassifier
         var summary = $"Firmware update failed during '{exception.Operation}' ({exception.FailedState}).";
         logger.Error(exception, summary);
 
-        if (string.IsNullOrWhiteSpace(exception.RecoveryGuidance))
+        var guidance = "Try the firmware update again.";
+        if (!string.IsNullOrWhiteSpace(exception.RecoveryGuidance))
         {
-            return new FirmwareFailureReport(FirmwareInstalled: false, summary);
+            guidance = exception.RecoveryGuidance;
+            logger.Warning($"Firmware recovery guidance: {guidance}");
         }
 
-        logger.Warning($"Firmware recovery guidance: {exception.RecoveryGuidance}");
+        if (nextStep != null)
+        {
+            guidance += Environment.NewLine + Environment.NewLine + nextStep;
+        }
+
+        // The step and the state are names of Core, for support, so they come last (#1439).
         return new FirmwareFailureReport(
             FirmwareInstalled: false,
-            $"{summary}{Environment.NewLine}{Environment.NewLine}Suggested recovery: {exception.RecoveryGuidance}");
+            $"The firmware update did not complete.{Environment.NewLine}{Environment.NewLine}{guidance}" +
+            $"{Environment.NewLine}{Environment.NewLine}Details: {exception.Operation.TrimEnd('.')} ({exception.FailedState}).");
+    }
+
+    /// <summary>
+    /// Logs that Core refused the .hex file, and returns what to tell the user. Core checks the whole
+    /// file first and throws a bare <see cref="InvalidDataException"/> with the device untouched (since
+    /// 2.4.0 also for a file with no end, daqifi-core#1254). A bad file is not a defect of the app, so
+    /// it is logged at Warning, which sends no Sentry event. The next try with the same file fails
+    /// too, so the text tells the user to get the file again.
+    /// </summary>
+    /// <param name="exception">The refusal Core threw. Never null.</param>
+    /// <param name="logger">Where the refusal is logged.</param>
+    /// <returns>The text to show the user.</returns>
+    public static string ReportRefusedFile(InvalidDataException exception, IAppLogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        ArgumentNullException.ThrowIfNull(logger);
+
+        logger.AddBreadcrumb("firmware", "Firmware file refused", Common.Loggers.BreadcrumbLevel.Warning);
+        logger.Warning(exception, "Daqifi.Core refused the firmware file. Nothing was sent to the device.");
+        return FileRefusedMessage;
     }
     #endregion
 }

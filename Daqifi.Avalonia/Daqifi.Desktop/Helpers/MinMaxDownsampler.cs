@@ -106,66 +106,21 @@ public static class MinMaxDownsampler
 
         var bucketWidth = xRange / bucketCount;
         var pointIndex = startIndex;
+        var current = new MinMaxBucket();
 
         for (var bucket = 0; bucket < bucketCount; bucket++)
         {
             var bucketStart = xMin + bucket * bucketWidth;
             var bucketEnd = bucketStart + bucketWidth;
 
-            var minY = double.MaxValue;
-            var maxY = double.MinValue;
-            var minYX = bucketStart;
-            var maxYX = bucketStart;
-            var hasPoints = false;
-            var lastChange = default(DataPoint);
-
             var isLastBucket = bucket == bucketCount - 1;
             while (pointIndex < endIndex && (isLastBucket || points[pointIndex].X < bucketEnd))
             {
-                var p = points[pointIndex];
-                if (!hasPoints || p.Y != lastChange.Y)
-                {
-                    lastChange = p;
-                }
-
-                hasPoints = true;
-
-                if (p.Y < minY)
-                {
-                    minY = p.Y;
-                    minYX = p.X;
-                }
-
-                if (p.Y > maxY)
-                {
-                    maxY = p.Y;
-                    maxYX = p.X;
-                }
-
+                current.Add(points[pointIndex]);
                 pointIndex++;
             }
 
-            if (!hasPoints)
-            {
-                continue;
-            }
-
-            // Emit min and max in X-order to preserve visual continuity, and emit only one of them
-            // when the bucket's values never moved.
-            var lowest = new DataPoint(minYX, minY);
-            var highest = new DataPoint(maxYX, maxY);
-            var (earlier, later) = minYX <= maxYX ? (lowest, highest) : (highest, lowest);
-
-            output.Add(earlier);
-            if (Math.Abs(minY - maxY) > double.Epsilon)
-            {
-                output.Add(later);
-            }
-
-            if (holdsValue && lastChange.X > later.X)
-            {
-                output.Add(lastChange);
-            }
+            current.MoveTo(output, holdsValue);
         }
 
         return output;

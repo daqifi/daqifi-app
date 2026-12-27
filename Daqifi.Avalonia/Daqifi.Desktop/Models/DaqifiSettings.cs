@@ -136,6 +136,13 @@ public class DaqifiSettings
     /// </summary>
     private readonly Dictionary<string, Dictionary<(ChannelType Type, int Index), ChannelUserSettings>> _channelSettingsBySerial =
         new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The changes of this run that the file does not have yet, the oldest first. Each one changes only
+    /// its own entry, so that a save keeps what another copy of the app wrote. A change stays here when
+    /// its save fails, and goes with the next save. Guarded by itself.
+    /// </summary>
+    private readonly List<Action<XElement>> _unsavedChanges = [];
     #endregion
 
     #region Properties
@@ -160,7 +167,8 @@ public class DaqifiSettings
             // A value set here is the user's choice from now on. When it cannot be saved it is
             // still used for this session, as before.
             _csvDelimiterIsFirstLaunchDefault = false;
-            SaveSettings();
+            var delimiter = _csvDelimiter;
+            SaveSettings(xml => SetElement(xml, DelimiterToXml(delimiter, chosenByUser: true)));
             RaiseIfChanged(previous);
         }
     }
@@ -243,7 +251,7 @@ public class DaqifiSettings
             }
 
             var delimiter = SupportedDelimiterOrDefault(value, "The import from an earlier version");
-            WriteSettingsFile(delimiter, chosenByUser: true);
+            WriteSettingsFile(xml => SetElement(xml, DelimiterToXml(delimiter, chosenByUser: true)));
             _csvDelimiter = delimiter;
             _csvDelimiterIsFirstLaunchDefault = false;
         }
@@ -274,7 +282,7 @@ public class DaqifiSettings
 
             if (ReadStoredDelimiter(_settingsXmlPath) is not { } stored || stored.ChosenByUser == false)
             {
-                WriteSettingsFile(_csvDelimiter, chosenByUser: true);
+                WriteSettingsFile(xml => SetElement(xml, DelimiterToXml(_csvDelimiter, chosenByUser: true)));
             }
 
             _csvDelimiterIsFirstLaunchDefault = false;
@@ -337,7 +345,15 @@ public class DaqifiSettings
             }
         }
 
-        SaveSettings();
+        SaveSettings(xml =>
+        {
+            var rates = GetOrAddElement(xml, StreamingFrequenciesElement);
+            rates.SetAttributeValue(LastChosenAttribute, hz.ToString(CultureInfo.InvariantCulture));
+            if (string.IsNullOrWhiteSpace(serial)) { return; }
+
+            rates.Elements(DeviceElement).Where(entry => HasSerial(entry, serial)).Remove();
+            rates.Add(RateToXml(serial, hz));
+        });
     }
 
     /// <summary>
@@ -378,7 +394,13 @@ public class DaqifiSettings
             }
         }
 
-        SaveSettings();
+        SaveSettings(xml =>
+        {
+            var recent = GetOrAddElement(xml, RecentWifiDevicesElement);
+            recent.Elements(DeviceElement).Where(entry => HasSerial(entry, device.SerialNumber)).Remove();
+            recent.AddFirst(RecentWifiDeviceToXml(device));
+            recent.Elements(DeviceElement).Skip(MaxRecentWifiDevices).Remove();
+        });
     }
 
     /// <summary>
@@ -445,9 +467,55 @@ public class DaqifiSettings
 
                 inputs[(type, index)] = settings;
             }
+
+            AddUnsavedChange(xml =>
+            {
+                var channels = GetOrAddElement(xml, ChannelSettingsElement);
+                channels.Elements(ChannelElement).Where(entry => HasSerial(entry, serial)
+                    && (string?)entry.Attribute(TypeAttribute) == type.ToString()
+                    && (string?)entry.Attribute(IndexAttribute) == index.ToString(CultureInfo.InvariantCulture)).Remove();
+                channels.Add(ChannelToXml(serial, type, index, settings));
+                if (!channels.HasElements) { channels.Remove(); }
+            });
+
+            if (_channelSettingsSaveHeld)
+            {
+                _channelSettingsSaveWaits = true;
+                return;
+            }
         }
 
         SaveSettings();
+    }
+
+    // Guarded by _channelSettingsBySerial.
+    private bool _channelSettingsSaveHeld;
+    private bool _channelSettingsSaveWaits;
+
+    /// <summary>
+    /// Runs <paramref name="change"/>, and saves what it gives <see cref="RememberChannelSettings"/>
+    /// one time at its end. A profile changes four settings of each of 16 inputs, and each change
+    /// would write the file on the UI thread.
+    /// </summary>
+    /// <remarks>Downstream addition, so no <c>@port</c> marker.</remarks>
+    internal void SaveChannelSettingsOnce(Action change)
+    {
+        lock (_channelSettingsBySerial) { _channelSettingsSaveHeld = true; }
+        try
+        {
+            change();
+        }
+        finally
+        {
+            bool save;
+            lock (_channelSettingsBySerial)
+            {
+                save = _channelSettingsSaveWaits;
+                _channelSettingsSaveHeld = _channelSettingsSaveWaits = false;
+            }
+
+            if (save) { SaveSettings(); }
+        }
     }
 
     /// <summary>
@@ -463,9 +531,29 @@ public class DaqifiSettings
         set
         {
             _receiveBetaUpdates = value;
-            SaveSettings();
+            SaveSettings(xml =>
+            {
+                xml.Elements(ReceiveBetaUpdatesElement).Remove();
+                xml.Add(value is { } chosen ? new XElement(ReceiveBetaUpdatesElement, chosen) : null);
+            });
         }
     }
+
+    /// <summary>
+    /// Whether new recordings and imports are stored in the compact format (<c>SampleChunkStore</c>). False
+    /// until someone writes <c>&lt;CompactRecordings&gt;true&lt;/CompactRecordings&gt;</c> into the settings file: the
+    /// format is a trial, so no part of the app offers it. A recording stays readable with either value.
+    /// </summary>
+    /// <remarks>Downstream addition, so no <c>@port</c> marker.</remarks>
+    internal bool CompactRecordings { get; private set; }
+
+    /// <summary>
+    /// Whether the app also moves the recordings that are there to the compact format, in the background
+    /// (<c>OldRecordings</c>). False until someone writes <c>&lt;ConvertOldRecordings&gt;true&lt;/ConvertOldRecordings&gt;</c>
+    /// into the settings file, beside <see cref="CompactRecordings"/>: that one alone never changes a recording that is there.
+    /// </summary>
+    /// <remarks>Downstream addition, so no <c>@port</c> marker.</remarks>
+    internal bool ConvertOldRecordings { get; private set; }
 
     private void RaiseIfChanged(string previous)
     {
@@ -529,6 +617,8 @@ public class DaqifiSettings
             LoadStreamingFrequencies(settings);
             LoadRecentWifiDevices(settings);
             LoadReceiveBetaUpdates(settings);
+            CompactRecordings = bool.TryParse(settings?.Element(CompactRecordingsElement)?.Value, out var compact) && compact;
+            ConvertOldRecordings = bool.TryParse(settings?.Element(ConvertOldRecordingsElement)?.Value, out var convert) && convert;
             LoadChannelSettings(settings);
         }
         catch (Exception ex) when (IsUnreadableContent(ex))
@@ -594,26 +684,34 @@ public class DaqifiSettings
     /// </param>
     internal static string DescribeQuarantineForUser(string quarantinePath, bool replacementWritten) =>
         replacementWritten
-            ? $"Your export settings could not be read, so the damaged file was moved to {quarantinePath}. " +
+            ? $"Your settings could not be read, so the damaged file was moved to {quarantinePath}. " +
+              $"{WhatWentWithTheFile} " +
               $"The CSV delimiter has been reset to \"{DefaultCsvDelimiter}\"."
-            : $"Your export settings could not be read, so the damaged file was moved to {quarantinePath}. " +
+            : $"Your settings could not be read, so the damaged file was moved to {quarantinePath}. " +
+              $"{WhatWentWithTheFile} " +
               $"The CSV delimiter is \"{DefaultCsvDelimiter}\" for this session, but a replacement settings " +
               "file could not be written — check that DAQiFi can write to its data folder.";
+
+    /// <summary>What the damaged file held besides the CSV delimiter. A new setting in the file belongs here too.</summary>
+    private const string WhatWentWithTheFile =
+        "The channel names, scaling, colors and sample rates you set are gone. " +
+        "So are the recent WiFi devices and any choice about beta updates.";
 
     /// <summary>
     /// Renames the damaged settings file out of the way.
     /// </summary>
     /// <returns>Where it went, or <c>null</c> when it could not be moved at all.</returns>
     private string? MoveDamagedFileAside() =>
-        AppDataFile.MoveAside(_settingsXmlPath, $"{_settingsXmlPath}.corrupt-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}");
+        AppDataFile.MoveAside(_settingsXmlPath,
+            $"{_settingsXmlPath}.corrupt-{DateTime.UtcNow.ToString("yyyyMMdd-HHmmssfff", CultureInfo.InvariantCulture)}");
 
     /// <summary>
     /// The message to show the user once, the first time they open Settings after a damaged file
     /// was moved aside; <c>null</c> when there is nothing to report.
     /// </summary>
     /// <remarks>
-    /// One-shot — reading it clears it. The user needs telling once why their delimiter changed
-    /// and where their old file went; repeating it every time the pane opens would be noise they
+    /// One-shot — reading it clears it. The user needs telling once why their channel settings
+    /// and delimiter changed and where their old file went; repeating it every time the pane opens would be noise they
     /// cannot dismiss. Downstream addition, so no <c>@port</c> marker.
     /// </remarks>
     internal string? TakeQuarantineNotice() => Interlocked.Exchange(ref _pendingQuarantineNotice, null);
@@ -662,7 +760,7 @@ public class DaqifiSettings
     /// <exception cref="UnauthorizedAccessException">The file could not be reached.</exception>
     internal static StoredDelimiter? ReadStoredDelimiter(string settingsXmlPath)
     {
-        if (LoadSettingsElement(settingsXmlPath)?.Element("CsvDelimiter") is not { } element)
+        if (LoadSettingsElement(settingsXmlPath)?.Element(CsvDelimiterElement) is not { } element)
         {
             return null;
         }
@@ -740,11 +838,14 @@ public class DaqifiSettings
 
             return new XElement(StreamingFrequenciesElement,
                 new XAttribute(LastChosenAttribute, last.ToString(CultureInfo.InvariantCulture)),
-                _streamingFrequencyBySerial.Select(entry => new XElement(DeviceElement,
-                    new XAttribute(SerialAttribute, entry.Key),
-                    new XAttribute(HzAttribute, entry.Value.ToString(CultureInfo.InvariantCulture)))));
+                _streamingFrequencyBySerial.Select(entry => RateToXml(entry.Key, entry.Value)));
         }
     }
+
+    private static XElement RateToXml(string serial, int hz) =>
+        new(DeviceElement,
+            new XAttribute(SerialAttribute, serial),
+            new XAttribute(HzAttribute, hz.ToString(CultureInfo.InvariantCulture)));
 
     /// <summary>
     /// Reads the recent WiFi devices (issue #837) from a settings file's root element. A file from
@@ -798,15 +899,17 @@ public class DaqifiSettings
                 return null;
             }
 
-            return new XElement(RecentWifiDevicesElement,
-                _recentWifiDevices.Select(entry => new XElement(DeviceElement,
-                    new XAttribute(SerialAttribute, entry.SerialNumber),
-                    new XAttribute(LabelAttribute, entry.Label),
-                    new XAttribute(IpAttribute, entry.IpAddress),
-                    new XAttribute(PortAttribute, entry.Port.ToString(CultureInfo.InvariantCulture)),
-                    new XAttribute(LastConnectedAttribute, entry.LastConnectedUtc.ToString("O", CultureInfo.InvariantCulture)))));
+            return new XElement(RecentWifiDevicesElement, _recentWifiDevices.Select(RecentWifiDeviceToXml));
         }
     }
+
+    private static XElement RecentWifiDeviceToXml(RecentWifiDevice entry) =>
+        new(DeviceElement,
+            new XAttribute(SerialAttribute, entry.SerialNumber),
+            new XAttribute(LabelAttribute, entry.Label),
+            new XAttribute(IpAttribute, entry.IpAddress),
+            new XAttribute(PortAttribute, entry.Port.ToString(CultureInfo.InvariantCulture)),
+            new XAttribute(LastConnectedAttribute, entry.LastConnectedUtc.ToString("O", CultureInfo.InvariantCulture)));
 
     /// <summary>
     /// Reads the "Receive beta updates" choice (#349). A file from an earlier build has none, and a
@@ -822,6 +925,9 @@ public class DaqifiSettings
         ReceiveBetaUpdates is { } chosen ? new XElement(ReceiveBetaUpdatesElement, chosen) : null;
 
     private const string ReceiveBetaUpdatesElement = "ReceiveBetaUpdates";
+
+    private const string CompactRecordingsElement = "CompactRecordings";
+    private const string ConvertOldRecordingsElement = "ConvertOldRecordings";
 
     /// <summary>
     /// Reads the name, scaling and colour of each input (issue #999) from a settings file's root
@@ -857,11 +963,7 @@ public class DaqifiSettings
                     _channelSettingsBySerial[serial] = inputs;
                 }
 
-                inputs[(type, index)] = new ChannelUserSettings(
-                    name,
-                    (string?)channel.Attribute(ScaleExpressionAttribute),
-                    bool.TryParse((string?)channel.Attribute(ScalingActiveAttribute), out var active) && active,
-                    (string?)channel.Attribute(ColorAttribute));
+                inputs[(type, index)] = ChannelUserSettings.FromXml(name, channel);
             }
         }
     }
@@ -881,17 +983,20 @@ public class DaqifiSettings
 
             return new XElement(ChannelSettingsElement,
                 _channelSettingsBySerial.SelectMany(device => device.Value
-                    .Where(input => IsXmlText(input.Value.Name) && IsXmlText(input.Value.ScaleExpression) && IsXmlText(input.Value.Color))
-                    .Select(input => new XElement(ChannelElement,
-                        new XAttribute(SerialAttribute, device.Key),
-                        new XAttribute(TypeAttribute, input.Key.Type.ToString()),
-                        new XAttribute(IndexAttribute, input.Key.Index.ToString(CultureInfo.InvariantCulture)),
-                        new XAttribute(NameAttribute, input.Value.Name),
-                        input.Value.ScaleExpression is { } expression ? new XAttribute(ScaleExpressionAttribute, expression) : null,
-                        new XAttribute(ScalingActiveAttribute, input.Value.IsScalingActive),
-                        input.Value.Color is { } color ? new XAttribute(ColorAttribute, color) : null))));
+                    .Select(input => ChannelToXml(device.Key, input.Key.Type, input.Key.Index, input.Value))));
         }
     }
+
+    /// <summary>The entry of one input; <c>null</c> for the default settings, and for text that XML cannot hold.</summary>
+    private static XElement? ChannelToXml(string serial, ChannelType type, int index, ChannelUserSettings? settings) =>
+        settings is not null && IsXmlText(settings.Name) && IsXmlText(settings.ScaleExpression) && IsXmlText(settings.Color)
+            ? new XElement(ChannelElement,
+                new XAttribute(SerialAttribute, serial),
+                new XAttribute(TypeAttribute, type.ToString()),
+                new XAttribute(IndexAttribute, index.ToString(CultureInfo.InvariantCulture)),
+                new XAttribute(NameAttribute, settings.Name),
+                settings.ToXmlAttributes())
+            : null;
 
     /// <summary>
     /// Whether <paramref name="text"/> can go in an XML file. A name with a control character that
@@ -920,9 +1025,6 @@ public class DaqifiSettings
     private const string TypeAttribute = "type";
     private const string IndexAttribute = "index";
     private const string NameAttribute = "name";
-    private const string ScaleExpressionAttribute = "scaleExpression";
-    private const string ScalingActiveAttribute = "scalingActive";
-    private const string ColorAttribute = "color";
 
     private const string RecentWifiDevicesElement = "RecentWifiDevices";
     private const string LabelAttribute = "label";
@@ -985,15 +1087,17 @@ public class DaqifiSettings
     }
 
     /// <summary>
-    /// Writes the current settings to the file.
+    /// Writes the changes that the file does not have yet, <paramref name="change"/> included.
     /// </summary>
     /// <returns>
     /// Whether the write reached disk. Still logs on failure exactly as before — the return value
     /// is for callers that must not claim more than happened, not a change of reporting.
     /// </returns>
     // @port: Daqifi.Desktop.Models.DaqifiSettings.SaveSettings
-    private bool SaveSettings()
+    private bool SaveSettings(Action<XElement>? change = null)
     {
+        if (change is not null) { AddUnsavedChange(change); }
+
         try
         {
             EnsureSettingsDirectory();
@@ -1002,7 +1106,7 @@ public class DaqifiSettings
             // its write (#512 review round 2). The wait is short and bounded: the Settings pane
             // saves on the UI thread.
             using var held = AppDataFile.HoldWriteLock(_settingsXmlPath);
-            WriteSettingsFile(CsvDelimiter, chosenByUser: !_csvDelimiterIsFirstLaunchDefault);
+            WriteSettingsFile();
             return true;
         }
         catch (Exception ex)
@@ -1012,21 +1116,84 @@ public class DaqifiSettings
         }
     }
 
-    /// <summary>Writes the settings file. The caller holds the writers' lock.</summary>
-    private void WriteSettingsFile(string delimiter, bool chosenByUser)
+    private void AddUnsavedChange(Action<XElement> change)
     {
-        var xml = new XElement("DAQifiSettings");
-        xml.Add(new XElement("CsvDelimiter", new XAttribute(ChosenByUserAttribute, chosenByUser), delimiter));
-        xml.Add(StreamingFrequenciesToXml());
-        xml.Add(RecentWifiDevicesToXml());
-        xml.Add(ReceiveBetaUpdatesToXml());
-        xml.Add(ChannelSettingsToXml());
+        lock (_unsavedChanges) { _unsavedChanges.Add(change); }
+    }
+
+    /// <summary>
+    /// Reads the settings file, applies <see cref="_unsavedChanges"/> and then
+    /// <paramref name="change"/>, and writes it back. The caller holds the writers' lock.
+    /// </summary>
+    /// <remarks>
+    /// Not from memory: this copy read the file at its start. Another copy may have saved since, or the
+    /// read may have failed, and either way the memory here would replace good settings. A file that
+    /// cannot be read now is not written, for the same reason. Only a file that is absent or damaged has
+    /// nothing to keep, and is written from memory.
+    /// </remarks>
+    private void WriteSettingsFile(Action<XElement>? change = null)
+    {
+        XElement? stored;
+        try
+        {
+            stored = LoadSettingsElement(_settingsXmlPath);
+        }
+        catch (Exception ex) when (IsUnreadableContent(ex))
+        {
+            stored = null;
+        }
+
+        var xml = stored ?? SettingsToXml();
+        Action<XElement>[] unsaved;
+        lock (_unsavedChanges) { unsaved = [.. _unsavedChanges]; }
+        foreach (var unsavedChange in unsaved) { unsavedChange(xml); }
+        change?.Invoke(xml);
 
         // Through a temporary file, because XElement.Save truncates its target first: a power
         // cut, a full disk or a crash part-way through that write is exactly how the unreadable
         // file in #193 comes about. AppDataFile.WriteAtomically holds the rule and the reasons.
         AppDataFile.WriteAtomically(_settingsXmlPath, xml.Save);
+
+        // Only the holder of the writers' lock removes, so these are still the first ones.
+        lock (_unsavedChanges) { _unsavedChanges.RemoveRange(0, unsaved.Length); }
     }
+
+    /// <summary>All that this run knows, as a whole settings file.</summary>
+    private XElement SettingsToXml() =>
+        new("DAQifiSettings",
+            DelimiterToXml(CsvDelimiter, chosenByUser: !_csvDelimiterIsFirstLaunchDefault),
+            StreamingFrequenciesToXml(),
+            RecentWifiDevicesToXml(),
+            ReceiveBetaUpdatesToXml(),
+            CompactRecordings ? new XElement(CompactRecordingsElement, true) : null,
+            ConvertOldRecordings ? new XElement(ConvertOldRecordingsElement, true) : null,
+            ChannelSettingsToXml());
+
+    private static XElement DelimiterToXml(string delimiter, bool chosenByUser) =>
+        new(CsvDelimiterElement, new XAttribute(ChosenByUserAttribute, chosenByUser), delimiter);
+
+    private const string CsvDelimiterElement = "CsvDelimiter";
+
+    /// <summary>Puts <paramref name="element"/> in place of the setting with the same name.</summary>
+    private static void SetElement(XElement settings, XElement element)
+    {
+        settings.Elements(element.Name).Remove();
+        settings.AddFirst(element);
+    }
+
+    private static XElement GetOrAddElement(XElement settings, string name)
+    {
+        if (settings.Element(name) is not { } element)
+        {
+            element = new XElement(name);
+            settings.Add(element);
+        }
+
+        return element;
+    }
+
+    private static bool HasSerial(XElement entry, string serial) =>
+        string.Equals((string?)entry.Attribute(SerialAttribute), serial, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Creates the directory the settings file lives in, if it is not there already.

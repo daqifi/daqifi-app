@@ -1,3 +1,5 @@
+using Daqifi.Desktop.Device;
+
 // Avalonia-only: no upstream counterpart, so no @port marker.
 
 namespace Daqifi.Desktop;
@@ -19,10 +21,28 @@ public static class DeviceLostNotice
     /// <summary>The window title after the reconnector connected the same board again.</summary>
     public const string ReconnectedTitle = "Device connected again";
 
+    /// <summary>
+    /// What the notice says about the log of a device that dropped while it logged to its SD card
+    /// (#1439). A board with a battery or a power supply continues to log without its cable. A board
+    /// with only USB power goes off with it. The app cannot know which.
+    /// </summary>
+    internal const string SdCardLogText =
+        "The device was logging to its SD card. If it still has power, it can continue to log until the app " +
+        "connects to it again. To get the log, connect the device and open Logged Data, DAQiFi SD CARD.";
+
+    /// <summary>
+    /// The same after the device is connected again, on the desktop and on the phone. Core stops a
+    /// stream that a board still runs when it connects, and that stop closes the log. It does not say
+    /// that the log is complete: the board can have lost its power.
+    /// </summary>
+    public const string SdCardLogEndedText =
+        "The log on the SD card ended. To get it, open Logged Data, DAQiFi SD CARD. If the device lost its power, " +
+        "the log can stop at that time.";
+
     /// <summary>What the drop did to the stream that was running.</summary>
     public enum RunOutcome
     {
-        /// <summary>Nothing was streaming, or the run is not one this notice describes (SD card).</summary>
+        /// <summary>Nothing was streaming.</summary>
         None,
 
         /// <summary>The last device went away during a live preview, so the preview stopped.</summary>
@@ -45,6 +65,12 @@ public static class DeviceLostNotice
 
         /// <summary>Other devices are still connected, and the recording continues on them.</summary>
         RecordingContinues,
+
+        /// <summary>The device logged to its SD card, and no other device logs.</summary>
+        SdCardLog,
+
+        /// <summary>The device logged to its SD card, and other devices continue to log to theirs.</summary>
+        SdCardLogOthersContinue,
     }
 
     /// <summary>What the notice knows now.</summary>
@@ -58,6 +84,7 @@ public static class DeviceLostNotice
     /// <param name="ReconnectsOnReplug">True when the app connects the device again when its cable comes back.</param>
     /// <param name="ReconnectedLabel">The board's label once it is connected again; null before.</param>
     /// <param name="IsWifi">True when the device was connected over WiFi.</param>
+    /// <param name="OtherProgram">Whether another program uses the board, or can be using it.</param>
     public sealed record State(
         string Reason,
         RunOutcome Outcome,
@@ -65,7 +92,8 @@ public static class DeviceLostNotice
         long? SampleCount,
         bool ReconnectsOnReplug,
         string? ReconnectedLabel = null,
-        bool IsWifi = false);
+        bool IsWifi = false,
+        OtherProgramUse OtherProgram = OtherProgramUse.None);
 
     /// <summary>The window title for <paramref name="state"/>.</summary>
     public static string TitleOf(State state) => state.ReconnectedLabel is null ? Title : ReconnectedTitle;
@@ -91,6 +119,9 @@ public static class DeviceLostNotice
             RunOutcome.RecordingNotSaved => "The recording stopped before it got samples. Nothing was saved.",
             RunOutcome.PreviewContinues => "The live view continues on the other connected devices.",
             RunOutcome.RecordingContinues => "The recording continues on the other connected devices.",
+            RunOutcome.SdCardLog or RunOutcome.SdCardLogOthersContinue =>
+                (state.ReconnectedLabel is null ? SdCardLogText : SdCardLogEndedText) +
+                (state.Outcome == RunOutcome.SdCardLogOthersContinue ? " The other connected devices continue to log." : ""),
             _ => null,
         };
         if (run is not null)
@@ -106,8 +137,21 @@ public static class DeviceLostNotice
                 "It does not join the live view that continues. It streams in the next run that you start.",
             (not null, RunOutcome.RecordingContinues) =>
                 "It does not join the recording that continues. It streams in the next run that you start.",
+            (not null, RunOutcome.SdCardLogOthersContinue) =>
+                "It does not log again now. It logs in the next run that you start.",
+            (not null, RunOutcome.SdCardLog) => "The app does not start a new log.",
             (not null, _) => "The app does not start a stream. Push START when you are ready.",
             _ when state.ReconnectsOnReplug => "Plug the cable in again. The app then connects the device again.",
+            _ when state.OtherProgram == OtherProgramUse.Known =>
+                "Another program gets data from the device, so the app did not connect it again. " +
+                "When that program has finished, connect the device from the Devices tab.",
+            _ when state.OtherProgram == OtherProgramUse.SdCard =>
+                "The device is recording to its SD card, so the app did not connect it again. " +
+                "When that recording has ended, connect the device from the Devices tab.",
+            _ when state.OtherProgram == OtherProgramUse.Possible =>
+                "Another program can be using the device. If you restart it now, that program gets no more " +
+                "data. Connect it from the Devices tab. If it does not connect and no other program uses it, " +
+                "switch the device off and then on, wait 30 s, and connect again.",
             // A board whose WiFi console stopped answering accepts the next connect and does not
             // answer it either; only switching it off and on brings it back (#1262).
             _ when state.IsWifi =>

@@ -143,8 +143,7 @@ public sealed class PlotModelFactory
             .ToList();
         var analogUsed = visible.Count > digital.Count;
 
-        // Beside analog channels: 7 % of the height for each lane, but a quarter to a half in all.
-        var band = analogUsed ? Math.Clamp(0.07 * digital.Count, 0.25, 0.5) : 1;
+        var band = DigitalLanes.Band(digital.Count, analogUsed);
 
         foreach (var axis in plotModel.Axes.ToList())
         {
@@ -154,7 +153,7 @@ public sealed class PlotModelFactory
             }
             else if (axis.Key is ANALOG_AXIS_KEY or MINIMAP_Y_AXIS_KEY)
             {
-                axis.StartPosition = analogUsed && digital.Count > 0 ? band + LANE_BAND_GAP : 0;
+                axis.StartPosition = analogUsed && digital.Count > 0 ? band + DigitalLanes.GAP : 0;
                 if (axis.Key == ANALOG_AXIS_KEY)
                 {
                     // The vertical zoom buttons must not move an axis that the user cannot see.
@@ -179,17 +178,13 @@ public sealed class PlotModelFactory
                 IsZoomEnabled = false,
                 IsPanEnabled = false,
                 Title = "Digital",
-                // The trace uses 80 % of its lane, so it does not touch its neighbours.
-                Minimum = -0.125,
-                Maximum = 1.125,
+                Minimum = DigitalLanes.LOWEST,
+                Maximum = DigitalLanes.HIGHEST,
                 StartPosition = band * (digital.Count - lane - 1) / digital.Count,
                 EndPosition = band * (digital.Count - lane) / digital.Count
             });
         }
     }
-
-    /// <summary>The space between the analog plot and the digital lanes below it, as a share of the plot height.</summary>
-    private const double LANE_BAND_GAP = 0.03;
 
     /// <summary>
     /// Only name a unit if it describes every analog series. The tracker and PNG both use this axis.
@@ -249,9 +244,9 @@ public sealed class PlotModelFactory
         string color,
         PlotModel plotModel,
         DatabaseLogger? databaseLogger,
-        string? deviceLabel = null)
+        DeviceLabel? deviceLabel = null)
     {
-        deviceLabel ??= DeviceLabels.ForStored(null, deviceSerialNo);
+        var label = deviceLabel ?? DeviceLabels.ForStored(null, deviceSerialNo);
 
         var newLineSeries = new ChannelLineSeries
         {
@@ -260,7 +255,8 @@ public sealed class PlotModelFactory
             Tag = (deviceSerialNo, channelName),
             Color = ChannelSeriesColor.ParseOrFallback(color),
             IsVisible = true,
-            TrackerFormatString = TrackerFormat(channelName, deviceLabel)
+            DeviceLabel = label.Text,
+            TrackerFormatString = TrackerFormat(label.Text)
         };
 
         var legendItem = new LoggedSeriesLegendItem(
@@ -273,7 +269,7 @@ public sealed class PlotModelFactory
             plotModel,
             databaseLogger)
         {
-            DeviceLabel = deviceLabel
+            DeviceParts = label
         };
 
         newLineSeries.YAxisKey = type switch
@@ -287,15 +283,17 @@ public sealed class PlotModelFactory
     }
 
     /// <summary>
-    /// The tracker text of a channel series: the channel, the device label in brackets (none when
+    /// The tracker text of a channel series: the channel (the series' title, so a rename during a live
+    /// stream shows, and a brace in the name is only text), the device label in brackets (none when
     /// <paramref name="deviceLabel"/> is null, as the phone viewer of a one-device session shows it,
     /// issue #1129), then the time and the value.
     /// </summary>
-    internal static string TrackerFormat(string channelName, string? deviceLabel)
+    internal static string TrackerFormat(string? deviceLabel)
     {
-        // The label goes into a format string, so a brace in a stored name must not read as a placeholder.
-        var label = deviceLabel is null ? string.Empty : $" ({deviceLabel.Replace("{", "{{").Replace("}", "}}")})";
-        return $"{channelName}{label}\n{{1}}: {{2}}\n{{3}}: {{4:0.######}}";
+        // The label goes into a format string, and OxyPlot has no escape for a brace: it reads "{{1}}" as
+        // a property name and throws on the hover. So a brace in a device name shows as a round bracket.
+        var label = deviceLabel is null ? string.Empty : $" ({deviceLabel.Replace('{', '(').Replace('}', ')')})";
+        return $"{{0}}{label}\n{{1}}: {{2}}\n{{3}}: {{4:0.######}}";
     }
     #endregion
 

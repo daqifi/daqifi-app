@@ -16,6 +16,7 @@ using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Services;
 using OxyPlot;
 using OxyPlot.Avalonia;
+using Line = Avalonia.Controls.Shapes.Line;
 using LineSeries = OxyPlot.Series.LineSeries;
 // Sentry declares a BreadcrumbLevel of its own, and the Sentry namespace is in scope here.
 using BreadcrumbLevel = Daqifi.Desktop.Common.Loggers.BreadcrumbLevel;
@@ -52,6 +53,9 @@ internal static class GraphImageSaver
     /// <summary>Standard image size. A long legend may need extra height.</summary>
     private const int WIDTH_PIXELS = 1024;
     private const int HEIGHT_PIXELS = 768;
+
+    /// <summary>The width of the piece of trace beside each channel name in the legend.</summary>
+    private const int LEGEND_KEY_WIDTH = 36;
 
     /// <summary>
     /// What to call the file in a failure message when the path is somehow blank. The picker always
@@ -293,26 +297,43 @@ internal static class GraphImageSaver
         VisibleChannels(model).Any() ? null : "Show at least one channel before saving the graph.";
 
     // The sweep echo draws the previous pass of its channel. It is not a second channel.
-    internal static IEnumerable<(string Label, OxyColor Color)> VisibleChannels(PlotModel model)
+    internal static IEnumerable<(string Label, LineSeries Line)> VisibleChannels(PlotModel model)
     {
         var lines = model.Series.OfType<LineSeries>()
             .Where(s => s.IsVisible && s.XAxisKey != PlotLogger.SWEEP_ECHO_AXIS_KEY).ToArray();
+        var devices = lines.Where(line => line.Tag is (string, string)).GroupBy(line => (((string, string))line.Tag).Item1)
+            .Select(d => (Label: (d.First() as ChannelLineSeries)?.DeviceLabel ?? DeviceLabels.ForStored(null, d.Key), Serial: (string?)d.Key))
+            .ToList();
+        var names = devices.Zip(DeviceLabels.Together(devices)).ToDictionary(pair => pair.First.Serial!, pair => pair.Second);
         foreach (var line in lines)
         {
             var label = line.Title;
             if (line.Tag is (string serial, string _) && lines.Any(s => s != line && s.Title == label))
             {
-                label += $" ({DeviceSerials.ToShortDisplay(serial)})";
+                label += $" ({names[serial]})";
             }
-            yield return (label, line.Color);
+            yield return (label, line);
         }
     }
+
+    /// <summary>
+    /// A short piece of the trace for the legend: its colour, width and dashes, so that two traces of
+    /// one colour have different keys (#1101). The width holds a full pattern of 16 such traces.
+    /// </summary>
+    internal static Line LegendKey(LineSeries line) => new()
+    {
+        Width = LEGEND_KEY_WIDTH, Height = line.StrokeThickness,
+        StartPoint = new Point(0, line.StrokeThickness / 2),
+        EndPoint = new Point(LEGEND_KEY_WIDTH, line.StrokeThickness / 2),
+        Stroke = line.Color.ToBrush(), StrokeThickness = line.StrokeThickness,
+        StrokeDashArray = TraceStyles.LegendDashes(line), VerticalAlignment = global::Avalonia.Layout.VerticalAlignment.Center
+    };
 
     /// <summary>Compose a separate title and key. The on-screen model keeps its own legend and title.</summary>
     internal static void Render(PlotModel plotModel, Stream stream, string? sessionName)
     {
         var legend = new WrapPanel();
-        foreach (var (label, color) in VisibleChannels(plotModel))
+        foreach (var (label, line) in VisibleChannels(plotModel))
         {
             legend.Children.Add(new StackPanel
             {
@@ -320,7 +341,7 @@ internal static class GraphImageSaver
                 Spacing = 7, Margin = new Thickness(0, 4, 20, 4),
                 Children =
                 {
-                    new Border { Width = 16, Height = 4, Background = color.ToBrush() },
+                    LegendKey(line),
                     new TextBlock
                     {
                         Text = label, FontSize = 14, Foreground = OxyPlotDarkTheme.TextPrimary.ToBrush(),

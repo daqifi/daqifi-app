@@ -7,6 +7,8 @@ using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -40,6 +42,7 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
     private readonly MobileShellViewModel _shell;
     private ProfilesPaneViewModel? _profilesTab;
     private ShellTestDevice? _connected;
+    private DatabaseLogger? _writer;
 
     public MobileShellReconnectChannelSetTests()
     {
@@ -57,12 +60,25 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         }
         _profilesTab?.Cleanup();
         foreach (var shell in _shells) { shell.Dispose(); }
+        if (_writer is not null)
+        {
+            LoggingManager.Instance.Loggers.Remove(_writer);
+            _writer.Dispose();
+        }
+
+        foreach (var channel in LoggingManager.Instance.SubscribedChannels.Where(c => c.DeviceSerialNo == Serial).ToList())
+        {
+            LoggingManager.Instance.Unsubscribe(channel);
+        }
+
         foreach (var (transport, core) in _cores)
         {
             transport.CloseStream();
             core.Dispose();
             transport.Dispose();
         }
+        // A log to the device puts the shared manager in the SD card mode, and its end does not change that.
+        LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
     }
 
     /// <summary>The issue's steps: AI0 and AI3, Disconnect, Connect. The same two come back, and only they go to the board.</summary>
@@ -95,6 +111,74 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         Connect(NewDevice(out _));
 
         Assert.Equal([0], SelectedInPicker());
+    }
+
+    /// <summary>The hidden reconnect left the board alone, so the phone says why and when to connect.</summary>
+    [Theory]
+    [InlineData(OtherProgramUse.Known, "is in use by another program", "Wait until it has finished, then connect again.")]
+    [InlineData(OtherProgramUse.SdCard, "is recording to its SD card", "Wait until that has ended, then connect again.")]
+    public void After_a_drop_with_the_board_in_use_the_phone_says_so_and_when_to_connect(
+        OtherProgramUse use, string state, string advice)
+    {
+        var first = NewDevice(out _);
+        Connect(first);
+
+        first.LostToOtherProgram = use;
+        first.DetachCore();
+        first.RaisePropertyChanged(nameof(AbstractStreamingDevice.IsConnected));
+
+        Assert.Equal($"{first.ShortLabel} {state}. {advice}", _shell.Status);
+        Assert.Equal(advice, _shell.PlotPlaceholderDetail);
+    }
+
+    /// <summary>
+    /// The board took the connection and gave no clear answer. The status warns, and the plot card
+    /// says what to do when no other program uses the board (#1262).
+    /// </summary>
+    [Fact]
+    public void After_a_drop_with_no_clear_answer_the_phone_warns_and_says_what_to_do()
+    {
+        var first = NewDevice(out _);
+        Connect(first);
+
+        first.LostToOtherProgram = OtherProgramUse.Possible;
+        first.DetachCore();
+        first.RaisePropertyChanged(nameof(AbstractStreamingDevice.IsConnected));
+
+        Assert.Equal(
+            $"{first.ShortLabel} gave no clear answer. Another program can be using it. " +
+            "If you restart it now, that program gets no more data.",
+            _shell.Status);
+        Assert.Equal(
+            "If no other program uses the device, tap Scan to reconnect. If it does not connect, " +
+            "switch the device off and then on, wait 30 s, and scan again.",
+            _shell.PlotPlaceholderDetail);
+    }
+
+    /// <summary>
+    /// #1439: a device with its own power goes on with the log on its SD card without the cable. The
+    /// phone said nothing about the log, at the loss and at the next connect.
+    /// </summary>
+    [Fact]
+    public void After_a_drop_during_a_log_to_the_device_the_phone_says_where_the_log_is()
+    {
+        var first = NewDevice(out _);
+        Connect(first);
+        _shell.IsLoggingToDevice = true;
+
+        first.DetachCore();
+        first.RaisePropertyChanged(nameof(AbstractStreamingDevice.IsConnected));
+        Assert.Equal(
+            $"Lost connection to {first.ShortLabel} while it logged to its SD card. Tap Scan to reconnect and get the log.",
+            _shell.Status);
+
+        Connect(NewDevice(out _));
+        Assert.EndsWith(DeviceLostNotice.SdCardLogEndedText, _shell.Status, StringComparison.Ordinal);
+
+        // Only the next connect says it.
+        _shell.DisconnectCommand.Execute(null);
+        Connect(NewDevice(out _));
+        Assert.DoesNotContain("log", _shell.Status, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Back destroys the shell on Android, and the process stays: the next shell gets the set too.</summary>
@@ -167,6 +251,38 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
     }
 
     /// <summary>
+    /// The default landed late, and then the Channels tab turned one input off. The set to give back
+    /// is the one the user made, although the window of the default is not over.
+    /// </summary>
+    [Fact]
+    public async Task An_input_turned_off_after_the_default_landed_stays_off_at_the_next_connect()
+    {
+        var held = NewDevice(out var heldCore);
+        var release = await HoldTheDeviceAsync(heldCore);
+        var landed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            Connect(held);
+            _shell.Channels[^1].PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(ChannelToggle.IsSelected) && _shell.Channels[^1].IsSelected) { landed.TrySetResult(); }
+            };
+        }
+        finally
+        {
+            await release();
+        }
+        await landed.Task.WaitAsync(Patience);
+
+        held.RemoveChannel(held.DataChannels.Single(c => c.Type == ChannelType.Analog && c.Index == 1));
+        Assert.Equal([0, 2, 3], SelectedInPicker());
+        _shell.DisconnectCommand.Execute(null);
+        Connect(NewDevice(out _));
+
+        Assert.Equal([0, 2, 3], SelectedInPicker());
+    }
+
+    /// <summary>
     /// Start tapped while the restore is held waits for it, as for the default, and then streams
     /// the restored set only.
     /// </summary>
@@ -190,7 +306,7 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
             await release();
         }
 
-        await WaitUntil(() => _shell.IsStreaming);
+        await Eventually.True(() => _shell.IsStreaming);
         Assert.Equal(["AI1", "AI2"], _shell.Series.Select(s => s.Name));
     }
 
@@ -220,7 +336,8 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
             await release();
         }
 
-        await WaitUntil(() => _shell.IsStreaming);
+        // The start sets the status last.
+        await Eventually.True(() => _shell.IsStreaming && _shell.Status.StartsWith("Streaming", StringComparison.Ordinal));
         Assert.StartsWith("Streaming 1 channel @", _shell.Status, StringComparison.Ordinal);
         Assert.Equal([(ChannelType.Digital, 0)], ActiveChannels(held));
     }
@@ -248,7 +365,7 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
 
         var third = NewDevice(out _);
         Connect(third);
-        await WaitUntil(() => ActiveChannels(third).Length == 1);
+        await Eventually.True(() => ActiveChannels(third).Length == 1);
         Assert.Equal([(ChannelType.Digital, 0)], ActiveChannels(third));
     }
 
@@ -270,6 +387,84 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         Connect(NewDevice(out _));
 
         Assert.Equal([0, 1], SelectedInPicker());
+    }
+
+    /// <summary>
+    /// The logger kept AI1 of the first connection, and that object says it is on for ever. The next
+    /// recording then listed AI1, which was off, with no samples.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task After_a_reconnect_a_recording_lists_only_the_inputs_that_are_on(bool byDrop)
+    {
+        RecordToTheAppsDatabase();
+        var first = NewDevice(out _);
+        Connect(first);
+        Select(0, 1);
+        Assert.Equal(["AI0", "AI1"], await RecordAsync());
+
+        if (byDrop)
+        {
+            first.DetachCore();
+            first.RaisePropertyChanged(nameof(AbstractStreamingDevice.IsConnected));
+        }
+        else
+        {
+            _shell.DisconnectCommand.Execute(null);
+        }
+
+        Connect(NewDevice(out _));
+        Select(0);
+
+        Assert.Equal(["AI0"], await RecordAsync());
+    }
+
+    /// <summary>
+    /// A connect that ends after its shell closed is released too. It must not take the channels from
+    /// a newer shell that is connected to the same board.
+    /// </summary>
+    [Fact]
+    public void A_late_connect_of_a_closed_shell_leaves_the_channels_of_the_new_shell()
+    {
+        var closed = NewShell();
+        closed.Dispose();
+        var device = NewDevice(out _);
+        Connect(device);
+        var ai0 = device.DataChannels.First(c => c is { Type: ChannelType.Analog, Index: 0 });
+        LoggingManager.Instance.Subscribe(ai0);
+
+        NewDevice(out _).AdoptInto(closed);
+
+        Assert.Contains(LoggingManager.Instance.SubscribedChannels, c => ReferenceEquals(c, ai0));
+        _shell.DisconnectCommand.Execute(null);
+        Assert.DoesNotContain(LoggingManager.Instance.SubscribedChannels, c => ReferenceEquals(c, ai0));
+    }
+
+    private static IDbContextFactory<LoggingContext> Contexts =>
+        Daqifi.Desktop.App.ServiceProvider!.GetRequiredService<IDbContextFactory<LoggingContext>>();
+
+    /// <summary>The app's own recorder, with a writer that the test takes away again.</summary>
+    private void RecordToTheAppsDatabase()
+    {
+        _writer = new DatabaseLogger(Contexts);
+        _shell.Recorder = new LoggingManagerStreamRecorder(
+            () => LoggingManager.Instance, () => Contexts, _ => _writer, Patience);
+        _shell.RecordStream = true;
+    }
+
+    /// <summary>Starts and stops a recording, and returns the channels that its session lists.</summary>
+    private async Task<string[]> RecordAsync()
+    {
+        _shell.StreamToggleCommand.Execute(null);
+        await Eventually.True(() => _shell.IsStreaming && !_shell.IsStartingStream);
+        Assert.True(_shell.IsRecording, _shell.Status);
+        var session = LoggingManager.Instance.Session.ID;
+        await using var context = await Contexts.CreateDbContextAsync();
+        var board = await context.SessionDeviceMetadata.SingleAsync(m => m.LoggingSessionID == session);
+        _shell.StreamToggleCommand.Execute(null);
+        await _shell.RecordingSaveTask.WaitAsync(Patience);
+        return board.ReadChannels().Select(c => c.Name).Order().ToArray();
     }
 
     private ProfilesPaneViewModel ProfilesTab => _profilesTab ??= new ProfilesPaneViewModel();
@@ -305,8 +500,7 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         device.AttachCore(core);
         device.SyncFromCore(core);
         device.DeviceSerialNo = serial;   // after the sync, which takes Core's (empty) serial
-        // No dispatcher runs in the test project: announce each channel change inline.
-        device.MarshalChannelNotification = notify => notify();
+        foreach (var channel in device.DataChannels) { channel.DeviceSerialNo = serial; }
         return device;
     }
 
@@ -358,15 +552,5 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
             release.TrySetResult();
             await operation.WaitAsync(Patience);
         };
-    }
-
-    private static async Task WaitUntil(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow + Patience;
-        while (!condition())
-        {
-            Assert.True(DateTime.UtcNow < deadline, "Timed out waiting for the condition.");
-            await Task.Delay(20);
-        }
     }
 }

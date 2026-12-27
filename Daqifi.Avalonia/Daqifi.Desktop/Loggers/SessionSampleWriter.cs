@@ -5,7 +5,6 @@
 
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
-using EFCore.BulkExtensions;
 using Microsoft.EntityFrameworkCore;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
@@ -48,6 +47,7 @@ public sealed class SessionSampleWriter : IDisposable
     private readonly CancellationTokenSource _consumerCts = new();
     private readonly IDbContextFactory<LoggingContext> _loggingContext;
     private readonly IAppLogger _appLogger;
+    private readonly Func<bool> _newRecordingsInChunks;
     private readonly Thread _consumerThread;
     private volatile bool _disposed;
     private volatile bool _consumerBusy;
@@ -69,12 +69,18 @@ public sealed class SessionSampleWriter : IDisposable
     private volatile int _pollsUntilRetry;
 
     /// <summary>
-    /// Set by <see cref="WaitForIdle"/> while a caller is waiting for the buffer to flush. The consumer
-    /// ignores <see cref="_pollsUntilRetry"/> (the retry backoff) while this is set, so a database that
+    /// The number of <see cref="WaitForIdle"/> callers that wait for the buffer to flush. The consumer
+    /// ignores <see cref="_pollsUntilRetry"/> (the retry backoff) while there is one, so a database that
     /// recovers during the wait is committed at the full poll rate rather than after a multi-second
     /// cooldown that could outlast the caller's timeout and persist a sample undercount.
     /// </summary>
-    private volatile bool _expediteRetry;
+    private volatile int _expediteRetry;
+
+    /// <summary>
+    /// The samples of each session that <see cref="Add"/> took and that are not stored, dropped or cleared yet.
+    /// The save of a session waits for its own samples only: the ones of the next recording come all the time.
+    /// </summary>
+    private readonly ConcurrentDictionary<int, StrongBox<long>> _unsavedBySession = new();
 
     /// <summary>
     /// Set by <see cref="DiscardPendingBatch"/> to ask the consumer to drop any batch retained for
@@ -99,10 +105,19 @@ public sealed class SessionSampleWriter : IDisposable
     /// Creates the writer and starts its background consumer thread immediately, matching the
     /// startup timing of the original inline implementation in <see cref="DatabaseLogger"/>.
     /// </summary>
-    /// <param name="loggingContext">Factory for the logging database context used by the bulk insert.</param>
+    /// <param name="loggingContext">Factory for the logging database context used by the insert.</param>
     /// <param name="appLogger">Application logger used to report consumer-thread failures.</param>
     public SessionSampleWriter(IDbContextFactory<LoggingContext> loggingContext, IAppLogger appLogger)
+        : this(loggingContext, appLogger, () => Models.DaqifiSettings.Instance.CompactRecordings)
     {
+    }
+
+    /// <summary>The same, for a test that has its own answer to whether a new recording is stored in chunks
+    /// (<see cref="SampleStorage"/>). The writer asks at each commit.</summary>
+    internal SessionSampleWriter(
+        IDbContextFactory<LoggingContext> loggingContext, IAppLogger appLogger, Func<bool> newRecordingsInChunks)
+    {
+        _newRecordingsInChunks = newRecordingsInChunks;
         _loggingContext = loggingContext ?? throw new ArgumentNullException(nameof(loggingContext));
         _appLogger = appLogger ?? throw new ArgumentNullException(nameof(appLogger));
 
@@ -151,8 +166,8 @@ public sealed class SessionSampleWriter : IDisposable
 
         if (dataSample is null)
         {
-            // Not defensive padding: a null in the batch faults the bulk insert before any SQL is
-            // generated, every time it is retried, so it wedges the writer exactly as a NaN did.
+            // Not defensive padding: a null in the batch faults the insert of the whole batch,
+            // every time it is retried, so it wedges the writer exactly as a NaN did.
             Report(NullSampleOrigin, "a null sample was dropped");
             return;
         }
@@ -175,6 +190,8 @@ public sealed class SessionSampleWriter : IDisposable
 
         try
         {
+            // Before the sample is in the buffer, so the count is never too low.
+            Interlocked.Increment(ref _unsavedBySession.GetOrAdd(dataSample.LoggingSessionID, static _ => new StrongBox<long>()).Value);
             _buffer.Add(ForStorage(dataSample));
         }
         catch (ObjectDisposedException) { }
@@ -346,6 +363,7 @@ public sealed class SessionSampleWriter : IDisposable
                     // dropping it now keeps those stale rows out of the freshly recreated database.
                     if (_discardRequested)
                     {
+                        Settle(samples);
                         samples.Clear();
                         _pendingRetryCount = 0;
                         consecutiveFailures = 0;
@@ -372,7 +390,7 @@ public sealed class SessionSampleWriter : IDisposable
                     // we just avoid re-opening a connection and re-failing at the full poll rate.
                     // Exception: while a WaitForIdle caller is waiting (_expediteRetry), ignore the
                     // backoff and attempt every poll so a recovered DB is flushed within its timeout.
-                    if (_pollsUntilRetry > 0 && !_expediteRetry)
+                    if (_pollsUntilRetry > 0 && _expediteRetry == 0)
                     {
                         _pollsUntilRetry--;
                         continue;
@@ -380,12 +398,17 @@ public sealed class SessionSampleWriter : IDisposable
 
                     using (var context = _loggingContext.CreateDbContext())
                     {
-                        // Start a new transaction for bulk insert
+                        // Start a new transaction for the insert
                         using var transaction = context.Database.BeginTransaction();
-                        // Perform the bulk insert
-                        context.BulkInsert(samples);
 
-                        // Commit the transaction after the bulk insert
+                        // The transaction has the write lock, so no delete commits and no import takes an ID after this.
+                        if (!DropDeletedRecordings(context, samples)) { continue; }
+                        _pendingRetryCount = samples.Count;
+
+                        // Perform the insert
+                        var inChunks = samples.Count > 0 ? SampleStorage.Insert(context, samples, _newRecordingsInChunks()) : [];
+
+                        // Commit the transaction after the insert
                         transaction.Commit();
 
                         // Clear only after a successful commit. If disposal of the transaction or
@@ -395,6 +418,7 @@ public sealed class SessionSampleWriter : IDisposable
                         // commit leaves both intact, so the loop-local batch is retried on a later
                         // pass (the bufferCount < 1 && samples.Count == 0 gate above lets it run
                         // even when no new samples have arrived).
+                        Settle(samples);
                         samples.Clear();
                         _pendingRetryCount = 0;
 
@@ -409,6 +433,8 @@ public sealed class SessionSampleWriter : IDisposable
                         }
                         consecutiveFailures = 0;
                         _pollsUntilRetry = 0;
+
+                        SampleStorage.AfterCommit(context, inChunks, _appLogger);
                     }
                 }
                 finally
@@ -450,6 +476,32 @@ public sealed class SessionSampleWriter : IDisposable
     }
     #endregion
 
+    /// <summary>Removes the samples of the recordings that the user deleted (<see cref="DeletedRecordings"/>).</summary>
+    /// <returns>False while a delete waits for the write lock: give the lock back, and try again.</returns>
+    private bool DropDeletedRecordings(LoggingContext context, List<DataSample> samples)
+    {
+        var deleted = DeletedRecordings.Among(
+            context.Database.GetDbConnection(), _unsavedBySession.Where(session => Volatile.Read(ref session.Value.Value) > 0).Select(session => session.Key));
+        if (deleted is null) { return false; }
+        if (deleted.Count == 0) { return true; }
+
+        var dropped = samples.Where(sample => deleted.Contains(sample.LoggingSessionID)).ToList();
+        if (dropped.Count == 0) { return true; }
+        samples.RemoveAll(sample => deleted.Contains(sample.LoggingSessionID));
+        Settle(dropped);
+        _appLogger.Information($"Dropped {dropped.Count} samples that were not stored yet, of deleted recording(s) {string.Join(", ", deleted)}.");
+        return true;
+    }
+
+    /// <summary>Takes samples that need no save any more off <see cref="_unsavedBySession"/>.</summary>
+    private void Settle(List<DataSample> samples)
+    {
+        foreach (var session in samples.CountBy(sample => sample.LoggingSessionID))
+        {
+            Interlocked.Add(ref _unsavedBySession[session.Key].Value, -session.Value);
+        }
+    }
+
     #region Buffer Controls
     /// <summary>
     /// Drains the sample buffer to prevent stale data from being inserted after a database reset.
@@ -457,8 +509,9 @@ public sealed class SessionSampleWriter : IDisposable
     // @port: Daqifi.Desktop.Logger.SessionSampleWriter.ClearBuffer
     public void ClearBuffer()
     {
-        while (_buffer.TryTake(out _))
+        while (_buffer.TryTake(out var sample))
         {
+            Interlocked.Decrement(ref _unsavedBySession[sample.LoggingSessionID].Value);
         }
     }
 
@@ -484,31 +537,32 @@ public sealed class SessionSampleWriter : IDisposable
     /// drained at the moment Active flipped to false.
     /// </summary>
     /// <param name="timeout">Maximum time to wait for the buffer to drain before returning.</param>
+    /// <param name="sessionId">The session to wait for, or null to wait for the samples of every session.</param>
     /// <returns>
     /// True when the writer was drained, false when the timeout elapsed first. A sample that arrives
     /// after a true result does not change it (issue #888: the session save reads this, not a later
     /// <see cref="HasUnsavedSamples"/>, which another session's samples can make true).
     /// </returns>
     // @port: Daqifi.Desktop.Logger.SessionSampleWriter.WaitForIdle
-    public bool WaitForIdle(TimeSpan timeout)
+    public bool WaitForIdle(TimeSpan timeout, int? sessionId = null)
     {
         // While we wait, tell the consumer to ignore its retry backoff so a stranded batch whose
         // database has recovered is committed at the full poll rate. Without this, the batch's
         // exponential cooldown could exceed this timeout, leaving rows unflushed when the caller
         // (PersistSessionSampleCount) runs its COUNT — persisting a SampleCount undercount that the
         // null-only backfill never repairs.
-        _expediteRetry = true;
+        Interlocked.Increment(ref _expediteRetry);
         try
         {
             var deadline = DateTime.UtcNow + timeout;
             while (DateTime.UtcNow < deadline)
             {
-                if (IsDrained())
+                if (IsSaved())
                 {
                     // Sleep one consumer poll interval to ensure no in-flight item
                     // slipped between TryTake and the busy flag being set.
                     Thread.Sleep(120);
-                    if (IsDrained()) { return true; }
+                    if (IsSaved()) { return true; }
                 }
                 Thread.Sleep(50);
             }
@@ -517,8 +571,12 @@ public sealed class SessionSampleWriter : IDisposable
         }
         finally
         {
-            _expediteRetry = false;
+            Interlocked.Decrement(ref _expediteRetry);
         }
+
+        bool IsSaved() => sessionId is { } id
+            ? !_unsavedBySession.TryGetValue(id, out var unsaved) || Volatile.Read(ref unsaved.Value) == 0
+            : IsDrained();
     }
 
     /// <summary>

@@ -1,7 +1,10 @@
+using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
+using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
 
@@ -26,6 +29,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 public sealed class ProfileDeleteAndDuplicateTests : IDisposable
 {
     private readonly List<ProfilesPaneViewModel> _panes = [];
+    private readonly List<IChannel> _subscribed = [];
 
     public ProfileDeleteAndDuplicateTests() => Daqifi.Desktop.App.InitializeMobile();
 
@@ -33,6 +37,7 @@ public sealed class ProfileDeleteAndDuplicateTests : IDisposable
     {
         try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
         foreach (var pane in _panes) pane.Cleanup();
+        foreach (var channel in _subscribed) LoggingManager.Instance.Unsubscribe(channel);
         foreach (var profile in LoggingManager.Instance.SubscribedProfiles.ToList())
         {
             profile.IsProfileActive = false;
@@ -76,6 +81,14 @@ public sealed class ProfileDeleteAndDuplicateTests : IDisposable
         return profile;
     }
 
+    /// <summary>A channel that is on at the board and in the recording, as the Channels pane leaves it.</summary>
+    private void TurnedOn(string name)
+    {
+        var channel = new PaneTestChannel(name, ChannelType.Analog, ChannelDirection.Input, isActive: true);
+        LoggingManager.Instance.Subscribe(channel);
+        _subscribed.Add(channel);
+    }
+
     /// <summary>
     /// Whether the file holds the profile. Note: the load also REPLACES the list with new objects
     /// read from the file, so <see cref="InList"/> goes by id, not by object.
@@ -85,6 +98,34 @@ public sealed class ProfileDeleteAndDuplicateTests : IDisposable
 
     private static bool InList(Profile profile) =>
         LoggingManager.Instance.SubscribedProfiles.Any(p => p.ProfileId == profile.ProfileId);
+
+    /// <summary>
+    /// The phone scrolls to the top of the editor on this event. The same refusal again, and EDIT on the
+    /// profile that is open, change no property, so the event must come each time.
+    /// </summary>
+    [Fact]
+    public async Task Each_edit_and_each_refusal_asks_for_the_top_of_the_editor()
+    {
+        var profile = Saved("In use");
+        var pane = Pane();
+        var requests = 0;
+        pane.DrawerTopRequested += () => requests++;
+
+        pane.OpenEditDrawerCommand.Execute(profile);
+        pane.OpenEditDrawerCommand.Execute(profile);
+        Assert.Equal(2, requests);
+
+        await pane.ActivateProfileCommand.ExecuteAsync(profile);
+        await pane.ActivateProfileCommand.ExecuteAsync(profile);
+        Assert.Equal("No connected devices match this profile.", pane.DrawerError);
+        Assert.Equal(4, requests);
+
+        profile.IsProfileActive = true;
+        await pane.DeleteProfileCommand.ExecuteAsync(profile);
+        await pane.DeleteProfileCommand.ExecuteAsync(profile);
+        Assert.Equal("Deactivate 'In use' before you delete it.", pane.DrawerError);
+        Assert.Equal(6, requests);
+    }
 
     [Fact]
     public async Task Delete_asks_first_and_cancel_keeps_the_profile()
@@ -125,6 +166,29 @@ public sealed class ProfileDeleteAndDuplicateTests : IDisposable
         Assert.False(OnDisk(profile));
         Assert.False(pane.IsDrawerOpen);
         Assert.False(pane.HasDrawerError);
+    }
+
+    /// <summary>
+    /// The channels that the user turned on by hand are not part of the profile. The delete took them
+    /// out of the recording while the board still had them on, so their tiles still showed them as
+    /// active and the next recording did not have them.
+    /// </summary>
+    [Fact]
+    public async Task Delete_keeps_the_channels_that_were_turned_on_by_hand()
+    {
+        TurnedOn("AI0");
+        TurnedOn("AI1");
+        var turnedOn = LoggingManager.Instance.SubscribedChannels;
+        var profile = Saved("Not in use");
+        var pane = Pane();
+        pane.OpenEditDrawerCommand.Execute(profile);
+
+        var deleting = pane.DeleteProfileCommand.ExecuteAsync(profile);
+        pane.ConfirmOverlay.AffirmativeCommand.Execute(null);
+        await deleting;
+
+        Assert.False(InList(profile));
+        Assert.Equal(turnedOn, LoggingManager.Instance.SubscribedChannels);
     }
 
     [Fact]

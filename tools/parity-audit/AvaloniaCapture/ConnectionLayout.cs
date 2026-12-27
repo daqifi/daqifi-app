@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Reflection;
 using Avalonia;
@@ -19,6 +20,9 @@ internal static partial class AvaloniaCapture
         var saved = (vm.ManualIp, vm.Status);
         var board = new DeviceInfo { Name = "Bench", IpAddress = IPAddress.Loopback, Port = 9760 };
         var result = new MobileDeviceItem(vm, board, "Bench");
+        var usb = shell.FindControl<Button>("UsbConnectButton")!;
+        var lostStatus = typeof(MobileShellViewModel).GetField("_lostConnectionStatus",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
         var ok = true;
 
         bool Visible(Control? control)
@@ -29,6 +33,38 @@ internal static partial class AvaloniaCapture
             // actually draws must be visible, even if some reserved space scrolls.
             var height = control is TextBlock text ? text.TextLayout.Height : control.Bounds.Height;
             return top >= 0 && top + height <= shell.Bounds.Height;
+        }
+
+        // The device on the USB cable drops, with and without a log to its SD card (review of PR #1466).
+        // The status names the button below it, so both must be on the screen. In landscape the page
+        // scrolls to the button, as before.
+        string LostUsb(bool logging)
+        {
+            var status = MobileShellViewModel.LostConnectionText(
+                "Lost connection to Nyquist 1 E898", "Tap Connect via USB to reconnect.", logging);
+            MobileUsbConnector.Current = new NoUsb();
+            vm.IsConnected = true;
+            lostStatus.SetValue(vm, status);
+            vm.IsConnected = false;
+            vm.Status = status;
+            Pump();
+            var end = (usb.TranslatePoint(default, shell)?.Y ?? double.NaN) + usb.Bounds.Height;
+            var problem = vm.IsFirstUse ? "the steps for a new device show"
+                : shell.Bounds.Width < shell.Bounds.Height && !(Visible(usb) && Visible(shell.GetVisualDescendants()
+                    .OfType<TextBlock>().Single(b => b.Classes.Contains("status"))))
+                    ? string.Create(CultureInfo.InvariantCulture, $"the button ends at {end:0} of {shell.Bounds.Height:0}, logging {logging}")
+                    : "";
+            ForgetTheLoss();
+            return problem;
+        }
+
+        void ForgetTheLoss()
+        {
+            MobileUsbConnector.Current = null;
+            lostStatus.SetValue(vm, null);
+            vm.IsConnected = true;
+            vm.IsConnected = false;
+            Pump();
         }
 
         try
@@ -73,12 +109,14 @@ internal static partial class AvaloniaCapture
                     Pump();
                     var failed = address.TranslatePoint(default, shell)?.Y;
                     var stable = connecting != null && connecting == failed;
-                    var pass = fits && found && progress && noResults && complete && stable;
+                    // With no device in the list: the steps for a new device show only then.
+                    vm.Devices.Clear();
+                    var lost = string.Join("; ", new[] { false, true }.Select(LostUsb).Where(problem => problem != ""));
+                    var pass = lost == "" && fits && found && progress && noResults && complete && stable;
                     ok &= pass;
                     Console.WriteLine($"[{(pass ? "OK" : "FAIL")}] connection-layout {width}x{height} {scale}x " +
                         $"IP {presenter.TextLayout.Width:0.#}/{viewport.Viewport.Width:0.#}, scan {progress}, " +
-                        $"empty {noResults}, result {found}, finished {complete}, IP Y {connecting}->{failed}");
-                    vm.Devices.Clear();
+                        $"empty {noResults}, result {found}, finished {complete}, lost USB {(lost == "" ? "OK" : lost)}, IP Y {connecting}->{failed}");
                 }
             }
             FontScale.ApplyToApplication(1.0);
@@ -87,6 +125,7 @@ internal static partial class AvaloniaCapture
         }
         finally
         {
+            ForgetTheLoss();
             vm.Devices.Clear();
             vm.IsScanning = false;
             (vm.ManualIp, vm.Status) = saved;

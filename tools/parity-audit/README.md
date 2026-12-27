@@ -564,6 +564,33 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`dialog-export-configure` and `dialog-export-failed` were re-recorded 2026-12-24 (macOS 26.5, Apple
+silicon, .NET SDK 10.0.303) for the export as a web page. The form of one session has a new group, File
+type, so the dialog is 480 high in place of 390. Three local `--determinism` runs agreed on all forty-one
+screens, and the hashes are from run 1. The other thirty-nine hashes are `main`'s.
+
+The ten screens that show the Live Graph (`desktop-1-livegraph`, `desktop-6-settings-drawer`,
+`desktop-7-notifications-flyout`, `desktop-8-livegraph-settings-flyout`, `desktop-9-summary-flyout` and the
+same five `desktop-min-*`) were re-recorded 2026-12-23 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for
+the signal lab. The toolbar of the graph has a button for the spectrum. Three local `--determinism`
+runs agreed on all forty-one screens, and the hashes are from run 1. The other thirty-one hashes are `main`'s.
+
+The ten screens that show the Live Graph (`desktop-1-livegraph`, `desktop-6-settings-drawer`,
+`desktop-7-notifications-flyout`, `desktop-8-livegraph-settings-flyout`, `desktop-9-summary-flyout` and the
+same five `desktop-min-*`) were re-recorded 2026-12-23 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for
+the cursors of the signal lab. The toolbar has a button with a ruler, which is grey while the graph is empty. Three local `--determinism`
+runs agreed on all forty-one screens, and the hashes are from run 1. The other thirty-one hashes are `main`'s.
+
+`devicelogs-5-sd-card-error` was re-recorded 2026-12-22 (macOS 26.5, Apple silicon, .NET SDK 10.0.303)
+for #1439. The panel says "An unexpected error occurred. Details: …" in place of only the text of the
+exception. Three local `--determinism` runs agreed on all forty-one screens, and the hash is from run 1.
+The other forty hashes are `main`'s.
+
+`devicelogs-3-no-sd-card` was re-recorded 2026-12-22 (macOS 26.5, Apple silicon, .NET SDK 10.0.303)
+for #1439. The panel says "Insert a FAT32 card", not "FAT32-formatted": the app speaks of a format only
+with the warning that it erases all recordings. Three local `--determinism` runs agreed on all forty-one
+screens, and the hash is from run 1. The other forty hashes are `main`'s.
+
 `mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were
 re-recorded 2026-12-21 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for #1270. The capture has no
 device that connected before, so the Live Graph card now shows the three first-use steps in place of
@@ -816,6 +843,18 @@ in the place of the "Stop recording" hint. Before the side legend (#982), a noti
 own took all the trace height at 640x330, and a notice that wrapped took it at 640x368 with 1.3x
 text.
 
+The mobile phase also runs `small-window-controls` (#1302), which saves no screen. It poses a
+connected device at the window sizes that Android split screen and pop-up windows give on a Galaxy
+A16 (384 x 832 dp), from 220 to 560 dp wide, and at three full-screen sizes, with 1.0x and 1.3x text:
+idle, streaming, recording 16 channels, and logging to the device. It compares the bounds of the
+device name, Disconnect, the stream button and the rate picker. It fails the run when two of them
+overlap, when Disconnect is less than 20 px from the stream button, when one of them is cut at the
+side, when the text of one of the two buttons is cut, when the stream button needs a scroll, when
+Disconnect needs one in a window of 280 dp or more in height, when fewer than four characters of the
+device name show, or when the plot shows no trace. It also holds the plot, and fails when REC, LIVE
+or the recording result cover each other, are less than 44 px, or when the text REC is cut. With
+the layout before the fix, 139 of the 168 cases fail: STOP RECORDING covered Disconnect.
+
 The mobile phase ends with `devicelogs-no-device-connect` (#819) and `channels-no-device-scan`
 (#1217), which also save no screen. The first opens Logged Data → DEVICE LOGS with no device, and
 fails the run when the device picker shows. Both fail the run when the pane shows no shared empty
@@ -831,6 +870,28 @@ fails the run when the bar, the text or Cancel is not whole on an opaque card in
 share it also fails when the text has no percentage, when the bar is not filled to 72%, or when Cancel
 is less than 44 px high in a pane that has the height for it. For the delete it also fails when Cancel
 shows or when the bar does not move.
+
+`busy-cover-blocks-input` (#1404) also saves no screen. It raises each busy cover of the two heads over
+its real pane: an SD card import and refresh, a load on Logged Data, an export on the phone, and a
+firmware upload. It then sends real mouse and key events. It fails the run when a click, Tab or Enter
+gets behind the cover, when Cancel does not answer the keyboard and the mouse, or when the focus does
+not come back afterwards.
+
+`question-holds-input` (#1425) does the same for each yes/no question of the two heads: the deletes, the
+profile switch, the firmware write, the reboot, and the two desktop dialogs. It opens a question with a
+real Enter. It fails the run when the held Enter answers, when Cancel does not have the focus, when Enter
+or Escape is not a no, when a click gets behind the question, when Tab or Shift+Tab leaves its two answers,
+or when the focus does not come back. On the phone a tap on another tab must answer no.
+It stops the yes answer before its command, so nothing is deleted.
+
+`take-over-names-the-board` runs a real connect on the phone to a scripted board on a loopback socket, which
+answers late. In that time another tab opens and the screen shows another board. It fails the run when the
+question does not show over that tab, does not name its own board, or when CANCEL sends a command.
+
+At the end of the mobile phase, `sd-card-busy-card-in-view` (#1347) holds the DAQiFi SD CARD page to
+the same rules, because both pages show the same `MobileBusyCard`. It poses the messages of
+an import, a CSV export and a refresh, from 412x915 down to 220x220. While a log arrives from the card
+the bar must be filled to its percentage (#1252). The other messages have none, so the bar must move. A small pane can show the first word ("Importing…") and not the message, but no text may be cut.
 
 `mobile-portrait-1-stream`, `mobile-landscape-1-stream` and `mobile-portrait-5-settings` were
 re-recorded 2026-11-29 for the Live Graph tablet layout (#742). The phone stream screen's column

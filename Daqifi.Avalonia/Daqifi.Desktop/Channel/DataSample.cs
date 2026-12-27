@@ -91,6 +91,13 @@ public class DataSample : Daqifi.Core.Channel.IDataSample
     /// </remarks>
     [NotMapped]
     internal bool IsScaled { get; set; }
+
+    /// <summary>
+    /// The decimals that a live reading of a scaled <see cref="Value"/> has
+    /// (<see cref="ScaleExpressionReader.DecimalsOf"/>). Zero when <see cref="IsScaled"/> is false.
+    /// </summary>
+    [NotMapped]
+    internal byte ScaledDecimals { get; set; }
     #endregion
 
     #region Daqifi.Core.Channel.IDataSample

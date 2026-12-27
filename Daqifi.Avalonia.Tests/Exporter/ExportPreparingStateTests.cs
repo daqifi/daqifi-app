@@ -107,7 +107,7 @@ public sealed class ExportPreparingStateTests : IDisposable
         Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
 
         // The last report can arrive just after the command ends.
-        await Eventually(() => !viewModel.IsPreparingExport);
+        await Eventually.True(() => !viewModel.IsPreparingExport);
 
         lock (preparing)
         {
@@ -136,8 +136,10 @@ public sealed class ExportPreparingStateTests : IDisposable
         try
         {
             Assert.True(_gate.Held.Wait(TimeSpan.FromSeconds(30)), "the second session's scan did not start");
-            Assert.True(await Eventually(() => viewModel.IsPreparingExport),
-                $"the dialog shows {viewModel.ExportProgress}% while the second session prepares");
+            await Eventually.True(
+                () => viewModel.IsPreparingExport,
+                "The dialog must prepare again for the second session.",
+                saw: () => $"{viewModel.ExportProgress}%");
         }
         finally
         {
@@ -146,22 +148,7 @@ public sealed class ExportPreparingStateTests : IDisposable
 
         await export;
         Assert.True(viewModel.ExportSucceeded, viewModel.ExportResultMessage);
-        Assert.True(await Eventually(() => !viewModel.IsPreparingExport), "the second session's report must end it");
-    }
-
-    /// <summary>
-    /// True once <paramref name="condition"/> holds. The dialog's reports are posted to the thread
-    /// pool here (a test has no UI thread), so they can land a little after the event they follow.
-    /// </summary>
-    private static async Task<bool> Eventually(Func<bool> condition)
-    {
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (!condition() && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(10);
-        }
-
-        return condition();
+        await Eventually.True(() => !viewModel.IsPreparingExport, "the second session's report must end it");
     }
 
     /// <summary>Holds the scan (the DISTINCT query) of number <see cref="HoldScan"/> until <see cref="Release"/>.</summary>

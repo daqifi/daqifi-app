@@ -5,6 +5,7 @@
 
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device.Firmware;
+using Daqifi.Desktop.Logger; // LoggingManager.RecordedNamesFor
 using Daqifi.Desktop.Loggers; // SdCardLogChannelStore (#777)
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Core.Communication;
@@ -12,7 +13,6 @@ using Daqifi.Core.Device.Network;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 using Daqifi.Desktop.Models;
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 using ScpiMessageProducer = Daqifi.Core.Communication.Producers.ScpiMessageProducer;
@@ -21,11 +21,12 @@ using Daqifi.Core.Device; // Added for DeviceType, DeviceTypeDetector, DeviceMet
 using Daqifi.Core.Communication.Transport; // Added for TransportNotConnectedException (typed connect-classification)
 using Daqifi.Core.Communication.Messages; // Added for IInboundMessage
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
+using Daqifi.Core.Device.Diagnostics;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Core.Device.Capabilities;
 using CoreSdCardFileInfo = Daqifi.Core.Device.SdCard.SdCardFileInfo;
 using CoreWifiLinkState = Daqifi.Core.Device.Network.WifiLinkState;
-using Avalonia.Threading; // Added for marshalling IsConnected notifications to the UI thread (issue #3)
+using Daqifi.Desktop.Helpers;
 
 namespace Daqifi.Desktop.Device;
 
@@ -33,334 +34,64 @@ namespace Daqifi.Desktop.Device;
 // @port: Daqifi.Desktop.Device.AbstractStreamingDevice
 public abstract partial class AbstractStreamingDevice : ObservableObject, IStreamingDevice
 {
+    private readonly ParkedCommandFollower _parkedCommands;
+    private readonly DigitalOutputs _digitalOutputs;
+
+    /// <summary>
+    /// How the device reaches the UI thread. Core raises its events from its own threads, and bindings
+    /// read this device and its channels.
+    /// </summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
+
+    protected AbstractStreamingDevice()
+    {
+        _parkedCommands = new ParkedCommandFollower(
+            () => CoreDevice, notify => UiThread.RunOrPost(notify), AppLogger, () => DeviceDisplayName);
+        _digitalOutputs = new DigitalOutputs(
+            () => CoreDevice, ExecuteDeviceCommand, _parkedCommands, AppLogger, () => DeviceDisplayName,
+            () => OnPropertyChanged(nameof(PwmFrequencyHz)));
+        Rate = new StreamRate(() => Capabilities, AppLogger, () => DisplayIdentifier, RaiseRateChanged);
+    }
+
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.ConnectionType
     public abstract ConnectionType ConnectionType { get; }
 
     /// <summary>
-    /// The rate in Hz a device starts at before the user or a profile chooses one (#770).
+    /// The rate in Hz a device starts at before the user or a profile chooses one (#770). At 1 Hz, as
+    /// upstream has it, the first live graph of a new user looks frozen.
     /// </summary>
-    /// <remarks>
-    /// Upstream started every device at 1 Hz, so a new user's first live graph drew one point a
-    /// second and looked frozen. 100 Hz moves smoothly and every Nyquist runs it. The value is not
-    /// a promise: the board-table ceiling a device starts with (1000 Hz) holds it, hydration lowers
-    /// it to a smaller advertised maximum (<see cref="ClampRateToAdvertisedCeiling"/>), and the
-    /// start lowers it to what the enabled channels can sustain
-    /// (<see cref="HoldRateToCurrentConfigurationCap(CoreStreamingDevice)"/>). An applied profile
-    /// assigns its own rate over it. The mobile shell starts at the same value.
-    /// </remarks>
     // Downstream-only: no upstream counterpart.
     public const int DefaultStreamingFrequency = 100;
 
-    private int _streamingFrequency = DefaultStreamingFrequency;
+    /// <summary>The rate that was set and the rate of the latest start.</summary>
+    internal StreamRate Rate { get; }
 
-    /// <summary>
-    /// Gets the highest streaming rate in Hz this device says it can run at — the upper bound of
-    /// <see cref="StreamingFrequency"/>, and the bound the rate controls offer the user.
-    /// </summary>
-    /// <remarks>
-    /// This is <see cref="DeviceCapabilities.MaximumSampleRateHz"/>, floored at 1 the way Core floors
-    /// it: Core's is a mutable, unvalidated property, and a zero there would otherwise describe an
-    /// impossible "1..0" range that rejects every rate.
-    /// <para>
-    /// It is emphatically not a constant. Core seeds it from its board table before the device has
-    /// described itself, and the capability document read during
-    /// <c>DaqifiDevice.InitializeAsync</c> replaces it with the device's own answer — on the bench
-    /// Nq1 (fw 3.7.2) that is 22000 Hz, against a board-table 1000. A reconnect re-describes it
-    /// again. Anything that shows a ceiling must read it from here rather than write a number down.
-    /// </para>
-    /// </remarks>
+    /// <summary>The highest rate in Hz that this device says it can run at (<see cref="StreamRate.MaximumHz"/>).</summary>
     // Downstream-only: no upstream counterpart.
-    public int MaxStreamingFrequency => Math.Max(1, Capabilities.MaximumSampleRateHz);
+    public int MaxStreamingFrequency => Rate.MaximumHz;
 
-    /// <summary>
-    /// Gets or sets the streaming rate in Hz, held to the range the device says it can run at:
-    /// 1 to <see cref="DeviceCapabilities.MaximumSampleRateHz"/>. A value outside that range is
-    /// brought to the nearest end of it rather than stored.
-    /// </summary>
-    /// <remarks>
-    /// This value is not private state — every path that starts acquisition assigns it straight
-    /// onto the Core device (see <see cref="InitializeStreaming"/> and
-    /// <see cref="StartSdCardLogging"/>), and Core's setter validates against the same range and
-    /// throws <see cref="ArgumentOutOfRangeException"/> outside it. Storing a rate Core will not
-    /// take therefore does not produce a wrong rate at the hardware; it makes the device refuse
-    /// to start recording, several screens away from wherever the rate was set. The Devices pane's
-    /// FREQUENCY slider offers exactly <see cref="MaxStreamingFrequency"/> so it cannot cause that,
-    /// but a profile can: an applied profile assigns its saved <c>SamplingFrequency</c> here
-    /// unfiltered, and that number comes from an XML file on disk.
-    /// <para>
-    /// The ceiling is <see cref="MaxStreamingFrequency"/> — the device's own advertised maximum,
-    /// never a figure written down here: a board that describes itself as faster is entitled to be
-    /// driven faster, and Core validates against the advertised figure too.
-    /// </para>
-    /// </remarks>
+    /// <summary>The rate in Hz that was set, held to what the device can run at (<see cref="StreamRate.RequestedHz"/>).</summary>
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.StreamingFrequency
     // The member exists upstream; the guard does not — upstream is the same unguarded
     // [ObservableProperty] field this replaces, so it stores 0, -1 and 1001 too.
     public int StreamingFrequency
     {
-        get => _streamingFrequency;
-        set
-        {
-            var ceiling = MaxStreamingFrequency;
-            var clamped = Math.Clamp(value, 1, ceiling);
-            if (clamped != value)
-            {
-                AppLogger.Warning(
-                    $"Streaming frequency {value} Hz is outside device {DisplayIdentifier}'s " +
-                    $"1-{ceiling} Hz range; using {clamped} Hz.");
-            }
-
-            if (SetProperty(ref _streamingFrequency, clamped) && !IsStreaming)
-            {
-                OnPropertyChanged(nameof(RunningStreamingFrequency));
-            }
-        }
+        get => Rate.RequestedHz;
+        set => Rate.RequestedHz = value;
     }
 
-    /// <summary>
-    /// The rate in Hz the latest start sent to the device: <see cref="StreamingFrequency"/>, or less
-    /// when the enabled channels could not sustain it (<see cref="HoldRateToCurrentConfigurationCap(CoreStreamingDevice)"/>).
-    /// Zero before the first start.
-    /// </summary>
-    private int _startedRateHz;
-
-    /// <summary>
-    /// Gets the rate in Hz the device runs at: while it streams or logs to its SD card, the rate its
-    /// start sent, which the start lowers below <see cref="StreamingFrequency"/> when the enabled
-    /// channels cannot sustain that (#980); otherwise <see cref="StreamingFrequency"/>.
-    /// </summary>
-    /// <remarks>
-    /// The start lowers a copy, never <see cref="StreamingFrequency"/> itself, which stays the rate
-    /// the user or a profile set (#1254). When the start lowered the stored rate, 22000 Hz with
-    /// sixteen inputs became 3518 Hz for the rest of the connection, and a later start with one
-    /// input ran at 3518 Hz where 7746 Hz was possible.
-    /// </remarks>
+    /// <summary>The rate in Hz that the device runs at (<see cref="StreamRate.RunningHz"/>).</summary>
     // Downstream-only: no upstream counterpart.
-    public int RunningStreamingFrequency
+    public int RunningStreamingFrequency => Rate.RunningHz(IsStreaming);
+
+    private void RaiseRateChanged()
     {
-        get
+        OnPropertyChanged(nameof(StreamingFrequency));
+        if (!IsStreaming)
         {
-            var started = Volatile.Read(ref _startedRateHz);
-            return IsStreaming && started > 0 ? started : StreamingFrequency;
+            OnPropertyChanged(nameof(RunningStreamingFrequency));
         }
     }
-
-    /// <summary>
-    /// Brings the stored streaming rate back under the ceiling the device advertises right now.
-    /// </summary>
-    /// <remarks>
-    /// The ceiling moves. Core re-hydrates capabilities on every <c>ChannelsPopulated</c>, and a
-    /// reconnect re-describes the device onto this same wrapper while keeping the rate the user
-    /// already chose, so a rate that fitted when it was chosen can stop fitting later. This runs in
-    /// two places for two different reasons: from <see cref="HydrateDeviceMetadata"/>, so the
-    /// stored rate follows a ceiling that has just moved; and immediately before each handoff to
-    /// Core, which is the only moment where being out of range costs the user anything — and which
-    /// closes the window between capabilities being replaced and the rate being corrected.
-    /// <para>
-    /// It assigns the ceiling itself, never a value re-read from the field: hydration runs on
-    /// Core's callback thread while the UI and profile apply write this property from theirs, and a
-    /// read-then-write would let a rate chosen in between be overwritten by the stale one. Losing
-    /// that race to the ceiling costs a rate the hardware could not have run at anyway. A rate that
-    /// still fits writes nothing at all.
-    /// </para>
-    /// <para>
-    /// A residual interleaving is not closable at this layer: Core reads its own copy of the
-    /// ceiling inside its own setter, so capabilities changing between this call and that read
-    /// would still be rejected there. This removes the systematic case — a stored rate that is
-    /// permanently out of range — not every possible ordering of an unsynchronized wrapper.
-    /// </para>
-    /// </remarks>
-    // Downstream-only: no upstream counterpart.
-    protected void ClampRateToAdvertisedCeiling()
-    {
-        var advertisedCeiling = MaxStreamingFrequency;
-        if (_streamingFrequency > advertisedCeiling)
-        {
-            StreamingFrequency = advertisedCeiling;
-        }
-    }
-
-    /// <summary>
-    /// The longest time <see cref="HoldRateToCurrentConfigurationCap"/> waits for the capability
-    /// read before it refuses the start with <see cref="DeviceBusyException"/> (#547).
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// An uncontended read takes approximately 1.1 s over USB on Core 1.9.1 (bench Nq1: 1,075 ms,
-    /// 1,126 ms and 1,127 ms), nearly all of it the consumer swap of a text exchange
-    /// (daqifi-core#900). A longer wait is almost always the operation lock: an SD card download
-    /// holds it for all of its duration, which can be minutes.
-    /// </para>
-    /// <para>
-    /// Five seconds, not less, because a time-out <i>refuses</i> the start. The limit must outlast
-    /// Core's own handling of a device that is free but does not answer: the consumer swap
-    /// (≈0.8 s) plus Core's 3,000 ms wait for the first reply, after which Core returns
-    /// <c>null</c> and the start continues with a Warning, as it did before #547. A shorter limit
-    /// would end that read first and refuse a start that works today. The margin also covers a
-    /// slower WiFi exchange.
-    /// </para>
-    /// </remarks>
-    internal static readonly TimeSpan CapabilityRefreshTimeout = TimeSpan.FromSeconds(5);
-
-    /// <summary>
-    /// Holds the rate about to be handed to <paramref name="coreDevice"/> under the cap the device
-    /// will accept for the channel set enabled <i>right now</i>, re-reading its capability document
-    /// first so that cap describes this configuration and not the one that existed at connect.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// <see cref="ClampRateToAdvertisedCeiling"/> is not enough on its own, and the bench says so.
-    /// <see cref="DeviceCapabilities.MaximumSampleRateHz"/> is the sampling ISR's absolute ceiling —
-    /// 22000 Hz on the bench Nq1 (fw 3.7.2) — reachable only with almost nothing enabled. What the
-    /// device will actually start is <c>streaming.current_max_rate_hz</c>, which moves with the
-    /// enabled set: 3518 Hz on that board with all sixteen analog inputs on. Since firmware v3.5.0
-    /// a start above it is refused outright with SCPI <c>-222</c> and nothing streams. Measured
-    /// there: four seconds at 7036 Hz produced <b>zero</b> analog frames; the same run at 3518 Hz
-    /// produced 11160. What a user sees is a session that records nothing — the failure #248/#255
-    /// existed to remove.
-    /// </para>
-    /// <para>
-    /// The re-read is the fix, not a refinement of it. Core reads the document once, inside
-    /// <see cref="Connect"/>, and at that moment nothing is enabled — the bench board answers
-    /// <c>current_max_rate_hz: 0</c> there. Zero is a real answer ("nothing to stream") which
-    /// <c>SampleRateCap.Enforce</c> deliberately reads as "leave the rate alone", so the
-    /// connect-time figure is not merely stale, it is inert. One text exchange here is also
-    /// strictly fresher than re-reading on every channel toggle would be: this is the last moment
-    /// before the rate leaves the app, so no toggle can get behind it.
-    /// </para>
-    /// <para>
-    /// A device that publishes no document — every firmware below v3.5.0 — has said nothing about
-    /// how its channel set affects the rate, so Core reports the board ceiling for it and this is a
-    /// no-op. Nothing that starts today starts less often afterwards.
-    /// </para>
-    /// <para>
-    /// The lowering is silent in the sense #255 settled on for the absolute ceiling: the rate is
-    /// brought to one the hardware will run at rather than the session being refused. It is not
-    /// invisible — <see cref="RunningStreamingFrequency"/> reads the lowered rate once the start
-    /// succeeds, so the RATE chip shows what the session is really running at, and both figures are
-    /// logged. <see cref="StreamingFrequency"/> keeps the rate that was set (#1254).
-    /// </para>
-    /// <para>
-    /// <b>When the refresh brings nothing back.</b> Core answers <c>null</c> — it does not throw —
-    /// for an unanswered query, an unparseable reply or a schema this parser does not know, and
-    /// throws only for a device that is no longer connected or a cancelled read. Both outcomes are
-    /// treated the same here and neither stops the start, except a read cancelled by the time limit
-    /// below, which refuses it. Refusing to record over a failed read
-    /// would newly block sessions that work today: the document is documented enrichment ("a device
-    /// that cannot supply one is fully usable"), and the great majority of sessions run far below
-    /// any cap. So the last figure the device stated is applied, the fact that it is not fresh is
-    /// logged with the rate about to be used, and a device that then refuses the start has an
-    /// explanation waiting in the log rather than none at all. This is exactly where the code stood
-    /// before this method existed, so nothing regresses; it is simply the one case the cap cannot
-    /// cover.
-    /// </para>
-    /// <para>
-    /// <b>The read has a time limit (#547).</b> This runs on the thread that starts the session,
-    /// and on the desktop and mobile heads that is the UI thread: the LOGGING toggle's setter.
-    /// The read is a text exchange, so it must first get Core's operation lock, and an SD card
-    /// download holds that lock for all of its duration. Without a limit, a start during an SD
-    /// import froze the window until the download ended. So the read gets
-    /// <see cref="CapabilityRefreshTimeout"/>. A read that does not finish in that time is
-    /// cancelled and the start is <b>refused</b> with <see cref="DeviceBusyException"/>. It is not
-    /// handled like the failed reads above, because here the device is not unable to describe
-    /// itself, only busy: the last cap it stated is usually the inert connect-time zero, so a start
-    /// sent now would carry the chosen rate unchecked, wait behind the download, and be refused by
-    /// the firmware if the channel set cannot sustain it. The user would see LOGGING on and no
-    /// samples. A refusal keeps the toggle off and says to try again when the operation ends.
-    /// </para>
-    /// <para>
-    /// Must be called after the rate has been assigned to <paramref name="coreDevice"/> (Core
-    /// enforces against its own live rate) and before streaming starts: the document read is a
-    /// text-mode exchange, which pauses Core's protobuf consumer for its duration.
-    /// </para>
-    /// </remarks>
-    // Downstream-only: no upstream counterpart.
-    protected void HoldRateToCurrentConfigurationCap(CoreStreamingDevice coreDevice) =>
-        HoldRateToCurrentConfigurationCap(coreDevice, busyDeadline: null);
-
-    /// <param name="coreDevice">The device whose cap to read.</param>
-    /// <param name="busyDeadline">
-    /// A deadline the caller has already started for its own waits on the device, so the read
-    /// shares it rather than adding another <see cref="CapabilityRefreshTimeout"/>; null for a
-    /// read that starts its own.
-    /// </param>
-    private void HoldRateToCurrentConfigurationCap(CoreStreamingDevice coreDevice, CancellationTokenSource? busyDeadline)
-    {
-        ArgumentNullException.ThrowIfNull(coreDevice);
-
-        // Whether this device publishes a document at all. Core's own gate — the same predicate
-        // ReadCapabilityDocumentAsync consults before it sends anything — and deliberately NOT
-        // "did we already have one": a v3.5.0+ board whose connect-time read also came back empty
-        // has nothing cached either, and reading the cache as the support signal would file it as
-        // legacy firmware and swallow the one warning that explains the refusal it is heading for.
-        var deviceDescribesItself = coreDevice.Supports(DeviceFeature.CapabilityDocument);
-        var readAnswered = false;
-        using var ownTimeout = busyDeadline is null ? new CancellationTokenSource(CapabilityRefreshTimeout) : null;
-        var refreshTimeout = busyDeadline ?? ownTimeout!;
-
-        try
-        {
-            // Blocking here is the choice the surrounding handoff already makes — StartSdCardLogging
-            // does the same with StartSdCardLoggingAsync — and Task.Run keeps Core's continuations
-            // off the caller's synchronization context. The token is what bounds the block: Core
-            // observes it while it waits for the operation lock and during the exchange (#547).
-            var refreshToken = refreshTimeout.Token;
-            readAnswered =
-                Task.Run(() => coreDevice.ReadCapabilityDocumentAsync(refreshToken)).GetAwaiter().GetResult() != null;
-        }
-        catch (OperationCanceledException ex) when (refreshTimeout.IsCancellationRequested)
-        {
-            // Refused, not started against the last stated cap: that cap is usually the inert
-            // connect-time zero, and a start queued behind the download at an unsustainable rate
-            // is refused by the firmware after the download, leaving LOGGING on with no samples.
-            // The caller reports the refusal and logs it; see DeviceBusyException.
-            throw new DeviceBusyException(CapabilityRefreshTimeout, ex);
-        }
-        catch (Exception ex)
-        {
-            // The exception itself, not its Message: the type and stack are the whole reason a
-            // failed refresh is worth logging, and Warning(Exception, string) keeps them in the
-            // local log without raising a Sentry event.
-            AppLogger.Warning(
-                ex, $"Could not read device {DisplayIdentifier}'s capability document before starting.");
-        }
-
-        if (!readAnswered && deviceDescribesItself)
-        {
-            AppLogger.Warning(
-                $"Device {DisplayIdentifier} did not supply a fresh capability document, so the rate " +
-                $"its current channel set can sustain is unknown; starting at {coreDevice.SampleRateHz} Hz " +
-                "against the last cap it stated. A device that refuses this start is refusing it for " +
-                "that reason.");
-        }
-
-        // Core 2.0 removed EnforceStreamingFrequencyCap and caps the rate itself inside
-        // StartStreaming. It is applied here first anyway, from the same two numbers, so the rate
-        // the UI shows and the session records is the rate the device will run at, and the user is
-        // told before the start rather than finding out from the file.
-        var (cappedRateHz, adjustedFromHz) = SampleRateCap.Enforce(
-            coreDevice.SampleRateHz, coreDevice.CurrentMaximumSampleRateHz);
-        Volatile.Write(ref _startedRateHz, cappedRateHz);
-        if (adjustedFromHz is not { } requestedRateHz)
-        {
-            return;
-        }
-
-        // The copy that Core sends, not StreamingFrequency: the next start caps the rate the user
-        // set again, for the channels of that start (#1254).
-        coreDevice.SampleRateHz = cappedRateHz;
-        AppLogger.Warning(
-            $"Device {DisplayIdentifier} cannot stream at {requestedRateHz} Hz with the channels " +
-            $"it has enabled; recording at {cappedRateHz} Hz instead.");
-    }
-
-    /// <summary>
-    /// The sentence that tells the user a start lowered the rate they set (#980), for example "The
-    /// 22 kHz you set is too fast for the enabled channels, so the device runs at 3.52 kHz."
-    /// </summary>
-    internal static string DescribeLoweredRate(int requestedHz, int actualHz) =>
-        $"The {Daqifi.Desktop.Logger.DeviceLegendGroup.FormatFrequency(requestedHz)} you set is too fast " +
-        $"for the enabled channels, so the device runs at {Daqifi.Desktop.Logger.DeviceLegendGroup.FormatFrequency(actualHz)}.";
 
     // DeviceType property with default value of Unknown.
     // HasWincWifiModule now reads Core's capability flag rather than DeviceType, but the two are
@@ -371,19 +102,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     [NotifyPropertyChangedFor(nameof(HasWincWifiModule))]
     private DeviceType _deviceType = DeviceType.Unknown;
 
-    // DeviceState property for tracking device state
-    [ObservableProperty]
-    private DeviceState _deviceState = DeviceState.Disconnected;
-
     /// <summary>
     /// Device-wide PWM frequency shown (and commanded on the first enable) before the user
     /// picks one. The device does not report its frequency usefully — readback echoes the
     /// last request — so the session starts from a mid-range default.
     /// </summary>
-    private const int DEFAULT_PWM_FREQUENCY_HZ = 1000;
-
-    private int _pwmFrequencyHz = DEFAULT_PWM_FREQUENCY_HZ;
-
     private List<SdCardFile> _sdCardFiles = [];
 
     // Occurrence counters for the three per-message paths. See ReportStreamProcessingFailure —
@@ -399,16 +122,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     private long _debugDataFailureCount;
     private long _deviceMessageFailureCount;
 
-    /// <summary>
-    /// How many non-finite readings have been discarded on each analog channel index in the
-    /// current streaming session — see <see cref="ReportNonFiniteReading"/> for why the tally is
-    /// per channel. Cleared with the failure counters above when streaming starts.
-    /// </summary>
-    /// <remarks>
-    /// Concurrent because the per-message path is reached from the transport's callback thread and
-    /// the counters above are already <see cref="Interlocked"/>-updated for the same reason.
-    /// </remarks>
-    private readonly ConcurrentDictionary<int, long> _nonFiniteReadingCounts = new();
+    /// <summary>What the stream lost in the current session. Reset with the counters above.</summary>
+    private readonly StreamLossReport _losses = new(AppLogger.Instance);
+
+    /// <summary>The log lines of the frames in debug mode. A test can replace it.</summary>
+    internal DebugFrameLog DebugFrameLog { get; set; } = new(AppLogger.Instance, TimeProvider.System);
 
     // Protocol handler for automatic message routing
     private ProtobufProtocolHandler? _protocolHandler;
@@ -615,11 +333,62 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     /// <inheritdoc />
     // Downstream-only: no upstream counterpart.
-    public string ShortLabel => DeviceLabels.For(this);
+    // Kept, because the Log Summary reads it for each frame. The parts are compared, so it is never old.
+    public string ShortLabel
+    {
+        get
+        {
+            var label = _shortLabel;
+            if (label is null || label.FriendlyName != FriendlyName || label.Type != DeviceType
+                || label.PartNumber != DevicePartNumber || label.Serial != DeviceSerialNo || label.Suffix != LabelSuffix)
+            {
+                label = new LabelParts(FriendlyName, DeviceType, DevicePartNumber, DeviceSerialNo, LabelSuffix,
+                    DeviceLabels.InPieces(this).Text);
+
+                // With none of the parts, the label is the port or the address, which can change.
+                if (!string.IsNullOrWhiteSpace(FriendlyName) || !string.IsNullOrWhiteSpace(DeviceSerialNo))
+                {
+                    _shortLabel = label;
+                }
+            }
+
+            return label.Text;
+        }
+    }
+
+    private sealed record LabelParts(
+        string? FriendlyName, DeviceType Type, string? PartNumber, string? Serial, string Suffix, string Text);
+
+    private LabelParts? _shortLabel;
+
+    /// <summary>
+    /// The part of the serial that <see cref="ShortLabel"/> ends with while another connected device
+    /// has the same name ("(E898)"), else empty. <see cref="ConnectionManager"/> sets it.
+    /// </summary>
+    internal string LabelSuffix
+    {
+        get => _labelSuffix;
+        set
+        {
+            if (value == _labelSuffix) { return; }
+            _labelSuffix = value;
+            OnPropertyChanged(nameof(LabelSuffix));
+        }
+    }
+
+    private string _labelSuffix = string.Empty;
 
     /// <inheritdoc />
     // Downstream-only: no upstream counterpart.
     public string PickerLabel => DeviceLabels.WithConnection(this);
+
+    /// <summary>
+    /// <see cref="PickerLabel"/>, because a screen reader gets this text for the device that a closed
+    /// picker shows: the value of a ComboBox is the item's ToString(), not the text of its template.
+    /// </summary>
+    // Upstream has it for WiFi only, and it gives Name (the host name).
+    // @port: Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice.ToString
+    public override string ToString() => PickerLabel;
 
     /// <summary>
     /// The name the connect dialog lists this device by while it is a discovery result
@@ -649,7 +418,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         base.OnPropertyChanged(e);
         if (e.PropertyName is nameof(FriendlyName) or nameof(DeviceType) or nameof(DevicePartNumber)
-            or nameof(DeviceSerialNo) or nameof(DisplayIdentifier) or nameof(DeviceDisplayName) or nameof(Name))
+            or nameof(DeviceSerialNo) or nameof(DisplayIdentifier) or nameof(DeviceDisplayName) or nameof(Name)
+            or nameof(LabelSuffix))
         {
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(ShortLabel)));
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(PickerLabel)));
@@ -742,7 +512,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// <remarks>
     /// Virtual only so that tests can supply the answer without a transport. The address query reads
     /// only the address: no full status, so the channels and the drawer's WiFi fields stay as they
-    /// are. A device that reports no address (<c>null</c>) keeps the one it had.
+    /// are. A device that joins a new network has no address for some seconds (<c>null</c>). The one it
+    /// had is then not its address, so it goes to <c>0.0.0.0</c>, as in a status of a device with no link.
     /// </remarks>
     // Downstream-only: no upstream counterpart.
     protected virtual async Task<WifiLinkState?> ReadWifiLinkStateAsync(CancellationToken cancellationToken)
@@ -754,10 +525,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
 
         var state = await coreDevice.GetWifiLinkStateAsync(cancellationToken);
-        if (state is (CoreWifiLinkState.Connected or CoreWifiLinkState.AccessPointIdle)
-            && await coreDevice.GetActiveIpAddressAsync(cancellationToken) is { } address)
+        if (state is CoreWifiLinkState.Connected or CoreWifiLinkState.AccessPointIdle)
         {
-            IpAddress = address.ToString();
+            IpAddress = (await coreDevice.GetActiveIpAddressAsync(cancellationToken) ?? System.Net.IPAddress.Any).ToString();
         }
 
         return state;
@@ -952,12 +722,17 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         LastConnectError = null;
         LastConnectOpenedLink = false;
+        // Now, and not at the question: that can come later, and the status of the board can change its name.
+        var boardName = TakeOverQuestion.NameOf(this);
 
         // A new session: its cleanup releases on the calling thread again (#890). And it must not
         // open the link while a release of the same endpoint still runs on the pool, from this
         // wrapper or from the dropped wrapper of an earlier connect. If that release does not end
         // in time, fail with a reason the user can retry rather than race the closing port.
         _connectionLost = false;
+        LostToOtherProgram = OtherProgramUse.None;
+        WasTakeOverDeclined = false;
+        _missedAnswer = false;
         if (!PendingReleaseOfThisEndpoint().Wait(ReleaseWaitBeforeConnect))
         {
             LastConnectError = new TimeoutException(
@@ -968,6 +743,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         // Ensure any previous connection state is cleaned up first
         CleanupConnection();
+        _connectionEnd = new CancellationTokenSource();
 
         try
         {
@@ -989,10 +765,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
             InitializeProtocolHandler();
 
+            // Nothing before this line changes the board. The initialization below stops any stream.
+            TakeBoardWithConsent(coreDevice, boardName);
+
             // Blocking on Core's async initialization is safe because Connect() is invoked
             // from Task.Run by ConnectionManager (see remarks).
-            coreDevice.InitializeAsync().GetAwaiter().GetResult();
-            VerifyConnectedIdentity(coreDevice.Metadata);
+            coreDevice.InitializeAsync(ChannelPopulationTimeout).GetAwaiter().GetResult();
 
             // Re-read Core's metadata now that initialization is complete. The only other hydrate
             // runs from ChannelsPopulated, which Core raises while waiting for the device's first
@@ -1024,20 +802,41 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             ArmSilentReconnect(coreDevice);
             return true;
         }
-        catch (Exception ex)
+        catch (TakeOverDeclinedException)
+        {
+            WasTakeOverDeclined = true;
+            AppLogger.Information($"DAQiFi device {DisplayIdentifier} was not connected: the user left it to its present use.");
+            CleanupConnection();
+            return false;
+        }
+        catch (BoardNotTakenException ex)
         {
             LastConnectError = ex;
-            LogConnectFailure(ex);
+            AppLogger.Warning($"DAQiFi device {DisplayIdentifier} was not connected: {ex.Message}");
+            CleanupConnection();
+            return false;
+        }
+        catch (Exception ex)
+        {
+            LastConnectError = ToConnectError(ex);
+            LogConnectFailure(LastConnectError);
             CleanupConnection();
             return false;
         }
     }
 
     /// <summary>
-    /// Check the first status against the identity selected in discovery before adopting
-    /// the channel set, which can itself send a disable-all command (#1097).
+    /// How long a connect waits for the first status of the device. <c>null</c>, the value in the
+    /// app, is Core's default (8 s). A test of a device that never sends one sets a short time.
     /// </summary>
-    protected virtual void VerifyConnectedIdentity(DeviceMetadata metadata) { }
+    internal TimeSpan? ChannelPopulationTimeout { get; set; }
+
+    /// <summary>
+    /// The error that <see cref="LastConnectError"/> keeps and <see cref="LogConnectFailure"/> logs
+    /// for an exception that a connect caught. A transport can replace a Core exception with one
+    /// that carries what its callers need.
+    /// </summary>
+    protected virtual Exception ToConnectError(Exception ex) => ex;
 
     /// <summary>
     /// Why the last <see cref="Connect"/> failed: the exception it caught, or <c>null</c> when it
@@ -1066,15 +865,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.Disconnect
     public virtual bool Disconnect()
     {
-        try
-        {
-            StopStreaming();
-        }
-        catch (Exception ex)
-        {
-            // A dead transport (e.g., USB unplugged mid-stream) must not abort teardown.
-            AppLogger.Warning(ex, $"Error stopping streaming while disconnecting DAQiFi device {DisplayIdentifier}");
-        }
+        StopStreamingBeforeTeardown();
 
         try
         {
@@ -1087,7 +878,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
             // Clear channels to prevent ghost channels on reconnect (Issue #29)
             AppLogger.Information($"Cleared {DataChannels.Count} channels for device {DeviceSerialNo}");
-            DataChannels.Clear();
+            DataChannels = [];
 
             CleanupConnection();
             return true;
@@ -1096,6 +887,19 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             AppLogger.Error(ex, $"Error disconnecting from DAQiFi device {DisplayIdentifier}");
             return false;
+        }
+    }
+
+    private void StopStreamingBeforeTeardown()
+    {
+        try
+        {
+            StopStreaming();
+        }
+        catch (Exception ex)
+        {
+            // A dead transport (e.g., USB unplugged mid-stream) must not abort teardown.
+            AppLogger.Warning(ex, $"Error stopping streaming while disconnecting DAQiFi device {DisplayIdentifier}");
         }
     }
 
@@ -1116,10 +920,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Required since Core 1.4.0 (daqifi-core#409), which resyncs analog <c>IsEnabled</c> from the
-    /// device's own <c>analog_in_port_enabled</c> mask on every status message; this app pins Core
-    /// 1.7.0. Firmware persists its enabled set, so from the first status message onward the app
-    /// inherited an active set it never asked for.
+    /// Core sets analog <c>IsEnabled</c> from the device's own <c>analog_in_port_enabled</c> mask on
+    /// every status message (daqifi-core#409). Firmware persists its enabled set, so from the first
+    /// status message onward the app inherits an active set it never asked for.
     /// </para>
     /// <para>
     /// That broke channel activation outright (upstream issue #811, ported as #165).
@@ -1215,7 +1018,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port-divergence: the SCPI-init connect failure is classified by the typed
     // Daqifi.Core.Device.ScpiInitializationErrorException — see the `case ScpiInitializationErrorException`
     // arms in SerialStreamingDevice / DaqifiStreamingDevice — rather than by upstream's
-    // `case InvalidOperationException when <message-match>`. As of the pinned Core (1.3.0), that typed
+    // `case InvalidOperationException when <message-match>`. Core's typed
     // exception derives from Exception, not InvalidOperationException, so the upstream type-pattern
     // would not match it; matching the type is both correct here and Core's intended classification
     // hook. Keep the typed match across Core bumps unless Core changes the exception's type. (Upstream
@@ -1245,7 +1048,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         // A stream does not outlive the Core device it runs on (#696).
         ReleaseKeepAwake();
+        DebugFrameLog.Flush();
         ResetSilentReconnect();
+        _connectionEnd.Cancel();
 
         var coreDevice = CoreDevice;
         if (coreDevice == null)
@@ -1294,6 +1099,16 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// </summary>
     private volatile bool _connectionLost;
 
+    /// <summary>
+    /// Makes <see cref="Disconnect"/> release the connection on the pool, also on a live link. The
+    /// caller limits its wait for <see cref="PendingRelease"/>. A quit does this: Core waits up to
+    /// 10 s for an operation in progress, and a serial port on Windows closes with no limit.
+    /// </summary>
+    internal bool ReleaseInBackground { get; set; }
+
+    /// <summary>Ends when the connection is released. Complete when no release runs on the pool.</summary>
+    internal Task PendingRelease => _releaseQueue;
+
     /// <summary>The release steps that run off the calling thread, in order.</summary>
     private Task _releaseQueue = Task.CompletedTask;
 
@@ -1336,12 +1151,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// (18.5 s before the import cancelled its download). The link is gone, so nothing waits on
     /// this release except a new connect of the same endpoint, which waits for it (see
     /// <see cref="Connect"/>). A cleanup the app starts on a live link releases on the calling
-    /// thread, as before.
+    /// thread, except with <see cref="ReleaseInBackground"/>.
     /// </remarks>
     /// <param name="release">The step. It must catch its own exceptions.</param>
     protected void ReleaseConnectionPart(Action release)
     {
-        if (!_connectionLost)
+        if (!_connectionLost && !ReleaseInBackground)
         {
             release();
             return;
@@ -1373,6 +1188,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         coreDevice.ChannelsPopulated += OnCoreChannelsPopulated;
         coreDevice.MessageReceived += OnCoreMessageReceived;
         coreDevice.StateChanged += OnCoreStatusChanged;
+        coreDevice.Reconnected += OnCoreReconnected;
         coreDevice.GapDetected += OnCoreGapDetected;
         coreDevice.StreamFrameDiscarded += OnCoreStreamFrameDiscarded;
         coreDevice.StreamFrameDecoded += OnCoreStreamFrameDecoded;
@@ -1384,6 +1200,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         coreDevice.ChannelsPopulated -= OnCoreChannelsPopulated;
         coreDevice.MessageReceived -= OnCoreMessageReceived;
         coreDevice.StateChanged -= OnCoreStatusChanged;
+        coreDevice.Reconnected -= OnCoreReconnected;
         coreDevice.GapDetected -= OnCoreGapDetected;
         coreDevice.StreamFrameDiscarded -= OnCoreStreamFrameDiscarded;
         coreDevice.StreamFrameDecoded -= OnCoreStreamFrameDecoded;
@@ -1411,13 +1228,18 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             _gapMarkCarried = true;
         }
 
-        ReportStreamGap(e);
+        if (_losses.ReportGap(Name, e))
+        {
+            StreamGapDetected?.Invoke(
+                this, Notifications.ForDevice(DeviceSerialNo, StreamLossReport.DescribeGap(ShortLabel, e)));
+        }
     }
 
     /// <summary>
     /// Raised, on Core's consumer thread, for the FIRST gap Core finds in a streaming session of a
-    /// device (issue #595), with the notice to show: its text (<see cref="DescribeStreamGap"/>) and
-    /// the device's serial. Once per device per session, however many gaps follow.
+    /// device (issue #595), with the notice to show: its text
+    /// (<see cref="StreamLossReport.DescribeGap"/>) and the device's serial. Once per device per
+    /// session, however many gaps follow.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -1433,85 +1255,21 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// </remarks>
     public static event Action<AbstractStreamingDevice, Notifications>? StreamGapDetected;
 
-    private long _streamGapCount;
-    private long _streamGapTicks;
-
-    // What the next device message reports (#334): the gaps and the refused readings since the
-    // message before it. OnCoreStreamFrameDecoded takes each with one Interlocked.Exchange, so each
-    // event is in exactly one message, whichever frame it happened in.
-    private int _unreportedStreamGaps;
-    private long _unreportedStreamGapTicks;
-    private int _unreportedRefusedReadings;
-
     /// <summary>
     /// How many gaps Core found in this device's stream since streaming last started. Each one is a
     /// time the device sent no frames, so its samples are missing from the live graph and from the
     /// logged session. Read by HeadlessBench and the tests.
     /// </summary>
-    public long StreamGapCount => Interlocked.Read(ref _streamGapCount);
+    public long StreamGapCount => _losses.GapCount;
 
     /// <summary>
     /// The sum of the gaps' lengths (Core's device-clock interval across each gap) since streaming
     /// last started: about how long this session has no samples for.
     /// </summary>
-    public TimeSpan StreamGapTime => TimeSpan.FromTicks(Interlocked.Read(ref _streamGapTicks));
+    public TimeSpan StreamGapTime => _losses.GapTime;
 
-    /// <summary>
-    /// Counts a gap Core found, logs it (throttled the way every per-message report here is), and
-    /// raises <see cref="StreamGapDetected"/> for the first gap of the session.
-    /// </summary>
-    /// <remarks>
-    /// Before this, the gap broke the live plot's line and nothing else: the session closed as a
-    /// normal session, and the user was not told that samples were missing (issue #595). The reset
-    /// in <see cref="InitializeStreaming"/> races a frame still in decode, as the sibling counters'
-    /// reset does; Core's frame gate keeps the previous session's frames out of the new one. The
-    /// throttle can hide the longest gap, so <see cref="StopStreaming"/> logs the totals.
-    /// </remarks>
-    private void ReportStreamGap(TimestampGapEventArgs gap)
-    {
-        var occurrence = Interlocked.Increment(ref _streamGapCount);
-        var gapTicks = TimeSpan.FromSeconds(gap.SecondsSincePreviousMessage).Ticks;
-        Interlocked.Add(ref _streamGapTicks, gapTicks);
-        Interlocked.Increment(ref _unreportedStreamGaps);
-        Interlocked.Add(ref _unreportedStreamGapTicks, gapTicks);
-
-        if (IsReportedDiscardOccurrence(occurrence))
-        {
-            AppLogger.Warning(
-                $"Gap in the data stream from {Name}: no frame for " +
-                $"{gap.SecondsSincePreviousMessage.ToString("F3", CultureInfo.InvariantCulture)} s before " +
-                $"{gap.Timestamp.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)} " +
-                $"(device counter {gap.DeviceTimestamp.ToString(CultureInfo.InvariantCulture)}). The samples of " +
-                $"that time are missing. {occurrence.ToString(CultureInfo.InvariantCulture)} gaps so far this session.");
-        }
-
-        if (occurrence == 1)
-        {
-            StreamGapDetected?.Invoke(
-                this, Notifications.ForDevice(DeviceSerialNo, DescribeStreamGap(ShortLabel, gap)));
-        }
-    }
-
-    /// <summary>The notification text for the first gap of a session.</summary>
-    /// <remarks>
-    /// <para>
-    /// The gap starts at the frame before it. Core makes each host timestamp the one before plus the
-    /// device-clock interval, so that frame's time is the gap frame's time less the interval.
-    /// </para>
-    /// <para>
-    /// No length, on purpose. On the bench Nq1, a reader held for 20 s gave 13 gaps, and the first
-    /// was 10 ms of a 7.6 s loss: the first gap of an outage says little about its size. The count
-    /// and the lost time go to the log when the stream stops.
-    /// </para>
-    /// </remarks>
-    internal static string DescribeStreamGap(string deviceName, TimestampGapEventArgs gap)
-    {
-        var start = gap.Timestamp.AddSeconds(-gap.SecondsSincePreviousMessage)
-            .ToString("T", CultureInfo.CurrentCulture);
-
-        return $"{deviceName}: samples are missing. The data stream from the device had its first gap " +
-               $"at {start}. The live graph shows each gap as a break in the line.";
-    }
+    /// <summary>The gaps since this object was made. A new stream does not reset them (<see cref="Logger.RecordingGaps"/>).</summary>
+    internal (long Gaps, TimeSpan Time) TotalGaps => _losses.Total;
 
     /// <summary>
     /// Ends the gap mark of the frame before, when Core holds back a frame (second review of PR
@@ -1591,6 +1349,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return;
         }
 
+        ReportConnectionLost(e.CurrentState == DeviceState.Lost ? "connection lost" : "connection failed");
+    }
+
+    /// <summary>Marks the connection as gone and tells the app why.</summary>
+    private void ReportConnectionLost(string reason)
+    {
         // Before ConnectionLost below: the teardown that event starts releases off the UI thread
         // (#890, see ReleaseConnectionPart).
         _connectionLost = true;
@@ -1599,8 +1363,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         RaiseIsConnectedChanged();
 
-        var reason = e.CurrentState == DeviceState.Lost ? "connection lost" : "connection failed";
-        AppLogger.Instance.Warning($"DAQiFi device {DisplayIdentifier} {reason} unexpectedly.");
+        AppLogger.Instance.Warning($"DAQiFi device {DisplayIdentifier} disconnected unexpectedly ({reason}).");
 
         // Raised last, and OUTSIDE the UI-thread marshal, on purpose. The subscriber that matters
         // (ConnectionManager) disposes this device's Core device and its transport, and it does its
@@ -1644,6 +1407,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         if (!IsStreaming) { return; }
 
         IsStreaming = false;
+        DebugFrameLog.Flush();
 
         AppLogger.Instance.Warning(
             $"Connection to {Name} was lost while streaming. The device stopped sending data " +
@@ -1666,48 +1430,20 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// re-raises <c>TileBorderBrush</c> off it, which is a <c>Brush</c>, so an unmarshalled raise
     /// pushes UI-valued state to bindings from a worker thread.
     /// <para>
-    /// Uses <c>Post</c> rather than <c>Invoke</c>, matching <c>ConnectionManager</c>: it is
-    /// non-blocking, so a Core callback is never held while the UI thread catches up, and it cannot
-    /// deadlock if the UI thread is itself waiting on Core.
-    /// </para>
-    /// <para>
-    /// Non-throwing, following <c>BootloaderWatcher</c>: during app/dispatcher shutdown <c>Post</c>
-    /// can throw, and teardown is exactly when this runs — closing the app disconnects its devices,
-    /// so <see cref="CleanupConnection"/> marshals from a Core callback while the dispatcher is
-    /// going away. A marshal failure must never propagate into Core's callback or abort teardown;
-    /// if the dispatcher is gone there is nothing left bound to update.
+    /// <see cref="UiThread.RunOrPost"/> does not wait, so a Core callback is never held while the UI
+    /// thread catches up, and it cannot deadlock if the UI thread waits on Core. It also does not
+    /// throw at shutdown, when a close of the app disconnects its devices: an exception there would go
+    /// into Core's callback or stop the teardown.
     /// </para>
     /// </remarks>
     private void RaiseIsConnectedChanged() => RaisePropertyChangedOnUiThread(nameof(IsConnected));
 
     /// <summary>
-    /// Whether the current thread is the UI thread. A seam for the tests: no dispatcher runs there,
-    /// so a posted notification would never arrive.
+    /// Raises a property-change notification on the UI thread. See <see cref="RaiseIsConnectedChanged"/>
+    /// for the reason, which applies to every property raised from a Core transport callback.
     /// </summary>
-    internal Func<bool> CheckUiThreadAccess { get; set; } = static () => Dispatcher.UIThread.CheckAccess();
-
-    /// <summary>
-    /// Raises a property-change notification on the UI thread, tolerating a dispatcher that is
-    /// shutting down. See <see cref="RaiseIsConnectedChanged"/> for the full rationale — it applies
-    /// unchanged to every property raised from a Core transport callback.
-    /// </summary>
-    private void RaisePropertyChangedOnUiThread(string propertyName)
-    {
-        if (CheckUiThreadAccess())
-        {
-            OnPropertyChanged(propertyName);
-            return;
-        }
-
-        try
-        {
-            Dispatcher.UIThread.Post(() => OnPropertyChanged(propertyName));
-        }
-        catch (Exception)
-        {
-            // Dispatcher unavailable / shutting down — drop the UI update.
-        }
-    }
+    private void RaisePropertyChangedOnUiThread(string propertyName) =>
+        UiThread.RunOrPost(() => OnPropertyChanged(propertyName));
     #endregion
 
     #region Message Handlers
@@ -1743,10 +1479,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         _protocolHandler?.Handle(e.Message);
     }
 
-    /// <summary>
-    /// Handles streaming messages received from the device.
-    /// Called automatically by ProtobufProtocolHandler when a streaming message is detected.
-    /// </summary>
     /// <summary>
     /// Handles status/info messages received from the device (e.g. the <c>SYSTem:SYSInfoPB?</c>
     /// response Core sends during <c>InitializeAsync</c>). Called automatically by
@@ -1803,6 +1535,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
 
         Interlocked.Increment(ref _receivedStreamFrameCount);
+        Interlocked.Exchange(ref _ownFrameSeenAt, Environment.TickCount64);
         var rollover = _hasSeenStreamFrameCounter && message.MsgTimeStamp < _lastStreamFrameCounter;
         _lastStreamFrameCounter = message.MsgTimeStamp;
         _hasSeenStreamFrameCounter = true;
@@ -1874,9 +1607,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         try
         {
+            var losses = _losses.TakeUnreported();
             DispatchDeviceMessage(new DeviceMessage
             {
                 DeviceName = Name,
+                DeviceLabel = ShortLabel,
                 // The device's own serial, not the frame's DeviceSn: streaming frames leave it out
                 // (it decodes to 0), and the channel samples carry this one, so the two agree on
                 // which device they came from (#955).
@@ -1889,9 +1624,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                 PowerStatus = (int)e.Health.PowerStatus,
                 TempStatus = e.Health.BoardTemperatureCelsius ?? 0,
                 Rollover = raw?.Rollover ?? false,
-                StreamGaps = Interlocked.Exchange(ref _unreportedStreamGaps, 0),
-                StreamGapTicks = Interlocked.Exchange(ref _unreportedStreamGapTicks, 0),
-                RefusedReadings = Interlocked.Exchange(ref _unreportedRefusedReadings, 0),
+                StreamGaps = losses.Gaps,
+                StreamGapTicks = losses.GapTicks,
+                RefusedReadings = losses.RefusedReadings,
             });
         }
         catch (Exception ex)
@@ -2044,7 +1779,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // defence in depth against a Core regression.
             if (!double.IsFinite(value))
             {
-                ReportNonFiniteReading((AnalogChannel)channel, value);
+                _losses.ReportRefusedReading(Name, channel, value);
                 return;
             }
         }
@@ -2082,7 +1817,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         if (newMode == DeviceMode.LogToDevice && ConnectionType != ConnectionType.Usb)
         {
-            throw new InvalidOperationException("SD Card logging is only available when connected via USB");
+            throw new SdCardRequiresUsbException("SD Card logging is only available when connected via USB");
         }
 
         if (Mode == newMode)
@@ -2124,7 +1859,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         if (ConnectionType != ConnectionType.Usb)
         {
-            throw new InvalidOperationException("SD Card logging is only available when connected via USB");
+            throw new SdCardRequiresUsbException("SD Card logging is only available when connected via USB");
         }
 
         if (Mode != DeviceMode.LogToDevice)
@@ -2141,10 +1876,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
 
-            // One busy-device deadline for the whole wait, the #547 limit: this runs on the UI
-            // thread, and settling the channel commands and reading the cap are two waits for the
-            // same thing, the device coming free (second review of PR #706).
-            using var busyDeadline = new CancellationTokenSource(CapabilityRefreshTimeout);
+            // One deadline for both waits below, because both are for the same thing: the device
+            // coming free.
+            using var busyDeadline = new CancellationTokenSource(StreamRate.BusyLimit);
 
             // Channel switches Core parked behind another operation go out first, so the log starts
             // with the channels the user selected (review of PR #706). Core's start logs the
@@ -2153,27 +1887,47 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // sets the digital port enable from its digital set (daqifi-core#1100).
             SettleParkedCommands(coreDevice, busyDeadline);
 
-            // Against the ceiling in force now, not the one in force when the rate was chosen.
-            ClampRateToAdvertisedCeiling();
-            coreDevice.SampleRateHz = StreamingFrequency;
-            // ...and then under what this channel set can actually sustain, which the ceiling
-            // above says nothing about. A start over that cap is refused, not clamped (#272).
-            HoldRateToCurrentConfigurationCap(coreDevice, busyDeadline);
+            Rate.PrepareStart(coreDevice, busyDeadline);
+            TurnDeviceOn();
+
+            // The board writes raw counts and does not know the scaling, so the record of the log
+            // keeps the expressions that are on now (#1345). An expression that is refused is not
+            // on, as in a recording to the app.
+            var channels = DataChannels.ToList();
+            var scales = channels
+                .Where(channel => channel is { IsAnalog: true, AppliesScaling: true })
+                .ToDictionary(channel => channel.Index, channel => channel.ScaleExpression);
+
+            // The names and the colours are copied here too: Core waits for the board to confirm the
+            // start, and the user can change them in that time (#1355, #1378).
+            var namesAtStart = channels.ToDictionary(channel => channel, channel => channel.Name, ReferenceEqualityComparer.Instance);
+            var colorsAtStart = channels.ToDictionary(channel => channel, channel => channel.ChannelColorText, ReferenceEqualityComparer.Instance);
 
             // The Core package resumes StartSdCardLoggingAsync continuations on the caller's
             // synchronization context. Running it on the thread pool prevents UI deadlocks.
+            var askedAt = SdLogClock.GetTimestamp();
             var recording = Task.Run(() => coreDevice.StartSdCardLoggingAsync(format: SdCardLogFormat)).GetAwaiter().GetResult();
 
             // The log does not say which channels it holds (daqifi-nyquist-firmware#1377), so the
             // import reads them back from here by the file name the device gave the log (#777).
-            // Core reports the set the log started with (daqifi-core#1100).
+            // Core reports the set the log started with (daqifi-core#1100). Each channel of the set gets
+            // the name that a recording to the app gives it, so two equal names stay apart (#670).
+            var names = LoggingManager.RecordedNamesFor(channels.Where(channel =>
+                    (channel.IsAnalog ? recording.AnalogChannelNumbers : recording.DigitalChannelNumbers).Contains(channel.Index)),
+                    channel => namesAtStart[channel])
+                .ToDictionary(entry => entry.Key.PhysicalName, entry => entry.Value);
+            var colors = channels
+                .Where(channel => names.ContainsKey(channel.PhysicalName) && !string.IsNullOrEmpty(colorsAtStart[channel]))
+                .ToDictionary(channel => channel.PhysicalName, channel => colorsAtStart[channel]!);
             SdCardLogChannelStore.Default.Record(
                 DeviceSerialNo,
                 recording.FileName,
-                new SdCardLogChannels(recording.AnalogChannelNumbers, recording.DigitalChannelNumbers));
+                new SdCardLogChannels(recording.AnalogChannelNumbers, recording.DigitalChannelNumbers, scales, names, colors));
 
             IsLoggingToSdCard = coreDevice.IsLoggingToSdCard;
             IsStreaming = true; // We're streaming to SD card
+            _sdLogStart = (askedAt, SdLogClock.GetTimestamp());
+            _stoppedSdLog = null;
             AppLogger.Information($"Enabled SD card logging for device {DeviceSerialNo}");
             OnPropertyChanged(nameof(IsLoggingToSdCard));
             OnPropertyChanged(nameof(IsStreaming));
@@ -2213,7 +1967,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
         catch (OperationCanceledException ex) when (busyDeadline.IsCancellationRequested)
         {
-            throw new DeviceBusyException(CapabilityRefreshTimeout, ex);
+            throw new DeviceBusyException(StreamRate.BusyLimit, ex);
         }
     }
 
@@ -2222,13 +1976,18 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         if (ConnectionType != ConnectionType.Usb)
         {
-            throw new InvalidOperationException("SD Card logging is only available when connected via USB");
+            throw new SdCardRequiresUsbException("SD Card logging is only available when connected via USB");
         }
 
         try
         {
             var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
+            var run = _sdLogStart is { } start
+                ? new SdLogRun(start.AskedAt, SdLogClock.GetElapsedTime(start.RunsSince), RunningStreamingFrequency)
+                : (SdLogRun?)null;
             coreDevice.StopSdCardLoggingAsync().GetAwaiter().GetResult();
+            _stoppedSdLog = run;
+            _sdLogStart = null;
 
             IsLoggingToSdCard = false;
             IsStreaming = false;
@@ -2241,6 +2000,107 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             AppLogger.Error(ex, $"Failed to disable SD card logging for device {DeviceSerialNo}");
             throw;
+        }
+    }
+
+    /// <summary>
+    /// The longest wait for <see cref="ConfirmSdCardLoggingStoppedAsync"/>. The firmware waits up to
+    /// 5 s for the card to close the log before it reads the next command, and an answer then takes
+    /// up to approximately 2 s.
+    /// </summary>
+    private static readonly TimeSpan SdStopConfirmationLimit = TimeSpan.FromSeconds(8);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Core only queues the stop: a write that fails later (an unplugged cable) does not throw from
+    /// <see cref="StopSdCardLogging"/>. The device handles its commands in order, and it closes the
+    /// log on the card before it reads the next command, so an answer to a query sent after the stop
+    /// says that the log is closed. The query is the count of the error queue. Core empties that
+    /// queue when a log starts, so a count above zero means that the device refused something since,
+    /// for example "SD off" because the card was still busy.
+    /// </remarks>
+    public async Task<bool> ConfirmSdCardLoggingStoppedAsync(CancellationToken cancellationToken)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(SdStopConfirmationLimit);
+        try
+        {
+            var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
+            while (true)
+            {
+                try
+                {
+                    var errors = await coreDevice.GetSystemErrorCountAsync(limit.Token).ConfigureAwait(false);
+                    if (errors > 0)
+                    {
+                        AppLogger.Warning($"Device {DeviceSerialNo} reports {errors} error(s) after its SD card log.");
+                    }
+
+                    return errors == 0;
+                }
+                catch (DeviceDiagnosticsException)
+                {
+                    // No answer yet: the device can still be closing the log. Ask again.
+                    await Task.Delay(200, limit.Token).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                AppLogger.Warning(ex, $"Device {DeviceSerialNo} did not confirm the end of its SD card log.");
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>The clock of <see cref="SdLogRun.Elapsed"/>.</summary>
+    internal TimeProvider SdLogClock { get; set; } = ClockThroughSleep.Default;
+
+    /// <summary>
+    /// When this app sent the start of the log that runs now, and when the device had accepted it.
+    /// Null for a log that ran already.
+    /// </summary>
+    private (long AskedAt, long RunsSince)? _sdLogStart;
+
+    /// <summary>The last log that this app started and stopped.</summary>
+    private SdLogRun? _stoppedSdLog;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Asked after the stop, so it cannot disturb the log: the device keeps its counters until the
+    /// next start. Firmware before 3.5.0 does not have them, and it does not end a log by itself.
+    /// </remarks>
+    public async Task<ShortSdLog?> FindShortSdLogAsync(CancellationToken cancellationToken)
+    {
+        if (_stoppedSdLog is not { } run) { return null; }
+
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(SdStopConfirmationLimit);
+            var stats = await GetConnectedCoreDevice(CoreDeviceForSd).GetStreamStatsAsync(limit.Token).ConfigureAwait(false);
+            ulong? cardBytes = stats.Values.TryGetValue("SdBytesWritten", out var bytes) ? bytes : null;
+            var shortLog = run.FindShortLog(stats.TimerIsrCalls, cardBytes, SdLogClock.GetElapsedTime(run.AskedAt));
+            if (shortLog is not null)
+            {
+                AppLogger.Warning(
+                    $"The SD card log of device {DeviceSerialNo} can be shorter than its recording: {run.Elapsed} at {run.RateHz} Hz, " +
+                    $"but since its last start the device counted {stats.TimerIsrCalls} sample times and wrote {cardBytes} bytes to the card.");
+            }
+
+            return shortLog;
+        }
+        catch (Exception ex)
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                AppLogger.Information($"Device {DeviceSerialNo} did not say how long it logged to its SD card: {ex.Message}");
+            }
+
+            return null;
         }
     }
 
@@ -2433,7 +2293,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     }
 
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.InitializeStreaming
-    public void InitializeStreaming() => StartCapture(DeviceMode.StreamToApp, StartLiveStream);
+    public void InitializeStreaming() => StartCapture(DeviceMode.StreamToApp, () =>
+    {
+        if (Mode == DeviceMode.StreamToApp) { TakeFreeBoard(); }
+        StartLiveStream();
+    });
 
     private void StartCapture(DeviceMode target, Action start)
     {
@@ -2478,14 +2342,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         var coreStreamingDevice = GetConnectedCoreDevice(CoreDeviceForStreaming);
 
-        // Against the ceiling in force now, not the one in force when the rate was chosen.
-        ClampRateToAdvertisedCeiling();
-        coreStreamingDevice.SampleRateHz = StreamingFrequency;
-        // ...and then under what this channel set can actually sustain, which the ceiling above
-        // says nothing about. A start over that cap is refused, not clamped, and the session
-        // produces no samples at all (#272). Runs before StartStreaming below: the document read
-        // is a text exchange and must not overlap the stream.
-        HoldRateToCurrentConfigurationCap(coreStreamingDevice);
+        using (var busyDeadline = new CancellationTokenSource(StreamRate.BusyLimit))
+        {
+            Rate.PrepareStart(coreStreamingDevice, busyDeadline);
+        }
+        TurnDeviceOn();
 
         // A session must never anchor its time axis on prior-session data (issue #573). Core owns
         // that now: StartStreaming below re-anchors its timestamp reconstruction and re-arms its
@@ -2502,13 +2363,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         Interlocked.Exchange(ref _digitalProcessingFailureCount, 0);
         Interlocked.Exchange(ref _debugDataFailureCount, 0);
         Interlocked.Exchange(ref _deviceMessageFailureCount, 0);
-        _nonFiniteReadingCounts.Clear();
         // Each session gets its own gap count, and with it its own notification (#595).
-        Interlocked.Exchange(ref _streamGapCount, 0);
-        Interlocked.Exchange(ref _streamGapTicks, 0);
-        Interlocked.Exchange(ref _unreportedStreamGaps, 0);
-        Interlocked.Exchange(ref _unreportedStreamGapTicks, 0);
-        Interlocked.Exchange(ref _unreportedRefusedReadings, 0);
+        _losses.Reset();
 
         // Each session gets its own count of samples the scale expression dropped, and with it its
         // own first-occurrence notification (#540). ToList: the channel list is replaced wholesale
@@ -2525,8 +2381,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         // Keep the computer awake once streaming has started, not before: a start refused above
         // (wrong mode, or a busy device, #547) holds nothing. Every path that ends the stream
-        // releases it — StopStreaming, OnConnectionLost and CleanupConnection (#696). On the
-        // heads other than Windows, KeepAwake does nothing.
+        // releases it — StopStreaming, OnConnectionLost and CleanupConnection (#696).
         if (IsStreaming)
         {
             AcquireKeepAwake();
@@ -2606,99 +2461,24 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// <summary>
     /// How many occurrences of a per-message fault are logged in full before the report thins
     /// out to powers of ten — a decode failure (<see cref="ReportStreamProcessingFailure"/>) or a
-    /// discarded non-finite reading (<see cref="ReportNonFiniteReading"/>). Ten is enough to
-    /// capture a transient fault end to end while staying a small fraction of the bounded
-    /// breadcrumb ring.
+    /// discarded sample (<see cref="IsReportedDiscardOccurrence"/>). Ten is enough to capture a
+    /// transient fault end to end while staying a small fraction of the bounded breadcrumb ring.
     /// </summary>
     private const int FullyLoggedFailureCount = 10;
 
     /// <summary>
-    /// Reports a reading refused by <see cref="PublishCoreSample"/> for not being a finite
-    /// number, throttled the way every other per-message report in this class is.
+    /// Whether the <paramref name="occurrence"/>-th lost sample or stream gap gets a log line: the
+    /// first <see cref="FullyLoggedFailureCount"/> in full, then powers of ten. For the reason of the
+    /// first ones, see <see cref="StreamLossReport"/>.
     /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Counted <b>per channel</b>, not once for the device, and that is the difference between a
-    /// diagnosis and a misleading silence: a board that starts emitting NaN on a second channel an
-    /// hour into a run would say nothing at all if the first channel had already pushed a shared
-    /// count past the next power of ten. Every channel gets its own occurrence 1.
-    /// </para>
-    /// <para>
-    /// The first <see cref="FullyLoggedFailureCount"/> occurrences on a channel are logged in
-    /// full and the report then thins to powers of ten — the same two-band shape
-    /// <see cref="ReportStreamProcessingFailure"/> uses, for the same reasons it documents at
-    /// length: a channel whose every reading is bad keeps announcing itself once per decade of
-    /// samples, which is often enough to be found and rare enough that it cannot flush the
-    /// bounded Sentry breadcrumb ring or turn the log into a write storm.
-    /// </para>
-    /// <para>
-    /// The opening band is not decoration, and a powers-of-ten-only throttle was wrong without
-    /// it. The per-session reset below races in-flight callbacks — a handler already past the
-    /// <c>IsStreaming</c> guard when a restart clears the tally can increment afterwards, which
-    /// pushes the new session's first real discard to occurrence 2. That race is accepted here
-    /// exactly as it is for the three sibling counters (closing it needs a stream generation
-    /// threaded through every dispatched message, real work in the per-message path to make a log
-    /// line's ordinal exact); what must not be accepted is the race turning a channel's first
-    /// discard <em>silent</em>, which is what powers of ten alone would have done.
-    /// </para>
-    /// <para>
-    /// <b>No notification</b>: it is a warning in the log plus a Sentry breadcrumb, the same answer
-    /// <c>SessionSampleWriter</c> gives for the rows it refuses. The count reaches the Log Summary
-    /// flyout as "Refused readings", through the next <see cref="DeviceMessage.RefusedReadings"/>
-    /// (#334). Otherwise what the user sees is the absence of the symptom — the Average stays a
-    /// number, and a channel whose readings are unusable stops updating rather than showing NaN.
-    /// </para>
-    /// </remarks>
-    private void ReportNonFiniteReading(AnalogChannel channel, double value)
-    {
-        var occurrence = _nonFiniteReadingCounts.AddOrUpdate(
-            channel.Index, 1L, static (_, previous) => previous + 1);
-        Interlocked.Increment(ref _unreportedRefusedReadings);
-
-        if (!IsReportedDiscardOccurrence(occurrence))
-        {
-            // Silent: the next power-of-ten report carries the count.
-            return;
-        }
-
-        // Invariant formatting for the value, so a NaN or an infinity is written the way it is
-        // searched for regardless of the machine's locale.
-        AppLogger.Warning(
-            $"Discarded a non-finite reading ({value.ToString("R", CultureInfo.InvariantCulture)}) from " +
-            $"channel {channel.Name} on {Name}: it is not a measurement and would corrupt this " +
-            $"channel's statistics for the rest of the session. " +
-            $"{occurrence.ToString(CultureInfo.InvariantCulture)} discarded on this channel so far " +
-            $"this session.");
-    }
-
-    /// <summary>
-    /// Whether the <paramref name="occurrence"/>-th discard on a channel gets a log line: the
-    /// first <see cref="FullyLoggedFailureCount"/> in full, then powers of ten.
-    /// </summary>
-    /// <remarks>
-    /// Internal rather than private so the throttle can be pinned by a test — the same seam
-    /// <c>SummaryLogger.FormatStatuses</c> and <c>PlotLogger.BuildPlotStatsSummary</c> already
-    /// use, and the only way to hold the opening band in place: <see cref="AppLogger"/> discards
-    /// its NLog logger in test mode, so the lines themselves cannot be asserted on, and narrowing
-    /// this back to powers of ten alone would silently reintroduce the hole
-    /// <see cref="ReportNonFiniteReading"/> describes.
-    /// </remarks>
     internal static bool IsReportedDiscardOccurrence(long occurrence) =>
         occurrence < FullyLoggedFailureCount || IsPowerOfTen(occurrence);
 
     /// <summary>
     /// How many non-finite readings this device has discarded on the analog channel with
-    /// <paramref name="channelIndex"/> since streaming last started.
+    /// <paramref name="channelIndex"/> since streaming last started. Read by the tests.
     /// </summary>
-    /// <remarks>
-    /// Visible to <c>Daqifi.Avalonia.Tests</c> only, via InternalsVisibleTo in
-    /// Daqifi.Avalonia.csproj. It is the tally <see cref="ReportNonFiniteReading"/> draws its
-    /// occurrence number from, and the only way to pin that the tally is kept per channel rather
-    /// than per device — <see cref="AppLogger"/> is a singleton that discards its NLog logger in
-    /// test mode, so the warning line itself cannot be asserted on.
-    /// </remarks>
-    internal long DiscardedNonFiniteReadings(int channelIndex) =>
-        _nonFiniteReadingCounts.TryGetValue(channelIndex, out var count) ? count : 0;
+    internal long DiscardedNonFiniteReadings(int channelIndex) => _losses.RefusedReadings(channelIndex);
 
     /// <summary>Whether <paramref name="value"/> is 1, 10, 100, 1000, …</summary>
     private static bool IsPowerOfTen(long value)
@@ -2726,13 +2506,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         AppLogger.AddBreadcrumb("streaming", "Streaming stopped");
 
         // The totals, which the throttled per-gap lines can leave out (#595).
-        if (StreamGapCount > 0)
-        {
-            AppLogger.Warning(
-                $"Streaming stopped on {Name} with {StreamGapCount.ToString(CultureInfo.InvariantCulture)} gaps " +
-                $"in the data stream this session, " +
-                $"{StreamGapTime.TotalSeconds.ToString("F3", CultureInfo.InvariantCulture)} s in all.");
-        }
+        _losses.LogTotals(Name);
+        DebugFrameLog.Flush();
 
         foreach (var channel in DataChannels)
         {
@@ -2833,223 +2608,41 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             }
         });
 
-        // Core sends a command at once unless another operation holds the device (a status read
-        // or an SD listing, as right after a connect), and then it parks the command and sends it
-        // when that operation ends. It records the new state only when the command goes out, and
-        // announces nothing then. Measured on the bench Nq1 (fw 3.9.1) right after a connect: the
-        // enable went out about 1 s after the click. So follow a parked change until it lands, or
-        // the tile and the pane's counts would keep the old state until something else refreshed.
-        // Only a command that was handed to Core: one that failed will not land. Which channels
-        // are still pending is read BEFORE the first announcement: a command that lands while a
-        // handler of that announcement runs must still get the follow-up's (third review of
-        // PR #706).
+        // Core parks a command while another operation holds the device: right after a connect it
+        // goes out about 1 s after the click (bench Nq1, fw 3.9.1). Core then announces a real
+        // change, but nothing for a parked command that it drops, that the device refuses or that
+        // changes nothing (daqifi-core#1226). So follow the change, not the event. A command
+        // that failed will not land. Follow BEFORE the first announcement: a command that lands
+        // while a handler of that announcement runs must still get the follow-up's.
         if (sent)
         {
-            FollowParkedCommand(channels, ActiveProperty, channel => channel.IsActive == enabled,
-                pending => RaiseIsActiveChangedNow(pending));
+            _parkedCommands.Follow(channels, ActiveProperty, channel => channel.IsActive == enabled,
+                RaiseIsActiveChangedNow);
         }
 
         RaiseIsActiveChangedOnUiThread(channels);
     }
 
-    /// <summary>The property a channel enable or disable changes, for <see cref="FollowParkedCommand{T}"/>.</summary>
+    /// <summary>The property a channel enable or disable changes, for <see cref="ParkedCommandFollower.Follow{T}"/>.</summary>
     private const string ActiveProperty = nameof(IChannel.IsActive);
 
     /// <summary>
-    /// How long a parked command is followed. Generous on purpose: the operation it waits behind
-    /// can be an SD card download, which takes minutes.
-    /// </summary>
-    private static readonly TimeSpan ParkedChannelChangeWindow = TimeSpan.FromMinutes(10);
-
-    /// <summary>
-    /// For each (target, property) pair being followed, the latest follow-up that follows it; it
-    /// completes once that follow-up has announced. Guarded by itself.
-    /// </summary>
-    private readonly Dictionary<(object Target, string Property), Task> _followUps = [];
-
-    /// <summary>
-    /// Completes when every channel enable or disable that Core parked behind another operation has
-    /// gone out, or its follow-up gave up (<see cref="FollowParkedCommand{T}"/>). Already complete
-    /// when Core sent every change at once. Never faults.
+    /// Completes when every parked channel enable or disable has gone out, or its follow-up gave up
+    /// (<see cref="ParkedCommandFollower.WhenSentAsync"/>).
     /// </summary>
     /// <remarks>
     /// The phone restarts a stream around a channel change (#898). The restart must stream the new
     /// set, so it waits for this before it reads which channels are active.
     /// </remarks>
     // Downstream-only: no upstream counterpart.
-    public Task WhenChannelChangesSentAsync()
-    {
-        lock (_followUps)
-        {
-            var pending = _followUps
-                .Where(followUp => followUp.Key.Property == ActiveProperty && !followUp.Value.IsCompleted)
-                .Select(followUp => followUp.Value)
-                .Distinct()
-                .ToList();
-            return pending.Count == 0 ? Task.CompletedTask : Task.WhenAll(pending);
-        }
-    }
-
-    /// <summary>
-    /// How many parked commands Core sends when an exclusive operation ends. Core 2.0.0's private
-    /// <c>OperationSerializer.MaxDeferredSendsPerFlush</c>; re-check it on a Core uptake.
-    /// </summary>
-    private const int CoreParkedSendsPerRelease = 64;
-
-    /// <summary>
-    /// How many empty exclusive operations prove that every command parked before the first of
-    /// them has gone out. Core keeps at most <see cref="Daqifi.Core.Device.DaqifiDevice.DefaultMaximumDeferredSends"/>
-    /// parked commands, sends them in order, drops the oldest on overflow, and sends the next
-    /// <see cref="CoreParkedSendsPerRelease"/> (or all that are left) as each operation ends. So
-    /// the commands ahead of a followed one only shrink, and this many releases send them all.
-    /// </summary>
-    private const int ReleasesThatDrainCore =
-        Daqifi.Core.Device.DaqifiDevice.DefaultMaximumDeferredSends / CoreParkedSendsPerRelease + 1;
-
-    /// <summary>
-    /// Follows a command that was just handed to Core for each of <paramref name="targets"/>, if
-    /// Core may have parked it behind another operation. Once it has gone out, the device is gone,
-    /// or <see cref="ParkedChannelChangeWindow"/> has passed, runs <paramref name="announce"/> with
-    /// the followed targets on the UI thread.
-    /// </summary>
-    /// <returns>The targets being followed, empty when Core applied the command at once.</returns>
-    /// <remarks>
-    /// <para>
-    /// Core records a channel, direction or PWM change only when its command goes out, and raises
-    /// nothing then. It sends parked commands in order when the operation holding the device ends,
-    /// at most 64 per release, and hands the rest to a background drain. So the follow-up runs
-    /// empty exclusive operations, each of which ends with another release, until it knows the
-    /// command has gone out.
-    /// </para>
-    /// <para>
-    /// It knows in one of two ways. The target reads the requested state, when it did not before
-    /// and no earlier follow-up for it is still waiting: then this command is what changed it.
-    /// Or <see cref="ReleasesThatDrainCore"/> releases have passed, which send everything parked
-    /// ahead of it. The second covers a command whose effect never shows: profile activation parks
-    /// "disable all" and then "enable the profile's channels", and a channel in the profile can
-    /// read on throughout.
-    /// </para>
-    /// <para>
-    /// A target an earlier follow-up is still waiting on is followed even when it already reads
-    /// the requested state, and its state counts only once that follow-up has finished. A profile
-    /// that keeps an active input re-enables it behind a "disable all" that has not gone out. When
-    /// the two go out in different releases, the input reads off in between, and a view refreshed
-    /// then must be refreshed again once the re-enable has gone out (fourth and fifth reviews of
-    /// PR #706). Each follow-up announces only after its own command went out, so the last
-    /// announcement for a target comes after the last command for it.
-    /// </para>
-    /// <para>
-    /// Call it right after the command and before the first announcement of the change, so a
-    /// command that lands while that announcement's handlers run is still followed.
-    /// </para>
-    /// </remarks>
-    private List<T> FollowParkedCommand<T>(
-        IEnumerable<T> targets, string property, Func<T, bool> landed, Action<IReadOnlyList<T>> announce)
-        where T : notnull
-    {
-        var coreDevice = CoreDevice is { IsConnected: true } connected ? connected : null;
-        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var earlier = new Dictionary<T, Task>();
-        var pending = new List<T>();
-        lock (_followUps)
-        {
-            foreach (var target in targets)
-            {
-                var key = ((object)target, property);
-                if (_followUps.TryGetValue(key, out var followUp) && !followUp.IsCompleted)
-                {
-                    earlier[target] = followUp;
-                }
-
-                if (earlier.ContainsKey(target) || !landed(target))
-                {
-                    pending.Add(target);
-                    if (coreDevice != null)
-                    {
-                        _followUps[key] = finished.Task;
-                    }
-                }
-            }
-        }
-
-        if (pending.Count == 0 || coreDevice == null)
-        {
-            return pending;
-        }
-
-        bool Landed(T target) =>
-            (!earlier.TryGetValue(target, out var followUp) || followUp.IsCompleted) && landed(target);
-
-        void Finish()
-        {
-            lock (_followUps)
-            {
-                foreach (var target in pending)
-                {
-                    if (_followUps.TryGetValue((target, property), out var followUp) && followUp == finished.Task)
-                    {
-                        _followUps.Remove((target, property));
-                    }
-                }
-            }
-
-            finished.TrySetResult();
-        }
-
-        _ = Task.Run(() => FollowParkedCommandAsync(
-            coreDevice, () => pending.All(Landed), () => announce(pending), Finish));
-
-        return pending;
-    }
-
-    private async Task FollowParkedCommandAsync(
-        CoreStreamingDevice coreDevice, Func<bool> landed, Action announce, Action finished)
-    {
-        using var window = new CancellationTokenSource(ParkedChannelChangeWindow);
-        try
-        {
-            for (var releases = 0;
-                 releases < ReleasesThatDrainCore && !landed()
-                 && ReferenceEquals(CoreDevice, coreDevice) && coreDevice.IsConnected;
-                 releases++)
-            {
-                // Waits for the operation holding the device; its end, and this one's, each send
-                // the next batch Core parked.
-                await coreDevice.RunExclusiveAsync(_ => Task.CompletedTask, window.Token).ConfigureAwait(false);
-            }
-        }
-        catch (Exception ex) when (ex is OperationCanceledException or DeviceNotConnectedException or ObjectDisposedException)
-        {
-            // Given up, or the device is gone. The views still read whatever Core recorded.
-        }
-        catch (Exception ex)
-        {
-            // Fire-and-forget: nothing awaits this, so a fault must end here, in the log.
-            AppLogger.Warning(ex, $"Could not follow a channel change on device {DeviceDisplayName}.");
-        }
-
-        try
-        {
-            MarshalChannelNotification(announce);
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Warning(ex, $"Could not announce a channel change on device {DeviceDisplayName}.");
-        }
-        finally
-        {
-            // After the announcement is raised or posted, so a later follow-up waiting on this one
-            // announces after it.
-            finished();
-        }
-    }
+    public Task WhenChannelChangesSentAsync() => _parkedCommands.WhenSentAsync(ActiveProperty);
 
     /// <summary>
     /// Raises <see cref="IChannel.IsActive"/> for <paramref name="channels"/> on the UI thread,
     /// the way <see cref="RaisePropertyChangedOnUiThread"/> raises this device's own properties.
     /// </summary>
     private void RaiseIsActiveChangedOnUiThread(IReadOnlyList<IChannel> channels) =>
-        MarshalChannelNotification(() => RaiseIsActiveChangedNow(channels));
+        UiThread.RunOrPost(() => RaiseIsActiveChangedNow(channels));
 
     private static void RaiseIsActiveChangedNow(IReadOnlyList<IChannel> channels)
     {
@@ -3058,32 +2651,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             (channel as AbstractChannel)?.RaiseIsActiveChanged();
         }
     }
-
-    /// <summary>
-    /// Runs a channel notification on the UI thread: inline when already there, posted otherwise,
-    /// and dropped when the dispatcher is shutting down.
-    /// </summary>
-    /// <remarks>
-    /// A seam for the tests, which run with no pumped dispatcher: a notification posted from a pool
-    /// thread there is never delivered. They set it to run the notification inline.
-    /// </remarks>
-    internal Action<Action> MarshalChannelNotification { get; set; } = static notify =>
-    {
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            notify();
-            return;
-        }
-
-        try
-        {
-            Dispatcher.UIThread.Post(notify);
-        }
-        catch (Exception)
-        {
-            // Dispatcher unavailable / shutting down — drop the UI update.
-        }
-    };
 
     /// <summary>The Core channel a wrapper drives, or null for a channel this device did not wrap.</summary>
     private static Daqifi.Core.Channel.IChannel? ToCoreChannel(IChannel channel) => channel switch
@@ -3156,8 +2723,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         var channels = DataChannels.ToList();
         if (sent)
         {
-            FollowParkedCommand(channels, ActiveProperty, channel => !channel.IsActive,
-                pending => RaiseIsActiveChangedNow(pending));
+            _parkedCommands.Follow(channels, ActiveProperty, channel => !channel.IsActive,
+                RaiseIsActiveChangedNow);
         }
 
         RaiseIsActiveChangedOnUiThread(channels);
@@ -3165,146 +2732,33 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     /// <inheritdoc />
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.SetChannelOutputValue
-    public void SetChannelOutputValue(IChannel channel, double value)
-    {
-        if (channel.Type != ChannelType.Digital)
-        {
-            return;
-        }
-
-        var sent = ExecuteDioCommand(channel, "drive output",
-            (coreDevice, coreChannel) => coreDevice.SetDioValue(coreChannel, value >= 0.5));
-
-        // Core sends in order, so a parked PWM disable handed over before this goes out first, and
-        // its output reset must not undo this level; see DigitalChannel.OnPwmCommandLanded.
-        if (sent && channel is DigitalChannel digital)
-        {
-            digital.NoteOutputCommand();
-        }
-    }
+    public void SetChannelOutputValue(IChannel channel, double value) => _digitalOutputs.SetOutputValue(channel, value);
 
     /// <inheritdoc />
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.SetChannelDirection
-    public void SetChannelDirection(IChannel channel, ChannelDirection direction)
-    {
-        if (channel.Type != ChannelType.Digital)
-        {
-            return;
-        }
-
-        var sent = ExecuteDioCommand(channel, "set direction",
-            (coreDevice, coreChannel) => coreDevice.SetDioDirection(coreChannel, direction));
-
-        // Parked behind another operation: the drawer shows the pin's state again once it lands.
-        // See FollowParkedCommand.
-        if (sent && channel is DigitalChannel digital)
-        {
-            FollowParkedCommand([digital], nameof(DigitalChannel.Direction),
-                pin => pin.CoreChannel.Direction == direction, _ => digital.RefreshCommandedState());
-        }
-    }
+    public void SetChannelDirection(IChannel channel, ChannelDirection direction) =>
+        _digitalOutputs.SetDirection(channel, direction);
 
     /// <inheritdoc />
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.SetChannelPwmEnabled
-    public void SetChannelPwmEnabled(IChannel channel, bool enabled)
-    {
-        if (channel.Type != ChannelType.Digital)
-        {
-            return;
-        }
-
-        var dutyCyclePercent = channel.PwmDutyCyclePercent;
-        var frequencyHz = PwmFrequencyHz;
-        var outputCommandsBefore = (channel as DigitalChannel)?.OutputCommands ?? 0;
-
-        var sent = ExecuteDioCommand(channel, enabled ? "enable PWM" : "disable PWM", (coreDevice, coreChannel) =>
-        {
-            if (enabled)
-            {
-                // A frequency stored before this device's floor was known (set while
-                // disconnected, or before the capability document arrived) can sit below it, and
-                // Core 1.10.0 refuses that, which stopped the enable at this step with the error
-                // only in the log (issue #584). Raise it to the floor, and show the raised value.
-                var floorHz = coreDevice.PwmFrequencyFloorHz;
-                if (frequencyHz < floorHz)
-                {
-                    AppLogger.Information(
-                        $"PWM frequency {frequencyHz} Hz is below device {DeviceDisplayName}'s floor of " +
-                        $"{floorHz} Hz; using {floorHz} Hz.");
-                    frequencyHz = floorHz;
-                    _pwmFrequencyHz = floorHz;
-                    OnPropertyChanged(nameof(PwmFrequencyHz));
-                }
-
-                // Core-documented call order: duty, then the shared frequency, then enable
-                // (issue #664). Duty and frequency are resent on every enable so the device
-                // runs exactly what the UI shows — a device keeps its PWM state across host
-                // disconnects, so the session bookkeeping alone cannot be trusted.
-                coreDevice.SetPwmDutyCycle(coreChannel, dutyCyclePercent);
-                coreDevice.SetPwmFrequency(frequencyHz);
-                coreDevice.SetPwmEnabled(coreChannel, true);
-            }
-            else
-            {
-                coreDevice.SetPwmEnabled(coreChannel, false);
-            }
-        });
-
-        // Parked behind another operation; see FollowParkedCommand.
-        if (sent && channel is DigitalChannel digital)
-        {
-            FollowParkedCommand([digital], nameof(DigitalChannel.IsPwmEnabled),
-                pin => pin.CoreChannel.IsPwmEnabled == enabled,
-                _ => digital.OnPwmCommandLanded(enabled, outputCommandsBefore));
-        }
-    }
+    public void SetChannelPwmEnabled(IChannel channel, bool enabled) => _digitalOutputs.SetPwmEnabled(channel, enabled);
 
     /// <inheritdoc />
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.SetChannelPwmDutyCycle
-    public void SetChannelPwmDutyCycle(IChannel channel, int dutyCyclePercent)
-    {
-        if (channel.Type != ChannelType.Digital)
-        {
-            return;
-        }
-
-        var sent = ExecuteDioCommand(channel, "set PWM duty cycle",
-            (coreDevice, coreChannel) => coreDevice.SetPwmDutyCycle(coreChannel, dutyCyclePercent));
-
-        // Parked behind another operation; see FollowParkedCommand.
-        if (sent && channel is DigitalChannel digital)
-        {
-            FollowParkedCommand([digital], nameof(DigitalChannel.PwmDutyCyclePercent),
-                pin => pin.CoreChannel.PwmDutyCyclePercent == dutyCyclePercent, _ => digital.RefreshCommandedState());
-        }
-    }
+    public void SetChannelPwmDutyCycle(IChannel channel, int dutyCyclePercent) =>
+        _digitalOutputs.SetPwmDutyCycle(channel, dutyCyclePercent);
 
     /// <inheritdoc />
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.PwmFrequencyHz
     public int PwmFrequencyHz
     {
-        get => _pwmFrequencyHz;
-        set
-        {
-            // The device's own floor, not the fixed 6 Hz: Core 1.10.0 refuses a value below the
-            // floor a firmware 3.9.0 device advertises, and the refusal reached only the log
-            // (issue #584). Clamping here snaps the bound control to a value the device accepts.
-            var clamped = Math.Clamp(value, PwmFrequencyFloorHz, CoreStreamingDevice.MaximumPwmFrequencyHz);
-            if (_pwmFrequencyHz != clamped)
-            {
-                _pwmFrequencyHz = clamped;
-                ExecuteDeviceCommand("set PWM frequency",
-                    coreDevice => coreDevice.SetPwmFrequency(clamped));
-            }
-
-            // Always notify so an out-of-range edit snaps the bound control back.
-            OnPropertyChanged();
-        }
+        get => _digitalOutputs.PwmFrequencyHz;
+        set => _digitalOutputs.PwmFrequencyHz = value;
     }
 
     /// <inheritdoc />
     // Downstream-only: no upstream counterpart.
-    public int PwmFrequencyFloorHz => CoreDevice?.PwmFrequencyFloorHz ?? CoreStreamingDevice.MinimumPwmFrequencyHz;
+    public int PwmFrequencyFloorHz => _digitalOutputs.PwmFrequencyFloorHz;
 
     /// <inheritdoc />
     /// <remarks>
@@ -3316,27 +2770,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public bool SupportsSdOverWifi => CoreDevice?.Supports(DeviceFeature.SdFileTransferOverWifi) == true;
 
     /// <summary>
-    /// Runs a Core DIO command against the wrapped Core channel, with the same
-    /// log-and-no-op-when-unavailable semantics as <see cref="ExecuteDeviceCommand"/>.
-    /// </summary>
-    // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.ExecuteDioCommand
-    /// <returns>Whether the command was handed to Core without an error.</returns>
-    private bool ExecuteDioCommand(
-        IChannel channel,
-        string operation,
-        Action<CoreStreamingDevice, Daqifi.Core.Channel.IDigitalChannel> command)
-    {
-        if (channel is not DigitalChannel digitalChannel)
-        {
-            AppLogger.Warning($"Ignored {operation} for {channel.Name}: not a digital channel wrapper.");
-            return false;
-        }
-
-        return ExecuteDeviceCommand(operation, $"digital channel {channel.Name}",
-            coreDevice => command(coreDevice, digitalChannel.CoreChannel));
-    }
-
-    /// <summary>
     /// Runs a Core device command. Core throws when the device is disconnected, but these
     /// calls originate from UI property setters that can race a disconnect — so
     /// unavailability is logged and swallowed to preserve the pre-delegation no-op
@@ -3345,7 +2778,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.ExecuteDeviceCommand
     /// <returns>
     /// Whether the command was handed to Core without an error. Core may still be holding it behind
-    /// another operation; see <see cref="FollowParkedCommand{T}"/>.
+    /// another operation; see <see cref="ParkedCommandFollower.Follow{T}"/>.
     /// </returns>
     private bool ExecuteDeviceCommand(string operation, string target, Action<CoreStreamingDevice> command)
     {
@@ -3420,7 +2853,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
             HydrateDeviceMetadata(coreDevice.Metadata);
             SyncChannelsFromCore(channels);
-            DeviceState = coreDevice.State;
 
             AppLogger.Information(
                 $"Synchronized {channels.Count} channels from Core " +
@@ -3513,8 +2945,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             }
         }
 
-        DataChannels.Clear();
-        DataChannels.AddRange(updatedChannels);
+        // A new list, not Clear and AddRange: this is Core's thread, and the UI thread reads the
+        // list with no lock. A read during a rebuild in place gave an empty list or a null entry.
+        DataChannels = updatedChannels;
         SubscribeToCoreSamples(updatedChannels);
     }
 
@@ -3589,7 +3022,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         // Capabilities was replaced above, so the ceiling the stored rate was clamped against may
         // just have moved.
-        ClampRateToAdvertisedCeiling();
+        Rate.HoldToCeiling();
 
         // Put the device's network settings into a NEW instance and assign it, so the drawer reads
         // them again (#565). Writing into the bound instance changed the values but told no
@@ -3624,6 +3057,25 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             networkConfiguration.Mode = mode;
             changed = true;
+        }
+
+        // The answer to an apply. The name, the security and the password in the boxes must stay values
+        // of one network, because the next APPLY sends them together. So when the user edited a box
+        // since the apply, the answer changes none. With no edit, the boxes take what the device uses,
+        // and the password goes when that is not what the apply sent.
+        if (_unansweredApply is { } sent)
+        {
+            _unansweredApply = null;
+            if (!HasSameSettings(NetworkConfiguration, sent))
+            {
+                changed = false;
+            }
+            else if (networkConfiguration.Mode != sent.Mode
+                     || networkConfiguration.SecurityType != sent.SecurityType
+                     || !WifiSettingsRule.IsSameNetwork(sent.Ssid, networkConfiguration.Ssid, MacAddress))
+            {
+                networkConfiguration.Password = string.Empty;
+            }
         }
 
         if (changed)
@@ -3688,6 +3140,28 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     #endregion
 
+    /// <summary>
+    /// The settings that the last apply sent, until the next status reply. In that time
+    /// <see cref="Metadata"/> has them too, but the device did not say yet that it uses them.
+    /// </summary>
+    private NetworkConfiguration? _unansweredApply;
+
+    private static bool HasSameSettings(NetworkConfiguration one, NetworkConfiguration other) =>
+        (one.Mode, one.SecurityType, one.Ssid, one.Password) == (other.Mode, other.SecurityType, other.Ssid, other.Password);
+
+    /// <summary>
+    /// Ends the 2 s that Core waits at the end of an apply, while the WiFi module restarts. For tests;
+    /// the app never cancels it. Cancel it only after <c>LAN:APPLY</c> is sent: before that, Core stops
+    /// the apply.
+    /// </summary>
+    internal CancellationToken NetworkRestartWaitEnd { get; set; }
+
+    /// <summary>
+    /// How long a USB device gets to answer <c>ReadNetworkSettingsAsync</c>. Settable only so that a
+    /// test of a device that does not answer is short.
+    /// </summary>
+    internal TimeSpan NetworkSettingsReplyTimeout { get; set; } = PostRestartNetworkSettings.DefaultTimeout;
+
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.UpdateNetworkConfiguration
     public async Task UpdateNetworkConfiguration()
     {
@@ -3702,7 +3176,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         try
         {
-            await coreDevice.UpdateNetworkConfigurationAsync(NetworkConfiguration);
+            var sent = NetworkConfiguration.Clone();
+            await coreDevice.UpdateNetworkConfigurationAsync(NetworkConfiguration, NetworkRestartWaitEnd);
 
             // The device now holds these settings, and no status reply follows an apply (issue
             // #644, review of PR #646). A firmware update compares what the device reports after
@@ -3711,7 +3186,17 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // one that kept them said the settings had changed. Core 2.1.0 sets its metadata to the
             // applied SSID, mode and security as the apply goes out (daqifi-core#1108), with the
             // SSID as sent, untrimmed (issue #700).
-            Metadata = coreDevice.Metadata;
+            //
+            // The three values come from the apply and not from Core: Core waits two seconds after it,
+            // and a late status in that time puts the old ones back in Core's metadata. The answer to
+            // the apply would then look the same as the status before it, and a refusal was not seen.
+            Metadata = coreDevice.Metadata with
+            {
+                Ssid = sent.Ssid,
+                WifiSecurityMode = sent.SecurityType,
+                WifiInfrastructureMode = sent.Mode,
+            };
+            _unansweredApply = sent;
         }
         finally
         {
@@ -3743,23 +3228,25 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.Reboot
     public void Reboot()
     {
+        // Firmware 3.10.0 and later refuse a reboot while the device streams.
+        StopStreamingBeforeTeardown();
         SendMessage(ScpiMessageProducer.RebootDevice);
         Disconnect();
     }
 
     /// <summary>
-    /// Powers the device's acquisition subsystem on. Idempotent: the device accepts it in any
-    /// state, and Core sends the same command during a connect that initializes the device.
+    /// Powers the device's acquisition subsystem on. Each start sends it, on the desktop and on the
+    /// phone. A device that is on already ignores it.
     /// </summary>
     /// <remarks>
-    /// Callers need this when the device was connected with Core's <c>InitializeDevice=false</c>,
-    /// which skips the power-on step — a board that associated but never powered its analog
-    /// front-end reports itself streaming and delivers no samples.
     /// <para>
-    /// Goes through <see cref="SendMessage"/> like every other command this class sends, so the
-    /// command text and its line terminator stay inside the device layer with the rest of the
-    /// SCPI. A caller that only knows it wants the device powered on does not have to know
-    /// either.
+    /// The button of the board puts it in standby. Over USB it stays connected then, so the app does
+    /// not notice, and the board refuses each start until something powers it on. A device that was
+    /// connected with Core's <c>InitializeDevice=false</c> can be off too: that skips the power-on.
+    /// </para>
+    /// <para>
+    /// The board needs up to about 1.3 s to wake up (firmware 3.5.0 to 3.10.0), and the start does not
+    /// wait for it. So the first start after a standby can still be refused, and the next one works.
     /// </para>
     /// </remarks>
     public void TurnDeviceOn()
@@ -3805,6 +3292,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public void SetDebugMode(bool enabled)
     {
         IsDebugModeEnabled = enabled;
+        if (!enabled) { DebugFrameLog.Flush(); }
         AppLogger.Information($"[DEBUG_MODE] Device {DeviceSerialNo}: Debug mode {(enabled ? "enabled" : "disabled")}");
     }
 
@@ -3854,7 +3342,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             }
 
             // Log the debug information
-            AppLogger.Information(debugData.LogSummary);
+            DebugFrameLog.Add(debugData);
 
             // Notify subscribers
             DebugDataReceived?.Invoke(debugData);

@@ -268,6 +268,9 @@ public partial class SummaryLogger : ObservableObject, ILogger
         /// <summary>The device's name for the section header: the latest one it reported.</summary>
         internal string DisplayName = string.Empty;
 
+        /// <summary>The device's label from its latest message (#816). The header shows it in place of <see cref="DisplayName"/>.</summary>
+        internal string? Label;
+
         /// <summary>
         /// The clock timestamps of the first and the latest device message in the window. The
         /// device is measuring until they are <see cref="MeasuringTime"/> apart (#1182).
@@ -313,6 +316,12 @@ public partial class SummaryLogger : ObservableObject, ILogger
 
     /// <summary>The clock timestamp of the last publish from a device message (#1182).</summary>
     private long _lastRefreshAt;
+
+    /// <summary>
+    /// The one-shot timer that publishes the messages that came after the last refresh, or null
+    /// when there are none. See <see cref="PublishAfterLastMessage"/>.
+    /// </summary>
+    private ITimer? _lastMessageTimer;
 
     [ObservableProperty]
     private int _sampleSize = DEFAULT_REFRESH_INTERVAL_MESSAGES;
@@ -434,6 +443,7 @@ public partial class SummaryLogger : ObservableObject, ILogger
             var now = Clock.GetTimestamp();
             state.FirstMessageAt ??= now;
             state.LastMessageAt = now;
+            state.Label = dataSample.DeviceLabel;
 
             // SampleSize is live-editable from the flyout and can drop below the count already
             // accumulated, so this compares with >= rather than == — an equality test would sail
@@ -451,10 +461,13 @@ public partial class SummaryLogger : ObservableObject, ILogger
                 && _summaries.Count > 0
                 && !HasElapsed(Clock.GetElapsedTime(_lastRefreshAt, now), MaximumRefreshInterval))
             {
+                // The stream can stop before the next refresh, and then no message publishes these.
+                _lastMessageTimer ??= Clock.CreateTimer(
+                    _ => PublishAfterLastMessage(), null, MaximumRefreshInterval, Timeout.InfiniteTimeSpan);
                 return;
             }
 
-            _messagesSinceRefresh = 0;
+            CountFromRefresh();
             _lastRefreshAt = now;
         }
 
@@ -574,7 +587,8 @@ public partial class SummaryLogger : ObservableObject, ILogger
             foreach (var state in _devices.Values)
             {
                 summaries.Add(new DeviceSummary(
-                    string.IsNullOrWhiteSpace(state.DisplayName) ? "Device" : state.DisplayName,
+                    !string.IsNullOrWhiteSpace(state.Label) ? state.Label
+                        : string.IsNullOrWhiteSpace(state.DisplayName) ? "Device" : state.DisplayName,
                     state.SerialNumber,
                     state.Statistics.Snapshot(),
                     FormatStatuses(state.Statuses),
@@ -597,9 +611,40 @@ public partial class SummaryLogger : ObservableObject, ILogger
     }
 
     /// <summary>
+    /// Publishes the messages that no refresh showed, because the stream stopped or paused before
+    /// the next one. Without it the panel missed up to the last second of a run.
+    /// </summary>
+    private void PublishAfterLastMessage()
+    {
+        lock (_gate)
+        {
+            // Zero: a refresh or a new window came while this callback waited for the lock.
+            if (!Enabled || _messagesSinceRefresh == 0)
+            {
+                return;
+            }
+
+            CountFromRefresh();
+            _lastRefreshAt = Clock.GetTimestamp();
+        }
+
+        PublishSnapshot();
+    }
+
+    /// <summary>
+    /// Starts the count to the next refresh again. Must be called under <see cref="_gate"/>.
+    /// </summary>
+    private void CountFromRefresh()
+    {
+        _messagesSinceRefresh = 0;
+        _lastMessageTimer?.Dispose();
+        _lastMessageTimer = null;
+    }
+
+    /// <summary>
     /// Renders the status codes seen for one device, or "-" when none have been.
     /// Internal rather than private so the rendering can be pinned by a test, the same seam
-    /// <c>DeviceLogsViewModel.BuildImportAllSummary</c> and <c>DiskSpaceMonitor.ClassifyLevel</c>
+    /// <c>SdCardImportReport.BuildImportAllSummary</c> and <c>DiskSpaceMonitor.ClassifyLevel</c>
     /// already use.
     /// </summary>
     internal static string FormatStatuses(HashSet<int> statuses)
@@ -654,7 +699,7 @@ public partial class SummaryLogger : ObservableObject, ILogger
         lock (_gate)
         {
             _devices.Clear();
-            _messagesSinceRefresh = 0;
+            CountFromRefresh();
         }
     }
 

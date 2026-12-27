@@ -46,8 +46,12 @@ public interface IAppUpdateService
     /// <summary>Downloads <paramref name="offer"/> so <see cref="ApplyAndRestart"/> can install it.</summary>
     Task DownloadAsync(AppUpdateOffer offer, IProgress<int>? progress = null, CancellationToken cancellationToken = default);
 
-    /// <summary>Exits the app, installs the downloaded <paramref name="offer"/>, and starts the new version.</summary>
-    void ApplyAndRestart(AppUpdateOffer offer);
+    /// <summary>
+    /// Exits the app, installs the downloaded <paramref name="offer"/>, and starts the new version.
+    /// </summary>
+    /// <param name="offer">The version to install.</param>
+    /// <param name="beforeExit">The app's own work of a quit. Runs only once the install goes ahead.</param>
+    void ApplyAndRestart(AppUpdateOffer offer, Action beforeExit);
 
     /// <summary>
     /// True when another process, in this or any other user's session, runs from this installation.
@@ -96,7 +100,7 @@ public sealed class UnsupportedAppUpdateService : IAppUpdateService
     public Task DownloadAsync(AppUpdateOffer offer, IProgress<int>? progress = null, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("This platform does not update itself.");
 
-    public void ApplyAndRestart(AppUpdateOffer offer) =>
+    public void ApplyAndRestart(AppUpdateOffer offer, Action beforeExit) =>
         throw new NotSupportedException("This platform does not update itself.");
 
     public bool IsInstallInUseElsewhere() => false;

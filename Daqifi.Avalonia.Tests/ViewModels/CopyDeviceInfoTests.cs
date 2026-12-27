@@ -1,3 +1,4 @@
+using Daqifi.Avalonia.Tests.Views;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
@@ -18,6 +19,9 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 [Collection(ConnectionManagerSingletonCollection.Name)]
 public class CopyDeviceInfoTests
 {
+    /// <summary>Only stops a hang: the test moves the clock.</summary>
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(30);
+
     private static SerialStreamingDevice Device(string port, string serial) =>
         new(port) { DeviceSerialNo = serial, DeviceVersion = "3.9.1" };
 
@@ -51,21 +55,31 @@ public class CopyDeviceInfoTests
     [Fact]
     public async Task Copied_shows_at_once_and_goes_after_the_last_copy()
     {
-        using var pane = new DevicesPaneViewModel(shell: null);
+        var clock = new ManualClock();
+        using var pane = new DevicesPaneViewModel(shell: null) { Clock = clock };
         pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(Device("COM-TEST-COPY-B", "1")));
         Assert.False(pane.DeviceInfoCopied);
 
         var first = pane.ShowDeviceInfoCopiedAsync(pane.SelectedDevice);
         Assert.True(pane.DeviceInfoCopied);
-        // The second copy comes well after the first, so its three seconds end well after the
-        // first's and the check between the two awaits does not race them.
-        await Task.Delay(TimeSpan.FromSeconds(1.5));
+        MoveTo(1.5);
         var second = pane.ShowDeviceInfoCopiedAsync(pane.SelectedDevice);
 
-        await first;
+        MoveTo(3);
+        await first.WaitAsync(HangGuard);
         Assert.True(pane.DeviceInfoCopied);
-        await second;
+
+        MoveTo(4.4);
+        Assert.False(second.IsCompleted, "The text went before its three seconds ended.");
+        MoveTo(4.5);
+        await second.WaitAsync(HangGuard);
         Assert.False(pane.DeviceInfoCopied);
+
+        void MoveTo(double seconds)
+        {
+            clock.Advance(TimeSpan.FromSeconds(seconds) - clock.GetElapsedTime(0));
+            clock.FireDueTimers();
+        }
     }
 
     /// <summary>"Copied" was about one device, so it goes when the drawer shows another, or closes.</summary>

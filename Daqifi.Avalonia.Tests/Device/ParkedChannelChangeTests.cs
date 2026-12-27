@@ -2,7 +2,6 @@ using System.ComponentModel;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
-using Microsoft.EntityFrameworkCore;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using Xunit;
 
@@ -102,6 +101,46 @@ public sealed class ParkedChannelChangeTests
         await releaseTheDevice();
         await wait.WaitAsync(Patience);
         Assert.True(channel.IsActive);
+    }
+
+    /// <summary>
+    /// The wait is for channel enables and disables only. A parked direction change has its own
+    /// follow-up, which must not hold the phone's stream restart.
+    /// </summary>
+    [Fact]
+    public async Task A_parked_direction_change_does_not_hold_the_wait_for_channel_changes()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 0, digitalChannels: 1);
+        var dio = device.AddDigitalChannel(0, "DIO0");
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        dio.Direction = ChannelDirection.Output;
+        Assert.False(dio.IsOutput, "The direction went out at once, so nothing was parked.");
+        Assert.True(device.WhenChannelChangesSentAsync().IsCompleted, "The direction change holds the wait.");
+
+        await releaseTheDevice();
+    }
+
+    /// <summary>
+    /// A disconnect while an enable is parked must end the wait. The phone's stream restart would
+    /// otherwise stay open for the ten minutes of the follow-up window.
+    /// </summary>
+    [Fact]
+    public async Task The_wait_ends_when_the_device_is_disconnected_during_it()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1);
+        var channel = device.AddAnalogInput(0, "AI0");
+
+        var releaseTheDevice = await HoldTheDeviceAsync(device);
+        device.AddChannel(channel);
+        var wait = device.WhenChannelChangesSentAsync();
+        Assert.False(wait.IsCompleted, "The enable went out at once, so nothing was parked.");
+
+        var disconnect = Task.Run(device.Disconnect);   // waits for the operation that holds the device
+        await releaseTheDevice();
+
+        Assert.True(await disconnect.WaitAsync(Patience));
+        await wait.WaitAsync(Patience);
     }
 
     /// <summary>
@@ -342,43 +381,16 @@ public sealed class ParkedChannelChangeTests
         device.AddChannel(ai0);
         Assert.True(ai0.IsActive);
 
-        var uiQueue = new List<Action>();
-        device.MarshalChannelNotification = notify =>
-        {
-            lock (uiQueue)
-            {
-                uiQueue.Add(notify);
-            }
-        };
-
-        void RunTheUi()
-        {
-            while (true)
-            {
-                Action[] batch;
-                lock (uiQueue)
-                {
-                    batch = [.. uiQueue];
-                    uiQueue.Clear();
-                }
-
-                if (batch.Length == 0)
-                {
-                    return;
-                }
-
-                foreach (var notify in batch)
-                {
-                    notify();
-                }
-            }
-        }
+        var ui = new TestUiThread();
+        device.UiThread = ui;
 
         var seen = new List<bool>();
+        var seenOffUiThread = false;
         ((INotifyPropertyChanged)ai0).PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(AbstractChannel.IsActive))
             {
+                seenOffUiThread |= !ui.IsCurrent;
                 seen.Add(ai0.IsActive);
             }
         };
@@ -406,7 +418,7 @@ public sealed class ParkedChannelChangeTests
 
         await holds[3].Holding.WaitAsync(Patience);
         Assert.False(ai0.IsActive, "The replay did not stop between the disable and the re-enable.");
-        RunTheUi();
+        ui.RunPosted();
 
         await holds[3].Release();
 
@@ -419,7 +431,8 @@ public sealed class ParkedChannelChangeTests
         // once its command has gone out, so the re-enable has gone out too (#1179).
         await device.WhenChannelChangesSentAsync().WaitAsync(Patience);
         Assert.True(ai0.IsActive, "The re-enable never went out.");
-        RunTheUi();
+        ui.RunPosted();
+        Assert.False(seenOffUiThread, "A change of AI0 was announced off the UI thread.");
         Assert.True(seen.Count > 0 && seen[^1], $"The tile last read AI0 as [{string.Join(", ", seen)}].");
         Assert.Equal("1", device.LastAdcMask());
     }
@@ -698,7 +711,7 @@ public sealed class ParkedChannelChangeTests
         device.AddChannel(device.AddAnalogInput(0, "AI0"));
         device.SwitchMode(DeviceMode.LogToDevice);
 
-        var limit = AbstractStreamingDevice.CapabilityRefreshTimeout;
+        var limit = StreamRate.BusyLimit;
         var releaseTheDevice = await HoldTheDeviceAsync(device);
         try
         {
@@ -734,7 +747,7 @@ public sealed class ParkedChannelChangeTests
     {
         using var device = new CoreBackedBenchDevice(analogInputs: 1);
         var channel = device.AddAnalogInput(0, "AI0");
-        var manager = new LoggingManager(new NoDatabase());
+        var manager = new LoggingManager(new UnusedContextFactory());
 
         var releaseTheDevice = await HoldTheDeviceAsync(device);
         device.AddChannel(channel);
@@ -748,18 +761,11 @@ public sealed class ParkedChannelChangeTests
         Assert.Empty(manager.SubscribedChannels);
     }
 
-    /// <summary>Nothing on the subscribe path may touch the database.</summary>
-    private sealed class NoDatabase : IDbContextFactory<LoggingContext>
-    {
-        public LoggingContext CreateDbContext() =>
-            throw new InvalidOperationException("Channel subscription must not touch the database.");
-    }
-
     /// <summary>
     /// Starts an exclusive operation on the Core device, the kind Core parks other senders behind,
     /// and returns once it holds the device. The returned task releases it and waits for it to end.
     /// </summary>
-    private static async Task<Func<Task>> HoldTheDeviceAsync(CoreBackedBenchDevice device)
+    internal static async Task<Func<Task>> HoldTheDeviceAsync(CoreBackedBenchDevice device)
     {
         var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

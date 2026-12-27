@@ -1,3 +1,4 @@
+using System.Globalization;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device.SdCard;
@@ -61,6 +62,9 @@ public sealed class SdCardCsvExportTests : IDisposable
 
         /// <summary>The device states no full-scale count: raw counts, labelled so.</summary>
         RawCounts,
+
+        /// <summary>The record says AI0 with the scale x * 10 + 5, and AI1 with none (#1345).</summary>
+        Ai0Scaled,
     }
 
     /// <summary>
@@ -72,6 +76,7 @@ public sealed class SdCardCsvExportTests : IDisposable
     [InlineData(Case.TwoChannelsRecorded)]
     [InlineData(Case.NoRecord)]
     [InlineData(Case.RawCounts)]
+    [InlineData(Case.Ai0Scaled)]
     public async Task The_CSV_is_the_one_an_import_and_export_give(Case @case)
     {
         var device = DeviceFor(@case);
@@ -94,8 +99,37 @@ public sealed class SdCardCsvExportTests : IDisposable
             Case.Ai5Recorded => ",AI5 (V)",
             Case.TwoChannelsRecorded => ",AI2 (V),AI7 (V)",
             Case.NoRecord => ",AI0 (V),AI1 (V)",
+            Case.Ai0Scaled => ",AI0,AI1 (V)",
             _ => ",AI5 (raw counts)",
         }, header);
+
+        if (@case == Case.Ai0Scaled)
+        {
+            // The first entry is 1000 and 1001 of 4096 counts at 10 V; AI1 has a 0.01 V offset.
+            var cells = viaImport[1].Split(',').TakeLast(2).Select(c => double.Parse(c, CultureInfo.InvariantCulture)).ToArray();
+            Assert.Equal(1000 / 4096.0 * 10 * 10 + 5, cells[0], precision: 6);
+            Assert.Equal(1001 / 4096.0 * 10 + 0.01, cells[1], precision: 6);
+        }
+    }
+
+    /// <summary>
+    /// The columns have the names of the recording, with the input, as the CSV of a recording to the
+    /// app. A comma, a quote, a semicolon and a line break in a name stay inside its cell.
+    /// </summary>
+    [Fact]
+    public async Task The_CSV_has_the_names_of_the_recording()
+    {
+        var device = DeviceFor(Case.NoRecord);
+        _store.Record(Serial, FileName, new SdCardLogChannels([0, 1], [], new Dictionary<int, string>(),
+            new Dictionary<string, string> { ["AI0"] = "Motor, \"temp\"; A\nB", ["AI1"] = "Temp (AI1)" }));
+
+        var direct = Path.Combine(_directory, "direct.csv");
+        await Exporter().ExportAsync(device, FileName, direct, null, CancellationToken.None);
+        var imported = await Importer().ImportFromDeviceAsync(device, FileName);
+        var viaImport = await ExportThroughTheDialog(imported.Session.ID);
+
+        Assert.Contains(",\"Motor, \"\"temp\"\"; A\nB [AI0] (V)\",Temp (AI1) (V)", await File.ReadAllTextAsync(direct));
+        Assert.Equal(viaImport, File.ReadLines(direct).Where(line => line.Length > 0).ToList());
     }
 
     /// <summary>The export's private database is gone afterwards.</summary>
@@ -161,14 +195,14 @@ public sealed class SdCardCsvExportTests : IDisposable
         Assert.False(File.Exists(path));
         Assert.Equal(
             $"Every reading in {FileName} was NaN (it had no numeric value), so no CSV was written.",
-            DeviceLogsViewModel.DescribeCsvExport(FileName, "nan.csv", written: false, result).Message);
+            SdCardImportReport.DescribeCsvExport(FileName, "nan.csv", written: false, result).Message);
     }
 
     #region Helpers
 
     private RecordingStreamingDevice DeviceFor(Case @case)
     {
-        var analogPerEntry = @case is Case.TwoChannelsRecorded or Case.NoRecord ? 2 : 1;
+        var analogPerEntry = @case is Case.TwoChannelsRecorded or Case.NoRecord or Case.Ai0Scaled ? 2 : 1;
         switch (@case)
         {
             case Case.Ai5Recorded:
@@ -177,6 +211,9 @@ public sealed class SdCardCsvExportTests : IDisposable
                 break;
             case Case.TwoChannelsRecorded:
                 _store.Record(Serial, FileName, new SdCardLogChannels([2, 7], []));
+                break;
+            case Case.Ai0Scaled:
+                _store.Record(Serial, FileName, new SdCardLogChannels([0, 1], [], new Dictionary<int, string> { [0] = "x * 10 + 5" }));
                 break;
         }
 

@@ -3,6 +3,7 @@ using Daqifi.Core.Device; // FeatureNotSupportedException (firmware feature gati
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Device; // SdOperationBlockedException (the app's own quiescence guard)
 using Daqifi.Desktop.Exporter; // DestinationFailureClassifier.IsDiskFull (a full local disk)
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Loggers; // SdCardLogParseFailureClassifier (the file half of this classification)
 using Microsoft.Data.Sqlite; // SqliteException (a fault of the local database, not the device)
 using Microsoft.EntityFrameworkCore; // DbUpdateException (how SaveChanges wraps a SqliteException)
@@ -63,9 +64,25 @@ public sealed record SdCardFailure(
 public static class SdCardFailureClassifier
 {
     #region Constants
-    /// <summary>Guidance shown when the card is readable but its contents are not.</summary>
-    internal const string GENERIC_CARD_GUIDANCE =
-        "The card may be corrupt or busy. Try a different card or reformat (FAT32).";
+    // An import, a CSV export of a file on the card and a delete show the same texts after a line that
+    // names the operation. So a text about the device or its card must not name one (#1443).
+
+    /// <summary>
+    /// Guidance for an error of the card's file system, the only evidence of a card fault the device
+    /// gives. The only text that speaks of a format, and never without what a format erases (#1439).
+    /// </summary>
+    internal const string CARD_FAULT_GUIDANCE =
+        "Refresh the file list. If the error stays, the card can have a fault. Use a different card, " +
+        "or format this one (FAT32). Formatting erases all recordings on the card, so first copy them " +
+        "to a computer.";
+
+    /// <summary>
+    /// Guidance for an operation that the device refused or did not confirm. The device says nothing
+    /// about the card then, so this must not send the user to a format of a good card (#1439).
+    /// </summary>
+    internal const string OPERATION_FAILED_GUIDANCE =
+        "Refresh the file list and try again. If that does not help, switch the device off and then " +
+        "on, and connect to it again.";
 
     /// <summary>
     /// Guidance for the wedged-SD-subsystem family. The device answers SCPI and lists files but
@@ -93,8 +110,8 @@ public static class SdCardFailureClassifier
     /// diagnose an empty file the way that one does.
     /// </summary>
     internal const string INCOMPLETE_TRANSFER_GUIDANCE =
-        "The device stopped sending this file before it was complete. Try importing it on its " +
-        "own; if every file fails the same way, power-cycle the device and try again.";
+        "The device stopped sending this file before it was complete. Try this file on its own; " +
+        "if every file fails the same way, power-cycle the device and try again.";
 
     /// <summary>
     /// Guidance for a file the device could not finish reading off its own card. Distinct from
@@ -103,31 +120,30 @@ public static class SdCardFailureClassifier
     /// itself: it reported the read error rather than falling silent. So the advice is about this
     /// one file and this one region of the card, and it must not send the user to the power cycle
     /// that a transport-side fault warrants, nor to the reformat that
-    /// <see cref="GENERIC_CARD_GUIDANCE"/> implies for a card whose contents are unreadable
+    /// <see cref="CARD_FAULT_GUIDANCE"/> implies for a card whose contents are unreadable
     /// wholesale.
     /// </summary>
     internal const string TRANSFER_READ_ERROR_GUIDANCE =
-        "The device could not finish reading this file off its SD card. Try importing it again on " +
-        "its own; if it keeps failing, that file or that part of the card may be damaged.";
+        "The device could not finish reading this file off its SD card. Try this file again on its " +
+        "own; if it keeps failing, that file or that part of the card may be damaged.";
 
     /// <summary>
     /// Guidance for a download that ended before the size the listing gave (review of PR #1189).
     /// The end-of-file marker arrived, so the device did not go quiet, but fewer bytes came than
     /// the file holds. On the bench this occurred once in ten downloads of one 1.5 MB log; the
     /// other downloads of the same file were complete. So it says nothing about the card, and it
-    /// must not give the reformat advice of <see cref="GENERIC_CARD_GUIDANCE"/>: a reformat erases
+    /// must not give the reformat advice of <see cref="CARD_FAULT_GUIDANCE"/>: a reformat erases
     /// the only copy of this log and every other log on the card. Core deletes the partial file,
     /// so nothing was imported, and a new download can succeed.
     /// </summary>
     internal const string SHORT_TRANSFER_GUIDANCE =
-        "The device sent only part of this file, so the app did not import it. Refresh the file " +
-        "list and try again.";
+        "The device sent only part of this file. Refresh the file list and try again.";
 
     /// <summary>
     /// Guidance for a file the device could not find on its card. The listing the user picked it
     /// from is out of date, or the file sits outside the device's log directory, which is the only
     /// place a download looks. Nothing is wrong with the card, so this must not give the reformat
-    /// advice of <see cref="GENERIC_CARD_GUIDANCE"/>: a reformat erases every other log on it.
+    /// advice of <see cref="CARD_FAULT_GUIDANCE"/>: a reformat erases every other log on it.
     /// </summary>
     internal const string FILE_NOT_FOUND_GUIDANCE =
         "The device could not find this file on its SD card. Refresh the file list and try again.";
@@ -145,7 +161,7 @@ public static class SdCardFailureClassifier
     /// the file; only the recording device can give its values correctly.
     /// </summary>
     internal const string OTHER_DEVICE_LOG_GUIDANCE =
-        "Put the SD card back in the device that recorded this log, connect that device, and import the log from there.";
+        "Put the SD card back in the device that recorded this log, connect that device, and try again.";
 
     /// <summary>Guidance for a device with no card in the slot.</summary>
     internal const string NO_CARD_GUIDANCE =
@@ -166,9 +182,8 @@ public static class SdCardFailureClassifier
     /// exception does not carry one, and Import All prints each distinct guidance sentence once.
     /// </remarks>
     internal const string LOCAL_DISK_FULL_GUIDANCE =
-        "The disk on this computer is full, so the import could not finish. Samples saved " +
-        "before that may remain in a session marked as an incomplete import. Make space on the " +
-        "disk, then import the file again.";
+        "The disk on this computer is full, so the import could not finish. " + SAMPLES_MAY_REMAIN +
+        "Make space on the disk, then import the file again.";
 
     /// <summary>
     /// Guidance for an import that failed because the app's database on this computer refused the
@@ -178,9 +193,30 @@ public static class SdCardFailureClassifier
     /// </summary>
     internal const string LOCAL_DATABASE_GUIDANCE =
         "The app could not write to its database on this computer, so the import could not " +
+        "finish. " + SAMPLES_MAY_REMAIN + "Make sure that the disk has free space and that the " +
+        "app's data folder is not read-only, then import the file again.";
+
+    /// <summary>
+    /// The part of the two texts above that <see cref="SdCardImportReport"/> takes out when it says
+    /// which part of the log is saved (#1478).
+    /// </summary>
+    internal const string SAMPLES_MAY_REMAIN =
+        "Samples saved before that may remain in a session marked as an incomplete import. ";
+
+    /// <summary><see cref="LOCAL_DISK_FULL_GUIDANCE"/> for the phone.</summary>
+    internal const string PHONE_STORAGE_FULL_GUIDANCE =
+        "The storage of this phone is full, so the import could not finish. Samples saved " +
+        "before that may remain in a session marked as an incomplete import. Make space on the " +
+        "phone, then import the file again.";
+
+    /// <summary>
+    /// <see cref="LOCAL_DATABASE_GUIDANCE"/> for the phone. It does not name the data folder of the
+    /// app, which a phone does not show.
+    /// </summary>
+    internal const string PHONE_DATABASE_GUIDANCE =
+        "The app could not write to its database on this phone, so the import could not " +
         "finish. Samples saved before that may remain in a session marked as an incomplete " +
-        "import. Make sure that the disk has free space and that the app's data folder is not " +
-        "read-only, then import the file again.";
+        "import. Make sure that the phone has free storage space, then import the file again.";
 
     /// <summary>SQLite's primary result code for "database or disk is full".</summary>
     private const int SQLITE_FULL = 13;
@@ -222,7 +258,7 @@ public static class SdCardFailureClassifier
 
     /// <summary>Guidance when the user disconnected the device while a file downloaded (#890).</summary>
     internal const string DISCONNECTED_DURING_IMPORT_GUIDANCE =
-        "The import stopped because the device was disconnected. Connect the device and import the file again.";
+        "The device was disconnected before the file was complete. Connect the device and try again.";
 
     /// <summary>Guidance when the link died out from under an in-flight SD operation.</summary>
     internal const string TRANSPORT_GONE_GUIDANCE =
@@ -246,8 +282,9 @@ public static class SdCardFailureClassifier
     /// False when this app cannot connect a device by USB (iOS, #983). The guidance then sends the
     /// user to the desktop app instead of to a USB connection on this device.
     /// </param>
+    /// <param name="onPhone">True on a phone: a storage fault then names the phone, not a computer.</param>
     /// <returns>The UI-facing description of the failure.</returns>
-    public static SdCardFailure Classify(Exception ex, bool canUseUsb = true)
+    public static SdCardFailure Classify(Exception ex, bool canUseUsb = true, bool onPhone = false)
     {
         ArgumentNullException.ThrowIfNull(ex);
 
@@ -284,9 +321,8 @@ public static class SdCardFailureClassifier
                 IsCardUnavailable: false),
 
             // The transfer stopped making progress before the end-of-file marker arrived. Core
-            // raises this directly for a transport that returned an empty read or closed; the
-            // importer raises it for its own stall watchdog and for Core's hard download deadline
-            // (see SdCardSessionImporter.DownloadWithStallWatchdogAsync).
+            // raises this directly for a transport that returned an empty read or closed;
+            // SdCardFileDownloader raises it when the device sends nothing or went away.
             //
             // Reason is what decides how far the failure generalises — the typed replacement for
             // this port's old binary "was the device quiet for the full window" measurement
@@ -319,12 +355,25 @@ public static class SdCardFailureClassifier
                 IsCardUnavailable: stalled.Reason is SdCardTransferStallReason.TransferTimeout
                     or SdCardTransferStallReason.TransportClosed),
 
-            // Unambiguously device-wide: the device is using the card itself, so no file on it can
-            // be downloaded until logging stops.
+            // Another program streams or records on the device, and Core changed nothing. MUST precede the
+            // SdCardBusyException arm below: this type derives from it, and a new connect, which that arm
+            // advises, can end the recording of the other program.
+            SdCardInUseByOtherClientException => new SdCardFailure(
+                State: SdCardState.Error,
+                StatusMessage: "Another program uses the device.",
+                Guidance: FailureText.SdCardInUseByAnotherProgram,
+                IsExpectedDeviceCondition: true,
+                IsCardUnavailable: true),
+
+            // Unambiguously device-wide: something holds the card, so no file on it can be downloaded
+            // until that ends. Core uses this type for a log or a format, and also for a download
+            // that was given up while a read hung. That one can hold the card until a new connect,
+            // so the text names both steps: Core gives no typed reason to tell them apart.
             SdCardBusyException => new SdCardFailure(
                 State: SdCardState.Error,
                 StatusMessage: "The device's SD card is busy.",
-                Guidance: "The device is still using the SD card. Stop logging, wait a moment, and try again.",
+                Guidance: "The device is still using the SD card. If it records a log, stop the log. Wait a few " +
+                    "seconds and try again. If that does not help, disconnect the device and connect it again.",
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: true),
 
@@ -336,7 +385,9 @@ public static class SdCardFailureClassifier
             // MUST precede the SdCardFilesystemException arm below: this type derives from it, and
             // that arm would show the raw SCPI error with the reformat advice. Per file, not card
             // wide: one stale name says nothing about the other files in a batch.
-            SdCardFileNotFoundException => new SdCardFailure(
+            // A missing directory is the same for the user. Core gives it only for a delete: a listing
+            // of a card with no log directory is an empty card.
+            SdCardFileNotFoundException or SdCardDirectoryNotFoundException => new SdCardFailure(
                 State: SdCardState.Error,
                 StatusMessage: "The device could not find this file on its SD card.",
                 Guidance: FILE_NOT_FOUND_GUIDANCE,
@@ -347,8 +398,8 @@ public static class SdCardFailureClassifier
             // device message does not say which — so skip this file rather than write off the rest.
             SdCardFilesystemException filesystem => new SdCardFailure(
                 State: SdCardState.Error,
-                StatusMessage: filesystem.DeviceMessage ?? filesystem.Message,
-                Guidance: GENERIC_CARD_GUIDANCE,
+                StatusMessage: FailureText.WithDetails("The device reported an error of the SD card.", filesystem.DeviceMessage ?? filesystem.Message),
+                Guidance: CARD_FAULT_GUIDANCE,
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: false),
 
@@ -365,8 +416,7 @@ public static class SdCardFailureClassifier
             // the question directly. This arm is what replaces it.
             //
             // MUST precede the SdCardOperationException arm below: this type derives from it, and
-            // the base arm would hand a connection problem the "card may be corrupt, try
-            // reformatting" guidance.
+            // the base arm would say "the device refused" about a list that did not arrive in full.
             //
             // Not the transport-lost text (#815). Over WiFi the listing failed every time while the
             // same link streamed 4 900 samples without a gap, so "the connection was lost" was false.
@@ -391,7 +441,7 @@ public static class SdCardFailureClassifier
             //
             // MUST precede the SdCardOperationException arm below: this type derives from it, so
             // an arm placed underneath would never execute and the base arm would hand a single
-            // unreadable file the reformat-flavoured GENERIC_CARD_GUIDANCE.
+            // unreadable file the advice for a refused command.
             //
             // BytesReceived is deliberately NOT surfaced here, though Core states those bytes are
             // genuine file content already written to the destination stream (unlike
@@ -415,11 +465,12 @@ public static class SdCardFailureClassifier
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: false),
 
-            // The end-of-file marker came before the size the listing gave (Core's size check).
-            // MUST precede the SdCardOperationException arm below: this type derives from it, and
-            // that arm gives the reformat advice. Per file, not card wide: the next download of the
-            // same file can be complete.
-            SdCardTruncatedTransferException => new SdCardFailure(
+            // The end-of-file marker came before the size the listing gave (Core's size check), or it
+            // is also in the text of the log and the listing gave no size to find the end with. A new
+            // listing gives the size. MUST precede the SdCardOperationException arm below: these
+            // types derive from it. Per file, not card wide: the next download of the same file can
+            // be complete.
+            SdCardTruncatedTransferException or SdCardAmbiguousTransferException => new SdCardFailure(
                 State: SdCardState.Error,
                 StatusMessage: "The device sent only part of this file.",
                 Guidance: SHORT_TRANSFER_GUIDANCE,
@@ -428,8 +479,8 @@ public static class SdCardFailureClassifier
 
             SdCardOperationException operation => new SdCardFailure(
                 State: SdCardState.Error,
-                StatusMessage: operation.LastScpiError ?? operation.Message,
-                Guidance: GENERIC_CARD_GUIDANCE,
+                StatusMessage: FailureText.WithDetails("The device did not complete the operation.", operation.LastScpiError ?? operation.Message),
+                Guidance: OPERATION_FAILED_GUIDANCE,
                 IsExpectedDeviceCondition: true,
                 // A rejected SCPI command can be specific to one file, so the rest of the card
                 // is still worth trying.
@@ -566,7 +617,7 @@ public static class SdCardFailureClassifier
 
             _ when SdCardLogParseFailureClassifier.Classify(ex) is { } parseFailure => new SdCardFailure(
                 State: SdCardState.Error,
-                StatusMessage: parseFailure.Explanation,
+                StatusMessage: FailureText.WithDetails(SdCardLogParseFailureClassifier.EXPLANATION, parseFailure.Details),
                 Guidance: parseFailure.Guidance,
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: false),
@@ -574,7 +625,7 @@ public static class SdCardFailureClassifier
             // The import could not save on THIS computer: the local database refused the write,
             // or the disk is full. Before this arm it fell to the default one and told the user to
             // "check the device connection" over a device that was fine (#698).
-            _ when ClassifyLocalStorageFault(ex) is { } storageFault => storageFault,
+            _ when ClassifyLocalStorageFault(ex, onPhone) is { } storageFault => storageFault,
 
             // A bare TimeoutException is deliberately NOT matched: one reaching here from some
             // other layer is not evidence that the SD subsystem is wedged and must keep the Error
@@ -583,7 +634,7 @@ public static class SdCardFailureClassifier
             // scope makes it safe.
             _ => new SdCardFailure(
                 State: SdCardState.Error,
-                StatusMessage: ex.Message,
+                StatusMessage: FailureText.WithDetails("An unexpected error occurred.", ex.Message),
                 Guidance: UNEXPECTED_FAILURE_GUIDANCE,
                 IsExpectedDeviceCondition: false,
                 IsCardUnavailable: false)
@@ -596,6 +647,7 @@ public static class SdCardFailureClassifier
     /// file from disk, so the two surfaces cannot tell the user different things for one fault.
     /// </summary>
     /// <param name="ex">The exception to classify. Never null.</param>
+    /// <param name="onPhone">True on a phone: the texts then name the phone, not a computer.</param>
     /// <returns>The failure, or <c>null</c> when the exception is not a local storage fault.</returns>
     /// <remarks>
     /// <para>Two shapes are recognised, and nothing broader:</para>
@@ -617,7 +669,7 @@ public static class SdCardFailureClassifier
     /// <para>Never card-wide. The card is fine, and <see cref="SdCardFailure.IsCardUnavailable"/>
     /// would paint the SD error panel over a file list that is still good.</para>
     /// </remarks>
-    public static SdCardFailure? ClassifyLocalStorageFault(Exception ex)
+    public static SdCardFailure? ClassifyLocalStorageFault(Exception ex, bool onPhone = false)
     {
         ArgumentNullException.ThrowIfNull(ex);
 
@@ -636,10 +688,20 @@ public static class SdCardFailureClassifier
 
         return new SdCardFailure(
             State: SdCardState.Error,
-            StatusMessage: diskFull
-                ? "The disk on this computer is full."
-                : "The app could not write to its database on this computer.",
-            Guidance: diskFull ? LOCAL_DISK_FULL_GUIDANCE : LOCAL_DATABASE_GUIDANCE,
+            StatusMessage: (diskFull, onPhone) switch
+            {
+                (true, false) => "The disk on this computer is full.",
+                (true, true) => "The storage of this phone is full.",
+                (false, false) => "The app could not write to its database on this computer.",
+                (false, true) => "The app could not write to its database on this phone.",
+            },
+            Guidance: (diskFull, onPhone) switch
+            {
+                (true, false) => LOCAL_DISK_FULL_GUIDANCE,
+                (true, true) => PHONE_STORAGE_FULL_GUIDANCE,
+                (false, false) => LOCAL_DATABASE_GUIDANCE,
+                (false, true) => PHONE_DATABASE_GUIDANCE,
+            },
             IsExpectedDeviceCondition: diskFull,
             IsCardUnavailable: false);
     }

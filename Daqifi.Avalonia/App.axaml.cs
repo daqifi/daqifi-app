@@ -16,6 +16,7 @@ public partial class App : Application
         Services.StartupTimeline.Mark("App.Initialize");
         // Before any view loads: every window uses these icons, whichever host started it.
         Services.AppIcons.EnsureRegistered();
+        Services.ToolTipRules.Apply();
         AvaloniaXamlLoader.Load(this);
         Services.StartupTimeline.Mark("App.axaml loaded");
     }
@@ -34,6 +35,9 @@ public partial class App : Application
             // Windows: every title bar gets the small traces glyph instead of the launcher
             // icon's muddy 16px frame; the taskbar keeps the full icon (#492).
             Services.WindowsTitleBarIcon.Install();
+
+            // Linux: a dialog keeps the keyboard after a click on the window behind it (#1430).
+            Services.LinuxModalDialogs.Install();
 
             // Absorption seam: the ported Daqifi.Desktop.App startup host owns DI, database
             // migration, exception hooks, and MainWindow creation (upstream WPF OnStartup);

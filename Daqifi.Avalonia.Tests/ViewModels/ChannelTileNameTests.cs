@@ -13,6 +13,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 /// ("AI5") on the tile, because the name replaces the "AI5" text the tile showed before. The tile
 /// footer carries it: "AI5 · ANALOG IN". A tile that keeps its default name keeps the footer it had.
 /// </summary>
+[Collection(AppHostCollection.Name)]
 public sealed class ChannelTileNameTests
 {
     private const string Desktop = "Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/ChannelsPanePrototype.axaml";
