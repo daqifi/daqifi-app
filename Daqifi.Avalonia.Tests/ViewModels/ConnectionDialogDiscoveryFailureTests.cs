@@ -447,6 +447,119 @@ public class ConnectionDialogDiscoveryFailureTests
         Assert.Equal(["KEEP"], ListedSerialNumbers(viewModel.Value, wifi));
     }
 
+    /// <summary>
+    /// A failed connect keeps the list for a retry, but the scan that starts again is a new one: it has
+    /// not seen the board, so it cannot report it lost. A board that is gone must leave the list all
+    /// the same, and with it the "Scanning…" overlay comes back.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_board_that_is_gone_after_a_failed_connect_leaves_the_list(bool wifi)
+    {
+        var gone = false;
+        var script = new SweepScript(_ => Volatile.Read(ref gone) ? NoDevices() : Boards("GONE"));
+        using var viewModel = CreateViewModel(script, wifiScript: script);
+        await FailToConnectAfter(viewModel.Value, wifi, () => Volatile.Write(ref gone, true));
+
+        await PassesAfterNow(script, 4);
+
+        Assert.Empty(ListedSerialNumbers(viewModel.Value, wifi));
+        Assert.Empty(viewModel.Value.SelectedWiFiDevices);
+        Assert.Empty(viewModel.Value.SelectedSerialDevices);
+        Assert.True(wifi ? viewModel.Value.IsWiFiDiscoveryScanning : viewModel.Value.IsSerialDiscoveryScanning);
+    }
+
+    /// <summary>
+    /// The board that failed is still there and only misses one pass, as a board that restarts does.
+    /// Its row, which the user is about to retry, stays.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_board_that_answers_again_after_a_failed_connect_keeps_its_row(bool wifi)
+    {
+        var missNext = 0;
+        var script = new SweepScript(_ => Interlocked.Exchange(ref missNext, 0) == 1 ? NoDevices() : Boards("KEEP"));
+        using var viewModel = CreateViewModel(script, wifiScript: script);
+        var row = await FailToConnectAfter(viewModel.Value, wifi, () => Volatile.Write(ref missNext, 1));
+
+        await PassesAfterNow(script, 6);
+
+        Assert.Same(row, wifi
+            ? Assert.Single(viewModel.Value.AvailableWiFiDevices)
+            : Assert.Single(viewModel.Value.AvailableSerialDevices));
+        Assert.Same(row, wifi
+            ? Assert.Single(viewModel.Value.SelectedWiFiDevices)
+            : Assert.Single(viewModel.Value.SelectedSerialDevices));
+    }
+
+    /// <summary>
+    /// A pass does not find a board whose port is open, in this app (a board of the same run that did
+    /// connect) or in the program that the error names. The board is there, so its row stays until the
+    /// port goes.
+    /// </summary>
+    [Fact]
+    public async Task A_kept_usb_row_stays_while_its_port_is_open_somewhere()
+    {
+        var gone = false;
+        var held = false;
+        var script = new SweepScript(_ => Volatile.Read(ref gone) ? NoDevices() : Boards("HELD"));
+        using var viewModel = CreateViewModel(script, busyPorts: () =>
+            Volatile.Read(ref held) ? [new BusySerialPort { PortName = "COM-HELD" }] : []);
+        await FailToConnectAfter(viewModel.Value, wifi: false, () =>
+        {
+            Volatile.Write(ref held, true);
+            Volatile.Write(ref gone, true);
+        });
+
+        await PassesAfterNow(script, 6);
+        Assert.Equal(["HELD"], ListedSerialNumbers(viewModel.Value, wifi: false));
+
+        Volatile.Write(ref held, false);
+        await PassesAfterNow(script, 4);
+        Assert.Empty(ListedSerialNumbers(viewModel.Value, wifi: false));
+    }
+
+    /// <summary>
+    /// Finds one board, then connects it from its list and fails. <paramref name="duringConnect"/> runs
+    /// in the connect, while no scan runs. Returns the row.
+    /// </summary>
+    private static async Task<object> FailToConnectAfter(ConnectionDialogViewModel viewModel, bool wifi, Action duringConnect)
+    {
+        SetPrivateField(
+            viewModel,
+            "_connectDevice",
+            (Func<IStreamingDevice, Task<ConnectionAttemptResult>>)(device =>
+            {
+                duringConnect();
+                return Task.FromResult(new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Error));
+            }));
+        Start(viewModel, wifi);
+        await Eventually.True(
+            () => (wifi ? viewModel.SelectedWiFiDevices.Count : viewModel.SelectedSerialDevices.Count) == 1,
+            "Arrangement: the first scan must list the board, which picks it.");
+        object row = wifi ? viewModel.SelectedWiFiDevices[0] : viewModel.SelectedSerialDevices[0];
+
+        await (wifi
+            ? viewModel.ConnectCommand.ExecuteAsync(viewModel.SelectedWiFiDevices)
+            : viewModel.ConnectSerialCommand.ExecuteAsync(viewModel.SelectedSerialDevices));
+
+        Assert.NotNull(wifi ? viewModel.WiFiConnectError : viewModel.SerialConnectError);
+        return row;
+    }
+
+    /// <summary>Waits until <paramref name="count"/> more passes are complete, with what the dialog does after each.</summary>
+    private static async Task PassesAfterNow(SweepScript script, int count)
+    {
+        // The next pass starts only after the dialog has had the report of the pass before it.
+        var last = script.Sweeps + count + 1;
+        await Eventually.True(() => script.Sweeps >= last, "The scan must go on.");
+    }
+
+    private static Task<IEnumerable<IDeviceInfo>> Boards(string serialNumber) =>
+        Task.FromResult<IEnumerable<IDeviceInfo>>([Board(serialNumber)]);
+
     private static void Start(ConnectionDialogViewModel viewModel, bool wifi)
     {
         if (wifi) { viewModel.StartWiFiDiscovery(); }

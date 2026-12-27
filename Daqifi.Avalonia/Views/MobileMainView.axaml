@@ -545,7 +545,7 @@
                     Foreground="{DynamicResource TextTertiary}" />
             <TextBlock Text="You're all caught up" HorizontalAlignment="Center" FontSize="{DynamicResource FontSizeLabel}"
                        FontWeight="SemiBold" Foreground="{DynamicResource TextSecondary}" />
-            <TextBlock Text="Device and firmware alerts will appear here."
+            <TextBlock Text="Alarms, and alerts of the device and its firmware, will appear here."
                        HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
                        MaxWidth="240" FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextTertiary}" />
           </StackPanel>
@@ -573,6 +573,13 @@
                               Background="Transparent" BorderThickness="0" Padding="0"
                               Foreground="{DynamicResource Accent}" Cursor="Hand"
                               HorizontalAlignment="Left" />
+                      <!-- For a notice that the user can close, such as an alarm. -->
+                      <Button Content="CLOSE" Command="{Binding Dismiss}" MinHeight="44" Padding="0"
+                              IsVisible="{Binding Dismiss, Converter={x:Static ObjectConverters.IsNotNull}}"
+                              AutomationProperties.Name="{Binding Message, StringFormat='Close: {0}'}"
+                              Background="Transparent" BorderThickness="0"
+                              Foreground="{DynamicResource Accent}" Cursor="Hand"
+                              HorizontalAlignment="Left" />
                     </StackPanel>
                   </Border>
                 </DataTemplate>
@@ -582,5 +589,10 @@
         </Grid>
       </Border>
     </Grid>
+
+    <!-- The question before a connect takes over a board that another program uses. Over the whole
+         shell, not over Live Graph: the user can change the tab while a connect runs. -->
+    <mobile:ConfirmQuestion x:Name="BoardInUseQuestion" Grid.ColumnSpan="2" Grid.RowSpan="3" ZIndex="50"
+                            DataContext="{Binding #StreamView.((v:MobileShellViewModel)DataContext).TakeOverQuestionOverlay}" />
   </Grid>
 </UserControl>

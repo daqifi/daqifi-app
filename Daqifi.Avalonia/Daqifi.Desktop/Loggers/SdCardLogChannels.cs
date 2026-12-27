@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Text.RegularExpressions;
 using Daqifi.Desktop.Common;
 using Daqifi.Desktop.Common.Loggers;
 
@@ -52,7 +53,7 @@ public sealed record SdCardLogChannels(
 /// Only the newest <see cref="MAX_ENTRIES"/> are kept. A missing or unreadable file, or a bad line,
 /// is no record; a failed write is logged and never stops a log from starting.
 /// </remarks>
-public sealed class SdCardLogChannelStore(string path)
+public sealed partial class SdCardLogChannelStore(string path)
 {
     public const string FILE_NAME = "SdCardLogChannels.txt";
 
@@ -126,20 +127,21 @@ public sealed class SdCardLogChannelStore(string path)
     /// </param>
     /// <param name="fileName">
     /// The log's path on the card (<c>P001/log_....bin</c> for a log in a bucket folder) or its
-    /// file name. A split part of a recorded log (<c>log_..._0001.bin</c> of <c>log_....bin</c>)
-    /// matches that log.
+    /// file name. A split part of a recorded log (<c>log_...-1.bin</c> of <c>log_....bin</c>)
+    /// matches that log, unless a log of exactly this name was recorded.
     /// </param>
     /// <param name="nameIsUnique">
-    /// Whether no other log on the card has the same file name in another folder. A log start is
-    /// recorded by its file name only, because the firmware selects the bucket folder after the
+    /// Whether no other log on the card has the given file name in another folder; <c>null</c> when the
+    /// card is not known, which counts as unique. For a split part it is also asked about the name of
+    /// the recording, because that is the name of the record. A log start is recorded by its file name only, because the firmware selects the bucket folder after the
     /// start. When two folders hold the name, that record can belong to either log, and the wrong
     /// one gives the values another recording's channel numbers and calibration (#1085, review of
     /// PR #1189). Then only a record made by <see cref="Bind"/> for this exact path is used.
     /// </param>
-    public SdCardLogChannels? Find(string serial, string fileName, bool nameIsUnique = true)
+    public SdCardLogChannels? Find(string serial, string fileName, Func<string, bool>? nameIsUnique = null)
     {
-        var stem = Path.GetFileNameWithoutExtension(fileName);
-        if (string.IsNullOrEmpty(stem))
+        var name = Path.GetFileName(fileName);
+        if (string.IsNullOrEmpty(Path.GetFileNameWithoutExtension(name)))
         {
             return null;
         }
@@ -160,12 +162,25 @@ public sealed class SdCardLogChannelStore(string path)
 
         var folder = FolderOf(fileName);
 
-        // A record bound to this folder first, then a record by name alone when the name is unique.
-        // Newest first in each: a reused file name belongs to the latest log.
-        return Search(recorded => folder.Length > 0 && string.Equals(FolderOf(recorded), folder, StringComparison.OrdinalIgnoreCase))
-               ?? (nameIsUnique ? Search(recorded => FolderOf(recorded).Length == 0) : null);
+        // The log's own record first: a log can have a name that only looks like the name of a part.
+        var recordingName = RecordingNameOf(name);
+        return FindLog(name, IsUnique(name))
+               ?? FindLog(recordingName, IsUnique(name) && IsUnique(recordingName));
 
-        SdCardLogChannels? Search(Func<string, bool> inScope)
+        bool IsUnique(string logName) => nameIsUnique?.Invoke(logName) ?? true;
+
+        // A record bound to this folder first, then a record by name alone when the name is unique.
+        // Newest first in each: a reused file name belongs to the latest log. The extension counts:
+        // the firmware keeps the one the log was started with, so another one is another log.
+        SdCardLogChannels? FindLog(string logName, bool unique) =>
+            (folder.Length > 0 ? Search(recorded => IsIn(recorded, folder, logName)) : null)
+            ?? (unique ? Search(recorded => IsIn(recorded, string.Empty, logName)) : null);
+
+        static bool IsIn(string recorded, string inFolder, string logName) =>
+            string.Equals(FolderOf(recorded), inFolder, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFileName(recorded), logName, StringComparison.OrdinalIgnoreCase);
+
+        SdCardLogChannels? Search(Func<string, bool> isMatch)
         {
             for (var i = lines.Length - 1; i >= 0; i--)
             {
@@ -175,8 +190,7 @@ public sealed class SdCardLogChannelStore(string path)
                 Dictionary<string, string>? colors = null;
                 if (fields.Length is < 4 or > 7
                     || !string.Equals(fields[0], serial, StringComparison.Ordinal)
-                    || !inScope(fields[1])
-                    || !IsLogOrPart(stem, Path.GetFileNameWithoutExtension(fields[1]))
+                    || !isMatch(fields[1])
                     || !TryParse(fields[2], out var analog)
                     || !TryParse(fields[3], out var digital)
                     || (fields.Length > 4 && !TryParseScales(fields[4], out scales))
@@ -218,10 +232,18 @@ public sealed class SdCardLogChannelStore(string path)
         && string.Equals(s, serial, StringComparison.Ordinal)
         && string.Equals(f, fileName, StringComparison.Ordinal);
 
-    private static bool IsLogOrPart(string stem, string recordedStem) =>
-        recordedStem.Length > 0
-        && (string.Equals(stem, recordedStem, StringComparison.OrdinalIgnoreCase)
-            || stem.StartsWith(recordedStem + "_", StringComparison.OrdinalIgnoreCase));
+    /// <summary>
+    /// The file name the recording of <paramref name="name"/> started with, when that is the name of a
+    /// split part; otherwise <paramref name="name"/> itself.
+    /// </summary>
+    internal static string RecordingNameOf(string name) => PartName().Replace(name, "$1$2");
+
+    /// <summary>
+    /// The name the firmware gives a split part: the recording's, with <c>-N</c> ahead of the extension.
+    /// N is 1 to 9999, not zero padded.
+    /// </summary>
+    [GeneratedRegex(@"^(.+)-[1-9][0-9]{0,3}(\.[^.]*)?$", RegexOptions.CultureInvariant)]
+    private static partial Regex PartName();
 
     private static bool IsStorable(string value) =>
         !string.IsNullOrWhiteSpace(value) && value.IndexOfAny(['\t', '\r', '\n']) < 0;

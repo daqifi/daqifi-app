@@ -1,4 +1,5 @@
 using System.Xml.Linq;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Models;
 using Xunit;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -155,4 +156,115 @@ public sealed class DaqifiSettingsChannelSettingsTests : IDisposable
         Assert.Null(restarted.RememberedChannelSettings("SN-999", ChannelType.Analog, 0));
         Assert.Equal(TempProbe, restarted.RememberedChannelSettings("SN-999", ChannelType.Analog, 1));
     }
+
+    /// <summary>
+    /// Two copies of the app read the file at their start, so each has the other's later changes only
+    /// in the file. A save wrote the whole memory of its own copy, which put back the old scaling.
+    /// </summary>
+    [Fact]
+    public void A_save_keeps_what_another_copy_of_the_app_saved()
+    {
+        var copyA = NewSettings();
+        var copyB = NewSettings();
+        copyA.RememberChannelSettings("SN-A", ChannelType.Analog, 0, TempProbe);
+        copyA.RememberStreamingFrequency("SN-A", 200);
+        copyA.RememberRecentWifiDevice(Recent("SN-A", 1));
+        copyA.ReceiveBetaUpdates = true;
+        copyA.CsvDelimiter = ";";
+
+        copyB.RememberStreamingFrequency("SN-B", 500);
+        copyB.RememberChannelSettings("SN-A", ChannelType.Analog, 1, TempProbe);
+        copyB.RememberRecentWifiDevice(Recent("SN-B", 2));
+
+        var restarted = NewSettings();
+        Assert.Equal(TempProbe, restarted.RememberedChannelSettings("SN-A", ChannelType.Analog, 0));
+        Assert.Equal(TempProbe, restarted.RememberedChannelSettings("SN-A", ChannelType.Analog, 1));
+        Assert.Equal(200, restarted.RememberedStreamingFrequency("SN-A"));
+        Assert.Equal(500, restarted.RememberedStreamingFrequency("SN-B"));
+        Assert.Equal(["SN-B", "SN-A"], restarted.RecentWifiDevices.Select(d => d.SerialNumber));
+        Assert.True(restarted.ReceiveBetaUpdates);
+        Assert.Equal(";", restarted.CsvDelimiter);
+        Assert.False(restarted.CsvDelimiterIsFirstLaunchDefault);
+    }
+
+    /// <summary>A copy changes or forgets the entry of an input also when another copy wrote it.</summary>
+    [Fact]
+    public void A_later_change_of_the_same_input_replaces_the_entry_of_another_copy()
+    {
+        NewSettings().RememberChannelSettings("SN-A", ChannelType.Analog, 0, TempProbe);
+        var copyA = NewSettings();
+        var copyB = NewSettings();
+        copyA.RememberChannelSettings("SN-A", ChannelType.Analog, 0, TempProbe with { ScaleExpression = "x * 3" });
+
+        copyB.RememberChannelSettings("sn-a", ChannelType.Analog, 0, TempProbe with { ScaleExpression = "x * 4" });
+        Assert.Equal("x * 4", NewSettings().RememberedChannelSettings("SN-A", ChannelType.Analog, 0)?.ScaleExpression);
+        Assert.Single(XElement.Load(SettingsPath).Element("ChannelSettings")!.Elements());
+
+        copyA.RememberChannelSettings("SN-A", ChannelType.Analog, 0, null);
+        Assert.Null(NewSettings().RememberedChannelSettings("SN-A", ChannelType.Analog, 0));
+    }
+
+    /// <summary>
+    /// A file that another program held at the start is a good file. This run uses the defaults, and
+    /// its first save replaced the settings of every board with them.
+    /// </summary>
+    [Fact]
+    public void A_file_that_could_not_be_read_at_the_start_keeps_its_settings_when_this_run_saves()
+    {
+        NewSettings().RememberChannelSettings("SN-A", ChannelType.Analog, 0, TempProbe);
+        DaqifiSettings started;
+        using (new FileStream(SettingsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            started = NewSettings();
+        }
+
+        Assert.Null(started.RememberedChannelSettings("SN-A", ChannelType.Analog, 0)); // the read did fail
+        started.RememberStreamingFrequency("SN-B", 500);
+
+        var restarted = NewSettings();
+        Assert.Equal(TempProbe, restarted.RememberedChannelSettings("SN-A", ChannelType.Analog, 0));
+        Assert.Equal(500, restarted.RememberedStreamingFrequency("SN-B"));
+    }
+
+    /// <summary>
+    /// A save that cannot read the file writes nothing, because it cannot know what it would replace.
+    /// The change is not lost: the next save that works writes it too.
+    /// </summary>
+    [Theory]
+    [InlineData(true)] // another copy of the app saves at that moment
+    [InlineData(false)] // another program holds the file itself
+    public void A_change_that_could_not_be_saved_goes_with_the_next_save(bool byWritersLock)
+    {
+        var settings = NewSettings();
+        settings.RememberStreamingFrequency("SN-B", 500);
+        using (byWritersLock
+                   ? AppDataFile.HoldWriteLock(SettingsPath)
+                   : new FileStream(SettingsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            settings.RememberChannelSettings("SN-A", ChannelType.Analog, 0, TempProbe);
+        }
+
+        Assert.Null(NewSettings().RememberedChannelSettings("SN-A", ChannelType.Analog, 0));
+        settings.RememberStreamingFrequency("SN-B", 100);
+
+        Assert.Equal(TempProbe, NewSettings().RememberedChannelSettings("SN-A", ChannelType.Analog, 0));
+        Assert.Equal(100, NewSettings().RememberedStreamingFrequency("SN-B"));
+    }
+
+    /// <summary>A file deleted during the run is written again with all that this run knows.</summary>
+    [Fact]
+    public void A_file_that_is_gone_is_written_again_in_full()
+    {
+        var settings = NewSettings();
+        settings.RememberChannelSettings("SN-A", ChannelType.Analog, 0, TempProbe);
+        File.Delete(SettingsPath);
+
+        settings.RememberStreamingFrequency("SN-B", 500);
+
+        Assert.Equal(TempProbe, NewSettings().RememberedChannelSettings("SN-A", ChannelType.Analog, 0));
+        Assert.Equal(500, NewSettings().RememberedStreamingFrequency("SN-B"));
+    }
+
+    private static RecentWifiDevice Recent(string serial, int minute) =>
+        new(serial, "Nyquist 1", "192.0.2.7", 9760, new DateTime(2026, 1, 1, 0, minute, 0, DateTimeKind.Utc));
 }

@@ -170,6 +170,16 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
     [ObservableProperty]
     private bool _isRebootConfirmationShown;
 
+    private const string UsualRebootQuestion =
+        "Reboot the device? The app disconnects from it. Connect again when it has restarted.";
+
+    /// <summary>
+    /// What the confirmation asks: the usual question, or whether to reboot a board that gave no
+    /// clear answer (<see cref="AbstractStreamingDevice.RebootWithoutAnswerQuestion"/>).
+    /// </summary>
+    [ObservableProperty]
+    private string _rebootQuestion = UsualRebootQuestion;
+
     /// <summary>Why the reboot was refused, or null.</summary>
     [ObservableProperty]
     private string? _rebootError;
@@ -179,6 +189,7 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
     private void Reboot()
     {
         RebootError = null;
+        RebootQuestion = UsualRebootQuestion;
         IsRebootConfirmationShown = true;
     }
 
@@ -187,10 +198,19 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
 
     /// <summary>The confirmed reboot. The shell lets go of the device, which closes this sheet.</summary>
     [RelayCommand(CanExecute = nameof(CanReboot))]
-    private void ConfirmReboot()
+    private async Task ConfirmReboot()
     {
         IsRebootConfirmationShown = false;
-        RebootError = _shell.RebootConnectedDevice();
+        var refusal = await _shell.RebootConnectedDeviceAsync(
+            withoutAnswer: RebootQuestion == AbstractStreamingDevice.RebootWithoutAnswerQuestion);
+        if (refusal == AbstractStreamingDevice.RebootWithoutAnswerQuestion)
+        {
+            RebootQuestion = refusal;
+            IsRebootConfirmationShown = true;
+            return;
+        }
+
+        RebootError = refusal;
     }
 
     private bool CanReboot() => DeviceCommandAvailability.IsAvailable(Device) && !IsLockedByRun;

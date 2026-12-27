@@ -8,6 +8,7 @@ using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.View;
+using Daqifi.SignalLab;
 using OxyPlot;
 using OxyPlot.Annotations;
 using OxyPlot.Axes;
@@ -42,6 +43,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     private readonly Dictionary<(string deviceSerial, string channelName), LineSeries> _minimapSeries = new();
 
     private DateTime? _firstTime;
+
+    /// <summary>The session that <see cref="Lab"/> knows.</summary>
+    private LoggingSession? _labSession;
     private readonly AppLogger _appLogger = AppLogger.Instance;
     private readonly IDbContextFactory<LoggingContext> _loggingContext;
     private readonly PlotModelFactory _plotModelFactory;
@@ -127,6 +131,13 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     public bool IsSessionOpen => CurrentSession is not null;
 
     partial void OnCurrentSessionChanged(LoggingSession? value) => OnPropertyChanged(nameof(IsSessionOpen));
+
+    /// <summary>
+    /// Whether the last session that the user opened could not be read, so none is open. The empty
+    /// state says so then, not "No session selected". Downstream addition.
+    /// </summary>
+    [ObservableProperty]
+    private bool _sessionOpenFailed;
 
     /// <summary>
     /// Total number of samples in the currently displayed session. Surfaced
@@ -231,10 +242,62 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     }
     #endregion
 
+    #region Cursors
+    /// <summary>Two cursors that measure the open session.</summary>
+    public CursorsViewModel Cursors { get; }
+
+    /// <summary>The spectrum and the histogram of the open session.</summary>
+    public RecordedLabViewModel Lab { get; } = new();
+
+    /// <summary>The lab looks at what is between the cursors, or at what the plot shows without them.</summary>
+    private void ShowInLab()
+    {
+        if (CurrentSession is not { } session || _firstTime is not { } first) { return; }
+        if (_labSession != session)
+        {
+            _labSession = session;
+            Lab.SetRecording(new DatabaseRecording(session, _loggingContext), RecordedLabViewModel.SignalsOf(LegendItems));
+        }
+
+        var timeAxis = PlotModel.Axes.First(a => a.Key == PlotModelFactory.TIME_AXIS_KEY);
+        var (from, to) = Cursors is { IsOn: true, A: var a, B: var b } && double.IsFinite(a) && double.IsFinite(b)
+            ? (Math.Min(a, b), Math.Max(a, b))
+            : (timeAxis.ActualMinimum, timeAxis.ActualMaximum);
+        Lab.SetRange(first, from, to);
+    }
+
+    /// <summary>The shown lines, with every recorded sample of a session that is held in full (see <see cref="ComputeVisibleStats"/>).</summary>
+    private IReadOnlyList<CursorSource> CursorSources() => [.. LegendItems.Where(item => item.IsVisible).Select(CursorSourceOf)];
+
+    private CursorSource CursorSourceOf(LoggedSeriesLegendItem item)
+    {
+        var key = item.ActualSeries.Tag is ValueTuple<string, string> tag ? tag : default;
+        var all = _sessionPointsComplete ? _allSessionPoints.GetValueOrDefault(key) : null;
+        var unit = item.Unit is null or RecordedChannel.DIGITAL_UNIT ? string.Empty : item.Unit;
+        return new CursorSource(item.ChannelName, CursorSource.BrushOf(item.SeriesColor), unit,
+            all ?? item.ActualSeries.ItemsSource as IReadOnlyList<DataPoint> ?? [], IsExact: all is not null)
+        {
+            Exact = all is null ? ExactReadOf(item) : null,
+            MeanBetween = all is null && _plottedMeans?.GetValueOrDefault(key) is { } means ? (from, to) => PartMean.Over(means, from, to) : null,
+        };
+    }
+
+    /// <summary>Reads all the samples of a line that the plot shows only some of. The times are those of the time axis.</summary>
+    private ExactRead? ExactReadOf(LoggedSeriesLegendItem item)
+    {
+        if (CurrentSession is not { } session || _firstTime is not { } first) { return null; }
+        var signal = new SignalKey(item.DeviceSerialNo, item.ChannelName);
+        return new ExactRead((session, first, signal), (from, to, token) =>
+            RecordedStatistics.Between(new DatabaseRecording(session, _loggingContext), signal, TicksAt(from), TicksAt(to), token));
+
+        long TicksAt(double x) => first.Ticks + (long)Math.Round(x * TimeSpan.TicksPerMillisecond);
+    }
+    #endregion
+
     #region Visible-range statistics
     /// <summary>
-    /// The unit the statistics write for raw ADC counts (#801). Shorter than the CSV header's
-    /// "raw counts", so "≈2048 counts" still fits the card's 80 px column.
+    /// The unit the statistics write for raw ADC counts (#801), one time in each row: after each
+    /// value it filled the columns, and the numbers touched (#1437).
     /// </summary>
     internal const string RAW_COUNTS_STATS_UNIT = "counts";
 
@@ -278,6 +341,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 ? ComputeVisibleStats(item.ActualSeries, xMin, xMax) with { Unit = item.Unit }
                 : VisibleRangeStats.Empty;
         }
+
+        ShowInLab();
     }
 
     private VisibleRangeStats ComputeVisibleStats(LineSeries series, double xMin, double xMax)
@@ -313,6 +378,11 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     public DatabaseLogger(IDbContextFactory<LoggingContext> loggingContext)
     {
         _loggingContext = loggingContext;
+        Cursors = new CursorsViewModel(CursorSources, secondsPerUnit: 1 / ElapsedTimeFormat.MS_PER_SECOND);
+        Cursors.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(Cursors.A) or nameof(Cursors.B) or nameof(Cursors.IsOn)) { ShowInLab(); }
+        };
 
         // Pure OxyPlot construction (axes, theme, minimap model + annotations, series) lives in
         // PlotModelFactory (issue #592). The logger keeps every live mutation: the axis subscription
@@ -418,6 +488,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     {
         UiThread.Invoke(() =>
         {
+            Cursors.IsOn = false;
+            _labSession = null;
+            Lab.SetRecording(null, []);
             _firstTime = null;
             _lastViewportMin = double.NaN;
             _lastViewportMax = double.NaN;
@@ -439,6 +512,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             _sessionDeviceFrequencyHz = new Dictionary<string, int>();
             PlotModelFactory.SetTrackerSampleRate(PlotModel, _sessionDeviceFrequencyHz);
             CurrentSession = null;
+            SessionOpenFailed = false;
             CurrentSessionSampleCount = 0;
             CurrentSessionChannelCount = 0;
             PlotModel.Series.Clear();
@@ -480,8 +554,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         {
             // ClearPlot is already dispatcher-wrapped, and it leaves CurrentSession null. It stays
             // null through the reads below and is set only on the two paths that finish one, so
-            // "a session is open" cannot be true for a load that threw: the catch at the bottom
-            // only logs, so an assignment made here would survive a failed read and the pane would
+            // "a session is open" cannot be true for a load that threw: the catch at the bottom does
+            // not clear it, so an assignment made here would survive a failed read and the pane would
             // report a database error as a session that opened and turned out to be empty (#262
             // review). Both success paths set it inside a Dispatcher.Invoke they already make.
             ClearPlot();
@@ -681,6 +755,19 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         catch (Exception ex)
         {
             _appLogger.Error(ex, "Failed in DisplayLoggingSession");
+            UiThread.Invoke(() =>
+            {
+                if (CurrentSession == session)
+                {
+                    // Phase 1 shows the first samples, and the read of the rest failed.
+                    PlotModel.Subtitle = "\nOnly the start of this session could be read. Open it again.";
+                    PlotModel.InvalidatePlot(true);
+                }
+                else if (CurrentSession is null)
+                {
+                    SessionOpenFailed = true;
+                }
+            });
         }
     }
 
@@ -924,6 +1011,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.DiscardPendingBatch
     public void DiscardPendingBatch() => _sampleWriter.DiscardPendingBatch();
 
+    /// <summary>Keeps the computer or the phone awake during the save of a recording that ended. Settable for the tests.</summary>
+    internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
+
     /// <summary>
     /// Blocks until the buffered samples have been flushed to the database, or
     /// the timeout elapses. Used by <c>LoggingManager</c> when finalizing a
@@ -932,7 +1022,11 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// drained at the moment Active flipped to false.
     /// </summary>
     // @port: Daqifi.Desktop.Logger.DatabaseLogger.WaitForIdle
-    public bool WaitForIdle(TimeSpan timeout) => _sampleWriter.WaitForIdle(timeout);
+    public bool WaitForIdle(TimeSpan timeout, int? sessionId = null)
+    {
+        using var awake = KeepAwake.Hold();
+        return _sampleWriter.WaitForIdle(timeout, sessionId);
+    }
 
     /// <inheritdoc cref="SessionSampleWriter.HasUnsavedSamples"/>
     public bool HasUnsavedSamples => _sampleWriter.HasUnsavedSamples;

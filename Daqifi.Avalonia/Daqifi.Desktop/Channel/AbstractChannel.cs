@@ -135,6 +135,10 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     // @port: Daqifi.Desktop.Channel.AbstractChannel.DeviceName
     public string DeviceName { get; set; }
 
+    /// <summary>The device of the channel, or null without one. Downstream-only (issue #662).</summary>
+    [NotMapped]
+    internal IStreamingDevice? Owner => _owner;
+
     /// <summary>The short label of the channel's device (<see cref="IStreamingDevice.ShortLabel"/>), or null without one.</summary>
     // Downstream-only (issue #816).
     [NotMapped]
@@ -291,7 +295,10 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     public bool AppliesScaling => IsScalingActive && HasValidExpression;
 
     /// <summary>The scaling that an open recording keeps: no expression for raw values.</summary>
-    private sealed record HeldScaling(Expression? Expression);
+    private sealed record HeldScaling(Expression? Expression, byte Decimals);
+
+    // For the samples that Expression scales. Written on the UI thread before Expression is.
+    private byte _scaledDecimals;
 
     // Written on the UI thread when a recording opens or closes, read on the device reader thread.
     private HeldScaling? _heldScaling;
@@ -299,7 +306,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     /// <inheritdoc />
     public void HoldScaling()
     {
-        Hold(new HeldScaling(AppliesScaling ? Expression : null));
+        Hold(new HeldScaling(AppliesScaling ? Expression : null, _scaledDecimals));
         if (ShowsScaleExpressionError)
         {
             ScaleResultsRejected?.Invoke(this);
@@ -308,7 +315,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
 
     /// <inheritdoc />
     public void HoldScalingOf(IChannel? recorded) =>
-        Hold((recorded as AbstractChannel)?._heldScaling ?? new HeldScaling(null));
+        Hold((recorded as AbstractChannel)?._heldScaling ?? new HeldScaling(null, 0));
 
     /// <inheritdoc />
     public void ReleaseScaling() => Hold(null);
@@ -342,6 +349,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
             return;
         }
 
+        _scaledDecimals = ScaleExpressionReader.DecimalsOf(expression!);
         Expression = expression;
         HasValidExpression = true;
         ScaleExpressionError = InvalidExpressionMessage;
@@ -352,7 +360,15 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     /// check of scale text, for the SCALING box and for the expression that an SD card log was
     /// recorded with (#1345).
     /// </summary>
-    internal static bool TryReadScaleExpression(string text, out Expression? expression, out string error)
+    internal static bool TryReadScaleExpression(string text, out Expression? expression, out string error) =>
+        TryReadExpression(text, ScaleExpressionReader.ScaleInput, "USE x", out expression, out error);
+
+    /// <summary>
+    /// The same check for a text whose inputs are <paramref name="inputs"/> and not <c>x</c>: a math
+    /// channel. <paramref name="nameHint"/> says which names the user can write.
+    /// </summary>
+    internal static bool TryReadExpression(
+        string text, IReadOnlyList<string> inputs, string nameHint, out Expression? expression, out string error)
     {
         expression = null;
         if (string.IsNullOrWhiteSpace(text))
@@ -390,7 +406,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         // A guard that refuses valid input is a worse defect than the freeze it was insuring
         // against, and the insurance was never load-bearing: see MaxScaleExpressionDepth for
         // why the caps bound a contiguous run of '(' lexically, whatever the grammar does.
-        return ScaleExpressionReader.TryRead(text, out expression, out error);
+        return ScaleExpressionReader.TryRead(text, inputs, nameHint, out expression, out error);
     }
 
     /// <summary>
@@ -515,7 +531,8 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
             // sample the expression could not scale. A non-null expression has already been
             // validated, so HasValidExpression is not consulted here. A recording keeps the
             // scaling that it started with.
-            var expression = Volatile.Read(ref _heldScaling) is { } held ? held.Expression
+            var held = Volatile.Read(ref _heldScaling);
+            var expression = held is not null ? held.Expression
                 : IsScalingActive ? Expression
                 : null;
 
@@ -526,7 +543,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
                 SampleReceived?.Invoke(this, EventArgs.Empty);
             }
 
-            if (expression != null && value != null && !TryScale(expression, value))
+            if (expression != null && value != null && !TryScale(expression, value, held?.Decimals ?? _scaledDecimals))
             {
                 // Dropped, not published: the previous sample stays the active one, and no logger
                 // sees this one. A gap in the data is true; the raw value in scaled units is not,
@@ -573,7 +590,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     /// INVALID EXPRESSION about an expression that was valid (#540).
     /// </para>
     /// </remarks>
-    private bool TryScale(Expression expression, DataSample sample)
+    private bool TryScale(Expression expression, DataSample sample, byte decimals)
     {
         if (!ScaleExpressionReader.TryScale(expression, sample.Value, out var scaledValue, out var reason))
         {
@@ -583,6 +600,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
 
         sample.Value = scaledValue;
         sample.IsScaled = true;
+        sample.ScaledDecimals = decimals;
         return true;
     }
 

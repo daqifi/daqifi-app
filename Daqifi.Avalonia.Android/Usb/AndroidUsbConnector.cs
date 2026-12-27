@@ -29,11 +29,12 @@ public sealed class AndroidUsbConnector : IMobileUsbConnector
     public bool IsDeviceAttached =>
         _usbManager is not null && UsbDeviceConnector.FindDaqifiDevice(_usbManager) is not null;
 
-    public async Task<UsbConnectResult> ConnectAsync()
+    public async Task<UsbConnectResult> ConnectAsync(
+        Func<TakeOverQuestion, CancellationToken, Task<bool>> askToTakeOver)
     {
         if (_usbManager is null)
         {
-            return new UsbConnectResult(null, "USB host service is unavailable on this device.");
+            return new UsbConnectResult(null, "This phone cannot connect to a USB device.");
         }
 
         var device = UsbDeviceConnector.FindDaqifiDevice(_usbManager);
@@ -43,14 +44,8 @@ public sealed class AndroidUsbConnector : IMobileUsbConnector
                 "No DAQiFi USB device found — attach it via a USB-C OTG cable and grant permission.");
         }
 
-        var connected = await UsbDeviceConnector
-            .BuildConnectedDeviceAsync(_context, _usbManager, device)
+        return await UsbDeviceConnector
+            .BuildConnectedDeviceAsync(_context, _usbManager, device, askToTakeOver)
             .ConfigureAwait(false);
-
-        return connected is not null
-            ? new UsbConnectResult(connected,
-                $"USB connected: {connected.Name} (SN {DeviceSerials.ToDisplay(connected.DeviceSerialNo)}).")
-            : new UsbConnectResult(null,
-                "USB connect failed — permission denied or transport error (see device log).");
     }
 }

@@ -23,8 +23,9 @@ windows, plots, buttons, layout, or export belongs here.
 
 ## Submitting code changes
 
-Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first. It is the map of the code: what runs where,
-on which thread, and where to start a change.
+Read [AGENTS.md](AGENTS.md) first: one page for people and coding agents, with the folders, the rules
+that are easy to break, and how to test one part. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the
+map of the code: what runs where, on which thread, and where to start a change.
 
 All code changes go through a pull request:
 
@@ -81,17 +82,18 @@ came from upstream and may have diverged", not something you can follow.
 
 ### Tests
 
-There is a small xUnit suite in `Daqifi.Avalonia.Tests`, run by CI on Linux. `dotnet test`
-builds that project itself, so it doubles as its compile gate:
+The xUnit suite in `Daqifi.Avalonia.Tests` has several thousand tests, needs no board, and runs in
+CI on Linux. `dotnet test` builds that project itself, so it doubles as its compile gate:
 
 ```
 dotnet test Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj
 ```
 
-Coverage is thin, and much of this app is genuinely hard to test without hardware — a
-plot that renders, a device that streams. Please add tests for logic that can be tested in
-isolation (parsing, downsampling, scaling, formatting) rather than treating the existing
-sparseness as the standard.
+A change of behaviour comes with a test that fails without it. The test doubles that are there, and
+the traps, are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#tests-and-their-traps). A layout cannot
+be seen by a unit test: CI compares pictures of the screens
+([tools/parity-audit](tools/parity-audit/README.md)) and operates the real app with no board
+([HeadlessBench](tools/system-test/HeadlessBench/README.md)).
 
 ### Changes that need hardware
 

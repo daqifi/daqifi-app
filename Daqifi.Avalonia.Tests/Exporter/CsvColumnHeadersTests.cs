@@ -216,6 +216,11 @@ public sealed class CsvColumnHeadersTests : IDisposable
     [InlineData("@Rig", "'@Rig", "@Rig (E898)", "@Rig (1234)")]
     [InlineData("=1+1", "'=1+1", "=1+1 (E898)", "=1+1 (1234)")]
     [InlineData("@Rig", "@Oven", "@Rig", "@Oven")]
+    [InlineData("Lab · Kiln", "Lab · Pump", "Lab · Kiln", "Lab · Pump")]
+    [InlineData("Lab · Kiln", "Pump", "Lab · Kiln", "Pump")]
+    [InlineData("Lab · Kiln", "Lab\u00A0·\u00A0Kiln", "Lab · Kiln", "Lab\u00A0·\u00A0Kiln")]
+    [InlineData("Lab · Kiln", "Lab \u2060· Kiln", "Lab · Kiln", "Lab \u2060· Kiln")]
+    [InlineData("Lab · · Kiln", "Lab ·", "Lab · · Kiln", "Lab ·")]
     public async Task Two_devices_stay_two_devices_through_the_file(string first, string second, string firstRead, string secondRead)
     {
         var channels = new List<ChannelDescriptor> { Analog("", SerialE898, "AI0"), Analog("", Serial1234, "AI0") };
@@ -235,6 +240,21 @@ public sealed class CsvColumnHeadersTests : IDisposable
         Assert.NotNull(file);
         Assert.Equal([firstRead, secondRead], file.Columns.Select(c => c.Device));
         Assert.All(file.Columns, c => Assert.Equal("AI0", c.Name));
+    }
+
+    [Theory]
+    [InlineData("Tank A · Temp")]
+    [InlineData("Tank A\u00A0·\u00A0Temp")]
+    [InlineData("Tank A \u2060· Temp · In")]
+    public void A_channel_name_with_a_dot_stays_as_it_is_in_a_file_of_two_devices(string name)
+    {
+        var headers = CsvColumnHeaders.Channels([Analog("Nq1", SerialE898, name), Analog("Nq1", Serial1234, name)], [], analogUnit: null);
+
+        var file = CsvExportFile.FromHeader("Time," + string.Join(',', headers));
+
+        Assert.NotNull(file);
+        Assert.Equal(2, file.Columns.Select(c => c.Device).Distinct().Count());
+        Assert.All(file.Columns, c => Assert.Equal(name, c.Name));
     }
 
     /// <summary>

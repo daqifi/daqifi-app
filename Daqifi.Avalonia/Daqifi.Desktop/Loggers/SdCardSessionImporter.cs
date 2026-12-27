@@ -55,6 +55,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     private readonly IAppLogger _logger;
     private readonly SdCardLogChannelStore _channelStore;
     private readonly ImportedSessionStore _sessions;
+    private readonly IDbContextFactory<LoggingContext> _loggingContext;
 
     /// <inheritdoc cref="SdCardFileDownloader.DefaultStallTimeout"/>
     internal static readonly TimeSpan DOWNLOAD_STALL_TIMEOUT = SdCardFileDownloader.DefaultStallTimeout;
@@ -74,18 +75,23 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// Test seam: constructs an importer with a shortened download stall timeout so the watchdog
     /// can be exercised without a 90-second unit test, and optionally a logger other than
     /// <see cref="AppLogger.Instance"/> so a test can see which level an outcome was logged at,
-    /// and optionally a channel store other than <see cref="SdCardLogChannelStore.Default"/>.
+    /// and optionally a channel store other than <see cref="SdCardLogChannelStore.Default"/>, and optionally
+    /// the format of the stored samples other than the one of the settings.
     /// </summary>
     internal SdCardSessionImporter(
         IDbContextFactory<LoggingContext> loggingContext,
         TimeSpan downloadStallTimeout,
         IAppLogger? logger = null,
-        SdCardLogChannelStore? channelStore = null)
+        SdCardLogChannelStore? channelStore = null,
+        Func<bool>? newRecordingsInChunks = null)
     {
         _logger = logger ?? AppLogger.Instance;
         _downloader = new SdCardFileDownloader(_logger, downloadStallTimeout);
         _channelStore = channelStore ?? SdCardLogChannelStore.Default;
-        _sessions = new ImportedSessionStore(loggingContext, _logger);
+        _sessions = newRecordingsInChunks is null
+            ? new ImportedSessionStore(loggingContext, _logger)
+            : new ImportedSessionStore(loggingContext, _logger) { NewRecordingsInChunks = newRecordingsInChunks };
+        _loggingContext = loggingContext;
     }
 
     /// <summary>
@@ -268,9 +274,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             // bound to this path is used. A record that fits the log is bound to the path below, so a
             // later log of the same name in another folder cannot take it over.
             var leafName = Path.GetFileName(fileName);
-            var nameIsUnique = device.SdCardFiles.Count(f =>
-                string.Equals(f.FileName, leafName, StringComparison.OrdinalIgnoreCase)) <= 1;
-            var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName, nameIsUnique);
+            bool NameIsUnique(string name) => device.SdCardFiles.Count(f =>
+                string.Equals(f.FileName, name, StringComparison.OrdinalIgnoreCase)) <= 1;
+            var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName, NameIsUnique);
             var fits = true;
             var feedback = new ParseFeedback();
             var parseOptions = new SdCardParseOptions
@@ -328,15 +334,15 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 _channelStore.Bind(device.DeviceSerialNo, fileName, recordedChannels);
             }
 
-            // Two folders hold this name and neither record can be tied to this log (#1085, review
-            // of PR #1189). The values would be named AI0, AI1, ... and converted with the
+            // Two folders hold this name, or the name of the recording this is a part of, and neither
+            // record can be tied to this log (#1085, review of PR #1189). The values would be named AI0, AI1, ... and converted with the
             // calibration of those channels, which can be another channel's, so the volts would be
             // wrong and nothing would show it. Keep the raw counts instead, labelled as counts, and
             // say why. Not when the log names its channels, and not when it holds every channel:
             // then the position is the channel number.
             var sameNameElsewhere = false;
             if (recordedChannels is null
-                && !nameIsUnique
+                && !(NameIsUnique(leafName) && NameIsUnique(SdCardLogChannelStore.RecordingNameOf(leafName)))
                 && logSession.AnalogChannelNumbers is null
                 && await AnalogWidthAsync(logSession, ct) is var observed and > 0
                 && observed != deviceConfig.AnalogPortCount)
@@ -356,7 +362,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 new ImportChannelHints(
                     recordedChannels?.Digital, deviceConfig.AnalogPortCount, sameNameElsewhere,
                     fits ? recordedChannels?.Scales : null, deviceHasScaling, fits ? recordedChannels?.Names : null,
-                    fits ? recordedChannels?.Colors : null, deviceLabel),
+                    fits ? recordedChannels?.Colors : null, deviceLabel, new SdCardLogSource(device.DeviceSerialNo, fileName, fileInfo.Length)),
                 feedback);
 
             _logger.Information(
@@ -425,8 +431,12 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             $"(source: {logSession.TimestampFrequencySource})");
 
         using var lease = _sessions.HoldLease();
+        var importedAt = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, LocalZone);
         var session = _sessions.Create(
-            $"SD Import - {Path.GetFileNameWithoutExtension(logSession.FileName)}", logSession.CreatedDate ?? DateTime.Now);
+            $"SD Import - {Path.GetFileNameWithoutExtension(logSession.FileName)}", logSession.CreatedDate ?? importedAt.DateTime,
+            source: logSession.CreatedDate is null ? null : hints.Source,
+            // The clock of the device wrote a date in the name, and nothing says which zone it was in.
+            utcOffset: logSession.CreatedDate is null ? importedAt.Offset : null);
 
         // Only Fallback is worth a warning, and only Fallback is actually a problem: it is the
         // one outcome where the frequency is a guess rather than something the file or the
@@ -444,7 +454,12 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 "factor.");
         }
 
-        var writer = new SdCardSampleWriter(_sessions, _logger, session, logSession, hints, progress, ct);
+        // A log with no date in its name has no start time, so Core starts it at the time of the parse,
+        // in UTC. The app stores clock readings, as SessionStart is.
+        var writer = new SdCardSampleWriter(_sessions, _logger, session, logSession, hints, progress, ct)
+        {
+            UtcOffset = logSession.CreatedDate == null ? importedAt.Offset : TimeSpan.Zero,
+        };
         await WriteSamplesAsync(writer, logSession, session, timestampQuality, hints.Digital, ct);
 
         _logger.Information($"Imported {writer.Written} samples for session '{session.Name}' (ID={session.ID})");
@@ -493,6 +508,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         bool sessionPersisted;
         string outcomeGuidance;
         var guidanceNamesFile = false;
+        IReadOnlyList<LoggingSession> replaced = [];
 
         if (writer.Written == 0)
         {
@@ -522,8 +538,16 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             // Record the sample count on the session so the list view can show it without falling
             // back to the lazy backfill on the next reload — we already have the exact count
             // locally — and, in the same write, retire the Importing marker.
+            var leftOutData = truncated || skipped > 0 || writer.NotScaled > 0 || writer.OtherUnit > 0;
             sessionPersisted = _sessions.Finish(
-                session, writer.Written, SessionStatus.Complete, SessionNameFor(session, writer.AnalogSource), writer.RawCounts);
+                session, writer.Written, SessionStatus.Complete, SessionNameFor(session, writer.AnalogSource), writer.RawCounts,
+                leftOutData);
+
+            if (sessionPersisted)
+            {
+                replaced = _sessions.RemoveIncompleteImportsOf(session, writer.RawCounts, ct);
+                if (leftOutData) { session.SourceLogPath = null; } // as in the row
+            }
 
             if (writer.RawCounts)
             {
@@ -544,6 +568,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 writer.OtherUnit > 0 ? SdCardImportGuidance.OtherUnitLeftOut : null,
                 writer.AnalogSource == AnalogChannelSource.Position ? SdCardImportGuidance.AnalogNamesByPosition : null,
                 writer.NaNDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
+                replaced.Count > 0 ? SdCardImportGuidance.IncompleteImportReplaced : null,
                 sessionPersisted ? null : SdCardImportGuidance.SessionNotFinished);
         }
 
@@ -558,6 +583,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             ReadingsDropped = writer.NaNDropped,
             ReadingsNotScaled = writer.NotScaled,
             SessionPersisted = sessionPersisted,
+            ReplacedSessions = replaced,
             OutcomeGuidance = outcomeGuidance,
             GuidanceNamesFile = guidanceNamesFile
         };
@@ -589,6 +615,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// The name of the device for <see cref="SessionDeviceMetadata.DeviceLabel"/>, or <c>null</c> when it
     /// is not known (#1424).
     /// </param>
+    /// <param name="Source">The log on the SD card, or <c>null</c> for a file on this computer (#1209).</param>
     internal sealed record ImportChannelHints(
         IReadOnlyList<int>? Digital = null,
         int DeviceAnalogPortCount = 0,
@@ -597,7 +624,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         bool DeviceHasScaling = false,
         IReadOnlyDictionary<string, string>? Names = null,
         IReadOnlyDictionary<string, string>? Colors = null,
-        string? DeviceLabel = null);
+        string? DeviceLabel = null,
+        SdCardLogSource? Source = null);
 
     /// <summary>
     /// The analog channels of <paramref name="recorded"/> to give the parse, or <c>null</c> when
@@ -682,7 +710,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// known only at the end of the log, so their rows are written in a second pass over it, which
     /// runs only when there is such a bit.</para>
     /// <para>Time points (#800). In a log with analog values, an entry with no analog values gets no
-    /// digital row either, so every channel has one row per analog time point.</para>
+    /// digital row either, so no channel has a row between the analog time points. An analog entry
+    /// with no digital data gets no digital row, as in a live recording and in the CSV export of Core
+    /// (daqifi-core#1290): the log does not say what the lines were.</para>
     /// </remarks>
     private async Task WriteSamplesAsync(
         SdCardSampleWriter writer,
@@ -755,7 +785,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     $"SD card file '{logSession.FileName}': {digitalOnlyEntries:N0} " +
                     $"entr{(digitalOnlyEntries == 1 ? "y" : "ies")} held digital data " +
                     $"and no analog values (first at {firstDigitalOnlyEntry:O}); they got no digital rows, " +
-                    "so every channel has one row per analog time point.");
+                    "so no channel has a row between the analog time points.");
             }
 
             if (digitalChannels == null && digitalBitsSeen != 0)
@@ -793,7 +823,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// <remarks>
     /// Batches commit as they go, and what they committed stays: the source log is usually damaged in a
     /// way a re-import cannot get past, and destroying the prefix would be the one outcome the user
-    /// cannot undo. What must not survive is the session pretending to be finished.
+    /// cannot undo. What must not survive is the session pretending to be finished. The caller gets the
+    /// session that stays with the exception (<see cref="KeptImport"/>).
     /// </remarks>
     private void EndUnfinished(
         Exception ex, SdCardSampleWriter writer, SdCardLogSession logSession, LoggingSession session,
@@ -829,8 +860,11 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             $"SD card import of '{logSession.FileName}' failed after {writer.Written} samples; " +
             $"session {session.ID} keeps them and is flagged as an incomplete import");
         writer.ListChannels(RateOf(logSession, rate));
-        _sessions.Finish(
-            session, writer.Written, SessionStatus.ImportFailed, SessionNameFor(session, writer.AnalogSource), writer.RawCounts);
+        if (_sessions.Finish(
+                session, writer.Written, SessionStatus.ImportFailed, SessionNameFor(session, writer.AnalogSource), writer.RawCounts))
+        {
+            KeptImport.Record(ex, session, writer.Written);
+        }
     }
 
     /// <summary>The bits of the digital port that a channel can sit on, for a port of <paramref name="portCount"/> lines.</summary>
@@ -862,9 +896,10 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         {
             _logger.Warning(ex, $"{context}. {parseFailure.Details}");
         }
-        else if (SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { IsExpectedDeviceCondition: true } diskFull)
+        else if (SdCardFailureClassifier.ClassifyLocalStorageFault(ex) is { IsExpectedDeviceCondition: true })
         {
-            _logger.Warning(ex, $"{context}. {diskFull.Guidance}");
+            // Not the guidance for the user: it names a computer, and this code runs on a phone too.
+            _logger.Warning(ex, $"{context}. The local storage is full.");
         }
         else
         {
@@ -909,6 +944,9 @@ public sealed class SdCardImportResult
     /// </summary>
     // @port: Daqifi.Desktop.Loggers.SdCardImportResult.Session
     public required LoggingSession Session { get; init; }
+
+    /// <summary>The incomplete imports of the same log that this import removed from the database (#1209).</summary>
+    public IReadOnlyList<LoggingSession> ReplacedSessions { get; init; } = [];
 
     /// <summary>
     /// How many samples the import wrote. Downstream addition.

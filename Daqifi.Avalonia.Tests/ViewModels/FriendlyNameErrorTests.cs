@@ -170,6 +170,26 @@ public class FriendlyNameErrorTests
         Assert.True(shell.HasFriendlyNameError);
     }
 
+    /// <summary>
+    /// "Name saved" belongs to the device that was written. It stays for three seconds, so a drawer
+    /// opened on another device in that time showed it under a name nobody had saved.
+    /// </summary>
+    [Fact]
+    public async Task Opening_another_device_after_a_save_shows_no_name_saved()
+    {
+        var (shell, device) = DrawerOpenOnADevice();
+        using var pane = new DevicesPaneViewModel(shell);
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+        shell.PendingFriendlyName = "Rig A";
+        await shell.SetFriendlyName();
+        Assert.True(shell.FriendlyNameApplied);
+
+        pane.CloseSettingsCommand.Execute(null);
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(new RecordingStreamingDevice("SN-OTHER")));
+
+        Assert.False(shell.FriendlyNameApplied);
+    }
+
     /// <summary>A name the device reports is not judged as user input: seeding the box must not
     /// raise an error even when the stored name is one the rule would refuse.</summary>
     [Fact]

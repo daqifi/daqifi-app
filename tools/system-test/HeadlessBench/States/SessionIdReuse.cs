@@ -174,9 +174,7 @@ internal static partial class HeadlessBench
         LoggingSession? replacement = null;
         var replaced = ClickRowDelete(main, shell, gammaRow, whileConfirmOpen: () =>
         {
-            ExecuteSql($"DELETE FROM Samples WHERE LoggingSessionID = {gamma?.ID}; " +
-                       $"DELETE FROM SessionDeviceMetadata WHERE LoggingSessionID = {gamma?.ID}; " +
-                       $"DELETE FROM Sessions WHERE ID = {gamma?.ID};");
+            DeleteStoredSession(gamma?.ID);
             replacement = ImportLog(shell, logs, "independent_writer", addToList: false);
         });
         PumpFor(TimeSpan.FromMilliseconds(300));

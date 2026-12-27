@@ -93,6 +93,18 @@ public sealed class SdCardImportReportTests : IDisposable
     }
 
     [Fact]
+    public void An_export_that_failed_on_the_phone_names_the_phone()
+    {
+        var outcome = SdCardImportReport.DescribeCsvExport(
+            "a.bin", "a.csv", written: false, Result("not finished"), onPhone: true);
+
+        Assert.Equal(
+            "Could not export a.bin. Its samples were read, but this phone could not finish processing them, " +
+            "so no CSV was written. Make sure that the phone has free storage space, then try again.",
+            outcome.Message);
+    }
+
+    [Fact]
     public void An_import_that_failed_says()
     {
         var outcome = SdCardImportReport.DescribeImportFailure("a.bin", Failure);

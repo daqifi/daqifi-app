@@ -3,6 +3,7 @@
 // the four profile methods; this type exists to hold that file handling in ONE place where it
 // can be made recoverable and tested against a throwaway path.
 
+using System.Globalization;
 using System.IO;
 using System.Xml;
 using System.Xml.Linq;
@@ -533,7 +534,8 @@ internal sealed class ProfileXmlStore
     /// </remarks>
     private bool Quarantine()
     {
-        if (AppDataFile.MoveAside(FilePath, $"{FilePath}.corrupt-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}") is not { } quarantinePath)
+        var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmssfff", CultureInfo.InvariantCulture);
+        if (AppDataFile.MoveAside(FilePath, $"{FilePath}.corrupt-{stamp}") is not { } quarantinePath)
         {
             return false;
         }

@@ -33,7 +33,7 @@ public sealed class FirstSampleWaitTests : IDisposable
     {
         Daqifi.Desktop.App.InitializeMobile();
         LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
-        _viewModel = new DaqifiViewModel(new NullDialogService()) { LoggingClock = _clock };
+        _viewModel = new DaqifiViewModel(new NullDialogService()) { LoggingClock = _clock, SdLogClock = _clock };
         _viewModel.DeclareDeviceLost = (device, _) => _declaredLost.Add(device);
         _plot = new LivePlotFeed(_viewModel);
         Connect(_device);
@@ -253,6 +253,42 @@ public sealed class FirstSampleWaitTests : IDisposable
         Seconds(20, _device);
 
         Assert.False(_viewModel.IsStreamStalled);
+    }
+
+    /// <summary>
+    /// A REC during a preview starts a device that connected during that preview. Its wait counts
+    /// from REC, not from its connect.
+    /// </summary>
+    [Fact]
+    public void A_device_that_rec_starts_during_a_preview_gets_the_warning_only_after_its_own_wait()
+    {
+        _viewModel.ToggleStreamCommand.Execute(null);
+        SampleFrom(_device);
+        Connect(_second);
+        var channel = new FakeChannel("AI0", _second.DeviceSerialNo);
+        _second.DataChannels.Add(channel);
+        LoggingManager.Instance.Subscribe(channel);
+        try
+        {
+            Seconds(20, _device);
+            _viewModel.IsRecording = true;
+            Assert.Contains("InitializeStreaming", _second.Commands);
+
+            Seconds(5, _device);
+            Assert.False(_viewModel.IsStreamStalled);
+
+            Seconds(1, _device);
+            Assert.Equal(
+                $"Waiting for the first data from {DeviceLabels.For(_second)}. Check the USB cable.",
+                _viewModel.StreamStallMessage);
+
+            Seconds(1, _device, _second);
+            Assert.False(_viewModel.IsStreamStalled);
+        }
+        finally
+        {
+            LoggingManager.Instance.Unsubscribe(channel);
+        }
     }
 
     [Fact]

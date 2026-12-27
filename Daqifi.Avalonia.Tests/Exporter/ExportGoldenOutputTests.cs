@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Daqifi.Core.Export;
 using Daqifi.Desktop.Channel;
@@ -71,12 +72,34 @@ public sealed class ExportGoldenOutputTests : IDisposable
     }
 
     /// <summary>
+    /// The import, older versions of the app and scripts read a decimal point, so a system with a
+    /// decimal comma does not change the numbers, with a semicolon either. The tip of the SEMICOLON
+    /// setting says so.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(3)]
+    public async Task A_system_with_a_decimal_comma_and_a_semicolon_delimiter_still_gets_decimal_points(int? averageWindow)
+    {
+        var culture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+        try
+        {
+            var lines = Encoding.UTF8.GetString(await ExportAsync(true, averageWindow, ';')).Split('\n');
+
+            Assert.Contains(";20.", lines[1], StringComparison.Ordinal);
+            Assert.All(lines[1..], line => Assert.DoesNotContain(',', line));
+        }
+        finally { CultureInfo.CurrentCulture = culture; }
+    }
+
+    /// <summary>
     /// Runs the export the way <see cref="OptimizedLoggingSessionExporter"/> does, but with a fixed
     /// comma delimiter rather than the user's setting, so the bytes cannot depend on a global that
     /// another test may change. A progress sink is passed so the sample count is asked for, as it is
     /// in the app.
     /// </summary>
-    private async Task<byte[]> ExportAsync(bool relativeTime, int? averageWindow)
+    private async Task<byte[]> ExportAsync(bool relativeTime, int? averageWindow, char delimiter = ',')
     {
         var source = new LoggingSessionSampleSource(new LoggingSession { ID = SessionId }, _contexts);
         using var buffer = new MemoryStream();
@@ -84,7 +107,7 @@ public sealed class ExportGoldenOutputTests : IDisposable
         {
             await new CsvExporter().ExportAsync(source, writer, new CsvExportOptions
             {
-                Delimiter = ',',
+                Delimiter = delimiter,
                 UseRelativeTime = relativeTime,
                 AverageWindow = averageWindow,
                 // Core 2.1.0 writes each absolute time with its UTC offset, in this zone (or the

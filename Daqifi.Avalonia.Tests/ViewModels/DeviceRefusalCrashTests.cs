@@ -76,9 +76,10 @@ public class DeviceRefusalCrashTests : IDisposable
 
     public void Dispose()
     {
-        // LoggingManager is a process-wide singleton, so a test that leaves a session open would
-        // hand it to the next one.
+        // LoggingManager is a process-wide singleton, so a test that leaves a session open, or the
+        // SD card mode, would hand it to the next one.
         try { LoggingManager.Instance.Active = false; } catch { /* best-effort cleanup */ }
+        LoggingManager.Instance.CurrentMode = Daqifi.Desktop.Models.LoggingMode.Stream;
         GC.SuppressFinalize(this);
     }
 

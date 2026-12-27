@@ -264,6 +264,23 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
     }
 
     /// <summary>
+    /// The first part of the recording opens and the read of the rest fails, for example on a damaged
+    /// database. The plot must not say "Loading full dataset..." for ever, and must say what it shows.
+    /// </summary>
+    [Fact]
+    public void A_recording_whose_rest_cannot_be_read_says_that_the_plot_has_only_its_start()
+    {
+        DatabaseLogger? opened = null;
+        using var logger = opened = new DatabaseLogger(
+            new FailingContexts(session.Database, () => opened?.IsSessionOpen == true));
+
+        logger.DisplayLoggingSession(Stored(session.Database));
+
+        Assert.True(logger.HasSessionData);
+        Assert.Equal("\nOnly the start of this session could be read. Open it again.", logger.PlotModel.Subtitle);
+    }
+
+    /// <summary>
     /// Another window deletes the recording and stores a new one at its ID (#1385) while the app reads every
     /// sample: before the read opens its first connection, its second one, and the one that looks for it.
     /// </summary>
@@ -549,6 +566,13 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
 
         // A test that failed can have a read that still waits.
         public void Dispose() => _letGo.Set();
+    }
+
+    /// <summary>A database that cannot be read while <paramref name="fails"/> is true.</summary>
+    private sealed class FailingContexts(string path, Func<bool> fails) : IDbContextFactory<LoggingContext>
+    {
+        public LoggingContext CreateDbContext() =>
+            fails() ? throw new IOException("The disk could not be read.") : TestDatabase.Contexts(path).CreateDbContext();
     }
 
     private static List<DataPoint> Points(PlotModel model, (string, string) channel) =>

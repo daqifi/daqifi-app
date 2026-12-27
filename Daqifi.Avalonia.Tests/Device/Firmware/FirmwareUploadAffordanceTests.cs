@@ -249,12 +249,13 @@ public class FirmwareUploadAffordanceTests : IDisposable
 
     #region Helpers
     /// <summary>A USB device whose Core side is not connected, so the combined path stops at its guard.</summary>
-    private static SerialStreamingDevice UsbDevice() => new("COM-TEST-241");
+    private static SerialStreamingDevice UsbDevice() =>
+        new("COM-TEST-241") { DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1 };
 
     /// <summary>A USB device that reports a separately-flashable WINC module, so the WiFi flash is attempted.</summary>
     private static SerialStreamingDevice WincDevice()
     {
-        var device = new SerialStreamingDevice("COM-TEST-241-WINC");
+        var device = new SerialStreamingDevice("COM-TEST-241-WINC") { DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1 };
         device.Metadata = device.Metadata with { Capabilities = device.Metadata.Capabilities with { HasWincWifiModule = true } };
         return device;
     }

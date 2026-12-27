@@ -157,6 +157,22 @@ public sealed class MobileShellSeriesColorTests : IDisposable
         }
     }
 
+    /// <summary>The phone's Live Graph legend gives a small scaled value the decimals of the Channels tab.</summary>
+    [Fact]
+    public void A_small_scaled_value_does_not_read_zero_in_the_legend()
+    {
+        StartStreaming();
+        var channel = AnalogChannels()[0];
+        channel.ScaleExpression = "x / 10000";
+        channel.IsScalingActive = true;
+        channel.ActiveSample = new DataSample { Value = 2, TimestampTicks = 1 };
+        var plot = new LivePlot { Series = _shell.Series };
+        plot.CopySeries(plot.Series!);
+
+        Assert.Equal(" " + 0.0002.ToString("F6", System.Globalization.CultureInfo.CurrentCulture), plot.LegendReading(0));
+        Assert.Equal(" " + Daqifi.Desktop.ViewModels.ChannelValueFormatter.Format(channel), plot.LegendReading(0));
+    }
+
     private void StartStreaming()
     {
         _shell.StreamToggleCommand.Execute(null);

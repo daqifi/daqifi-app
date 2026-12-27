@@ -135,6 +135,17 @@ public sealed class QuitTimeLimitTests : IDisposable
     }
 
     [Fact]
+    public async Task A_shutdown_that_cannot_wait_does_not_wait_for_ever_for_samples()
+    {
+        AConnectedDevice("Nq1-FULL-SHUTDOWN");
+        _viewModel.QuitHasUnsavedSamples = () => true;
+
+        await Task.Run(_viewModel.Shutdown).WaitAsync(TimeSpan.FromSeconds(8));
+
+        Assert.Empty(ConnectionManager.Instance.ConnectedDevices);
+    }
+
+    [Fact]
     public async Task The_stop_reaches_the_device_before_its_port_closes()
     {
         // Not USB: over USB, Core starts a stream only after the board has answered that SD logging is

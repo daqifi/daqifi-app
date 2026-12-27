@@ -200,6 +200,35 @@ public sealed class KeepAwakeReleaseTests : IDisposable
         Assert.True(next);
     }
 
+    /// <summary>
+    /// On a phone, the head registers what keeps it awake. A stream did not call it: the keep-awake
+    /// was for Windows only, so the automatic screen lock of iOS suspended the app during a recording.
+    /// Two devices stream here, and the first one ends with a lost connection.
+    /// </summary>
+    [Fact]
+    public void Off_Windows_the_call_that_the_head_registered_holds_until_the_last_stream_ends()
+    {
+        var applied = new BlockingCollection<bool>();
+        Action<bool>? registered = null;
+        using var owner = KeepAwakeOwner.Create(isWindows: false, () => registered);
+        using var second = CoreDecodingHarness.Create(analogPorts: 1);
+        _harness.Device.KeepAwake = owner;
+        second.Device.KeepAwake = owner;
+        second.EnableAnalog(0);
+        registered = applied.Add;
+
+        _harness.Device.InitializeStreaming();
+        Assert.True(applied.TryTake(out var first, Timeout), "The stream did not reach the call of the head.");
+        Assert.True(first);
+
+        second.Device.InitializeStreaming();
+        _harness.Transport.Disconnect();
+        Assert.False(applied.TryTake(out _, TimeSpan.FromMilliseconds(300)), "One device still streams.");
+
+        second.Device.StopStreaming();
+        Assert.Equal([false], AppliedUntilCleared(applied));
+    }
+
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
 
     /// <summary>How long the drop gets to run, or to get to its wait, before the start goes on.</summary>
@@ -277,23 +306,5 @@ public sealed class KeepAwakeReleaseTests : IDisposable
             Paused.Dispose();
             Resume.Dispose();
         }
-    }
-
-    /// <summary>Counts the calls. Thread-safe, because Core reports a drop on its own thread.</summary>
-    private sealed class RecordingKeepAwake : IKeepAwake
-    {
-        private int _acquired;
-        private int _released;
-
-        public int Acquired => Volatile.Read(ref _acquired);
-
-        public int Released => Volatile.Read(ref _released);
-
-        /// <summary>Requests not yet released.</summary>
-        public int Held => Acquired - Released;
-
-        public void Acquire() => Interlocked.Increment(ref _acquired);
-
-        public void Release() => Interlocked.Increment(ref _released);
     }
 }

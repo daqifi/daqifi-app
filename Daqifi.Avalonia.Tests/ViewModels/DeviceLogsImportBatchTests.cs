@@ -385,6 +385,57 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
     }
 
     /// <summary>
+    /// An import took minutes and did not keep the computer awake, so a phone locked its screen and iOS
+    /// suspended the app. It holds one request until the import ends, however it ends, and none
+    /// while the outcome waits for the user.
+    /// </summary>
+    [Theory]
+    [InlineData("complete", false)]
+    [InlineData("complete", true)]
+    [InlineData("failure", false)]
+    [InlineData("failure", true)]
+    [InlineData("connection lost", false)]
+    [InlineData("connection lost", true)]
+    [InlineData("cancel", false)]
+    [InlineData("cancel", true)]
+    public async Task An_import_keeps_the_computer_awake_until_it_ends(string end, bool all)
+    {
+        var (vm, device, importer) = await PaneWithThreeFiles();
+        var keepAwake = new RecordingKeepAwake();
+        vm.KeepAwake = keepAwake;
+        var during = new List<int>();
+        var behindDialog = new List<int>();
+        _dialogs.OnShow = () => behindDialog.Add(keepAwake.Held);
+        importer.OnImport = _ =>
+        {
+            during.Add(keepAwake.Held);
+            if (end == "connection lost") { device.IsConnected = false; }
+        };
+        if (end == "failure") { importer.Failures[FileA] = new SdCardNotPresentException(rawDeviceResponse: []); }
+        if (end == "connection lost")
+        {
+            importer.Failures[FileA] = new SdCardTransferStalledException(
+                FileA, bytesReceived: 0, SdCardTransferStallReason.TransportClosed, TimeSpan.FromSeconds(1));
+        }
+
+        if (end == "cancel") { importer.StallsOn = FileA; }
+
+        var import = all ? vm.ImportAllFilesCommand.ExecuteAsync(null) : vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+        if (end == "cancel")
+        {
+            await importer.Stalled.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            vm.CancelBusyOperationCommand.Execute(null);
+        }
+
+        await import.WaitAsync(HangGuard);
+
+        Assert.NotEmpty(during);
+        Assert.All(during, held => Assert.Equal(1, held));
+        Assert.All(behindDialog, held => Assert.Equal(0, held));
+        Assert.Equal(0, keepAwake.Held);
+    }
+
+    /// <summary>
     /// After a cancel the pane is usable: the next import gets a token that is not cancelled, so
     /// it runs to its end.
     /// </summary>

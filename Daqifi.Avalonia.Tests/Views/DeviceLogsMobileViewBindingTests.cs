@@ -192,4 +192,16 @@ public class DeviceLogsMobileViewBindingTests
     private static XElement ById(string automationId) =>
         Assert.Single(XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants(),
             e => e.Attribute("AutomationProperties.AutomationId")?.Value == automationId);
+
+    /// <summary>#1286: the mark is hidden for a log that is not imported, so its row looks as before.</summary>
+    [Fact]
+    public void The_imported_mark_shows_only_on_an_imported_log()
+    {
+        var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
+        var text = Assert.Single(root.Descendants(), e =>
+            e.Attribute("AutomationProperties.AutomationId")?.Value == "SdCardFileImportedChip");
+
+        Assert.Equal("IMPORTED", text.Attribute("Text")?.Value);
+        Assert.Equal("{Binding IsImported}", text.Parent!.Attribute("IsVisible")?.Value);
+    }
 }

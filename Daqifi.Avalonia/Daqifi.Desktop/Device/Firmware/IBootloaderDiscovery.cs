@@ -16,6 +16,10 @@ public interface IBootloaderDiscovery
     /// <summary>Raised once per discovery cycle for every matching HID bootloader currently present.</summary>
     event EventHandler<BootloaderDiscoveredEventArgs>? BootloaderDiscovered;
 
+    /// <summary>Raised when a bootloader is not there any more, with its HID device path.</summary>
+    // Downstream-only: no upstream counterpart.
+    event EventHandler<string>? BootloaderLost;
+
     /// <summary>Starts (or resumes) the continuous discovery loop. Idempotent while running.</summary>
     // @port: Daqifi.Desktop.Device.Firmware.IBootloaderDiscovery.Start
     void Start();

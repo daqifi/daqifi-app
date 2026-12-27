@@ -53,7 +53,11 @@ public class FirmwareUpdateCancellationTests : IDisposable
             _logger,
             _dataDirectory,
             wifiUpdateModeSettleDelay: TimeSpan.Zero,
-            canFlashWifiModule: true);
+            canFlashWifiModule: true)
+        {
+            // The devices here answer nothing, so the real question would wait.
+            AskOtherProgramUse = (_, _) => Task.FromResult(Daqifi.Desktop.Device.OtherProgramUse.None),
+        };
 
     public void Dispose()
     {
@@ -194,7 +198,11 @@ public class FirmwareUpdateCancellationTests : IDisposable
             canFlashWifiModule: true,
             readPostRestartVersion: (_, _) => Task.FromResult<string?>(null),
             // The WiFi-settings read after the write (issue #642) waits and asks for a reply too.
-            readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null));
+            readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null))
+        {
+            // The devices here answer nothing, so the real question would wait.
+            AskOtherProgramUse = (_, _) => Task.FromResult(Daqifi.Desktop.Device.OtherProgramUse.None),
+        };
         using var harness = ConnectedWincDevice();
         _host.SelectedDevice = harness.Device;
         _host.ParkOnQuiesce = false;
@@ -237,7 +245,7 @@ public class FirmwareUpdateCancellationTests : IDisposable
         var transport = new Daqifi.Avalonia.Tests.Device.CapturingTransport();
         var core = new TestCoreDevice("core", transport, NullLogger.Instance);
         core.Connect();
-        var device = new SerialStreamingDevice("COM-TEST-409", core);
+        var device = new SerialStreamingDevice("COM-TEST-409", core) { DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1 };
         device.Metadata = device.Metadata with { Capabilities = device.Metadata.Capabilities with { HasWincWifiModule = true } };
         return new WireHarness(transport, core, device);
     }
@@ -267,7 +275,7 @@ public class FirmwareUpdateCancellationTests : IDisposable
     /// </summary>
     private static SerialStreamingDevice WincDevice()
     {
-        var device = new SerialStreamingDevice("COM-TEST-234");
+        var device = new SerialStreamingDevice("COM-TEST-234") { DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1 };
         device.Metadata = device.Metadata with { Capabilities = device.Metadata.Capabilities with { HasWincWifiModule = true } };
         return device;
     }

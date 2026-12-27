@@ -17,6 +17,8 @@ public class LoggingSession : ObservableObject
     private long? _sampleCount;
     private TimeSpan? _duration;
     private SessionStatus _status = SessionStatus.Complete;
+    private long? _gapCount;
+    private double? _missingSeconds;
     #endregion
 
     #region Properties
@@ -26,6 +28,22 @@ public class LoggingSession : ObservableObject
 
     // @port: Daqifi.Desktop.Logger.LoggingSession.SessionStart
     public DateTime SessionStart { get; set; }
+
+    /// <summary>
+    /// How much the clock that wrote the times of this session is ahead of UTC, at its start. The times are clock
+    /// readings with no zone, so without this nobody can say at which instant a sample was taken when the zone of the
+    /// computer is another one now, or was in the hour that comes two times in autumn. Null when it is not known: a
+    /// session of an earlier version, or a log or a file that does not say it. Downstream addition.
+    /// </summary>
+    public int? UtcOffsetMinutes { get; set; }
+
+    /// <summary>
+    /// <paramref name="offset"/> for <see cref="UtcOffsetMinutes"/>. Null when no file can have it: an offset has whole
+    /// minutes, and is not more than 14 hours.
+    /// </summary>
+    internal static int? ToOffsetMinutes(TimeSpan? offset) =>
+        offset is { } known && known.Ticks % TimeSpan.TicksPerMinute == 0 && known.Duration() <= TimeSpan.FromHours(14)
+            ? (int)known.TotalMinutes : null;
 
     /// <summary>
     /// Total number of samples persisted for this session, populated when the
@@ -106,6 +124,83 @@ public class LoggingSession : ObservableObject
     public bool AnalogValuesAreRawCounts { get; set; }
 
     /// <summary>
+    /// How many times a device's stream had a gap during this recording: a time with no frame, so its samples are
+    /// missing (#662). Null when nobody counted them: an SD card import, a recording of an earlier version, or one
+    /// whose app ended before it was saved. Downstream addition.
+    /// </summary>
+    public long? GapCount
+    {
+        get => _gapCount;
+        set
+        {
+            if (SetProperty(ref _gapCount, value)) { OnGapsChanged(); }
+        }
+    }
+
+    /// <summary>
+    /// The path on the SD card of the log that this session was imported from. Null for a recording, for an
+    /// import of a file on this computer, for a log whose name does not say when it was made (a later log can
+    /// have the same name), and for an import by an earlier version. Downstream addition (#1209).
+    /// </summary>
+    public string? SourceLogPath { get; set; }
+
+    /// <summary>
+    /// How many bytes that log had when it was imported. The log on the card can have got more since then, or be another one
+    /// with the same name. Null when <see cref="SourceLogPath"/> is, or for an import before this was kept. Downstream addition (#1286).
+    /// </summary>
+    public long? SourceLogBytes { get; set; }
+
+    /// <summary>The serial number of the device whose SD card <see cref="SourceLogPath"/> is on. Downstream addition (#1209).</summary>
+    public string? SourceDeviceSerial { get; set; }
+
+    /// <summary>The length of the gaps of <see cref="GapCount"/> together, of all devices. Downstream addition (#662).</summary>
+    public double? MissingSeconds
+    {
+        get => _missingSeconds;
+        set
+        {
+            if (SetProperty(ref _missingSeconds, value)) { OnGapsChanged(); }
+        }
+    }
+
+    private void OnGapsChanged()
+    {
+        OnPropertyChanged(nameof(HasGaps));
+        OnPropertyChanged(nameof(GapsTooltip));
+        OnPropertyChanged(nameof(AccessibilitySummary));
+    }
+
+    /// <summary>True when the row shows the GAPS chip. Downstream addition (#662).</summary>
+    [NotMapped]
+    public bool HasGaps => GapCount > 0;
+
+    /// <summary>What the GAPS chip says on hover. Empty when no gap is known. Downstream addition (#662).</summary>
+    [NotMapped]
+    public string GapsTooltip => HasGaps
+        ? $"Samples are missing from this recording: {DescribeGaps(GapCount!.Value, MissingSeconds)}."
+        : string.Empty;
+
+    /// <summary><c>1 gap of approximately 13 ms</c>, <c>356 gaps, approximately 21 s in all</c>.</summary>
+    internal static string DescribeGaps(long gaps, double? seconds)
+    {
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        var length = seconds switch
+        {
+            null or <= 0 => null,
+            < 1 => Math.Max(1, Math.Round(seconds.Value * 1000)).ToString("N0", culture) + " ms",
+            < 10 => seconds.Value.ToString("0.0", culture) + " s",
+            _ => seconds.Value.ToString("N0", culture) + " s",
+        };
+        return (gaps == 1, length) switch
+        {
+            (true, null) => "1 gap",
+            (true, _) => $"1 gap of approximately {length}",
+            (false, null) => gaps.ToString("N0", culture) + " gaps",
+            (false, _) => $"{gaps.ToString("N0", culture)} gaps, approximately {length} in all",
+        };
+    }
+
+    /// <summary>
     /// True when this row came from an import that did not finish, so what it holds is a prefix of
     /// the log rather than the whole of it. Downstream addition: the session-list rows on both
     /// heads show a chip on this, which is the difference between "your import failed" and "your
@@ -121,8 +216,12 @@ public class LoggingSession : ObservableObject
     [NotMapped]
     public string IncompleteImportTooltip => IsIncompleteImport
         ? "This session came from an SD card import that did not finish, so it holds only the part "
-          + "of the log that had been read when the import stopped. A new import of the file "
-          + "adds a complete session and does not remove this one, so delete this one after it."
+          + "of the log that had been read when the import stopped. "
+          + (SourceLogPath is null
+              ? "A new import of the file adds another session and does not remove this one. "
+              : "You can import the same log from the SD card again. A complete import replaces this session only when it has "
+                + "every reading of this one. ")
+          + "If both sessions stay, compare them before you delete one."
         : string.Empty;
 
     // @port: Daqifi.Desktop.Logger.LoggingSession.DataSamples
@@ -386,6 +485,12 @@ public class LoggingSession : ObservableObject
             if (IsIncompleteImport)
             {
                 parts.Add("incomplete import");
+            }
+
+            // The same for the GAPS chip (#662).
+            if (HasGaps)
+            {
+                parts.Add(DescribeGaps(GapCount!.Value, MissingSeconds));
             }
 
             return string.Join(", ", parts);

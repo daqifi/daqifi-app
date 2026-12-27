@@ -220,6 +220,33 @@ public sealed class DaqifiSettingsTests : IDisposable
     }
 
     /// <summary>
+    /// The file also holds what the user set for each channel, the sample rate of each device, the
+    /// recent WiFi devices and the choice about beta updates. The notice named only the delimiter, so
+    /// nothing said why a scaled channel showed raw volts or why beta updates stopped.
+    /// </summary>
+    [Fact]
+    public void The_recovery_notice_names_every_setting_that_is_gone()
+    {
+        var saved = new ChannelUserSettings("Temp probe", "x * 100", IsScalingActive: true, Color: "#ff7b1fa2");
+        var before = NewSettings();
+        before.RememberChannelSettings("SN-1", Daqifi.Core.Channel.ChannelType.Analog, 0, saved);
+        before.RememberRecentWifiDevice(new RecentWifiDevice("SN-1", "Lab", "192.0.2.10", 9760, DateTime.UtcNow));
+        before.ReceiveBetaUpdates = true;
+        Assert.Equal(saved, NewSettings().RememberedChannelSettings("SN-1", Daqifi.Core.Channel.ChannelType.Analog, 0));
+        File.WriteAllText(SettingsPath, File.ReadAllText(SettingsPath)[..^5]);
+
+        var settings = NewSettings();
+
+        Assert.Null(settings.RememberedChannelSettings("SN-1", Daqifi.Core.Channel.ChannelType.Analog, 0));
+        Assert.Empty(settings.RecentWifiDevices);
+        Assert.Null(settings.ReceiveBetaUpdates);
+        const string gone = "The channel names, scaling, colors and sample rates you set are gone. " +
+            "So are the recent WiFi devices and any choice about beta updates. The CSV delimiter ";
+        Assert.Contains(gone, settings.TakeQuarantineNotice());
+        Assert.Contains(gone, DaqifiSettings.DescribeQuarantineForUser("/data/x", replacementWritten: false));
+    }
+
+    /// <summary>
     /// A launch that found nothing wrong has nothing to say, so the pane shows nothing.
     /// </summary>
     [Fact]
@@ -277,5 +304,50 @@ public sealed class DaqifiSettingsTests : IDisposable
         Assert.Equal(0, new FileInfo(SettingsPath + ".lock").Length);
         Assert.Equal(";", StoredDelimiter(SettingsPath));
         Assert.Equal(";", NewSettings().CsvDelimiter);
+    }
+
+    /// <summary>
+    /// The app must not change old recordings before the user says so: off in a new file and in a file that does not
+    /// name it, and a save of another setting must not turn it off again.
+    /// </summary>
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("false", false)]
+    [InlineData("on", false)]
+    [InlineData("true", true)]
+    public void The_conversion_of_old_recordings_is_off_until_the_file_turns_it_on(string? stored, bool expected)
+    {
+        Assert.False(NewSettings().ConvertOldRecordings);
+        var xml = XElement.Load(SettingsPath);
+        xml.Add(new XElement("CompactRecordings", "true")); // alone, it changes no recording that is there
+        if (stored != null) { xml.Add(new XElement("ConvertOldRecordings", stored)); }
+        xml.Save(SettingsPath);
+
+        var settings = NewSettings();
+        Assert.Equal(expected, settings.ConvertOldRecordings);
+        settings.CsvDelimiter = ";";
+        Assert.Equal(expected, NewSettings().ConvertOldRecordings);
+    }
+
+    /// <summary>
+    /// The compact format of recordings is a trial: off in a new file and in a file that does not name it, and a
+    /// save of another setting must not turn it off again.
+    /// </summary>
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("false", false)]
+    [InlineData("on", false)]
+    [InlineData("true", true)]
+    public void Compact_recordings_are_off_until_the_file_turns_them_on(string? stored, bool expected)
+    {
+        Assert.False(NewSettings().CompactRecordings);
+        var xml = XElement.Load(SettingsPath);
+        if (stored != null) { xml.Add(new XElement("CompactRecordings", stored)); }
+        xml.Save(SettingsPath);
+
+        var settings = NewSettings();
+        Assert.Equal(expected, settings.CompactRecordings);
+        settings.CsvDelimiter = ";";
+        Assert.Equal(expected, NewSettings().CompactRecordings);
     }
 }

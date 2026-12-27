@@ -235,6 +235,47 @@ public sealed class LoggingRunTests : IDisposable
         Assert.Equal(inPreview, _shell.IsPreviewing);
     }
 
+    /// <summary>
+    /// A log to the SD card saves no samples on this computer, so a full disk here does not refuse
+    /// it, and nothing watches the disk while it runs.
+    /// </summary>
+    [Theory]
+    [InlineData(DiskSpaceLevel.Ok, false)]
+    [InlineData(DiskSpaceLevel.Critical, false)]
+    [InlineData(DiskSpaceLevel.Critical, true)]
+    public void ALogToTheSdCard_DoesNotDependOnTheDisk(DiskSpaceLevel level, bool throughTheSetter)
+    {
+        var monitor = Disk(level);
+        _shell.SelectedLoggingMode = "Log to Device";
+        _device.Commands.Clear();
+
+        if (throughTheSetter) { _shell.IsLogging = true; } else { _shell.IsRecording = true; }
+
+        Assert.Equal(["StartSdCardLogging"], _device.Commands);
+        Assert.Empty(monitor.StartCalls);
+    }
+
+    /// <summary>
+    /// A board can still write a log to its card from before it connected, while the app is in Stream
+    /// to App. The run then saves the samples of the other board here, so the disk counts.
+    /// </summary>
+    [Theory]
+    [InlineData(DiskSpaceLevel.Critical, false)]
+    [InlineData(DiskSpaceLevel.Ok, true)]
+    public void ARunToTheApp_DependsOnTheDisk_WhenAnotherBoardLogsToItsCard(DiskSpaceLevel level, bool starts)
+    {
+        var monitor = Disk(level);
+        var other = new RecordingStreamingDevice("Nq1-CARD");
+        other.StartSdCardLogging();
+        _shell.ConnectedDevices.Add(other);
+        _device.Commands.Clear();
+
+        _shell.IsLogging = true;
+
+        Assert.Equal(starts, _device.Commands.Contains("InitializeStreaming"));
+        Assert.Equal(starts ? 1 : 0, monitor.StartCalls.Count);
+    }
+
     /// <summary>A start that every device refuses records nothing, so nothing watches the disk.</summary>
     [Fact]
     public void ARefusedStart_StopsTheDiskMonitor()

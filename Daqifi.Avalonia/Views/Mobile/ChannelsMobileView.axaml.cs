@@ -6,9 +6,14 @@
 using System;
 using System.ComponentModel;
 using System.Linq;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Platform;
 using Avalonia.Controls.Primitives;
+using Avalonia.Data;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -20,6 +25,7 @@ namespace Daqifi.Avalonia.Views.Mobile;
 public partial class ChannelsMobileView : UserControl
 {
     private ChannelsPaneViewModel? _vm;
+    private IInputPane? _inputPane;
 
     public ChannelsMobileView()
     {
@@ -32,6 +38,57 @@ public partial class ChannelsMobileView : UserControl
         SizeChanged += (_, _) => UpdateTileColumns();
         DataContextChanged += (_, _) => HookViewModel();
         HookViewModel();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        _inputPane = TopLevel.GetTopLevel(this)?.InputPane;
+        if (_inputPane is not null) { _inputPane.StateChanged += OnInputPaneStateChanged; }
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        if (_inputPane is not null) { _inputPane.StateChanged -= OnInputPaneStateChanged; }
+        _inputPane = null;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    /// <summary>
+    /// The Done key in the PWM frequency box. The box writes its number when it loses the focus, and
+    /// Done alone closes the keyboard but leaves the focus in the box.
+    /// </summary>
+    private void OnPwmFrequencyKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) { return; }
+        e.Handled = true;
+        TopLevel.GetTopLevel(this)?.FocusManager?.Focus(null);
+    }
+
+    private void OnPwmFrequencyLostFocus(object? sender, RoutedEventArgs e) => EndPwmFrequencyEdit();
+
+    /// <summary>
+    /// Writes the frequency that the user typed, and shows the one that applies. The box goes back from
+    /// a text that is not a number of whole hertz, for example "50,000", and from a number past the
+    /// limit. It must be told: a binding ignores an announcement of the value that it already had.
+    /// </summary>
+    private void EndPwmFrequencyEdit()
+    {
+        if (BindingOperations.GetBindingExpressionBase(PwmFrequencyBox, TextBox.TextProperty) is not { } binding) { return; }
+        binding.UpdateSource();
+        binding.UpdateTarget();
+    }
+
+    /// <summary>
+    /// The Back key of Android closes the keyboard and leaves the focus in the box, so the frequency
+    /// that the user typed is written here.
+    /// </summary>
+    private void OnInputPaneStateChanged(object? sender, InputPaneStateEventArgs e)
+    {
+        if (e.NewState == InputPaneState.Closed && PwmFrequencyBox.IsFocused)
+        {
+            EndPwmFrequencyEdit();
+        }
     }
 
     private void HookViewModel()

@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!--#POLICY-->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:,">
+<title><!--#TITLE--></title>
+<!--#STYLE-->
+</head>
+<body>
+<main id="app" hidden>
+  <header>
+    <h1 id="title" dir="auto"></h1>
+    <p id="meta"></p>
+  </header>
+  <div id="notice" role="alert" hidden></div>
+  <div class="tools" role="toolbar" aria-label="View">
+    <span class="set">
+      <button type="button" id="whole">Whole recording</button>
+      <button type="button" id="in" aria-label="Zoom in" title="Zoom in (+)">+</button>
+      <button type="button" id="out" aria-label="Zoom out" title="Zoom out (−)">−</button>
+      <button type="button" id="left" aria-label="Earlier" title="Earlier (Shift ←)">◀</button>
+      <button type="button" id="right" aria-label="Later" title="Later (Shift →)">▶</button>
+    </span>
+    <span class="set">
+      <button type="button" id="lanes" aria-pressed="false" title="One lane for each channel">Separate</button>
+      <button type="button" id="fit" aria-pressed="true" title="The height follows the part on the screen">Fit height</button>
+      <button type="button" id="measure" aria-pressed="false" title="Two cursors, A and B">Measure</button>
+      <button type="button" id="gap" title="Go to the next gap in the readings">Next gap</button>
+    </span>
+    <label class="set">Time
+      <select id="clock">
+        <option value="recorded">Clock of the recording</option>
+        <option value="local">Your clock</option>
+        <option value="elapsed">Since the start</option>
+      </select>
+    </label>
+    <button type="button" id="save">Save CSV…</button>
+  </div>
+  <div class="view">
+    <div class="plots">
+      <canvas id="plot" tabindex="0" role="application" aria-label="Graph of the recording" aria-describedby="keys"></canvas>
+      <canvas id="map" aria-hidden="true"></canvas>
+      <p id="keys"><span class="touch">Drag to move, pinch to zoom, tap to read values.</span><span class="mouse">Drag to move, turn the wheel to zoom.</span> Keys: ← → cursor, Shift ← → move, + − zoom, 0 whole recording, A and B set the two cursors.</p>
+      <p id="spoken" class="unseen" role="status"></p>
+    </div>
+    <div class="values" tabindex="0" role="region" aria-label="Channels and values">
+      <p id="times"></p>
+      <table>
+        <thead><tr id="heads"></tr></thead>
+        <tbody id="channels"></tbody>
+      </table>
+      <p class="set"><button type="button" id="all">All channels</button> <button type="button" id="none">No channels</button></p>
+    </div>
+  </div>
+  <dialog id="saving" aria-labelledby="savehead">
+    <form method="dialog">
+      <h2 id="savehead">Save as CSV</h2>
+      <fieldset>
+        <legend>Time</legend>
+        <label><input type="radio" name="range" value="all" checked> The whole recording</label>
+        <label><input type="radio" name="range" value="view"> The part on the screen</label>
+        <label><input type="radio" name="range" value="cursors"> From cursor A to cursor B</label>
+      </fieldset>
+      <label><input type="checkbox" id="onlyshown"> Only the channels that are on</label>
+      <p id="savesize"></p>
+      <progress id="savebar" max="1" value="0" hidden aria-label="Progress of the CSV file"></progress>
+      <p class="set end"><button type="button" id="savestop">Cancel</button> <button type="button" id="savego" class="main">Save</button></p>
+    </form>
+  </dialog>
+</main>
+<section id="plain">
+  <h1 id="plainhead" dir="auto"><!--#TITLE--></h1>
+  <p id="why"><strong>This file is a recording from the DAQiFi app.</strong> It has its own viewer, which needs JavaScript. If you see only this text, open the file in a browser: save it to your computer or phone first, then open it with Chrome, Edge, Safari or Firefox. If you did that, JavaScript is off for this file, or the file is not complete. Ask the sender for it again.</p>
+  <h2>Facts</h2>
+  <dl>
+<!--#FACTS-->  </dl>
+  <figure><!--#PICTURE--></figure>
+  <div class="scroll"><table>
+    <thead><tr><th scope="col">Channel</th><th scope="col">Unit</th><th scope="col">Min</th><th scope="col">Max</th><th scope="col">Mean</th><th scope="col">Samples</th></tr></thead>
+    <tbody>
+<!--#TABLE-->    </tbody>
+  </table></div>
+  <p>The numbers here have 6 digits. The CSV file from this page has each value exactly as it was recorded. This file loads nothing from the internet and sends nothing.</p>
+</section>
+<!--#OVERVIEW-->
+<!--#SCRIPT-->
+<!--#PARTS--><script type="text/plain" id="end">end</script>
+</body>
+</html>

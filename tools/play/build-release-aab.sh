@@ -25,6 +25,23 @@ PROJ="Daqifi.Avalonia.Android/Daqifi.Avalonia.Android.csproj"
 [[ -f "$PWFILE"   ]] || { echo "No password file at $PWFILE" >&2; exit 1; }
 [[ -d "$SDK"      ]] || { echo "No Android SDK at $SDK" >&2; exit 1; }
 
+# Refuse a tree that is not the commit. The last line names HEAD as the code of this bundle, and
+# tools/play/README.md records that against the versionCode. With changes in the tree that record is
+# wrong, and nothing on Play shows it. New files count only where the build reads them. Called
+# again after the build, because an unlocked restore can write the lock files.
+require_committed_tree() {
+  local changes
+  changes=$(git status --porcelain --untracked-files=no; git ls-files --others --exclude-standard -- \
+    'Daqifi.Avalonia*' third_party 'Directory.*' 'nuget.config')
+  if [[ -n "$changes" ]]; then
+    echo "REFUSING: $1" >&2
+    printf '%s\n' "$changes" >&2
+    echo "Commit or remove these changes and run the script again." >&2
+    exit 1
+  fi
+}
+require_committed_tree "the working tree has changes that are in no commit."
+
 export DAQIFI_KEYSTORE_PASS
 DAQIFI_KEYSTORE_PASS="$(<"$PWFILE")"
 
@@ -38,6 +55,7 @@ trap 'rm -f "$STAMP"' EXIT
 "$DOTNET" build "$PROJ" -c Release \
   -p:AndroidSdkDirectory="$SDK" \
   -p:AndroidSigningKeyStore="$KEYSTORE"
+require_committed_tree "the build changed files, so the bundle does not match the commit."
 
 # Require EXACTLY one signed bundle. `find … | head -1` picks by filesystem traversal order,
 # so a stale artifact from an earlier build silently wins — and the thing selected here is what
