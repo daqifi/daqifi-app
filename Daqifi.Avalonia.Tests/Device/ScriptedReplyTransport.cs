@@ -43,7 +43,7 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
         $"DAQiFi,Nq1,7B,01-02;{(streamsTo is null ? 0 : 1)};{streamsTo ?? "0"};{(streamsTo is "2" or "3" ? 1 : 0)}";
 
     /// <summary>
-    /// A board that does not stream, has an empty error queue, and answers a status request with
+    /// A board that is on, does not stream, has an empty error queue, and answers a status request with
     /// <paramref name="status"/>, or does not answer it when <paramref name="status"/> is null.
     /// </summary>
     public static ScriptedReplyTransport Board(DaqifiOutMessage? status)
@@ -55,6 +55,7 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
             command == errorQuery ? Encoding.ASCII.GetBytes("0,\"No error\"\r\n")
             : IsConnectQuestion(command) ? Encoding.ASCII.GetBytes(ConnectAnswer(null) + "\r\n")
             : command == "SYSTem:StreamData?" ? Encoding.ASCII.GetBytes("0\r\n")
+            : command == "SYSTem:POWer:STATe?" ? Encoding.ASCII.GetBytes("1\r\n")
             : command == errorCountQuery ? Encoding.ASCII.GetBytes("0\r\n")
             : command == statusQuery && status != null ? Delimited(status)
             : null);

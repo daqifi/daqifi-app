@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Daqifi.Core.Channel;
@@ -138,8 +139,78 @@ public abstract partial class AbstractStreamingDevice
                 break;
         }
 
+        // Before the settings: the board can refuse them in standby.
+        WakeBoard(coreDevice);
         SetUpLiveStream(coreDevice);
     }
+
+    /// <summary>
+    /// Switches a board on that is in standby, and waits until it is on. The button of the board puts
+    /// it in standby, and over USB it stays connected. It takes the power-on at once, but it refuses
+    /// each start until it is awake, about 1 s later, and nothing tells the app.
+    /// </summary>
+    /// <remarks>
+    /// This never stops a start. With no clear answer, or when the board does not wake in time, the
+    /// start goes out as it did before, and the graph says so when no data comes. A board that is on
+    /// gets one question, which takes 0.3 s. This blocks the calling thread, as the rest of a start does.
+    /// </remarks>
+    /// <exception cref="DeviceNotConnectedException">The connection ended during the wait.</exception>
+    private void WakeBoard(CoreStreamingDevice coreDevice)
+    {
+        if (_missedAnswer) { return; }
+
+        var connectionEnd = _connectionEnd.Token;
+        try
+        {
+            // Task.Run for the same reason as in AskWhoStreams.
+            var isAwake = Task.Run(async () =>
+            {
+                if (await AskNumberAsync(coreDevice, PowerQuestion).ConfigureAwait(false) != Standby) { return true; }
+
+                AppLogger.Information($"DAQiFi device {DisplayIdentifier} is in standby; switching it on before the start.");
+                coreDevice.Send(ScpiMessageProducer.TurnDeviceOn);
+                var asked = Stopwatch.StartNew();
+                while (asked.Elapsed < WakeLimit)
+                {
+                    await Task.Delay(WakePollInterval, connectionEnd).ConfigureAwait(false);
+                    if (await AskNumberAsync(coreDevice, PowerQuestion).ConfigureAwait(false) != Standby) { return true; }
+                }
+
+                return false;
+            }).GetAwaiter().GetResult();
+            if (!isAwake)
+            {
+                AppLogger.Warning($"DAQiFi device {DisplayIdentifier} is still in standby {WakeLimit.TotalSeconds:0} s after the power-on.");
+            }
+        }
+        catch (Exception ex) when (!connectionEnd.IsCancellationRequested && coreDevice.IsConnected)
+        {
+            AppLogger.Warning(ex, $"DAQiFi device {DisplayIdentifier} could not be asked whether it is in standby.");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warning(ex, $"The connection of DAQiFi device {DisplayIdentifier} ended while it was asked whether it is in standby.");
+        }
+
+        if (connectionEnd.IsCancellationRequested || !coreDevice.IsConnected)
+        {
+            throw new DeviceNotConnectedException();
+        }
+    }
+
+    /// <summary>
+    /// The answer is 0 in standby, 1 when the board is on, and 2 when it is on with the supply for
+    /// sensors off. Firmware 3.4.3, 3.5.0 and 3.10.0 have it, also in standby.
+    /// </summary>
+    private static readonly ScpiMessage PowerQuestion = new("SYSTem:POWer:STATe?");
+
+    /// <summary>The answer to <see cref="PowerQuestion"/> of a board in standby.</summary>
+    private const int Standby = 0;
+
+    /// <summary>How long a start waits for a board to wake. It takes about 1 s (firmware 3.10.0).</summary>
+    private static readonly TimeSpan WakeLimit = TimeSpan.FromSeconds(4);
+
+    private static readonly TimeSpan WakePollInterval = TimeSpan.FromMilliseconds(100);
 
     /// <summary>
     /// Sends what a live stream needs again: the format, where the stream goes, and the channels that

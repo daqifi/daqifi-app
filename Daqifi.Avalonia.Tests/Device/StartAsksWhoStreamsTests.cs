@@ -367,6 +367,7 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
                 {
                     case StreamQuery: answer = _streams ? "1" : "0"; break;
                     case InterfaceQuery: answer = $"{(_streams ? _streamsTo : _selected)}"; break;
+                    case "SYSTem:POWer:STATe?": answer = "1"; break;
                     case "SYSTem:ERRor?": answer = "0,\"No error\""; break;
                     case "SYSTem:ERRor:COUNt?" or "SYSTem:STORage:SD:ENAble?": answer = "0"; break;
                     case "SYSTem:SYSInfoPB?": return _isMute ? null : Delimited(Status);

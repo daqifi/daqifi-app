@@ -1887,6 +1887,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // sets the digital port enable from its digital set (daqifi-core#1100).
             SettleParkedCommands(coreDevice, busyDeadline);
 
+            WakeBoard(coreDevice);
             Rate.PrepareStart(coreDevice, busyDeadline);
             TurnDeviceOn();
 
@@ -3245,8 +3246,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// connected with Core's <c>InitializeDevice=false</c> can be off too: that skips the power-on.
     /// </para>
     /// <para>
-    /// The board needs up to about 1.3 s to wake up (firmware 3.5.0 to 3.10.0), and the start does not
-    /// wait for it. So the first start after a standby can still be refused, and the next one works.
+    /// The board needs up to about 1.3 s to wake up (firmware 3.5.0 to 3.10.0), and refuses a start until
+    /// then. <see cref="WakeBoard"/> waits for that. This command does not.
     /// </para>
     /// </remarks>
     public void TurnDeviceOn()

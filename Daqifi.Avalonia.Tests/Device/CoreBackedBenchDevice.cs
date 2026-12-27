@@ -53,6 +53,12 @@ internal class CoreBackedBenchDevice : AbstractStreamingDevice, IDisposable
         set => _transport.BeforeClose = value;
     }
 
+    /// <inheritdoc cref="CapturingStream.StandbyAnswers"/>
+    public int StandbyAnswers
+    {
+        set => _transport.StandbyAnswers = value;
+    }
+
     /// <summary>The Core device behind this wrapper.</summary>
     public TestCoreDevice Core => _core;
 
