@@ -12,6 +12,7 @@ using Daqifi.Core.Device.Network;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Models;
 
 namespace Daqifi.Desktop.ViewModels;
@@ -50,6 +51,8 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SelectedDevice))]
     [NotifyPropertyChangedFor(nameof(SelectedDeviceSupportsFirmwareUpdate))]
+    [NotifyPropertyChangedFor(nameof(FirmwareUpdateUnavailableText))]
+    [NotifyPropertyChangedFor(nameof(FirmwareReleaseNotesUri))]
     // The ceilings are announced before the rate on purpose — the generator raises these in
     // declaration order, and the slider bound to both would otherwise briefly see the incoming
     // position against the outgoing maximum. See MaxFrequencyHz.
@@ -77,10 +80,21 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     // Downstream-only: no upstream counterpart.
     public WifiStatusMonitor WifiStatus { get; }
 
-    /// <summary>True when the selected device is USB-connected (firmware update path).</summary>
+    /// <summary>
+    /// True when the app can update the firmware of the selected device: a Nyquist (issue #1634) on USB.
+    /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DevicesPaneViewModel.SelectedDeviceSupportsFirmwareUpdate
     public bool SelectedDeviceSupportsFirmwareUpdate =>
-        SelectedDevice?.ConnectionType == ConnectionType.Usb;
+        SelectedDevice is { ConnectionType: ConnectionType.Usb } && !IsOtherBoard;
+
+    /// <summary>Why the drawer has no update controls, for a device without <see cref="SelectedDeviceSupportsFirmwareUpdate"/>.</summary>
+    // Downstream-only: no upstream counterpart.
+    public string FirmwareUpdateUnavailableText => IsOtherBoard
+        ? FirmwareUpdateCoordinator.NotANyquistMessage
+        : "Firmware updates require a USB connection.";
+
+    /// <summary>True when the selected device is not a Nyquist, so no release is for it.</summary>
+    private bool IsOtherBoard => SelectedDevice is { } device && !FirmwareUpdateCoordinator.IsNyquist(device);
 
     /// <summary>
     /// Sampling frequency shown in the drawer's FREQUENCY box and, at its nearest stop, on the
@@ -356,9 +370,12 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
 
     private bool HasFirmwareFile => !string.IsNullOrWhiteSpace(_shell?.Firmware.FirmwareFilePath);
 
-    /// <summary>The release-notes page of the newest version, or <c>null</c> when it is not known.</summary>
+    /// <summary>
+    /// The release-notes page of the newest version, or <c>null</c> when it is not known or not for the
+    /// selected device.
+    /// </summary>
     // Downstream-only: no upstream counterpart.
-    public Uri? FirmwareReleaseNotesUri => _shell?.Firmware.LatestFirmwareReleaseNotesUri;
+    public Uri? FirmwareReleaseNotesUri => IsOtherBoard ? null : _shell?.Firmware.LatestFirmwareReleaseNotesUri;
 
     /// <summary>The text of the release-notes link.</summary>
     // Downstream-only: no upstream counterpart.
@@ -640,6 +657,13 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         {
             RaiseFirmwareAvailabilityChanged();
         }
+        else if (e.PropertyName == nameof(IStreamingDevice.DeviceType))
+        {
+            OnPropertyChanged(nameof(SelectedDeviceSupportsFirmwareUpdate));
+            OnPropertyChanged(nameof(FirmwareUpdateUnavailableText));
+            OnPropertyChanged(nameof(FirmwareReleaseNotesUri));
+            RaiseFirmwareAvailabilityChanged();
+        }
     }
 
     // @port: Daqifi.Desktop.ViewModels.DevicesPaneViewModel.OnConnectionManagerPropertyChanged
@@ -710,8 +734,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         if (_shell != null)
         {
             _shell.SelectedDevice = tile.Device;
-            _shell.Firmware.SelectedDeviceSupportsFirmwareUpdate =
-                tile.Device.ConnectionType == ConnectionType.Usb;
+            _shell.Firmware.SelectedDeviceSupportsFirmwareUpdate = SelectedDeviceSupportsFirmwareUpdate;
             // Seed the drawer's NAME edit buffer from the device's current friendly name and clear
             // any stale validation error from a previous drawer session.
             _shell.SeedPendingFriendlyName(tile.Device.FriendlyName);

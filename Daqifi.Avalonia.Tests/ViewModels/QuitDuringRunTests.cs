@@ -346,7 +346,10 @@ public sealed class QuitDuringRunTests : IDisposable
         var transport = ScriptedReplyTransport.Board(null);
         var core = new TestCoreDevice("core", transport, NullLogger.Instance);
         core.Connect();
-        var device = new SerialStreamingDevice("COM-TEST-QUIT", core) { DeviceSerialNo = serial };
+        var device = new SerialStreamingDevice("COM-TEST-QUIT", core)
+        {
+            DeviceSerialNo = serial, DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1
+        };
         _resources.Add(core);
         _resources.Add(transport);
         ConnectionManager.Instance.RegisterConnectedDevice(device);

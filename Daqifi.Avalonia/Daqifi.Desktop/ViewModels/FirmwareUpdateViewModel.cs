@@ -170,7 +170,8 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
         if (FirmwareVersion.TryParse(latestFirmwareVersion, out var latestRelease))
         {
             device.IsFirmwareOutdated =
-                FirmwareUpdateCoordinator.CompareWithRelease(device.DeviceVersion, latestRelease) == true;
+                FirmwareUpdateCoordinator.IsNyquist(device)
+                && FirmwareUpdateCoordinator.CompareWithRelease(device.DeviceVersion, latestRelease) == true;
         }
     }
 

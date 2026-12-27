@@ -234,7 +234,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
 
         await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
 
-        Assert.Equal(SuccessDialogText("Nq1 now has firmware 3.8.1. The old version was 3.8.0."), Assert.Single(_host.SuccessMessages));
+        Assert.Equal(SuccessDialogText("Nyquist 1 now has firmware 3.8.1. The old version was 3.8.0."), Assert.Single(_host.SuccessMessages));
     }
 
     /// <summary>
@@ -270,7 +270,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
 
         await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
 
-        Assert.Equal(SuccessDialogText("Nq1 now has firmware 3.9.0. The old version was 3.8.0."), Assert.Single(_host.SuccessMessages));
+        Assert.Equal(SuccessDialogText("Nyquist 1 now has firmware 3.9.0. The old version was 3.8.0."), Assert.Single(_host.SuccessMessages));
         Assert.Equal(string.Empty, _host.FirmwareFilePath);
     }
 
@@ -361,7 +361,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         await run.WaitAsync(Timeout);
 
         Assert.Empty(_host.SuccessMessages);
-        Assert.StartsWith("Nq1 has new firmware.", Assert.Single(_host.ErrorMessages), StringComparison.Ordinal);
+        Assert.StartsWith("Nyquist 1 has new firmware.", Assert.Single(_host.ErrorMessages), StringComparison.Ordinal);
         Assert.Contains("Firmware update canceled.", _host.StatusWrites);
         Assert.Equal(0, _downloads.WifiDownloads);
         Assert.Equal(0, _updates.WifiFlashes);
@@ -567,7 +567,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         await run.WaitAsync(Timeout);
 
         Assert.Equal(
-            SuccessDialogText("Nq1 now has firmware 3.9.1. The old version was 3.9.0."),
+            SuccessDialogText("Nyquist 1 now has firmware 3.9.1. The old version was 3.9.0."),
             Assert.Single(_host.SuccessMessages));
         Assert.DoesNotContain("Firmware update canceled.", _host.StatusWrites);
         Assert.Equal("SiteNetwork", harness.Device.NetworkConfiguration.Ssid);
@@ -591,11 +591,11 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
 
         const string wifiText =
-            "The WiFi settings were erased. Nq1 is now its own access point, DAQiFi-95AC. " +
+            "The WiFi settings were erased. Nyquist 1 is now its own access point, DAQiFi-95AC. " +
             "To connect it to your network again, open the WiFi settings of the device. " +
             "The update can also have erased the calibration of the device.";
         Assert.Equal(
-            "Nq1 now has firmware 3.9.1. The old version was 3.9.0.\n\n" + wifiText,
+            "Nyquist 1 now has firmware 3.9.1. The old version was 3.9.0.\n\n" + wifiText,
             Assert.Single(_host.SuccessMessages));
 
         var notification = Assert.Single(_host.Notifications);
@@ -659,7 +659,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
 
         await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
 
-        Assert.Equal("Nq1 now has firmware 3.9.1. The old version was 3.9.0.", Assert.Single(_host.SuccessMessages));
+        Assert.Equal("Nyquist 1 now has firmware 3.9.1. The old version was 3.9.0.", Assert.Single(_host.SuccessMessages));
         Assert.Empty(_host.Notifications);
     }
 
@@ -669,10 +669,10 @@ public class FirmwareUpdateOutcomeTests : IDisposable
     /// </summary>
     [Theory]
     [InlineData(false, false, "")]
-    [InlineData(true, false, "The update erased the calibration of Nq1. Calibrate it again before you use its readings.")]
-    [InlineData(false, true, "The update erased the name \"Rig A\". Nq1 has no name now.")]
-    [InlineData(true, true, "The update erased the calibration of Nq1. Calibrate it again before you use its readings. " +
-        "The update erased the name \"Rig A\". Nq1 has no name now.")]
+    [InlineData(true, false, "The update erased the calibration of Nyquist 1. Calibrate it again before you use its readings.")]
+    [InlineData(false, true, "The update erased the name \"Rig A\". Nyquist 1 has no name now.")]
+    [InlineData(true, true, "The update erased the calibration of Nyquist 1. Calibrate it again before you use its readings. " +
+        "The update erased the name \"Rig A\". Nyquist 1 has no name now.")]
     public async Task On_factory_wifi_an_erased_calibration_or_name_is_said(bool calibrationGoes, bool nameGoes, string expected)
     {
         using var harness = ConnectedDevice(versionBeforeFlash: "3.9.0");
@@ -689,8 +689,8 @@ public class FirmwareUpdateOutcomeTests : IDisposable
 
         await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
 
-        var device = nameGoes ? "Nq1" : "Rig A";
-        expected = expected.Replace("calibration of Nq1", $"calibration of {device}", StringComparison.Ordinal);
+        var device = nameGoes ? "Nyquist 1" : "Rig A";
+        expected = expected.Replace("calibration of Nyquist 1", $"calibration of {device}", StringComparison.Ordinal);
         Assert.Equal(
             $"{device} now has firmware 3.9.1. The old version was 3.9.0." + (expected.Length > 0 ? "\n\n" + expected : ""),
             Assert.Single(_host.SuccessMessages));
@@ -715,7 +715,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
 
         await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
 
-        Assert.Equal("Nq1 now has firmware 3.9.1. The old version was 3.9.0.", Assert.Single(_host.SuccessMessages));
+        Assert.Equal("Nyquist 1 now has firmware 3.9.1. The old version was 3.9.0.", Assert.Single(_host.SuccessMessages));
         Assert.Empty(_host.Notifications);
     }
 
@@ -724,7 +724,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
     /// calibration: erased, or still there.
     /// </summary>
     [Theory]
-    [InlineData(true, " The update erased the calibration of Nq1. Calibrate it again before you use its readings.")]
+    [InlineData(true, " The update erased the calibration of Nyquist 1. Calibrate it again before you use its readings.")]
     [InlineData(false, "")]
     public async Task After_a_wifi_change_the_text_says_what_is_true_of_the_calibration(bool calibrationGoes, string expected)
     {
@@ -744,7 +744,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
 
         var notification = Assert.Single(_host.Notifications);
         Assert.Equal(
-            "The WiFi settings were erased. Nq1 is now its own access point, DAQiFi-95AC. " +
+            "The WiFi settings were erased. Nyquist 1 is now its own access point, DAQiFi-95AC. " +
             "To connect it to your network again, open the WiFi settings of the device." + expected,
             notification.Message);
         Assert.Equal(FirmwareUpdateMessages.OpenWifiSettingsActionText, notification.ActionText);
@@ -805,14 +805,14 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
 
         var notification = Assert.Single(_host.Notifications);
-        Assert.Equal(FirmwareUpdateMessages.WifiSettingsMayBeErased("Nq1"), notification.Message);
+        Assert.Equal(FirmwareUpdateMessages.WifiSettingsMayBeErased("Nyquist 1"), notification.Message);
         Assert.Equal(FirmwareUpdateMessages.OpenWifiSettingsActionText, notification.ActionText);
-        Assert.EndsWith(FirmwareUpdateMessages.WifiSettingsMayBeErased("Nq1"), Assert.Single(_host.SuccessMessages));
+        Assert.EndsWith(FirmwareUpdateMessages.WifiSettingsMayBeErased("Nyquist 1"), Assert.Single(_host.SuccessMessages));
     }
 
     /// <summary>
     /// Issue #644: the dialog and the notification name the device with one rule. The device has a
-    /// part number and a serial and no friendly name: both say "Nq1", and neither gives the serial
+    /// part number and a serial and no friendly name: both say "Nyquist 1 E898", and neither gives the serial
     /// as the name.
     /// </summary>
     [Fact]
@@ -870,12 +870,12 @@ public class FirmwareUpdateOutcomeTests : IDisposable
     public void The_wifi_text_for_a_change_that_is_not_an_erase_asks_the_user_to_check()
     {
         var text = FirmwareUpdateMessages.WifiSettingsAfterUpdate(
-            "Nq1",
+            "Nyquist 1",
             new ReportedNetworkSettings(WifiMode.ExistingNetwork, "SiteNetwork", null),
             new ReportedNetworkSettings(WifiMode.ExistingNetwork, "OtherNetwork", WifiSecurityType.WpaPskPhrase));
 
         Assert.Equal(
-            "The WiFi settings changed during the update. Nq1 now uses the network OtherNetwork. " +
+            "The WiFi settings changed during the update. Nyquist 1 now uses the network OtherNetwork. " +
             "Open the WiFi settings of the device and make sure that they are correct. " +
             "The update can also have erased the calibration of the device.",
             text);
@@ -886,7 +886,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
     public void An_ssid_that_differs_only_in_case_is_a_change()
     {
         var text = FirmwareUpdateMessages.WifiSettingsAfterUpdate(
-            "Nq1",
+            "Nyquist 1",
             new ReportedNetworkSettings(WifiMode.SelfHosted, "daqifi-95ac", null),
             ErasedSettings);
 
@@ -903,8 +903,8 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         var after = new ReportedNetworkSettings(WifiMode.SelfHosted, afterHasSsid ? AccessPointSsid : null, WifiSecurityType.None);
 
         Assert.Equal(
-            FirmwareUpdateMessages.WifiSettingsMayBeErased("Nq1"),
-            FirmwareUpdateMessages.WifiSettingsAfterUpdate("Nq1", before, after));
+            FirmwareUpdateMessages.WifiSettingsMayBeErased("Nyquist 1"),
+            FirmwareUpdateMessages.WifiSettingsAfterUpdate("Nyquist 1", before, after));
     }
 
     /// <summary>
@@ -1024,9 +1024,9 @@ public class FirmwareUpdateOutcomeTests : IDisposable
 
         Assert.Equal(1, _downloads.WifiDownloads);
         var message = Assert.Single(_host.ErrorMessages);
-        Assert.StartsWith("Nq1 now has firmware 3.9.0. The old version was 3.8.0.", message, StringComparison.Ordinal);
+        Assert.StartsWith("Nyquist 1 now has firmware 3.9.0. The old version was 3.8.0.", message, StringComparison.Ordinal);
         Assert.Contains("The WiFi module firmware was not updated", message, StringComparison.Ordinal);
-        Assert.Contains(FirmwareUpdateMessages.WifiSettingsMayBeErased("Nq1"), message, StringComparison.Ordinal);
+        Assert.Contains(FirmwareUpdateMessages.WifiSettingsMayBeErased("Nyquist 1"), message, StringComparison.Ordinal);
         Assert.Empty(_host.SuccessMessages);
         Assert.True(_host.HasErrorOccured);
         Assert.Single(_logger.Errors);
@@ -1151,7 +1151,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
     /// and #644).
     /// </summary>
     private static string SuccessDialogText(string versionParagraph) =>
-        versionParagraph + "\n\n" + FirmwareUpdateMessages.WifiSettingsMayBeErased("Nq1");
+        versionParagraph + "\n\n" + FirmwareUpdateMessages.WifiSettingsMayBeErased("Nyquist 1");
 
     /// <summary>A stand-in PIC32 image: the coordinator checks only that the file exists.</summary>
     private string FirmwareFile()
@@ -1175,6 +1175,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
         core.Metadata = core.Metadata with { FirmwareVersion = versionBeforeFlash };
         var device = new SerialStreamingDevice("COM-TEST-570", core) { NetworkRestartWaitEnd = transport.LanApplySent };
         device.Metadata = device.Metadata with { PartNumber = "Nq1" };
+        device.DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1;
         device.DeviceVersion = versionBeforeFlash;
         return new Harness(transport, core, device);
     }
