@@ -564,6 +564,12 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`desktop-6-settings-drawer`, `desktop-min-6-settings-drawer`, `mobile-portrait-1-stream` and
+`mobile-portrait-5-settings` were re-recorded 2026-12-27 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for
+the version change from 4.0.2 to 4.1.0. They read `4.1.0 (capture)`, and the phone stream screen `v4.1.0`. A
+pixel diff against a capture of `main` at `19f07bb3` changes only the box around that text. Three local
+`--determinism` runs agreed on all forty-one screens. The other thirty-seven hashes are `main`'s.
+
 `dialog-export-configure` and `dialog-export-failed` were re-recorded 2026-12-24 (macOS 26.5, Apple
 silicon, .NET SDK 10.0.303) for the export as a web page. The form of one session has a new group, File
 type, so the dialog is 480 high in place of 390. Three local `--determinism` runs agreed on all forty-one
