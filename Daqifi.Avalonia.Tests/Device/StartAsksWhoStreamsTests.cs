@@ -36,6 +36,7 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
 
     private const string StreamQuery = "SYSTem:StreamData?";
     private const string InterfaceQuery = "SYSTem:STReam:INTerface?";
+    private const string PowerQuery = "SYSTem:POWer:STATe?";
     private const string OnlyAi0 = "1";
     private const string OnlyAi5 = "32";
 
@@ -113,6 +114,43 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
 
         Assert.True(bench.Device.IsStreaming);
         Assert.Equal([bench.Board.OwnStart(OnlyAi0)], bench.EachStart(1));
+    }
+
+    /// <summary>
+    /// The start waits about 1 s for a board in standby to wake. Another program can start in that time,
+    /// so the answer from before the wait does not count (review of PR #1644).
+    /// </summary>
+    [Theory]
+    [InlineData(ConnectionType.Wifi, 0)]
+    [InlineData(ConnectionType.Usb, 1)]
+    [InlineData(ConnectionType.Usb, 2)]
+    public void A_start_leaves_a_stream_alone_that_began_while_the_board_woke(ConnectionType connection, int theirInterface)
+    {
+        var bench = NewBench(connection);
+        bench.Board.IsInStandby(answers: 3, onAwake: () => bench.Board.AnotherProgramStreams(theirInterface, OnlyAi5));
+
+        var refusal = Assert.Throws<CaptureStartBlockedException>(bench.Device.InitializeStreaming);
+
+        Assert.Contains("probably for another program", refusal.Message, StringComparison.Ordinal);
+        Assert.False(bench.Device.IsStreaming);
+        Assert.Equal(
+            [StreamQuery, PowerQuery, ScpiMessageProducer.TurnDeviceOn.Data, PowerQuery, PowerQuery, PowerQuery, StreamQuery, InterfaceQuery],
+            bench.CommandsUntilNow());
+        Assert.True(bench.Board.Streams);
+        Assert.Equal(OnlyAi5, bench.Board.Channels);
+    }
+
+    /// <summary>With no answer during the wake, nobody knows whose the board is now.</summary>
+    [Fact]
+    public void A_board_that_stops_answering_while_it_wakes_is_not_started()
+    {
+        var bench = NewBench(ConnectionType.Usb);
+        bench.Board.IsInStandby(answers: 1, onAwake: () => bench.Board.IsMute = true);
+
+        var refusal = Assert.Throws<CaptureStartBlockedException>(bench.Device.InitializeStreaming);
+
+        Assert.Contains("did not say whether another program uses it", refusal.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(bench.CommandsUntilNow(), IsStartOrStop);
     }
 
     /// <summary>
@@ -324,6 +362,8 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
         private string _format = "0";
         private string _digitalPort = "0";
         private bool _isMute;
+        private int _standbyAnswers;
+        private Action? _onAwake;
 
         public SharedBoard(ConnectionType connection)
         {
@@ -355,6 +395,9 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
             }
         }
 
+        /// <summary>It answers this many times that it is in standby. Then <paramref name="onAwake"/> runs, before the first answer that it is on.</summary>
+        public void IsInStandby(int answers, Action onAwake) { lock (_gate) { (_standbyAnswers, _onAwake) = (answers, onAwake); } }
+
         public void OtherProgramStops() { lock (_gate) { _streams = false; } }
 
         private byte[]? Reply(string command)
@@ -367,6 +410,10 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
                 {
                     case StreamQuery: answer = _streams ? "1" : "0"; break;
                     case InterfaceQuery: answer = $"{(_streams ? _streamsTo : _selected)}"; break;
+                    case PowerQuery:
+                        answer = _standbyAnswers > 0 ? "0" : "1";
+                        if (_standbyAnswers > 0 && --_standbyAnswers == 0) { _onAwake?.Invoke(); }
+                        break;
                     case "SYSTem:ERRor?": answer = "0,\"No error\""; break;
                     case "SYSTem:ERRor:COUNt?" or "SYSTem:STORage:SD:ENAble?": answer = "0"; break;
                     case "SYSTem:SYSInfoPB?": return _isMute ? null : Delimited(Status);

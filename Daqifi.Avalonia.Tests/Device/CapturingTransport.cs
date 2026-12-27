@@ -24,7 +24,7 @@ internal sealed class CapturingTransport : IStreamTransport
     /// <summary>
     /// A transport that records, and answers <c>SYSTem:StreamData?</c> with <c>0</c>, as a board that
     /// does not stream: each live start asks this first. Core's question on a new connection gets the
-    /// same answer. With <paramref name="answersErrorQueue"/>, it also answers
+    /// same answer. It answers that it is on, except as <see cref="StandbyAnswers"/> says. With <paramref name="answersErrorQueue"/>, it also answers
     /// each <c>SYSTem:ERRor?</c> with <c>0,"No error"</c>, and says who it is: Core empties the error
     /// queue before some commands (an SD log start, for one), it sends <c>*IDN?</c> before it asks for
     /// the stream, and it fails the command when no answer comes.
@@ -38,6 +38,9 @@ internal sealed class CapturingTransport : IStreamTransport
     }
 
     public Stream Stream => _stream;
+
+    /// <inheritdoc cref="CapturingStream.StandbyAnswers"/>
+    public int StandbyAnswers { set => _stream.StandbyAnswers = value; }
 
     public bool IsConnected { get; private set; }
 
@@ -135,6 +138,7 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
     private static readonly byte[] ErrorQuery = Command(ScpiMessageProducer.GetSystemError.Data);
     private static readonly byte[] IdentityQuery = Command(ScpiMessageProducer.GetDeviceIdentity.Data);
     private static readonly byte[] StreamQuery = Command("SYSTem:StreamData?");
+    private static readonly byte[] PowerQuery = Command("SYSTem:POWer:STATe?");
     private static readonly byte[] BridgeRequest = Command(ScpiMessageProducer.SetLanFirmwareUpdateMode.Data);
     private static readonly byte[] LanApply = Command(ScpiMessageProducer.ApplyNetworkLan.Data);
     private static readonly byte[] BridgeExit = Command(ScpiMessageProducer.SetUsbTransparencyMode(false).Data);
@@ -166,6 +170,9 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
     }
 
     public CancellationToken LanApplySent => _lanApplySent.Token;
+
+    /// <summary>How many more times the board answers that it is in standby, before it answers that it is on.</summary>
+    public int StandbyAnswers { private get; set; }
 
     public string WrittenText
     {
@@ -280,6 +287,10 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
             else if (!_inBridge && written.IndexOf(StreamQuery) >= 0)
             {
                 Answer("0\r\n"u8);
+            }
+            else if (!_inBridge && written.IndexOf(PowerQuery) >= 0)
+            {
+                Answer(StandbyAnswers-- > 0 ? "0\r\n"u8 : "1\r\n"u8);
             }
         }
     }

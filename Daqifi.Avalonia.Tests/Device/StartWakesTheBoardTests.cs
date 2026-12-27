@@ -12,6 +12,7 @@ namespace Daqifi.Avalonia.Tests.Device;
 public sealed class StartWakesTheBoardTests
 {
     private static readonly string PowerOn = ScpiMessageProducer.TurnDeviceOn.Data;
+    private const string PowerQuestion = "SYSTem:POWer:STATe?";
 
     [Fact]
     public void Each_stream_start_sends_the_power_on_first()
@@ -37,6 +38,88 @@ public sealed class StartWakesTheBoardTests
 
         Assert.Equal([PowerOn, "start"], PowerOnsAndStarts(device));
     }
+
+    /// <summary>
+    /// The board takes the power-on at once, but it refuses a start until it is awake (measured on an
+    /// Nq1, firmware 3.10.0: refused after 0.5 s, taken after 1 s). The first start gave no data then.
+    /// </summary>
+    [Fact]
+    public void A_stream_start_waits_until_the_board_is_awake()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1);
+        device.StandbyAnswers = 3;
+
+        device.InitializeStreaming();
+
+        Assert.True(device.IsStreaming);
+        Assert.Equal(
+            [PowerQuestion, PowerOn, PowerQuestion, PowerQuestion, PowerQuestion, PowerOn, "start"],
+            PowerCommandsAndStarts(device));
+    }
+
+    /// <summary>In standby the board can refuse the settings of a stream, so they go out after it is awake.</summary>
+    [Fact]
+    public void The_settings_of_a_stream_go_out_after_the_board_is_awake()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1);
+        device.StandbyAnswers = 2;
+
+        device.InitializeStreaming();
+
+        var sent = device.Sent.ToList();
+        Assert.True(sent.LastIndexOf(PowerQuestion) < sent.IndexOf(ScpiMessageProducer.SetProtobufStreamFormat.Data));
+    }
+
+    [Fact]
+    public void A_log_on_the_SD_card_waits_until_the_board_is_awake()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1, usb: true, answersErrorQueue: true);
+        device.AddChannel(device.AddAnalogInput(0, "AI0"));
+        device.SwitchMode(DeviceMode.LogToDevice);
+        device.StandbyAnswers = 2;
+
+        device.StartSdCardLogging();
+
+        Assert.Equal(
+            [PowerQuestion, PowerOn, PowerQuestion, PowerQuestion, PowerOn, "start"],
+            PowerCommandsAndStarts(device));
+    }
+
+    /// <summary>
+    /// The time to wake is not a part of the 5 s that a start waits for another operation. With it, the
+    /// question for the highest rate had too little time left, and the log did not start (review of PR #1644).
+    /// </summary>
+    [Fact]
+    public void A_log_on_the_SD_card_starts_after_a_slow_wake()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1, usb: true, answersErrorQueue: true);
+        // With this firmware, the start asks for the capability document. This board never answers that.
+        device.Core.UpdateMetadataForTest(metadata => metadata with { PartNumber = "Nq1", FirmwareVersion = "3.10.0" });
+        device.AddChannel(device.AddAnalogInput(0, "AI0"));
+        device.SwitchMode(DeviceMode.LogToDevice);
+        device.StandbyAnswers = 7;
+
+        device.StartSdCardLogging();
+
+        Assert.True(device.IsLoggingToSdCard);
+        Assert.Equal("start", PowerCommandsAndStarts(device).Last());
+    }
+
+    /// <summary>A board that does not wake gets the start all the same, as before, and the graph says that no data comes.</summary>
+    [Fact]
+    public void A_board_that_does_not_wake_is_started_in_the_end()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1);
+        device.StandbyAnswers = int.MaxValue;
+
+        device.InitializeStreaming();
+
+        Assert.Equal("start", PowerCommandsAndStarts(device).Last());
+    }
+
+    private static IEnumerable<string> PowerCommandsAndStarts(CoreBackedBenchDevice device) => device.Sent
+        .Select(command => command.StartsWith("SYSTem:StartStreamData", StringComparison.Ordinal) ? "start" : command)
+        .Where(command => command == PowerOn || command == PowerQuestion || command == "start");
 
     private IEnumerable<string> PowerOnsAndStarts(CoreBackedBenchDevice device) => device.Sent
         .Select(command => command.StartsWith("SYSTem:StartStreamData", StringComparison.Ordinal) ? "start" : command)
