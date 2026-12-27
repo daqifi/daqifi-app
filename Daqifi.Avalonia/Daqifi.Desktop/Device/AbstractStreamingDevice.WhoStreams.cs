@@ -105,6 +105,22 @@ public abstract partial class AbstractStreamingDevice
             return;
         }
 
+        MakeSureBoardIsFree(coreDevice);
+
+        // Before the settings: the board can refuse them in standby. Another program can start during
+        // the wait, so the answer from before it does not count.
+        if (!WakeBoard(coreDevice)) { MakeSureBoardIsFree(coreDevice); }
+
+        SetUpLiveStream(coreDevice);
+    }
+
+    /// <summary>
+    /// Refuses the start unless the board says that no other program uses it. Stops a stream that was
+    /// left on this connection.
+    /// </summary>
+    /// <inheritdoc cref="TakeFreeBoard" path="/exception"/>
+    private void MakeSureBoardIsFree(CoreStreamingDevice coreDevice)
+    {
         var connectionEnd = _connectionEnd.Token;
         BoardStream stream;
         try
@@ -138,10 +154,6 @@ public abstract partial class AbstractStreamingDevice
                 Task.Run(() => coreDevice.StopStreamingAsync()).GetAwaiter().GetResult();
                 break;
         }
-
-        // Before the settings: the board can refuse them in standby.
-        WakeBoard(coreDevice);
-        SetUpLiveStream(coreDevice);
     }
 
     /// <summary>
@@ -150,22 +162,30 @@ public abstract partial class AbstractStreamingDevice
     /// each start until it is awake, about 1 s later, and nothing tells the app.
     /// </summary>
     /// <remarks>
-    /// This never stops a start. With no clear answer, or when the board does not wake in time, the
-    /// start goes out as it did before, and the graph says so when no data comes. A board that is on
-    /// gets one question, which takes 0.3 s. This blocks the calling thread, as the rest of a start does.
+    /// A board that does not wake in time does not stop the start: the graph says so when no data comes.
+    /// A board that is on gets one question, which takes 0.3 s. This blocks the calling thread, as the
+    /// rest of a start does.
     /// </remarks>
+    /// <returns>
+    /// Whether the board said at once that it is on. If not, this waited, and what the board said
+    /// before can be out of date.
+    /// </returns>
     /// <exception cref="DeviceNotConnectedException">The connection ended during the wait.</exception>
-    private void WakeBoard(CoreStreamingDevice coreDevice)
+    /// <exception cref="DeviceBusyException">Another operation of this app held the device too long.</exception>
+    private bool WakeBoard(CoreStreamingDevice coreDevice)
     {
-        if (_missedAnswer) { return; }
+        if (_missedAnswer) { return false; }
 
+        var wasOn = false;
         var connectionEnd = _connectionEnd.Token;
         try
         {
             // Task.Run for the same reason as in AskWhoStreams.
             var isAwake = Task.Run(async () =>
             {
-                if (await AskNumberAsync(coreDevice, PowerQuestion).ConfigureAwait(false) != Standby) { return true; }
+                var power = await AskNumberAsync(coreDevice, PowerQuestion).ConfigureAwait(false);
+                wasOn = power is not (null or Standby);
+                if (power != Standby) { return true; }
 
                 AppLogger.Information($"DAQiFi device {DisplayIdentifier} is in standby; switching it on before the start.");
                 coreDevice.Send(ScpiMessageProducer.TurnDeviceOn);
@@ -183,6 +203,10 @@ public abstract partial class AbstractStreamingDevice
                 AppLogger.Warning($"DAQiFi device {DisplayIdentifier} is still in standby {WakeLimit.TotalSeconds:0} s after the power-on.");
             }
         }
+        catch (OperationCanceledException ex) when (!_missedAnswer && !connectionEnd.IsCancellationRequested)
+        {
+            throw new DeviceBusyException(BoardQuestionLimit, ex);
+        }
         catch (Exception ex) when (!connectionEnd.IsCancellationRequested && coreDevice.IsConnected)
         {
             AppLogger.Warning(ex, $"DAQiFi device {DisplayIdentifier} could not be asked whether it is in standby.");
@@ -196,6 +220,8 @@ public abstract partial class AbstractStreamingDevice
         {
             throw new DeviceNotConnectedException();
         }
+
+        return wasOn;
     }
 
     /// <summary>

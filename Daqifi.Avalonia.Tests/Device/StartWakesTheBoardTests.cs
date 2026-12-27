@@ -85,6 +85,26 @@ public sealed class StartWakesTheBoardTests
             PowerCommandsAndStarts(device));
     }
 
+    /// <summary>
+    /// The time to wake is not a part of the 5 s that a start waits for another operation. With it, the
+    /// question for the highest rate had too little time left, and the log did not start (review of PR #1644).
+    /// </summary>
+    [Fact]
+    public void A_log_on_the_SD_card_starts_after_a_slow_wake()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1, usb: true, answersErrorQueue: true);
+        // With this firmware, the start asks for the capability document. This board never answers that.
+        device.Core.UpdateMetadataForTest(metadata => metadata with { PartNumber = "Nq1", FirmwareVersion = "3.10.0" });
+        device.AddChannel(device.AddAnalogInput(0, "AI0"));
+        device.SwitchMode(DeviceMode.LogToDevice);
+        device.StandbyAnswers = 7;
+
+        device.StartSdCardLogging();
+
+        Assert.True(device.IsLoggingToSdCard);
+        Assert.Equal("start", PowerCommandsAndStarts(device).Last());
+    }
+
     /// <summary>A board that does not wake gets the start all the same, as before, and the graph says that no data comes.</summary>
     [Fact]
     public void A_board_that_does_not_wake_is_started_in_the_end()

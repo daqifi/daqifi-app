@@ -1876,6 +1876,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
 
+            // Before the deadline: the time to wake is not a wait for another operation.
+            WakeBoard(coreDevice);
+
             // One deadline for both waits below, because both are for the same thing: the device
             // coming free.
             using var busyDeadline = new CancellationTokenSource(StreamRate.BusyLimit);
@@ -1887,7 +1890,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // sets the digital port enable from its digital set (daqifi-core#1100).
             SettleParkedCommands(coreDevice, busyDeadline);
 
-            WakeBoard(coreDevice);
             Rate.PrepareStart(coreDevice, busyDeadline);
             TurnDeviceOn();
 
