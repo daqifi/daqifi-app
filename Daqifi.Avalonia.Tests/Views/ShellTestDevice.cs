@@ -116,11 +116,17 @@ internal sealed class ShellTestDevice : AbstractStreamingDevice, Daqifi.Desktop.
     /// </summary>
     public void AdoptInto(MobileShellViewModel shell)
     {
+        // The shell drops a device that is not connected. One with no Core device stands for a connected one.
+        if (CoreDevice is null) { Connected ??= true; }
+        AdoptInto(shell, this);
+    }
+
+    /// <inheritdoc cref="AdoptInto(MobileShellViewModel)"/>
+    public static void AdoptInto(MobileShellViewModel shell, AbstractStreamingDevice device)
+    {
         var adopt = typeof(MobileShellViewModel).GetMethod(
             "AdoptConnectedDevice", BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(adopt);
-        // The shell drops a device that is not connected. One with no Core device stands for a connected one.
-        if (CoreDevice is null) { Connected ??= true; }
-        adopt.Invoke(shell, [this]);
+        adopt.Invoke(shell, [device]);
     }
 }

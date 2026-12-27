@@ -1,4 +1,5 @@
 using Daqifi.Core.Communication.Producers;
+using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Device;
 using Xunit;
 
@@ -104,6 +105,59 @@ public sealed class StartWakesTheBoardTests
         Assert.True(device.IsLoggingToSdCard);
         Assert.Equal("start", PowerCommandsAndStarts(device).Last());
     }
+
+    /// <summary>
+    /// Right after standby, the board often refuses the log, because it cannot open its card yet. The
+    /// user saw a message about the card, and a second press worked (#1641).
+    /// </summary>
+    [Fact]
+    public void A_log_that_is_refused_after_standby_is_started_once_more()
+    {
+        using var device = CardLogDevice(standbyAnswers: 2, refusedStarts: 1);
+        var retriesSeen = new List<bool>();
+        device.AfterSend = command => { if (IsStart(command)) { retriesSeen.Add(device.IsRetryingSdCardLog); } };
+
+        device.StartSdCardLogging();
+
+        Assert.True(device.IsLoggingToSdCard);
+        Assert.Equal([false, true], retriesSeen);
+        Assert.False(device.IsRetryingSdCardLog);
+    }
+
+    /// <summary>A missing or a full card refuses each start, and the user must hear that.</summary>
+    [Fact]
+    public void A_log_that_is_refused_twice_is_reported()
+    {
+        using var device = CardLogDevice(standbyAnswers: 2, refusedStarts: int.MaxValue);
+
+        Assert.Throws<SdCardLogStartRefusedException>(device.StartSdCardLogging);
+
+        Assert.Equal(2, device.Sent.Count(IsStart));
+        Assert.False(device.IsLoggingToSdCard);
+        Assert.False(device.IsRetryingSdCardLog);
+    }
+
+    [Fact]
+    public void A_board_that_was_on_gets_one_start_of_the_log()
+    {
+        using var device = CardLogDevice(standbyAnswers: 0, refusedStarts: 1);
+
+        Assert.Throws<SdCardLogStartRefusedException>(device.StartSdCardLogging);
+
+        Assert.Equal(1, device.Sent.Count(IsStart));
+    }
+
+    private static CoreBackedBenchDevice CardLogDevice(int standbyAnswers, int refusedStarts)
+    {
+        var device = new CoreBackedBenchDevice(analogInputs: 1, usb: true, answersErrorQueue: true);
+        device.AddChannel(device.AddAnalogInput(0, "AI0"));
+        device.SwitchMode(DeviceMode.LogToDevice);
+        device.StandbyAnswers = standbyAnswers;
+        device.RefusedStarts = refusedStarts;
+        return device;
+    }
+
+    private static bool IsStart(string command) => command.StartsWith("SYSTem:StartStreamData", StringComparison.Ordinal);
 
     /// <summary>A board that does not wake gets the start all the same, as before, and the graph says that no data comes.</summary>
     [Fact]

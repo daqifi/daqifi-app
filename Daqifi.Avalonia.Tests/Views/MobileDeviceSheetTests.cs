@@ -308,6 +308,61 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.Equal("Start logging to device", _shell.StreamButtonText);
     }
 
+    /// <summary>A second start of the log can take 10 s more, and nothing else tells why (#1641).</summary>
+    [Fact]
+    public async Task The_second_start_of_a_log_after_standby_is_shown_in_the_status()
+    {
+        var sheet = OpenSheet(ConnectionType.Usb);
+        sheet.SelectLogToDeviceCommand.Execute(null);
+        var start = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _shell.RunDeviceStart = _ => start.Task;
+        _shell.StreamToggleCommand.Execute(null);
+
+        _device.IsRetryingSdCardLog = true;
+
+        await Eventually.True(() => _shell.Status.Contains("trying once more", StringComparison.Ordinal), saw: () => _shell.Status);
+
+        start.SetResult(new InvalidOperationException());
+        await Eventually.True(() => _shell.Status.StartsWith("Logging to the device did not start.", StringComparison.Ordinal), saw: () => _shell.Status);
+    }
+
+    /// <summary>
+    /// Review of PR #1646: the disconnect waits for the start in progress, so the connection is still up
+    /// when the board refuses. The app then started a log on a board that the user had left.
+    /// </summary>
+    [Fact]
+    public async Task A_disconnect_during_the_first_start_of_a_log_prevents_the_second()
+    {
+        // The disconnect releases the channels, and that asks the LoggingManager.
+        Daqifi.Desktop.App.InitializeMobile();
+        using var device = new CoreBackedBenchDevice(analogInputs: 1, usb: true, answersErrorQueue: true);
+        device.AddChannel(device.AddAnalogInput(0, "AI0"));
+        device.SwitchMode(DeviceMode.LogToDevice);
+        device.StandbyAnswers = 2;
+        device.RefusedStarts = 1;
+        using var startSent = new ManualResetEventSlim(false);
+        using var goOn = new ManualResetEventSlim(false);
+        device.AfterSend = command =>
+        {
+            if (!IsStart(command)) { return; }
+            startSent.Set();
+            goOn.Wait(ReleaseTimeout);
+        };
+        ShellTestDevice.AdoptInto(_shell, device);
+        _shell.RunDeviceStart = work => Task.Run(work);
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.True(startSent.Wait(ReleaseTimeout), _shell.Status);
+
+        _shell.DisconnectCommand.Execute(null);
+        goOn.Set();
+        await _shell.PendingRelease(MobileShellViewModel.EndpointKey(device)).WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.False(_shell.IsConnected);
+        Assert.Equal(1, device.Sent.Count(IsStart));
+
+        static bool IsStart(string command) => command.StartsWith("SYSTem:StartStreamData", StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// Review of PR #1191: a Start while a Device Logs listing still runs is refused by the device's
     /// own guard. That refusal says what to wait for, so it keeps its words, in both start modes,

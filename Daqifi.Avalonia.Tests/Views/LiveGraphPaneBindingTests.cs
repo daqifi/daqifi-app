@@ -143,13 +143,23 @@ public class LiveGraphPaneBindingTests
 
         var waiting = panel.Elements().Single(e => e.Name.LocalName == "TextBlock"
                                                    && (string?)e.Attribute("Text") == "Waiting for the first sample from the device.");
-        Assert.Equal("{Binding !IsFirstSampleOverdue}", (string?)waiting.Attribute("IsVisible"));
+        Assert.Equal(
+            ["!IsFirstSampleOverdue", "!IsLogToDeviceMode"],
+            waiting.Descendants().Select(e => (string?)e.Attribute("Path")).OfType<string>());
 
         // The words depend on the connection (#1262), so the view model gives them.
         var hint = panel.Elements().Single(e => e.Name.LocalName == "TextBlock"
                                                 && (string?)e.Attribute("Text") == "{Binding FirstSampleOverdueHint}");
         Assert.Equal("{Binding IsFirstSampleOverdue}", (string?)hint.Attribute("IsVisible"));
         Assert.Equal("emptyBody", (string?)hint.Attribute("Classes"));
+
+        // A log to the SD card has its own headline and line: no sample comes here (#1641).
+        Assert.Equal("{Binding !IsLogToDeviceMode}", (string?)EmptyStateText("STARTING STREAM").Attribute("IsVisible"));
+        foreach (var text in new[] { "STARTING LOG", "Waiting for the device to start the log on its SD card." })
+        {
+            var line = panel.Elements().Single(e => (string?)e.Attribute("Text") == text);
+            Assert.Equal("{Binding IsLogToDeviceMode}", (string?)line.Attribute("IsVisible"));
+        }
     }
 
     /// <summary>

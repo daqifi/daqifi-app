@@ -811,6 +811,12 @@
                              so no "NO CHANNELS" text can show while the header says LIVE. -->
                         <StackPanel IsVisible="{Binding IsLogging}">
                             <TextBlock Text="STARTING STREAM"
+                                       IsVisible="{Binding !IsLogToDeviceMode}"
+                                       Classes="emptyTitle"
+                                       Margin="0,0,0,14"/>
+                            <!-- A log to the SD card sends no sample here, so nothing waits for one (#1641). -->
+                            <TextBlock Text="STARTING LOG"
+                                       IsVisible="{Binding IsLogToDeviceMode}"
                                        Classes="emptyTitle"
                                        Margin="0,0,0,14"/>
                             <ProgressBar IsIndeterminate="True"
@@ -821,8 +827,17 @@
                                          Foreground="{DynamicResource Accent}"
                                          Margin="0,0,0,14"/>
                             <TextBlock Text="Waiting for the first sample from the device."
+                                       Classes="emptyBody">
+                                <TextBlock.IsVisible>
+                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                        <Binding Path="!IsFirstSampleOverdue"/>
+                                        <Binding Path="!IsLogToDeviceMode"/>
+                                    </MultiBinding>
+                                </TextBlock.IsVisible>
+                            </TextBlock>
+                            <TextBlock Text="Waiting for the device to start the log on its SD card."
                                        Classes="emptyBody"
-                                       IsVisible="{Binding !IsFirstSampleOverdue}"/>
+                                       IsVisible="{Binding IsLogToDeviceMode}"/>
                             <!-- After FirstSampleHintDelay with no sample, say what to do (#860, #1262). -->
                             <TextBlock Text="{Binding FirstSampleOverdueHint}"
                                        Classes="emptyBody"
@@ -860,6 +875,31 @@
                                    AutomationProperties.AutomationId="StreamStallText"
                                    Foreground="{DynamicResource TextPrimary}"
                                    FontSize="{DynamicResource FontSizeCaption}"
+                                   TextWrapping="Wrap"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- The second start of an SD card log, after a board in standby refused the first (#1641). -->
+                <Border IsVisible="{Binding IsCardLogRetried}"
+                        IsHitTestVisible="False"
+                        HorizontalAlignment="Center"
+                        Padding="14,8"
+                        MaxWidth="560"
+                        CornerRadius="6"
+                        Background="{DynamicResource SurfaceRaised}"
+                        BorderBrush="{DynamicResource BorderBright}"
+                        BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <i:Icon Value="mdi-timer-sand"
+                                FontSize="16"
+                                Foreground="{DynamicResource TextSecondary}"
+                                VerticalAlignment="Top"/>
+                        <TextBlock Text="{Binding CardLogRetryMessage}"
+                                   AutomationProperties.AutomationId="CardLogRetryText"
+                                   Foreground="{DynamicResource TextPrimary}"
+                                   FontSize="{DynamicResource FontSizeCaption}"
+                                   MaxWidth="500"
                                    TextWrapping="Wrap"
                                    VerticalAlignment="Center"/>
                     </StackPanel>

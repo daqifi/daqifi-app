@@ -1151,6 +1151,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     private void SetQuitting(bool value)
     {
         _isQuitting = value;
+        foreach (var device in ConnectedDevices.OfType<AbstractStreamingDevice>())
+        {
+            device.MayRetrySdCardLog = !value;
+        }
+
         RefreshCanToggleLogging();
     }
 
@@ -2322,6 +2327,34 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     // Set while a stream to the app runs; null otherwise.
     private StreamStallWatch? _stallWatch;
 
+    /// <summary>
+    /// What the Live Graph says while a board that was in standby gets the start of its SD card log a
+    /// second time (#1641). Empty otherwise. Without it, the user waits about 13 s and nothing tells why.
+    /// </summary>
+    public string CardLogRetryMessage { get; private set; } = "";
+
+    /// <summary>Whether <see cref="CardLogRetryMessage"/> has a text.</summary>
+    public bool IsCardLogRetried => CardLogRetryMessage.Length > 0;
+
+    /// <summary>
+    /// Reads <see cref="CardLogRetryMessage"/> again. Runs on the elapsed clock's tick, because the
+    /// devices start on another thread, and when the start ends.
+    /// </summary>
+    private void RefreshCardLogRetry()
+    {
+        // The devices start one after the other, so there is never more than one.
+        var device = IsStartingRun ? ConnectedDevices.FirstOrDefault(connected => connected.IsRetryingSdCardLog) : null;
+        var message = device is null ? "" : AbstractStreamingDevice.SdCardLogRetryText(device);
+        if (message == CardLogRetryMessage)
+        {
+            return;
+        }
+
+        CardLogRetryMessage = message;
+        OnPropertyChanged(nameof(CardLogRetryMessage));
+        OnPropertyChanged(nameof(IsCardLogRetried));
+    }
+
     // Every device that sent data in this stream is silent. Only a new frame ends it: a pause of the
     // tick clears the warning, and no data came (review of PR #1365).
     private bool _streamIsSilent;
@@ -2466,6 +2499,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             RaiseDeviceSetupLockChanged();
         }
 
+        if (e.PropertyName == nameof(IsStartingRun))
+        {
+            RefreshCardLogRetry();
+        }
+
         if (e.PropertyName == nameof(IsLogging))
         {
             // Both derive from IsLogging, so every path that announces it announces them too.
@@ -2590,6 +2628,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         OnPropertyChanged(nameof(IsFirstSampleOverdue));
         OnPropertyChanged(nameof(FirstSampleOverdueHint));
         CheckForStalledStream();
+        RefreshCardLogRetry();
     }
 
     private void UnwatchChannelDirections()

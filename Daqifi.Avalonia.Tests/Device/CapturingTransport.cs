@@ -42,6 +42,9 @@ internal sealed class CapturingTransport : IStreamTransport
     /// <inheritdoc cref="CapturingStream.StandbyAnswers"/>
     public int StandbyAnswers { set => _stream.StandbyAnswers = value; }
 
+    /// <inheritdoc cref="CapturingStream.RefusedStarts"/>
+    public int RefusedStarts { set => _stream.RefusedStarts = value; }
+
     public bool IsConnected { get; private set; }
 
     public string ConnectionInfo => "capturing-transport";
@@ -152,6 +155,7 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
     private readonly CancellationTokenSource _lanApplySent = new();
     private bool _bridgeRequested;
     private bool _inBridge;
+    private bool _hasError;
 
     private static byte[] Command(string data) => Encoding.ASCII.GetBytes(data.Trim());
 
@@ -173,6 +177,9 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
 
     /// <summary>How many more times the board answers that it is in standby, before it answers that it is on.</summary>
     public int StandbyAnswers { private get; set; }
+
+    /// <summary>How many more starts the board refuses, with <c>-200</c> in its error queue.</summary>
+    public int RefusedStarts { private get; set; }
 
     public string WrittenText
     {
@@ -254,6 +261,11 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
                 _ = _lanApplySent.CancelAsync();
             }
 
+            if (written.IndexOf("SYSTem:StartStreamData"u8) >= 0 && RefusedStarts-- > 0)
+            {
+                _hasError = true;
+            }
+
             if (entersWifiBridge)
             {
                 if (written.IndexOf(BridgeRequest) >= 0)
@@ -273,7 +285,8 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
 
             if (answersErrorQueue && !_inBridge && written.IndexOf(ErrorQuery) >= 0)
             {
-                Answer(NoError);
+                Answer(_hasError ? "-200,\"Execution error\"\r\n"u8 : NoError);
+                _hasError = false;
             }
 
             if (!_inBridge && ScriptedReplyTransport.IsConnectQuestion(Encoding.ASCII.GetString(written)))

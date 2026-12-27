@@ -145,6 +145,19 @@ public sealed class QuitDuringRunTests : IDisposable
         Assert.DoesNotContain(device, ConnectionManager.Instance.ConnectedDevices);
     }
 
+    /// <summary>A refused start of an SD card log gets no second one after a quit (review of PR #1646).</summary>
+    [Fact]
+    public async Task A_quit_prevents_the_second_start_of_a_log()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1);
+        _viewModel.ConnectedDevices.Add(device);
+        Assert.True(device.MayRetrySdCardLog);
+
+        Assert.True(await _viewModel.PrepareToQuitAsync(Answer(stopAndQuit: true)));
+
+        Assert.False(device.MayRetrySdCardLog);
+    }
+
     [Fact]
     public void With_no_device_and_no_run_the_window_closes_at_once()
     {
