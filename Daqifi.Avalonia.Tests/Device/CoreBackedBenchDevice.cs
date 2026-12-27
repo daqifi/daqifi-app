@@ -59,6 +59,12 @@ internal class CoreBackedBenchDevice : AbstractStreamingDevice, IDisposable
         set => _transport.StandbyAnswers = value;
     }
 
+    /// <inheritdoc cref="CapturingStream.RefusedStarts"/>
+    public int RefusedStarts
+    {
+        set => _transport.RefusedStarts = value;
+    }
+
     /// <summary>The Core device behind this wrapper.</summary>
     public TestCoreDevice Core => _core;
 

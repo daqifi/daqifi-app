@@ -1875,9 +1875,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         try
         {
             var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
+            var connectionEnd = _connectionEnd.Token;
 
             // Before the deadline: the time to wake is not a wait for another operation.
-            WakeBoard(coreDevice);
+            var wasInStandby = WakeBoard(coreDevice) == PowerBeforeStart.Standby;
 
             // One deadline for both waits below, because both are for the same thing: the device
             // coming free.
@@ -1906,10 +1907,23 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             var namesAtStart = channels.ToDictionary(channel => channel, channel => channel.Name, ReferenceEqualityComparer.Instance);
             var colorsAtStart = channels.ToDictionary(channel => channel, channel => channel.ChannelColorText, ReferenceEqualityComparer.Instance);
 
-            // The Core package resumes StartSdCardLoggingAsync continuations on the caller's
-            // synchronization context. Running it on the thread pool prevents UI deadlocks.
             var askedAt = SdLogClock.GetTimestamp();
-            var recording = Task.Run(() => coreDevice.StartSdCardLoggingAsync(format: SdCardLogFormat)).GetAwaiter().GetResult();
+            SdCardRecording recording;
+            try
+            {
+                recording = StartLogInCore(coreDevice);
+            }
+            catch (SdCardLogStartRefusedException ex) when (wasInStandby && !connectionEnd.IsCancellationRequested && coreDevice.IsConnected)
+            {
+                // Right after standby, the board often cannot open its card and refuses the log: 10 of 24
+                // starts on an Nq1, firmware 3.10.0. The next start worked for 9 of those 10 (#1641). The
+                // refusal does not say why, so a missing or full card gets this second start too, and then
+                // its refusal goes to the user. Only after a refusal: then the board records nothing.
+                AppLogger.Warning(ex, $"DAQiFi device {DisplayIdentifier} refused the SD card log right after standby; starting it once more.");
+                IsRetryingSdCardLog = true;
+                askedAt = SdLogClock.GetTimestamp();
+                recording = StartLogInCore(coreDevice);
+            }
 
             // The log does not say which channels it holds (daqifi-nyquist-firmware#1377), so the
             // import reads them back from here by the file name the device gave the log (#777).
@@ -1946,7 +1960,27 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             AppLogger.Error(ex, $"Failed to enable SD card logging for device {DeviceSerialNo}");
             throw;
         }
+        finally
+        {
+            IsRetryingSdCardLog = false;
+        }
     }
+
+    private volatile bool _isRetryingSdCardLog;
+
+    /// <inheritdoc/>
+    public bool IsRetryingSdCardLog { get => _isRetryingSdCardLog; internal set => _isRetryingSdCardLog = value; }
+
+    /// <summary>What the user sees while <see cref="IsRetryingSdCardLog"/>, on the computer and on the phone.</summary>
+    internal static string SdCardLogRetryText(IStreamingDevice device) =>
+        $"{DeviceLabels.For(device)} refused the log right after standby. The app is trying once more. This can take 10 seconds.";
+
+    /// <summary>
+    /// Core's start of a log. Core resumes on the caller's synchronization context, so it runs on the
+    /// thread pool. That prevents a deadlock of the UI thread.
+    /// </summary>
+    private SdCardRecording StartLogInCore(CoreStreamingDevice coreDevice) =>
+        Task.Run(() => coreDevice.StartSdCardLoggingAsync(format: SdCardLogFormat)).GetAwaiter().GetResult();
 
     /// <summary>
     /// Waits until no other operation holds <paramref name="coreDevice"/>, so every command Core

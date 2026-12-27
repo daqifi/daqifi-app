@@ -1847,6 +1847,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         _ = StartDeviceLogAsync(device, rate, inputs);
     }
 
+    /// <summary>How often a start of a log is asked whether it is the second one.</summary>
+    private static readonly TimeSpan CardLogRetryPoll = TimeSpan.FromMilliseconds(500);
+
     private async Task StartDeviceLogAsync(AbstractStreamingDevice device, int rate, int channelCount)
     {
         IsStartingStream = true;
@@ -1871,6 +1874,15 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 }
             });
             _deviceStart = start;
+            // A second start after standby can take 10 s more, so the user must see why (#1641).
+            while (await Task.WhenAny(start, Task.Delay(CardLogRetryPoll)) != start)
+            {
+                if (device.IsRetryingSdCardLog && ReferenceEquals(_connected, device))
+                {
+                    Status = AbstractStreamingDevice.SdCardLogRetryText(device);
+                }
+            }
+
             failure = await start;
         }
         finally

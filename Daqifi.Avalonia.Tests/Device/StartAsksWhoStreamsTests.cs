@@ -145,12 +145,14 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
     public void A_board_that_stops_answering_while_it_wakes_is_not_started()
     {
         var bench = NewBench(ConnectionType.Usb);
-        bench.Board.IsInStandby(answers: 1, onAwake: () => bench.Board.IsMute = true);
+        bench.Board.IsInStandby(answers: 2, onAwake: () => bench.Board.IsMute = true);
 
         var refusal = Assert.Throws<CaptureStartBlockedException>(bench.Device.InitializeStreaming);
 
         Assert.Contains("did not say whether another program uses it", refusal.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain(bench.CommandsUntilNow(), IsStartOrStop);
+        var commands = bench.CommandsUntilNow();
+        Assert.Equal([StreamQuery, PowerQuery, ScpiMessageProducer.TurnDeviceOn.Data, PowerQuery], commands.Take(4));
+        Assert.DoesNotContain(commands, IsStartOrStop);
     }
 
     /// <summary>

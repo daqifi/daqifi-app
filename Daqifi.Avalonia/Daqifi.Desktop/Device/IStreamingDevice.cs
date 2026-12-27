@@ -49,6 +49,14 @@ public interface IStreamingDevice : IDevice
     bool IsConnected { get; }
     // @port: Daqifi.Desktop.Device.IStreamingDevice.IsLoggingToSdCard
     bool IsLoggingToSdCard { get; }
+
+    /// <summary>
+    /// Whether the device gets the start of its SD card log a second time, because it refused the first
+    /// one right after standby (#1641). The start runs on another thread, and this raises no event.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    bool IsRetryingSdCardLog => false;
+
     // @port: Daqifi.Desktop.Device.IStreamingDevice.SdCardFiles
     IReadOnlyList<SdCardFile> SdCardFiles { get; }
 

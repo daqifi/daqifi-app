@@ -214,6 +214,33 @@ public sealed class StartOffUiThreadTests : IDisposable
         Assert.Equal(0, saves);
     }
 
+    /// <summary>A second start of the log can take 10 s more, and nothing else tells why (#1641).</summary>
+    [Fact]
+    public void The_second_start_of_an_SD_card_log_is_shown_until_the_start_ends()
+    {
+        using var uiThread = _uiThread.MakeCurrent();
+        _viewModel.SelectedLoggingMode = "Log to Device";
+        _viewModel.IsRecording = true;
+        AssertDeviceIsStartingOnAnotherThread();
+        Tick();
+        Assert.False(_viewModel.IsCardLogRetried);
+
+        _device.IsRetryingSdCardLog = true;
+        Tick();
+
+        Assert.True(_viewModel.IsCardLogRetried);
+        Assert.Contains("trying once more", _viewModel.CardLogRetryMessage, StringComparison.Ordinal);
+
+        FinishTheRead();
+
+        Assert.False(_viewModel.IsCardLogRetried);
+    }
+
+    /// <summary>Raises the elapsed clock's 1 Hz tick through its handler.</summary>
+    private void Tick() => typeof(DaqifiViewModel)
+        .GetMethod("OnLoggingElapsedTimerTick", BindingFlags.Instance | BindingFlags.NonPublic)!
+        .Invoke(_viewModel, [null, EventArgs.Empty]);
+
     /// <summary>
     /// A stop that comes during the start (the last device dropped, the disk-space hard stop) waits
     /// for the start to end. Sent at once, it could reach the device before the start does and

@@ -33,6 +33,19 @@ internal enum BoardStream
     NoClearAnswer
 }
 
+/// <summary>What the board said about its power, before a start switched it on.</summary>
+internal enum PowerBeforeStart
+{
+    /// <summary>The board was on, and the start did not wait.</summary>
+    On,
+
+    /// <summary>The board was in standby, and the start waited until it was on.</summary>
+    Standby,
+
+    /// <summary>The board gave no clear answer.</summary>
+    Unknown
+}
+
 /// <summary>
 /// Asks the board whose stream it runs, before the app takes the board over.
 /// </summary>
@@ -109,7 +122,7 @@ public abstract partial class AbstractStreamingDevice
 
         // Before the settings: the board can refuse them in standby. Another program can start during
         // the wait, so the answer from before it does not count.
-        if (!WakeBoard(coreDevice)) { MakeSureBoardIsFree(coreDevice); }
+        if (WakeBoard(coreDevice) != PowerBeforeStart.On) { MakeSureBoardIsFree(coreDevice); }
 
         SetUpLiveStream(coreDevice);
     }
@@ -167,16 +180,16 @@ public abstract partial class AbstractStreamingDevice
     /// rest of a start does.
     /// </remarks>
     /// <returns>
-    /// Whether the board said at once that it is on. If not, this waited, and what the board said
-    /// before can be out of date.
+    /// What the board said first. If that is not <see cref="PowerBeforeStart.On"/>, this waited, and
+    /// what the board said before can be out of date.
     /// </returns>
     /// <exception cref="DeviceNotConnectedException">The connection ended during the wait.</exception>
     /// <exception cref="DeviceBusyException">Another operation of this app held the device too long.</exception>
-    private bool WakeBoard(CoreStreamingDevice coreDevice)
+    private PowerBeforeStart WakeBoard(CoreStreamingDevice coreDevice)
     {
-        if (_missedAnswer) { return false; }
+        if (_missedAnswer) { return PowerBeforeStart.Unknown; }
 
-        var wasOn = false;
+        var before = PowerBeforeStart.Unknown;
         var connectionEnd = _connectionEnd.Token;
         try
         {
@@ -184,7 +197,12 @@ public abstract partial class AbstractStreamingDevice
             var isAwake = Task.Run(async () =>
             {
                 var power = await AskNumberAsync(coreDevice, PowerQuestion).ConfigureAwait(false);
-                wasOn = power is not (null or Standby);
+                before = power switch
+                {
+                    null => PowerBeforeStart.Unknown,
+                    Standby => PowerBeforeStart.Standby,
+                    _ => PowerBeforeStart.On
+                };
                 if (power != Standby) { return true; }
 
                 AppLogger.Information($"DAQiFi device {DisplayIdentifier} is in standby; switching it on before the start.");
@@ -221,7 +239,7 @@ public abstract partial class AbstractStreamingDevice
             throw new DeviceNotConnectedException();
         }
 
-        return wasOn;
+        return before;
     }
 
     /// <summary>

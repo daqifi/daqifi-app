@@ -308,6 +308,24 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.Equal("Start logging to device", _shell.StreamButtonText);
     }
 
+    /// <summary>A second start of the log can take 10 s more, and nothing else tells why (#1641).</summary>
+    [Fact]
+    public async Task The_second_start_of_a_log_after_standby_is_shown_in_the_status()
+    {
+        var sheet = OpenSheet(ConnectionType.Usb);
+        sheet.SelectLogToDeviceCommand.Execute(null);
+        var start = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _shell.RunDeviceStart = _ => start.Task;
+        _shell.StreamToggleCommand.Execute(null);
+
+        _device.IsRetryingSdCardLog = true;
+
+        await Eventually.True(() => _shell.Status.Contains("trying once more", StringComparison.Ordinal), saw: () => _shell.Status);
+
+        start.SetResult(new InvalidOperationException());
+        await Eventually.True(() => _shell.Status.StartsWith("Logging to the device did not start.", StringComparison.Ordinal), saw: () => _shell.Status);
+    }
+
     /// <summary>
     /// Review of PR #1191: a Start while a Device Logs listing still runs is refused by the device's
     /// own guard. That refusal says what to wait for, so it keeps its words, in both start modes,
