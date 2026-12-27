@@ -223,7 +223,7 @@ public class SerialIdentityCasingTests : IDisposable
     /// serves.
     /// </summary>
     private static SerialStreamingDevice Device(string serial) =>
-        new("COM-TEST-339", "Nq1", serial, firmwareVersion: "3.8.0");
+        new("COM-TEST-339", "Nq1", serial, firmwareVersion: "3.8.0") { DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1 };
 
     private static SerialStreamingDevice WincDevice(string portName, string deviceName, string serial)
     {

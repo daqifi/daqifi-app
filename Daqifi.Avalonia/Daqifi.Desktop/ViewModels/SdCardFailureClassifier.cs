@@ -182,9 +182,8 @@ public static class SdCardFailureClassifier
     /// exception does not carry one, and Import All prints each distinct guidance sentence once.
     /// </remarks>
     internal const string LOCAL_DISK_FULL_GUIDANCE =
-        "The disk on this computer is full, so the import could not finish. Samples saved " +
-        "before that may remain in a session marked as an incomplete import. Make space on the " +
-        "disk, then import the file again.";
+        "The disk on this computer is full, so the import could not finish. " + SAMPLES_MAY_REMAIN +
+        "Make space on the disk, then import the file again.";
 
     /// <summary>
     /// Guidance for an import that failed because the app's database on this computer refused the
@@ -194,9 +193,30 @@ public static class SdCardFailureClassifier
     /// </summary>
     internal const string LOCAL_DATABASE_GUIDANCE =
         "The app could not write to its database on this computer, so the import could not " +
+        "finish. " + SAMPLES_MAY_REMAIN + "Make sure that the disk has free space and that the " +
+        "app's data folder is not read-only, then import the file again.";
+
+    /// <summary>
+    /// The part of the two texts above that <see cref="SdCardImportReport"/> takes out when it says
+    /// which part of the log is saved (#1478).
+    /// </summary>
+    internal const string SAMPLES_MAY_REMAIN =
+        "Samples saved before that may remain in a session marked as an incomplete import. ";
+
+    /// <summary><see cref="LOCAL_DISK_FULL_GUIDANCE"/> for the phone.</summary>
+    internal const string PHONE_STORAGE_FULL_GUIDANCE =
+        "The storage of this phone is full, so the import could not finish. Samples saved " +
+        "before that may remain in a session marked as an incomplete import. Make space on the " +
+        "phone, then import the file again.";
+
+    /// <summary>
+    /// <see cref="LOCAL_DATABASE_GUIDANCE"/> for the phone. It does not name the data folder of the
+    /// app, which a phone does not show.
+    /// </summary>
+    internal const string PHONE_DATABASE_GUIDANCE =
+        "The app could not write to its database on this phone, so the import could not " +
         "finish. Samples saved before that may remain in a session marked as an incomplete " +
-        "import. Make sure that the disk has free space and that the app's data folder is not " +
-        "read-only, then import the file again.";
+        "import. Make sure that the phone has free storage space, then import the file again.";
 
     /// <summary>SQLite's primary result code for "database or disk is full".</summary>
     private const int SQLITE_FULL = 13;
@@ -262,8 +282,9 @@ public static class SdCardFailureClassifier
     /// False when this app cannot connect a device by USB (iOS, #983). The guidance then sends the
     /// user to the desktop app instead of to a USB connection on this device.
     /// </param>
+    /// <param name="onPhone">True on a phone: a storage fault then names the phone, not a computer.</param>
     /// <returns>The UI-facing description of the failure.</returns>
-    public static SdCardFailure Classify(Exception ex, bool canUseUsb = true)
+    public static SdCardFailure Classify(Exception ex, bool canUseUsb = true, bool onPhone = false)
     {
         ArgumentNullException.ThrowIfNull(ex);
 
@@ -334,12 +355,25 @@ public static class SdCardFailureClassifier
                 IsCardUnavailable: stalled.Reason is SdCardTransferStallReason.TransferTimeout
                     or SdCardTransferStallReason.TransportClosed),
 
-            // Unambiguously device-wide: the device is using the card itself, so no file on it can
-            // be downloaded until logging stops.
+            // Another program streams or records on the device, and Core changed nothing. MUST precede the
+            // SdCardBusyException arm below: this type derives from it, and a new connect, which that arm
+            // advises, can end the recording of the other program.
+            SdCardInUseByOtherClientException => new SdCardFailure(
+                State: SdCardState.Error,
+                StatusMessage: "Another program uses the device.",
+                Guidance: FailureText.SdCardInUseByAnotherProgram,
+                IsExpectedDeviceCondition: true,
+                IsCardUnavailable: true),
+
+            // Unambiguously device-wide: something holds the card, so no file on it can be downloaded
+            // until that ends. Core uses this type for a log or a format, and also for a download
+            // that was given up while a read hung. That one can hold the card until a new connect,
+            // so the text names both steps: Core gives no typed reason to tell them apart.
             SdCardBusyException => new SdCardFailure(
                 State: SdCardState.Error,
                 StatusMessage: "The device's SD card is busy.",
-                Guidance: "The device is still using the SD card. Stop logging, wait a moment, and try again.",
+                Guidance: "The device is still using the SD card. If it records a log, stop the log. Wait a few " +
+                    "seconds and try again. If that does not help, disconnect the device and connect it again.",
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: true),
 
@@ -591,7 +625,7 @@ public static class SdCardFailureClassifier
             // The import could not save on THIS computer: the local database refused the write,
             // or the disk is full. Before this arm it fell to the default one and told the user to
             // "check the device connection" over a device that was fine (#698).
-            _ when ClassifyLocalStorageFault(ex) is { } storageFault => storageFault,
+            _ when ClassifyLocalStorageFault(ex, onPhone) is { } storageFault => storageFault,
 
             // A bare TimeoutException is deliberately NOT matched: one reaching here from some
             // other layer is not evidence that the SD subsystem is wedged and must keep the Error
@@ -613,6 +647,7 @@ public static class SdCardFailureClassifier
     /// file from disk, so the two surfaces cannot tell the user different things for one fault.
     /// </summary>
     /// <param name="ex">The exception to classify. Never null.</param>
+    /// <param name="onPhone">True on a phone: the texts then name the phone, not a computer.</param>
     /// <returns>The failure, or <c>null</c> when the exception is not a local storage fault.</returns>
     /// <remarks>
     /// <para>Two shapes are recognised, and nothing broader:</para>
@@ -634,7 +669,7 @@ public static class SdCardFailureClassifier
     /// <para>Never card-wide. The card is fine, and <see cref="SdCardFailure.IsCardUnavailable"/>
     /// would paint the SD error panel over a file list that is still good.</para>
     /// </remarks>
-    public static SdCardFailure? ClassifyLocalStorageFault(Exception ex)
+    public static SdCardFailure? ClassifyLocalStorageFault(Exception ex, bool onPhone = false)
     {
         ArgumentNullException.ThrowIfNull(ex);
 
@@ -653,10 +688,20 @@ public static class SdCardFailureClassifier
 
         return new SdCardFailure(
             State: SdCardState.Error,
-            StatusMessage: diskFull
-                ? "The disk on this computer is full."
-                : "The app could not write to its database on this computer.",
-            Guidance: diskFull ? LOCAL_DISK_FULL_GUIDANCE : LOCAL_DATABASE_GUIDANCE,
+            StatusMessage: (diskFull, onPhone) switch
+            {
+                (true, false) => "The disk on this computer is full.",
+                (true, true) => "The storage of this phone is full.",
+                (false, false) => "The app could not write to its database on this computer.",
+                (false, true) => "The app could not write to its database on this phone.",
+            },
+            Guidance: (diskFull, onPhone) switch
+            {
+                (true, false) => LOCAL_DISK_FULL_GUIDANCE,
+                (true, true) => PHONE_STORAGE_FULL_GUIDANCE,
+                (false, false) => LOCAL_DATABASE_GUIDANCE,
+                (false, true) => PHONE_DATABASE_GUIDANCE,
+            },
             IsExpectedDeviceCondition: diskFull,
             IsCardUnavailable: false);
     }

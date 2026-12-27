@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Device;
 using Daqifi.Desktop;
@@ -39,7 +40,8 @@ public sealed class LostDuringDisconnectTests : IDisposable
 {
     private readonly CapturingTransport _transport = new();
     private readonly DaqifiStreamingDevice _core;
-    private readonly List<DeviceState> _reported = [];
+    // Core can still report from its own thread while the test reads.
+    private readonly ConcurrentQueue<DeviceState> _reported = [];
     private readonly List<IChannel> _subscribed = [];
     private readonly List<IChannel> _released = [];
 
@@ -58,7 +60,7 @@ public sealed class LostDuringDisconnectTests : IDisposable
         _transport.Dispose();
     }
 
-    private void RecordStatus(object? sender, DeviceStateChangedEventArgs e) => _reported.Add(e.CurrentState);
+    private void RecordStatus(object? sender, DeviceStateChangedEventArgs e) => _reported.Enqueue(e.CurrentState);
 
     /// <summary>
     /// The positive twin of the test below, and the proof that the double is wired the way

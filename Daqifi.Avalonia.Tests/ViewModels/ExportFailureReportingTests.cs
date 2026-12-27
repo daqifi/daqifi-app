@@ -68,6 +68,40 @@ public sealed class ExportFailureReportingTests : IDisposable
         Assert.Contains(string.Concat(Enumerable.Repeat("数据", 41)) + "数.csv", files);
     }
 
+    /// <summary>The export holds the computer awake while it writes, and lets it sleep after a failure too.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_export_keeps_the_computer_awake_until_it_ends(bool fails)
+    {
+        var sessions = new[] { _fixture.Seed("Run A", "AI0", 1.25), _fixture.Seed("Run B", "AI1", 2.5) };
+        var keepAwake = new RecordingKeepAwake();
+        var during = new List<int>();
+        var contexts = new ObservedContexts(_fixture.Contexts, () =>
+        {
+            during.Add(keepAwake.Held);
+            if (fails) { throw new InvalidOperationException("the database cannot be read"); }
+        });
+        var viewModel = new ExportDialogViewModel(contexts, sessions) { KeepAwake = keepAwake };
+
+        await viewModel.ExportToDirectoryAsync(_fixture.Destination);
+
+        Assert.Equal(!fails, viewModel.ExportSucceeded);
+        Assert.NotEmpty(during);
+        Assert.All(during, held => Assert.Equal(1, held));
+        Assert.Equal(0, keepAwake.Held);
+    }
+
+    private sealed class ObservedContexts(IDbContextFactory<LoggingContext> inner, Action onCreate)
+        : IDbContextFactory<LoggingContext>
+    {
+        public LoggingContext CreateDbContext()
+        {
+            onCreate();
+            return inner.CreateDbContext();
+        }
+    }
+
     /// <summary>
     /// Two long names that differ only after the cut get a file each, each holding its own
     /// session's rows — the cut must not bring back the truncating collision of issue #186.

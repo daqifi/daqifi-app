@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -68,7 +69,8 @@ public static class AppLogShare
 
         var directory = Path.Combine(shareRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, $"DAQiFi-app-log-{now:yyyyMMdd-HHmmss}.zip");
+        var stamp = now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        var path = Path.Combine(directory, $"DAQiFi-app-log-{stamp}.zip");
         var added = 0;
         using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
         {

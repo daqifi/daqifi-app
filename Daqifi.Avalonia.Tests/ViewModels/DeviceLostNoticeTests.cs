@@ -206,6 +206,56 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
     }
 
     /// <summary>
+    /// A restart ends the stream of the other program or the recording, so the notice must not ask for
+    /// it as it does for another WiFi board.
+    /// </summary>
+    [Theory]
+    [InlineData(OtherProgramUse.Known,
+        "Another program gets data from the device, so the app did not connect it again. " +
+        "When that program has finished, connect the device from the Devices tab.")]
+    [InlineData(OtherProgramUse.SdCard,
+        "The device is recording to its SD card, so the app did not connect it again. " +
+        "When that recording has ended, connect the device from the Devices tab.")]
+    public void A_board_in_use_is_to_be_connected_later(OtherProgramUse use, string advice)
+    {
+        var notice = DropWifiDevice(use);
+
+        Assert.EndsWith(
+            Environment.NewLine + Environment.NewLine +
+            advice,
+            notice.ErrorMessage);
+        Assert.DoesNotContain("switch the device off", notice.ErrorMessage);
+    }
+
+    /// <summary>
+    /// The board gave no clear answer. The notice must warn about the other program first, and must
+    /// keep the step that brings back a board whose console stopped answering (#1262).
+    /// </summary>
+    [Fact]
+    public void A_board_with_no_clear_answer_gets_a_warning_and_then_the_way_out()
+    {
+        var notice = DropWifiDevice(OtherProgramUse.Possible);
+
+        Assert.EndsWith(
+            Environment.NewLine + Environment.NewLine +
+            "Another program can be using the device. If you restart it now, that program gets no more " +
+            "data. Connect it from the Devices tab. If it does not connect and no other program uses it, " +
+            "switch the device off and then on, wait 30 s, and connect again.",
+            notice.ErrorMessage);
+    }
+
+    private ErrorDialogViewModel DropWifiDevice(OtherProgramUse use)
+    {
+        var device = new Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice(
+            System.Net.IPAddress.Loopback, 9760, "Nq1-BUSY") { LostToOtherProgram = use };
+        ConnectionManager.Instance.RegisterConnectedDevice(device);
+        _registered.Add(device);
+        _viewModel.ConnectedDevices.Add(device);
+
+        return DropDevice(device);
+    }
+
+    /// <summary>
     /// #1262: a WiFi board whose console stopped answering accepts the next connect and does not
     /// answer it either. The notice must name the step that brings it back. A USB board does not
     /// get that step.

@@ -6,6 +6,7 @@
 using System.Globalization;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile; // MobileAboutViewModel.SupportUri: one support page for both heads
+using Daqifi.SignalLab;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Configuration;
@@ -162,11 +163,18 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     internal const int LEGEND_VALUE_INTERVAL_MS = 250;
 
     /// <summary>
-    /// The clock <see cref="LoggingElapsed"/> is measured with. Monotonic, so a wall-clock change
-    /// during a run cannot move it. A seam only so the tests can drive time; nothing in the app
-    /// assigns it.
+    /// The clock <see cref="LoggingElapsed"/> is measured with during a stream. Monotonic, so a
+    /// wall-clock change during a run cannot move it. A seam only so the tests can drive time;
+    /// nothing in the app assigns it.
     /// </summary>
     internal TimeProvider LoggingClock = TimeProvider.System;
+
+    /// <summary>
+    /// The same for a log to the SD card. The device logs on while the computer sleeps, so this
+    /// clock counts the sleep too, as the one that finds a log that ended early
+    /// (<see cref="AbstractStreamingDevice.SdLogClock"/>).
+    /// </summary>
+    internal TimeProvider SdLogClock = ClockThroughSleep.Default;
     #endregion
 
     #region Properties
@@ -219,8 +227,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// The Live Graph legend's rows: <see cref="ActiveInputChannels"/>, each with its live value.
     /// </summary>
     public ObservableCollection<LegendChannelViewModel> LegendChannels { get; } = [];
+    private SignalLabEngine? _signalLabEngine;
+
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.Plotter
     public PlotLogger Plotter { get; private set; }
+
+    /// <summary>The spectrum panel of the Live Graph (docs/signal-lab.md). Null until the app has started.</summary>
+    public SignalLabViewModel? SignalLab { get; internal set; }
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DbLogger
     public DatabaseLogger DbLogger { get; internal set; }
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SummaryLogger
@@ -412,8 +425,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// device moves either rate.
     /// <para>
     /// The device holds what it is given to its own 1..<c>MaxStreamingFrequency</c> range, so the
-    /// value read back is not always the one written; the setter announces unconditionally so a
-    /// control that sent a rate the device would not take is told what it got instead.
+    /// value read back is not always the one written; the setter announces unconditionally. That does
+    /// not move a two-way control back to a rate that it already had: a number box does it with
+    /// <see cref="Daqifi.Avalonia.Views.KeptNumber"/>.
     /// </para>
     /// </remarks>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.SelectedStreamingFrequency
@@ -430,7 +444,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             // device that's still logging from a previous desktop session.
             // No dialog (issue #773): the drawer disables its FREQUENCY control and says why while
             // logging, so this guard is a safety net, not the user's answer. A refused write is
-            // announced so a control that sent it moves back to the rate the device holds.
+            // announced too.
             if (IsLogging)
             {
                 OnPropertyChanged();
@@ -590,9 +604,16 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                     Plotter.PropertyChanged += OnPlotChanged;
                     LoggingManager.Instance.AddLogger(Plotter);
 
+                    _signalLabEngine = new SignalLabEngine();
+                    LoggingManager.Instance.AddLogger(_signalLabEngine);
+                    SignalLab = new SignalLabViewModel(_signalLabEngine, Plotter, SignalLabSettingsStore.CreateDefault());
+                    SignalLab.SetChannels(ActiveInputChannels);
+                    AlarmsInBell.Show(SignalLab.Alarms, _notificationCenter.NewSlot, line => _appLogger.Information(line));
+
                     // Database logging
                     DbLogger = new DatabaseLogger(GetLoggingContextFactory());
                     DbLogger.RecordingGone += LoggedData.OnPlottedRecordingGone;
+                    LoggingManager.Instance.RecordingReplaced += LoggedData.OnRecordingReplaced;
                     LoggingManager.Instance.AddLogger(DbLogger);
 
                     // Device Logs View Model
@@ -646,6 +667,14 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                     {
                         LoggingManager.Instance.ReloadPersistedLoggingSessions();
                     }
+
+                    // #1181: a recording that a crash cut looks like any other in the list.
+                    RecordingMarker.ReportCut(GetLoggingContextFactory(), AddAppNotification);
+
+                    // After the list above, which writes on this thread: lets the purge that App started
+                    // rewrite a database from before #1039, when nothing writes.
+                    _ = DeletedSamplePurge.Request(GetLoggingContextFactory(), _appLogger,
+                        new DeletedSamplePurge.IdleStore(_sessionStore, () => LoggingManager.IsAppWritingSession));
 
                     // Firewall configuration requires administrator rights. Only attempt it
                     // on an elevated, non-test launch (production). Un-elevated runs (the UI
@@ -850,6 +879,15 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// <summary>Ctrl/Cmd+comma: opens the Settings drawer.</summary>
     [RelayCommand(CanExecute = nameof(CanUseShortcut))]
     private void OpenAppSettings() => IsAppSettingsOpen = true;
+
+    /// <summary>A click on the REC switch.</summary>
+    /// <remarks>
+    /// The switch moves itself on a click and binds <see cref="IsRecording"/> one way, so each
+    /// announcement of it puts the switch right. A two-way binding ignores an announcement of the
+    /// value that it already had, so a refused start left the switch on with nothing recording.
+    /// </remarks>
+    [RelayCommand]
+    private void ToggleRecording() => IsRecording = !IsRecording;
 
     /// <summary>Ctrl/Cmd+L: what a click on the REC switch does, and only when it is enabled.</summary>
     /// <remarks>
@@ -1057,16 +1095,50 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// closes, so the board does not stream on after the app quits. It waits for the disconnects, up
     /// to <see cref="QuitStepWait"/> for all of them. The sample count is saved in the background and
     /// is not waited for here; if the process ends first, the next start counts the rows.
+    /// The same limit covers the wait for samples that are not in the database yet, which are lost
+    /// when the process ends, and the wait for the end of a firmware update, which is cancelled.
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.Shutdown
     // @port-divergence: upstream only disconnected each device, and nothing called it.
     public void Shutdown()
     {
         SetQuitting(true);
+        var wait = System.Diagnostics.Stopwatch.StartNew();
+        var isUpdatingFirmware = IsUpdatingFirmware;
+        if (isUpdatingFirmware)
+        {
+            Firmware.CancelFirmwareUploadCommand.Execute(null);
+        }
+
         EndRunForQuit();
-        if (!DisconnectAllForQuit().Wait(QuitStepWait))
+        var released = DisconnectAllForQuit();
+        while (QuitHasUnsavedSamples())
+        {
+            if (wait.Elapsed >= QuitStepWait)
+            {
+                ReportLostSamples(wait.Elapsed);
+                break;
+            }
+
+            Thread.Sleep(20);
+        }
+
+        var left = QuitStepWait - wait.Elapsed;
+        if (!released.Wait(left > TimeSpan.Zero ? left : TimeSpan.Zero))
         {
             WarnOfSlowRelease();
+        }
+
+        // This blocks the UI thread, where the update's own end runs, so ask Core.
+        while (isUpdatingFirmware && Firmware.IsFlashRunning)
+        {
+            if (wait.Elapsed >= QuitStepWait)
+            {
+                WarnOfUnfinishedUpdate(QuitStepWait);
+                break;
+            }
+
+            Thread.Sleep(50);
         }
     }
 
@@ -1092,38 +1164,61 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// </summary>
     internal TimeSpan QuitSampleWait { get; set; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// The longest wait of a quit for a firmware update to end after its cancel. Core erases a
+    /// part-written image first, and gives that erase 45 s.
+    /// </summary>
+    internal TimeSpan QuitFirmwareWait { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// True while the Devices drawer updates the firmware of a device or of its WiFi module. The
+    /// bootloader dialog is not in it: that window refuses to close during its upload (#539).
+    /// </summary>
+    private bool IsUpdatingFirmware =>
+        ConnectionManager.Instance.IsFirmwareUpdateInProgress || Firmware.IsFirmwareUploading;
+
     /// <summary>True while recorded samples are not in the database yet. A test replaces it.</summary>
     internal Func<bool> QuitHasUnsavedSamples { get; set; } = static () => LoggingManager.Instance.HasUnsavedSamples;
 
     /// <summary>
     /// True when the main window must do something before it closes (#1218): a run to end, a device
-    /// to disconnect, or samples to save. A run also ends when its last device leaves, and its
-    /// samples can still be in memory then.
+    /// to disconnect, a firmware update to stop, or samples to save. A run also ends when its last
+    /// device leaves, and its samples can still be in memory then.
     /// </summary>
     internal bool HasWorkBeforeQuit =>
         IsLogging || IsStartingRun || ConnectedDevices.Count > 0 || ConnectionManager.Instance.ConnectedDevices.Count > 0
-        || QuitHasUnsavedSamples();
+        || IsUpdatingFirmware || QuitHasUnsavedSamples();
 
     /// <summary>
     /// True when a quit must ask first (#1218): a recording runs or starts, to the app or to a
-    /// device's SD card. A preview records nothing, so it stops with no question.
+    /// device's SD card, or a firmware update runs. A preview records nothing, so it stops with no
+    /// question.
     /// </summary>
-    internal bool QuitNeedsConfirmation => IsRecording || (IsStartingRun && !Run.IsPreview);
+    internal bool QuitNeedsConfirmation => IsUpdatingFirmware || QuitEndsRecording;
+
+    private bool QuitEndsRecording => IsRecording || (IsStartingRun && !Run.IsPreview);
 
     /// <summary>The question a quit asks while <see cref="QuitNeedsConfirmation"/> is true.</summary>
-    internal string QuitConfirmationMessage => IsLogToDeviceMode || IsSdCardLoggingActive
+    internal string QuitConfirmationMessage => IsUpdatingFirmware
+        ? "A firmware update is in progress. If you quit now, the app stops the update. The device can then "
+          + "have no working firmware until you install the firmware again. "
+          + (QuitEndsRecording
+              ? "A recording is in progress too. Stop both and quit?"
+              : "Stop the update and quit?")
+        : IsLogToDeviceMode || IsSdCardLoggingActive
         ? "A device is logging to its SD card. Stop the logging and quit?"
         : "A recording is in progress. Stop the recording and quit?";
 
     /// <summary>
-    /// Gets the app ready to quit (#1218). While a recording runs it asks first. Then it ends the
+    /// Gets the app ready to quit (#1218). While a recording or a firmware update runs it asks first.
+    /// Then it cancels the update and waits for its end (<see cref="QuitFirmwareWait"/>), ends the
     /// run (the stop goes to each device, and the session closes), waits for the session's sample
     /// count to be saved, and disconnects the devices. Each wait is limited to
     /// <see cref="QuitStepWait"/>, except the one for the samples themselves
     /// (<see cref="QuitSampleWait"/>). The recording is saved before a device can hold the quit.
     /// </summary>
     /// <param name="confirm">Shows the question it is given; true to stop and quit.</param>
-    /// <returns>False when the user chose to keep the recording. Nothing changed then.</returns>
+    /// <returns>False when the user chose to keep the recording or the update. Nothing changed then.</returns>
     internal async Task<bool> PrepareToQuitAsync(Func<string, Task<bool>> confirm)
     {
         var asked = QuitNeedsConfirmation;
@@ -1150,6 +1245,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             return false;
         }
 
+        var updateEnded = StopFirmwareUpdateForQuitAsync();
+
         // Awaited, not blocked on: the save sets the count on the UI thread at its end.
         var waitForSave = System.Diagnostics.Stopwatch.StartNew();
         var save = EndRunForQuit();
@@ -1166,8 +1263,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
         if (QuitHasUnsavedSamples())
         {
-            _appLogger.Error($"Quit: some samples were not saved within {waitForSave.Elapsed.TotalSeconds:0.#} s. They are lost.");
+            ReportLostSamples(waitForSave.Elapsed);
         }
+
+        // Before the disconnect, which leaves the device of an update alone.
+        await updateEnded;
 
         var released = DisconnectAllForQuit();
         if (await Task.WhenAny(released, Task.Delay(QuitStepWait)) != released)
@@ -1177,6 +1277,34 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
         return true;
     }
+
+    /// <summary>
+    /// Cancels a firmware update and waits until it has ended. When the process ends during the write,
+    /// Core cannot erase the part-written image.
+    /// </summary>
+    private async Task StopFirmwareUpdateForQuitAsync()
+    {
+        if (!IsUpdatingFirmware) { return; }
+
+        Firmware.CancelFirmwareUploadCommand.Execute(null);
+        var wait = System.Diagnostics.Stopwatch.StartNew();
+        while (IsUpdatingFirmware)
+        {
+            if (wait.Elapsed >= QuitFirmwareWait)
+            {
+                WarnOfUnfinishedUpdate(QuitFirmwareWait);
+                return;
+            }
+
+            await Task.Delay(50);
+        }
+    }
+
+    private void WarnOfUnfinishedUpdate(TimeSpan limit) =>
+        _appLogger.Warning($"Quit: the firmware update did not end within {limit.TotalSeconds:0.#} s after its cancel. The app closes now.");
+
+    private void ReportLostSamples(TimeSpan waited) =>
+        _appLogger.Error($"Quit: some samples were not saved within {waited.TotalSeconds:0.#} s. They are lost.");
 
     private void WarnOfSlowRelease() =>
         _appLogger.Warning($"Quit: a device was not released within {QuitStepWait.TotalSeconds:0.#} s. The app closes now.");
@@ -1249,6 +1377,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         FriendlyNameApplied = false;
         FriendlyNameError = null;
 
+        if (IsDeviceSetupLockedByRun)
+        {
+            FriendlyNameError = "Stop streaming before you save the name.";
+            return;
+        }
+
         var device = SelectedDevice;
         if (device == null)
         {
@@ -1317,10 +1451,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// SAVE NAME is enabled only for a name the device will accept, so an invalid name cannot be
     /// submitted. The device checks stay in <see cref="SetFriendlyName"/>, which explains them.
     /// It is also disabled while the box holds the name the device already has (issue #1150): a
-    /// save would change nothing.
+    /// save would change nothing. And it is disabled during a run: firmware 3.10.0 and later refuse a
+    /// new name while the device streams, and the app does not read that answer.
     /// </summary>
     private bool CanSetFriendlyName() =>
         CanUseDeviceCommands()
+        && !IsDeviceSetupLockedByRun
         && FriendlyNameRule.Describe(TrimmedPendingFriendlyName) is null
         && TrimmedPendingFriendlyName != (SelectedDevice?.FriendlyName?.Trim() ?? string.Empty);
 
@@ -1355,6 +1491,20 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     }
 
     /// <summary>
+    /// Refuses a firmware command while the SD card pane is busy, and says why. The pane is in the main
+    /// window and does not cover the drawer, so UPDATE can be reached during an import.
+    /// </summary>
+    public bool RefusedDuringSdCardTransfer(string title, string message)
+    {
+        if (!IsSdCardTransferRunning) return false;
+        ReportLoggingProblem(title, message);
+        return true;
+    }
+
+    /// <summary>True while the SD card pane lists the files of a card, or imports one or all of them.</summary>
+    private bool IsSdCardTransferRunning => DeviceLogsViewModel?.IsBusy == true;
+
+    /// <summary>
     /// Tells the commands and the drawer that read <see cref="IsDeviceSetupLockedByRun"/> to read it
     /// again. Called for every announcement of <see cref="IsLogging"/> and of
     /// <see cref="IsStartingRun"/>, which is the only place both are seen to change.
@@ -1376,6 +1526,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
         OnPropertyChanged(nameof(IsDeviceSetupLockedByRun));
         NetworkSettings.ApplyCommand.NotifyCanExecuteChanged();
+        SetFriendlyNameCommand.NotifyCanExecuteChanged();
         Firmware.UploadFirmwareCommand.NotifyCanExecuteChanged();
         Firmware.UpdateWifiFirmwareOnlyCommand.NotifyCanExecuteChanged();
     }
@@ -1475,6 +1626,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         if (!ReferenceEquals(oldValue, newValue))
         {
             Firmware.CancelFirmwareUpdatePreparation();
+            // "Name saved" belongs to the device that was written, not to the one shown now.
+            CancelAndDisposeFriendlyNameAppliedCts();
+            FriendlyNameApplied = false;
         }
 
         if (oldValue is INotifyPropertyChanged oldNotifier)
@@ -1633,18 +1787,43 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
     [RelayCommand]
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.RebootDevice
-    private void RebootDevice(IStreamingDevice? deviceToReboot)
+    private async Task RebootDevice(IStreamingDevice? deviceToReboot)
     {
-        if (deviceToReboot == null)
+        if (deviceToReboot == null || IsRebootRefusedByUpdate(deviceToReboot))
         {
             return;
         }
 
-        // Issue #538: leave a device in a firmware update untouched — its channels, the
-        // selection the update reads after the write, and its connection.
-        if (ConnectionManager.Instance.IsDeviceBeingUpdated(deviceToReboot))
+        var wasConnected = ConnectionManager.Instance.ConnectedDevices.Contains(deviceToReboot);
+        if (deviceToReboot is AbstractStreamingDevice board)
         {
-            _appLogger.Warning($"Ignoring reboot of {deviceToReboot.Name}: a firmware update is in progress on it.");
+            var otherProgram = await board.AskOtherProgramUseAsync();
+            var question = otherProgram switch
+            {
+                OtherProgramUse.OwnStream => AbstractStreamingDevice.RebootEndsOwnStreamQuestion(IsRecording),
+                OtherProgramUse.Possible => AbstractStreamingDevice.RebootWithoutAnswerQuestion,
+                _ => null
+            };
+            if (question is not null
+                && (await ShowMessage("Reboot", question, MessageBoxButton.YesNo) != MessageBoxResult.Yes
+                    || IsRebootRefusedByUpdate(deviceToReboot)))
+            {
+                return;
+            }
+
+            if (otherProgram == OtherProgramUse.Known
+                || (otherProgram == OtherProgramUse.OwnStream && await board.IsTakenByAnotherProgramAsync()))
+            {
+                _appLogger.Warning($"No reboot of {deviceToReboot.Name}: it streams or logs for another program.");
+                await ShowMessage("Reboot", board.WhyInUse("The device did not reboot."), MessageBoxButton.OK);
+                return;
+            }
+        }
+
+        // During the question an update can have started, and the device can have gone.
+        if (IsRebootRefusedByUpdate(deviceToReboot)
+            || (wasConnected && !ConnectionManager.Instance.ConnectedDevices.Contains(deviceToReboot)))
+        {
             return;
         }
 
@@ -1658,6 +1837,18 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         {
             SelectedDevice = null;
         }
+    }
+
+    /// <summary>
+    /// Issue #538: leave a device in a firmware update untouched — its channels, the selection the
+    /// update reads after the write, and its connection.
+    /// </summary>
+    private bool IsRebootRefusedByUpdate(IStreamingDevice device)
+    {
+        if (!ConnectionManager.Instance.IsDeviceBeingUpdated(device)) { return false; }
+
+        _appLogger.Warning($"Ignoring reboot of {device.Name}: a firmware update is in progress on it.");
+        return true;
     }
 
     [RelayCommand]
@@ -1788,7 +1979,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         AddAppNotification(message);
 
         // Fire-and-forget for the same reason the disk-space gate in this same setter does it: the
-        // toggle's two-way binding is mid-write, so there is nothing here that can await a modal.
+        // caller is a property setter, so there is nothing here that can await a modal.
         // The dialog's own failures are caught rather than left as an unobserved task fault.
         _ = ShowLoggingProblem(title, message);
     }
@@ -2152,7 +2343,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
         var warnings = new List<string>();
         var lost = new List<(IStreamingDevice Device, string Reason)>();
-        var judged = _stallWatch.Poll(DevicesThatMustSendData());
+        var judged = _stallWatch.Poll(StartedDevicesThatMustSendData());
         foreach (var (device, silentFor) in judged)
         {
             var rate = device.RunningStreamingFrequency;
@@ -2208,6 +2399,13 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             && ActiveInputChannels.Any(channel => channel.DeviceSerialNo == device.DeviceSerialNo));
 
     /// <summary>
+    /// The same devices, without one that connected after the start. A REC during a preview can start
+    /// such a device later, and its wait for the first frame counts from then, not from its connect.
+    /// </summary>
+    private IEnumerable<IStreamingDevice> StartedDevicesThatMustSendData() =>
+        DevicesThatMustSendData().Where(Run.Devices.Contains);
+
+    /// <summary>
     /// Starts the legend's value timer while a session streams, and stops it after. A stop reads the
     /// values once more, so the legend keeps the last value the session saw.
     /// </summary>
@@ -2239,6 +2437,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         {
             row.RefreshValue();
         }
+
+        SignalLab?.RefreshAlways();
     }
 
     private void StopLegendValueTimer()
@@ -2295,9 +2495,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         if (active && _loggingElapsedTimer == null)
         {
             _elapsedCountsStream = Run.IsOn && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
+            if (_elapsedCountsStream) { SignalLab?.StartRun(); }
             // The plot can still hold the last run's trace here, so the wait ends on the plot's next
             // change to "has data" and not on what it holds now.
-            _runClock = new RunClock(LoggingClock, waitForSample: _elapsedCountsStream);
+            _runClock = new RunClock(_elapsedCountsStream ? LoggingClock : SdLogClock, waitForSample: _elapsedCountsStream);
             _elapsedCountsRecording = IsRecording;
             // Here, before the start commands the devices (ShowRunOn announces IsLogging first).
             _stallWatch = _elapsedCountsStream ? new StreamStallWatch(LoggingClock, ConnectedDevices) : null;
@@ -2316,7 +2517,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             if (_streamIsSilent && _stallWatch is not null)
             {
                 // Frames since the last tick came before REC, so they must not end its wait.
-                _stallWatch.Poll(DevicesThatMustSendData());
+                _stallWatch.Poll(StartedDevicesThatMustSendData());
                 _streamIsSilent = !_stallWatch.FrameCame;
             }
 
@@ -2336,6 +2537,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                 OnPropertyChanged(nameof(LastStreamStopTime));
             }
             StopLoggingElapsedTimer();
+            // A run that could not start. A run that the user stops still gives samples here: see NotifyStreamingStopped.
+            if (!LoggingManager.Instance.Active) { SignalLab?.EndRun(); }
             _stallWatch = null;
             _streamIsSilent = false;
             StreamStallMessage = "";
@@ -2447,6 +2650,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             if (Plotter != null) { row.RefreshTraceStyle(Plotter); }
             LegendChannels.Add(row);
         }
+
+        SignalLab?.SetChannels(ActiveInputChannels);
     }
 
     private void OnPlotChanged(object? sender, PropertyChangedEventArgs args)
@@ -2689,7 +2894,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         Task<long?>? save)
     {
         var state = new DeviceLostNotice.State(reason, outcome, sessionName, null, ReconnectsOnReplug: false,
-            IsWifi: dropped?.ConnectionType == ConnectionType.Wifi);
+            IsWifi: dropped?.ConnectionType == ConnectionType.Wifi,
+            OtherProgram: (dropped as AbstractStreamingDevice)?.LostToOtherProgram ?? OtherProgramUse.None);
         var notice = new ErrorDialogViewModel(string.Empty, DeviceLostNotice.Title) { IsWarning = true };
         void Show(DeviceLostNotice.State next)
         {
@@ -2705,7 +2911,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         var reconnects = dropped is not null && ReplugReconnector.Watch(
             dropped,
             reconnected => Show(state with { ReconnectedLabel = DeviceLabels.For(reconnected) }),
-            () => Show(state with { ReconnectsOnReplug = false }));
+            use => Show(state with { ReconnectsOnReplug = false, OtherProgram = use }));
         Show(state with { ReconnectsOnReplug = reconnects });
         _ = _dialogService.ShowDialogAsync<ErrorDialog>(this, notice);
 
@@ -2819,7 +3025,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
         // The SD card pane lives in the main window, so the window count below cannot see it. Its
         // busy flag covers listing the card's files and importing one or all of them.
-        if (DeviceLogsViewModel?.IsBusy == true)
+        if (IsSdCardTransferRunning)
         {
             return UpdateBlocker.SdCardTransfer;
         }
@@ -2906,7 +3112,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         // while an update is on offer, and never awaited by the update itself.
         fetchReleasePage: GitHubReleaseNotes.FetchPageAsync,
         // Names the window that holds the restart, so the user knows what to close (#769).
-        holdingWindow: UpdateHoldingWindowTitle);
+        holdingWindow: UpdateHoldingWindowTitle,
+        // A live preview does not hold the restart, and the updater exits with no window close.
+        beforeExit: Shutdown);
 
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CloseFlyouts
     public void CloseFlyouts()
@@ -3091,7 +3299,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         // e.g. in non-window-init construction paths.)
         ConnectionManager.Instance.PropertyChanged -= UpdateUi;
         LoggingManager.Instance.PropertyChanged -= UpdateUi;
+        LoggingManager.Instance.RecordingReplaced -= LoggedData.OnRecordingReplaced;
         if (Plotter != null) { Plotter.PropertyChanged -= OnPlotChanged; }
+        SignalLab?.Dispose();
+        _signalLabEngine?.Dispose();
         UnwatchChannelDirections();
         AbstractChannel.ScaleResultsRejected -= OnScaleResultsRejected;
         AbstractStreamingDevice.StreamGapDetected -= OnStreamGapDetected;

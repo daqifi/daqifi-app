@@ -1,0 +1,116 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:DataType="lab:SpectrumViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.SpectrumView">
+
+    <!-- The curve, and beside it the list of peaks when there is room. For the desktop and the phone. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+    </UserControl.Styles>
+
+    <Grid ColumnDefinitions="*,Auto" RowDefinitions="*,Auto">
+        <labviews:SpectrumPlot Frame="{Binding Frame}"
+                               Trace="{Binding Signal.Color, FallbackValue={x:Null}}"
+                               Unit="{Binding Unit}"
+                               Text="{DynamicResource TextPrimary}"
+                               AxisText="{DynamicResource TextSecondary}"
+                               Grid="{DynamicResource BorderDim}"
+                               Chip="{DynamicResource SurfaceActive}"
+                               IsDecibels="{Binding IsDecibels}"
+                               IsLogFrequency="{Binding IsLogFrequency}"
+                               IsVisible="{Binding !IsOverTime}"/>
+        <labviews:SpectrogramPlot Spectrogram="{Binding OverTime}"
+                                  Frame="{Binding Frame}"
+                                  Origin="{Binding Origin}"
+                                  Trace="{Binding Signal.Color, FallbackValue={x:Null}}"
+                                  Unit="{Binding Unit}"
+                                  Text="{DynamicResource TextPrimary}"
+                                  AxisText="{DynamicResource TextSecondary}"
+                                  Grid="{DynamicResource BorderDim}"
+                                  Chip="{DynamicResource SurfaceActive}"
+                                  IsLogFrequency="{Binding IsLogFrequency}"
+                                  IsVisible="{Binding IsOverTime}"/>
+
+        <!-- A long frame takes seconds to fill. The picture gets finer in that time. When samples are missing it never fills. -->
+        <Border HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,30"
+                Background="{DynamicResource SurfaceActive}" CornerRadius="3" Padding="10,5"
+                IsHitTestVisible="False"
+                IsVisible="{Binding IsFilling}">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="{Binding FillText}" AutomationProperties.AutomationId="SpectrumFillText" FontSize="{DynamicResource FontSizeFootnote}"
+                           Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
+                <ProgressBar Value="{Binding Progress}" Minimum="0" Maximum="1" IsVisible="{Binding !IsLosingSamples}"
+                             Width="90" MinWidth="0" Height="3" MinHeight="3"
+                             Foreground="{DynamicResource Accent}" VerticalAlignment="Center"/>
+            </StackPanel>
+        </Border>
+
+        <TextBlock Text="{Binding Message}"
+                   IsVisible="{Binding !HasResult}"
+                   Classes="emptyBody" Margin="16,0"
+                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+
+        <!-- With no list of peaks, the hint is below the curve. With no hint, how pure the largest peak is. -->
+        <Panel x:Name="HintBelow" Grid.Row="1">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="12,0,12,8">
+                <StackPanel.IsVisible>
+                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                        <Binding Path="HasPurity"/>
+                        <Binding Path="SlowHint" Converter="{x:Static StringConverters.IsNullOrEmpty}"/>
+                    </MultiBinding>
+                </StackPanel.IsVisible>
+                <TextBlock Text="THD" Classes="readoutLabel"/>
+                <TextBlock Text="{Binding Thd}" Classes="readoutValue"/>
+                <TextBlock Text="SNR" Classes="readoutLabel" Margin="8,0,0,0"/>
+                <TextBlock Text="{Binding SignalToNoise}" Classes="readoutValue"/>
+            </StackPanel>
+            <TextBlock Text="{Binding SlowHint}" TextWrapping="Wrap" TextAlignment="Center" Margin="12,0,12,8"
+                       IsVisible="{Binding SlowHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                       FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}"/>
+        </Panel>
+
+        <Panel x:Name="PeakList" Grid.Column="1" Grid.RowSpan="2">
+            <Border BorderBrush="{DynamicResource BorderDim}" BorderThickness="1,0,0,0"
+                    Width="190" Padding="14,10"
+                    IsVisible="{Binding HasResult}">
+                <DockPanel>
+                    <!-- How pure the largest peak is. With little height, this stays and the end of the list goes. -->
+                    <Border DockPanel.Dock="Bottom" IsVisible="{Binding HasPurity}" Padding="0,8,0,0" Margin="0,4,0,0"
+                            BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,1,0,0">
+                        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="4" Background="Transparent">
+                            <TextBlock Text="THD" Classes="readoutLabel" ToolTip.Tip="The harmonics from the second to the tenth, as a part of the largest peak"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Thd}" Classes="readoutValue" AutomationProperties.AutomationId="SpectrumThd"/>
+                            <TextBlock Grid.Row="1" Text="THD + NOISE" Classes="readoutLabel" ToolTip.Tip="All that is not the largest peak, as a part of it"/>
+                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding ThdAndNoise}" Classes="readoutValue"/>
+                            <TextBlock Grid.Row="2" Text="SNR" Classes="readoutLabel" ToolTip.Tip="The largest peak against all that is no harmonic of it, other tones too"/>
+                            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding SignalToNoise}" Classes="readoutValue" AutomationProperties.AutomationId="SpectrumSnr"/>
+                        </Grid>
+                    </Border>
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="PEAKS" Classes="readoutLabel"/>
+                        <ItemsControl ItemsSource="{Binding Peaks}" AutomationProperties.Name="Largest peaks">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="lab:PeakLine">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,4">
+                                        <TextBlock Text="{Binding Frequency}" Classes="readoutValue"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Order}" Classes="readoutLabel" Margin="5,0,0,0"
+                                                   ToolTip.Tip="This many times the frequency of the largest peak"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding Amplitude}" Classes="readoutValue"
+                                                   Foreground="{DynamicResource TextSecondary}"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="{Binding SlowHint}" TextWrapping="Wrap"
+                                   IsVisible="{Binding SlowHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                   FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}"/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+        </Panel>
+    </Grid>
+</UserControl>

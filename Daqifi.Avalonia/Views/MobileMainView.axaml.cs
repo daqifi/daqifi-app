@@ -17,6 +17,8 @@ using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Daqifi.Avalonia.Views;
 
@@ -63,7 +65,11 @@ public partial class MobileMainView : UserControl
         NotificationsOverlay.DataContext = _notifications;
         AboutSection.DataContext = _about;
 
+        ShowAlarmsInBell();
+        StreamView.DataContextChanged += (_, _) => ShowAlarmsInBell();
+
         _ = ReportQuarantinedDatabaseAsync();
+        _ = ReportCutRecordingsAsync();
         _navButtons = [NavStream, NavStorage, NavChannels, NavProfiles];
         _railButtons = [RailStream, RailStorage, RailChannels, RailProfiles];
         ShowStream();
@@ -96,6 +102,23 @@ public partial class MobileMainView : UserControl
         AddHandler(MobileShellView.RecordingStoppedByCloseEvent, (_, _) => ShowStream());
         // A tap on a saved recording result on Live Graph: the session is in IN THIS APP (#1194).
         AddHandler(MobileShellView.OpenLoggedDataRequestedEvent, (_, _) => ShowAppLogs());
+    }
+
+    /// <summary>Takes the alarms of the last view model out of the bell, if there was one.</summary>
+    private Action? _takeAlarmsOut;
+
+    /// <summary>
+    /// The alarms of the signal lab in the bell, so the user sees one on each tab. A new Android activity gives the
+    /// stream view a new view model, with its own alarms (#763).
+    /// </summary>
+    private void ShowAlarmsInBell()
+    {
+        _takeAlarmsOut?.Invoke();
+        _takeAlarmsOut = StreamView.DataContext is MobileShellViewModel shell
+            ? Daqifi.Desktop.ViewModels.AlarmsInBell.Show(shell.SignalLab.Alarms,
+                () => new Daqifi.Desktop.ViewModels.NotificationCenter.Slot(_notifications.NotificationList, isNewestFirst: true),
+                line => AppLogger.Instance.Information(line))
+            : null;
     }
 
     /// <summary>
@@ -131,6 +154,23 @@ public partial class MobileMainView : UserControl
         {
             _notifications.Add(new Notifications { Message = quarantineNotice });
         }
+    }
+
+    /// <summary>
+    /// Says that a crash, a force-stop or Android ended the process during a recording, and what is
+    /// saved (#1181). On Live Graph and, as each recording that ended early, in the notifications.
+    /// </summary>
+    private async Task ReportCutRecordingsAsync()
+    {
+        await Daqifi.Desktop.App.MobileDatabaseReady;
+        if (Daqifi.Desktop.App.ServiceProvider?.GetService<IDbContextFactory<LoggingContext>>() is not { } contexts) { return; }
+
+        // Invoke, not Post: the notice is done only when it is on the screen.
+        await Task.Run(() => RecordingMarker.ReportCut(contexts, notice => Dispatcher.UIThread.Invoke(() =>
+        {
+            _notifications.Add(new Notifications { Message = notice });
+            StreamView.ShowCutRecording(notice);
+        })));
     }
 
     /// <summary>
@@ -525,7 +565,8 @@ public partial class MobileMainView : UserControl
     }
 
     /// <summary>
-    /// Closes ONE item, the top-most first, and returns <c>true</c> when it did: the settings or
+    /// Closes ONE item, the top-most first, and returns <c>true</c> when it did: the question before a
+    /// connect takes a board over (it covers all), the settings or
     /// notifications overlay (they cover the whole shell; the licenses page first, because it covers
     /// Settings and goes back to it), then an item inside the visible pane
     /// (<see cref="MobileBackNavigation"/>, or the Device sheet on Live Graph), then a secondary
@@ -534,6 +575,8 @@ public partial class MobileMainView : UserControl
     /// </summary>
     private bool CloseTopmost()
     {
+        if (StreamView.DataContext is MobileShellViewModel shell
+            && MobileBackNavigation.Close(shell.TakeOverQuestionOverlay)) { return true; }
         if (WebLinkAnswer.CloseOpen()) { return true; }
         if (LicensesOverlay.IsVisible) { LicensesOverlay.IsVisible = false; return true; }
         if (SettingsOverlay.IsVisible) { SettingsOverlay.IsVisible = false; return true; }

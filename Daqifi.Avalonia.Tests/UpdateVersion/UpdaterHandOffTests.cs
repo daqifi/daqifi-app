@@ -7,7 +7,7 @@ namespace Daqifi.Avalonia.Tests.UpdateVersion;
 /// "Restart to update" ends the Sentry session of the old version, so that Sentry records it as
 /// <c>exited</c>, not <c>abnormal</c>. The updater exits the app itself, so the lifetime <c>Exit</c>
 /// work does not run unless <see cref="UpdaterHandOff"/> runs it. These tests record the order of the
-/// three steps. What they cannot show is Velopack itself: <c>Update.exe</c> and its wait for this process.
+/// steps. What they cannot show is Velopack itself: <c>Update.exe</c> and its wait for this process.
 /// </summary>
 public sealed class UpdaterHandOffTests : IDisposable
 {
@@ -19,9 +19,10 @@ public sealed class UpdaterHandOffTests : IDisposable
         try { Directory.Delete(_notes, recursive: true); } catch (DirectoryNotFoundException) { }
     }
 
-    private void Run(Action? startUpdater = null, Action? closeLogging = null) =>
+    private void Run(Action? startUpdater = null, Action? closeLogging = null, Action? beforeExit = null) =>
         UpdaterHandOff.Run(
             startUpdater ?? (() => _steps.Add("start updater")),
+            beforeExit ?? (() => _steps.Add("stop devices")),
             closeLogging ?? (() => _steps.Add("close logging")),
             () => _steps.Add("exit"));
 
@@ -30,7 +31,7 @@ public sealed class UpdaterHandOffTests : IDisposable
     {
         Run();
 
-        Assert.Equal(["start updater", "close logging", "exit"], _steps);
+        Assert.Equal(["start updater", "stop devices", "close logging", "exit"], _steps);
     }
 
     /// <summary>The app continues, so its Sentry session and logging must continue too.</summary>
@@ -54,6 +55,14 @@ public sealed class UpdaterHandOffTests : IDisposable
             _steps.Add("close logging");
             throw new ObjectDisposedException("Sentry");
         });
+
+        Assert.Equal(["start updater", "stop devices", "close logging", "exit"], _steps);
+    }
+
+    [Fact]
+    public void Devices_that_do_not_stop_do_not_stop_the_exit()
+    {
+        Run(beforeExit: () => throw new IOException("The port is gone."));
 
         Assert.Equal(["start updater", "close logging", "exit"], _steps);
     }
@@ -90,6 +99,6 @@ public sealed class UpdaterHandOffTests : IDisposable
 
         PendingUpdateMarker.HandOver(marker, "4.0.1", needsElevation: true, isInstallInUseElsewhere: () => false, () => Run());
 
-        Assert.Equal(["start updater", "close logging", "exit"], _steps);
+        Assert.Equal(["start updater", "stop devices", "close logging", "exit"], _steps);
     }
 }

@@ -30,6 +30,9 @@ internal class FakeFirmwareDownloadService : IFirmwareDownloadService
     /// </summary>
     public Func<Task>? WhileLookingUp { get; set; }
 
+    /// <summary>Runs in both PIC32 package downloads. Throw from it to make the download fail.</summary>
+    public Action? OnFirmwareDownload { get; set; }
+
     /// <summary>Runs in the WiFi package download, when the coordinator's cancellation source is live.</summary>
     public Action? OnWifiDownload { get; set; }
 
@@ -90,6 +93,7 @@ internal class FakeFirmwareDownloadService : IFirmwareDownloadService
     {
         ThrowIf(RefuseDownloads);
         LatestFirmwareDownloadCount++;
+        OnFirmwareDownload?.Invoke();
         return Task.FromResult(LatestFirmwarePath);
     }
 
@@ -101,6 +105,7 @@ internal class FakeFirmwareDownloadService : IFirmwareDownloadService
     {
         ThrowIf(RefuseDownloads);
         DownloadedTags.Add(tagName);
+        OnFirmwareDownload?.Invoke();
         return Task.FromResult(LatestFirmwarePath);
     }
 
@@ -184,11 +189,28 @@ internal class FakeFirmwareUpdateService : IFirmwareUpdateService
 
     public int WifiFlashes { get; private set; }
 
-    public FirmwareUpdateState CurrentState => FirmwareUpdateState.Idle;
+    public FirmwareUpdateState CurrentState { get; set; } = FirmwareUpdateState.Idle;
 
-#pragma warning disable CS0067 // Part of the interface; nothing in the app or the tests uses it.
     public event EventHandler<FirmwareUpdateStateChangedEventArgs>? StateChanged;
-#pragma warning restore CS0067
+
+    /// <summary>
+    /// Makes the PIC32 flash end as Core ends a canceled one: it reports what the flash holds in the
+    /// last state event, and only then throws, with nothing about the flash in the exception.
+    /// </summary>
+    /// <param name="condition">What the flash holds.</param>
+    /// <param name="cancel">The user's Cancel.</param>
+    public void CancelPic32FlashWith(Pic32FlashCondition condition, Action cancel)
+    {
+        OnPic32Flash = () =>
+        {
+            cancel();
+            StateChanged?.Invoke(this, new FirmwareUpdateStateChangedEventArgs(
+                FirmwareUpdateState.PreparingDevice,
+                condition == Pic32FlashCondition.CleanBootloader ? FirmwareUpdateState.Recovered : FirmwareUpdateState.Failed,
+                "PIC32 firmware update canceled.") { FlashCondition = condition });
+        };
+        Pic32Failure = new OperationCanceledException();
+    }
 
     /// <summary>Arms <see cref="Started"/> again, for a test that starts a second flash.</summary>
     public void ResetStarted() => Started = NewSignal();
@@ -327,6 +349,8 @@ internal class FakeFirmwareUpdateHost : IFirmwareUpdateHost
 
     /// <summary>Replaces the list, so a check that is still running keeps the one it read.</summary>
     public void SetConnectedDevices(params DesktopStreamingDevice[] devices) => ConnectedDevices = [.. devices];
+
+    public bool RefusedDuringSdCardTransfer() => false;
 
     public void ShowFirmwareError(string message) => ErrorMessages.Add(message);
 

@@ -180,7 +180,8 @@ public sealed class UpdateThrottle(TimeSpan interval)
     /// <summary>How long to wait before the next update can go out; zero when it can go out now.</summary>
     public TimeSpan DelayAt(DateTimeOffset now)
     {
-        if (_lastSent is not { } last) { return TimeSpan.Zero; }
+        // The phone's clock can be set back. Zero then, not a wait for the clock to come back here.
+        if (_lastSent is not { } last || now < last) { return TimeSpan.Zero; }
         var wait = last + interval - now;
         return wait > TimeSpan.Zero ? wait : TimeSpan.Zero;
     }

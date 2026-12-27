@@ -56,6 +56,50 @@ public sealed class ChannelValueFormatterTests : IDisposable
     }
 
     /// <summary>
+    /// A scale that gives small numbers, for example the current through a shunt in A, read "0.000"
+    /// live while Logged Data showed 0.000200. The decimals come from the expression, not from the
+    /// value, so the text keeps its decimals and its width while the signal moves, also through zero.
+    /// </summary>
+    [Theory]
+    [InlineData("x / 10000", "0.000200", "0.000490", "0.000000", "-0.000100")]
+    [InlineData("x / 1000", "0.00200", "0.00490", "0.00000", "-0.00100")]
+    [InlineData("x / 100", "0.0200", "0.0490", "0.0000", "-0.0100")]
+    // These have three decimals, as before.
+    [InlineData("x / 10", "0.200", "0.490", "0.000", "-0.100")]
+    [InlineData("x * 100 - 50", "150.000", "440.000", "-50.000", "-150.000")]
+    // No result below zero, and one number for all inputs.
+    [InlineData("sqrt(x)", "1.414", "2.214", "0.000", "0.000")]
+    [InlineData("x * 0 + 1", "1.000", "1.000", "1.000", "1.000")]
+    public void A_scaled_value_has_the_decimals_that_its_expression_needs(
+        string expression, string at2, string at4Point9, string atZero, string atMinus1)
+    {
+        var channel = new FakeChannel("AI0", "SN-1") { ScaleExpression = expression };
+        channel.IsScalingActive = true;
+        string Read(double volts)
+        {
+            channel.ActiveSample = new DataSample { Value = volts };
+            return ChannelValueFormatter.Format(channel);
+        }
+
+        Assert.Equal([at2, at4Point9, atZero, atMinus1], new[] { Read(2), Read(4.9), Read(0), Read(-1) });
+    }
+
+    /// <summary>A board that connects again during a recording keeps the decimals with the scale of the recording.</summary>
+    [Fact]
+    public void A_channel_that_joins_a_recording_reads_with_the_decimals_of_the_recorded_scale()
+    {
+        var recorded = new FakeChannel("AI0", "SN-1") { ScaleExpression = "x / 10000" };
+        recorded.IsScalingActive = true;
+        recorded.HoldScaling();
+        var joined = new FakeChannel("AI0", "SN-1");
+
+        joined.HoldScalingOf(recorded);
+        joined.ActiveSample = new DataSample { Value = 2 };
+
+        Assert.Equal("0.000200", ChannelValueFormatter.Format(joined));
+    }
+
+    /// <summary>
     /// An active switch over a refused expression scales nothing: the samples stay volts, so the
     /// unit stays.
     /// </summary>

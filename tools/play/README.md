@@ -24,7 +24,8 @@ bash tools/play/build-release-aab.sh
 
 Reads the keystore password from `~/keystores/.daqifi-upload.pw` so it never reaches the process
 list or shell history, refuses to run without the keystore, refuses a debug-signed or unreadable
-certificate, and refuses to guess when more than one signed bundle is present.
+certificate, and refuses to guess when more than one signed bundle is present. It also refuses
+uncommitted changes: the commit it prints must be the code in the bundle.
 
 On macOS the script's defaults (a Linux dotnet and SDK path) do not apply, and it needs bash 4 or
 later for `mapfile` (the system bash is 3.2). versionCode 5 was built like this:

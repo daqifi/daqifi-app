@@ -10,7 +10,9 @@ using Daqifi.Desktop.Device.WiFiDevice;
 using Daqifi.Desktop.DialogService;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Models;
+using Daqifi.Desktop.Services;
 using Daqifi.Desktop.View;
+using Daqifi.Desktop.View.Dialogs;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -172,6 +174,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// </summary>
     private Func<IStreamingDevice, Task<ConnectionAttemptResult>> _connectDevice;
 
+    /// <summary>Asks the user before a take-over. A field for the same reason: a test has no window to ask in.</summary>
+    private Func<TakeOverQuestion, CancellationToken, Task<bool>> _askToTakeOver;
+
     private Func<string, bool> _isPortAvailable = IsPortAvailable;
 
     /// <summary>Where the last manual IP address and COM port that connected are kept.</summary>
@@ -180,6 +185,19 @@ public partial class ConnectionDialogViewModel : ObservableObject
     private readonly ConnectionManager _connectionManager;
 
     private bool _closed;
+
+    /// <summary>
+    /// The rows that a restart of discovery kept and that the new scan has not found yet, with how many
+    /// passes in a row missed them. That scan cannot report them lost, because it has never seen them,
+    /// so <see cref="AgeKeptRows{T}"/> does. UI thread only.
+    /// </summary>
+    private readonly Dictionary<DaqifiStreamingDevice, int> _keptWiFiRows = new(ReferenceEqualityComparer.Instance);
+
+    /// <inheritdoc cref="_keptWiFiRows"/>
+    private readonly Dictionary<SerialStreamingDevice, int> _keptSerialRows = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>How many passes a kept row can miss: as many as Core gives a device that it tracks.</summary>
+    private static readonly int KeptRowMissThreshold = new ContinuousDiscoveryOptions().MissThreshold;
     #endregion
 
     #region Events
@@ -450,7 +468,12 @@ public partial class ConnectionDialogViewModel : ObservableObject
         _dialogService = dialogService;
         _watcher = watcher;
         _connectionManager = connectionManager ?? ConnectionManager.Instance;
-        _connectDevice = device => _connectionManager.Connect(device);
+        _askToTakeOver = AskToTakeOverAsync;
+        _connectDevice = device =>
+        {
+            if (device is AbstractStreamingDevice board) { board.AskToTakeOver = _askToTakeOver; }
+            return _connectionManager.Connect(device);
+        };
         _connectedSerialPorts = () =>
             _connectionManager.ConnectedDevices
                 .OfType<SerialStreamingDevice>()
@@ -498,6 +521,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             DeviceLost = HandleCoreWifiDeviceLost,
             PassCompleted = report =>
             {
+                AgeKeptRows(_wifiScan!, _keptWiFiRows, AvailableWiFiDevices, SelectedWiFiDevices, static _ => false);
                 if (report.LiveDeviceCount == 0) { InvokeOnUiThread(() => WiFiScanFoundNothing = true); }
             },
             // The give-up has to reach the dialog, not just the log: the animated "Scanning…" text
@@ -661,7 +685,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// <summary>
     /// The WiFi counterpart of <see cref="ResumeSerialDiscoveryKeepingDiscoveredDevices"/>, for the
     /// WiFi list's failed connect (#1131): the device that failed stays listed and picked, so the
-    /// user can press Connect again at once.
+    /// user can press Connect again at once. It leaves the list as described there.
     /// </summary>
     internal void ResumeWiFiDiscoveryKeepingDiscoveredDevices() =>
         StartWiFiFinder(clearDiscoveredDevices: false);
@@ -679,6 +703,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
                 AvailableWiFiDevices.Clear();
                 AfterDeviceListsChanged();
             }
+
+            KeepRows(_keptWiFiRows, AvailableWiFiDevices);
 
             // Discovery is live again, so retire whatever the previous run gave up with (issue #290).
             WiFiDiscoveryError = null;
@@ -725,6 +751,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// device that just failed is the one the user is most likely to retry, and a sweep runs every
     /// two seconds — blanking the list back to "Scanning for USB devices…" would take the retry
     /// target away from them for no gain. Upstream <c>daqifi-desktop</c> does not clear here either.
+    /// A row that the new scan then does not find leaves the list, see <see cref="AgeKeptRows{T}"/>.
     /// </remarks>
     internal void ResumeSerialDiscoveryKeepingDiscoveredDevices() =>
         StartSerialFinder(clearDiscoveredDevices: false);
@@ -746,9 +773,51 @@ public partial class ConnectionDialogViewModel : ObservableObject
                 AvailableSerialDevices.Clear();
                 AfterDeviceListsChanged();
             }
+
+            KeepRows(_keptSerialRows, AvailableSerialDevices);
         });
 
         _serialScan.Start(_createSerialFinder(), _serialScanInterval, _serialPassTimeout);
+    }
+
+    /// <summary>Starts to count the missed passes of the rows that are listed when a scan starts.</summary>
+    private static void KeepRows<T>(Dictionary<T, int> kept, IEnumerable<T> listed)
+        where T : class
+    {
+        kept.Clear();
+        foreach (var row in listed) { kept[row] = 0; }
+    }
+
+    /// <summary>
+    /// After a completed pass: takes a kept row out of the list when <see cref="KeptRowMissThreshold"/>
+    /// passes in a row did not find its board. Without this, a board that was unplugged before a failed
+    /// connect stayed listed and picked until the dialog closed.
+    /// </summary>
+    /// <param name="isPresent">Whether the board is known to be there although the pass did not find it.</param>
+    private void AgeKeptRows<T>(
+        DiscoveryScan scan,
+        Dictionary<T, int> kept,
+        ObservableCollection<T> listed,
+        ObservableCollection<T> selected,
+        Func<T, bool> isPresent)
+        where T : class
+    {
+        var finder = scan.Finder;
+        InvokeOnUiThread(() =>
+        {
+            if (!scan.IsCurrent(finder)) { return; }
+
+            foreach (var row in kept.Keys.ToList())
+            {
+                kept[row] = isPresent(row) ? 0 : kept[row] + 1;
+                if (kept[row] < KeptRowMissThreshold) { continue; }
+
+                kept.Remove(row);
+                listed.Remove(row);
+                // Not AfterDeviceListsChanged: a move to the USB tab would hide why the connect failed.
+                KeepSelectionInList(listed, selected);
+            }
+        });
     }
 
     /// <summary>
@@ -789,6 +858,10 @@ public partial class ConnectionDialogViewModel : ObservableObject
         var busyPorts = _busyPortsOf(report);
         _lastBusySerialPorts = busyPorts;
         ExplainManualDenial(busyPorts);
+        // A pass does not find a board whose port is open, in this app or in another program. As in
+        // Core, that is no miss.
+        AgeKeptRows(_serialScan, _keptSerialRows, AvailableSerialDevices, SelectedSerialDevices, row =>
+            busyPorts.Any(port => string.Equals(port.PortName, row.PortName, StringComparison.OrdinalIgnoreCase)));
         var ownProcessId = Environment.ProcessId;
         var ownProcessName = SerialPortHolderCheck.OwnProcessName;
 
@@ -861,6 +934,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
         // Each device's own result, as ConnectSerialAsync reads it. Without this the dialog closed on
         // every failure and the device simply never appeared, with nothing on screen to say why (#1131).
+        var declined = false;
         foreach (var device in selectedDevices)
         {
             connecting.Show(DeviceLabels.ForDiscovery(device));
@@ -873,10 +947,14 @@ public partial class ConnectionDialogViewModel : ObservableObject
                 continue;
             }
 
-            if (!result.WasCancelledByUser)
+            if (result.WasCancelledByUser)
             {
-                WiFiConnectError = WiFiConnectErrorFor(result.Device);
+                // The user left this device out. The others were selected too.
+                declined = true;
+                continue;
             }
+
+            WiFiConnectError = WiFiConnectErrorFor(result.Device);
 
             // Restart the discovery drained above, and keep the list: the device that failed is the
             // one the user is most likely to try again.
@@ -884,7 +962,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
             return;
         }
 
-        RaiseCloseRequested();
+        // Nothing failed, so say nothing. But stay open: the user does not have each device that was selected.
+        if (declined) { ResumeWiFiDiscoveryKeepingDiscoveredDevices(); }
+        else { RaiseCloseRequested(); }
     }
 
     /// <summary>
@@ -907,10 +987,13 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// the board did not accept it.
     /// </summary>
     private static string? WiFiAcceptedErrorFor(IStreamingDevice device) =>
-        device is DaqifiStreamingDevice { LastConnectError: WifiIdentityException identity }
+        device is AbstractStreamingDevice { LastConnectError: BoardNotTakenException notTaken } ? notTaken.Message
+        : device is DaqifiStreamingDevice { LastConnectError: WifiIdentityException identity }
             ? $"{identity.Message} Wait until the search finds your device again, and then click Connect."
         : WifiNoAnswer.IsConnectFailure(device) ? $"{WifiNoAnswer.Problem} {WifiNoAnswer.Recovery}"
         : WifiNoAnswer.ClosedAtOnce(device) ? $"The device accepts one connection at a time. {WifiNoAnswer.ClosedRecovery}"
+        : device is DaqifiStreamingDevice wifi && WifiNoAnswer.AnsweredProblem(wifi.LastConnectError) is { } problem
+            ? $"{problem} {WifiNoAnswer.AnsweredRecovery}"
         : null;
 
     /// <summary>Shows "Connecting to <paramref name="target"/>…" until the returned notice is disposed (#1134).</summary>
@@ -962,18 +1045,23 @@ public partial class ConnectionDialogViewModel : ObservableObject
         // left streaming over WiFi returns a SCPI error when told to switch to USB), and without
         // this check the dialog closes silently with no feedback at all — the device simply never
         // appears in the device list.
+        var declined = false;
         foreach (var device in selectedDevices)
         {
             connecting.Show(DeviceLabels.ForDiscovery(device));
             var result = await _connectDevice(device);
-            if (result.IsConnected) { continue; }
+            if (result.IsConnected)
+            {
+                // Out of the selection, for the same reason as in ConnectAsync.
+                if (device is SerialStreamingDevice serialDevice) { SelectedSerialDevices.Remove(serialDevice); }
+                continue;
+            }
 
             if (result.WasCancelledByUser)
             {
-                // The duplicate-device prompt was declined. Nothing failed, so say nothing — but
-                // don't close either, because the user did not ask for this device after all.
-                ResumeSerialDiscoveryKeepingDiscoveredDevices();
-                return;
+                // The user left this device out, as in ConnectAsync.
+                declined = true;
+                continue;
             }
 
             // Named off the result, not off the loop variable: the message and the outcome it
@@ -993,7 +1081,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
             return;
         }
 
-        RaiseCloseRequested();
+        if (declined) { ResumeSerialDiscoveryKeepingDiscoveredDevices(); }
+        else { RaiseCloseRequested(); }
     }
 
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.ConnectManualSerialAsync
@@ -1092,6 +1181,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         Exception? error, string guess, IReadOnlyList<BusySerialPort> busyPorts) => error switch
     {
         SerialPortInUseException inUse => inUse.Message,
+        BoardNotTakenException notTaken => notTaken.Message,
         SerialPortConnectException { Reason: SerialPortConnectFailure.AccessDenied } denied
             when busyPorts.Any(port => port.PortName == denied.PortName && port.Reason == BusySerialPortReason.AccessDenied)
             => SerialPortPermission.Describe(denied.PortName),
@@ -1454,6 +1544,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
                 return;
             }
 
+            // Found by this scan, so from now on Core reports it when it goes.
+            _keptSerialRows.Remove(existing);
             UpdateSerialDeviceMetadata(existing, portName, deviceInfo);
         });
     }
@@ -1528,6 +1620,9 @@ public partial class ConnectionDialogViewModel : ObservableObject
                 return;
             }
 
+            // As in AddSerialDeviceFromDiscovery.
+            _keptWiFiRows.Remove(listed);
+
             // The same board at another address or port, found by a scan that kept the list (the
             // retry after a failed connect, #1131). The row must take the new endpoint, or the
             // retry connects to the old one (PR #1139 review). The selection moves with it.
@@ -1589,6 +1684,34 @@ public partial class ConnectionDialogViewModel : ObservableObject
     internal Task StopWiFiDiscoveryAsync() => _wifiScan.StopAsync();
 
     /// <summary>
+    /// The window for a dialog of this view model: the one that shows it, or else the main window.
+    /// Null without a desktop.
+    /// </summary>
+    private Window? FindOwnerWindow() =>
+        Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
+            ? desktop.Windows.FirstOrDefault(w => w.DataContext == this) ?? desktop.MainWindow
+            : null;
+
+    /// <summary>Asks before a connect takes over a board that is in use. Cancel is the default answer.</summary>
+    /// <remarks>
+    /// The question is modal to the connect dialog, so no second connect can start behind it.
+    /// </remarks>
+    private Task<bool> AskToTakeOverAsync(TakeOverQuestion question, CancellationToken linkLost) =>
+        TakeOverQuestion.AskOnUiThreadAsync(action => UiThread.Post(action), async () =>
+        {
+            if (linkLost.IsCancellationRequested || FindOwnerWindow() is not { } owner) { return false; }
+
+            var dialog = new MessageDialog(
+                question.Text, TakeOverQuestion.Title,
+                MessageBoxButton.OKCancel, MessageBoxImage.Question, okLabel: "Take Over");
+            await using var close = linkLost.Register(() => UiThread.Post(() =>
+            {
+                if (dialog.IsVisible) { dialog.Close(MessageBoxResult.Cancel); }
+            }));
+            return await dialog.ShowDialog<MessageBoxResult>(owner) == MessageBoxResult.OK;
+        });
+
+    /// <summary>
     /// Handles duplicate device detection by showing a dialog to the user
     /// </summary>
     // @port: Daqifi.Desktop.ViewModels.ConnectionDialogViewModel.HandleDuplicateDevice
@@ -1608,16 +1731,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             var dialog = new DuplicateDeviceDialog();
             dialog.DataContext = duplicateDialogViewModel;
             
-            // Find the owner window — Avalonia dialogs require an owner; fall back to the
-            // main window when this VM isn't a window's DataContext.
-            if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
-            {
-                return DuplicateDeviceAction.Cancel;
-            }
-
-            var ownerWindow = desktop.Windows.FirstOrDefault(w => w.DataContext == this)
-                ?? desktop.MainWindow;
-            if (ownerWindow == null)
+            if (FindOwnerWindow() is not { } ownerWindow)
             {
                 return DuplicateDeviceAction.Cancel;
             }

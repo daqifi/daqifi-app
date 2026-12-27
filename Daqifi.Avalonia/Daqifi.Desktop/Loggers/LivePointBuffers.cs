@@ -135,6 +135,13 @@ internal sealed class LivePointBuffers
         }
     }
 
+    /// <summary>Forgets one channel.</summary>
+    public void RemoveChannel(ChannelKey key)
+    {
+        Points.Remove(key);
+        _reducers.Remove(key);
+    }
+
     /// <summary>Forgets every channel and the live edge.</summary>
     public void Clear()
     {

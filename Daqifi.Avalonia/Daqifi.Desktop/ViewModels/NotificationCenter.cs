@@ -42,7 +42,8 @@ internal sealed class NotificationCenter
     public Slot NewSlot() => new(Notices);
 
     /// <summary>Holds at most one notice. The text of a notice cannot change, so a new one replaces it.</summary>
-    internal sealed class Slot(ObservableCollection<Notifications> notices)
+    /// <param name="isNewestFirst">A new notice goes to the start of the list, as on the phone.</param>
+    internal sealed class Slot(ObservableCollection<Notifications> notices, bool isNewestFirst = false)
     {
         private Notifications? _shown;
 
@@ -63,7 +64,7 @@ internal sealed class NotificationCenter
             }
             else
             {
-                notices.Add(notice);
+                notices.Insert(isNewestFirst ? 0 : notices.Count, notice);
             }
 
             _shown = notice;

@@ -106,6 +106,19 @@ public class BackgroundActivityTests
         Assert.Equal(TimeSpan.Zero, throttle.DelayAt(Start.AddSeconds(5)));
     }
 
+    /// <summary>
+    /// The user, or the network, can set the phone's clock back. The next update then waited until
+    /// the clock reached the time of the last one again, and the notification kept its old text.
+    /// </summary>
+    [Fact]
+    public void The_throttle_does_not_wait_for_a_clock_that_went_back()
+    {
+        var throttle = new UpdateThrottle(TimeSpan.FromSeconds(1));
+        throttle.MarkSent(Start);
+
+        Assert.Equal(TimeSpan.Zero, throttle.DelayAt(Start.AddHours(-1)));
+    }
+
     [Fact]
     public void The_throttle_after_a_reset_lets_the_next_update_out_at_once()
     {

@@ -29,6 +29,10 @@ internal sealed class StreamLossReport(IAppLogger logger)
     private long _gapCount;
     private long _gapTicks;
 
+    // Never reset, so that a recording can take the difference (#662).
+    private long _totalGaps;
+    private long _totalGapTicks;
+
     // What the next device message reports (#334). TakeUnreported empties each with one exchange, so
     // each loss is in exactly one message.
     private int _unreportedGaps;
@@ -38,6 +42,10 @@ internal sealed class StreamLossReport(IAppLogger logger)
     public long GapCount => Interlocked.Read(ref _gapCount);
 
     public TimeSpan GapTime => TimeSpan.FromTicks(Interlocked.Read(ref _gapTicks));
+
+    /// <summary>All gaps since the device was made. <see cref="Reset"/> does not change them.</summary>
+    public (long Gaps, TimeSpan Time) Total =>
+        (Interlocked.Read(ref _totalGaps), TimeSpan.FromTicks(Interlocked.Read(ref _totalGapTicks)));
 
     /// <summary>Starts a new session: every count goes back to zero.</summary>
     public void Reset()
@@ -63,6 +71,8 @@ internal sealed class StreamLossReport(IAppLogger logger)
         var occurrence = Interlocked.Increment(ref _gapCount);
         var gapTicks = TimeSpan.FromSeconds(gap.SecondsSincePreviousMessage).Ticks;
         Interlocked.Add(ref _gapTicks, gapTicks);
+        Interlocked.Increment(ref _totalGaps);
+        Interlocked.Add(ref _totalGapTicks, gapTicks);
         Interlocked.Increment(ref _unreportedGaps);
         Interlocked.Add(ref _unreportedGapTicks, gapTicks);
 

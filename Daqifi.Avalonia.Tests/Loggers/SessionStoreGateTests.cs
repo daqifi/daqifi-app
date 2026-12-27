@@ -41,6 +41,23 @@ public class SessionStoreGateTests
         Assert.NotNull(import);
     }
 
+    /// <summary>The phone reads its session list again at this event, so the import must be over then.</summary>
+    [Fact]
+    public void AnImport_SaysWhenItEnds_Once()
+    {
+        var gate = new SessionStoreGate();
+        var running = new List<bool>();
+        gate.ImportEnded += () => running.Add(gate.IsImportRunning);
+        var import = gate.TryBeginImport();
+        Assert.NotNull(import);
+        Assert.Empty(running);
+
+        import.Dispose();
+        import.Dispose();
+
+        Assert.Equal([false], running);
+    }
+
     [Fact]
     public void Imports_MayOverlap_AndTheStoreIsFreeOnlyWhenTheLastEnds()
     {
@@ -58,5 +75,53 @@ public class SessionStoreGateTests
         second.Dispose();
         using var purge = gate.TryBeginPurge();
         Assert.NotNull(purge);
+    }
+
+    /// <summary>The rewrite after a delete is only housekeeping, so it stops for an import or a recording (#1039).</summary>
+    [Fact]
+    public void ARewrite_StopsForAnImport_WhichThenStarts()
+    {
+        var gate = new SessionStoreGate();
+        var rewrite = gate.TryBeginRewrite();
+        Assert.NotNull(rewrite);
+
+        // On the thread of the import: a busy thread pool can start a task later than the import waits.
+        using var stops = rewrite.Stopping.Register(rewrite.Dispose);
+
+        using var import = gate.TryBeginImport();
+
+        Assert.NotNull(import);
+        Assert.Null(gate.TryBeginRewrite());
+    }
+
+    /// <summary>A rewrite that cannot stop any more: the caller can be the UI thread, so it waits only for a moment.</summary>
+    [Fact]
+    public void AnImport_IsRefusedWhileARewriteDoesNotStop_AndCanStartOnceItEnds()
+    {
+        var gate = new SessionStoreGate();
+        var rewrite = gate.TryBeginRewrite();
+        Assert.NotNull(rewrite);
+
+        Assert.Null(gate.TryBeginImport());
+        Assert.False(gate.IsImportRunning);
+
+        rewrite.Dispose();
+        using var import = gate.TryBeginImport();
+        Assert.NotNull(import);
+    }
+
+    [Fact]
+    public void DeleteAll_TakesTheStoreFromARewrite_AndTellsItToStop()
+    {
+        var gate = new SessionStoreGate();
+        using var rewrite = gate.TryBeginRewrite();
+        Assert.NotNull(rewrite);
+
+        using var purge = gate.TryBeginPurge();
+
+        Assert.NotNull(purge);
+        Assert.True(rewrite.Stopping.IsCancellationRequested);
+        rewrite.Dispose();
+        Assert.Null(gate.TryBeginRewrite());
     }
 }

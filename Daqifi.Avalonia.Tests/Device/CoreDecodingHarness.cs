@@ -1,5 +1,6 @@
 using Xunit;
 using Daqifi.Core.Communication.Messages;
+using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.Capabilities;
 using Daqifi.Desktop.Channel;
@@ -139,7 +140,7 @@ internal sealed class CoreDecodingHarness : IDisposable
     /// A real Core streaming device that can be handed a frame, and whose capability-document read
     /// answers at once with nothing instead of waiting three seconds for a board.
     /// </summary>
-    internal sealed class FrameFeedingCoreDevice(CapturingTransport transport)
+    internal sealed class FrameFeedingCoreDevice(IStreamTransport transport)
         : TestCoreDevice("core", transport, NullLogger.Instance)
     {
         /// <summary>Hands Core a stream frame, as its consumer thread does.</summary>

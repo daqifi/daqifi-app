@@ -722,12 +722,17 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     {
         LastConnectError = null;
         LastConnectOpenedLink = false;
+        // Now, and not at the question: that can come later, and the status of the board can change its name.
+        var boardName = TakeOverQuestion.NameOf(this);
 
         // A new session: its cleanup releases on the calling thread again (#890). And it must not
         // open the link while a release of the same endpoint still runs on the pool, from this
         // wrapper or from the dropped wrapper of an earlier connect. If that release does not end
         // in time, fail with a reason the user can retry rather than race the closing port.
         _connectionLost = false;
+        LostToOtherProgram = OtherProgramUse.None;
+        WasTakeOverDeclined = false;
+        _missedAnswer = false;
         if (!PendingReleaseOfThisEndpoint().Wait(ReleaseWaitBeforeConnect))
         {
             LastConnectError = new TimeoutException(
@@ -738,6 +743,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         // Ensure any previous connection state is cleaned up first
         CleanupConnection();
+        _connectionEnd = new CancellationTokenSource();
 
         try
         {
@@ -758,6 +764,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             SubscribeCoreDeviceEvents(coreDevice);
 
             InitializeProtocolHandler();
+
+            // Nothing before this line changes the board. The initialization below stops any stream.
+            TakeBoardWithConsent(coreDevice, boardName);
 
             // Blocking on Core's async initialization is safe because Connect() is invoked
             // from Task.Run by ConnectionManager (see remarks).
@@ -792,6 +801,20 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // see (issue #843). Core keeps the console open (daqifi-core#1105).
             ArmSilentReconnect(coreDevice);
             return true;
+        }
+        catch (TakeOverDeclinedException)
+        {
+            WasTakeOverDeclined = true;
+            AppLogger.Information($"DAQiFi device {DisplayIdentifier} was not connected: the user left it to its present use.");
+            CleanupConnection();
+            return false;
+        }
+        catch (BoardNotTakenException ex)
+        {
+            LastConnectError = ex;
+            AppLogger.Warning($"DAQiFi device {DisplayIdentifier} was not connected: {ex.Message}");
+            CleanupConnection();
+            return false;
         }
         catch (Exception ex)
         {
@@ -842,15 +865,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.Disconnect
     public virtual bool Disconnect()
     {
-        try
-        {
-            StopStreaming();
-        }
-        catch (Exception ex)
-        {
-            // A dead transport (e.g., USB unplugged mid-stream) must not abort teardown.
-            AppLogger.Warning(ex, $"Error stopping streaming while disconnecting DAQiFi device {DisplayIdentifier}");
-        }
+        StopStreamingBeforeTeardown();
 
         try
         {
@@ -872,6 +887,19 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             AppLogger.Error(ex, $"Error disconnecting from DAQiFi device {DisplayIdentifier}");
             return false;
+        }
+    }
+
+    private void StopStreamingBeforeTeardown()
+    {
+        try
+        {
+            StopStreaming();
+        }
+        catch (Exception ex)
+        {
+            // A dead transport (e.g., USB unplugged mid-stream) must not abort teardown.
+            AppLogger.Warning(ex, $"Error stopping streaming while disconnecting DAQiFi device {DisplayIdentifier}");
         }
     }
 
@@ -1022,6 +1050,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         ReleaseKeepAwake();
         DebugFrameLog.Flush();
         ResetSilentReconnect();
+        _connectionEnd.Cancel();
 
         var coreDevice = CoreDevice;
         if (coreDevice == null)
@@ -1159,6 +1188,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         coreDevice.ChannelsPopulated += OnCoreChannelsPopulated;
         coreDevice.MessageReceived += OnCoreMessageReceived;
         coreDevice.StateChanged += OnCoreStatusChanged;
+        coreDevice.Reconnected += OnCoreReconnected;
         coreDevice.GapDetected += OnCoreGapDetected;
         coreDevice.StreamFrameDiscarded += OnCoreStreamFrameDiscarded;
         coreDevice.StreamFrameDecoded += OnCoreStreamFrameDecoded;
@@ -1170,6 +1200,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         coreDevice.ChannelsPopulated -= OnCoreChannelsPopulated;
         coreDevice.MessageReceived -= OnCoreMessageReceived;
         coreDevice.StateChanged -= OnCoreStatusChanged;
+        coreDevice.Reconnected -= OnCoreReconnected;
         coreDevice.GapDetected -= OnCoreGapDetected;
         coreDevice.StreamFrameDiscarded -= OnCoreStreamFrameDiscarded;
         coreDevice.StreamFrameDecoded -= OnCoreStreamFrameDecoded;
@@ -1236,6 +1267,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// last started: about how long this session has no samples for.
     /// </summary>
     public TimeSpan StreamGapTime => _losses.GapTime;
+
+    /// <summary>The gaps since this object was made. A new stream does not reset them (<see cref="Logger.RecordingGaps"/>).</summary>
+    internal (long Gaps, TimeSpan Time) TotalGaps => _losses.Total;
 
     /// <summary>
     /// Ends the gap mark of the frame before, when Core holds back a frame (second review of PR
@@ -1315,6 +1349,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return;
         }
 
+        ReportConnectionLost(e.CurrentState == DeviceState.Lost ? "connection lost" : "connection failed");
+    }
+
+    /// <summary>Marks the connection as gone and tells the app why.</summary>
+    private void ReportConnectionLost(string reason)
+    {
         // Before ConnectionLost below: the teardown that event starts releases off the UI thread
         // (#890, see ReleaseConnectionPart).
         _connectionLost = true;
@@ -1323,8 +1363,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         RaiseIsConnectedChanged();
 
-        var reason = e.CurrentState == DeviceState.Lost ? "connection lost" : "connection failed";
-        AppLogger.Instance.Warning($"DAQiFi device {DisplayIdentifier} {reason} unexpectedly.");
+        AppLogger.Instance.Warning($"DAQiFi device {DisplayIdentifier} disconnected unexpectedly ({reason}).");
 
         // Raised last, and OUTSIDE the UI-thread marshal, on purpose. The subscriber that matters
         // (ConnectionManager) disposes this device's Core device and its transport, and it does its
@@ -1496,6 +1535,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
 
         Interlocked.Increment(ref _receivedStreamFrameCount);
+        Interlocked.Exchange(ref _ownFrameSeenAt, Environment.TickCount64);
         var rollover = _hasSeenStreamFrameCounter && message.MsgTimeStamp < _lastStreamFrameCounter;
         _lastStreamFrameCounter = message.MsgTimeStamp;
         _hasSeenStreamFrameCounter = true;
@@ -1848,6 +1888,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             SettleParkedCommands(coreDevice, busyDeadline);
 
             Rate.PrepareStart(coreDevice, busyDeadline);
+            TurnDeviceOn();
 
             // The board writes raw counts and does not know the scaling, so the record of the log
             // keeps the expressions that are on now (#1345). An expression that is refused is not
@@ -1864,6 +1905,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
             // The Core package resumes StartSdCardLoggingAsync continuations on the caller's
             // synchronization context. Running it on the thread pool prevents UI deadlocks.
+            var askedAt = SdLogClock.GetTimestamp();
             var recording = Task.Run(() => coreDevice.StartSdCardLoggingAsync(format: SdCardLogFormat)).GetAwaiter().GetResult();
 
             // The log does not say which channels it holds (daqifi-nyquist-firmware#1377), so the
@@ -1884,6 +1926,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
             IsLoggingToSdCard = coreDevice.IsLoggingToSdCard;
             IsStreaming = true; // We're streaming to SD card
+            _sdLogStart = (askedAt, SdLogClock.GetTimestamp());
+            _stoppedSdLog = null;
             AppLogger.Information($"Enabled SD card logging for device {DeviceSerialNo}");
             OnPropertyChanged(nameof(IsLoggingToSdCard));
             OnPropertyChanged(nameof(IsStreaming));
@@ -1938,7 +1982,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         try
         {
             var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
+            var run = _sdLogStart is { } start
+                ? new SdLogRun(start.AskedAt, SdLogClock.GetElapsedTime(start.RunsSince), RunningStreamingFrequency)
+                : (SdLogRun?)null;
             coreDevice.StopSdCardLoggingAsync().GetAwaiter().GetResult();
+            _stoppedSdLog = run;
+            _sdLogStart = null;
 
             IsLoggingToSdCard = false;
             IsStreaming = false;
@@ -2004,6 +2053,54 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             }
 
             return false;
+        }
+    }
+
+    /// <summary>The clock of <see cref="SdLogRun.Elapsed"/>.</summary>
+    internal TimeProvider SdLogClock { get; set; } = ClockThroughSleep.Default;
+
+    /// <summary>
+    /// When this app sent the start of the log that runs now, and when the device had accepted it.
+    /// Null for a log that ran already.
+    /// </summary>
+    private (long AskedAt, long RunsSince)? _sdLogStart;
+
+    /// <summary>The last log that this app started and stopped.</summary>
+    private SdLogRun? _stoppedSdLog;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Asked after the stop, so it cannot disturb the log: the device keeps its counters until the
+    /// next start. Firmware before 3.5.0 does not have them, and it does not end a log by itself.
+    /// </remarks>
+    public async Task<ShortSdLog?> FindShortSdLogAsync(CancellationToken cancellationToken)
+    {
+        if (_stoppedSdLog is not { } run) { return null; }
+
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(SdStopConfirmationLimit);
+            var stats = await GetConnectedCoreDevice(CoreDeviceForSd).GetStreamStatsAsync(limit.Token).ConfigureAwait(false);
+            ulong? cardBytes = stats.Values.TryGetValue("SdBytesWritten", out var bytes) ? bytes : null;
+            var shortLog = run.FindShortLog(stats.TimerIsrCalls, cardBytes, SdLogClock.GetElapsedTime(run.AskedAt));
+            if (shortLog is not null)
+            {
+                AppLogger.Warning(
+                    $"The SD card log of device {DeviceSerialNo} can be shorter than its recording: {run.Elapsed} at {run.RateHz} Hz, " +
+                    $"but since its last start the device counted {stats.TimerIsrCalls} sample times and wrote {cardBytes} bytes to the card.");
+            }
+
+            return shortLog;
+        }
+        catch (Exception ex)
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                AppLogger.Information($"Device {DeviceSerialNo} did not say how long it logged to its SD card: {ex.Message}");
+            }
+
+            return null;
         }
     }
 
@@ -2196,7 +2293,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     }
 
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.InitializeStreaming
-    public void InitializeStreaming() => StartCapture(DeviceMode.StreamToApp, StartLiveStream);
+    public void InitializeStreaming() => StartCapture(DeviceMode.StreamToApp, () =>
+    {
+        if (Mode == DeviceMode.StreamToApp) { TakeFreeBoard(); }
+        StartLiveStream();
+    });
 
     private void StartCapture(DeviceMode target, Action start)
     {
@@ -2245,6 +2346,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             Rate.PrepareStart(coreStreamingDevice, busyDeadline);
         }
+        TurnDeviceOn();
 
         // A session must never anchor its time axis on prior-session data (issue #573). Core owns
         // that now: StartStreaming below re-anchors its timestamp reconstruction and re-arms its
@@ -2279,8 +2381,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         // Keep the computer awake once streaming has started, not before: a start refused above
         // (wrong mode, or a busy device, #547) holds nothing. Every path that ends the stream
-        // releases it — StopStreaming, OnConnectionLost and CleanupConnection (#696). On the
-        // heads other than Windows, KeepAwake does nothing.
+        // releases it — StopStreaming, OnConnectionLost and CleanupConnection (#696).
         if (IsStreaming)
         {
             AcquireKeepAwake();
@@ -3127,23 +3228,25 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.Reboot
     public void Reboot()
     {
+        // Firmware 3.10.0 and later refuse a reboot while the device streams.
+        StopStreamingBeforeTeardown();
         SendMessage(ScpiMessageProducer.RebootDevice);
         Disconnect();
     }
 
     /// <summary>
-    /// Powers the device's acquisition subsystem on. Idempotent: the device accepts it in any
-    /// state, and Core sends the same command during a connect that initializes the device.
+    /// Powers the device's acquisition subsystem on. Each start sends it, on the desktop and on the
+    /// phone. A device that is on already ignores it.
     /// </summary>
     /// <remarks>
-    /// Callers need this when the device was connected with Core's <c>InitializeDevice=false</c>,
-    /// which skips the power-on step — a board that associated but never powered its analog
-    /// front-end reports itself streaming and delivers no samples.
     /// <para>
-    /// Goes through <see cref="SendMessage"/> like every other command this class sends, so the
-    /// command text and its line terminator stay inside the device layer with the rest of the
-    /// SCPI. A caller that only knows it wants the device powered on does not have to know
-    /// either.
+    /// The button of the board puts it in standby. Over USB it stays connected then, so the app does
+    /// not notice, and the board refuses each start until something powers it on. A device that was
+    /// connected with Core's <c>InitializeDevice=false</c> can be off too: that skips the power-on.
+    /// </para>
+    /// <para>
+    /// The board needs up to about 1.3 s to wake up (firmware 3.5.0 to 3.10.0), and the start does not
+    /// wait for it. So the first start after a standby can still be refused, and the next one works.
     /// </para>
     /// </remarks>
     public void TurnDeviceOn()

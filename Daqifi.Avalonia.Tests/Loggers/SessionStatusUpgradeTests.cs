@@ -206,17 +206,25 @@ public sealed class SessionStatusUpgradeTests : IDisposable
     #endregion
 
     /// <summary>
-    /// A16 check on PR #1189: after a retry the incomplete session stayed beside the complete one,
-    /// though the chip said "Import the file again to replace it". A new import adds a session and
-    /// replaces nothing (see ImportedSessionStore.Create), so the text must not promise it.
+    /// The chip promises a replacement only when the app can do it (#1209): it must know the log on the SD card, and the
+    /// new import must have every reading. It never tells the user to delete a session that can hold the only copy of one.
+    /// A16 check on PR #1189: the chip promised it and nothing replaced the session.
     /// </summary>
-    [Fact]
-    public void The_incomplete_chip_does_not_promise_that_a_new_import_replaces_the_session()
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("P001/log_20261218_073052.bin", true)]
+    public void The_incomplete_chip_promises_a_replacement_only_for_a_session_with_a_known_log(string? path, bool replaces)
     {
-        var session = new LoggingSession(1, "SD Import - log_20261218_073052") { Status = SessionStatus.ImportFailed };
+        var session = new LoggingSession(1, "SD Import - log_20261218_073052")
+        {
+            Status = SessionStatus.ImportFailed,
+            SourceLogPath = path,
+        };
 
         Assert.True(session.IsIncompleteImport);
-        Assert.DoesNotContain("replace", session.IncompleteImportTooltip, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("does not remove this one", session.IncompleteImportTooltip, StringComparison.Ordinal);
+        Assert.Equal(replaces, session.IncompleteImportTooltip.Contains(
+            "replaces this session only when it has every reading of this one", StringComparison.Ordinal));
+        Assert.Equal(!replaces, session.IncompleteImportTooltip.Contains("does not remove this one", StringComparison.Ordinal));
+        Assert.EndsWith("If both sessions stay, compare them before you delete one.", session.IncompleteImportTooltip, StringComparison.Ordinal);
     }
 }

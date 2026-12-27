@@ -351,8 +351,9 @@ Windows build from `ubuntu-latest`, as this repo's does.)
 
 ### 1.2 Run and QA it
 
-There is no macOS QA checklist yet — you are writing it. Mirror the desktop list
-that was run on Windows in
+No run of this whole list is recorded yet. §1.3 has what a real board on USB
+already proved on macOS. The list mirrors the desktop list that was run on
+Windows in
 [#72 — Avalonia 12 visual + device acceptance](https://github.com/daqifi/daqifi-avalonia/issues/72),
 because those are the paths the Avalonia 12 migration actually touched:
 
@@ -378,7 +379,7 @@ fails to apply, `PlotView.OnApplyTemplate` silently no-ops and the plot renders
 
 - `SetThreadExecutionState` (a `kernel32` P/Invoke) is called only by
   `KeepAwakeOwner` in `Device/KeepAwake.cs`, and `KeepAwakeOwner.ForThisProcess`
-  creates that owner only when `OperatingSystem.IsWindows()` is true. That is a
+  uses that call only when `OperatingSystem.IsWindows()` is true. That is a
   runtime check, so it covers macOS properly. This threw a
   `DllNotFoundException` on Android once; the fix generalises.
 
@@ -425,8 +426,8 @@ fails to apply, `PlotView.OnApplyTemplate` silently no-ops and the plot renders
   (WINC) firmware update stays Windows-only.
 - A busy port: when another program holds the port, the app refuses the connect
   and names that program (#889). Close that program, then connect again.
-- Known limit: a device scan can still miss a board whose port another program
-  holds, and it does not report the port as busy (#885, waits on core#1098).
+- A device scan does not probe a port that another program holds. The USB tab of
+  the connection dialog says that the port is busy (Core 2.1.0, core#1098).
 
 **Unverified — check these yourself:**
 
@@ -452,12 +453,12 @@ building as more than a shell:
   outright: *"System.IO.Ports does not exist on iOS and is unusable as-is on
   Android — mobile is WiFi/TCP + UDP discovery ONLY. Desktop keeps serial."* So
   this is settled, not something to re-litigate. Concretely,
-  `MobileUsbConnector.Current` (a settable static at
-  `Daqifi.Avalonia/Services/IMobileUsbConnector.cs:43`) stays `null`, and
+  `MobileUsbConnector.Current` (a settable static in
+  `Daqifi.Avalonia/Services/IMobileUsbConnector.cs`) stays `null`, and
   `IsAvailable => Current is not null` makes the UI hide the affordance for free.
   **Leave it unset.**
 - **UDP discovery needs an Apple entitlement.** Discovery is UDP on port
-  **30303** (`ConnectionDialogViewModel.cs:272`, `new WiFiDeviceFinder(30303)`).
+  **30303** (`WifiDeviceFinder.DefaultDiscoveryPort` in Daqifi.Core).
   iOS requires the **Local Network** privacy permission
   (`NSLocalNetworkUsageDescription`) and, for true multicast, the
   `com.apple.developer.networking.multicast` entitlement — **which requires
@@ -472,34 +473,33 @@ by the OS, and the fix was subnet-directed broadcast plus a `MulticastLock`. Rea
 — that file is the whole pattern you are mirroring.
 
 **If the multicast entitlement is not obtainable, say so early.** A manual
-connect-by-IP path already exists in the mobile shell — the `ManualIp` `TextBox`
-at `MobileShellView.axaml:141`, labelled *"Or connect by IP (data port 9760)"* —
+connect-by-IP path already exists in the mobile shell — the box `ManualIpBox`
+in `MobileShellView.axaml`, labelled *"Or connect by IP (data port 9760)"* —
 and may be the honest iOS story. (Its `PlaceholderText` is a hardcoded
 `192.168.1.234`. That is a static placeholder, not leaked device state; I filed a
 bug against it once and was wrong.)
 
 ### 2.2 Create the head
 
-Mirror `Daqifi.Avalonia.Android` exactly — it is the template:
+The head exists since #101: `Daqifi.Avalonia.iOS/Daqifi.Avalonia.iOS.csproj` is
+the truth, and this is only its shape. It mirrors `Daqifi.Avalonia.Android`:
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0-ios</TargetFramework>
-    <!-- Starting value only — let the SDK/Avalonia.iOS tell you its real floor
-         and raise it rather than guessing. Android's equivalent is 23. -->
-    <SupportedOSPlatformVersion>13.0</SupportedOSPlatformVersion>
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
     <OutputType>Exe</OutputType>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationId>com.daqifi.app</ApplicationId>
     <ApplicationVersion>1</ApplicationVersion>
-    <ApplicationDisplayVersion>3.3.0</ApplicationDisplayVersion>
+    <ApplicationDisplayVersion>$(DaqifiAppVersion)</ApplicationDisplayVersion>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Avalonia.iOS" Version="12.1.1" />
-    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.1" />
+    <PackageReference Include="Avalonia.iOS" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
   </ItemGroup>
 
   <ItemGroup>
@@ -514,8 +514,8 @@ Mirror `Daqifi.Avalonia.Android` exactly — it is the template:
 > `obj` tree and breaks Avalonia's XamlIl task with `AVLN9999`. The Android head
 > carries the same attribute for the same reason.
 
-**Pin `Avalonia.iOS` to the exact version the other heads use** (currently
-`12.1.1`). CI enforces this: `.github/scripts/check_avalonia_versions.py` fails
+**Pin `Avalonia.iOS` to the exact version the other heads use** (`12.2.1` on
+2026-12-24). CI enforces this: `.github/scripts/check_avalonia_versions.py` fails
 the build if any head resolves a different Avalonia version, because a split
 graph is silent at compile time and throws `MissingMethodException` at runtime.
 
@@ -527,8 +527,8 @@ step is already done and needs no second edit.
 
 Android's `MainActivity` / `MainApplication` split is the model:
 
-- `App.axaml.cs:29` already branches on `ISingleViewApplicationLifetime` (the
-  desktop arm is `IClassicDesktopStyleApplicationLifetime` at `:21`). **That
+- `App.axaml.cs` already branches on `ISingleViewApplicationLifetime` (the
+  desktop arm is `IClassicDesktopStyleApplicationLifetime`). **That
   branch is shared and platform-neutral — iOS should need no change there.**
   Verify rather than assume, but do not start by rewriting it.
 - Register platform hooks before any view loads, as `MainActivity.OnCreate`
@@ -983,11 +983,11 @@ Trust it accordingly:
 | §1.1 lock-file churn | **Reproduced** on macOS (one file, two lines) |
 | §1.3 WMI degradation | **Reproduced** — exact log line quoted |
 | §1.3 path-separator bug | **Found by running it**; fixed in this PR |
-| §1.2 QA checklist | **Not run.** The app launches and the plot tick fires; nothing beyond that is verified — no device, no discovery, no export |
-| §1.3 `System.IO.Ports` on macOS | **Not verified** |
+| §1.2 QA checklist | **Not run as a whole.** What a real board on USB proved is in §1.3 |
+| §1.3 `System.IO.Ports` on macOS | **Executed** with a real Nyquist on USB: discovery, connection, streaming, SD card import and the PIC32 firmware update (§1.3) |
 | §2.2–2.3 iOS head | **Built and run** on the simulator (#101). Written from the Android head by analogy, then corrected by building it |
 | §2.4 Xcode pin | **Partly executed.** The version derivation was run twice for real — 26.4 under SDK 10.0.203 locally, 26.6 under the pinned 10.0.302 in CI — and CI selects and asserts the Xcode on every run. The mismatch *error* is quoted from #103, not re-reproduced here |
-| §2.4 iOS QA / device | **Not verified.** No provisioned device, no discovery, no QA list run. CI compiles `iossimulator-arm64` (#105) and nothing more |
+| §2.4 iOS QA / device | **Partly executed.** TestFlight build 4.0.2 ran on a real iPhone on 2026-12-05, and a scan found two Nyquist boards (see the README). No run of the whole QA list is recorded. CI compiles `iossimulator-arm64` only (#105) |
 
 An earlier revision of this document opened by asserting nobody had ever built or
 run this on a Mac. That was wrong — the app log already had a run recorded from

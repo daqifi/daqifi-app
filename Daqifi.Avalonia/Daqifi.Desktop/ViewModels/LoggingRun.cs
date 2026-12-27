@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.DiskSpace;
@@ -34,6 +35,9 @@ internal interface ILoggingRunHost : ILoggingDevicesHost
 
     /// <summary>Tells the user that the session could not be created.</summary>
     void ReportLoggingCouldNotStart(string message);
+
+    /// <summary>The run is open, and no device is commanded yet: the channels have the names that their samples get.</summary>
+    void OnRunOpened();
 
     /// <summary>START and REC can be on or off now.</summary>
     void RefreshCanToggleLogging();
@@ -87,8 +91,8 @@ internal sealed partial class LoggingRun(
     /// with the SD-card signal.
     /// </para>
     /// <para>
-    /// The setter is the single entry point for starting/stopping logging: it gates
-    /// startup on available disk space, starts or stops disk-space monitoring, and
+    /// The setter is the single entry point for starting/stopping logging: for a recording to
+    /// the app it gates startup on available disk space and starts disk-space monitoring, and it
     /// starts or stops streaming (or SD-card logging) on every connected device. It
     /// also raises a change notification so all bindings — the logging toggle, the
     /// "LOGGING ON/OFF" status label, and the LIVE/MODE/RATE header chips — reflect the
@@ -130,10 +134,10 @@ internal sealed partial class LoggingRun(
                 // collects the refusals rather than letting the first one decide the outcome (#214).
                 // These loops used to be bare: a device whose transport had gone threw
                 // DeviceNotConnectedException out of this setter, and because the setter is written
-                // both by the toggle's two-way binding AND by the disk-space hard stop's
+                // both by a click on the toggle AND by the disk-space hard stop's
                 // Dispatcher.UIThread.Post, the throw reached the dispatcher and ended the process
                 // mid-session. Same ground as #183, one loop further down.
-                if (CanStartOnDiskSpace(recording: !_isPreview, nameof(IsLogging), out var warningShown))
+                if (CanStartOnDiskSpace(RecordsToThisComputer, nameof(IsLogging), out var warningShown))
                 {
                     ShowRunOn();
                     if (OpenRun(warningShown))
@@ -167,9 +171,13 @@ internal sealed partial class LoggingRun(
         host.ReportClosedRecording(closingRecording);
 
         DiskSpace?.StopMonitoring();
+        // Before EndRunState, which clears the list.
+        var toStop = connectedDevices
+            .Where(device => !_leftOutForUpdate.Exists(leftOut => ConnectionManager.IsSameBoard(leftOut, device)))
+            .ToList();
         EndRunState();
 
-        var stop = LoggingFleet.Stop(connectedDevices, logger);
+        var stop = LoggingFleet.Stop(toStop, logger);
         LastStopRefused = stop.AnyRefused;
 
         // A DEVICE LOGS list the device refused while it streamed can be listed now (#780).
@@ -208,8 +216,16 @@ internal sealed partial class LoggingRun(
         loggingDevices.ApplyLoggingModeToDevices();
     }
 
+    /// <summary>
+    /// Whether a run that starts now opens a session and saves samples on this computer. A preview
+    /// saves none (#845), and in Log to Device mode the samples go to the SD card of the device. The
+    /// app has one mode for all devices, so a run is never of both kinds. The same test as the start
+    /// in <c>LoggingManager.OnActiveChanged</c>.
+    /// </summary>
+    private bool RecordsToThisComputer => !_isPreview && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
+
     /// <summary>The first step of a start, and of a REC during a preview: the disk-space gate.</summary>
-    /// <param name="recording">False for a preview, which writes nothing to the disk (#845).</param>
+    /// <param name="recording">Whether the run saves samples on this computer (<see cref="RecordsToThisComputer"/>).</param>
     /// <param name="switchedOn">The property that the user switched on. It is announced when the gate refuses, so that its toggle goes back.</param>
     /// <param name="warningShown">True when the gate already showed the low-disk warning.</param>
     /// <returns>False when the start ended here. The reason is already reported.</returns>
@@ -261,7 +277,7 @@ internal sealed partial class LoggingRun(
         LoggingManager.Instance.DiscardPreparedApplicationSession();
 
         // A start that could not create its session row reports it here rather than throwing,
-        // because a throw out of this setter travels through the toggle's two-way binding write
+        // because a throw out of this setter travels through the click on the toggle
         // into the dispatcher and ends the process (#183). Put the toggle back to OFF and say
         // why: without this the toggle reads ON, no device is ever told to stream, and the next
         // stop silently discards a run that never happened.
@@ -275,12 +291,17 @@ internal sealed partial class LoggingRun(
             return false;
         }
 
-        if (!_isPreview)
+        if (RecordsToThisComputer)
         {
             DiskSpace?.StartMonitoring(suppressInitialWarning: preSessionWarningShown);
+        }
+
+        if (!_isPreview)
+        {
             host.ReportRefusedScaling();
         }
 
+        host.OnRunOpened();
         return true;
     }
 
@@ -292,12 +313,18 @@ internal sealed partial class LoggingRun(
     private void FinishStart(FleetCommandResult start)
     {
         loggingDevices.TakeSdStates(start);
+        // A REC during a preview can start a board that the preview left out.
+        _leftOutForUpdate.RemoveAll(leftOut => start.Succeeded.Any(device => ConnectionManager.IsSameBoard(leftOut, device)));
+        _leftOutForUpdate.AddRange(start.Refusals
+            .Where(refusal => refusal.Exception is FirmwareUpdateRunsException)
+            .Select(refusal => refusal.Device));
 
         // Nothing anywhere is recording, so this is not a session — unwind it exactly the
         // way a failed session row does in BeginStart, rather than leaving the toggle ON over a
         // fleet that refused. A start with no devices connected at all is not this: it is
-        // the ordinary "arm the session, connect a device next" case and stays ON.
-        if (start.EveryDeviceRefused)
+        // the ordinary "arm the session, connect a device next" case and stays ON. Nor is a
+        // refused start of late devices: the devices that streamed before still record.
+        if (start.EveryDeviceRefused && _runDevices.Count == 0)
         {
             DiskSpace?.StopMonitoring();
             LoggingManager.Instance.Active = false;
@@ -432,11 +459,9 @@ internal sealed partial class LoggingRun(
             return;
         }
 
-        // The same test as the start in LoggingManager.OnActiveChanged: only a Stream-mode
-        // recording opens a session.
-        var opensSession = !_isPreview && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
+        var opensSession = RecordsToThisComputer;
         using var storeClaim = opensSession ? ClaimSessionStoreForRecording() : null;
-        if ((opensSession && storeClaim is null) || !CanStartOnDiskSpace(recording: !_isPreview, nameof(IsLogging), out var warningShown))
+        if ((opensSession && storeClaim is null) || !CanStartOnDiskSpace(opensSession, nameof(IsLogging), out var warningShown))
         {
             return;
         }
@@ -479,8 +504,11 @@ internal sealed partial class LoggingRun(
         }
     }
 
-    /// <summary>Why a recording cannot start while DELETE ALL replaces the database (review of #914).</summary>
-    internal const string RecordingWaitsForDeleteAllMessage = "Wait for DELETE ALL to finish, then turn REC on again.";
+    /// <summary>
+    /// Why a recording cannot start while DELETE ALL replaces the database (review of #914), or while a
+    /// rewrite after a delete writes its result (#1039).
+    /// </summary>
+    internal const string RecordingWaitsForDeleteAllMessage = "DAQiFi is finishing a delete. Turn REC on again in a few seconds.";
 
     /// <summary>
     /// Claims the session store for the session row of a recording start (review of #914). The row
@@ -516,14 +544,24 @@ internal sealed partial class LoggingRun(
 
     /// <summary>
     /// The devices that took the start of this run. A device that connects later is not part of the
-    /// run, so it does not keep the run on when these have gone (<see cref="DaqifiViewModel.CloseSessionIfNoDeviceIsLeft"/>).
+    /// run until a REC during a preview starts it, so it does not keep the run on when these have
+    /// gone (<see cref="DaqifiViewModel.CloseSessionIfNoDeviceIsLeft"/>).
     /// </summary>
     private readonly HashSet<IStreamingDevice> _runDevices = new(ReferenceComparer<IStreamingDevice>.Instance);
+
+    /// <summary>
+    /// The devices that this run left out because their firmware was being updated. The stop of the
+    /// run does not go to them, also when the update has ended: Core sends the stop of an SD card log
+    /// to a device that has started none, and that changes its storage and its stream routing. Compare
+    /// with <see cref="ConnectionManager.IsSameBoard"/>: a board that is plugged in again has a new object.
+    /// </summary>
+    private readonly List<IStreamingDevice> _leftOutForUpdate = [];
 
     /// <summary>Clears the state of the run. Every path that ends a run calls it.</summary>
     private void EndRunState()
     {
         _runDevices.Clear();
+        _leftOutForUpdate.Clear();
         _isPreview = false;
         _recordingReturnsToPreview = false;
         PreviewWaitsForInput = false;
@@ -541,7 +579,8 @@ internal sealed partial class LoggingRun(
     /// </para>
     /// <para>
     /// Switching it on during a preview opens a session from that moment, and switching it off
-    /// again closes the session and goes back to the preview. The stream does not stop.
+    /// again closes the session and goes back to the preview. The stream does not stop. A device
+    /// that came back during the preview starts then (<see cref="StartLateDevicesAsync"/>).
     /// </para>
     /// </remarks>
     public bool IsRecording
@@ -637,8 +676,14 @@ internal sealed partial class LoggingRun(
             return;
         }
 
+        var late = LateDevices();
+        if (late.Count > 0)
+        {
+            FixRecordedNamesOf(late);
+        }
+
         _isPreview = false;
-        // Opens the session in the row saved above.
+        // Opens the session in the row saved above, or in a new row if a name changed.
         LoggingManager.Instance.IsPreview = false;
         LoggingManager.Instance.DiscardPreparedApplicationSession();
         if (LoggingManager.Instance.SessionStartFailure is { } failure)
@@ -654,6 +699,81 @@ internal sealed partial class LoggingRun(
         DiskSpace?.StartMonitoring(warningShown);
         host.ReportRefusedScaling();
         RaiseRunStateChanged();
+
+        if (late.Count > 0)
+        {
+            await StartLateDevicesAsync(late);
+        }
+    }
+
+    /// <summary>
+    /// The connected devices that have a channel on and do not stream: they connected again during
+    /// the preview, or refused its start. The session of a recording lists their channels.
+    /// </summary>
+    private List<IStreamingDevice> LateDevices()
+    {
+        var channels = LoggingManager.Instance.SubscribedChannels;
+        return connectedDevices
+            .Where(device => !_runDevices.Contains(device) && channels.Any(channel => Owns(device, channel)))
+            .ToList();
+    }
+
+    /// <summary>Not by the serial number alone: two boards can report none (<see cref="AbstractChannel.IsSameDevice"/>).</summary>
+    private static bool Owns(IStreamingDevice device, IChannel channel) =>
+        device.DataChannels.Any(own => AbstractChannel.IsSameInput(own, channel));
+
+    /// <summary>
+    /// Fixes the names of the channels of <paramref name="late"/> before the session reads them, as
+    /// the start of a run does (#668, #670).
+    /// </summary>
+    /// <remarks>
+    /// The channels that stream keep the names they have. One of them changes only when a late device
+    /// with the same stored serial number, which is a blank one, has a channel with that name: the
+    /// samples of the two would share a column.
+    /// </remarks>
+    private static void FixRecordedNamesOf(IReadOnlyList<IStreamingDevice> late)
+    {
+        var names = LoggingManager.RecordedNamesFor(
+            LoggingManager.Instance.SubscribedChannels,
+            channel => late.Any(device => Owns(device, channel)) ? channel.Name : channel.RecordedName);
+        foreach (var (channel, name) in names)
+        {
+            channel.SetRecordedName(name);
+        }
+    }
+
+    /// <summary>
+    /// Starts <paramref name="late"/> for a recording that was switched on during a preview. A
+    /// device that connects during a preview does not join it (#894), but a user who switches
+    /// recording on wants the data of each device whose channels are on.
+    /// </summary>
+    /// <remarks>
+    /// The session is open already, so the devices that stream record while these start, and get no
+    /// command. A device that refuses is reported by name and the recording goes on. The run is
+    /// locked as during a start (<see cref="StartRunAsync"/>), and a stop waits until the devices answer.
+    /// </remarks>
+    private async Task StartLateDevicesAsync(IReadOnlyList<IStreamingDevice> late)
+    {
+        // Before they answer: if the other devices of the run go meanwhile, the run goes on with these.
+        _runDevices.UnionWith(late);
+        IsStartingRun = true;
+        FleetCommandResult start;
+        try
+        {
+            start = await RunDeviceStart(() => loggingDevices.StartDevices(late));
+        }
+        finally
+        {
+            IsStartingRun = false;
+        }
+
+        _runDevices.ExceptWith(start.Refusals.Select(refusal => refusal.Device));
+        FinishStart(start);
+
+        if (_stopAfterStart && _isLogging)
+        {
+            IsLogging = false;
+        }
     }
 
     /// <summary>Closes the session and keeps the stream running as a preview (#845).</summary>

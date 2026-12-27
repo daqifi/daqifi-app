@@ -184,6 +184,7 @@ public sealed class SdCardImportChannelListTests : IDisposable
                 AnalogValues = [.. channels.Select(k => (i % 100) * 0.01 + k)],
                 AnalogChannelNumbers = channels,
                 DigitalData = digital(i),
+                HasDigitalData = true,
                 AnalogTimestamps = null,
                 SourceAnalogValueUnit = SdCardAnalogValueUnit.Volts,
             };

@@ -70,7 +70,7 @@ public class AppUpdateViewModelTests
         /// Like the Velopack service, installs only the version the last check found: a newer check
         /// in between makes the restart throw.
         /// </summary>
-        public void ApplyAndRestart(AppUpdateOffer offer)
+        public void ApplyAndRestart(AppUpdateOffer offer, Action beforeExit)
         {
             Applies++;
             if (offer.Version != PendingVersion)

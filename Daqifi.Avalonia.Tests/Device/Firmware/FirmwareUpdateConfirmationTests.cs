@@ -46,6 +46,7 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
             DeviceSerialNo = "SN564",
             DeviceVersion = "3.8.0",
             FriendlyName = "Bench Nq1",
+            DeviceType = DeviceType.Nyquist1,
         };
         _host.SelectedDevice = _device;
         _host.FirmwareFilePath = FirmwareFile();
@@ -76,7 +77,11 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
             // run that writes. These facts are about the prompt and the write, not that read.
             readPostRestartVersion: (_, _) => Task.FromResult<string?>(null),
             // The WiFi-settings read after the write (issue #642) waits and asks for a reply too.
-            readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null));
+            readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null))
+        {
+            // The devices here answer nothing, so the real question would wait.
+            AskOtherProgramUse = (_, _) => Task.FromResult(Daqifi.Desktop.Device.OtherProgramUse.None),
+        };
 
     #region The write starts only after the user confirms
     /// <summary>
@@ -102,6 +107,74 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         Assert.Empty(_host.Notifications);
         Assert.Equal(0, _host.SucceededCount);
         Assert.Equal(selectedFile, _host.FirmwareFilePath);
+    }
+
+    /// <summary>
+    /// Issue #1634: the write is for the processor of the Nyquist. For another board neither the
+    /// newest release nor a chosen file goes to the device, and the user is told why.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_board_that_is_not_a_Nyquist_is_never_written(bool fromFile)
+    {
+        _device.DeviceType = DeviceType.Unknown;
+        _downloads.Releases.Add(Release("3.9.0"));
+        if (!fromFile) { _host.FirmwareFilePath = string.Empty; }
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Equal(0, _updates.Pic32FlashCount);
+        Assert.Equal(0, _host.PromptCount);
+        Assert.Equal(0, _downloads.DownloadCount);
+        Assert.False(_host.FlagWasEverRaised);
+        Assert.Equal(FirmwareUpdateCoordinator.NotANyquistMessage, Assert.Single(_host.ErrorMessages));
+    }
+
+    /// <summary>
+    /// Review of PR #1637: a status can change the type of the same device object after the first
+    /// check, while the question is open. The user's "yes" must not write then.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_type_that_changes_while_the_prompt_is_open_stops_the_write(bool fromFile)
+    {
+        _downloads.Releases.Add(Release("3.9.0"));
+        if (!fromFile) { _host.FirmwareFilePath = string.Empty; }
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _host.PendingAnswer = answer.Task;
+        var run = CreateCoordinator().UploadFirmwareAsync();
+        Assert.True(_host.IsPromptOpen);
+
+        _device.DeviceType = DeviceType.Unknown;
+        answer.SetResult(true);
+        await run.WaitAsync(Timeout);
+
+        AssertRefusedDuringTheRun();
+    }
+
+    /// <summary>The same during the download, which can take long.</summary>
+    [Fact]
+    public async Task A_type_that_changes_during_the_download_stops_the_write()
+    {
+        _downloads.Releases.Add(Release("3.9.0"));
+        _downloads.WhileDownloading = () => _device.DeviceType = DeviceType.Unknown;
+        _host.FirmwareFilePath = string.Empty;
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Equal(1, _downloads.DownloadCount);
+        AssertRefusedDuringTheRun();
+    }
+
+    private void AssertRefusedDuringTheRun()
+    {
+        Assert.Equal(1, _host.PromptCount);
+        Assert.Equal(0, _updates.Pic32FlashCount);
+        Assert.False(_host.IsFirmwareUploading);
+        Assert.Empty(_host.SuccessMessages);
+        Assert.Equal(FirmwareUpdateCoordinator.NotANyquistMessage, Assert.Single(_host.ErrorMessages));
     }
 
     /// <summary>The ticket's second verification: a confirm starts the write, once.</summary>
@@ -716,6 +789,37 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
     }
 
     /// <summary>
+    /// UPDATE during an import from the SD card opened the prompt, which said nothing about the import,
+    /// and a "yes" restarted the device in the middle of it. Now it is refused with the reason, and
+    /// works again when the import ends.
+    /// </summary>
+    [Fact]
+    public async Task Update_during_an_sd_card_import_opens_no_prompt_on_the_real_view_model()
+    {
+        var shell = ShellOnDevicesTab();
+        shell.Firmware.FirmwareFilePath = FirmwareFile();
+        using var deviceLogs = new DeviceLogsViewModel(new RecordingAppLogger(), importer: null);
+        // The app creates the pane only in a started host; a test puts one in place.
+        typeof(DaqifiViewModel).GetProperty(nameof(DaqifiViewModel.DeviceLogsViewModel))!.SetValue(shell, deviceLogs);
+
+        deviceLogs.BeginCancellableBusy(); // as IMPORT ALL does
+        var refused = shell.Firmware.UploadFirmwareCommand.ExecuteAsync(null);
+        var asked = shell.Firmware.FirmwareUpdateConfirm.IsOpen;
+        shell.Firmware.FirmwareUpdateConfirm.NegativeCommand.Execute(null);
+        await refused.WaitAsync(Timeout);
+
+        Assert.False(asked);
+        Assert.Equal(0, _updates.Pic32FlashCount);
+        Assert.Contains(shell.NotificationList, n => n.Message == FirmwareUpdateViewModel.FirmwareLockedBySdCardTransferMessage);
+
+        deviceLogs.EndBusy();
+        var allowed = shell.Firmware.UploadFirmwareCommand.ExecuteAsync(null);
+        Assert.True(shell.Firmware.FirmwareUpdateConfirm.IsOpen);
+        shell.Firmware.FirmwareUpdateConfirm.NegativeCommand.Execute(null);
+        await allowed.WaitAsync(Timeout);
+    }
+
+    /// <summary>
     /// Review of #699: UPDATE checks the run lock only when it is clicked. A run that starts during
     /// the release lookup (here a device that starts logging to its SD card, which the shell hears
     /// through the device's announcement) must end the preparation: the late lookup opens no prompt,
@@ -879,6 +983,9 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
 
         public List<CancellationToken> LookupTokens { get; } = [];
 
+        /// <summary>Runs while a release downloads, before the file is there.</summary>
+        public Action? WhileDownloading { get; set; }
+
         public int DownloadCount => LatestFirmwareDownloadCount + DownloadedTags.Count;
 
         public override async Task<FirmwareReleaseInfo?> GetLatestReleaseAsync(
@@ -915,6 +1022,7 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
             CancellationToken cancellationToken = default)
         {
             await base.DownloadFirmwareByTagAsync(tagName, destinationDirectory, progress, cancellationToken);
+            WhileDownloading?.Invoke();
             return WriteFile(tagName);
         }
 

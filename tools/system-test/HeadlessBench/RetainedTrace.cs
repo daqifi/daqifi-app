@@ -30,7 +30,7 @@ internal static partial class HeadlessBench
                 canConnect = hit == action || action.IsVisualAncestorOf(hit);
             }
             var visible = chip?.IsEffectivelyVisible == true;
-            var follow = TextShown(main, "Paused — click to follow live") == true;
+            var follow = TextShown(main, "Paused") == true;
             var graph = PlotShown(main, shell.Plotter.PlotModel) == true;
             var pass = visible == stopped && follow == paused &&
                        (!stopped || (graph && chip?.Text == "STOPPED" &&

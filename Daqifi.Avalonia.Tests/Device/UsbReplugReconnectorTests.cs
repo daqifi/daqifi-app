@@ -80,7 +80,13 @@ public sealed class UsbReplugReconnectorTests
         }
     }
 
-    private void GaveUp() => _gaveUp++;
+    private OtherProgramUse _useAtGiveUp;
+
+    private void GaveUp(OtherProgramUse use)
+    {
+        _gaveUp++;
+        _useAtGiveUp = use;
+    }
 
     private static SerialStreamingDevice DroppedBoard(string serial = Serial, string port = Port) =>
         new(port) { DeviceSerialNo = serial };
@@ -438,8 +444,8 @@ public sealed class UsbReplugReconnectorTests
         var reconnector = NewReconnector();
         var firstGaveUp = 0;
         var secondGaveUp = 0;
-        reconnector.Watch(DroppedBoard(), _reconnected.Add, () => firstGaveUp++);
-        reconnector.Watch(DroppedBoard(), _reconnected.Add, () => secondGaveUp++);
+        reconnector.Watch(DroppedBoard(), _reconnected.Add, _ => firstGaveUp++);
+        reconnector.Watch(DroppedBoard(), _reconnected.Add, _ => secondGaveUp++);
 
         _now += UsbReplugReconnector.Window + TimeSpan.FromSeconds(1);
         await reconnector.PollOnceAsync();
@@ -473,14 +479,14 @@ public sealed class UsbReplugReconnectorTests
             () => _connected,
             () => _now,
             _ => new TaskCompletionSource().Task);
-        reconnector.Watch(DroppedBoard(), _ => calls.Add("first reconnected"), () => calls.Add("first gave up"));
+        reconnector.Watch(DroppedBoard(), _ => calls.Add("first reconnected"), _ => calls.Add("first gave up"));
 
         _ports.Add(Port);
         var pass = reconnector.PollOnceAsync();
         var device = Assert.Single(_connectAttempts);
         Assert.False(pass.IsCompleted);
 
-        reconnector.Watch(DroppedBoard(), _ => calls.Add("second reconnected"), () => calls.Add("second gave up"));
+        reconnector.Watch(DroppedBoard(), _ => calls.Add("second reconnected"), _ => calls.Add("second gave up"));
         _connected.Add(device);
         connect.SetResult(new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Connected));
         await pass;
@@ -547,6 +553,111 @@ public sealed class UsbReplugReconnectorTests
         Assert.Single(first);
         Assert.Empty(other);
         Assert.True(reconnector.IsWatching);
+    }
+
+    /// <summary>
+    /// The board has its own power, and another program or the SD card uses it when the cable is back.
+    /// An automatic connect must not end that, also when the board streamed to this app before the drop.
+    /// A later attempt would say the same, so the watch ends.
+    /// </summary>
+    [Theory]
+    [InlineData("1", OtherProgramUse.Known, false)]
+    [InlineData("1", OtherProgramUse.Known, true)]
+    [InlineData("2", OtherProgramUse.SdCard, false)]
+    [InlineData("2", OtherProgramUse.SdCard, true)]
+    [InlineData("3", OtherProgramUse.SdCard, true)]
+    public async Task A_board_in_use_is_left_alone_and_the_watch_ends(string streamsTo, OtherProgramUse use, bool streamedToUs)
+    {
+        using var board = new BoardInUse(ConnectionType.Usb, streamsTo);
+        var reconnector = await WatchAsync(board, streamedToUs);
+
+        await reconnector.PollOnceAsync();
+
+        Assert.Equal([], board.Changes);
+        Assert.Equal(streamsTo, board.StreamsTo);
+        Assert.Equal(1, _gaveUp);
+        Assert.Equal(use, _useAtGiveUp);
+        Assert.Empty(_reconnected);
+        Assert.False(reconnector.IsWatching);
+    }
+
+    /// <summary>
+    /// Our own stream goes on during a short drop, and its frames come between the answers of the board.
+    /// 1 Hz is the lowest rate of the app.
+    /// </summary>
+    [Theory]
+    [InlineData(20)]
+    [InlineData(1000)]
+    public async Task Our_own_stream_that_still_runs_does_not_stop_the_reconnect(int frameEveryMs)
+    {
+        using var board = new BoardInUse(ConnectionType.Usb, "0");
+        var reconnector = await WatchAsync(board, streamedToUs: true);
+        var frames = board.Pour(BoardInUse.Frame(), frameEveryMs);
+
+        await reconnector.PollOnceAsync();
+
+        Assert.Null(board.Device.LastConnectError);
+        Assert.Single(_reconnected);
+        Assert.Equal(0, _gaveUp);
+        await frames.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    /// <summary>No clear answer fails one attempt. The next one asks again.</summary>
+    [Fact]
+    public async Task A_board_that_answers_later_is_connected_later()
+    {
+        using var board = new BoardInUse(ConnectionType.Usb, null) { IsMute = true };
+        var reconnector = await WatchAsync(board, streamedToUs: true);
+
+        await reconnector.PollOnceAsync();
+
+        Assert.IsType<BoardNotTakenException>(board.Device.LastConnectError);
+        Assert.Equal([], board.Changes);
+        Assert.Equal(0, _gaveUp);
+        Assert.True(reconnector.IsWatching);
+
+        board.IsMute = false;
+        await Pass(reconnector, TimeSpan.FromSeconds(10));
+
+        Assert.Null(board.Device.LastConnectError);
+        Assert.Single(_reconnected);
+    }
+
+    /// <summary>A real device drops, with or without a live stream, and its port is back at once with <paramref name="board"/>.</summary>
+    private async Task<UsbReplugReconnector> WatchAsync(BoardInUse board, bool streamedToUs)
+    {
+        using var before = new BoardInUse(ConnectionType.Usb, null);
+        var dropped = (SerialStreamingDevice)before.Device;
+        Assert.True(await Task.Run(dropped.Connect), dropped.LastConnectError?.ToString());
+        dropped.DeviceSerialNo = Serial;
+        dropped.IsStreaming = streamedToUs;
+        before.Transport.Disconnect();
+
+        var reconnector = ReconnectorFor(board);
+        Assert.True(reconnector.Watch(dropped, _reconnected.Add, GaveUp));
+        _ports.Add(dropped.PortName);
+        return reconnector;
+    }
+
+    /// <summary>A reconnector that finds <paramref name="board"/> and runs its real connect.</summary>
+    private UsbReplugReconnector ReconnectorFor(BoardInUse board)
+    {
+        board.Device.DeviceSerialNo = Serial;
+        board.Device.AskToTakeOver = null;
+        return new UsbReplugReconnector(
+            () => _ports.ToList(),
+            _ => Task.FromResult<IStreamingDevice?>(board.Device),
+            async device =>
+            {
+                var connected = await Task.Run(device.Connect);
+                board.Device.DeviceSerialNo = Serial;
+                return new ConnectionAttemptResult(
+                    device, connected ? DAQiFiConnectionStatus.Connected : DAQiFiConnectionStatus.Error);
+            },
+            _disconnected.Add,
+            () => _connected,
+            () => _now,
+            _ => new TaskCompletionSource().Task);
     }
 
     /// <summary>A watch whose loop fails tells the caller, so the notice stops promising a reconnect.</summary>

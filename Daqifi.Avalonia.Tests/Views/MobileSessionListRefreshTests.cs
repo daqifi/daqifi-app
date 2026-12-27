@@ -135,6 +135,7 @@ public sealed class MobileSessionListRefreshTests
         var t when t == typeof(string) => value + " 2",
         var t when t == typeof(int) => (int)(value ?? 0) + 1,
         var t when t == typeof(long) => (long)(value ?? 0L) + 1,
+        var t when t == typeof(double) => (double)(value ?? 0.0) + 1,
         var t when t == typeof(bool) => !(bool)(value ?? false),
         var t when t == typeof(Guid) => Guid.NewGuid(),
         var t when t == typeof(DateTime) => ((DateTime)value!).AddMinutes(1),
