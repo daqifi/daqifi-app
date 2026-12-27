@@ -54,12 +54,6 @@
 		     it is hot. -->
 		<UseDefaultPublishRuntimeIdentifier>false</UseDefaultPublishRuntimeIdentifier>
 		<PublishReadyToRun Condition="'$(RuntimeIdentifier)' != '' or '$(MSBuildIsRestoring)' == 'true'">true</PublishReadyToRun>
-		<!-- macOS: the .NET files go into the program itself. In a signed bundle, each file in
-		     Contents/MacOS needs a signature of its own. A Mach-O file holds it inside, but for a
-		     .dll or a .json codesign writes it to extended attributes, and Velopack's update
-		     package does not keep those. So each update left an app with no usable signature.
-		     MacAppBundle.targets fails the publish when such a file comes back. -->
-		<PublishSingleFile Condition="$([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('osx-'))">true</PublishSingleFile>
 	</PropertyGroup>
 
 	<ItemGroup>
