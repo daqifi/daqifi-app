@@ -624,7 +624,8 @@ jobs:
 
       # MacAppBundle.targets turns each publish into DAQiFi.app (Info.plist, icon, the local
       # network usage text) in bundle/<rid>. ReadyToRun for osx-x64 is cross-compiled on this
-      # arm64 runner. The apphost and the runtime must be built for the RID's CPU: vpk does not
+      # arm64 runner. The program (the runtime is in it) and the native libraries that are for
+      # one CPU must be built for the RID's CPU: vpk does not
       # compare them with --runtime, so an arm64 publish in the x64 package would pack without
       # an error. (Avalonia's and Skia's dylibs are universal, so they prove nothing.)
       - name: Publish (self-contained, each Mac RID)
@@ -638,7 +639,7 @@ jobs:
               -o "${RUNNER_TEMP}/publish/${rid}"
             macos="${RUNNER_TEMP}/bundle/${rid}/DAQiFi.app/Contents/MacOS"
             case "${rid}" in osx-arm64) want=arm64 ;; osx-x64) want=x86_64 ;; esac
-            for f in Daqifi.Avalonia.Desktop libcoreclr.dylib; do
+            for f in Daqifi.Avalonia.Desktop libe_sqlite3.dylib; do
               archs=$(lipo -archs "${macos}/${f}")
               echo "${rid}: ${f}: ${archs}"
               if [ "${archs}" != "${want}" ]; then
