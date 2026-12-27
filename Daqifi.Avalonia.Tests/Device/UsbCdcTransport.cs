@@ -19,7 +19,7 @@ internal sealed class UsbCdcTransport : IStreamTransport
     private readonly ScriptedReplyTransport _script;
     private readonly StringBuilder _line = new();
     private readonly Queue<byte> _answers = new();
-    private readonly UsbCdcStream _stream;
+    private UsbCdcStream _stream;
     private bool _attached = true;
     private int _silentReads;
 
@@ -27,7 +27,24 @@ internal sealed class UsbCdcTransport : IStreamTransport
     public UsbCdcTransport(ScriptedReplyTransport script)
     {
         _script = script;
-        _stream = new UsbCdcStream(BulkIn, BulkOut, () => { lock (_gate) { return _attached; } }, OnLinkLost);
+        _stream = NewStream();
+    }
+
+    private UsbCdcStream NewStream() =>
+        new(BulkIn, BulkOut, () => { lock (_gate) { return _attached; } }, OnLinkLost);
+
+    /// <summary>Sends <paramref name="bytes"/> from the board now, outside any command.</summary>
+    public void Answer(byte[] bytes)
+    {
+        lock (_gate)
+        {
+            foreach (var b in bytes)
+            {
+                _answers.Enqueue(b);
+            }
+
+            Monitor.PulseAll(_gate);
+        }
     }
 
     /// <summary>The reads that ended with no data so far.</summary>
@@ -55,17 +72,26 @@ internal sealed class UsbCdcTransport : IStreamTransport
 
     public Task ConnectAsync(ConnectionRetryOptions? retryOptions = null, CancellationToken cancellationToken = default)
     {
+        if (!IsConnected)
+        {
+            _stream = NewStream();
+        }
+
         SetConnected(true, null);
         return Task.CompletedTask;
     }
 
     public Task DisconnectAsync(CancellationToken cancellationToken = default)
     {
-        SetConnected(false, null);
+        Dispose();
         return Task.CompletedTask;
     }
 
-    public void Dispose() => SetConnected(false, null);
+    public void Dispose()
+    {
+        _stream.Dispose();
+        SetConnected(false, null);
+    }
 
     private void OnLinkLost(Exception error) => SetConnected(false, error);
 
