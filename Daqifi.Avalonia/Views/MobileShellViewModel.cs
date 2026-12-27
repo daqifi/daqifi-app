@@ -3084,6 +3084,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private void ReleaseDevice(AbstractStreamingDevice device, bool reboot = false)
     {
         device.PropertyChanged -= OnConnectedDevicePropertyChanged;
+        // Before the close below waits for a start in progress.
+        device.MayRetrySdCardLog = false;
         // As the desktop does: a channel of a closed connection never turns off, so the logger would
         // list it in each later recording of this board. By reference: a connect that ended after its
         // shell closed was never listed, and must not take the channels of the same board from a newer

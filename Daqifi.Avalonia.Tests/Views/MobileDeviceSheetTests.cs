@@ -327,6 +327,41 @@ public sealed class MobileDeviceSheetTests : IDisposable
     }
 
     /// <summary>
+    /// Review of PR #1646: the disconnect waits for the start in progress, so the connection is still up
+    /// when the board refuses. The app then started a log on a board that the user had left.
+    /// </summary>
+    [Fact]
+    public async Task A_disconnect_during_the_first_start_of_a_log_prevents_the_second()
+    {
+        using var device = new CoreBackedBenchDevice(analogInputs: 1, usb: true, answersErrorQueue: true);
+        device.AddChannel(device.AddAnalogInput(0, "AI0"));
+        device.SwitchMode(DeviceMode.LogToDevice);
+        device.StandbyAnswers = 2;
+        device.RefusedStarts = 1;
+        using var startSent = new ManualResetEventSlim(false);
+        using var goOn = new ManualResetEventSlim(false);
+        device.AfterSend = command =>
+        {
+            if (!IsStart(command)) { return; }
+            startSent.Set();
+            goOn.Wait(ReleaseTimeout);
+        };
+        ShellTestDevice.AdoptInto(_shell, device);
+        _shell.RunDeviceStart = work => Task.Run(work);
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.True(startSent.Wait(ReleaseTimeout), _shell.Status);
+
+        _shell.DisconnectCommand.Execute(null);
+        goOn.Set();
+        await _shell.PendingRelease(MobileShellViewModel.EndpointKey(device)).WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.False(_shell.IsConnected);
+        Assert.Equal(1, device.Sent.Count(IsStart));
+
+        static bool IsStart(string command) => command.StartsWith("SYSTem:StartStreamData", StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// Review of PR #1191: a Start while a Device Logs listing still runs is refused by the device's
     /// own guard. That refusal says what to wait for, so it keeps its words, in both start modes,
     /// and is not "an unexpected error occurred".

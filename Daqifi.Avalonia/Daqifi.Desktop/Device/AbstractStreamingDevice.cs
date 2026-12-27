@@ -733,6 +733,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         LostToOtherProgram = OtherProgramUse.None;
         WasTakeOverDeclined = false;
         _missedAnswer = false;
+        MayRetrySdCardLog = true;
         if (!PendingReleaseOfThisEndpoint().Wait(ReleaseWaitBeforeConnect))
         {
             LastConnectError = new TimeoutException(
@@ -1913,7 +1914,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             {
                 recording = StartLogInCore(coreDevice);
             }
-            catch (SdCardLogStartRefusedException ex) when (wasInStandby && !connectionEnd.IsCancellationRequested && coreDevice.IsConnected)
+            catch (SdCardLogStartRefusedException ex) when (wasInStandby && MayRetrySdCardLog && !connectionEnd.IsCancellationRequested && coreDevice.IsConnected)
             {
                 // Right after standby, the board often cannot open its card and refuses the log: 10 of 24
                 // starts on an Nq1, firmware 3.10.0. The next start worked for 9 of those 10 (#1641). The
@@ -1965,6 +1966,15 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             IsRetryingSdCardLog = false;
         }
     }
+
+    private volatile bool _mayRetrySdCardLog = true;
+
+    /// <summary>
+    /// Whether a refused start of a log may be sent a second time. False once the user leaves the device
+    /// or the app: the disconnect waits for a start in progress, so the connection is still up then, and
+    /// a second start would make a recording that nobody wants (review of PR #1646).
+    /// </summary>
+    internal bool MayRetrySdCardLog { get => _mayRetrySdCardLog; set => _mayRetrySdCardLog = value; }
 
     private volatile bool _isRetryingSdCardLog;
 

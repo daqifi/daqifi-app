@@ -1151,6 +1151,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     private void SetQuitting(bool value)
     {
         _isQuitting = value;
+        foreach (var device in ConnectedDevices.OfType<AbstractStreamingDevice>())
+        {
+            device.MayRetrySdCardLog = !value;
+        }
+
         RefreshCanToggleLogging();
     }
 
