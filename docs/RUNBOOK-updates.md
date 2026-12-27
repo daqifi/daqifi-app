@@ -51,7 +51,8 @@ a downloaded zip passes, an app that updated itself to 4.0.2 does not.
 | 9 | Sentry sessions | **Not read** | Not read | Not read |
 | 14 | DLL locked during Restart to update | Pass (beta 1) | Not tested | Not tested |
 | 16 | Second copy | Pass (beta 1) | Not tested | Not tested |
-| 11 to 13, 15 | Offline, dropped, corrupt, locked manifest | **Not tested**, the last pass is the run of 2026-12-10 | Not tested | Not tested |
+| 11 to 13 | Offline, dropped, corrupt | **Not repeated**, they passed in the run of 2026-12-10 | Not tested | Not tested |
+| 15 | `current\sq.version` locked | **Not repeated**. The last result, of 2026-12-10, is **partial**: the update stops, and DAQiFi stays closed until someone starts it again | Not tested | Not tested |
 | 17 | N reads the data of N-1 | Pass: sessions, settings, CSV export byte for byte the same (beta 1 and beta 2) | Pass: data and settings (beta 2) | Pass: sessions, samples, CSV export (beta 3) |
 | — | A browser that DAQiFi opened from Help is still open (#1165) | 4.0.2 fails: 4.0.2 comes back, and Try again works after the browser is closed. Beta 1 to beta 2 passes, so 4.1.0 has the correction | Not tested | Not tested |
 | — | Signature after the update | All checked files `Valid`, `DAQiFi, LLC` | The same | `codesign`, `stapler` and `spctl` pass (`source=Notarized Developer ID`), beta 3 also with a quarantine mark |
