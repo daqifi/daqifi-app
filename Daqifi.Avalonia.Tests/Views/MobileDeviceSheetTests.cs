@@ -333,6 +333,8 @@ public sealed class MobileDeviceSheetTests : IDisposable
     [Fact]
     public async Task A_disconnect_during_the_first_start_of_a_log_prevents_the_second()
     {
+        // The disconnect releases the channels, and that asks the LoggingManager.
+        Daqifi.Desktop.App.InitializeMobile();
         using var device = new CoreBackedBenchDevice(analogInputs: 1, usb: true, answersErrorQueue: true);
         device.AddChannel(device.AddAnalogInput(0, "AI0"));
         device.SwitchMode(DeviceMode.LogToDevice);
