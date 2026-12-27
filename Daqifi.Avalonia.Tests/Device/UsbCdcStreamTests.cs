@@ -89,8 +89,14 @@ public sealed class UsbCdcStreamTests
                 asked.TrySetResult();
             }
 
-            // A download checks that the echo is off before it asks for the file.
-            return command == "SYSTem:ECHO?" ? Encoding.ASCII.GetBytes("-1\r\n") : null;
+            // A download asks who has the stream, and that the echo is off, before it asks for the file.
+            // It asks for the identity first, so that no earlier answer is still on its way.
+            return command switch
+            {
+                "*IDN?" => Encoding.ASCII.GetBytes("DAQiFi,Nq1,7B,01-02\r\n"),
+                "SYSTem:ECHO?" => Encoding.ASCII.GetBytes("-1\r\n"),
+                _ => null,
+            };
         });
         var download = Task.Run(() => device.DownloadSdCardFileAsync(fileName));
         Assert.True(await Task.WhenAny(asked.Task, download).WaitAsync(StepTimeout) == asked.Task, $"No request for the file: {download.Exception}");
