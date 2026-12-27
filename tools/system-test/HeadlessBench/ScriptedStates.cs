@@ -26,7 +26,7 @@ internal static partial class HeadlessBench
             RunSessionListRow, SeedSessions500),
         new("session-10h", "LOGGED-PLOT", "a session of ten hours shows its full range in the plot",
             RunSessionPlotRow, SeedSession10H),
-        new("export-readonly", "EXPORT-FAIL", "an export to a read-only folder says why it failed; the keys of the export and connect dialogs",
+        new("export-readonly", "EXPORT-FAIL", "an export to a read-only folder says why it failed; the keys of the export and connect dialogs; the question before a take-over",
             RunExportFailureRow, SeedExportReadonly),
         new("sd-empty", "SD-LIST", "an empty SD card shows NO FILES, not an error",
             RunSdEmptyRow),

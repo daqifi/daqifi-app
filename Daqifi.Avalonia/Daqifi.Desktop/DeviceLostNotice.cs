@@ -143,12 +143,15 @@ public static class DeviceLostNotice
             (not null, _) => "The app does not start a stream. Push START when you are ready.",
             _ when state.ReconnectsOnReplug => "Plug the cable in again. The app then connects the device again.",
             _ when state.OtherProgram == OtherProgramUse.Known =>
-                "If you connect or restart the device now, that program gets no more data. " +
-                "When it has finished, connect the device from the Devices tab.",
+                "Another program gets data from the device, so the app did not connect it again. " +
+                "When that program has finished, connect the device from the Devices tab.",
+            _ when state.OtherProgram == OtherProgramUse.SdCard =>
+                "The device is recording to its SD card, so the app did not connect it again. " +
+                "When that recording has ended, connect the device from the Devices tab.",
             _ when state.OtherProgram == OtherProgramUse.Possible =>
-                "Another program can be using the device. If you connect or restart it now, that program " +
-                "gets no more data. If no other program uses the device, connect it from the Devices tab. " +
-                "If it does not connect, switch the device off and then on, wait 30 s, and connect again.",
+                "Another program can be using the device. If you restart it now, that program gets no more " +
+                "data. Connect it from the Devices tab. If it does not connect and no other program uses it, " +
+                "switch the device off and then on, wait 30 s, and connect again.",
             // A board whose WiFi console stopped answering accepts the next connect and does not
             // answer it either; only switching it off and on brings it back (#1262).
             _ when state.IsWifi =>

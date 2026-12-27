@@ -154,6 +154,10 @@ internal static class SimulatedBoard
                 case "SYSTEM:SYSINFOPB?": Send(Framed(Status())); break;
                 // The app asks these before a start: does the board stream, and to which link? 1 is WiFi, as this link is.
                 case "SYSTEM:STREAMDATA?" or "SYSTEM:STREAM:DATA?": Send(_run is null ? "0\r\n"u8.ToArray() : "1\r\n"u8.ToArray()); break;
+                // Core asks all of it in one line at a connect: who the board is, if it streams, to which link, and if it uses the SD card.
+                case var question when question.StartsWith("*IDN?;", StringComparison.Ordinal):
+                    Send(Encoding.ASCII.GetBytes($"DAQiFi,Nq1,1,01-02;{(_run is null ? 0 : 1)};1;0\r\n"));
+                    break;
                 case "SYSTEM:STREAM:INTERFACE?": Send("1\r\n"u8.ToArray()); break;
                 case "ENABLE:VOLTAGE:DC" when parts.Length == 2 && uint.TryParse(parts[1], out var mask): _enabled = mask; break;
                 case "SYSTEM:STARTSTREAMDATA" when parts.Length == 2 && int.TryParse(parts[1], out var rate) && rate > 0: Start(rate); break;

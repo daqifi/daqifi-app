@@ -32,6 +32,17 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     private volatile Task<int>? _asyncRead;
 
     /// <summary>
+    /// The question of a connect whether the board streams. Core asks four things in one line, and gets
+    /// one line back.
+    /// </summary>
+    public static bool IsConnectQuestion(string command) => command.StartsWith("*IDN?;", StringComparison.Ordinal);
+
+    /// <summary>The answer to <see cref="IsConnectQuestion"/>.</summary>
+    /// <param name="streamsTo">Where the stream goes: 0 USB, 1 WiFi, 2 SD card, 3 USB with the SD card. Null for no stream.</param>
+    public static string ConnectAnswer(string? streamsTo) =>
+        $"DAQiFi,Nq1,7B,01-02;{(streamsTo is null ? 0 : 1)};{streamsTo ?? "0"};{(streamsTo is "2" or "3" ? 1 : 0)}";
+
+    /// <summary>
     /// A board that does not stream, has an empty error queue, and answers a status request with
     /// <paramref name="status"/>, or does not answer it when <paramref name="status"/> is null.
     /// </summary>
@@ -42,6 +53,7 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
         var statusQuery = ScpiMessageProducer.GetDeviceInfo.Data.Trim();
         return new ScriptedReplyTransport(command =>
             command == errorQuery ? Encoding.ASCII.GetBytes("0,\"No error\"\r\n")
+            : IsConnectQuestion(command) ? Encoding.ASCII.GetBytes(ConnectAnswer(null) + "\r\n")
             : command == "SYSTem:StreamData?" ? Encoding.ASCII.GetBytes("0\r\n")
             : command == errorCountQuery ? Encoding.ASCII.GetBytes("0\r\n")
             : command == statusQuery && status != null ? Delimited(status)

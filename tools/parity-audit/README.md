@@ -884,6 +884,10 @@ or Escape is not a no, when a click gets behind the question, when Tab or Shift+
 or when the focus does not come back. On the phone a tap on another tab must answer no.
 It stops the yes answer before its command, so nothing is deleted.
 
+`take-over-names-the-board` runs a real connect on the phone to a scripted board on a loopback socket, which
+answers late. In that time another tab opens and the screen shows another board. It fails the run when the
+question does not show over that tab, does not name its own board, or when CANCEL sends a command.
+
 At the end of the mobile phase, `sd-card-busy-card-in-view` (#1347) holds the DAQiFi SD CARD page to
 the same rules, because both pages show the same `MobileBusyCard`. It poses the messages of
 an import, a CSV export and a refresh, from 412x915 down to 220x220. While a log arrives from the card

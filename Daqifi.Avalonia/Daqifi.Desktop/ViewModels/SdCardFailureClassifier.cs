@@ -355,6 +355,16 @@ public static class SdCardFailureClassifier
                 IsCardUnavailable: stalled.Reason is SdCardTransferStallReason.TransferTimeout
                     or SdCardTransferStallReason.TransportClosed),
 
+            // Another program streams or records on the device, and Core changed nothing. MUST precede the
+            // SdCardBusyException arm below: this type derives from it, and a new connect, which that arm
+            // advises, can end the recording of the other program.
+            SdCardInUseByOtherClientException => new SdCardFailure(
+                State: SdCardState.Error,
+                StatusMessage: "Another program uses the device.",
+                Guidance: FailureText.SdCardInUseByAnotherProgram,
+                IsExpectedDeviceCondition: true,
+                IsCardUnavailable: true),
+
             // Unambiguously device-wide: something holds the card, so no file on it can be downloaded
             // until that ends. Core uses this type for a log or a format, and also for a download
             // that was given up while a read hung. That one can hold the card until a new connect,

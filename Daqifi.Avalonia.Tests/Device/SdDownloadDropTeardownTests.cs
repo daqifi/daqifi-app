@@ -276,12 +276,13 @@ public static class SdDownloadDropTeardownTests
             AnalogInPortNum = 1,
         });
 
-        // The board also says that SD logging is off: a connect asks, and waits 2 s longer for a
-        // board that says nothing. And it confirms its echo is off, which a download checks before it
-        // asks for the file. It never answers the request for the file, so the download waits in its
+        // The board also says who it is, and that SD logging is off: a connect asks, and waits 2 s longer
+        // for a board that says nothing. And it confirms its echo is off, which a download checks before
+        // it asks for the file. It never answers the request for the file, so the download waits in its
         // read.
         var transport = new ScriptedReplyTransport(command => command switch
         {
+            "*IDN?" => Encoding.ASCII.GetBytes("DAQiFi,Nq1,3E9,01-02\r\n"),
             "SYSTem:STORage:SD:ENAble?" => Encoding.ASCII.GetBytes("0\r\n"),
             "SYSTem:ECHO?" => Encoding.ASCII.GetBytes("-1\r\n"),
             _ => board.ReplyFor(command),

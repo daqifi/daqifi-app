@@ -206,18 +206,23 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
     }
 
     /// <summary>
-    /// A connect and a restart both end the stream of the other program, so the notice must not ask
-    /// for them as it does for another WiFi board.
+    /// A restart ends the stream of the other program or the recording, so the notice must not ask for
+    /// it as it does for another WiFi board.
     /// </summary>
-    [Fact]
-    public void A_board_that_another_program_uses_is_not_to_be_connected_or_restarted_now()
+    [Theory]
+    [InlineData(OtherProgramUse.Known,
+        "Another program gets data from the device, so the app did not connect it again. " +
+        "When that program has finished, connect the device from the Devices tab.")]
+    [InlineData(OtherProgramUse.SdCard,
+        "The device is recording to its SD card, so the app did not connect it again. " +
+        "When that recording has ended, connect the device from the Devices tab.")]
+    public void A_board_in_use_is_to_be_connected_later(OtherProgramUse use, string advice)
     {
-        var notice = DropWifiDevice(OtherProgramUse.Known);
+        var notice = DropWifiDevice(use);
 
         Assert.EndsWith(
             Environment.NewLine + Environment.NewLine +
-            "If you connect or restart the device now, that program gets no more data. " +
-            "When it has finished, connect the device from the Devices tab.",
+            advice,
             notice.ErrorMessage);
         Assert.DoesNotContain("switch the device off", notice.ErrorMessage);
     }
@@ -233,9 +238,9 @@ public sealed class DeviceLostNoticeShellTests : IDisposable
 
         Assert.EndsWith(
             Environment.NewLine + Environment.NewLine +
-            "Another program can be using the device. If you connect or restart it now, that program " +
-            "gets no more data. If no other program uses the device, connect it from the Devices tab. " +
-            "If it does not connect, switch the device off and then on, wait 30 s, and connect again.",
+            "Another program can be using the device. If you restart it now, that program gets no more " +
+            "data. Connect it from the Devices tab. If it does not connect and no other program uses it, " +
+            "switch the device off and then on, wait 30 s, and connect again.",
             notice.ErrorMessage);
     }
 

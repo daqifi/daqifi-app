@@ -504,7 +504,10 @@ public partial class ConnectionManager : ObservableObject
             var isConnected = await Task.Run(() => device.Connect());
             if (!isConnected)
             {
-                return DAQiFiConnectionStatus.Error;
+                // A CANCEL in the question before a take-over is the user's choice, not an error.
+                return device is AbstractStreamingDevice { WasTakeOverDeclined: true }
+                    ? DAQiFiConnectionStatus.Disconnected
+                    : DAQiFiConnectionStatus.Error;
             }
 
             // Check again after connection (in case serial number wasn't available before connect)

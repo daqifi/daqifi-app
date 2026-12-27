@@ -593,6 +593,6 @@ public sealed class MobileDeviceSheetTests : IDisposable
     {
         public bool IsDeviceAttached => false;
 
-        public Task<UsbConnectResult> ConnectAsync() => Task.FromResult(new UsbConnectResult(null, "stub"));
+        public Task<UsbConnectResult> ConnectAsync(Func<TakeOverQuestion, CancellationToken, Task<bool>> askToTakeOver) => Task.FromResult(new UsbConnectResult(null, "stub"));
     }
 }
