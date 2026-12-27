@@ -746,6 +746,11 @@ jobs:
       # ticket, be accepted by Gatekeeper, and name its own channel, because that is the feed
       # the installed app reads (VelopackAppUpdateService asks for no channel, so Velopack
       # uses the one vpk wrote into the bundle).
+      #
+      # Then the app's own updater installs the update package over that copy, as it does for a
+      # user, and the result must pass too. The package does not keep extended attributes, where
+      # codesign puts the signature of a file that is not a Mach-O file. Up to 4.1.0-beta.2 the
+      # download was accepted, and each updated app was "not signed at all".
       - name: Check the signed apps
         env:
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -771,7 +776,18 @@ jobs:
               || { echo "::error::The ${rid} app is not signed with the hardened runtime."; exit 1; }
             grep -q "<channel>${rid}</channel>" "${app}/Contents/Resources/sq.version" \
               || { echo "::error::The ${rid} app does not name the ${rid} channel."; exit 1; }
-            echo "${rid}: signed, notarized, stapled, accepted by Gatekeeper, channel ${rid}" >> "$GITHUB_STEP_SUMMARY"
+
+            echo "::group::${rid}: after an update"
+            before=$(stat -f %i "${app}/Contents/Info.plist")
+            "${app}/Contents/MacOS/UpdateMac" --silent apply --norestart \
+              --package "${RUNNER_TEMP}/releases/${rid}/${PACK_ID}-${VERSION}-${rid}-full.nupkg"
+            [ "$(stat -f %i "${app}/Contents/Info.plist")" != "${before}" ] \
+              || { echo "::error::The updater did not replace the ${rid} app, so the update package is not checked."; exit 1; }
+            codesign --verify --deep --strict --verbose=2 "${app}"
+            xcrun stapler validate "${app}"
+            spctl --assess --type execute -vv "${app}"
+            echo "::endgroup::"
+            echo "${rid}: signed, notarized, stapled, accepted by Gatekeeper, also after an update, channel ${rid}" >> "$GITHUB_STEP_SUMMARY"
           done
 
       - name: Collect the release files

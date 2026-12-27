@@ -16,7 +16,7 @@
     The issue's prior art was a bundle hand-assembled in a scratch directory. That works
     once. A post-publish target is the same set of file operations, but it runs wherever the
     publish runs — a developer's laptop and CI alike — and cannot drift from the build that
-    produced the payload. Everything it does is copy-a-file or write-a-file: no Apple
+    produced the payload. Everything it does is copy, write or link a file: no Apple
     tooling, so cross-publishing osx-arm64 from Linux still yields a complete bundle (which
     is also why AppIcon.icns is committed rather than generated — see make-appicon-icns.sh).
 
@@ -165,15 +165,49 @@
 
     <ItemGroup>
       <!-- Globbed inside the target, not at evaluation: the publish directory does not
-           exist yet when the project is evaluated. -->
-      <_DaqifiMacPayload Include="$(PublishDir)**/*" />
+           exist yet when the project is evaluated. No symbols: vpk leaves them out too. -->
+      <_DaqifiMacPayload Include="$(PublishDir)**/*" Exclude="$(PublishDir)**/*.pdb" />
+      <_DaqifiMacNative Include="@(_DaqifiMacPayload)"
+                        Condition="'%(Extension)' == '.dylib' Or '%(Filename)%(Extension)' == '$(AssemblyName)' Or '%(Filename)%(Extension)' == 'createdump'" />
+      <_DaqifiMacManaged Include="@(_DaqifiMacPayload)" Exclude="@(_DaqifiMacNative)" />
+      <_DaqifiMacNested Include="@(_DaqifiMacNative)" Condition="'%(RecursiveDir)' != ''" />
     </ItemGroup>
 
     <Error Condition="'@(_DaqifiMacPayload)' == ''"
            Text="macOS bundling found no files under '$(PublishDir)'. Expected the publish output to be there." />
 
-    <Copy SourceFiles="@(_DaqifiMacPayload)"
-          DestinationFiles="@(_DaqifiMacPayload->'$(_DaqifiAppMacOSDir)%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Error Condition="'@(_DaqifiMacNested)' != ''"
+           Text="macOS bundling links only native files at the top of the publish folder. Found in a subfolder: @(_DaqifiMacNested->'%(RecursiveDir)%(Filename)%(Extension)', ', ')." />
+
+    <Error Condition="$([MSBuild]::IsOSPlatform('Windows'))"
+           Text="The macOS app bundle has symbolic links, which this target makes with ln. Publish for macOS on a Mac or on Linux." />
+
+    <!-- WHY TWO FOLDERS
+
+         In a signed bundle, each file in Contents/MacOS needs a signature of its own. A Mach-O
+         file holds it inside, but for a .dll or a .json codesign writes it to extended
+         attributes, and Velopack's update package does not keep those. So each update left an
+         app with no usable signature (#1649). A file in Contents/Resources is covered by the
+         signature of the bundle, and a symbolic link needs none.
+
+         So only Mach-O files go into MacOS, and the rest into Resources. .NET wants all of them
+         in one folder. Two kinds of links give it that:
+           - MacOS/<app>.dll leads to Resources. The program looks for that file beside itself,
+             follows the link, and takes Resources as the folder of the app.
+           - Resources/<native file> leads back to MacOS, for each native file.
+         AppContext.BaseDirectory is therefore Contents/Resources.
+
+         Not PublishSingleFile, which would do without links: it replaces the program that
+         starts .NET by another one, with another Mach-O UUID. In the test on a Mac, that
+         build could not reach a board over WiFi, where the ordinary one could. -->
+    <Copy SourceFiles="@(_DaqifiMacNative)"
+          DestinationFolder="$(_DaqifiAppMacOSDir)" />
+
+    <Copy SourceFiles="@(_DaqifiMacManaged)"
+          DestinationFiles="@(_DaqifiMacManaged->'$(_DaqifiAppResourcesDir)%(RecursiveDir)%(Filename)%(Extension)')" />
+
+    <Exec Command="ln -s &quot;../Resources/$(AssemblyName).dll&quot; &quot;$(_DaqifiAppMacOSDir)&quot;" />
+    <Exec Command="ln -s @(_DaqifiMacNative->'&quot;../MacOS/%(Filename)%(Extension)&quot;', ' ') &quot;$(_DaqifiAppResourcesDir)&quot;" />
 
     <Copy SourceFiles="$(MSBuildThisFileDirectory)AppIcon.icns"
           DestinationFolder="$(_DaqifiAppResourcesDir)" />
