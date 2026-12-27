@@ -165,12 +165,19 @@
 
     <ItemGroup>
       <!-- Globbed inside the target, not at evaluation: the publish directory does not
-           exist yet when the project is evaluated. -->
-      <_DaqifiMacPayload Include="$(PublishDir)**/*" />
+           exist yet when the project is evaluated. No symbols: vpk leaves them out too. -->
+      <_DaqifiMacPayload Include="$(PublishDir)**/*" Exclude="$(PublishDir)**/*.pdb" />
+      <_DaqifiMacUnsignable Include="@(_DaqifiMacPayload)"
+                            Condition="'%(Extension)' != '.dylib' And '%(Filename)%(Extension)' != '$(AssemblyName)'" />
     </ItemGroup>
 
     <Error Condition="'@(_DaqifiMacPayload)' == ''"
            Text="macOS bundling found no files under '$(PublishDir)'. Expected the publish output to be there." />
+
+    <!-- A .dll or a .json here is signed in extended attributes, which an update loses. The
+         updated app then has no usable signature, although the downloaded one is fine. -->
+    <Error Condition="'@(_DaqifiMacUnsignable)' != ''"
+           Text="Only the program and its .dylib files can go into Contents/MacOS, because an update loses the signature of all others. Found: @(_DaqifiMacUnsignable->'%(RecursiveDir)%(Filename)%(Extension)', ', '). A .NET file is here when the publish is not a single file (PublishSingleFile in Daqifi.Avalonia.Desktop.csproj) or when the publish folder holds files of an older one. Put a data file into Contents/Resources." />
 
     <Copy SourceFiles="@(_DaqifiMacPayload)"
           DestinationFiles="@(_DaqifiMacPayload->'$(_DaqifiAppMacOSDir)%(RecursiveDir)%(Filename)%(Extension)')" />

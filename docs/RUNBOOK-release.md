@@ -234,6 +234,11 @@ refuses to notarize, `Pack, sign and notarize the apps` fails and prints Apple's
 downloaded zip on a Mac: unzip it, then `spctl -a -vv DAQiFi.app` must say
 `source=Notarized Developer ID`.
 
+Then the same step lets the app's own updater install the update package over that app, and
+checks the result again. An update does not keep extended attributes, so a signature that is
+stored there (every file in `Contents/MacOS` that is not a Mach-O file) is lost. 4.0.2 and the
+betas of 4.1.0 before beta 3 have this fault: the download is accepted, an updated app is not.
+
 Four things in the Windows job are worth looking at rather than assuming:
 
 - **`Decide and check what signs this build` echoes the metadata it wrote**, including the
