@@ -1,22 +1,10 @@
 // ============================================================================
-// EXPERIMENTAL — UNVALIDATED ON HARDWARE.
-//
 // An IStreamTransport over an Android USB-host CDC-ACM (virtual serial) link to
 // a DAQiFi device. This is the phone->DAQiFi (OTG) sibling of Core's
 // SerialStreamTransport: it exposes a Stream whose reads/writes are Android bulk
 // transfers on the CDC DATA interface's bulk IN/OUT endpoints, and it asserts the
 // CDC line-state DTR so the device begins streaming (the desktop's hardest-won USB
-// detail — see SerialStreamingDevice / mobile-usb-feasibility.md §2).
-//
-// The following MUST be validated on a real phone + device (see
-// docs/mobile-usb-feasibility.md §"Must be validated on device"):
-//   * CDC endpoint selection (that the DATA interface + its bulk IN/OUT are the
-//     ones picked here, and the comms-interface index used for the DTR wIndex).
-//   * The DTR SET_CONTROL_LINE_STATE control transfer actually starts the stream.
-//   * Bulk-IN read/write buffering + timeout behavior sustains the sample rate
-//     without host overrun.
-//   * The permission grant + attach flow (in UsbDeviceConnector).
-//   * SD round-trip (SD:LIST? / SD:GET / __END_OF_FILE__) over this transport.
+// detail — see SerialStreamingDevice / docs/usb-on-android.md).
 //
 // NOTE on the namespace shadow: inside a `Daqifi.Avalonia.Android` namespace the
 // root `Android.*` namespace is shadowed, so every Android type is referenced

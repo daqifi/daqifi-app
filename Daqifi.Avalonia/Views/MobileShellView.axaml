@@ -1220,11 +1220,8 @@
 				           IsVisible="{Binding !IsWaitingForFirstSample}" />
 			</Grid>
 
-			<!-- Experimental USB (OTG) connect — shown only on Android (a
-			     USB-host connector is registered). Connects the attached DAQiFi
-			     over USB-CDC and registers it, lighting up SD offload in the
-			     Storage tab. StatusAmber signals the experimental path.
-			     See docs/mobile-usb-feasibility.md. Hidden while a device is connected,
+			<!-- USB (OTG) connect, shown only on Android (a USB-host connector is
+			     registered). See docs/usb-on-android.md. Hidden while a device is connected,
 			     for the same reason as the IP row (#799). In a row of its own, so
 			     that the first-use steps can be above or beside it (#1270). -->
 			<Panel Grid.Row="3" Classes="usbRow" Classes.firstUse="{Binding IsFirstUse}" IsVisible="{Binding IsUsbAvailable}">

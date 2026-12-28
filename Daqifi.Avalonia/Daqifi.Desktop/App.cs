@@ -161,12 +161,7 @@ public static class App
                     && level is >= LogLevel.Information and < LogLevel.None));
         });
 
-        serviceCollection.AddHttpClient();
-        serviceCollection.AddSingleton<IFirmwareDownloadService>(provider =>
-        {
-            var httpClientFactory = provider.GetRequiredService<IHttpClientFactory>();
-            return new GitHubFirmwareDownloadService(httpClientFactory.CreateClient());
-        });
+        serviceCollection.AddSingleton<IFirmwareDownloadService>(_ => new GitHubFirmwareDownloadService(new HttpClient()));
         // Core's PIC32 bootloader transport: 30 s HID timeouts and an exclusive open (issue #575,
         // daqifi-core#1112).
         serviceCollection.AddSingleton<IHidTransport>(_ => HidTransport.ForPic32Bootloader());

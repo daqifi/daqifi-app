@@ -38,11 +38,7 @@ public sealed record UsbConnectResult(AbstractStreamingDevice? Device, string Me
 /// null, so <see cref="MobileUsbConnector.IsAvailable"/> is false and the USB
 /// affordance stays hidden.
 ///
-/// EXPERIMENTAL — the Android CDC transport this drives is unvalidated on hardware
-/// (see docs/mobile-usb-feasibility.md). Connecting registers the device with
-/// ConnectionManager, which lights up the SD-offload path (the Storage pane); live
-/// streaming in the Stream tab additionally needs MobileShellViewModel generalized
-/// off the WiFi device type.
+/// See docs/usb-on-android.md.
 /// </summary>
 public interface IMobileUsbConnector
 {

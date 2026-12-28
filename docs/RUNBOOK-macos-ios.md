@@ -1,90 +1,12 @@
-# Runbook — macOS and iOS heads for daqifi-avalonia
+# Runbook: the app on macOS and iOS
 
-**For:** Tyler (Mac required)
-**Repo:** `daqifi/daqifi-avalonia`
+How to build, sign and check the two Apple versions of the app. You need a Mac.
 
-You are adding the last two of five target platforms. Windows, Linux and Android
-are done and shipping.
-
----
-
-## Read this first: what is and is not already done
-
-**macOS builds and runs today.** Verified on 2026-08-01 on an Apple-silicon Mac
-with .NET SDK 10.0.203 — **a historical record, from before `global.json` pinned
-the SDK.** Do not install 10.0.203 to reproduce it: with `rollForward: disable`
-that now fails with *"A compatible .NET SDK was not found"* before any build
-runs. Use the pinned SDK from §0; the result below still holds.
-
-```
-dotnet build Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj \
-  -c Release -r osx-arm64 --self-contained false
-→ 0 Error(s), 296 Warning(s), 23s
-→ bin/Release/net10.0/osx-arm64/Daqifi.Avalonia.Desktop: Mach-O 64-bit executable arm64
-```
-
-The app launches, the window renders, and `DAQifiAppLog.log` reports
-`Plot render tick active (first tick fired)`.
-
-**That bare Mach-O is still what `build` produces, on purpose — use `publish`
-for something a Mac user can launch.** Building is not packaging, and a loose
-executable has no name, no icon, no bundle id and, more to the point, no
-`Info.plist` to hold `NSLocalNetworkUsageDescription` (#108). Publishing an
-`osx-*` RID now assembles a real bundle:
-
-```
-dotnet publish Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj \
-  -c Release -r osx-arm64 --self-contained false
-→ Daqifi.Avalonia.Desktop/bin/Release/net10.0/osx-arm64/DAQiFi.app
-```
-
-A local publish is **unsigned** — Gatekeeper quarantines it if it arrives by
-download, and the first launch then needs right-click → Open. The release
-pipeline signs and notarizes it (#350): the `macos` job in
-`.github/workflows/release.yml` publishes `osx-arm64` and `osx-x64`, and
-`vpk pack` signs each bundle with the Developer ID Application certificate
-(hardened runtime, `Daqifi.Avalonia.Desktop/macOS/DAQiFi.entitlements`),
-notarizes it with `notarytool` and staples the ticket. The certificate and the
-notarization key are secrets of the `release` environment; see
-`docs/RUNBOOK-release.md`. `osx-x64` is built only there.
-
-To try the same signing on this Mac without a release, give `vpk pack` the
-published `DAQiFi.app` as `--packDir`, plus `--signAppIdentity "<name or SHA-1>"`
-and `--signEntitlements`, and leave out `--notaryProfile`. Apple notarizes only
-a Developer ID signature: on 2026-12-07 a build signed with the Apple
-Distribution identity was refused, with "The binary is not signed with a valid
-Developer ID certificate" as the only issue. That build, with these
-entitlements and no `disable-library-validation`, started, opened its database
-and rendered (the plot's first render tick fired) on Apple silicon, natively and
-as `osx-x64` under Rosetta.
-
-**macOS needs no new project.** `Daqifi.Avalonia.Desktop` already declares
-`osx-x64;osx-arm64` in its `RuntimeIdentifiers` — written during the
-shared-project split (`4489f28`) — and that declaration now has a build behind
-it — by hand, and now in CI as well. The `macos` job in
-`.github/workflows/build.yml` builds the Desktop head for `osx-arm64` and asserts
-the result is an arm64 Mach-O whose macOS native libraries are all present and all
-carry an arm64 slice (#88). It runs on every pull request and on pushes to `main`
-— which is this workflow's trigger, so a feature branch is covered from the moment
-it has a PR and not before. `osx-x64` is built only by the release workflow.
-
-So the remaining macOS work is not "will it compile" — it is:
-
-- **Runtime behaviour under QA** (1.2). Compiling is not rendering; the
-  PlotView and icon checks are the real gate, and the CI job does not run the
-  app, so it cannot stand in for this.
-- **Windows-only code paths that degrade rather than crash** (1.3).
-
-Budget: less than the day originally planned for bring-up, more than zero for QA.
-
-**iOS is a genuinely new head**, mirroring `Daqifi.Avalonia.Android`. It needs a
-new project, a platform entry point, platform-service registrations, and an
-Apple provisioning story. Budget: several days, and the device-connectivity
-question below may reshape the scope.
-
-Do macOS first. It de-risks the shared library on Apple platforms before you take
-on iOS-specific work, and if the Desktop head has a macOS problem you want to
-know that before it is tangled up with a new head.
+- **macOS** is the desktop head, `Daqifi.Avalonia.Desktop`, built for `osx-arm64` or `osx-x64`. The
+  `macos` job of `build.yml` builds it on every pull request. The `macos` job of `release.yml` signs,
+  notarizes and packs both versions (#350). The certificate and the notarization key are secrets of the
+  `release` environment: [RUNBOOK-release.md](RUNBOOK-release.md).
+- **iOS** is a head of its own, `Daqifi.Avalonia.iOS`. CI compiles it for the simulator only (#105).
 
 ---
 
@@ -165,28 +87,25 @@ dotnet build Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj \
   -c Release -r osx-arm64 --self-contained false
 ```
 
-**This succeeds as-is.** 0 errors, ~23s, producing an arm64 Mach-O executable.
+The result is a bare executable: no icon, and no `Info.plist` to hold `NSLocalNetworkUsageDescription`
+(#108). For an app that a Mac user can start, publish it:
 
-An earlier draft of this runbook predicted friction from three Windows-shaped
-properties on the Desktop head:
-
-```xml
-<OutputType>WinExe</OutputType>
-<BuiltInComInteropSupport>true</BuiltInComInteropSupport>
-<ApplicationManifest>app.manifest</ApplicationManifest>
+```bash
+dotnet publish Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj \
+  -c Release -r osx-arm64 --self-contained false
+# → Daqifi.Avalonia.Desktop/bin/Release/net10.0/osx-arm64/DAQiFi.app
 ```
 
-**None of them break the build.** The SDK ignores all three for a non-Windows
-RID — `WinExe` only suppresses the console window on Windows, and the manifest
-and COM properties are simply not consumed. **Do not preemptively make them
-conditional.** There is no bug to fix here, and the RID-conditioned
-`ApplicationManifest` that draft proposed would have been a change with no
-observable effect.
+A local publish is **unsigned**. If it arrives by download, Gatekeeper stops it, and the first start needs
+right-click → Open. To try the signing of a release on your Mac, give `vpk pack` the published `DAQiFi.app`
+as `--packDir`, plus `--signAppIdentity "<name or SHA-1>"` and `--signEntitlements`
+(`Daqifi.Avalonia.Desktop/macOS/DAQiFi.entitlements`), and leave out `--notaryProfile`. Apple notarizes only
+a Developer ID signature. It refused one made with the Apple Distribution identity (2026-12-07). That
+build still started and drew the plot, also without the entitlement `disable-library-validation`.
 
-(If you ever *do* need to condition one, condition on the **target RID**
-(`$(RuntimeIdentifier)`), never `$([MSBuild]::IsOSPlatform('Windows'))` — the
-latter tests the build host, which is wrong the moment CI cross-compiles a
-Windows build from `ubuntu-latest`, as this repo's does.)
+`WinExe`, `BuiltInComInteropSupport` and `ApplicationManifest` in the project file do nothing on macOS. Do
+not make them conditional. If you ever need such a condition, test `$(RuntimeIdentifier)`, not
+`IsOSPlatform('Windows')`: that one tests the computer that builds, and CI builds Windows on Linux.
 
 > **Trap: lock-file churn.** A build with an explicit `-r` rewrites
 > `packages.lock.json` files to reflect that RID. Committing the result can break
@@ -234,168 +153,40 @@ because those are the paths the Avalonia 12 migration actually touched:
 fails to apply, `PlotView.OnApplyTemplate` silently no-ops and the plot renders
 **nothing, with no exception**. Confirm you see actual plotted lines.
 
-### 1.3 Windows-only code paths — what is confirmed, and what is not
+### 1.3 What differs from Windows
 
-**Already guarded correctly — do not go hunting these:**
-
-- `SetThreadExecutionState` (a `kernel32` P/Invoke) is called only by
-  `KeepAwakeOwner` in `Device/KeepAwake.cs`, and `KeepAwakeOwner.ForThisProcess`
-  uses that call only when `OperatingSystem.IsWindows()` is true. That is a
-  runtime check, so it covers macOS properly. This threw a
-  `DllNotFoundException` on Android once; the fix generalises.
-
-**Was confirmed on macOS, now fixed (issue #90) — USB hotplug detection:**
-
-- `ConnectionManager`'s constructor used to build a `ManagementEventWatcher`
-  (WMI, Windows-only) inside a `try` whose `catch (Exception ex)` only *logged*,
-  so first launch on macOS produced this in `DAQiFi/Logs/DAQifiAppLog.log`:
-
-  ```
-  LEVEL=ERROR: Failed to initialize ManagementEventWatcher: System.Management
-  currently is only supported for Windows desktop applications.
-  System.PlatformNotSupportedException
-     at System.Management.WqlEventQuery..ctor(String queryOrEventClassName)
-  ```
-
-  and USB hotplug-removal detection was dead on macOS with no user-visible
-  signal. #90 replaced it with a per-platform watcher (`Services/DeviceWatcher/`),
-  and #441 deleted that too: Core's `SerialStreamTransport` polls for its own
-  port once a second on every platform and reports two consecutive misses as
-  `ConnectionStatus.Lost`, which `ConnectionManager.OnDeviceConnectionLost`
-  tears down as "<device> disconnected (connection lost)." The app no longer
-  constructs any watcher, so **expect no `PlatformNotSupportedException` at
-  startup on any head.** To confirm an unplug, look in
-  `DAQiFi/Logs/DAQifiAppLog.log` for "connection lost unexpectedly".
-
-**Fixed in this PR — hardcoded path separators:**
-
-- `DaqifiSettings.cs` and `LoggingManager.cs` built their XML paths as
-  `AppDirectory + "\\DAQifi...xml"`. A backslash is a legal *filename* character
-  on macOS, so this did not fail — it silently created files literally named
-  `DAQiFi\DAQifiConfiguration.xml` and `DAQiFi\DAQifiProfilesConfiguration.xml`
-  **next to** the data directory while the database and logs went correctly
-  *inside* it. Settings and profiles were therefore split away from the rest of
-  the app data. Now `Path.Combine`, which is byte-identical on Windows.
-  If you have already run a pre-fix build, delete the two stray backslash-named
-  files from `~/Library/Application Support/`; settings regenerate at defaults.
-
-**Verified since this PR — serial over USB:**
-
-- `System.IO.Ports` works on macOS with `/dev/cu.usbmodem*` device paths. A real
-  Nyquist board on USB has run discovery, connection, streaming, SD card import and
-  the PIC32 firmware update (fw 3.9.1, through the GUI, 2026-11-16). The WiFi module
-  (WINC) firmware update stays Windows-only.
-- A busy port: when another program holds the port, the app refuses the connect
-  and names that program (#889). Close that program, then connect again.
-- A device scan does not probe a port that another program holds. The USB tab of
-  the connection dialog says that the port is busy (Core 2.1.0, core#1098).
-
-**Unverified — check these yourself:**
-
-- Firewall / privacy prompts. macOS will ask for local-network access on first
-  discovery. Grant it — and note in the QA record that dismissing it produces a
-  **silent** discovery failure, which is a support burden worth documenting.
-
-Record every real difference as a divergence, not a code tweak, if upstream
-behaviour genuinely cannot be reproduced. The standing rule in this project: a
-coverage gap becomes a ticket, never a rationale tweak.
+- USB works through `System.IO.Ports` with `/dev/cu.usbmodem*`. A real board has run discovery, connection,
+  streaming, SD card import and the PIC32 firmware update. The update of the WiFi module is for Windows only.
+- When another program holds the port, the app refuses to connect and names that program (#889). A scan does
+  not touch such a port, and says that it is busy.
+- An unplugged board shows in `DAQiFi/Logs/DAQifiAppLog.log` as "connection lost unexpectedly".
+- macOS asks for access to the local network on the first search. If the user refuses, the search finds
+  nothing and says nothing.
 
 ---
 
 ## PART 2 — iOS head
 
-### 2.1 Decide the connectivity story FIRST
+### 2.1 Connections
 
-Before writing code, settle this, because it determines whether the head is worth
-building as more than a shell:
+iOS has WiFi only. It gives no USB host to a device without MFi certification, so the head registers no
+`MobileUsbConnector` and the button stays hidden. Discovery is UDP on port 30303. It needs the local network
+permission (`NSLocalNetworkUsageDescription`) and the `com.apple.developer.networking.multicast` entitlement,
+which Apple has granted (#104).
 
-- **No USB host, and this is already a recorded decision** (DIV-UI-003, accepted
-  2026-07-06): *"System.IO.Ports does not exist on iOS and is unusable as-is on
-  Android — mobile is WiFi/TCP + UDP discovery ONLY. Desktop keeps serial."* So
-  this is settled, not something to re-litigate. Concretely,
-  `MobileUsbConnector.Current` (a settable static in
-  `Daqifi.Avalonia/Services/IMobileUsbConnector.cs`) stays `null`, and
-  `IsAvailable => Current is not null` makes the UI hide the affordance for free.
-  **Leave it unset.**
-- **UDP discovery needs an Apple entitlement.** Discovery is UDP on port
-  **30303** (`WifiDeviceFinder.DefaultDiscoveryPort` in Daqifi.Core).
-  iOS requires the **Local Network** privacy permission
-  (`NSLocalNetworkUsageDescription`) and, for true multicast, the
-  `com.apple.developer.networking.multicast` entitlement — **which requires
-  approval from Apple.** Without it, discovery may work only for subnet-directed
-  traffic, or not at all.
+### 2.2 The project file
 
-Android hit the mirror image of this: broadcast to `255.255.255.255` was dropped
-by the OS, and the fix was subnet-directed broadcast plus a `MulticastLock`. Read
-`Daqifi.Avalonia/Services/INetworkDiscoveryScope.cs` (the
-`NetworkDiscoveryScope.Current` static hook) and
-`Daqifi.Avalonia.Android/MulticastDiscoveryScope.cs` before designing the iOS one
-— that file is the whole pattern you are mirroring.
+`Daqifi.Avalonia.iOS/Daqifi.Avalonia.iOS.csproj` mirrors the Android head. Two things in it must stay:
 
-**If the multicast entitlement is not obtainable, say so early.** A manual
-connect-by-IP path already exists in the mobile shell — the box `ManualIpBox`
-in `MobileShellView.axaml`, labelled *"Or connect by IP"* —
-and may be the honest iOS story. (Its `PlaceholderText` is a hardcoded
-`192.168.1.234`. That is a static placeholder, not leaked device state; I filed a
-bug against it once and was wrong.)
+- **`UndefineProperties="RuntimeIdentifier;SelfContained"`** on the reference to the shared library. That
+  library is the same for all platforms. If the RID of the head reaches its build, Avalonia's XamlIl task
+  fails with `AVLN9999`.
+- **The version of `Avalonia.iOS`**, which must be the one of the other heads. A mixed set compiles and then
+  throws `MissingMethodException` at run time, so `.github/scripts/check_avalonia_versions.py` fails CI.
 
-### 2.2 Create the head
+### 2.3 Start
 
-The head exists since #101: `Daqifi.Avalonia.iOS/Daqifi.Avalonia.iOS.csproj` is
-the truth, and this is only its shape. It mirrors `Daqifi.Avalonia.Android`:
-
-```xml
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net10.0-ios</TargetFramework>
-    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
-    <OutputType>Exe</OutputType>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <ApplicationId>com.daqifi.app</ApplicationId>
-    <ApplicationVersion>1</ApplicationVersion>
-    <ApplicationDisplayVersion>$(DaqifiAppVersion)</ApplicationDisplayVersion>
-  </PropertyGroup>
-
-  <ItemGroup>
-    <PackageReference Include="Avalonia.iOS" Version="12.2.1" />
-    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <ProjectReference Include="..\Daqifi.Avalonia\Daqifi.Avalonia.csproj"
-                      UndefineProperties="RuntimeIdentifier;SelfContained" />
-  </ItemGroup>
-</Project>
-```
-
-> **`UndefineProperties` is load-bearing, not decoration.** The shared app dll is
-> platform-neutral. Letting the head's RID flow into its build RID-flavours the
-> `obj` tree and breaks Avalonia's XamlIl task with `AVLN9999`. The Android head
-> carries the same attribute for the same reason.
-
-**Pin `Avalonia.iOS` to the exact version the other heads use** (`12.2.1` on
-2026-12-24). CI enforces this: `.github/scripts/check_avalonia_versions.py` fails
-the build if any head resolves a different Avalonia version, because a split
-graph is silent at compile time and throws `MissingMethodException` at runtime.
-
-Then add the head to `Daqifi.Avalonia.slnx` (a committed change). Its
-`dotnet.targets` entry is the `ios` block from §0 — if you added it there, this
-step is already done and needs no second edit.
-
-### 2.3 Entry point and platform services
-
-Android's `MainActivity` / `MainApplication` split is the model:
-
-- `App.axaml.cs` already branches on `ISingleViewApplicationLifetime` (the
-  desktop arm is `IClassicDesktopStyleApplicationLifetime`). **That
-  branch is shared and platform-neutral — iOS should need no change there.**
-  Verify rather than assume, but do not start by rewriting it.
-- Register platform hooks before any view loads, as `MainActivity.OnCreate`
-  does: `NetworkDiscoveryScope.Current = <your iOS scope>`. Leave
-  `MobileUsbConnector.Current` unset (see 2.1).
-- Read the comment block in `MainActivity.cs` about Context lifetime — the iOS
-  analogue is avoiding a retained view controller.
+`AppDelegate.cs` registers the platform services. That must happen before the first view loads.
 
 ### 2.4 Build, deploy, QA
 
@@ -693,85 +484,14 @@ there at all — but it is not a device, and a provisioned device run is still o
 
 ## Two traps in the build files that waste an afternoon
 
-Both of these cost me real time on this repo, and neither produces an error
-message that points at the cause.
+Neither gives an error message that points at the cause.
 
 **1. `--` is illegal inside an XML comment.** Writing something like
 `-r/--runtime` in a `Directory.Build.props` or `.csproj` comment makes MSBuild
 fail to load *the entire file* with `MSB4024`. The properties it defines then
 silently do not apply, so a restore can still print "OK" while locked mode was
-never armed. I did this twice. Write `-r / -runtime` or reword.
+never armed. Write `-r / -runtime` or reword.
 
 **2. Verify the artifact, not the exit code.** `cmd >/dev/null 2>&1 && echo OK`
 reports OK for a silently degraded run. Check the evaluated value — e.g.
 `dotnet msbuild -getProperty:RestoreLockedMode` — or the file that should exist.
-
-And the WSL-specific one, which becomes a **macOS-specific** one for you: when a
-check surprises you, re-verify the instrument before diagnosing the code. The
-fastest way is an A/B against a known-good baseline (`git worktree` on a
-pre-change commit) run *identically*. I once filed a ticket blaming a migration
-for breaking a harness; the A/B proved the harness fine and turned up a real
-18-screen visual diff instead.
-
----
-
-## Working conventions in these repos
-
-These are enforced, not stylistic:
-
-1. **Conventional Commits** on every commit, PR and issue title
-   (`feat:`, `fix:`, `chore(deps):`).
-2. **Never push straight to `main`.** Branch, PR, and let CI run.
-3. **CI must be green.** `.github/workflows/build.yml` builds every head, enforces
-   NuGet lock files in locked mode, verifies the lock files are unchanged by
-   restore, and checks Avalonia version lockstep across heads.
-4. **A coverage gap becomes a ticket, not a rationale tweak.** If you cannot
-   verify something, say so explicitly and file it.
-5. **A gate that has only ever passed is not a gate.** If you add a check, show it
-   failing on input it should reject before you trust it. This rule exists because
-   a run of separate checks in this project reported
-   success while verifying nothing — including, twice, checks written
-   specifically to prevent that.
-
----
-
-## Where to ask, and what to read first
-
-- Port issues: `daqifi/daqifi-avalonia`
-
-Worth reading before you start, for why things are the way they are:
-
-- [daqifi-avalonia #70 — the coordinated Avalonia 11.3 → 12.1 migration meta](https://github.com/daqifi/daqifi-avalonia/issues/70)
-  (closed) — everything that moved, and why.
-- [daqifi-avalonia #72 — Avalonia 12 visual + device acceptance](https://github.com/daqifi/daqifi-avalonia/issues/72)
-  (closed) — the QA checklist actually run on Windows and Android. **This is the
-  list you are mirroring on macOS and iOS.**
-- [daqifi-avalonia #79 — parity captures are not hermetic](https://github.com/daqifi/daqifi-avalonia/issues/79)
-  (closed as invalid) — worth 30 seconds purely as a caution: it was filed on a
-  wrong diagnosis. The "leaked device state" was a hardcoded placeholder.
-
-## Confidence, by section
-
-This runbook was drafted from the Windows/Linux side and then partly corrected by
-running it on an Apple-silicon Mac (2026-08-01, .NET SDK 10.0.203 — the SDK of
-the day, before `global.json` pinned it; §0 has the version to actually install).
-Trust it accordingly:
-
-| Section | Status |
-|---|---|
-| §1.1 macOS build | **Executed** — succeeds; the predicted `ApplicationManifest` friction did not happen |
-| §1.1 lock-file churn | **Reproduced** on macOS (one file, two lines) |
-| §1.3 WMI degradation | **Reproduced** — exact log line quoted |
-| §1.3 path-separator bug | **Found by running it**; fixed in this PR |
-| §1.2 QA checklist | **Not run as a whole.** What a real board on USB proved is in §1.3 |
-| §1.3 `System.IO.Ports` on macOS | **Executed** with a real Nyquist on USB: discovery, connection, streaming, SD card import and the PIC32 firmware update (§1.3) |
-| §2.2–2.3 iOS head | **Built and run** on the simulator (#101). Written from the Android head by analogy, then corrected by building it |
-| §2.4 Xcode pin | **Partly executed.** The version derivation was run twice for real — 26.4 under SDK 10.0.203 locally, 26.6 under the pinned 10.0.302 in CI — and CI selects and asserts the Xcode on every run. The mismatch *error* is quoted from #103, not re-reproduced here |
-| §2.4 iOS QA / device | **Partly executed.** TestFlight build 4.0.2 ran on a real iPhone on 2026-12-05, and a scan found two Nyquist boards (see the README). No run of the whole QA list is recorded. CI compiles `iossimulator-arm64` only (#105) |
-
-An earlier revision of this document opened by asserting nobody had ever built or
-run this on a Mac. That was wrong — the app log already had a run recorded from
-2026-07-25. Corrected here, and worth noting as a reminder that this runbook's
-weakest claims are the confident ones about untested things.
-
-If something here is wrong, saying so is more useful than working around it.
