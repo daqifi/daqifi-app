@@ -162,8 +162,8 @@
       },
       "Daqifi.Core": {
         "type": "Transitive",
-        "resolved": "2.5.1",
-        "contentHash": "aKBOoWZjh+3rqOL88VzQGZj/YIgHOLL2nZi0PbkCI6uNkNLHqWYDWzO4wnoM9M7wgwLzueiZIHgUdXnu5hWaDw==",
+        "resolved": "2.5.2",
+        "contentHash": "//SaBudT1rKiZLLFUR++FiehjLWMcKfGJ+huiBk2OpX76FrdN8TFgeQRSjQO9WT5XE98yhK4VF8zD/fyGGUnBQ==",
         "dependencies": {
           "Google.Protobuf": "3.37.1",
           "HidSharp": "2.6.4",
@@ -525,8 +525,8 @@
       },
       "Sentry": {
         "type": "Transitive",
-        "resolved": "7.1.0",
-        "contentHash": "bI0DJ6Zr9Q1zjwPku5rTCQ/wiOCTKowqyOhlDCIsuVJSf1a0RbItjJsbH0fTvygJi2wC0KLLxGYqBRr+aA/9Qg=="
+        "resolved": "7.1.1",
+        "contentHash": "UKc4iypkkqxKZ4URnBZufsQJRKpH5WsjZO2jPT1LUzK/9RoWf78f+I1/S+khd4yj1VLKG7KnhPNXHjTJI/QkUA=="
       },
       "SkiaSharp": {
         "type": "Transitive",
@@ -661,7 +661,7 @@
           "Avalonia.Fonts.Inter": "[12.2.2, )",
           "Avalonia.Themes.Fluent": "[12.2.2, )",
           "CommunityToolkit.Mvvm": "[8.4.2, )",
-          "Daqifi.Core": "[2.5.1, )",
+          "Daqifi.Core": "[2.5.2, )",
           "Microsoft.Data.Sqlite": "[10.0.16, )",
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Microsoft.EntityFrameworkCore.Sqlite": "[10.0.16, )",
@@ -671,7 +671,7 @@
           "OxyPlot.Avalonia": "[2.1.2, )",
           "OxyPlot.Core": "[2.2.1, )",
           "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.5, )",
-          "Sentry": "[7.1.0, )",
+          "Sentry": "[7.1.1, )",
           "System.IO.Ports": "[11.0.1, )",
           "Xaml.Behaviors.Interactions": "[12.2.0, )",
           "Xaml.Behaviors.Interactions.Custom": "[12.2.0, )",

@@ -559,6 +559,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         && listed.AnalogValuesAreRawCounts == loaded.AnalogValuesAreRawCounts
         && listed.GapCount == loaded.GapCount
         && listed.MissingSeconds == loaded.MissingSeconds
+        && listed.Marks == loaded.Marks
         && listed.SourceLogPath == loaded.SourceLogPath
         && listed.SourceLogBytes == loaded.SourceLogBytes
         && listed.SourceDeviceSerial == loaded.SourceDeviceSerial

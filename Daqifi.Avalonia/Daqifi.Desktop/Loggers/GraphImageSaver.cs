@@ -1,6 +1,3 @@
-// DO NOT manually delete the `// @port:` markers — they link symbols back to
-// the correspondence map.
-
 using System.IO;
 using Avalonia;
 using Avalonia.Controls;

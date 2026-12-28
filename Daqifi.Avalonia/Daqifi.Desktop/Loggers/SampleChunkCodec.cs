@@ -1,5 +1,3 @@
-// Downstream addition — no upstream counterpart, so no `// @port:` marker.
-
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Runtime.InteropServices;

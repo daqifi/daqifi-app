@@ -1,5 +1,3 @@
-// Avalonia-only: no upstream counterpart, so no @port marker.
-
 using Daqifi.Core.Device;
 
 namespace Daqifi.Desktop.Exporter.SharedPage;

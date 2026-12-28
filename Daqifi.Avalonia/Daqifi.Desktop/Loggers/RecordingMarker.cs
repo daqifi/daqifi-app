@@ -1,5 +1,3 @@
-// Downstream addition (#1181) — no upstream counterpart, so no `// @port:` marker.
-
 using System.Collections.Concurrent;
 using Daqifi.Desktop.Common.Loggers;
 using Microsoft.EntityFrameworkCore;

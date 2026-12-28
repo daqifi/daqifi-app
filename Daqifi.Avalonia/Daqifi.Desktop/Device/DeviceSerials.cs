@@ -1,5 +1,3 @@
-// Avalonia-only: no upstream counterpart, so no @port marker.
-
 using System;
 using System.Diagnostics.CodeAnalysis;
 using Daqifi.Core.Device;

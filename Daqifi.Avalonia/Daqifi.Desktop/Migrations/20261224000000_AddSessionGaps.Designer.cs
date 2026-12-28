@@ -1,4 +1,3 @@
-// Downstream addition (#662) — no upstream counterpart, so no `// @port:` marker.
 // Shaped like the generated designer files beside it: the target model this migration leaves
 // behind, which is the one above it plus the nullable Sessions.GapCount and Sessions.MissingSeconds columns.
 // Written by hand, as the ones before it were.

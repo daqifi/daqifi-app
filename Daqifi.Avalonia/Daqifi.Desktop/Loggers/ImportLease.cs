@@ -1,5 +1,3 @@
-// Downstream addition (#353, #510) — no upstream counterpart, so no `// @port:` marker.
-
 namespace Daqifi.Desktop.Logger;
 
 /// <summary>

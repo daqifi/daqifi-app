@@ -180,7 +180,6 @@ The code has two styles, because most of it came from a WPF app.
   `MobileDeviceSheetViewModel`.
 
 Use the new style for new code. In an old class, do not mix a style change with a behaviour change.
-Keep the `// @port:` markers: see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 Set `x:DataType` and `x:CompileBindings="True"` on each new view. They are off by default, and a
 wrong name in a binding then shows an empty control and no build error.
@@ -240,6 +239,8 @@ missing part is there:
 | X | Start here |
 | --- | --- |
 | The live graph | `PlotLogger`, `LiveGraphPane.axaml` (desktop), `LivePlot`, `ChannelSeries` (phone) |
+| The markers of a recording | `SessionMark.cs`, `SessionMarksViewModel`, `DatabaseLogger.Marks.cs`; live: `DaqifiViewModel.Marks.cs` |
+| When a recording starts and stops by itself | `RecordingPlan`, `DaqifiViewModel.RecordingPlan.cs`; the phone: `MobileShellViewModel` |
 | A tool of the signal lab | `LabToolViewModel` and its two subclasses, `LabTask`, `LabPlot`; design in `docs/signal-lab.md` |
 | The measurement cursors on any plot | `CursorsViewModel`, `CursorOverlay`, `CursorStrip`; the lines come from `PlotLogger.CursorSources` and `DatabaseLogger.CursorSources` |
 | The alarms and their notice | `AlarmDetector`, `AlarmTask`, `AlarmsViewModel`, `AlarmNotices` |

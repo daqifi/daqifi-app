@@ -48,9 +48,9 @@
       },
       "Daqifi.Core": {
         "type": "Direct",
-        "requested": "[2.5.1, )",
-        "resolved": "2.5.1",
-        "contentHash": "aKBOoWZjh+3rqOL88VzQGZj/YIgHOLL2nZi0PbkCI6uNkNLHqWYDWzO4wnoM9M7wgwLzueiZIHgUdXnu5hWaDw==",
+        "requested": "[2.5.2, )",
+        "resolved": "2.5.2",
+        "contentHash": "//SaBudT1rKiZLLFUR++FiehjLWMcKfGJ+huiBk2OpX76FrdN8TFgeQRSjQO9WT5XE98yhK4VF8zD/fyGGUnBQ==",
         "dependencies": {
           "Google.Protobuf": "3.37.1",
           "HidSharp": "2.6.4",
@@ -138,9 +138,9 @@
       },
       "Sentry": {
         "type": "Direct",
-        "requested": "[7.1.0, )",
-        "resolved": "7.1.0",
-        "contentHash": "bI0DJ6Zr9Q1zjwPku5rTCQ/wiOCTKowqyOhlDCIsuVJSf1a0RbItjJsbH0fTvygJi2wC0KLLxGYqBRr+aA/9Qg=="
+        "requested": "[7.1.1, )",
+        "resolved": "7.1.1",
+        "contentHash": "UKc4iypkkqxKZ4URnBZufsQJRKpH5WsjZO2jPT1LUzK/9RoWf78f+I1/S+khd4yj1VLKG7KnhPNXHjTJI/QkUA=="
       },
       "SQLitePCLRaw.bundle_e_sqlite3": {
         "type": "Direct",
