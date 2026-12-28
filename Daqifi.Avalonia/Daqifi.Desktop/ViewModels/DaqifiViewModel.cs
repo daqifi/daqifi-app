@@ -608,6 +608,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                     LoggingManager.Instance.AddLogger(_signalLabEngine);
                     SignalLab = new SignalLabViewModel(_signalLabEngine, Plotter, SignalLabSettingsStore.CreateDefault());
                     SignalLab.SetChannels(ActiveInputChannels);
+                    SignalLab.Alarms.Raised += StartRecordingAtAlarm;
                     AlarmsInBell.Show(SignalLab.Alarms, _notificationCenter.NewSlot, line => _appLogger.Information(line));
 
                     // Database logging
@@ -2629,6 +2630,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         OnPropertyChanged(nameof(FirstSampleOverdueHint));
         CheckForStalledStream();
         RefreshCardLogRetry();
+        StopRecordingAtItsLength();
     }
 
     private void UnwatchChannelDirections()

@@ -1681,6 +1681,52 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.Equal("00:00:00", _shell.RecordingElapsed);
     }
 
+    /// <summary>The plan of a recording: at an alarm it starts, and after its length it stops. The stream goes on.</summary>
+    [Fact]
+    public void An_alarm_starts_a_recording_that_stops_after_its_length()
+    {
+        var clock = new ManualClock();
+        _shell.RecordingClock = clock;
+        _shell.RecordingPlan.Unit = Daqifi.Desktop.ViewModels.RecordingPlan.Units[0];
+        _shell.RecordingPlan.Amount = "10";
+        var alarm = new Daqifi.SignalLab.AlarmViewModel(new(new("SN-1", "AI0"), "AI0", Daqifi.SignalLab.Analysis.AlarmKind.Above, 3));
+        StartStream();
+        PublishStreamSample();
+        _shell.StartRecordingAtAlarm(alarm);
+        Assert.False(_shell.IsRecording);
+
+        _shell.RecordingPlan.StartsOnAlarm = true;
+        _shell.StartRecordingAtAlarm(alarm);
+        Assert.True(_shell.IsRecording);
+        clock.Advance(TimeSpan.FromSeconds(9));
+        _shell.PollActiveSamples();
+        Assert.True(_shell.IsRecording);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        _shell.PollActiveSamples();
+        Assert.False(_shell.IsRecording);
+        Assert.True(_shell.IsStreaming);
+    }
+
+    /// <summary>A recording that started with the stream takes the stream with it, as Stop recording does.</summary>
+    [Fact]
+    public void A_recording_that_started_the_stream_stops_both_after_its_length()
+    {
+        var clock = new ManualClock();
+        _shell.RecordingClock = clock;
+        _shell.RecordingPlan.Amount = "1";
+        _shell.RecordStream = true;
+        StartStream();
+        clock.Advance(TimeSpan.FromMinutes(5));
+        _shell.PollActiveSamples();
+        Assert.True(_shell.IsRecording);
+
+        PublishFirstSample();
+        clock.Advance(TimeSpan.FromMinutes(1));
+        _shell.PollActiveSamples();
+        Assert.False(_shell.IsRecording);
+        Assert.False(_shell.IsStreaming);
+    }
+
     /// <summary>REC is not offered with no stream, and a tap then starts nothing.</summary>
     [Fact]
     public void REC_does_nothing_without_a_stream()

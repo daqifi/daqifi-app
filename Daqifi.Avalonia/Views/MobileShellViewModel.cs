@@ -123,6 +123,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // Static, so this subscription outlives the view-model unless Dispose runs — which it
         // does when MobileShellView is detached (ViewAttachmentLifetime, #763).
         MobileUsbConnector.AvailabilityChanged += OnUsbAvailabilityChanged;
+        SignalLab.Alarms.Raised += StartRecordingAtAlarm;
         // Static as well; Dispose unsubscribes (#1018).
         BackgroundActivityStatus.StopRequested += StopRunFromNotification;
         PrefillManualEndpointFromRecentDevice();
@@ -2364,6 +2365,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             Status = RunStatus(device);
         }
         UpdateRecordingElapsed();
+        StopRecordingAtItsLength();
+        if (!IsStreaming) { return; }
         var monitored = 0;
         foreach (var channel in device.DataChannels)
         {
@@ -2737,6 +2740,30 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         _recordingLitAt ??= RecordingClock.GetTimestamp();
         var elapsed = RecordingClock.GetElapsedTime(_recordingLitAt.Value);
         RecordingElapsed = $"{(int)elapsed.TotalHours:D2}:{elapsed.Minutes:D2}:{elapsed.Seconds:D2}";
+    }
+
+    /// <summary>What the clock button beside "Record in this app" sets.</summary>
+    public RecordingPlan RecordingPlan { get; } = new();
+
+    /// <summary>
+    /// Ends a recording that is as long as the user asked for. The stream goes on when it was there before the
+    /// recording, as on the desktop.
+    /// </summary>
+    internal void StopRecordingAtItsLength()
+    {
+        if (IsStartingStream || _recordingLitAt is not { } litAt || !RecordingPlan.IsOver(RecordingClock.GetElapsedTime(litAt))) { return; }
+        AppLogger.Instance.AddBreadcrumb("logging", "The recording stops after its planned length");
+        if (_recordingStartedDuringStream) { StopRecordingKeepStreaming(); }
+        else { StreamToggle(); }
+    }
+
+    /// <summary>An alarm during a stream starts the recording, if the user asked for that.</summary>
+    internal void StartRecordingAtAlarm(AlarmViewModel alarm)
+    {
+        if (!RecordingPlan.StartsOnAlarm || !IsStreaming || IsStartingStream || IsRecording) { return; }
+        ToggleRecording();
+        // Refused, and the user was told. A signal with noise raises its alarm many times in a second.
+        if (!IsRecording) { RecordingPlan.StartsOnAlarm = false; }
     }
 
     /// <summary>
