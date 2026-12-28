@@ -64,6 +64,8 @@ internal static partial class HeadlessBench
             RunPendingDrawerValueRow),
         new("simulated-board", "SIM-BOARD", "the app starts, stops and starts the simulated board again, over the real link",
             RunSimulatedBoardRow),
+        new("recording-plan", "PLAN", "an alarm starts a recording, which stops after its length, and the preview goes on",
+            RunRecordingPlanRow),
         new("signal-lab", "LAB-LOAD", "the signal lab gets every sample and slows neither the recording nor the graph",
             RunSignalLabRow),
         new("signal-lab-look", "LAB-LOOK", "the signal lab in a large and in the smallest window, and the editor of a math channel",
