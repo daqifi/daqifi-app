@@ -18,14 +18,20 @@ public partial class MobileShellViewModel
     /// <summary>The monitor of the recording that runs now, or null.</summary>
     private IDiskSpaceMonitor? _storageMonitor;
 
+    /// <summary>The channels that the recording stores as raw values. The text stays with a notice of low storage.</summary>
+    private string? _refusedScaling;
+
     /// <summary>
     /// Opens the recording, unless the storage is almost full. Returns why it did not start, or null.
     /// </summary>
     /// <param name="channels">The channels to record.</param>
-    /// <param name="lowStorage">The notice for a recording that starts with little storage, or null.</param>
-    private string? StartRecorder(IReadOnlyList<Daqifi.Desktop.Channel.IChannel> channels, out string? lowStorage)
+    /// <param name="notice">What the user must know about a recording that started, or an empty text.</param>
+    /// <param name="isStorageLow">Whether <paramref name="notice"/> says that little storage is free.</param>
+    private string? StartRecorder(
+        IReadOnlyList<Daqifi.Desktop.Channel.IChannel> channels, out string notice, out bool isStorageLow)
     {
-        lowStorage = null;
+        notice = "";
+        isStorageLow = false;
         var monitor = CreateStorageMonitor();
         var check = monitor.CheckPreLoggingSpace();
         if (check.Level == DiskSpaceLevel.Critical)
@@ -42,7 +48,9 @@ public partial class MobileShellViewModel
             return failure;
         }
 
-        if (check.Level != DiskSpaceLevel.Ok) { lowStorage = LowStorageNotice(check.AvailableMegabytes); }
+        _refusedScaling = Daqifi.Desktop.Logger.LoggingManager.RefusedScalingNotice(channels);
+        isStorageLow = check.Level != DiskSpaceLevel.Ok;
+        notice = isStorageLow ? LowStorageNotice(check.AvailableMegabytes) : _refusedScaling ?? "";
 
         StopStorageMonitor();
         _storageMonitor = monitor;
@@ -78,7 +86,11 @@ public partial class MobileShellViewModel
         _storageMonitor = null;
     }
 
-    private static string LowStorageNotice(long megabytes) =>
-        $"Only {megabytes} MB of storage is free. The recording stops at "
-        + $"{DiskSpaceMonitor.CRITICAL_THRESHOLD_BYTES / (1024 * 1024)} MB.";
+    /// <summary>Low storage, and the channels that are not scaled: one must not hide the other.</summary>
+    private string LowStorageNotice(long megabytes)
+    {
+        var storage = $"Only {megabytes} MB of storage is free. The recording stops at "
+            + $"{DiskSpaceMonitor.CRITICAL_THRESHOLD_BYTES / (1024 * 1024)} MB.";
+        return _refusedScaling is null ? storage : $"{storage}\n{_refusedScaling}";
+    }
 }

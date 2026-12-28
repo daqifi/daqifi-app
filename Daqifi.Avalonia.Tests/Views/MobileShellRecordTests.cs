@@ -1307,6 +1307,39 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.True(_shell.ShowRecordingWarning);
     }
 
+    /// <summary>A notice of low storage, at the start or later, does not hide that a channel is not scaled.</summary>
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public void Low_storage_and_a_refused_scale_expression_are_both_shown(bool duringStream, bool lowAtStart)
+    {
+        var channel = _device.DataChannels.First(c => c.Index == 3);
+        channel.ScaleExpression = "x**2**3";
+        channel.IsScalingActive = true;
+        _shell.RecordStream = !duringStream;
+        if (lowAtStart)
+        {
+            _storage.PreLoggingResult = new DiskSpaceCheckResult(300 * Megabyte, DiskSpaceLevel.PreSessionWarning);
+        }
+
+        StartStream();
+        if (duringStream) { _shell.ToggleRecordingCommand.Execute(null); }
+
+        var scaling = $"{channel.Name}: raw values, not scaled.";
+        if (lowAtStart)
+        {
+            Assert.StartsWith($"Only 300 MB of storage is free. The recording stops at 50 MB.\n{scaling}", _shell.RecordingOutcome, StringComparison.Ordinal);
+        }
+
+        _storage.RaiseLow(80 * Megabyte);
+
+        Assert.True(_shell.IsRecording);
+        Assert.StartsWith($"Only 80 MB of storage is free. The recording stops at 50 MB.\n{scaling}", _shell.RecordingOutcome, StringComparison.Ordinal);
+        Assert.True(_shell.ShowRecordingWarning);
+    }
+
     /// <summary>
     /// On a full phone the database refuses every write. The samples then stayed only in memory and
     /// the screen went on showing REC. The recording now ends while the rest can still be saved, says

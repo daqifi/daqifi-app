@@ -1594,7 +1594,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             ClearRecordingOutcome();
             if (record)
             {
-                var failure = StartRecorder(inputs, out var lowStorage);
+                var failure = StartRecorder(inputs, out var notice, out var isStorageLow);
                 if (failure != null)
                 {
                     AppLogger.Instance.AddBreadcrumb(
@@ -1605,9 +1605,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                     return;
                 }
                 IsRecording = true;
-                RecordingOutcome = lowStorage ?? Daqifi.Desktop.Logger.LoggingManager.RefusedScalingNotice(inputs) ?? "";
+                RecordingOutcome = notice;
                 AppLogger.Instance.AddBreadcrumb("logging", "Mobile recording started");
-                WatchStorage(alreadyWarned: lowStorage is not null);
+                WatchStorage(alreadyWarned: isStorageLow);
             }
 
         }
@@ -1677,7 +1677,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
 
         AppLogger.Instance.AddBreadcrumb("ui", $"Tapped REC during the stream — {inputs.Count} channel(s)");
-        var failure = StartRecorder(inputs, out var lowStorage);
+        var failure = StartRecorder(inputs, out var notice, out var isStorageLow);
         if (failure != null)
         {
             AppLogger.Instance.AddBreadcrumb(
@@ -1698,10 +1698,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // as a recording that starts with the stream does (#1069).
         IsWaitingForFirstSample = _hasPublishedSample?.Invoke() != true;
         IsRecording = true;
-        RecordingOutcome = lowStorage ?? Daqifi.Desktop.Logger.LoggingManager.RefusedScalingNotice(inputs) ?? "";
+        RecordingOutcome = notice;
         AppLogger.Instance.AddBreadcrumb("logging", "Mobile recording started during the stream");
         Status = IsWaitingForFirstSample ? "Waiting for the first sample…" : RunStatus(device);
-        WatchStorage(alreadyWarned: lowStorage is not null);
+        WatchStorage(alreadyWarned: isStorageLow);
     }
 
     /// <summary>Ends the recording and keeps the stream running (#1144).</summary>
