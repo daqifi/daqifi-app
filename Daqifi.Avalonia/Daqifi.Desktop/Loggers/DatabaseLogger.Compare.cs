@@ -32,16 +32,14 @@ public partial class DatabaseLogger
 
     public bool IsComparing => ComparedSession is not null;
 
-    private bool CanCompare() => CurrentSession is not null;
-
     /// <summary>
     /// Shows <paramref name="session"/> pale under the open recording, from the same start. The same session a second
     /// time, or the open one, ends the comparison.
     /// </summary>
-    [RelayCommand(CanExecute = nameof(CanCompare))]
+    [RelayCommand]
     private async Task CompareAsync(LoggingSession? session)
     {
-        var isEnd = session is null || session == ComparedSession || session.ID == CurrentSession?.ID;
+        var isEnd = session is null || session == ComparedSession || CurrentSession is null || session.ID == CurrentSession.ID;
         StopComparing();
         if (isEnd || session is null) { return; }
 

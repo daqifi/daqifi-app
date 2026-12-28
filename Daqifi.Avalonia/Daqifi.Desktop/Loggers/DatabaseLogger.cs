@@ -130,11 +130,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// </summary>
     public bool IsSessionOpen => CurrentSession is not null;
 
-    partial void OnCurrentSessionChanged(LoggingSession? value)
-    {
-        OnPropertyChanged(nameof(IsSessionOpen));
-        CompareCommand.NotifyCanExecuteChanged();
-    }
+    partial void OnCurrentSessionChanged(LoggingSession? value) => OnPropertyChanged(nameof(IsSessionOpen));
 
     /// <summary>
     /// Whether the last session that the user opened could not be read, so none is open. The empty

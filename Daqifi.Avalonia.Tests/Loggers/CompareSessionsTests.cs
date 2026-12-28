@@ -42,7 +42,8 @@ public sealed class CompareSessionsTests : IDisposable
     {
         var open = Session(1, "Before", Start, ("S1", "AI0", 1), ("S1", "AI1", 2));
         var other = Session(2, "After", Start + TimeSpan.TicksPerDay, ("S1", "AI0", 5));
-        Assert.False(_logger.CompareCommand.CanExecute(other));
+        await _logger.CompareCommand.ExecuteAsync(other);
+        Assert.False(_logger.IsComparing); // nothing is open
         _logger.DisplayLoggingSession(open);
 
         await _logger.CompareCommand.ExecuteAsync(other);

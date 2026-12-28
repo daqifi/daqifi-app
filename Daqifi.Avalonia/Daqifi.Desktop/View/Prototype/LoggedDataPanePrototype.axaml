@@ -1298,7 +1298,7 @@
                                                     <Button AutomationProperties.Name="Compare with the open session" Theme="{StaticResource TileIconButton}"
                                                             AutomationProperties.AutomationId="CompareSessionButton"
                                                             ToolTip.Tip="Compare: show this session under the open one"
-                                                            Command="{Binding $parent[UserControl].DataContext.DbLogger.CompareCommand}"
+                                                            Command="{Binding $parent[UserControl].DataContext.LoggedData.CompareLoggingSessionCommand}"
                                                             CommandParameter="{Binding}">
                                                         <i:Icon Value="mdi-compare" FontSize="13"
                                                                 Foreground="{DynamicResource TextTertiary}"/>

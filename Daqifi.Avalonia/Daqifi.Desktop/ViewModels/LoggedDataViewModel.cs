@@ -215,6 +215,11 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DisplayLoggingSession
     private Task DisplayLoggingSession(LoggingSession? session) => _list.DisplaySessionAsync(session);
 
+    /// <summary>The compare button of a row: shows the session under the open one. With none open, it opens the session.</summary>
+    [RelayCommand]
+    private Task CompareLoggingSession(LoggingSession? session) =>
+        _host.DbLogger is { IsSessionOpen: true } open ? open.CompareCommand.ExecuteAsync(session) : _list.DisplaySessionAsync(session);
+
     internal Task WhenLoggedDataIdleAsync()
     {
         var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
