@@ -606,6 +606,7 @@
                                         <i:Icon Value="mdi-close" FontSize="12" Foreground="{DynamicResource TextSecondary}"/>
                                     </Button>
                                     <TextBlock Text="{Binding DbLogger.ComparisonNote}" FontSize="11" Margin="6,0,0,0"
+                                               MaxWidth="420" TextWrapping="Wrap"
                                                Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
                                 </WrapPanel>
                                 </StackPanel>

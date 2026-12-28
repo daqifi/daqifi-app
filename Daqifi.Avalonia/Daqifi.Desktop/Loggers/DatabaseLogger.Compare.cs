@@ -17,6 +17,9 @@ public partial class DatabaseLogger
     private readonly Dictionary<(string deviceSerial, string channelName), (LineSeries Line, List<DataPoint> Points)> _comparedLines = [];
     private CancellationTokenSource? _compareCts;
 
+    /// <summary>What the user must know of the lines, whatever the shift is.</summary>
+    private string _comparedLinesNote = string.Empty;
+
     /// <summary>The recording that shows pale under the open one, or null.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsComparing))]
@@ -49,11 +52,11 @@ public partial class DatabaseLogger
         var open = LegendItems.Where(item => item.ActualSeries.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY).ToList();
         try
         {
-            var points = await Task.Run(() => ReadCompared(session, [.. open.Select(KeyOf)], cts.Token), cts.Token);
+            var compared = await Task.Run(() => ReadCompared(session, open.ToDictionary(KeyOf, item => item.Unit), cts.Token), cts.Token);
             if (cts.IsCancellationRequested) { return; }
             foreach (var item in open)
             {
-                if (points.GetValueOrDefault(KeyOf(item)) is not { Count: > 0 } line) { continue; }
+                if (compared.Points.GetValueOrDefault(KeyOf(item)) is not { Count: > 0 } line) { continue; }
                 var series = new LineSeries
                 {
                     Title = $"{item.ChannelName} · {session.Name}",
@@ -70,7 +73,10 @@ public partial class DatabaseLogger
                 PlotModel.Series.Insert(0, series);
             }
 
-            ComparisonNote = _comparedLines.Count == 0 ? "No analog channel is in both recordings." : string.Empty;
+            ComparisonNote = _comparedLinesNote = compared.OtherUnits.Count > 0
+                ? $"Not shown, because the units differ: {string.Join(", ", compared.OtherUnits)}."
+                : _comparedLines.Count == 0 ? "No analog channel is in both recordings."
+                : string.Empty;
             PlaceComparedLines();
         }
         catch (OperationCanceledException)
@@ -88,28 +94,42 @@ public partial class DatabaseLogger
 
     /// <summary>
     /// The lines of <paramref name="session"/> for the channels in <paramref name="wanted"/>. A channel of the same name
-    /// on another device counts too, when the name is there only once: two boards that measure the same thing.
+    /// on another device counts too, when the name is there only once: two boards that measure the same thing. A channel
+    /// with another unit than the one in <paramref name="wanted"/> gets no line, because both have one axis. Two units
+    /// that the app does not know count as the same.
     /// </summary>
-    private Dictionary<(string deviceSerial, string channelName), List<DataPoint>> ReadCompared(
-        LoggingSession session, IReadOnlyList<(string deviceSerial, string channelName)> wanted, CancellationToken token)
+    private ComparedLines ReadCompared(
+        LoggingSession session, Dictionary<(string deviceSerial, string channelName), string?> wanted, CancellationToken token)
     {
+        var none = new ComparedLines([], []);
         var initial = _sessionDataRepository.LoadInitialSession(session.ID);
-        if (initial.IsEmpty || initial.FirstTime is not { } first) { return []; }
+        if (initial.IsEmpty || initial.FirstTime is not { } first) { return none; }
 
         var analog = initial.Channels.Where(channel => channel.Type == ChannelType.Analog).ToList();
+        var recorded = _sessionDataRepository.LoadRecordedChannels(session.ID);
+        var otherUnits = new List<string>();
         var sources = new Dictionary<(string, string), (string, string)>();
-        foreach (var key in wanted)
+        foreach (var (key, unit) in wanted)
         {
             var sameName = analog.Where(channel => channel.ChannelName == key.channelName).ToList();
             var source = sameName.Find(channel => channel.DeviceSerialNo == key.deviceSerial)
-                ?? (sameName.Count == 1 && wanted.Count(other => other.channelName == key.channelName) == 1 ? sameName[0] : null);
-            if (source is not null) { sources[key] = (source.DeviceSerialNo, source.ChannelName); }
+                ?? (sameName.Count == 1 && wanted.Keys.Count(other => other.channelName == key.channelName) == 1 ? sameName[0] : null);
+            if (source is null) { continue; }
+            var sourceUnit = source.RecordedUnit(recorded, session.AnalogValuesAreRawCounts ? RAW_COUNTS_STATS_UNIT : null);
+            if (sourceUnit == unit) { sources[key] = (source.DeviceSerialNo, source.ChannelName); }
+            else { otherUnits.Add($"{key.channelName} ({unit ?? "no unit"}, here {sourceUnit ?? "no unit"})"); }
         }
 
-        if (sources.Count == 0) { return []; }
+        if (sources.Count == 0) { return none with { OtherUnits = otherUnits }; }
         var envelope = _sessionDataRepository.LoadEnvelope(session, first, sources.Values.Distinct().ToDictionary(key => key, _ => false), COMPARED_PARTS, token);
-        return envelope is null ? [] : sources.ToDictionary(pair => pair.Key, pair => envelope.Points.GetValueOrDefault(pair.Value) ?? []);
+        return new ComparedLines(
+            envelope is null ? [] : sources.ToDictionary(pair => pair.Key, pair => envelope.Points.GetValueOrDefault(pair.Value) ?? []), otherUnits);
     }
+
+    /// <param name="Points">The points for the channels of the open recording.</param>
+    /// <param name="OtherUnits">The channels with no line because of their unit, in words.</param>
+    private sealed record ComparedLines(
+        Dictionary<(string deviceSerial, string channelName), List<DataPoint>> Points, IReadOnlyList<string> OtherUnits);
 
     [RelayCommand]
     private void StopComparing()
@@ -119,7 +139,7 @@ public partial class DatabaseLogger
         foreach (var (line, _) in _comparedLines.Values) { PlotModel.Series.Remove(line); }
         _comparedLines.Clear();
         ComparedSession = null;
-        ComparisonNote = string.Empty;
+        ComparisonNote = _comparedLinesNote = string.Empty;
         ComparisonShift = "0";
         PlotModel.InvalidatePlot(true);
     }
@@ -130,7 +150,7 @@ public partial class DatabaseLogger
     {
         if (_comparedLines.Count == 0) { return; }
         var isNumber = double.TryParse(ComparisonShift, NumberStyles.Float, CultureInfo.CurrentCulture, out var seconds) && double.IsFinite(seconds);
-        ComparisonNote = isNumber ? string.Empty : "Give the shift as a number of seconds.";
+        ComparisonNote = isNumber ? _comparedLinesNote : "Give the shift as a number of seconds.";
         if (!isNumber) { return; }
         foreach (var (line, points) in _comparedLines.Values)
         {
