@@ -103,7 +103,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
 
         Assert.Equal(before, _shell.LoggedData.LoggingSessions.Count);
         Assert.Equal(
-            ("Import Complete", "empty.bin: The log contained no samples, so no session was created."),
+            ("Nothing to Import", "empty.bin: The log contained no samples, so no session was created."),
             Assert.Single(_messages.Shown));
         AssertIdle();
     }

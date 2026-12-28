@@ -1,26 +1,16 @@
-# Parity-audit visual capture tooling
+# Pictures of every screen
 
-Renders the **original WPF app** (`daqifi-desktop`) and the **Avalonia port**
-(desktop + Android mobile shell) to PNGs and builds side-by-side montages, so we
-can compare the port against the original screen-by-screen and track UI-parity
-gaps.
+`AvaloniaCapture` boots the **real** app headless (Skia, no display), drives its view models, and
+writes a PNG of each screen: `desktop-*.png`, `mobile-{portrait,landscape}-*.png`, `devicelogs-*.png`
+and `dialog-*.png` in `<out>/avalonia`. `run.sh` then checks that two captures are the same byte for
+byte, and that they match the [committed hashes](#baselines). CI does both on macOS.
 
-Used for the 2026-07-22 parity audit → issues **#5–#14**.
+`pixdiff.py` shows what changed between two capture sets (it needs Pillow).
 
-## What it captures
+The directory has its name from the audit that compared this app with the WPF app that it replaced.
+That comparison is done, and its tools are gone.
 
-| Harness | App | How | Output |
-|---|---|---|---|
-| `AvaloniaCapture/` | the Avalonia port | boots the **real** app headless (Skia, no display) and drives the view-models | `<out>/avalonia/desktop-*.png`, `mobile-{portrait,landscape}-*.png`, `devicelogs-*.png`, `dialog-*.png` |
-| `WpfCapture/` | the original WPF app | runs the **real** app off-screen, captures via `RenderTargetBitmap` | `<out>/wpf/wpf-*.png` |
-| `montage.py` | — | pairs them left/right with labels | `<out>/montage/*.png` |
-
-`coverage.py` in this directory is the **non**-visual half of the same question:
-it diffs the two source trees rather than their pixels, at the symbol level by
-default and at the *binding* level with `--bindings`. Nothing else here depends
-on it; see its module docstring and `docs/parity-ledger.md`.
-
-Both harnesses render **without a device connected** (empty states), driving the
+It renders **without a device connected** (empty states), driving the
 UI by reflection — desktop tabs via `SelectedIndex` (0–4) and flyouts via the
 VM booleans (`IsAppSettingsOpen`, `IsNotificationsOpen`,
 `IsLiveGraphSettingsOpen`, `IsLogSummaryOpen`); the mobile shell is hosted in a
@@ -36,43 +26,16 @@ per-user data dir is used.
 
 ## Requirements
 
-The two legs do **not** have the same requirements, and that is the whole shape of
-this tool: `WpfCapture` boots the original WPF app and therefore needs Windows at
-all, while `AvaloniaCapture` is RID-less and runs on whatever host you are sitting
-at. So there are two supported host shapes.
-
-**WSL — both legs, i.e. an actual parity comparison:**
-
-- **Windows .NET 10 SDK** at `C:\Program Files\dotnet\dotnet.exe`. Both harnesses
-  are driven with the *Windows* dotnet from WSL, because WPF requires Windows.
-- The sibling repo **`daqifi-desktop`** checked out next to this one
-  (`GitHub/daqifi-desktop`), for the WPF leg. If it lives elsewhere, edit the
-  `ProjectReference` in `WpfCapture/WpfCapture.csproj`.
-- **python3 + Pillow** in WSL for the montages (`pip install pillow`).
-
-**macOS / Linux — the Avalonia leg only:**
-
 - A .NET 10 SDK that satisfies the repo's `global.json` (pinned, `rollForward:
   disable`). `run.sh` uses `dotnet` from `PATH`; if that one cannot satisfy the
   pin, point it at one that can: `DOTNET=~/.dotnet/dotnet ./run.sh`.
-- Nothing else. No Pillow, no sibling repo — the WPF leg and the montages are
-  skipped, loudly, and the script says so rather than printing "Done" over a
-  half-run comparison.
-
-This is what closed #89: the harness used to pin `RuntimeIdentifier=win-x64`, so
-the visual gate had **no macOS coverage at all**. It now has a macOS capture leg.
-It still has no macOS-vs-WPF comparison, because there is no WPF anywhere but
-Windows — see [Limitations](#limitations).
 
 ## Run
 
 ```bash
-# from WSL, in this directory — both legs + montages
-./run.sh                # writes to ./out (gitignored)
+# in this directory
+./run.sh                # writes to ./out/avalonia (gitignored)
 ./run.sh /some/out/dir  # or a custom out dir
-
-# from macOS/Linux — Avalonia leg only, into <out>/avalonia
-DOTNET=~/.dotnet/dotnet ./run.sh /some/out/dir
 
 # prove the capture is deterministic on this host BEFORE trusting any comparison
 ./run.sh --determinism /some/out/dir                       # 5 runs
@@ -272,46 +235,12 @@ stays as a backstop. A user still sees the slide: only the capture process chang
 
 **Why five runs and not two.** Both defects above were roughly coin-flips per run, and
 two runs miss a 50/50 flip half the time; five gets that to ~6%, ten to ~0.2%, at about
-15 s a run. portomatic's own `--determinism` captures twice — this is the same check at
-the sample size the failures here actually call for.
+15 s a run.
 
-The equivalent engine-side gate is `portomatic differential visual <a> <b>
---determinism` (portomatic #388), which also does the screen-by-screen comparison
-against a candidate set. `--determinism` here is the dependency-free version of the
-same check, for confirming a host before you feed captures to anything.
-
-### Output paths under WSL (read this before hunting for missing PNGs)
-
-Under WSL the harnesses are launched with the **Windows** dotnet, so they execute on
-the Windows .NET runtime through interop and `Path.GetFullPath` resolves a
-Linux-style argument against a Windows root:
-
-| you pass | files actually land in | Linux sees them at |
-|---|---|---|
-| `/tmp/shots` | `C:\tmp\shots` | `/mnt/c/tmp/shots` |
-| `C:\tmp\shots` | `C:\tmp\shots` | `/mnt/c/tmp/shots` |
-
-This cost an hour once (#74): the tool reported 18 successful captures while
-`ls /tmp/shots` showed an empty directory. `AvaloniaCapture` now prints the
-**resolved** directory up front, flags the rewrite when it happens, and reports
-the byte count of every file it writes — so that particular silent no-op is no
-longer possible. Pass a Windows-style path when you want both sides to agree on
-one location.
-
-Note that `ls` hides dotfiles: the isolated `.appdata` directory (throwaway DB +
-logs) is there even when a plain `ls` of the output dir suggests otherwise.
-
-`run.sh` runs all three steps. To run a single harness directly:
+To run the harness directly:
 
 ```bash
-# WSL
-DOTNET="/mnt/c/Program Files/dotnet/dotnet.exe"
-"$DOTNET" run --project AvaloniaCapture/AvaloniaCapture.csproj -c Release -- "C:\\path\\to\\out\\avalonia"
-"$DOTNET" run --project WpfCapture/WpfCapture.csproj      -c Release -- "C:\\path\\to\\out\\wpf"
-python3 montage.py /mnt/c/path/to/out
-
-# macOS / Linux
-~/.dotnet/dotnet run --project AvaloniaCapture/AvaloniaCapture.csproj -c Release -- /path/to/out/avalonia
+dotnet run --project AvaloniaCapture/AvaloniaCapture.csproj -c Release -- /path/to/out/avalonia
 ```
 
 **Never pass `-r` to a build or restore of `AvaloniaCapture`.** An explicit-RID
@@ -1363,20 +1292,6 @@ These cost real time to discover — leaving them here:
   seals it with an internal member). Use the real `ClassicDesktopStyleApplicationLifetime`
   from `Avalonia.Desktop` and `SetupWithLifetime(...)` — windowing stays headless as
   long as you never call `UsePlatformDetect`.
-- **The original app's assembly name is `DAQiFi`**, not `Daqifi.Desktop` (that's only
-  the C# namespace). Pack `;component` URIs therefore use `/DAQiFi;component/...`.
-- **`Application.ResourceAssembly` can't be set after WPF init** (throws). The original
-  `App.xaml` merges an entry-relative `"/Resources/DesignTokens.xaml"`; when the app is
-  *hosted* from this harness the entry assembly is the harness, so `WpfCapture/Resources/DesignTokens.xaml`
-  is a shim that re-merges the real dictionary by explicit `/DAQiFi;component/...` URI.
-- **Every leading-slash pack URI in a window the app shows during startup resolves into
-  `WpfCapture`, not `DAQiFi`.** Two exist: `App.xaml`'s `/Resources/DesignTokens.xaml`
-  (shimmed above) and `MigrationStatusWindow.xaml`'s `<Image Source="/Images/DAQiFi.png">`,
-  which pops whenever the DB has pending migrations — deterministic on a fresh
-  `%LocalAppData%\DAQiFi` DB, or once the port's applied migrations lag the sibling's.
-  `WpfCapture.csproj` links the real `Images/DAQiFi.png` in at that logical path so the
-  window loads instead of crashing the leg with "Cannot locate resource images/daqifi.png".
-  If the app grows a third startup-window entry-relative URI, shim it here too.
 - Faithful pixels need `UseSkia()` + `UseHeadless(new AvaloniaHeadlessPlatformOptions
   { UseHeadlessDrawing = false })`. Capture with a fresh `RenderTargetBitmap`, **not**
   `window.CaptureRenderedFrame()` — that one reads the headless framebuffer, which the
@@ -1389,7 +1304,7 @@ These cost real time to discover — leaving them here:
   under `runtimes/<rid>/native` and the host picks the right ones through `deps.json`,
   so one source tree captures on macOS, Linux and Windows from the same `dotnet run`.
 
-## Side effects (both harnesses boot the REAL app)
+## Side effects (the harness boots the REAL app)
 
 Faithful captures require booting the real app's DI + services, so a capture run has the
 same side effects as launching the app once. The Avalonia harness is isolated from your
@@ -1419,18 +1334,8 @@ real state (both gaps below were closed in issue #18):
   directly instead, with fixed literal values. (Constructing a `SerialStreamingDevice` is
   inert: its `SerialPort` is constructed, never opened.)
 
-> Note: the **WPF** harness boots the sibling `daqifi-desktop` app, which does not have these
-> overrides, so it still shares the real per-user DB. Prefer running it before your first
-> normal launch of the day, or against a throwaway `%LocalAppData%\DAQiFi`.
-
 ## Limitations
 
-- **No WPF side off Windows, so no cross-platform parity comparison off Windows.**
-  The macOS/Linux run produces the Avalonia half only. That half is a real regression
-  baseline — capture, re-capture, compare — but it is not the WPF-vs-Avalonia diff
-  this directory is named for. Producing that still requires a Windows host, and no
-  amount of work on `AvaloniaCapture` changes it: `WpfCapture` targets
-  `net10.0-windows` and hosts the sibling WPF app.
 - Empty-state only (no device). **Connected-state** parity (e.g. does the mobile
   landscape Live Graph show the plot while streaming — issue #10) needs a real
   device capture; the mobile shell here is rendered headless at phone sizes, not

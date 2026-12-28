@@ -58,6 +58,15 @@ internal class FakeFirmwareDownloadService : IFirmwareDownloadService
 
     public int WifiDownloads { get; private set; }
 
+    /// <summary>A prerelease that is newer than <see cref="LatestRelease"/>. Only a caller that asks for prereleases gets it.</summary>
+    public FirmwareReleaseInfo? NewerPreRelease { get; set; }
+
+    /// <summary>Whether a lookup asked for prereleases.</summary>
+    public bool AskedForPreReleases { get; private set; }
+
+    /// <summary>The file of <see cref="NewerPreRelease"/>.</summary>
+    public string? NewerPreReleasePath { get; set; }
+
     public bool WifiDownloadWasRequested => WifiDownloads > 0;
 
     /// <summary>A published release of <paramref name="version"/>, tagged as the firmware repo tags it.</summary>
@@ -76,7 +85,8 @@ internal class FakeFirmwareDownloadService : IFirmwareDownloadService
     {
         ThrowIf(RefuseLookups);
         LookupCount++;
-        var found = LatestRelease;
+        AskedForPreReleases |= includePreRelease;
+        var found = includePreRelease ? NewerPreRelease ?? LatestRelease : LatestRelease;
         if (WhileLookingUp != null)
         {
             await WhileLookingUp();
@@ -94,7 +104,7 @@ internal class FakeFirmwareDownloadService : IFirmwareDownloadService
         ThrowIf(RefuseDownloads);
         LatestFirmwareDownloadCount++;
         OnFirmwareDownload?.Invoke();
-        return Task.FromResult(LatestFirmwarePath);
+        return Task.FromResult(includePreRelease && NewerPreRelease != null ? NewerPreReleasePath : LatestFirmwarePath);
     }
 
     public virtual Task<string?> DownloadFirmwareByTagAsync(

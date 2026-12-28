@@ -6,6 +6,8 @@ using Daqifi.Desktop.Device;
 using Daqifi.Desktop.DialogService;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
 
@@ -191,6 +193,47 @@ public class DeviceRefusalCrashTests : IDisposable
         Assert.False(_viewModel.IsLogging);
         Assert.False(LoggingManager.Instance.Active);
         Assert.Contains(_viewModel.NotificationList, n => n.Message.Contains("Nq1-GHOST"));
+    }
+
+    /// <summary>
+    /// INV-REC-2 (model/slices/record-session.md): the row of the recording exists before a board gets
+    /// the start, so a start that each board refuses must take it away again. Otherwise Logged Data
+    /// shows an empty recording that never ran.
+    /// </summary>
+    [Fact]
+    public void StartingLogging_WhenEveryDeviceRefuses_LeavesNoRecording()
+    {
+        var contexts = Daqifi.Desktop.App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
+        bool IsStored(Guid? recording)
+        {
+            using var context = contexts.CreateDbContext();
+            return context.Sessions.Any(s => s.RecordingId == recording);
+        }
+
+        // The identity of the recording, and that its row exists when the board gets the start.
+        // Without the second one, the test passes when no row is made at all.
+        Guid? recording = null;
+        var storedAtTheStart = false;
+        var refusing = new RecordingStreamingDevice("Nq1-REFUSES")
+        {
+            OnCommand = command =>
+            {
+                if (command != "InitializeStreaming") { return; }
+                recording = LoggingManager.Instance.Session.RecordingId;
+                storedAtTheStart = IsStored(recording);
+            }
+        };
+        refusing.Refusals["InitializeStreaming"] = new InvalidOperationException("refused by the test");
+        _viewModel.ConnectedDevices.Add(refusing);
+        // The manager is shared, and other tests leave it at Log to Device, which opens no recording.
+        LoggingManager.Instance.CurrentMode = Daqifi.Desktop.Models.LoggingMode.Stream;
+
+        _viewModel.IsLogging = true;
+
+        Assert.False(_viewModel.IsLogging);
+        Assert.NotNull(recording);
+        Assert.True(storedAtTheStart);
+        Assert.False(IsStored(recording));
     }
 
     /// <summary>

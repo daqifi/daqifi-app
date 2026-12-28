@@ -1,0 +1,49 @@
+name: Event model
+
+# Checks the workflow rules in model/ (see "When to change the model" in model/README.md).
+#
+# Apart from build.yml on purpose: it needs no .NET, takes under a minute on Linux, and runs only when
+# the model or a test changes. It uses no macOS runner. It is NOT a required check: a required check that
+# a path filter skips would hold a pull request forever, and it has no merge_group trigger
+# (see .github/merge-queue/README.md).
+
+on:
+  pull_request:
+    paths:
+      - 'model/**'
+      - '.em-version'
+      - 'Daqifi.Avalonia.Tests/**/*.cs'
+      - '.github/scripts/check_model_evidence.py'
+      - '.github/workflows/model.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  model:
+    name: Event model
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check that each rule has its evidence, and that the named tests exist
+        run: python3 .github/scripts/check_model_evidence.py
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      # --ignore-scripts: em 1.25.1 and its dependencies have no install script, and a new one must not run here.
+      - name: Check the model and its picture
+        run: |
+          em() { npx --yes --ignore-scripts "@milehimikey/em@$(cat .em-version)" "$@"; }
+          em validate model/model.em --strict
+          em render model/model.em -o model/model.svg
+          git diff --exit-code -- model/model.svg

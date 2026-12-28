@@ -1,20 +1,6 @@
 #!/usr/bin/env bash
-# Parity-audit capture pipeline. Renders the original WPF app and the Avalonia
-# port to PNGs and builds side-by-side comparison montages.
-#
-# TWO HOST SHAPES, because the two legs do not have the same requirements:
-#
-#   WSL — both legs, i.e. an actual parity comparison. Drives the WINDOWS dotnet,
-#     because WPF requires Windows at all. Requires:
-#       - Windows .NET 10 SDK at "/mnt/c/Program Files/dotnet/dotnet.exe"
-#       - the sibling repo GitHub/daqifi-desktop next to this one (WPF leg)
-#       - python3 + Pillow (montages)
-#
-#   macOS / Linux — the Avalonia leg only. AvaloniaCapture is RID-less (see its
-#     csproj) so it builds and runs on the host runtime; this is what gives the
-#     visual gate macOS coverage at all (#89). The WPF leg is SKIPPED with a
-#     notice, and so are the montages, which exist to put the two side by side.
-#     Captures still land in <out>/avalonia and are what the visual gate consumes.
+# Draws every screen of the app, desktop and phone, to PNGs, and compares them with an
+# earlier set. AvaloniaCapture is RID-less (see its csproj), so it runs on any host.
 #
 # The host SDK is used as-is. If `dotnet --version` cannot satisfy global.json's
 # pinned SDK, point DOTNET at one that can (e.g. DOTNET=~/.dotnet/dotnet ./run.sh).
@@ -46,7 +32,7 @@
 # that was an unfinished fade-in). AvaloniaCapture's settle loop is the fix — and
 # running this mode on macOS is what found two ways it could still lose that race.
 #
-# Default out-dir: ./out (gitignored). Outputs: <out>/wpf, <out>/avalonia, <out>/montage.
+# Default out-dir: ./out (gitignored). Output: <out>/avalonia.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -98,26 +84,14 @@ fi
 # when they share an out-dir, which is the normal way to use them.
 clean_dirs() { rm -rf "$@"; }
 
-# Under WSL the harnesses run on the WINDOWS runtime through interop, so every path
-# handed to them has to be a Windows path — a Linux-style argument would resolve
-# against a Windows root and the files would land somewhere else entirely (#74).
-# On a native host the path is already the right kind.
-if grep -qi microsoft /proc/version 2>/dev/null; then
-  HOST_KIND="wsl"
-  DOTNET="${DOTNET:-/mnt/c/Program Files/dotnet/dotnet.exe}"
-  to_native() { wslpath -w "$1"; }
-else
-  HOST_KIND="native"
-  DOTNET="${DOTNET:-dotnet}"
-  to_native() { printf '%s' "$1"; }
-fi
+DOTNET="${DOTNET:-dotnet}"
 
 AVALONIA_CSPROJ="$HERE/AvaloniaCapture/AvaloniaCapture.csproj"
 
 # Run a capture harness, showing only its status lines, but FAIL the pipeline if
 # `dotnet run` itself failed (build error / crash). Piping straight into `grep`
 # would hide the dotnet exit code — even a `grep ... || true` swallows it — so the
-# script would march on to montage with missing/partial captures.
+# script would march on with missing/partial captures.
 #
 # [INFO] is in the filter because those lines are the harness's evidence, not chatter:
 # the resolved output directory (the #74 trap, which the README says is printed up front
@@ -152,7 +126,7 @@ NO_BUILD=0
 build_capture() {
   local csproj="$1" log="$OUT/.build.log"
   echo "== build =="
-  if ! "$DOTNET" build "$(to_native "$csproj")" -c Release -p:SourceRevisionId=capture \
+  if ! "$DOTNET" build "$csproj" -c Release -p:SourceRevisionId=capture \
         >"$log" 2>&1; then
     tail -n 40 "$log" >&2
     echo "!! build failed (see $log)" >&2
@@ -167,8 +141,8 @@ run_capture() {
   [ "$NO_BUILD" = 1 ] && no_build=(--no-build)
   mkdir -p "$dir"
   echo "== $label =="
-  if ! "$DOTNET" run --project "$(to_native "$csproj")" -c Release -p:SourceRevisionId=capture \
-        ${no_build[@]+"${no_build[@]}"} -- "$(to_native "$dir")" >"$log" 2>&1; then
+  if ! "$DOTNET" run --project "$csproj" -c Release -p:SourceRevisionId=capture \
+        ${no_build[@]+"${no_build[@]}"} -- "$dir" >"$log" 2>&1; then
     grep -E '\[OK\]|\[FAIL\]|\[SKIP\]|\[INFO\]|\[WARN\]|done' "$log" || true
     echo "!! $label failed (see $log)" >&2
     return 1
@@ -209,12 +183,8 @@ determinism_check() {
   return "$rc"
 }
 
-# Which committed baseline belongs to this host. NOT uname alone: under WSL the capture
-# executes on the WINDOWS runtime through interop (run.sh drives the Windows dotnet there),
-# so `uname -s` says Linux while the pixels are Windows pixels. Getting that backwards would
-# compare a Windows capture against a Linux baseline and report the whole set as regressed.
+# Which committed baseline belongs to this host.
 platform_id() {
-  if [ "$HOST_KIND" = "wsl" ]; then printf 'windows-x64'; return 0; fi
   local os arch
   case "$(uname -s)" in
     Darwin) os="macos" ;;
@@ -345,8 +315,7 @@ if [ "$MODE" = "determinism" ]; then
   # rather than caution: the two real defects this mode found on macOS were each a ~50/50
   # per-run coin flip (a one-pixel flyout edge, and a pane caught mid-fade), and two runs
   # miss a 50/50 flip half the time. Five brings that to ~6%, ten to ~0.2%, at roughly
-  # 15 s a run. portomatic's own --determinism captures twice; this is the same check with
-  # the sample size the failures here actually call for.
+  # 15 s a run.
   runs="${DETERMINISM_RUNS:-5}"
   case "$runs" in
     ''|*[!0-9]*) echo "DETERMINISM_RUNS must be a whole number (got '$runs')" >&2; exit 1 ;;
@@ -428,27 +397,6 @@ if [ "$MODE" = "determinism" ]; then
   exit 0
 fi
 
-clean_dirs "$OUT/avalonia" "$OUT/wpf" "$OUT/montage"
+clean_dirs "$OUT/avalonia"
 run_capture "avalonia" "$AVALONIA_CSPROJ" "$OUT/avalonia"
-
-if [ "$HOST_KIND" = "wsl" ]; then
-  run_capture "wpf" "$HERE/WpfCapture/WpfCapture.csproj" "$OUT/wpf"
-
-  echo "== Montages =="
-  python3 "$HERE/montage.py" "$OUT"
-  echo "Done. Montages: $OUT/montage"
-else
-  # Say what did NOT happen, in the same breath as what did. The whole value of this
-  # tool is a WPF-vs-Avalonia comparison, and on this host only one side exists — a
-  # run that printed "Done" and nothing else would read as a completed comparison.
-  echo "== wpf =="
-  echo "   SKIPPED: this is a $(uname -s) host, not WSL. The WPF leg boots the original"
-  echo "   daqifi-desktop app, which requires Windows, and this script only knows how to"
-  echo "   drive it through WSL. Run it from WSL to get the WPF side."
-  echo "== Montages =="
-  echo "   SKIPPED: montages pair WPF against Avalonia and there is no WPF side here."
-  echo "   For a montage of the mobile orientations alone: python3 $HERE/montage.py $OUT"
-  echo "Done. Avalonia captures: $OUT/avalonia"
-  echo "NOTE: this is the Avalonia side ONLY. It is a macOS/Linux baseline and a"
-  echo "      candidate set for regression comparison, NOT a parity comparison."
-fi
+echo "Done. Captures: $OUT/avalonia"

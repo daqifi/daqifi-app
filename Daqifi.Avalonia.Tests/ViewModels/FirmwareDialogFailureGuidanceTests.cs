@@ -63,6 +63,35 @@ public sealed class FirmwareDialogFailureGuidanceTests : IDisposable
     private static async Task UploadAsync(FirmwareDialogViewModel viewModel) =>
         await viewModel.UploadFirmwareCommand.ExecuteAsync(null).WaitAsync(Timeout);
 
+    /// <summary>#1652: with a newer prerelease on GitHub, the list asks for the final release only, and UPLOAD writes it.</summary>
+    [Fact]
+    public async Task A_newer_prerelease_is_not_in_the_list_and_is_not_written()
+    {
+        var downloads = new FakeFirmwareDownloadService
+        {
+            LatestRelease = FakeFirmwareDownloadService.Release("3.10.0"),
+            LatestFirmwarePath = _hexFile,
+            NewerPreRelease = FakeFirmwareDownloadService.Release("3.11.0"),
+            NewerPreReleasePath = _hexFile + ".prerelease",
+        };
+        // The list fills on the UI thread, which this test host does not run. So the choice is set here.
+        var viewModel = new FirmwareDialogViewModel(
+            hidDeviceName: "DAQiFi Bootloader",
+            firmwareDownloadService: downloads,
+            firmwareUpdateService: _updates,
+            appLogger: _logger)
+        {
+            SelectedFirmware = new FirmwareOption { DeviceModel = "DAQiFi", Version = "3.10.0" },
+        };
+
+        Assert.Equal(1, downloads.LookupCount);
+        Assert.False(downloads.AskedForPreReleases);
+
+        await UploadAsync(viewModel);
+
+        Assert.Equal(_hexFile, Assert.Single(_updates.FlashedPaths));
+    }
+
     #region Rule 1: a genuine failure shows Core's recovery guidance
     /// <summary>
     /// The issue's main result: the user must see what the failed flash left on the board. The text

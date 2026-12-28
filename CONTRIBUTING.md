@@ -27,6 +27,10 @@ Read [AGENTS.md](AGENTS.md) first: one page for people and coding agents, with t
 that are easy to break, and how to test one part. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the
 map of the code: what runs where, on which thread, and where to start a change.
 
+If your change alters how a person connects, records or imports, or what the app says about it, read the rules for that
+workflow in [model/](model/README.md) too. [When to change the model](model/README.md#when-to-change-the-model) says if you
+must change a rule. Most changes need none: style, layout, plots, a refactor, or a fix for a rule that is already there.
+
 All code changes go through a pull request:
 
 1. Fork the repo (or branch, if you have write access) — `feature/short-description`,
@@ -111,8 +115,8 @@ those self-tests on every push. If you change a guard, update its tests — a gu
 only ever passes is worse than no guard, because it reads as coverage while providing
 none.
 
-`.github/dependency-updates/`, `.github/upstream-sync/`, and `.github/merge-queue/` each
-carry a README explaining the policy they enforce and why it exists.
+`.github/dependency-updates/` and `.github/merge-queue/` each carry a README explaining the
+policy they enforce and why it exists.
 
 ### Crash reporting
 

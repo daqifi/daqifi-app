@@ -134,36 +134,9 @@ internal static partial class AvaloniaCapture
             // malformed path GetFullPath throws, and outside this block it would take the process
             // down with a raw stack trace instead of the harness's diagnostic.
             //
-            // Resolve ONCE and use the resolved path for everything after — including the closing
-            // "done ->" line. run.sh drives this harness with the WINDOWS dotnet when it runs from
-            // WSL (the WPF leg it runs alongside requires Windows at all), so there it executes on
-            // the Windows .NET runtime through interop and GetFullPath resolves a Linux-style
-            // argument against a Windows root: `/tmp/shots` becomes `C:\tmp\shots`.
-            // The project itself is RID-less and runs natively on macOS/Linux, where no such
-            // rewrite happens — but the WSL path is still live, so this stays.
-            // Echoing the raw argument back made that invisible — the tool reported writing 18 files
-            // to /tmp/shots while every byte landed on the Windows filesystem, and `ls /tmp/shots`
-            // showed an empty directory (port #74).
+            // Resolve ONCE and use the resolved path for everything after, including the closing
+            // "done ->" line (#74).
             _outDir = Path.GetFullPath(requestedOutDir);
-            if (!string.Equals(_outDir, requestedOutDir, StringComparison.Ordinal))
-            {
-                Console.WriteLine($"[INFO] '{requestedOutDir}' resolved to '{_outDir}'");
-                // Only explain the WSL trap when this actually IS it: a POSIX-absolute argument
-                // that came back non-POSIX. GetFullPath also rewrites the string for ordinary
-                // normalization (a relative path, "..", trailing or forward slashes), and blaming
-                // those on the Windows-root rewrite would send someone hunting for output on the
-                // wrong filesystem when the resolved path is perfectly correct.
-                //
-                // ASCII only in console literals: this harness is normally run through WSL interop
-                // on the Windows console, which mangles non-ASCII (an em-dash here printed as '-').
-                if (requestedOutDir.StartsWith('/') && !_outDir.StartsWith('/'))
-                {
-                    Console.WriteLine("[INFO] this process is on the Windows runtime (run.sh " +
-                                      "drives the Windows dotnet from WSL), so a Linux-style " +
-                                      "path resolves against a Windows root: look for output " +
-                                      "there, or pass a Windows path.");
-                }
-            }
             Console.WriteLine($"[INFO] output directory: {_outDir}");
 
             Directory.CreateDirectory(_outDir);
@@ -171,12 +144,11 @@ internal static partial class AvaloniaCapture
             Environment.SetEnvironmentVariable("DAQIFI_TEST_MODE", "1");
             // Isolate all app data (DB + logs) into a throwaway dir under the run's own output dir, so
             // a capture never reads or migrates the developer's real DAQiFiDatabase.db (#18:
-            // DAQIFI_DATA_DIR override). Kept under _outDir (rather than the system temp) because it's
-            // always a valid path on every host the harness runs on — notably WSL, where
-            // Path.GetTempPath() returns a Windows path the Linux runtime can't resolve. Must be set
-            // before the app bootstrap first touches AppDataPaths below. Already absolute: _outDir is
-            // resolved at the top, and the app requires an absolute override to place the DB
-            // unambiguously rather than against whatever cwd it inherits.
+            // DAQIFI_DATA_DIR override). Kept under _outDir (rather than the system temp) because it
+            // goes away with the output. Must be set before the app bootstrap first touches
+            // AppDataPaths below. Already absolute: _outDir is resolved at the top, and the app
+            // requires an absolute override to place the DB unambiguously rather than against
+            // whatever cwd it inherits.
             Environment.SetEnvironmentVariable(
                 "DAQIFI_DATA_DIR", Path.Combine(_outDir, ".appdata"));
             Daqifi.Avalonia.Services.AppIcons.EnsureRegistered();
