@@ -2616,6 +2616,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // Whether the status line shows the no-data warning now (#1152).
     private bool _stallWarningShown;
 
+    // Whether another program has the stream of the silent device (#1645).
+    private readonly TakenStreamCheck _takenStreams = new();
+
     /// <summary>
     /// Says that no data arrives, before the watchdog drops the connection, and puts the run
     /// status back when data comes again (#1152). The rule is the desktop's
@@ -2634,8 +2637,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         if (_connected is not { } device) { return; }
 
-        StallWarning = silentFor >= StreamStallWatch.WarnAfter(device.RunningStreamingFrequency)
-            ? StreamStallWatch.DescribeOnlyDevice(device.ConnectionType, silentFor)
+        var isSilent = silentFor >= StreamStallWatch.WarnAfter(device.RunningStreamingFrequency);
+        if (!isSilent) { _takenStreams.Forget(device); }
+
+        StallWarning = isSilent
+            ? StreamStallWatch.DescribeOnlyDevice(device.ConnectionType, silentFor, _takenStreams.IsTaken(device))
             : "";
         if (IsWaitingForFirstSample) { return; }
 

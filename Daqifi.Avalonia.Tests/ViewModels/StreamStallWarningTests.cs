@@ -12,6 +12,7 @@ using DeviceLabels = Daqifi.Desktop.Device.DeviceLabels;
 using DeviceMode = Daqifi.Desktop.Device.DeviceMode;
 using IStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
 using StreamStallWatch = Daqifi.Desktop.Device.StreamStallWatch;
+using TakenStreamCheck = Daqifi.Desktop.Device.TakenStreamCheck;
 
 namespace Daqifi.Avalonia.Tests.ViewModels;
 
@@ -36,12 +37,18 @@ public sealed class StreamStallWarningTests : IDisposable
     private readonly DaqifiViewModel _viewModel;
     private readonly RecordingStreamingDevice _device = new("Nq1-WIFI", ConnectionType.Wifi) { StreamingFrequency = RateHz };
     private readonly List<(IStreamingDevice Device, string Reason)> _declaredLost = [];
+    private readonly List<IStreamingDevice> _asked = [];
+    private Func<Task<bool>> _boardAnswer = () => Task.FromResult(false);
 
     public StreamStallWarningTests()
     {
         Daqifi.Desktop.App.InitializeMobile();
         LoggingManager.Instance.CurrentMode = LoggingMode.Stream;
-        _viewModel = new DaqifiViewModel(new NullDialogService()) { LoggingClock = _clock };
+        _viewModel = new DaqifiViewModel(new NullDialogService())
+        {
+            LoggingClock = _clock,
+            TakenStreams = new TakenStreamCheck { Ask = device => { _asked.Add(device); return _boardAnswer(); } },
+        };
         _viewModel.DeclareDeviceLost = (device, reason) => _declaredLost.Add((device, reason));
         _viewModel.ConnectedDevices.Add(_device);
         _viewModel.ActiveInputChannels.Add(new FakeChannel("AI0", _device.DeviceSerialNo));
@@ -97,6 +104,78 @@ public sealed class StreamStallWarningTests : IDisposable
         Assert.Equal($"{Label} sent no data for 30 s, so the app treats its connection as lost.", reason);
         // Until the teardown removes the device, the Live Graph keeps saying why.
         Assert.True(_viewModel.IsStreamStalled);
+    }
+
+    /// <summary>
+    /// #1645: another program took the stream over WiFi, and the app told the user to check the USB cable. The board is
+    /// asked one time for each silence. It answered, so its connection is not lost.
+    /// </summary>
+    [Fact]
+    public void A_stream_that_another_program_took_says_so_and_is_not_declared_lost()
+    {
+        var usb = UseUsbDevice();
+        _boardAnswer = () => Task.FromResult(true);
+        StartStreamWithFrames(usb);
+
+        SilentSeconds(4);
+        Assert.Empty(_asked);
+        SilentSeconds(60);
+
+        Assert.Equal(
+            $"No data from {DeviceLabels.For(usb)} for 64 s. Another program took the stream of the device. "
+            + "Stop it in that program, then press STOP and START here.",
+            _viewModel.StreamStallMessage);
+        Assert.Same(usb, Assert.Single(_asked));
+        Assert.Empty(_declaredLost);
+
+        FrameSecond(usb);
+        SilentSeconds(5);
+        Assert.Equal(2, _asked.Count);
+    }
+
+    /// <summary>No answer, a late one, or "no": the advice and the lost connection stay as they were.</summary>
+    [Theory]
+    [InlineData("no")]
+    [InlineData("never")]
+    [InlineData("fails")]
+    public void A_silent_usb_board_that_names_no_other_program_is_a_matter_of_the_cable(string answer)
+    {
+        var usb = UseUsbDevice();
+        _boardAnswer = () => answer switch
+        {
+            "no" => Task.FromResult(false),
+            "never" => new TaskCompletionSource<bool>().Task,
+            _ => throw new InvalidOperationException("gone"),
+        };
+        StartStreamWithFrames(usb);
+
+        SilentSeconds(5);
+        Assert.Equal($"No data from {DeviceLabels.For(usb)} for 5 s. Check the USB cable.", _viewModel.StreamStallMessage);
+        SilentSeconds(25);
+        Assert.Same(usb, Assert.Single(_declaredLost).Device);
+        Assert.Single(_asked);
+    }
+
+    /// <summary>A WiFi link can be mute for some seconds and go on, and the question would take its frames.</summary>
+    [Fact]
+    public void A_silent_wifi_board_is_not_asked()
+    {
+        StartStreamWithFrames();
+
+        SilentSeconds(20);
+
+        Assert.True(_viewModel.IsStreamStalled);
+        Assert.Empty(_asked);
+    }
+
+    private RecordingStreamingDevice UseUsbDevice()
+    {
+        _viewModel.ConnectedDevices.Remove(_device);
+        _viewModel.ActiveInputChannels.Clear();
+        var usb = new RecordingStreamingDevice("Nq1-USB-1645", ConnectionType.Usb) { StreamingFrequency = RateHz };
+        _viewModel.ConnectedDevices.Add(usb);
+        _viewModel.ActiveInputChannels.Add(new FakeChannel("AI0", usb.DeviceSerialNo));
+        return usb;
     }
 
     /// <summary>At 1 Hz the warning time is 20 s, so the 1 s between two samples never shows it.</summary>
@@ -213,19 +292,20 @@ public sealed class StreamStallWarningTests : IDisposable
     }
 
     /// <summary>Starts a stream and has the device send frames for 2 s.</summary>
-    private void StartStreamWithFrames()
+    private void StartStreamWithFrames(RecordingStreamingDevice? device = null)
     {
         _viewModel.IsLogging = true;
-        Assert.Equal(DeviceMode.StreamToApp, _device.Mode);
+        Assert.Equal(DeviceMode.StreamToApp, (device ?? _device).Mode);
         Tick();
-        FrameSecond();
-        FrameSecond();
+        FrameSecond(device);
+        FrameSecond(device);
     }
 
     /// <summary>One second in which the device sends frames, then the tick.</summary>
-    private void FrameSecond()
+    private void FrameSecond(RecordingStreamingDevice? device = null)
     {
-        _device.ReceivedStreamFrameCount += _device.StreamingFrequency;
+        device ??= _device;
+        device.ReceivedStreamFrameCount += device.StreamingFrequency;
         _clock.Advance(TimeSpan.FromSeconds(1));
         Tick();
     }

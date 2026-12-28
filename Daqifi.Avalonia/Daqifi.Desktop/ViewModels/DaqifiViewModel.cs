@@ -2327,6 +2327,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     // Set while a stream to the app runs; null otherwise.
     private StreamStallWatch? _stallWatch;
 
+    /// <summary>Whether another program has the stream of a silent device (#1645).</summary>
+    internal TakenStreamCheck TakenStreams { get; init; } = new();
+
     /// <summary>
     /// What the Live Graph says while a board that was in standby gets the start of its SD card log a
     /// second time (#1641). Empty otherwise. Without it, the user waits about 13 s and nothing tells why.
@@ -2382,14 +2385,19 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             var rate = device.RunningStreamingFrequency;
             if (silentFor < StreamStallWatch.WarnAfter(rate))
             {
+                TakenStreams.Forget(device);
                 continue;
             }
 
             // The warning stays for a lost device too, in case the teardown leaves it connected
             // (a firmware update holds it).
             var label = DeviceLabels.For(device);
-            warnings.Add(StreamStallWatch.Describe(label, device.ConnectionType, silentFor));
-            if (silentFor >= StreamStallWatch.LostAfter(rate))
+            var taken = TakenStreams.IsTaken(device);
+            warnings.Add(StreamStallWatch.Describe(label, device.ConnectionType, silentFor, taken));
+
+            // A taken stream is no lost connection: the board answered. And the disconnect could stop the
+            // stream of the other program.
+            if (silentFor >= StreamStallWatch.LostAfter(rate) && !taken)
             {
                 lost.Add((device, $"{label} sent no data for {(int)silentFor.TotalSeconds} s, so the app " +
                                   "treats its connection as lost."));
@@ -2534,6 +2542,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         {
             _elapsedCountsStream = Run.IsOn && LoggingManager.Instance.CurrentMode == LoggingMode.Stream;
             if (_elapsedCountsStream) { SignalLab?.StartRun(); }
+            foreach (var device in ConnectedDevices) { TakenStreams.Forget(device); }
             // The plot can still hold the last run's trace here, so the wait ends on the plot's next
             // change to "has data" and not on what it holds now.
             _runClock = new RunClock(_elapsedCountsStream ? LoggingClock : SdLogClock, waitForSample: _elapsedCountsStream);

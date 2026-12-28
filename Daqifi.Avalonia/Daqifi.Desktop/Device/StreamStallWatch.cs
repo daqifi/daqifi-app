@@ -100,16 +100,20 @@ internal sealed class StreamStallWatch
         TimeSpan.FromTicks(Math.Max(MinimumLostAfter.Ticks, 2 * WarnAfter(rateHz).Ticks));
 
     /// <summary>The warning text, for example "No data from Nq1 E898 for 8 s. Check the WiFi connection."</summary>
-    public static string Describe(string deviceLabel, ConnectionType connectionType, TimeSpan silentFor) =>
-        $"No data from {deviceLabel} for {Seconds(silentFor)} s. {NextStep(connectionType)}";
+    /// <param name="deviceLabel">The name of the device.</param>
+    /// <param name="connectionType">Its link, for what to check.</param>
+    /// <param name="silentFor">How long no data came.</param>
+    /// <param name="taken">From <see cref="TakenStreamCheck"/>: the link is good, and another program has the stream.</param>
+    public static string Describe(string deviceLabel, ConnectionType connectionType, TimeSpan silentFor, bool taken = false) =>
+        $"No data from {deviceLabel} for {Seconds(silentFor)} s. {(taken ? TakenNextStep : NextStep(connectionType))}";
 
     /// <summary>
     /// The warning without the device name, for example "No data for 8 s. Check the WiFi
     /// connection.", for the phone, which shows its one device above the plot. A long device name
     /// made the phone's warning a third line, and the plot got shorter (review of PR #1191).
     /// </summary>
-    public static string DescribeOnlyDevice(ConnectionType connectionType, TimeSpan silentFor) =>
-        $"No data for {Seconds(silentFor)} s. {NextStep(connectionType)}";
+    public static string DescribeOnlyDevice(ConnectionType connectionType, TimeSpan silentFor, bool taken = false) =>
+        $"No data for {Seconds(silentFor)} s. {(taken ? "Another program took the stream." : NextStep(connectionType))}";
 
     /// <summary>
     /// The warning for a device that sent nothing while another device sends data, for example
@@ -117,6 +121,10 @@ internal sealed class StreamStallWatch
     /// </summary>
     public static string DescribeNoFirstFrame(string deviceLabel, ConnectionType connectionType) =>
         $"Waiting for the first data from {deviceLabel}. {NextStep(connectionType)}";
+
+    /// <summary>First there: a STOP here ends the stream of the other program too.</summary>
+    private const string TakenNextStep =
+        "Another program took the stream of the device. Stop it in that program, then press STOP and START here.";
 
     private static string Seconds(TimeSpan silentFor) =>
         ((int)silentFor.TotalSeconds).ToString(CultureInfo.CurrentCulture);
