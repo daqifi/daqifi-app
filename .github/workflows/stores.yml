@@ -1,0 +1,218 @@
+name: App stores
+
+# Sends a stable release to Google Play and to the Microsoft Store. The Apple App Store is not
+# here: an iOS build must run on a real iPhone first (docs/RUNBOOK-release.md, step 1b). WinGet
+# has its own workflow, and Homebrew looks for new releases by itself.
+#
+# When it runs: a person publishes a release that is NOT marked as a pre-release. The release
+# workflow creates every release as a draft, so this never runs for a draft or a beta. Publishing
+# the release is the decision to send it to the stores.
+#
+# By hand, for a tag: a dry run by default, which changes nothing in a store. Do the dry run while
+# the release is still a draft. It builds and uploads the real Android bundle, so it finds a
+# versionCode that Play already has before the release is final. Clear the box to send a published
+# release again, for example after a store was down. Only the latest release can be sent.
+#
+# The keys are secrets of the `stores` environment. docs/RUNBOOK-release.md says which ones and
+# how to make them. While a store has none of its secrets, its job writes a notice and succeeds, so
+# a release is never marked failed because a store is not set up.
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag, for example v4.1.1'
+        required: true
+      store:
+        description: 'Which store'
+        type: choice
+        options: [both, google-play, microsoft-store]
+        default: both
+      dry-run:
+        description: 'Check everything, but change nothing in a store'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# Two runs at once would work on the same Play edit and the same Partner Center draft.
+concurrency:
+  group: app-stores
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+  # A release event is never a dry run. A run by hand is one unless the box is cleared.
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.dry-run == 'true' }}
+
+jobs:
+  check:
+    name: Check the release
+    if: ${{ github.repository == 'daqifi/daqifi-app' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: The tag must be the latest stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'${TAG}' is not the tag of a stable release (v1.2.3)."
+            exit 1
+          fi
+          if [ "${DRY_RUN}" = "true" ]; then
+            echo "A dry run: the release may still be a draft."
+            exit 0
+          fi
+          # GitHub can need a moment after the publication.
+          for _ in 1 2 3 4 5; do
+            latest=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)
+            [ "${TAG}" != "${latest}" ] || break
+            sleep 20
+          done
+          if [ "${TAG}" != "${latest}" ]; then
+            echo "::error::${TAG} is not the latest release (${latest}). The stores get the latest release only."
+            exit 1
+          fi
+
+  google-play:
+    name: Google Play
+    needs: check
+    if: ${{ github.event_name == 'release' || github.event.inputs.store != 'microsoft-store' }}
+    runs-on: ubuntu-latest
+    environment: stores
+    timeout-minutes: 60
+    steps:
+      - name: Check that Google Play is set up
+        id: setup
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          PLAY_KEY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          missing=()
+          [ -n "${KEYSTORE}" ] || missing+=(ANDROID_KEYSTORE_BASE64)
+          [ -n "${KEYSTORE_PASSWORD}" ] || missing+=(ANDROID_KEYSTORE_PASSWORD)
+          [ -n "${PLAY_KEY}" ] || missing+=(PLAY_SERVICE_ACCOUNT_JSON)
+          if [ "${#missing[@]}" -eq 3 ]; then
+            echo "::notice::Google Play is not set up, so ${TAG} was not sent there. See docs/RUNBOOK-release.md."
+            echo "enabled=false" >> "${GITHUB_OUTPUT}"
+          elif [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::These secrets of the 'stores' environment are missing: ${missing[*]}"
+            exit 1
+          else
+            echo "enabled=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      # The bundle must be the code of the release, so everything comes from the tag.
+      - uses: actions/checkout@v7
+        if: ${{ steps.setup.outputs.enabled == 'true' }}
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v6
+        if: ${{ steps.setup.outputs.enabled == 'true' }}
+        with:
+          global-json-file: global.json
+
+      # Before the keys are on the disk.
+      - name: Install the tools
+        if: ${{ steps.setup.outputs.enabled == 'true' }}
+        run: |
+          set -euo pipefail
+          dotnet workload install android
+          python3 -m venv "${RUNNER_TEMP}/venv"
+          "${RUNNER_TEMP}/venv/bin/pip" install --quiet -r tools/play/requirements.txt
+
+      - name: Build and sign the bundle
+        id: bundle
+        if: ${{ steps.setup.outputs.enabled == 'true' }}
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keys="${RUNNER_TEMP}/keys"
+          mkdir -p "${keys}"
+          trap 'rm -rf "${keys}"' EXIT
+          base64 --decode <<<"${KEYSTORE}" > "${keys}/upload.jks"
+          printf '%s' "${KEYSTORE_PASSWORD}" > "${keys}/upload.pw"
+          unset KEYSTORE KEYSTORE_PASSWORD
+          DOTNET=dotnet ANDROID_SDK_ROOT="${ANDROID_HOME:?not set on this runner image}" \
+            DAQIFI_KEYSTORE="${keys}/upload.jks" DAQIFI_KEYSTORE_PWFILE="${keys}/upload.pw" \
+            bash tools/play/build-release-aab.sh
+          aab=$(find Daqifi.Avalonia.Android/bin/Release -name '*-Signed.aab')
+          # Play accepts only this upload certificate. The project file records it.
+          expected=$(grep -oE '([0-9A-F]{2}:){31}[0-9A-F]{2}' Daqifi.Avalonia.Android/Daqifi.Avalonia.Android.csproj)
+          actual=$(unzip -p "${aab}" 'META-INF/*.RSA' | keytool -printcert | grep -oE '([0-9A-F]{2}:){31}[0-9A-F]{2}')
+          if [ -z "${expected}" ] || [ "${actual}" != "${expected}" ]; then
+            echo "::error::The bundle is signed with ${actual:-no certificate}, but Play expects ${expected}."
+            exit 1
+          fi
+          echo "aab=${aab}" >> "${GITHUB_OUTPUT}"
+
+      - name: Send the bundle to Google Play
+        if: ${{ steps.setup.outputs.enabled == 'true' }}
+        env:
+          PLAY_KEY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          AAB: ${{ steps.bundle.outputs.aab }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="${RUNNER_TEMP}/play-sa.json"
+          trap 'rm -f "${key}"' EXIT
+          printf '%s' "${PLAY_KEY}" > "${key}"
+          unset PLAY_KEY
+          notes="store/whats-new/${TAG#v}.txt"
+          if [ ! -f "${notes}" ]; then
+            echo "::warning::${notes} does not exist, so Play shows the general text of store/whats-new/default.txt."
+            notes=store/whats-new/default.txt
+          fi
+          commit=()
+          if [ "${DRY_RUN}" != "true" ]; then commit=(--commit); fi
+          "${RUNNER_TEMP}/venv/bin/python" tools/play/publish.py --key "${key}" --aab "${AAB}" \
+            --track production --notes-file "${notes}" "${commit[@]}"
+
+  microsoft-store:
+    name: Microsoft Store
+    needs: check
+    if: ${{ github.event_name == 'release' || github.event.inputs.store != 'google-play' }}
+    runs-on: ubuntu-latest
+    environment: stores
+    # Up to 30 minutes for the download host, and then the package validation of Partner Center,
+    # which took more than 40 minutes for 4.0.2.
+    timeout-minutes: 240
+    steps:
+      # The script comes from the default branch, so a fix to it applies without a new release.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Submit the installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MS_STORE_TENANT_ID: ${{ secrets.MS_STORE_TENANT_ID }}
+          MS_STORE_CLIENT_ID: ${{ secrets.MS_STORE_CLIENT_ID }}
+          MS_STORE_CLIENT_SECRET: ${{ secrets.MS_STORE_CLIENT_SECRET }}
+          MS_STORE_SELLER_ID: ${{ secrets.MS_STORE_SELLER_ID }}
+          # The draft that a person looked at. See the top of submit.py.
+          MS_STORE_DRAFT_FINGERPRINT: ${{ vars.MS_STORE_DRAFT_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MS_STORE_TENANT_ID}${MS_STORE_CLIENT_ID}${MS_STORE_CLIENT_SECRET}${MS_STORE_SELLER_ID}" ]; then
+            echo "::notice::The Microsoft Store is not set up, so ${TAG} was not sent there. See docs/RUNBOOK-release.md."
+            exit 0
+          fi
+          if [ "${DRY_RUN}" = "true" ]; then
+            python3 tools/microsoft-store/submit.py --version "${TAG#v}"
+            exit 0
+          fi
+          release="${RUNNER_TEMP}/release.json"
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > "${release}"
+          python3 tools/microsoft-store/submit.py --version "${TAG#v}" --release "${release}" --commit

@@ -97,9 +97,7 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
 
     private readonly ObservableCollection<LoggingSession> _fallbackLoggingSessions = [];
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.LoggingSessions
     public ObservableCollection<LoggingSession> LoggingSessions => DaqifiViewModel.TryGetLoggingManager()?.LoggingSessions ?? _fallbackLoggingSessions;
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.HasLoggingSessions
     public bool HasLoggingSessions => LoggingSessions.Count > 0;
 
     /// <summary>
@@ -188,14 +186,12 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     }
 
     [RelayCommand]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CloseLoggedSessionSettings
     private void CloseLoggedSessionSettings()
     {
         IsLoggingSessionSettingsOpen = false;
     }
 
     [RelayCommand]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.OpenLoggingSessionSettings
     private void OpenLoggingSessionSettings(LoggingSession? session)
     {
         if (session == null)
@@ -212,7 +208,6 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     // (issue #592). XAML still binds DisplayLoggingSessionCommand / ExportLoggingSessionCommand /
     // ExportAllLoggingSessionCommand on this view model, so DataContext bindings are unchanged.
     [RelayCommand]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DisplayLoggingSession
     private Task DisplayLoggingSession(LoggingSession? session) => _list.DisplaySessionAsync(session);
 
     internal Task WhenLoggedDataIdleAsync()
@@ -238,25 +233,20 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     }
 
     [RelayCommand]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ExportLoggingSession
     private Task ExportLoggingSession(LoggingSession? session) => _list.ExportSessionAsync(session);
 
     [RelayCommand(CanExecute = nameof(HasLoggingSessions))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ExportAllLoggingSession
     private Task ExportAllLoggingSession() => _list.ExportAllSessionsAsync();
 
     [RelayCommand]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DeleteLoggingSessionCommand
     private Task DeleteLoggingSession(LoggingSession? session) => _list.DeleteSessionAsync(session);
 
     [RelayCommand(CanExecute = nameof(HasLoggingSessions))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.DeleteAllLoggingSessionCommand
     private Task DeleteAllLoggingSession() => _list.DeleteAllSessionsAsync();
 
     private bool CanImportSdCardLogFile => !IsLoggedDataBusy;
 
     [RelayCommand(CanExecute = nameof(CanImportSdCardLogFile))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ImportSdCardLogFile
     private async Task ImportSdCardLogFile()
     {
         try
@@ -306,7 +296,6 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     /// Announces the list, the search and the two commands for all sessions. The list changes on other
     /// threads too: the save of a session and a delete are in the background.
     /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.NotifyLoggingSessionsChanged
     public void NotifyLoggingSessionsChanged() => UiThread.RunOrPost(() =>
     {
         OnPropertyChanged(nameof(LoggingSessions));
@@ -326,7 +315,6 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     // list view model intentionally never touches directly.
 
     /// <summary>True while logging is active. Sourced from <see cref="LoggingManager"/>.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.IsLoggingActive
     // IsRecording, not Active (#845): a preview writes no row, so DELETE ALL cannot race it. And
     // IsStartingRun: a recording start saves its session row before IsRecording reads true (review
     // of #914). The session-store claim of the start is what keeps the purge out; this only makes
@@ -341,10 +329,8 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     /// <summary>The session the plot shows (#998). Null until a load finishes, and after a clear.</summary>
     LoggingSession? ILoggingSessionListHost.DisplayedSession => _host.DbLogger?.CurrentSession;
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.DisplaySessionOnPlot
     void ILoggingSessionListHost.DisplaySessionOnPlot(LoggingSession session) => _host.DbLogger.DisplayLoggingSession(session);
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.DeleteSessionFromDatabase
     void ILoggingSessionListHost.DeleteSessionFromDatabase(LoggingSession session)
     {
         try
@@ -402,26 +388,20 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
         }
     });
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.ClearPlot
     void ILoggingSessionListHost.ClearPlot() => _host.DbLogger.ClearPlot();
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.SuspendConsumer
     void ILoggingSessionListHost.SuspendConsumer() => _host.DbLogger.SuspendConsumer();
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.ResumeConsumer
     void ILoggingSessionListHost.ResumeConsumer() => _host.DbLogger.ResumeConsumer();
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.ClearBuffer
     void ILoggingSessionListHost.ClearBuffer() => _host.DbLogger.ClearBuffer();
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.DiscardPendingBatch
     void ILoggingSessionListHost.DiscardPendingBatch() => _host.DbLogger.DiscardPendingBatch();
 
     /// <summary>
     /// Builds and presents the single-session export dialog. Kept on the host because the dialog view
     /// model resolves services from the desktop container and presentation is a WPF concern.
     /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.ShowExportDialogForSessionAsync
     async Task ILoggingSessionListHost.ShowExportDialogForSessionAsync(int sessionId)
     {
         var exportDialogViewModel = new ExportDialogViewModel(sessionId);
@@ -439,7 +419,6 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     }
 
     /// <summary>Builds and presents the "export all" dialog for the supplied sessions.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.ShowExportDialogForSessionsAsync
     async Task ILoggingSessionListHost.ShowExportDialogForSessionsAsync(IReadOnlyList<LoggingSession> sessions)
     {
         var exportDialogViewModel = new ExportDialogViewModel(sessions);
@@ -456,13 +435,10 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     }
 
     /// <summary>Routes the list view model's confirmations through the in-pane confirm overlay.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.ShowConfirmAsync
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowConfirm (a forwarder, inlined here: #448)
     Task<bool> ILoggingSessionListHost.ShowConfirmAsync(string title, string message, string affirmativeLabel, bool isDestructive)
         => _host.ConfirmOverlay.ShowAsync(title, message, affirmativeLabel, isDestructive);
 
     /// <summary>Routes the list view model's informational messages through the MahApps message dialog.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ILoggingSessionListHost.ShowMessageAsync
     Task ILoggingSessionListHost.ShowMessageAsync(string title, string message)
         => _host.ShowMessageAsync(title, message);
 

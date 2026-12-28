@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common;
@@ -211,6 +212,26 @@ public partial class MobileShellView : UserControl
     /// </summary>
     private void OnRecordingOutcomeTapped(object? sender, RoutedEventArgs e)
     {
+        if (ViewModel.RecordingOutcomeDetails is { Length: > 0 } details && sender is Control banner)
+        {
+            // Room for the full text, which the strip of a stream does not have.
+            var flyout = new Flyout
+            {
+                Placement = PlacementMode.Bottom,
+                Content = new TextBlock { Text = details, TextWrapping = TextWrapping.Wrap, MaxWidth = 280 },
+            };
+            // The pill has no X, so its notice goes away when the user has read it.
+            flyout.Closed += (_, _) =>
+            {
+                if (banner.Classes.Contains("outcomePill") && ViewModel.RecordingOutcomeDetails == details)
+                {
+                    ViewModel.DismissRecordingOutcomeCommand.Execute(null);
+                }
+            };
+            flyout.ShowAt(banner);
+            return;
+        }
+
         var saved = ViewModel.RecordingSaved;
         ViewModel.DismissRecordingOutcomeCommand.Execute(null);
         if (saved) { RaiseEvent(new RoutedEventArgs(OpenLoggedDataRequestedEvent)); }

@@ -1,4 +1,4 @@
-// Downstream addition (#511) — no upstream counterpart, so no `// @port:` marker. Shaped like the
+// (#511) Shaped like the
 // generated designer files beside it: the target model this migration leaves behind, which is the
 // one above it plus Sessions.PreviousFirstSampleId. Written by hand, as DropChannelTable's was.
 

@@ -1,6 +1,3 @@
-// DO NOT manually delete the `// @port:` markers — they link symbols back to
-// the correspondence map.
-
 using System.IO;
 using Daqifi.Desktop.Helpers;
 
@@ -38,7 +35,6 @@ internal static class DestinationFailureClassifier
     /// twice for each attempt (issue #683). The export now shortens a long session name, so what is
     /// left of this case is a long folder path, or a long name typed into the save picker.
     /// </remarks>
-    // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.IsDestinationBlocked
     internal static bool IsBlocked(Exception ex) => ex switch
     {
         UnauthorizedAccessException => true,
@@ -85,7 +81,6 @@ internal static class DestinationFailureClassifier
     /// "Could not write {name}". Each caller names its own artefact so the message never says
     /// "export file" about a graph image.
     /// </param>
-    // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.DescribeFileFailure
     internal static string Describe(Exception ex, string filepath, string fallbackName)
     {
         var name = string.IsNullOrWhiteSpace(filepath) ? fallbackName : $"'{Path.GetFileName(filepath)}'";
@@ -127,7 +122,6 @@ internal static class DestinationFailureClassifier
     /// with no facility at all, and is caught by the export path's pre-flight probe rather than by
     /// this check.
     /// </remarks>
-    // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.IsSharingViolation
     private static bool IsSharingViolation(IOException ex)
     {
         const int FACILITY_WIN32 = unchecked((int)0x80070000);

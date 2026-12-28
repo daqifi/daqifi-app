@@ -6,7 +6,6 @@ namespace Daqifi.Desktop.ViewModels;
 /// What an "Import All" run did. Filled while the run goes on, then worded by
 /// <see cref="SdCardImportReport.DescribeImportAll"/>.
 /// </summary>
-// @port: Daqifi.Desktop.ViewModels.ImportAllOutcome
 internal sealed class ImportAllOutcome
 {
     private readonly List<string> _skippedFiles = [];
@@ -15,18 +14,15 @@ internal sealed class ImportAllOutcome
     private readonly List<(string Name, bool Truncated, int Skipped)> _partialFiles = [];
 
     /// <summary>How many files the batch started with, without <see cref="AlreadyImportedCount"/>.</summary>
-    // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.TotalCount
     public int TotalCount { get; init; }
 
     /// <summary>How many files of the list the batch left out, because the app has a complete session of each (#1286).</summary>
     public int AlreadyImportedCount { get; init; }
 
     /// <summary>How many files imported successfully.</summary>
-    // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.ImportedCount
     public int ImportedCount { get; set; }
 
     /// <summary>How many imported sessions carried at least one substituted timestamp.</summary>
-    // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.TimestampWarningCount
     public int TimestampWarningCount { get; set; }
 
     /// <summary>The files with readings left out. One with no usable reading is also a skipped file.</summary>
@@ -36,11 +32,9 @@ internal sealed class ImportAllOutcome
     /// Files that failed for a reason that may be specific to them, in list order. The batch
     /// went on after each, and the user can try each one again.
     /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.SkippedFiles
     public IReadOnlyList<string> SkippedFiles => _skippedFiles;
 
     /// <summary>The advice for the skipped files, each sentence once, in first-seen order.</summary>
-    // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.SkipGuidance
     public IReadOnlyList<string> SkipGuidance => _skipGuidance;
 
     /// <summary>The failed files of which a part is in the list of sessions now, and how much of each (#1478).</summary>
@@ -56,11 +50,9 @@ internal sealed class ImportAllOutcome
     /// <summary>
     /// The card-wide failure that ended the batch early, or <c>null</c> if it ran to completion.
     /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.AbortingFailure
     public SdCardFailure? AbortingFailure { get; set; }
 
     /// <summary>The file the batch stopped at, set with <see cref="AbortingFailure"/>.</summary>
-    // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.AbortedOnFile
     public string? AbortedOnFile { get; set; }
 
     /// <summary>True when the device went away between two files, so there is no failing file to name.</summary>
@@ -97,7 +89,6 @@ internal sealed class ImportAllOutcome
     }
 
     /// <summary>Records a file the batch skipped, with what the user should do about it.</summary>
-    // @port: Daqifi.Desktop.ViewModels.ImportAllOutcome.RecordSkip
     public void RecordSkip(string fileName, string guidance)
     {
         _skippedFiles.Add(fileName);

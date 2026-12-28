@@ -1,8 +1,3 @@
-// Extracted from Daqifi.Desktop/ViewModels/DaqifiViewModel.cs (the "WiFi firmware probe" region).
-//
-// DO NOT manually delete the `// @port:` markers — they link symbols back to
-// the correspondence map.
-
 using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using Daqifi.Core.Firmware;
@@ -123,7 +118,6 @@ public sealed class WifiFirmwareProbe
     /// WiFi-only flash. The probe powers on the WiFi module (<c>SYSTem:POWer:STATe 1</c>) and is run at
     /// most once per device connection. Only USB-connected serial devices can be probed or flashed.
     /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CheckWifiFirmwareAsync
     public async Task CheckAsync()
     {
         // Single-flight the probe: a second ConnectedDevices change before this one's awaits finish
@@ -156,7 +150,6 @@ public sealed class WifiFirmwareProbe
         }
     }
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CheckWifiFirmwareCoreAsync
     private async Task CheckCoreAsync()
     {
         // WiFi firmware is an advanced, debug-gated feature: normal users shouldn't see or worry about
@@ -180,7 +173,6 @@ public sealed class WifiFirmwareProbe
         // firmware flash starts) aborts the in-flight SCPI exchange so it can never overlap the flash.
         // Cancel (not just dispose) the prior source first.
         _cts?.Cancel();
-        // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.Dispose
         _cts?.Dispose();
         _cts = new CancellationTokenSource();
         var wifiCheckToken = _cts.Token;
@@ -301,7 +293,6 @@ public sealed class WifiFirmwareProbe
     /// Aborts any in-flight WiFi firmware probe. Called when a firmware flash begins so the
     /// probe's SCPI exchange can never overlap the flash and corrupt the bootloader handshake.
     /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CancelWifiFirmwareCheck
     public void Cancel()
     {
         try
@@ -365,7 +356,6 @@ public sealed class WifiFirmwareProbe
         _checkedDevices.Clear();
     }
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.GetWifiCheckKey
     private static string? GetKey(IStreamingDevice device)
     {
         if (!string.IsNullOrWhiteSpace(device.DeviceSerialNo))
@@ -376,7 +366,6 @@ public sealed class WifiFirmwareProbe
         return (device as SerialStreamingDevice)?.PortName;
     }
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.AddWifiNotification
     internal void AddNotification(IStreamingDevice device, string reportedVersion)
     {
         var versionText = string.Equals(reportedVersion, "Unknown", StringComparison.OrdinalIgnoreCase)
@@ -410,7 +399,6 @@ public sealed class WifiFirmwareProbe
         });
     }
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.RemoveWifiNotification
     private void RemoveNotification(IStreamingDevice deviceToRemove)
     {
         if (deviceToRemove?.DeviceSerialNo == null)

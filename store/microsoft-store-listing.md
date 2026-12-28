@@ -24,6 +24,10 @@ only, and there is one updater on every Windows install. `docs/distribution-stra
 
 ## Packages
 
+After each stable release, the [App stores workflow](../.github/workflows/stores.yml) submits the new
+URLs with `tools/microsoft-store/submit.py`. It changes only the version in the URLs and keeps the
+rest of the last submission, so keep the form of the URLs below. The table is the first submission.
+
 Partner Center refuses a package URL that redirects. A GitHub release asset redirects to a signed,
 expiring URL, so the packages come from `downloads.daqifi.com`. That host copies the MSIs of each
 stable release 10 to 17 minutes after it is published, and the file never changes after that

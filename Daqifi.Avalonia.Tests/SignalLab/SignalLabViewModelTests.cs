@@ -205,10 +205,10 @@ public sealed class SignalLabViewModelTests : IDisposable
         _lab.IsOpen = true;
         var (key, second) = (_lab.SelectedSignal!.Key, TimeSpan.TicksPerSecond);
         Send(key, Signals.Sine(3000, 1000, 50, 1), loseEach: 100);
-        Eventually(() => _lab.Spectrum.IsLosingSamples);
+        // The first look can come when only a part of the samples is there, and then says "1 in 113".
+        Eventually(() => _lab.Spectrum is { IsLosingSamples: true } spectrum && spectrum.Message.StartsWith("About 1 in 10", StringComparison.Ordinal));
         Assert.False(_lab.Spectrum.HasResult);
         Assert.False(_lab.Spectrum.IsFilling);
-        Assert.StartsWith("About 1 in 10", _lab.Spectrum.Message);
         Assert.Contains("needs 256 in a row", _lab.Spectrum.Message);
 
         // The link gets good: there is a picture, and after a full frame nothing more to say.

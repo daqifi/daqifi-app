@@ -642,6 +642,25 @@
                                                 Classes="tool"
                                                 Classes.on="{Binding DbLogger.Lab.IsOpen, FallbackValue=False}"/>
                                     </Button>
+                                    <Button Theme="{StaticResource PlotIconButton}"
+                                            AutomationProperties.AutomationId="MarksButton"
+                                            AutomationProperties.Name="Markers"
+                                            ToolTip.Tip="{Binding DbLogger.Marks.Summary}">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <i:Icon Value="mdi-flag-outline"
+                                                    FontSize="14"
+                                                    Classes="tool"
+                                                    Classes.on="{Binding DbLogger.Marks.HasAny, FallbackValue=False}"/>
+                                            <TextBlock Text="NOT SAVED" IsVisible="{Binding DbLogger.Marks.IsUnsaved, FallbackValue=False}"
+                                                       FontSize="9" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource StatusAmber}"/>
+                                        </StackPanel>
+                                        <Button.Flyout>
+                                            <Flyout Placement="BottomEdgeAlignedRight">
+                                                <local:SessionMarksView DataContext="{Binding DbLogger.Marks}" Width="300"/>
+                                            </Flyout>
+                                        </Button.Flyout>
+                                    </Button>
                                     <Button AutomationProperties.Name="Save as image" Theme="{StaticResource PlotIconButton}"
                                             Command="{Binding DbLogger.SaveGraphCommand}"
                                             CommandParameter="{Binding}"

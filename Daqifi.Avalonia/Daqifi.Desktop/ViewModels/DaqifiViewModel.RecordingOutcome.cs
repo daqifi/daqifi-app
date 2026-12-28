@@ -4,8 +4,6 @@ using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 
-// Downstream-only (#1224): no upstream counterpart, so no @port markers.
-
 namespace Daqifi.Desktop.ViewModels;
 
 /// <summary>

@@ -1,5 +1,3 @@
-// Avalonia-only: no upstream counterpart, so no @port marker.
-
 using System.Globalization;
 using Avalonia.Data.Converters;
 using Daqifi.Desktop.Device;

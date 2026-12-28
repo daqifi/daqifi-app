@@ -143,6 +143,12 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     public void Disconnect() => SetConnected(false);
 
     /// <summary>
+    /// The link is down, and nothing says so yet: Core's TCP transport reads as not connected a moment before it
+    /// raises <see cref="StatusChanged"/>, so the device still reads as connected.
+    /// </summary>
+    public void DropBeforeTheStatus() => IsConnected = false;
+
+    /// <summary>
     /// The newest asynchronous read, or null before the first one. Core's SD download reads this
     /// way; its message reader uses <see cref="Read"/>. Once it has started, only an answer or
     /// disposal completes it: it does not observe its token, as a serial read does not.

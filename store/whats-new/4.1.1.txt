@@ -1,0 +1,5 @@
+• The app starts faster.
+• Devices with old firmware connect over USB again, so you can update them in the app.
+• The app warns you when the phone's storage is almost full, and saves your recording.
+• After a quick stop and start, a stream keeps its first samples.
+• Many fixes for WiFi, recordings and SD card imports.

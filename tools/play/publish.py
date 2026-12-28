@@ -42,9 +42,10 @@ try:
     from googleapiclient.errors import HttpError
 except ImportError:
     sys.exit("Missing deps. Install with:\n"
-             "  python3 -m pip install --user google-auth google-api-python-client")
+             "  python3 -m pip install --user -r tools/play/requirements.txt")
 
 PACKAGE = "com.daqifi.app"
+MAX_NOTES = 500
 SCOPE = "https://www.googleapis.com/auth/androidpublisher"
 
 
@@ -68,6 +69,9 @@ def explain(err):
         404: f"Play has no app with package '{PACKAGE}'. The app must be CREATED IN THE CONSOLE "
              "first — there is no API to create one. Check the package name matches exactly.",
     }
+    if "already been used" in detail:
+        return (f"HTTP {status}: {detail}\n  → Raise ApplicationVersion in "
+                "Daqifi.Avalonia.Android.csproj. Play takes each versionCode one time.")
     return f"HTTP {status}: {detail}\n  → {hints.get(status, 'See the error above.')}"
 
 
@@ -129,14 +133,18 @@ def publish(service, aab_path, track, notes, commit):
         print(f"Assigned to track '{track}'")
 
         if not commit:
+            service.edits().validate(packageName=PACKAGE, editId=edit_id).execute()
             print("\nDRY RUN — discarding the edit. Nothing reached the store.")
             print("Everything above succeeded, so credentials, permissions and the bundle are good.")
             print("Re-run with --commit to publish.")
             return
 
-        service.edits().commit(packageName=PACKAGE, editId=edit_id).execute()
+        # By default a commit cancels a review that is in progress and starts it again.
+        service.edits().commit(packageName=PACKAGE, editId=edit_id,
+                               changesInReviewBehavior="ERROR_IF_IN_REVIEW").execute()
         committed = True
-        print(f"\nCOMMITTED — versionCode {version_code} is live on '{track}'.")
+        print(f"\nCOMMITTED — versionCode {version_code} was sent for '{track}'. "
+              "Google reviews a production release before users get it.")
     finally:
         if not committed:
             try:
@@ -153,11 +161,20 @@ def main():
     p.add_argument("--track", default="internal",
                    choices=["internal", "alpha", "beta", "production"])
     p.add_argument("--notes", default="", help="release notes (en-US)")
+    p.add_argument("--notes-file", help="read the release notes (en-US) from this file")
     p.add_argument("--check", action="store_true",
                    help="report current tracks and bundles, then exit")
     p.add_argument("--commit", action="store_true",
                    help="actually publish. Without this the edit is discarded.")
     args = p.parse_args()
+
+    if args.notes_file:
+        if args.notes:
+            sys.exit("Give --notes or --notes-file, not both.")
+        with open(args.notes_file, encoding="utf-8") as file:
+            args.notes = file.read().strip()
+    if len(args.notes) > MAX_NOTES:
+        sys.exit(f"The release notes have {len(args.notes)} characters. Play takes {MAX_NOTES}.")
 
     service = connect(args.key)
 

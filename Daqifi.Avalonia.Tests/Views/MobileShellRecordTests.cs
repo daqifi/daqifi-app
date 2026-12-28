@@ -2,12 +2,14 @@ using System.Reflection;
 using Avalonia.Platform.Storage;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Tests.DiskSpace;
 using Daqifi.Avalonia.Views;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.Capabilities;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.DiskSpace;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -40,6 +42,7 @@ public sealed class MobileShellRecordTests : IDisposable
     private readonly MobileShellViewModel _shell = new();
     private readonly FakeRecorder _recorder;
     private readonly SerialTestUi _ui = new();
+    private readonly FakeDiskSpaceMonitor _storage = new();
 
     /// <summary>A rate pick is remembered (#770); here, not in the shared settings file.</summary>
     private readonly string _directory =
@@ -62,6 +65,7 @@ public sealed class MobileShellRecordTests : IDisposable
 
         _recorder = new FakeRecorder(_transport);
         _shell.Recorder = _recorder;
+        _shell.CreateStorageMonitor = () => _storage;
         // No dispatcher runs in this project; the outcome banner is posted through this seam.
         _shell.PostToUiThread = action => action();
         _shell.StreamingFrequencyMemory = new DaqifiSettings(Path.Combine(_directory, "DAQifiConfiguration.xml"));
@@ -919,7 +923,7 @@ public sealed class MobileShellRecordTests : IDisposable
     [InlineData("<Panel Classes=\"recordOutcomeHost\">")]
     [InlineData("<Panel Classes=\"compactOutcome\">")]
     [InlineData("Click=\"OnRecordingOutcomeTapped\"")]
-    [InlineData("IsEnabled=\"{Binding RecordingSaved}\"")]
+    [InlineData("IsEnabled=\"{Binding CanTapRecordingOutcome}\"")]
     public void The_record_controls_are_bound(string binding) =>
         BindingFacts.AssertBinds("Daqifi.Avalonia/Views/MobileShellView.axaml", binding);
 
@@ -1303,6 +1307,148 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.True(_shell.ShowRecordingWarning);
     }
 
+    /// <summary>A notice of low storage, at the start or later, does not hide that a channel is not scaled.</summary>
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public void Low_storage_and_a_refused_scale_expression_are_both_shown(bool duringStream, bool lowAtStart)
+    {
+        var channel = _device.DataChannels.First(c => c.Index == 3);
+        channel.ScaleExpression = "x**2**3";
+        channel.IsScalingActive = true;
+        _shell.RecordStream = !duringStream;
+        if (lowAtStart)
+        {
+            _storage.PreLoggingResult = new DiskSpaceCheckResult(300 * Megabyte, DiskSpaceLevel.PreSessionWarning);
+        }
+
+        StartStream();
+        if (duringStream) { _shell.ToggleRecordingCommand.Execute(null); }
+
+        if (lowAtStart) { AssertNotice(300); }
+
+        _storage.RaiseLow(80 * Megabyte);
+
+        Assert.True(_shell.IsRecording);
+        AssertNotice(80);
+
+        // The next result has no tap that shows an old text.
+        _shell.ToggleRecordingCommand.Execute(null);
+        Assert.Empty(_shell.RecordingOutcomeDetails);
+
+        void AssertNotice(int megabytes)
+        {
+            Assert.Equal($"{megabytes} MB free. Not scaled: {channel.Name}.", _shell.RecordingOutcome);
+            Assert.StartsWith(
+                $"Only {megabytes} MB of storage is free. The recording stops at 50 MB.\n\n{channel.Name}: raw values, not scaled.",
+                _shell.RecordingOutcomeDetails, StringComparison.Ordinal);
+            Assert.True(_shell.CanTapRecordingOutcome);
+            Assert.True(_shell.ShowRecordingWarning);
+        }
+    }
+
+    /// <summary>
+    /// On a full phone the database refuses every write. The samples then stayed only in memory and
+    /// the screen went on showing REC. The recording now ends while the rest can still be saved, says
+    /// why, also outside the app, and the stream continues.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_recording_ends_and_says_so_when_the_storage_is_almost_full(bool duringStream)
+    {
+        _shell.RecordStream = !duringStream;
+        StartStream();
+        if (duringStream)
+        {
+            PublishStreamSample();
+            _shell.ToggleRecordingCommand.Execute(null);
+        }
+        else
+        {
+            PublishFirstSample();
+        }
+
+        Assert.Equal([false], _storage.StartCalls);
+        _storage.RaiseLow(80 * Megabyte);
+        Assert.True(_shell.IsRecording);
+        Assert.Equal("Only 80 MB of storage is free. The recording stops at 50 MB.", _shell.RecordingOutcome);
+        Assert.True(_shell.ShowRecordingWarning);
+
+        _storage.RaiseCritical(49 * Megabyte);
+
+        Assert.False(_shell.IsRecording);
+        Assert.True(_shell.IsStreaming);
+        Assert.Equal(1, _recorder.Stops);
+        Assert.Equal(1, _storage.DisposeCalls);
+        Assert.StartsWith("Streaming 16 channels @", _shell.Status, StringComparison.Ordinal);
+
+        _recorder.Complete(new RecordingResult("Session_7", 1_600, null));
+        await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
+        Assert.Equal(
+            $"The storage is almost full, so the recording stopped. The {1_600:N0} samples up to then are saved in Logged Data as Session_7.",
+            _shell.RecordingOutcome);
+        Assert.True(_shell.ShowRecordingWarning);
+    }
+
+    /// <summary>With almost no storage left, a recording does not start, and the text says why.</summary>
+    [Fact]
+    public void A_recording_does_not_start_when_the_storage_is_almost_full()
+    {
+        _storage.PreLoggingResult = new DiskSpaceCheckResult(20 * Megabyte, DiskSpaceLevel.Critical);
+        const string Why = "Recording could not start: only 20 MB of storage is free. Free some storage space and try again.";
+        _shell.RecordStream = true;
+
+        _shell.StreamToggleCommand.Execute(null);
+
+        Assert.False(_shell.IsStreaming);
+        Assert.Equal($"{Why} Nothing was streamed.", _shell.Status);
+
+        _shell.RecordStream = false;
+        StartStream();
+        _shell.ToggleRecordingCommand.Execute(null);
+
+        Assert.False(_shell.IsRecording);
+        Assert.Equal($"{Why} The stream continues.", _shell.RecordingOutcome);
+        Assert.Equal(0, _recorder.Starts);
+        Assert.Empty(_storage.StartCalls);
+    }
+
+    /// <summary>With little storage left, the recording starts with a warning, and the first check does not repeat it.</summary>
+    [Fact]
+    public void A_recording_that_starts_with_little_storage_warns_once()
+    {
+        _storage.PreLoggingResult = new DiskSpaceCheckResult(300 * Megabyte, DiskSpaceLevel.PreSessionWarning);
+        _shell.RecordStream = true;
+
+        StartStream();
+
+        Assert.True(_shell.IsRecording);
+        Assert.Equal("Only 300 MB of storage is free. The recording stops at 50 MB.", _shell.RecordingOutcome);
+        Assert.Equal([true], _storage.StartCalls);
+    }
+
+    /// <summary>A storage check that lands after its recording ended does not end the next one.</summary>
+    [Fact]
+    public void A_late_storage_check_does_not_end_the_next_recording()
+    {
+        StartStream();
+        PublishStreamSample();
+        _shell.ToggleRecordingCommand.Execute(null);
+        _shell.ToggleRecordingCommand.Execute(null);
+        _shell.CreateStorageMonitor = () => new FakeDiskSpaceMonitor();
+        _shell.ToggleRecordingCommand.Execute(null);
+
+        _storage.RaiseCritical(10 * Megabyte);
+
+        Assert.True(_shell.IsRecording);
+        Assert.False(_shell.HasRecordingOutcome);
+    }
+
+    private const long Megabyte = 1024 * 1024;
+
     /// <summary>#1144: REC during the recording ends it and saves it. The stream continues.</summary>
     [Fact]
     public async Task REC_off_ends_the_recording_and_keeps_the_stream()
@@ -1679,6 +1825,54 @@ public sealed class MobileShellRecordTests : IDisposable
 
         _shell.ToggleRecordingCommand.Execute(null);
         Assert.Equal("00:00:00", _shell.RecordingElapsed);
+    }
+
+    /// <summary>The plan of a recording: at an alarm it starts, and after its length it stops. The stream goes on.</summary>
+    [Fact]
+    public void An_alarm_starts_a_recording_that_stops_after_its_length()
+    {
+        var clock = new ManualClock();
+        _shell.RecordingClock = clock;
+        _shell.RecordingPlan.Unit = Daqifi.Desktop.ViewModels.RecordingPlan.Units[0];
+        _shell.RecordingPlan.Amount = "10";
+        _shell.RecordingPlan.Apply();
+        var alarm = new Daqifi.SignalLab.AlarmViewModel(new(new("SN-1", "AI0"), "AI0", Daqifi.SignalLab.Analysis.AlarmKind.Above, 3));
+        StartStream();
+        PublishStreamSample();
+        _shell.StartRecordingAtAlarm(alarm);
+        Assert.False(_shell.IsRecording);
+
+        _shell.RecordingPlan.StartsOnAlarm = true;
+        _shell.StartRecordingAtAlarm(alarm);
+        Assert.True(_shell.IsRecording);
+        clock.Advance(TimeSpan.FromSeconds(9));
+        _shell.PollActiveSamples();
+        Assert.True(_shell.IsRecording);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        _shell.PollActiveSamples();
+        Assert.False(_shell.IsRecording);
+        Assert.True(_shell.IsStreaming);
+    }
+
+    /// <summary>A recording that started with the stream takes the stream with it, as Stop recording does.</summary>
+    [Fact]
+    public void A_recording_that_started_the_stream_stops_both_after_its_length()
+    {
+        var clock = new ManualClock();
+        _shell.RecordingClock = clock;
+        _shell.RecordingPlan.Amount = "1";
+        _shell.RecordingPlan.Apply();
+        _shell.RecordStream = true;
+        StartStream();
+        clock.Advance(TimeSpan.FromMinutes(5));
+        _shell.PollActiveSamples();
+        Assert.True(_shell.IsRecording);
+
+        PublishFirstSample();
+        clock.Advance(TimeSpan.FromMinutes(1));
+        _shell.PollActiveSamples();
+        Assert.False(_shell.IsRecording);
+        Assert.False(_shell.IsStreaming);
     }
 
     /// <summary>REC is not offered with no stream, and a tap then starts nothing.</summary>

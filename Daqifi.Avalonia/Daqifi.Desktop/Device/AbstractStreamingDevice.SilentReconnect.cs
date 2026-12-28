@@ -34,6 +34,14 @@ public abstract partial class AbstractStreamingDevice
     private int _silentReconnectPending;
 
     /// <summary>
+    /// The channels that the user switched since the drop, and to what, while a silent reconnect runs;
+    /// null when none runs. It ends after Core has restored the channels, later than
+    /// <see cref="_silentReconnectPending"/>. Lock <see cref="_switchedInReconnectGate"/> for it.
+    /// </summary>
+    private Dictionary<string, bool>? _switchedInReconnect;
+    private readonly Lock _switchedInReconnectGate = new();
+
+    /// <summary>
     /// Whether the connection ended because another program uses the board, or can be using it. A
     /// connect or a restart ends the stream of that program, so the desktop and the phone then give
     /// other advice.
@@ -79,10 +87,78 @@ public abstract partial class AbstractStreamingDevice
     /// its own for it, and raises this event at the end. If the board restarted, its status came first
     /// and switched the inputs off, so the screen must read them again now.
     /// </summary>
-    private void OnCoreReconnected(object? sender, EventArgs e) => RaiseIsActiveChangedOnUiThread([.. DataChannels]);
+    private void OnCoreReconnected(object? sender, EventArgs e) => UiThread.RunOrPost(() =>
+    {
+        // On the UI thread, so that no change by the user comes between.
+        SendSwitchedInReconnect();
+        RaiseIsActiveChangedNow([.. DataChannels]);
+    });
 
     /// <summary>Forgets a silent reconnect that is still running. Safe to call when none is.</summary>
-    private void ResetSilentReconnect() => Volatile.Write(ref _silentReconnectPending, 0);
+    private void ResetSilentReconnect()
+    {
+        Volatile.Write(ref _silentReconnectPending, 0);
+        lock (_switchedInReconnectGate) { _switchedInReconnect = null; }
+    }
+
+    /// <summary>
+    /// Keeps a change of channels for the end of a silent reconnect. Returns <c>false</c> when none runs.
+    /// </summary>
+    /// <remarks>
+    /// Core ends its attempt with the channels from before the drop, so a change that it took in between
+    /// was undone, and one from before the new connection was not sent at all. The recording had already
+    /// followed the user, so it lost every sample of a channel that Core switched on again.
+    /// </remarks>
+    private bool KeepForAfterReconnect(IEnumerable<IChannel> channels, bool enabled)
+    {
+        lock (_switchedInReconnectGate)
+        {
+            if (_switchedInReconnect == null) { return false; }
+
+            foreach (var channel in channels)
+            {
+                _switchedInReconnect[GetChannelKey(channel)] = enabled;
+            }
+
+            return true;
+        }
+    }
+
+    internal const string StartRefusedInReconnect =
+        "The connection to the device closed, and the app is connecting again. Wait a few seconds, then start again.";
+
+    /// <summary>
+    /// Refuses a stream while a silent reconnect runs. Core stops every stream when it sets the board up
+    /// again, so the app showed a stream, or a recording, that had no samples.
+    /// </summary>
+    /// <exception cref="CaptureStartBlockedException">A silent reconnect runs.</exception>
+    private void RefuseStartInReconnect(Exception? cause = null)
+    {
+        lock (_switchedInReconnectGate)
+        {
+            if (_switchedInReconnect != null) { throw new CaptureStartBlockedException(StartRefusedInReconnect, cause); }
+        }
+    }
+
+    private void SendSwitchedInReconnect()
+    {
+        Dictionary<string, bool>? switched;
+        lock (_switchedInReconnectGate)
+        {
+            switched = _switchedInReconnect;
+            _switchedInReconnect = null;
+        }
+
+        if (switched is not { Count: > 0 }) { return; }
+
+        foreach (var enabled in new[] { false, true })
+        {
+            SetChannelsEnabled(
+                [.. DataChannels.Where(channel =>
+                    switched.TryGetValue(GetChannelKey(channel), out var wanted) && wanted == enabled)],
+                enabled);
+        }
+    }
 
     /// <summary>
     /// Marks an SD file operation as running until the result is disposed, so a drop during it is
@@ -151,6 +227,8 @@ public abstract partial class AbstractStreamingDevice
                 && coreDevice is { ReconnectOptions.Enabled: true })
             {
                 Volatile.Write(ref _silentReconnectPending, 1);
+                // Kept when the new session drops before Core has restored the channels.
+                lock (_switchedInReconnectGate) { _switchedInReconnect ??= []; }
                 AppLogger.Information(
                     $"DAQiFi device {DisplayIdentifier} closed its idle connection; reconnecting one time.");
                 UiThread.RunOrPost(() =>
@@ -163,7 +241,7 @@ public abstract partial class AbstractStreamingDevice
                 return true;
             }
 
-            Volatile.Write(ref _silentReconnectPending, 0);
+            ResetSilentReconnect();
             if (coreDevice != null)
             {
                 coreDevice.ReconnectOptions.Enabled = false;

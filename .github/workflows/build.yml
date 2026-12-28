@@ -477,6 +477,9 @@ jobs:
       # alone for the same reason: the drawer must close within its 500 ms delay. They are the
       # only states of the fifteen with a timing threshold (grep the rig for one before adding a
       # state here), so they are the only ones kept off a contended CPU.
+      #
+      # session-marks and recording-plan run alone for another reason: like simulated-board, they need TCP port 9760
+      # for their board, and two states cannot have that port at the same time.
       - name: Run the HeadlessBench --scripted states
         env:
           OUT: ${{ runner.temp }}/headlessbench
@@ -491,7 +494,7 @@ jobs:
                            drop-mid-stream legend-chip-trim name-refused sd-empty
                            number-box-kept-value
                            sessions-500 export-readonly profile-names)
-          solo_states=(session-name-box pending-drawer-value)
+          solo_states=(session-name-box pending-drawer-value session-marks recording-plan)
           states=("${parallel_states[@]}" "${solo_states[@]}")
           mkdir -p "${OUT}" "${LOGS}"
           export OUT LOGS
@@ -567,6 +570,8 @@ jobs:
           required["simulated-board"] = [("SIM-BOARD", check) for check in ("start", "stop", "restart")]
           required["demo-board"] = [("DEMO", check) for check in (
               "offered", "one-click", "signals", "records", "tile", "drawer", "phone-offered", "phone-live")]
+          required["session-marks"] = [("MARKS", check) for check in ("live", "logged", "go")]
+          required["recording-plan"] = [("PLAN", check) for check in ("set", "alarm", "stop", "phone")]
           required["rec-refused"] = [("REC-REFUSED", "idle"), ("REC-REFUSED", "preview")]
           root = pathlib.Path(sys.argv[1])
           failed = False

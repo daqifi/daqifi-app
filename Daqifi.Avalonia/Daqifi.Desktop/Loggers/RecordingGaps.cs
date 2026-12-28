@@ -1,5 +1,3 @@
-// Downstream addition (#662) — no upstream counterpart, so no `// @port:` marker.
-
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 
