@@ -1,6 +1,7 @@
 using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Helpers;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Device;
@@ -148,8 +149,7 @@ public sealed class StartWakesTheBoardTests
     }
 
     /// <summary>
-    /// #1653: the refusal gives no reason, but the board's log does. An older entry can be about a card that is not in
-    /// the board any more, and the advice erases a card, so only the last entry counts.
+    /// #1653: the refusal gives no reason, but the board's log can. Only its last entry counts.
     /// </summary>
     [Theory]
     [InlineData("[SD] Unsupported filesystem (type=0) - reformat as FAT32", true)]
@@ -168,6 +168,24 @@ public sealed class StartWakesTheBoardTests
         Assert.Equal(notReadable, refusal is SdCardNotReadableException);
         Assert.False(device.IsLoggingToSdCard);
         Assert.False(device.IsStreaming);
+    }
+
+    /// <summary>
+    /// The entries have no time. When the board refuses this start and logs nothing, the last entry is still the one about an
+    /// earlier card. So the text does not say that this card has the wrong format, and it does not tell the user to format a good one.
+    /// </summary>
+    [Fact]
+    public void An_old_last_entry_and_a_silent_refusal_do_not_tell_the_user_to_format_a_good_card()
+    {
+        using var device = CardLogDevice(standbyAnswers: 0, refusedStarts: 1);
+        device.DeviceLog = "[SD] Unsupported filesystem (type=0) - reformat as FAT32";
+
+        var text = FailureText.Describe(Assert.ThrowsAny<SdCardLogStartRefusedException>(device.StartSdCardLogging));
+
+        Assert.Contains("possibly has a format", text);
+        Assert.Contains("If it is FAT32 already,", text);
+        Assert.True(text.IndexOf("look at its format", StringComparison.Ordinal) is >= 0 and var look
+                    && look < text.IndexOf("format the card as FAT32", StringComparison.Ordinal));
     }
 
     /// <summary>The user leaves the app or the device, so nothing more is asked.</summary>

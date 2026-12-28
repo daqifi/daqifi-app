@@ -66,10 +66,10 @@ public sealed class FailureTextTests
             "The device refused to start the log, so it does not record. Make sure that the SD card is installed and has " +
             "free space, and try again. If that does not help, try a lower sample rate."),
         ("the card is not readable", new SdCardNotReadableException(new SdCardLogStartRefusedException("log.bin", [Refusal])),
-            "The device cannot read its SD card, so it does not record. The card must have the FAT32 format, and many large " +
-            "cards are sold as exFAT. Put the card in a computer and format it as FAT32. Formatting erases all recordings on " +
-            "the card, so first copy them to the computer. If the computer cannot format it, the card is probably damaged: use a " +
-            "different one."),
+            "The device refused to start the log, so it does not record. The SD card possibly has a format that the device cannot " +
+            "read: it needs FAT32, and many large cards are sold as exFAT. Put the card in a computer and look at its format. If it " +
+            "is not FAT32, copy the recordings to the computer, then format the card as FAT32. Formatting erases the card. If it is " +
+            "FAT32 already, make sure that it has free space, or try a different card."),
         ("an SD card error with no type", new SdCardOperationException("list failed", [], Refusal), CardError),
         ("a file system error", new SdCardFilesystemException([], Refusal, Refusal), CardError),
         ("no directory", new SdCardDirectoryNotFoundException([], null, "[Error:5]", null), CardError),

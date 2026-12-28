@@ -1978,7 +1978,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     }
 
     /// <summary>
-    /// After a refused start of a log: whether the device's own log says that it cannot read the SD card (#1653).
+    /// After a refused start of a log: whether the device's own log says that it could not read an SD card (#1653).
     /// The refusal itself gives no reason. Never throws: without an answer, the user gets the general text.
     /// </summary>
     /// <remarks>The read empties the log of the device, so its entries about the card go to the log of the app.</remarks>

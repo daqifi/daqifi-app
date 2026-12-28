@@ -28,15 +28,15 @@ internal static class FailureText
         "stop it in that program, then try again.";
 
     /// <summary>
-    /// The device cannot read the file system of the card (#1653). It gives the same reason for another format
-    /// and for a card that may be worn out, so the text names both. In a computer: the device may not be able to
-    /// format such a card itself.
+    /// The log of the device says that it could not read the file system of a card (#1653). The entry has no time, so it
+    /// can be about an earlier card. Formatting erases a card, so the user looks at the format first. In a computer:
+    /// the device may not be able to format such a card itself.
     /// </summary>
     internal const string SdCardNotReadable =
-        "The device cannot read its SD card, so it does not record. The card must have the FAT32 format, and many " +
-        "large cards are sold as exFAT. Put the card in a computer and format it as FAT32. Formatting erases all " +
-        "recordings on the card, so first copy them to the computer. If the computer cannot format it, the card is " +
-        "probably damaged: use a different one.";
+        "The device refused to start the log, so it does not record. The SD card possibly has a format that the device " +
+        "cannot read: it needs FAT32, and many large cards are sold as exFAT. Put the card in a computer and look at " +
+        "its format. If it is not FAT32, copy the recordings to the computer, then format the card as FAT32. Formatting " +
+        "erases the card. If it is FAT32 already, make sure that it has free space, or try a different card.";
 
     /// <summary>
     /// What went wrong and what the user can do. The caller says which operation failed, before this text.
