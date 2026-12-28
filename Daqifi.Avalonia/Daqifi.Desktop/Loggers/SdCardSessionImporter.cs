@@ -1033,11 +1033,6 @@ public class ImportProgress
     // @port: Daqifi.Desktop.Loggers.ImportProgress.EstimatedTotal
     public long? EstimatedTotal { get; }
 
-    // @port: Daqifi.Desktop.Loggers.ImportProgress.PercentComplete
-    public double PercentComplete => EstimatedTotal is > 0
-        ? (double)SamplesProcessed / EstimatedTotal.Value * 100
-        : -1;
-
     public ImportProgress(long samplesProcessed, long? estimatedTotal)
     {
         SamplesProcessed = samplesProcessed;

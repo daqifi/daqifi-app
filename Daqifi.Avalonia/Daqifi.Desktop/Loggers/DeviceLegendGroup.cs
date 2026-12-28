@@ -3,7 +3,6 @@
 // DO NOT manually delete the `// @port:` markers — they link symbols back to
 // the correspondence map.
 
-using CommunityToolkit.Mvvm.ComponentModel;
 using Daqifi.Desktop.Device;
 using System.Collections.ObjectModel;
 using System.Globalization;
@@ -14,7 +13,7 @@ namespace Daqifi.Desktop.Logger;
 /// Groups legend items by device for compact display in the legend panel.
 /// </summary>
 // @port: Daqifi.Desktop.Logger.DeviceLegendGroup
-public partial class DeviceLegendGroup : ObservableObject
+public class DeviceLegendGroup
 {
     /// <summary>
     /// Full device serial number.
@@ -32,35 +31,6 @@ public partial class DeviceLegendGroup : ObservableObject
     /// <summary>The serial in the hex form the app shows, for the header's tooltip. Null, so no tooltip, when it is not known.</summary>
     // Downstream-only (issue #836).
     public string? SerialDisplay => DeviceSerials.NamesADevice(DeviceSerialNo) ? DeviceSerials.ToDisplay(DeviceSerialNo) : null;
-
-    /// <summary>
-    /// Configured sampling frequency in Hz for this device, captured at log start.
-    /// Null when the frequency is unknown (e.g., legacy sessions logged before
-    /// device metadata was persisted).
-    /// </summary>
-    [ObservableProperty]
-    private int? _samplingFrequencyHz;
-
-    /// <summary>
-    /// User-facing frequency string (e.g., "100 Hz", "1 kHz", "1.5 kHz").
-    /// Returns an empty string when the frequency is unknown.
-    /// </summary>
-    // @port: Daqifi.Desktop.Logger.DeviceLegendGroup.SamplingFrequencyDisplay
-    public string SamplingFrequencyDisplay => FormatFrequency(SamplingFrequencyHz);
-
-    // @port: Daqifi.Desktop.Logger.DeviceLegendGroup.OnSamplingFrequencyHzChanged
-    partial void OnSamplingFrequencyHzChanged(int? value)
-    {
-        OnPropertyChanged(nameof(SamplingFrequencyDisplay));
-        OnPropertyChanged(nameof(HasSamplingFrequency));
-    }
-
-    /// <summary>
-    /// Whether a frequency is known and should be shown in the UI.
-    /// Bound by the legend XAML to hide the row for legacy sessions.
-    /// </summary>
-    // @port: Daqifi.Desktop.Logger.DeviceLegendGroup.HasSamplingFrequency
-    public bool HasSamplingFrequency => SamplingFrequencyHz.HasValue && SamplingFrequencyHz.Value > 0;
 
     /// <summary>
     /// Channel legend items belonging to this device.

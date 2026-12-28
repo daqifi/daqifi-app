@@ -34,8 +34,6 @@ public class DeviceMessage
     public int BatteryStatus { get; set; }
     // @port: Daqifi.Desktop.Device.DeviceMessage.TempStatus
     public int TempStatus { get; set; }
-    // @port: Daqifi.Desktop.Device.DeviceMessage.TargetFrequency
-    public int TargetFrequency { get; set; }
     // @port: Daqifi.Desktop.Device.DeviceMessage.Rollover
     public bool Rollover { get; set; }
 

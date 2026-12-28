@@ -29,26 +29,11 @@ namespace Daqifi.Desktop.Common.Loggers;
 // @port: Daqifi.Desktop.Common.Loggers.AppLogErrorException
 public class AppLogErrorException : Exception
 {
-    /// <summary>Creates the carrier exception with no message.</summary>
-    // @port: Daqifi.Desktop.Common.Loggers.AppLogErrorException.AppLogErrorException
-    public AppLogErrorException()
-    {
-    }
-
     /// <summary>Creates the carrier exception for the given logged message.</summary>
     /// <param name="message">The message that was logged as an error.</param>
     // @port: Daqifi.Desktop.Common.Loggers.AppLogErrorException.AppLogErrorException
     public AppLogErrorException(string message)
         : base(message)
-    {
-    }
-
-    /// <summary>Creates the carrier exception with an inner exception.</summary>
-    /// <param name="message">The message that was logged as an error.</param>
-    /// <param name="innerException">The originating exception.</param>
-    // @port: Daqifi.Desktop.Common.Loggers.AppLogErrorException.AppLogErrorException
-    public AppLogErrorException(string message, Exception innerException)
-        : base(message, innerException)
     {
     }
 }

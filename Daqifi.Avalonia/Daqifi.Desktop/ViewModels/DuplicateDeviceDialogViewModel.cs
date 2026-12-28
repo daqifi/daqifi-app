@@ -31,18 +31,9 @@ public partial class DuplicateDeviceDialogViewModel : ObservableObject
     private string _switchToNewText;
     #endregion
 
-    #region Properties
-    // @port: Daqifi.Desktop.ViewModels.DuplicateDeviceDialogViewModel.ExistingDevice
-    public IStreamingDevice ExistingDevice { get; }
-    // @port: Daqifi.Desktop.ViewModels.DuplicateDeviceDialogViewModel.NewDevice
-    public IStreamingDevice NewDevice { get; }
-    #endregion
-
     #region Constructor
-    public DuplicateDeviceDialogViewModel(IStreamingDevice existingDevice, IStreamingDevice newDevice, string existingInterface, string newInterface)
+    public DuplicateDeviceDialogViewModel(IStreamingDevice existingDevice, string existingInterface, string newInterface)
     {
-        ExistingDevice = existingDevice;
-        NewDevice = newDevice;
         DeviceSerialNumber = existingDevice.DeviceSerialNo;
         ExistingInterface = existingInterface;
         NewInterface = newInterface;

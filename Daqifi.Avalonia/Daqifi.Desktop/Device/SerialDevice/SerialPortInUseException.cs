@@ -15,14 +15,10 @@ public sealed class SerialPortInUseException : UnauthorizedAccessException
         : base(Describe(holderNames))
     {
         PortName = portName;
-        HolderNames = holderNames;
     }
 
     /// <summary>The port the app did not open.</summary>
     public string PortName { get; }
-
-    /// <summary>The names of the programs that have the port open.</summary>
-    public IReadOnlyList<string> HolderNames { get; }
 
     private static string Describe(IReadOnlyList<string> names) => names.Count > 1
         ? $"{SerialPortHolderCheck.JoinNames(names)} have this port open. Close them, then connect again."
