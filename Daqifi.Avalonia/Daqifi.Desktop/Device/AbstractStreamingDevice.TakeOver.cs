@@ -1,3 +1,4 @@
+using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 
@@ -51,7 +52,7 @@ public abstract partial class AbstractStreamingDevice
             {
                 use = WhoUsesTheBoard(coreDevice);
             }
-            catch (Exception ex) when (agreed is not null && IsTransportDisconnectedError(ex))
+            catch (TransportNotConnectedException) when (agreed is not null)
             {
                 throw BoardNotTakenException.LinkLost();
             }
@@ -73,7 +74,7 @@ public abstract partial class AbstractStreamingDevice
     /// program, or our own from before a short drop, so nobody loses it.
     /// </summary>
     /// <remarks>
-    /// Throws when the link is down (<see cref="IsTransportDisconnectedError"/>). The transport knows that a moment before
+    /// Lets <see cref="TransportNotConnectedException"/> through. The transport knows that the link is down a moment before
     /// <c>coreDevice.IsConnected</c> does, and "the board did not answer" would hide the reason: a board whose one
     /// connection is taken accepts the next one and closes it at once.
     /// </remarks>
@@ -85,7 +86,7 @@ public abstract partial class AbstractStreamingDevice
             // Task.Run keeps Core's continuations off the caller's synchronization context, which waits here.
             owner = Task.Run(() => coreDevice.GetStreamOwnerAsync(_connectionEnd.Token)).GetAwaiter().GetResult();
         }
-        catch (Exception ex) when (!IsTransportDisconnectedError(ex))
+        catch (Exception ex) when (ex is not TransportNotConnectedException)
         {
             AppLogger.Warning(ex, $"DAQiFi device {DisplayIdentifier} could not be asked whether it streams.");
             owner = DeviceStreamOwner.Unknown;
