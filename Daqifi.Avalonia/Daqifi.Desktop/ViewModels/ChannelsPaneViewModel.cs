@@ -431,10 +431,50 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     /// updated. Deferred to the dispatcher to avoid mutating collections
     /// during the channel's own PropertyChanged notification.
     /// </summary>
+    /// <remarks>
+    /// Coalesced, and it builds the tiles again only if one is on the wrong shelf. A status message
+    /// raises the direction and the PWM state of every digital channel, mostly with no change, and
+    /// one rebuild for each stopped the window after a reconnect of several boards.
+    /// </remarks>
     // @port: Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.RequestSectionReshuffle
     internal void RequestSectionReshuffle()
     {
-        UiThread.Post(Rebuild, DispatcherPriority.Background);
+        if (_disposed) return;
+        if (Interlocked.Exchange(ref _reshufflePending, 1) == 1) return;
+
+        UiThread.Post(() =>
+        {
+            Volatile.Write(ref _reshufflePending, 0);
+            if (_disposed) return;
+            if (IsEveryTileOnItsShelf())
+            {
+                // The open drawer shows the PWM state too, which can change with no move.
+                RecomputeCounts();
+                return;
+            }
+            Rebuild();
+        }, DispatcherPriority.Background);
+    }
+
+    /// <summary>1 while a check posted by <see cref="RequestSectionReshuffle"/> has not run yet.</summary>
+    private int _reshufflePending;
+
+    private bool IsEveryTileOnItsShelf() =>
+        new[] { AnalogInputs, DigitalInputs, DigitalOutputs }.All(shelf => shelf.All(t => ShelfOf(t.Channel) == shelf));
+
+    /// <summary>The section that shows <paramref name="channel"/>, or null for an analog output.</summary>
+    private ObservableCollection<ChannelTileViewModel>? ShelfOf(IChannel channel)
+    {
+        if (channel.IsAnalog)
+        {
+            return channel.Direction == ChannelDirection.Input ? AnalogInputs : null;
+        }
+
+        if (!channel.IsDigital) return null;
+
+        // A PWM-active channel drives its pin regardless of the stored
+        // direction, so it shelves with the outputs (issue #664).
+        return channel.Direction == ChannelDirection.Output || channel.IsPwmEnabled ? DigitalOutputs : DigitalInputs;
     }
 
     /// <summary>
@@ -494,26 +534,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
             foreach (var channel in ChannelOrder.ByHardwarePlace(device.DataChannels.ToList()))
             {
                 _channelOwners[channel] = device;
-                var tile = new ChannelTileViewModel(channel, this, DeviceLabels.InPieces(device), HasMultipleDevices);
-                if (channel.IsAnalog && channel.Direction == ChannelDirection.Input)
-                {
-                    AnalogInputs.Add(tile);
-                }
-                else if (channel.IsDigital &&
-                         (channel.Direction == ChannelDirection.Output || channel.IsPwmEnabled))
-                {
-                    // A PWM-active channel drives its pin regardless of the stored
-                    // direction, so it shelves with the outputs (issue #664).
-                    DigitalOutputs.Add(tile);
-                }
-                else if (channel.IsDigital)
-                {
-                    DigitalInputs.Add(tile);
-                }
-                else
-                {
-                    tile.Dispose();
-                }
+                ShelfOf(channel)?.Add(new ChannelTileViewModel(channel, this, DeviceLabels.InPieces(device), HasMultipleDevices));
             }
         }
         RecomputeCounts();
