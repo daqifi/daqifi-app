@@ -47,6 +47,8 @@ def load(name: str, path: str) -> types.ModuleType:
 
 ms = load("ms_submit", "tools/microsoft-store/submit.py")
 MSI = b"an installer"
+LISTING = {"listings": [{"language": "en-us", "description": "DAQiFi"}]}
+REVIEWED = hashlib.sha256(json.dumps(LISTING, sort_keys=True).encode()).hexdigest()[:16]
 ENV = {"MS_STORE_TENANT_ID": "tenant", "MS_STORE_CLIENT_ID": "client",
        "MS_STORE_CLIENT_SECRET": "secret", "MS_STORE_SELLER_ID": "42"}
 
@@ -91,10 +93,17 @@ class FakeStore(http.server.BaseHTTPRequestHandler):
         if call == "GET status":
             state["polls"] += "POST packages/commit" in state["calls"]
             data = {"isReady": state["polls"] >= 2, "ongoingSubmissionId": state["ongoing"]}
+            if data["isReady"]:
+                state["during_wait"](state)
         elif call == "GET packages":
             data = {"packages": state["packages"]}
+        elif call == "GET metadata":
+            data = state["listing"]
         elif call == "PUT packages":
             state["put"] = json.loads(body)
+            # The Store gives new IDs, and here also another order and another case.
+            state["packages"] = [{**p, "packageId": f"new{i}", "architectures": [a.title() for a in p["architectures"]]}
+                                 for i, p in enumerate(reversed(state["put"]["packages"]))]
         elif call == "POST submit":
             data = {"submissionId": "77"}
         success = call != state["refuse"]
@@ -121,7 +130,7 @@ def submit(commit: bool = True, assets: dict | None = None, version: str = "4.1.
     root = f"http://127.0.0.1:{server.server_port}"
     base = f"{root}/windows"
     server.state = {"calls": [], "downloads": 0, "polls": 0, "put": None, "ongoing": "", "busy_once": False,
-                    "refuse": "", "redirect": False,
+                    "refuse": "", "redirect": False, "listing": LISTING, "during_wait": lambda state: None,
                     "packages": [package(base, "x64"), package(base, "arm64")], **changes}
     if callable(server.state["packages"]):
         server.state["packages"] = server.state["packages"](base)
@@ -129,7 +138,7 @@ def submit(commit: bool = True, assets: dict | None = None, version: str = "4.1.
     error = ""
     try:
         with mock.patch.object(ms, "DOWNLOADS", base), contextlib.redirect_stdout(io.StringIO()):
-            ms.submit(ms.Store(root, root, ms.PRODUCT_ID, ENV), version, assets or release(), commit,
+            ms.submit(ms.Store(root, root, ms.PRODUCT_ID, ENV), version, assets or release(), commit, REVIEWED,
                       download_minutes=0.1, validation_minutes=0.1, pause=0.01)
     except ms.StoreError as caught:
         error = str(caught)
@@ -163,12 +172,32 @@ for name, arguments, words in [
     ("a release with no MSI", {"assets": {"assets": []}}, "no file"),
     ("a URL that redirects", {"redirect": True}, "redirects"),
     ("a version older than the one in the Store", {"version": "4.0.1"}, "newer than"),
+    ("a listing that nobody reviewed", {"listing": {"listings": []}}, "fingerprint"),
     ("a missing architecture", {"packages": lambda b: [package(b, "x64")]}, "expected"),
     ("a package URL of another form",
      {"packages": lambda b: [{**package(b, "x64"), "packageUrl": f"{b}/setup.exe"}]}, "does not know"),
 ]:
     state, error = submit(**arguments)
     case(f"{name} stops it before any change", words in error and not writes(state), (error, writes(state)))
+
+
+def old_package(state: dict) -> None:
+    state["packages"][0]["packageUrl"] = state["packages"][0]["packageUrl"].replace("4.1.1", "4.0.2")
+
+
+def no_silent_install(state: dict) -> None:
+    state["packages"][0]["installerParameters"] = "/other"
+
+
+def new_text(state: dict) -> None:
+    state["listing"] = {"listings": [{"language": "en-us", "description": "not finished"}]}
+
+
+for name, change in [("a package URL", old_package), ("an installer parameter", no_silent_install),
+                     ("the listing", new_text)]:
+    state, error = submit(during_wait=change)
+    case(f"{name} that changes during the wait is not submitted",
+         "Nothing was submitted" in error and "POST submit" not in state["calls"], (error, state["calls"]))
 
 state, error = submit(refuse="PUT packages")
 case("packages that the Store refuses are not submitted",
