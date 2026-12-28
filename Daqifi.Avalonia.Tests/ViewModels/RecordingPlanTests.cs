@@ -63,6 +63,7 @@ public sealed class RecordingPlanTests : IDisposable
     public void The_text_is_a_length_or_an_error(string amount, int unit, double? seconds, string summary, bool isError)
     {
         var plan = new RecordingPlan { Amount = amount, Unit = RecordingPlan.Units[unit] };
+        plan.Apply();
 
         Assert.Equal(seconds, plan.Length?.TotalSeconds);
         Assert.Equal(summary, plan.Summary);
@@ -86,6 +87,30 @@ public sealed class RecordingPlanTests : IDisposable
         Advance(1);
         Assert.False(_viewModel.IsRecording);
         Assert.False(_viewModel.IsLogging);
+    }
+
+    /// <summary>From 30 seconds to 1 hour: the number changes first, and a tick can come before the unit does.</summary>
+    [Fact]
+    public void A_half_edited_length_does_not_stop_the_recording()
+    {
+        SetLength("30");
+        _viewModel.IsRecording = true;
+        _plot.Sample();
+        Advance(10);
+
+        var plan = _viewModel.RecordingPlan;
+        plan.Amount = "1";
+        Advance(1);
+        Assert.True(_viewModel.IsRecording);
+        plan.Unit = RecordingPlan.Units[2];
+        Advance(1);
+        Assert.Equal("30 s", plan.Summary);
+
+        plan.Apply();
+        Advance(3587);
+        Assert.True(_viewModel.IsRecording);
+        Advance(1);
+        Assert.False(_viewModel.IsRecording);
     }
 
     [Fact]
@@ -135,6 +160,7 @@ public sealed class RecordingPlanTests : IDisposable
     {
         _viewModel.RecordingPlan.Unit = RecordingPlan.Units[0];
         _viewModel.RecordingPlan.Amount = seconds;
+        _viewModel.RecordingPlan.Apply();
     }
 
     private void StartPreview()
