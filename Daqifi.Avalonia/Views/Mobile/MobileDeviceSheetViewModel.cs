@@ -122,6 +122,7 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
     /// desktop app.
     /// </summary>
     public string LogToDeviceUnavailableText =>
+        Tile.IsDemo ? DeviceLogsViewModel.DemoHasNoCardHint :
         _shell.IsUsbAvailable ? LogToDeviceNeedsUsbText : LogToDeviceDesktopOnlyText;
 
     internal const string LogToDeviceNeedsUsbText =

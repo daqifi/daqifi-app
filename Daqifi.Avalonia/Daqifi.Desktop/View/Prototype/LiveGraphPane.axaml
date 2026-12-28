@@ -747,6 +747,14 @@
                                 Content="CONNECT A DEVICE"
                                 HorizontalAlignment="Center"
                                 Command="{Binding ShowConnectionDialogCommand}"/>
+                        <TextBlock Text="No device yet? The demo board shows simulated signals."
+                                   Classes="emptyBody"
+                                   Margin="0,28,0,10"/>
+                        <Button Theme="{StaticResource PillButton}"
+                                AutomationProperties.AutomationId="TryDemoButtonLiveGraph"
+                                Content="TRY THE DEMO"
+                                HorizontalAlignment="Center"
+                                Command="{Binding TryDemoCommand}"/>
                     </StackPanel>
                     <!-- With a device, each state has its own headline (#860): no input channel on,
                          channels on and no stream, and a stream that has no sample yet. Before, one

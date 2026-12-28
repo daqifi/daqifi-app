@@ -474,7 +474,7 @@ by the OS, and the fix was subnet-directed broadcast plus a `MulticastLock`. Rea
 
 **If the multicast entitlement is not obtainable, say so early.** A manual
 connect-by-IP path already exists in the mobile shell — the box `ManualIpBox`
-in `MobileShellView.axaml`, labelled *"Or connect by IP (data port 9760)"* —
+in `MobileShellView.axaml`, labelled *"Or connect by IP"* —
 and may be the honest iOS story. (Its `PlaceholderText` is a hardcoded
 `192.168.1.234`. That is a static placeholder, not leaked device state; I filed a
 bug against it once and was wrong.)
