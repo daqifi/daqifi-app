@@ -135,8 +135,7 @@ Only a repository admin can push the tag (see "Protect the `release` environment
 
 A change of `DaqifiAppVersion` also changes the parity captures that show the version: the settings
 drawer on the desktop and some phone screens. The macOS check of that pull request fails until they
-are recorded again. [`tools/parity-audit/README.md`](../tools/parity-audit/README.md) says how, and
-its notes on #757 and #766 show it for two version changes.
+are recorded again: [how](../tools/parity-audit/README.md#record-a-changed-picture).
 
 ### 1a. Record the start profile of the Android app again, if it is old
 

@@ -229,7 +229,7 @@ resolve_baseline() {
     echo "!! no committed baseline for '$BASELINE_ID' ($BASELINE_MANIFEST)." >&2
     echo "   Record one only after './run.sh --determinism' passes on this host:" >&2
     echo "     cd <capture-dir> && shasum -a 256 *.png > $BASELINE_MANIFEST" >&2
-    echo "   and state the host in tools/parity-audit/README.md, as the macOS entry does." >&2
+    echo "   and say in the pull request on which system and SDK you recorded it." >&2
     return 1
   fi
 }
