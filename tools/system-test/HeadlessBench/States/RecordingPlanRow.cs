@@ -8,16 +8,16 @@ using Daqifi.Desktop.ViewModels;
 using Daqifi.SignalLab;
 using Daqifi.SignalLab.Analysis;
 
-// --scripted recording-plan: no board. An alarm on the slow swing of the demo board starts a recording of 3 seconds.
+// --scripted recording-plan: no board. An alarm on the slow swing of the simulated board starts a recording of 3 seconds.
 
 internal static partial class HeadlessBench
 {
     private static void RunRecordingPlanRow(Window main, DaqifiViewModel shell)
     {
-        shell.TryDemoCommand.Execute(null);
+        StartSimulatedInputs(shell);
         if (!PumpUntil(() => shell.IsPreviewing && LastSample(shell) is not null, TimeSpan.FromSeconds(20)))
         {
-            Step(1, "PLAN", "set", false, "the demo board did not start", Capture(main, "plan-0-fail"));
+            Step(1, "PLAN", "set", false, "the simulated board did not start", Capture(main, "plan-0-fail"));
             return;
         }
 
@@ -76,7 +76,8 @@ internal static partial class HeadlessBench
         {
             var stream = view.FindControl<MobileShellView>("StreamView")!;
             var shell = (MobileShellViewModel)stream.DataContext!;
-            Click(host, stream.FindControl<Button>("TryDemoButton")!);
+            shell.ManualIp = "127.0.0.1";
+            shell.ManualConnectCommand.Execute(null);
             PumpUntil(() => shell.IsConnected, TimeSpan.FromSeconds(20));
             PumpFor(TimeSpan.FromSeconds(1));
             shell.RecordingPlan.Unit = RecordingPlan.Units[0];

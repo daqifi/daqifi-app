@@ -5,16 +5,16 @@ using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.View;
 using Daqifi.Desktop.ViewModels;
 
-// --scripted session-marks: no board. The user marks two moments of a recording of the demo board.
+// --scripted session-marks: no board. The user marks two moments of a recording of the simulated board.
 
 internal static partial class HeadlessBench
 {
     private static void RunSessionMarksRow(Window main, DaqifiViewModel shell)
     {
-        shell.TryDemoCommand.Execute(null);
+        StartSimulatedInputs(shell);
         if (!PumpUntil(() => shell.IsPreviewing && LastSample(shell) is not null, TimeSpan.FromSeconds(20)))
         {
-            Step(1, "MARKS", "live", false, "the demo board did not start", Capture(main, "marks-0-fail"));
+            Step(1, "MARKS", "live", false, "the simulated board did not start", Capture(main, "marks-0-fail"));
             return;
         }
 

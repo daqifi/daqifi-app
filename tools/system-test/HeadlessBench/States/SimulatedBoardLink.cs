@@ -40,6 +40,27 @@ internal static partial class HeadlessBench
         }
     }
 
+    /// <summary>A live preview of the first three inputs of the simulated board, for a row that needs moving signals.</summary>
+    private static void StartSimulatedInputs(DaqifiViewModel shell)
+    {
+        new Thread(() => BoardCommand.Run(BoardPort.ToString(), [])) { IsBackground = true, Name = "simulated boards" }.Start();
+        PumpFor(TimeSpan.FromSeconds(1));
+        var device = ConnectSimulated(shell);
+        using (var pane = new ChannelsPaneViewModel())
+        {
+            Pump();
+            foreach (var name in new[] { "AI0", "AI1", "AI2" })
+            {
+                pane.ToggleChannelCommand.Execute(FindTile(pane, device.DataChannels.First(c => c.PhysicalName == name)));
+            }
+
+            Pump();
+        }
+
+        shell.SelectedIndex = LiveGraphTabIndex;
+        StartSimulated(shell);
+    }
+
     private static IStreamingDevice ConnectSimulated(DaqifiViewModel shell)
     {
         var connecting = new ConnectionDialogViewModel { ManualIpAddress = "127.0.0.1" }.ConnectManualWifiCommand.ExecuteAsync(null);
