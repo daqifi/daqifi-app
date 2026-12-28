@@ -48,9 +48,6 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     /// <inheritdoc />
     public void SetRecordedName(string recordedName) => Volatile.Write(ref _recordedName, recordedName);
 
-    [ObservableProperty]
-    private double _outputValue;
-
     /// <summary>
     /// Gets or sets the channel direction. Implemented by derived classes to delegate to core.
     /// </summary>
@@ -70,9 +67,6 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
 
     [ObservableProperty]
     private bool _isOutput;
-
-    [ObservableProperty]
-    private bool _hasAdc;
 
     [ObservableProperty]
     private bool _isDigitalOn;
@@ -703,15 +697,6 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         }
     }
     #endregion
-
-    // @port: Daqifi.Desktop.Channel.AbstractChannel.OnOutputValueChanged
-    partial void OnOutputValueChanged(double value)
-    {
-        if (Direction == ChannelDirection.Output)
-        {
-            _owner?.SetChannelOutputValue(this, value);
-        }
-    }
 
     // @port: Daqifi.Desktop.Channel.AbstractChannel.OnIsOutputChanged
     partial void OnIsOutputChanged(bool value)

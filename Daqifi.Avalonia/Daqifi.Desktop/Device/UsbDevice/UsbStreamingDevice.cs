@@ -60,24 +60,6 @@ public class UsbStreamingDevice : AbstractStreamingDevice, IStreamingDevice
         Name = string.IsNullOrWhiteSpace(name) ? "DAQiFi USB Device" : name;
         IsStreaming = false;
     }
-
-    /// <summary>
-    /// Creates a USB streaming device with device info already known from discovery/probe.
-    /// The 4-arg sibling of <see cref="SerialDevice.SerialStreamingDevice"/>'s discovery ctor.
-    /// </summary>
-    /// <param name="transport">The USB transport to drive.</param>
-    /// <param name="name">Display name for the device.</param>
-    /// <param name="serialNumber">The device serial number, if known.</param>
-    /// <param name="firmwareVersion">The device firmware version, if known.</param>
-    public UsbStreamingDevice(IStreamTransport transport, string name, string? serialNumber, string? firmwareVersion)
-        : this(transport, name)
-    {
-        Metadata = Metadata with
-        {
-            SerialNumber = serialNumber ?? string.Empty,
-            FirmwareVersion = firmwareVersion ?? string.Empty,
-        };
-    }
     #endregion
 
     #region Override Methods

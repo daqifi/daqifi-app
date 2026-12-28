@@ -908,10 +908,6 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             if (!groupDict.TryGetValue(legendItem.DeviceSerialNo, out var group))
             {
                 group = new DeviceLegendGroup(legendItem.DeviceSerialNo, legendItem.DeviceLabel);
-                if (_sessionDeviceFrequencyHz.TryGetValue(legendItem.DeviceSerialNo, out var freqHz) && freqHz > 0)
-                {
-                    group.SamplingFrequencyHz = freqHz;
-                }
                 groupDict[legendItem.DeviceSerialNo] = group;
                 DeviceLegendGroups.Add(group);
             }

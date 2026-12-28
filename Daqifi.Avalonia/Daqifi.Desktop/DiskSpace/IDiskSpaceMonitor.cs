@@ -45,12 +45,4 @@ public interface IDiskSpaceMonitor : IDisposable
     /// </summary>
     // @port: Daqifi.Desktop.DiskSpace.IDiskSpaceMonitor.StopMonitoring
     void StopMonitoring();
-
-    /// <summary>
-    /// Whether monitoring is currently active — that is, whether a further tick will happen.
-    /// False once <see cref="StopMonitoring"/> or <see cref="IDisposable.Dispose"/> has been
-    /// called, and false after the critical threshold's hard stop, which ends monitoring too.
-    /// </summary>
-    // @port: Daqifi.Desktop.DiskSpace.IDiskSpaceMonitor.IsMonitoring
-    bool IsMonitoring { get; }
 }

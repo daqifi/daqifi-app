@@ -92,9 +92,6 @@ public sealed class BootloaderWatcher : IBootloaderWatcher, IDisposable
     public ReadOnlyObservableCollection<HeldBootloader> Bootloaders { get; }
 
     /// <inheritdoc />
-    public event EventHandler<BootloaderHoldDroppedEventArgs>? HoldDropped;
-
-    /// <inheritdoc />
     public event EventHandler? FlashInProgressChanged;
 
     /// <inheritdoc />
@@ -284,8 +281,7 @@ public sealed class BootloaderWatcher : IBootloaderWatcher, IDisposable
     /// <summary>
     /// Raises <see cref="FlashInProgressChanged"/>. Always called with <see cref="_gate"/> released:
     /// subscribers react by marshalling onto the UI thread, and doing that under the gate could
-    /// lock-invert with a UI-thread gate acquisition (the same reason <see cref="HoldDropped"/> is raised
-    /// outside it). Guarded so a faulting subscriber cannot propagate into the flash lease's disposal and
+    /// lock-invert with a UI-thread gate acquisition. Guarded so a faulting subscriber cannot propagate into the flash lease's disposal and
     /// mask the flash's own outcome.
     /// </summary>
     // @port: Daqifi.Desktop.Device.Firmware.BootloaderWatcher.RaiseFlashInProgressChanged
@@ -426,7 +422,7 @@ public sealed class BootloaderWatcher : IBootloaderWatcher, IDisposable
                 // Guard: a callback queued just before Dispose must not re-add a row after teardown.
                 if (!_disposed)
                 {
-                    _bootloaders.Add(new HeldBootloader(devicePath, displayName, locationKey));
+                    _bootloaders.Add(new HeldBootloader(devicePath, displayName));
                 }
             });
             _logger.Information($"Holding HID bootloader {devicePath} ({displayName}).");
@@ -473,8 +469,6 @@ public sealed class BootloaderWatcher : IBootloaderWatcher, IDisposable
         {
             _gate.Release();
         }
-
-        HoldDropped?.Invoke(this, new BootloaderHoldDroppedEventArgs(devicePath));
     }
 
     /// <summary>Removes and disposes a hold and its UI row. Must be called under <see cref="_gate"/>.</summary>

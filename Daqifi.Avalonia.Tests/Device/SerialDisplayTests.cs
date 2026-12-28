@@ -253,9 +253,8 @@ public class SerialDisplayTests
         {
             FriendlyName = friendlyName, DeviceType = Daqifi.Core.Device.DeviceType.Nyquist1,
         };
-        var incoming = new RecordingStreamingDevice(BenchDecimal);
 
-        var dialog = new DuplicateDeviceDialogViewModel(existing, incoming, "USB", "WiFi");
+        var dialog = new DuplicateDeviceDialogViewModel(existing, "USB", "WiFi");
 
         Assert.StartsWith($"{expected} is already connected via USB.", dialog.Message);
         Assert.Equal(BenchDecimal, dialog.DeviceSerialNumber);
