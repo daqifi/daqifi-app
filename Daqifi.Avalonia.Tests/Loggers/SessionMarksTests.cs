@@ -128,6 +128,69 @@ public sealed class SessionMarksTests : IDisposable
         await Eventually.True(() => !_writer.Marks.IsUnsaved, "the notice stays after a write that worked");
     }
 
+    /// <summary>Two windows show one recording. Neither loses what the other wrote.</summary>
+    [Fact]
+    public async Task Two_copies_of_a_session_keep_the_markers_of_both()
+    {
+        _manager.IsPreview = false;
+        _manager.Active = true;
+        Feed(0, 1, 2, 3);
+        var start = _manager.AddMark()!;
+        await Stop();
+        LoggingSession first = Copy(), second = Copy();
+        SessionMark pump = new(start.Ticks + 1, "Pump started"), valve = new(start.Ticks + 2, "Valve open"), end = new(start.Ticks + 3, "End");
+
+        Assert.True(await SessionMarks.Save(_contexts, first, [start, pump]));
+        Assert.False(SessionMarks.TakeStored(first));
+        Assert.True(await SessionMarks.Save(_contexts, second, [start, valve]));
+        Assert.Equal([start, pump, valve], await StoredMarks());
+
+        // A click before the window shows the marker of the other one deletes only what the user saw.
+        Assert.True(await SessionMarks.Save(_contexts, second, [valve, end]));
+        Assert.Equal([pump, valve, end], await StoredMarks());
+        Assert.True(SessionMarks.TakeStored(second));
+        Assert.Equal([pump, valve, end], SessionMarks.Read(second.Marks));
+
+        // The first window still has the marker that the second one deleted, and it does not come back.
+        Assert.True(await SessionMarks.Save(_contexts, first, [start, pump with { Name = "Pump on" }]));
+        Assert.Equal([pump with { Name = "Pump on" }, valve, end], await StoredMarks());
+
+        // A write that failed does not count as known, so the next one has its changes too.
+        Assert.True(SessionMarks.TakeStored(first));
+        Sql("CREATE TRIGGER refuse BEFORE UPDATE OF Marks ON Sessions BEGIN SELECT RAISE(ABORT, 'refused'); END;");
+        Assert.False(await SessionMarks.Save(_contexts, first, [valve, end]));
+        Assert.False(SessionMarks.TakeStored(first));
+        Sql("DROP TRIGGER refuse;");
+        Assert.True(await SessionMarks.Save(_contexts, second, [pump, valve]));
+        Assert.True(await SessionMarks.Save(_contexts, first, [valve, end]));
+        Assert.Equal([valve], await StoredMarks());
+    }
+
+    /// <summary>After a save, the window also shows the marker of the other window.</summary>
+    [Fact]
+    public async Task The_list_shows_the_marker_of_another_copy_after_a_save()
+    {
+        _manager.IsPreview = false;
+        _manager.Active = true;
+        Feed(0, 1, 2, 3);
+        var start = _manager.AddMark()!;
+        await Stop();
+        _writer.DisplayLoggingSession(Copy());
+        Assert.True(await SessionMarks.Save(_contexts, Copy(), [start, new SessionMark(start.Ticks + 1, "Valve open")]));
+
+        _writer.Marks.Items[0].Name = "Pump on";
+
+        await Eventually.True(() => _writer.Marks.Items.Select(item => item.Name).SequenceEqual(["Pump on", "Valve open"]), "the list has no marker of the other copy");
+        Assert.Equal(2, _writer.PlotModel.Annotations.Count);
+        Assert.False(_writer.Marks.IsUnsaved);
+    }
+
+    private LoggingSession Copy()
+    {
+        using var context = _contexts.CreateDbContext();
+        return context.Sessions.AsNoTracking().Single();
+    }
+
     [Fact]
     public async Task Markers_of_a_recording_that_is_gone_are_not_saved()
     {
