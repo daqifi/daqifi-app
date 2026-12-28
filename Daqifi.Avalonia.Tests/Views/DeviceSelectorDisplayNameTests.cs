@@ -181,7 +181,6 @@ public class DeviceSelectorDisplayNameTests
         new DaqifiStreamingDevice(IPAddress.Parse("192.168.1.50"), 9760, "Nq1"),
         new SerialStreamingDevice("COM9"),
         new UsbStreamingDevice(new CapturingTransport(), "DAQiFi Nq1"),
-        new Daqifi.Demo.DemoDevice(9760),
     ];
 
     /// <summary>

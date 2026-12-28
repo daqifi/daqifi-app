@@ -82,10 +82,6 @@ public class DataSample : Daqifi.Core.Channel.IDataSample
     /// </summary>
     [NotMapped]
     internal byte ScaledDecimals { get; set; }
-
-    /// <summary>The unit that the user gave for a scaled <see cref="Value"/>; null when there is none, or no scaling.</summary>
-    [NotMapped]
-    internal string? ScaledUnit { get; set; }
     #endregion
 
     #region Daqifi.Core.Channel.IDataSample

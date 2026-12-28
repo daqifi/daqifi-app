@@ -131,7 +131,7 @@
             <TextBlock Text="{Binding WifiStatus.Text}" Classes="hint"
                        IsVisible="{Binding WifiStatus.Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <!-- Item 4 of #628 (firmware update on the phone) waits for a product decision. -->
-            <TextBlock Classes="hint" IsVisible="{Binding !Tile.IsDemo}"
+            <TextBlock Classes="hint"
                        Text="To update the firmware, connect the device to the DAQiFi desktop app over USB." />
           </StackPanel>
         </Border>
@@ -167,8 +167,8 @@
 
         <!-- NETWORK (item 3): the drawer's settings, rule lines and apply. The boxes are disabled
              while an apply runs: the device gets the values read at the tap, and an edit made
-             during the wait would not be sent (review of PR #950). The demo board has no network. -->
-        <Border Classes="card" IsVisible="{Binding !Tile.IsDemo}">
+             during the wait would not be sent (review of PR #950). -->
+        <Border Classes="card">
           <StackPanel Spacing="8">
             <TextBlock Text="NETWORK" Classes="sectionLabel" />
             <TextBlock Text="MODE" Classes="infoLabel" Margin="0,4,0,0" />
@@ -250,7 +250,7 @@
         </Border>
 
         <!-- REBOOT (item 5), with a confirmation: the phone loses the connection. -->
-        <Border Classes="card" IsVisible="{Binding !Tile.IsDemo}">
+        <Border Classes="card">
           <StackPanel Spacing="10">
             <TextBlock Text="ACTIONS" Classes="sectionLabel" />
             <!-- The question is before the button, so that it opens before the button goes away and it

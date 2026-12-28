@@ -417,8 +417,7 @@ public partial class SdCardSessionImporter
             DeviceName = deviceOf(device.First()),
             DeviceLabel = device.First().Device,
             Channels = SessionDeviceMetadata.SerializeChannels(device.Select(c =>
-                new RecordedChannel(c.Name, c.Input, Scaled: c.Type == ChannelType.Analog && (c.Unit == null || c.HasUserUnit),
-                    c.HasUserUnit ? c.Unit : null))),
+                new RecordedChannel(c.Name, c.Input, Scaled: c.Type == ChannelType.Analog && c.Unit == null))),
         });
 
         // A relative file, or one with no time that reads, starts at the time it was saved, which is known in UTC too.

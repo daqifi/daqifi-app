@@ -3,16 +3,16 @@ using Avalonia.Controls;
 using Avalonia.VisualTree;
 using Daqifi.Desktop.ViewModels;
 
-// --scripted compare-sessions: no board. Two recordings of the demo board, the first pale under the second.
+// --scripted compare-sessions: no board. Two recordings of the simulated board, the first pale under the second.
 
 internal static partial class HeadlessBench
 {
     private static void RunCompareSessionsRow(Window main, DaqifiViewModel shell)
     {
-        shell.TryDemoCommand.Execute(null);
+        StartSimulatedInputs(shell);
         if (!PumpUntil(() => shell.IsPreviewing && LastSample(shell) is not null, TimeSpan.FromSeconds(20)))
         {
-            Step(1, "COMPARE", "shown", false, "the demo board did not start", Capture(main, "compare-0-fail"));
+            Step(1, "COMPARE", "shown", false, "the simulated board did not start", Capture(main, "compare-0-fail"));
             return;
         }
 

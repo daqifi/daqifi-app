@@ -835,9 +835,6 @@
                                            TextWrapping="Wrap"/>
                             </StackPanel>
 
-                            <!-- The demo board has no network settings and no firmware. -->
-                            <StackPanel IsVisible="{Binding !SelectedTile.IsDemo}">
-
                             <!-- NETWORK. Named so the WiFi-settings notification can scroll to it (issue #644). -->
                             <TextBlock x:Name="NetworkSection"
                                        Text="NETWORK"
@@ -1270,8 +1267,6 @@
                                            TextWrapping="Wrap"/>
                             </Border>
 
-                            </StackPanel>
-
                             <!-- ACTIONS -->
                             <TextBlock Text="ACTIONS" Classes="sectionLabel drawerSectionLabel"/>
                             <!-- Issue #538: both are disabled during a firmware update (and so is every other
@@ -1281,7 +1276,6 @@
                             <StackPanel Orientation="Horizontal">
                                 <Button Theme="{StaticResource PillButton}"
                                         Content="REBOOT"
-                                        IsVisible="{Binding !SelectedTile.IsDemo}"
                                         AutomationProperties.AutomationId="RebootSelectedButton"
                                         ToolTip.Tip="{Binding DeviceActionsToolTip}"
                                         ToolTip.ShowOnDisabled="True"
@@ -1326,14 +1320,6 @@
                         ToolTip.Tip="{OnPlatform 'Connect a device (Ctrl+Shift+N)', macOS='Connect a device (⇧⌘N)'}"
                         HorizontalAlignment="Center"
                         Command="{Binding AddDeviceCommand}"/>
-                <TextBlock Text="No device yet? The demo board shows simulated signals."
-                           Classes="emptyBody"
-                           Margin="0,28,0,10"/>
-                <Button Theme="{StaticResource PillButton}"
-                        AutomationProperties.AutomationId="TryDemoButtonDevices"
-                        Content="TRY THE DEMO"
-                        HorizontalAlignment="Center"
-                        Command="{Binding Shell.TryDemoCommand}"/>
             </StackPanel>
         </Grid>
 

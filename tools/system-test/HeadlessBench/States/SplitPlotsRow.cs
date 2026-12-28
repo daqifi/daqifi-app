@@ -4,16 +4,16 @@ using Avalonia.VisualTree;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 
-// --scripted split-plots: no board. The channels of the demo board on one plot, on three, and moved between them.
+// --scripted split-plots: no board. The channels of the simulated board on one plot, on three, and moved between them.
 
 internal static partial class HeadlessBench
 {
     private static void RunSplitPlotsRow(Window main, DaqifiViewModel shell)
     {
-        shell.TryDemoCommand.Execute(null);
+        StartSimulatedInputs(shell);
         if (!PumpUntil(() => shell.IsPreviewing && LastSample(shell) is not null, TimeSpan.FromSeconds(20)))
         {
-            Step(1, "PLOTS", "split", false, "the demo board did not start", Capture(main, "plots-0-fail"));
+            Step(1, "PLOTS", "split", false, "the simulated board did not start", Capture(main, "plots-0-fail"));
             return;
         }
 

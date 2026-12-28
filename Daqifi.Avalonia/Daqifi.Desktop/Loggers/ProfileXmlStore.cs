@@ -438,10 +438,7 @@ internal sealed class ProfileXmlStore
                             channel.Index is int index ? new XElement("Index", index) : null,
                             channel.Settings is { } settings
                                 ? new XElement(ChannelSettingsElement,
-                                    (settings with {
-                                        ScaleExpression = XmlText(settings.ScaleExpression),
-                                        ScaledUnit = XmlText(settings.ScaledUnit),
-                                    }).ToXmlAttributes())
+                                    (settings with { ScaleExpression = XmlText(settings.ScaleExpression) }).ToXmlAttributes())
                                 : null
                         )
                     ),

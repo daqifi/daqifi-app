@@ -1172,18 +1172,9 @@
 				     a second connect has no use, and in portrait the row took about 230 px from the
 				     plot. -->
 				<StackPanel x:Name="ManualConnectRow" Margin="0,12,0,8" Spacing="8" IsVisible="{Binding !IsConnected}">
-					<!-- The demo button is on the line of the label, and its margin takes its extra height back, so
-					     that the first-use steps keep their room. -->
-					<Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-						<TextBlock Text="Or connect by IP:" VerticalAlignment="Center"
-						           FontSize="{DynamicResource FontSizeSmall}"
-						           Foreground="{DynamicResource TextTertiary}" />
-						<Button x:Name="TryDemoButton" Grid.Column="1" Content="Try the demo"
-						        Theme="{StaticResource PillButton}" Padding="14,0" MinHeight="32" Margin="0,-8"
-						        FontSize="{DynamicResource FontSizeSmall}"
-						        AutomationProperties.HelpText="A demo board with simulated signals. No device needed."
-						        Command="{Binding TryDemoCommand}" />
-					</Grid>
+					<TextBlock Text="Or connect by IP (data port 9760):"
+					           FontSize="{DynamicResource FontSizeSmall}"
+					           Foreground="{DynamicResource TextTertiary}" />
 					<!-- The address column stretches to the column's width but stops at 380, so the
 					     box is as wide on a tablet as it needs to be and no wider. It was a * column in
 					     a left-aligned grid, which sizes to its content, so the box grew with every

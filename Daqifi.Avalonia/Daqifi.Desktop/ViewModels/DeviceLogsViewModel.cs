@@ -13,7 +13,6 @@ using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile; // StorageExportWriter: a picked file can have no path (#587)
-using Daqifi.Demo;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Helpers;
@@ -412,14 +411,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     public string NoDeviceHint => CanUseUsb ? NoDeviceUsbHint : NoDeviceWifiOnlyHint;
 
     /// <summary>The text on the <see cref="NeedsUsbForSdCard"/> card in the mobile pane.</summary>
-    public string NeedsUsbForSdCardHint =>
-        SelectedDevice is DemoDevice ? DemoHasNoCardHint : CanUseUsb ? NeedsUsbHint : NeedsDesktopAppHint;
-
-    /// <summary>The title over <see cref="NeedsUsbForSdCardHint"/> in the desktop pane.</summary>
-    public string NeedsUsbForSdCardTitle => SelectedDevice is DemoDevice ? "NO SD CARD" : "CONNECT BY USB";
-
-    internal const string DemoHasNoCardHint =
-        "The demo board has no SD card. A Nyquist can log to its card with no computer connected.";
+    public string NeedsUsbForSdCardHint => CanUseUsb ? NeedsUsbHint : NeedsDesktopAppHint;
 
     internal const string NoDeviceUsbHint =
         "Connect a DAQiFi over WiFi or a USB-C cable to see the log files on its SD card.";
@@ -918,8 +910,6 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasFiles));
         OnPropertyChanged(nameof(HasWifiRefreshPrompt));
         OnPropertyChanged(nameof(NeedsUsbForSdCard));
-        OnPropertyChanged(nameof(NeedsUsbForSdCardHint));
-        OnPropertyChanged(nameof(NeedsUsbForSdCardTitle));
         OnPropertyChanged(nameof(ConnectionTypeMessage));
         // SdCardStatusLine is now gated on CanAccessSdCard too, so re-raise it when the gate
         // flips (on close via the state reset below it also re-raises through SdCardState;

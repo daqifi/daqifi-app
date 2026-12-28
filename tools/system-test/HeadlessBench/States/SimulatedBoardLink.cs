@@ -13,7 +13,7 @@ internal static partial class HeadlessBench
 
     private static void RunSimulatedBoardRow(Window main, DaqifiViewModel shell)
     {
-        new Thread(() => BoardCommand.Run(BoardPort.ToString(), [])) { IsBackground = true, Name = "simulated boards" }.Start();
+        new Thread(() => SimulatedBoard.Run(BoardPort.ToString(), [])) { IsBackground = true, Name = "simulated boards" }.Start();
         PumpFor(TimeSpan.FromSeconds(1));
         try
         {
@@ -43,7 +43,7 @@ internal static partial class HeadlessBench
     /// <summary>A live preview of the first three inputs of the simulated board, for a row that needs moving signals.</summary>
     private static void StartSimulatedInputs(DaqifiViewModel shell)
     {
-        new Thread(() => BoardCommand.Run(BoardPort.ToString(), [])) { IsBackground = true, Name = "simulated boards" }.Start();
+        new Thread(() => SimulatedBoard.Run(BoardPort.ToString(), [])) { IsBackground = true, Name = "simulated boards" }.Start();
         PumpFor(TimeSpan.FromSeconds(1));
         var device = ConnectSimulated(shell);
         using (var pane = new ChannelsPaneViewModel())

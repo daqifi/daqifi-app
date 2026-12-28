@@ -87,8 +87,8 @@ public class SplitPlotsTests
         var plotter = new PlotLogger();
         for (var i = 0; i < 20; i++)
         {
-            plotter.Log(Sample("AI0", 1 + i % 2, i, null));
-            plotter.Log(Sample("AI1", 20 + i % 5, i, "°C"));
+            plotter.Log(Sample("AI0", 1 + i % 2, i, isScaled: false));
+            plotter.Log(Sample("AI1", 20 + i % 5, i, isScaled: true));
         }
         plotter.DrainPendingSamples();
         foreach (var line in plotter.LoggedChannels.Values.Where(line => line.Title == "AI1")) { line.Plot = 2; }
@@ -98,7 +98,7 @@ public class SplitPlotsTests
         Draw();
 
         var axes = plotter.PlotModel.Axes.Where(PlotModelFactory.IsAnalogAxis).ToList();
-        Assert.Equal(["Analog (V)", "Analog (°C)"], axes.Select(axis => axis.Title));
+        Assert.Equal(["Analog (V)", "Analog"], axes.Select(axis => axis.Title));
 
         plotter.ZoomInYCommand.Execute(null);
         Draw();
@@ -107,16 +107,16 @@ public class SplitPlotsTests
 
     /// <summary>The first guess of the split button.</summary>
     [Theory]
-    [InlineData("V,V,V", "1,2,3")]
-    [InlineData("V,V,V,V,V,V", "1,2,3,4,4,4")]
-    [InlineData("V,°C,V,bar", "1,2,1,3")]
-    [InlineData("°C,°C", "1,2")]
-    public void The_button_spreads_the_channels(string units, string plots)
+    [InlineData("n,n,n", "1,2,3")]
+    [InlineData("n,n,n,n,n,n", "1,2,3,4,4,4")]
+    [InlineData("n,y,n,y", "1,2,1,3")]
+    [InlineData("y,y", "1,2")]
+    public void The_button_spreads_the_channels(string scaled, string plots)
     {
-        var channels = units.Split(',').Select((unit, i) =>
+        var channels = scaled.Split(',').Select((isScaled, i) =>
         {
             var channel = new FakeChannel($"AI{i}", "SN-1");
-            if (unit != "V") { channel.ScaleExpression = "x * 2"; channel.ScaledUnit = unit; channel.IsScalingActive = true; }
+            if (isScaled == "y") { channel.ScaleExpression = "x * 2"; channel.IsScalingActive = true; }
             return channel;
         }).ToList();
 
@@ -142,9 +142,9 @@ public class SplitPlotsTests
         return series;
     }
 
-    private static DataSample Sample(string name, double value, int at, string? unit) => new()
+    private static DataSample Sample(string name, double value, int at, bool isScaled) => new()
     {
         ChannelName = name, DeviceName = "Nyquist", DeviceSerialNo = "SN-1", Type = ChannelType.Analog, Color = "#FFD32F2F",
-        Value = value, IsScaled = unit is not null, ScaledUnit = unit, TimestampTicks = 638_000_000_000_000_000 + at * 100_000L,
+        Value = value, IsScaled = isScaled, TimestampTicks = 638_000_000_000_000_000 + at * 100_000L,
     };
 }

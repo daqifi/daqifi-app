@@ -34,8 +34,9 @@ public partial class DaqifiViewModel
     }
 
     /// <summary>
-    /// All channels on one plot, or on a first guess of several: one plot for each unit, or for each channel when all
-    /// have the same unit. The fourth plot takes the rest. The number in a legend row then moves its channel.
+    /// All channels on one plot, or on a first guess of several: one plot for the volts and one for each scaled
+    /// channel, or one for each channel when none is scaled.
+    /// The fourth plot takes the rest. The number in a legend row then moves its channel.
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanSplitPlots))]
     private void ToggleSplitPlots()
@@ -52,12 +53,14 @@ public partial class DaqifiViewModel
 
     internal static void SpreadOverPlots(IReadOnlyList<IChannel> channels)
     {
-        static string UnitOf(IChannel channel) => channel.AppliesScaling ? channel.ScaledUnit : RecordedChannel.VOLTS;
-        var units = channels.Select(UnitOf).Distinct().ToList();
+        // Volts share the first plot. Each scaled channel can have a unit of its own, and the app does not know it.
+        var volts = channels.Where(channel => !channel.AppliesScaling).ToList();
+        if (volts.Count < channels.Count) { channels = [.. volts, .. channels.Where(channel => channel.AppliesScaling)]; }
+        else { volts = []; }
         for (var i = 0; i < channels.Count; i++)
         {
             // Plot clamps, so the fifth and later ones are on the last plot.
-            channels[i].Plot = 1 + (units.Count > 1 ? units.IndexOf(UnitOf(channels[i])) : i);
+            channels[i].Plot = i < volts.Count ? 1 : 1 + i - Math.Max(volts.Count - 1, 0);
         }
     }
 

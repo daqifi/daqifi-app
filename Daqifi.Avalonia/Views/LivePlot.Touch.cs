@@ -461,9 +461,9 @@ public sealed partial class LivePlot
             return " " + ChannelValueFormatter.Format(index < 0 ? null : _samples[si][index], isAnalog: false, isScaled: false);
         }
         if (count == 0) { return " waiting…"; }
-        if (!HasCursor) { return FormatReading(_samples[si][count - 1], _latestIsScaled[si], CultureInfo.CurrentCulture, SampleDecimals(si, count - 1), Series[si].ScaledUnit); }
+        if (!HasCursor) { return FormatReading(_samples[si][count - 1], _latestIsScaled[si], CultureInfo.CurrentCulture, SampleDecimals(si, count - 1)); }
         var at = CursorIndex(si);
-        return at < 0 ? " —" : FormatReading(_samples[si][at], SampleIsScaled(si, at), CultureInfo.CurrentCulture, SampleDecimals(si, at), Series[si].ScaledUnit);
+        return at < 0 ? " —" : FormatReading(_samples[si][at], SampleIsScaled(si, at), CultureInfo.CurrentCulture, SampleDecimals(si, at));
     }
 
     /// <summary>

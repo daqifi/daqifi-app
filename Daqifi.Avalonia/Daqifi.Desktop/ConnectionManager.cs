@@ -1,4 +1,3 @@
-using Daqifi.Demo;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using System.Net;
@@ -648,8 +647,8 @@ public partial class ConnectionManager : ObservableObject
 
     /// <summary>
     /// Remembers a WiFi device that has just connected, so the next WiFi scan also asks its address
-    /// by unicast and finds it on a network that drops broadcast (issue #837). A USB device, the demo
-    /// board, or a WiFi device without a serial number or an IP address, is not remembered.
+    /// by unicast and finds it on a network that drops broadcast (issue #837). A USB device, or a
+    /// WiFi device without a serial number or an IP address, is not remembered.
     /// </summary>
     /// <remarks>
     /// Best effort: a failure here is logged and the connect goes on.
@@ -662,7 +661,6 @@ public partial class ConnectionManager : ObservableObject
         {
             if (settings is null
                 || device is not DaqifiStreamingDevice wifi
-                || device is DemoDevice
                 || string.IsNullOrWhiteSpace(wifi.DeviceSerialNo)
                 || !IPAddress.TryParse(wifi.IpAddress, out _))
             {
@@ -908,7 +906,6 @@ public partial class ConnectionManager : ObservableObject
     {
         channel.Name = settings.Name;
         channel.ScaleExpression = settings.ScaleExpression ?? string.Empty;
-        channel.ScaledUnit = settings.ScaledUnit ?? string.Empty;
         channel.Plot = settings.Plot;
         channel.IsScalingActive = settings.IsScalingActive;
         channel.ChannelColorBrush = settings.Color is not null && Color.TryParse(settings.Color, out var color)
@@ -960,8 +957,7 @@ public partial class ConnectionManager : ObservableObject
         }
 
         var expression = string.IsNullOrEmpty(channel.ScaleExpression) ? null : channel.ScaleExpression;
-        return new ChannelUserSettings(channel.Name, expression, channel.IsScalingActive, color,
-            string.IsNullOrEmpty(channel.ScaledUnit) ? null : channel.ScaledUnit, channel.Plot);
+        return new ChannelUserSettings(channel.Name, expression, channel.IsScalingActive, color, channel.Plot);
     }
 
     /// <summary>
@@ -972,7 +968,7 @@ public partial class ConnectionManager : ObservableObject
     {
         if (sender is not IChannel channel
             || e.PropertyName is not (nameof(IChannel.Name) or nameof(IChannel.ScaleExpression)
-                or nameof(IChannel.IsScalingActive) or nameof(IChannel.ScaledUnit) or nameof(IChannel.Plot) or nameof(IChannel.ChannelColorBrush)))
+                or nameof(IChannel.IsScalingActive) or nameof(IChannel.Plot) or nameof(IChannel.ChannelColorBrush)))
         {
             return;
         }

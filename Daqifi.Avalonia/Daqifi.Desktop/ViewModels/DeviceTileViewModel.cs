@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
-using Daqifi.Demo;
 using Daqifi.Desktop.Device;
 using static Daqifi.Core.Device.DeviceTypeExtensions;
 using Avalonia.Media;
@@ -56,14 +55,10 @@ public sealed class DeviceTileViewModel : ObservableObject, IDisposable
     /// (issue #1150). "IDENTIFIER" did not say what the value is.
     /// </summary>
     // Downstream-only: no upstream counterpart.
-    public string IdentifierLabel => IsDemo ? "SOURCE" : IsUsb ? "PORT" : "ADDRESS";
+    public string IdentifierLabel => IsUsb ? "PORT" : "ADDRESS";
 
-    /// <summary>Whether this is the demo board of the app, which has no network settings and no firmware.</summary>
-    // Downstream-only: no upstream counterpart.
-    public bool IsDemo => Device is DemoDevice;
-
-    /// <summary>"USB", "WIFI" or "DEMO" label for the connection chip.</summary>
-    public string ConnectionLabel => IsDemo ? "DEMO" : Device.ConnectionType == ConnectionType.Usb ? "USB" : "WIFI";
+    /// <summary>"USB" or "WIFI" label for the connection chip.</summary>
+    public string ConnectionLabel => Device.ConnectionType == ConnectionType.Usb ? "USB" : "WIFI";
 
     /// <summary>Whether the device is on a USB connection.</summary>
     public bool IsUsb => Device.ConnectionType == ConnectionType.Usb;

@@ -6,30 +6,25 @@ using System.Text;
 using Daqifi.Core.Communication.Messages;
 using Google.Protobuf;
 
-namespace Daqifi.Demo;
-
 /// <summary>
-/// A Nyquist 1 in software, on a TCP port of this computer. The app connects to it as to a board on WiFi, so it uses
-/// its real link and its real decoding with known signals. Only this computer can reach the port. The demo board of
-/// the app is one (<see cref="DemoBoard"/>), and so is <c>--board</c> of HeadlessBench.
+/// <c>--board &lt;port&gt;</c>: a Nyquist 1 in software, on a TCP port of this computer. The real app connects to it
+/// with "connect by IP" and address 127.0.0.1, also from the iOS simulator. An Android device needs
+/// <c>adb reverse tcp:9760 tcp:9760</c>. So the app that people get can be tried with its real link, its real
+/// decoding and known signals, and without a board. Only this computer can reach the port.
 /// </summary>
 /// <remarks>
-/// It answers what the app asks at a connect, and it streams. It has no SD card and no settings. The analog inputs are
-/// <see cref="DemoSignals.Volts"/>. The digital lines are <see cref="DemoSignals.IsHigh"/>, and a line that the app
-/// drives reads back what the app wrote.
+/// It answers what the app asks at a connect, and it streams. It has no SD card, no settings and no capability
+/// document, so the app waits 3 seconds for that document at a connect and at a start. AI0 to AI3 are the signals of
+/// <see cref="HeadlessBench.LookValue"/>, AI4 is at 3 V for 1 second in each 10 seconds and at 1 V in the others, and
+/// each one after that is a sine with a frequency of its number in Hz.
 /// </remarks>
-public static class SimulatedBoard
+internal static class SimulatedBoard
 {
     /// <summary>What the board does. The next start of the stream uses it.</summary>
     /// <param name="IsScanLate">The scanned inputs have the value of the scan before, as the firmware reads them.</param>
     /// <param name="SameHz">All the inputs have one sine of this frequency, 1 V high around 2.5 V. Null: each has its own signal.</param>
     /// <param name="LostPercent">How many frames never come, each one by chance and alone, as on a weak WiFi link.</param>
-    /// <param name="IsDemo">It has the name of the demo board, and it describes itself in a capability document. Without
-    /// that document the app waits 3 seconds for it at a connect and at a start.</param>
-    public sealed record Behaviour(bool IsScanLate = false, double? SameHz = null, double LostPercent = 0, bool IsDemo = false);
-
-    /// <summary>The highest rate of the demo board. The computer or the phone makes the samples and draws them too.</summary>
-    public const int DemoMaximumHz = 1000;
+    internal sealed record Behaviour(bool IsScanLate = false, double? SameHz = null, double LostPercent = 0);
 
     private const uint ClockHz = 50_000_000;
     private const int Channels = 16;
@@ -46,8 +41,31 @@ public static class SimulatedBoard
     /// <summary>From one scanned input to the next one: 116 steps of 119 ns.</summary>
     private const double EachScanSeconds = 13.810e-6;
 
+    public static int Run(string port, string[] options)
+    {
+        if (!int.TryParse(port, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number is < 1 or > 65535)
+        {
+            Console.WriteLine("--board needs a TCP port, for example 9760");
+            return 2;
+        }
+
+        if (Read(options) is not { } behaviour) { return 2; }
+
+        using var listener = new TcpListener(IPAddress.Loopback, number);
+        try { listener.Start(); }
+        catch (SocketException ex)
+        {
+            Console.WriteLine($"cannot use port {number}: {ex.Message}");
+            return 2;
+        }
+
+        Console.WriteLine($"a simulated board is at 127.0.0.1:{number}. Ctrl+C stops it.");
+        Serve(listener, () => behaviour, Console.WriteLine);
+        return 0;
+    }
+
     /// <summary>Waits for one app after another. It ends when <paramref name="listener"/> stops.</summary>
-    public static void Serve(TcpListener listener, Func<Behaviour> behaviour, Action<string> log)
+    internal static void Serve(TcpListener listener, Func<Behaviour> behaviour, Action<string> log)
     {
         while (true)
         {
@@ -64,6 +82,31 @@ public static class SimulatedBoard
         }
     }
 
+    private static Behaviour? Read(string[] options)
+    {
+        var behaviour = new Behaviour();
+        for (var i = 0; i < options.Length; i++)
+        {
+            switch (options[i])
+            {
+                case "--scan-late": behaviour = behaviour with { IsScanLate = true }; break;
+                case "--same" when TryNumber(options, ++i, out var hz) && hz > 0: behaviour = behaviour with { SameHz = hz }; break;
+                case "--lose" when TryNumber(options, ++i, out var percent) && percent is >= 0 and <= 100: behaviour = behaviour with { LostPercent = percent }; break;
+                default:
+                    Console.WriteLine("after the port, --board knows: --scan-late, --same <Hz>, --lose <percent>");
+                    return null;
+            }
+        }
+
+        return behaviour;
+    }
+
+    private static bool TryNumber(string[] options, int index, out double number)
+    {
+        number = 0;
+        return index < options.Length && double.TryParse(options[index], NumberStyles.Float, CultureInfo.InvariantCulture, out number);
+    }
+
     /// <summary>The moment that the value of <paramref name="channel"/> in the frame of <paramref name="tick"/> is from.</summary>
     private static double MeasuredAt(int channel, long tick, int rate, uint enabled, bool isScanLate)
     {
@@ -78,9 +121,7 @@ public static class SimulatedBoard
     private sealed class Link(NetworkStream stream, Func<Behaviour> behaviour, Action<string> log) : IDisposable
     {
         private readonly Lock _sending = new();
-        private readonly uint[] _written = new uint[2];
         private volatile uint _enabled;
-        private volatile bool _hasDigital;
         private CancellationTokenSource? _run;
 
         public void Serve()
@@ -110,7 +151,7 @@ public static class SimulatedBoard
             {
                 case "SYSTEM:ERROR?": Send("0,\"No error\"\r\n"u8.ToArray()); break;
                 case "SYSTEM:ERROR:COUNT?": Send("0\r\n"u8.ToArray()); break;
-                case "SYSTEM:SYSINFOPB?": Send(Framed(Status(behaviour().IsDemo))); break;
+                case "SYSTEM:SYSINFOPB?": Send(Framed(Status())); break;
                 // The app asks these before a start: does the board stream, and to which link? 1 is WiFi, as this link is.
                 case "SYSTEM:STREAMDATA?" or "SYSTEM:STREAM:DATA?": Send(_run is null ? "0\r\n"u8.ToArray() : "1\r\n"u8.ToArray()); break;
                 // Then it asks if the board is on. With no answer, the start waits, and the next one is refused.
@@ -121,44 +162,9 @@ public static class SimulatedBoard
                     break;
                 case "SYSTEM:STREAM:INTERFACE?": Send("1\r\n"u8.ToArray()); break;
                 case "ENABLE:VOLTAGE:DC" when parts.Length == 2 && uint.TryParse(parts[1], out var mask): _enabled = mask; break;
-                case "DIO:PORT:ENABLE" when parts.Length == 2: _hasDigital = parts[1] == "1"; break;
-                case "DIO:PORT:DIRECTION" when TryPin(parts, out var pin, out var isOutput): Write(0, pin, isOutput); break;
-                case "DIO:PORT:STATE" when TryPin(parts, out var pin, out var isHigh): Write(1, pin, isHigh); break;
-                case "PWM:CHANNEL:ENABLE?" when behaviour().IsDemo: Send("0\r\n"u8.ToArray()); break;
-                case "CONFIGURE:CAPABILITIES:APIVERSION?" when behaviour().IsDemo: Send("2\r\n"u8.ToArray()); break;
-                case "CONFIGURE:CAPABILITIES:JSON?" when behaviour().IsDemo: Send(Encoding.ASCII.GetBytes(Capabilities() + "\r\n")); break;
-                case "SYSTEM:STREAM:START?" when behaviour().IsDemo: Send("100\r\n"u8.ToArray()); break;
                 case "SYSTEM:STARTSTREAMDATA" when parts.Length == 2 && int.TryParse(parts[1], out var rate) && rate > 0: Start(rate); break;
                 case "SYSTEM:STOPSTREAMDATA": Stop(); break;
             }
-        }
-
-        /// <summary>Reads "3,1": the line and what it gets.</summary>
-        private static bool TryPin(string[] parts, out int pin, out bool isOn)
-        {
-            (pin, isOn) = (0, false);
-            if (parts.Length != 2 || parts[1].Split(',') is not [var line, var value]) { return false; }
-            isOn = value.Trim() == "1";
-            return int.TryParse(line, NumberStyles.None, CultureInfo.InvariantCulture, out pin) && pin < Channels;
-        }
-
-        /// <summary>Row 0 has a bit for each line that the app drives, and row 1 has the level that it gave it.</summary>
-        private void Write(int row, int pin, bool isOn)
-        {
-            if (isOn) { Interlocked.Or(ref _written[row], 1u << pin); }
-            else { Interlocked.And(ref _written[row], ~(1u << pin)); }
-        }
-
-        private ByteString Lines(double seconds)
-        {
-            var (driven, levels) = (Volatile.Read(ref _written[0]), Volatile.Read(ref _written[1]));
-            var lines = levels & driven;
-            for (var pin = 0; pin < Channels; pin++)
-            {
-                if ((driven >> pin & 1) == 0 && DemoSignals.IsHigh(pin, seconds)) { lines |= 1u << pin; }
-            }
-
-            return ByteString.CopyFrom((byte)lines, (byte)(lines >> 8));
         }
 
         private void Start(int rate)
@@ -195,10 +201,9 @@ public static class SimulatedBoard
                         for (var channel = 0; channel < Channels; channel++)
                         {
                             if ((enabled >> channel & 1) == 0) { continue; }
-                            frame.AnalogInData.Add(Counts(channel, MeasuredAt(channel, sent, rate, enabled, how.IsScanLate), how));
+                            frame.AnalogInData.Add(Counts(channel, MeasuredAt(channel, sent, rate, enabled, how.IsScanLate), how.SameHz));
                         }
 
-                        if (_hasDigital) { frame.DigitalData = Lines(sent / (double)rate); }
                         frame.WriteDelimitedTo(frames);
                     }
 
@@ -218,26 +223,25 @@ public static class SimulatedBoard
         }
     }
 
-    private static int Counts(int channel, double seconds, Behaviour behaviour)
+    private static int Counts(int channel, double seconds, double? sameHz)
     {
         var volts = channel switch
         {
-            _ when behaviour.SameHz is { } hz => 2.5 + Math.Sin(2 * Math.PI * hz * seconds),
-            _ when behaviour.IsDemo => DemoSignals.DemoVolts(channel, seconds),
-            _ => DemoSignals.Volts(channel, seconds),
+            _ when sameHz is { } hz => 2.5 + Math.Sin(2 * Math.PI * hz * seconds),
+            < 4 => HeadlessBench.LookValue(channel, seconds),
+            4 => seconds % 10 < 1 ? 3 : 1,
+            _ => 2.5 + Math.Sin(2 * Math.PI * channel * seconds),
         };
         return (int)Math.Clamp(Math.Round(volts / Range * Steps), 0, Steps);
     }
 
-    private static DaqifiOutMessage Status(bool isDemo)
+    private static DaqifiOutMessage Status()
     {
         var status = new DaqifiOutMessage
         {
             DevicePn = "Nq1",
-            // With this version the app does not look for an SD card over WiFi, and this board has none.
             DeviceFwRev = "3.9.1",
-            DeviceSn = isDemo ? DemoBoard.Serial : 1,
-            FriendlyDeviceName = isDemo ? DemoBoard.Name : "",
+            DeviceSn = 1,
             TimestampFreq = ClockHz,
             AnalogInPortNum = Channels,
             AnalogInRes = Steps,
@@ -255,15 +259,5 @@ public static class SimulatedBoard
         using var bytes = new MemoryStream();
         message.WriteDelimitedTo(bytes);
         return bytes.ToArray();
-    }
-
-    /// <summary>The parts of the capability document of a Nyquist 1 that the app reads.</summary>
-    private static string Capabilities()
-    {
-        var inputs = Enumerable.Range(0, Channels).Select(id =>
-            $$"""{"id":{{id}},"kind":"analog-input","signal_type":"voltage","unit":"V","resolution_bits":12,"simultaneous":false,"differential":false,"ranges":[{"min":0,"max":5}]}""");
-        var lines = Enumerable.Range(0, Channels).Select(id =>
-            $$$"""{"id":{{{id}}},"kind":"digital-io","features":{"input":true,"output":true}}""");
-        return $$$"""{"schema_version":2,"channels":[{{{string.Join(',', inputs.Concat(lines))}}}],"streaming":{"encodings":["pb"],"transports":["wifi"],"sample_rate_range_hz":{"min":1,"max":{{{DemoMaximumHz}}}},"current_max_rate_hz":{{{DemoMaximumHz}}}},"storage":{"sd_supported":false}}""";
     }
 }

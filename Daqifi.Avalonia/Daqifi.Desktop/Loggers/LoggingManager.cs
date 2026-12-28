@@ -556,8 +556,7 @@ public partial class LoggingManager : ObservableObject
     private Dictionary<IChannel, RecordedChannel> ChannelsForNewSession() =>
         NamesForNewSession().ToDictionary(
             entry => entry.Key,
-            entry => new RecordedChannel(entry.Value, entry.Key.PhysicalName, entry.Key.AppliesScaling,
-                entry.Key is { IsAnalog: true, AppliesScaling: true, ScaledUnit: { Length: > 0 } unit } ? unit : null),
+            entry => new RecordedChannel(entry.Value, entry.Key.PhysicalName, entry.Key.AppliesScaling),
             (IEqualityComparer<IChannel>)ReferenceEqualityComparer.Instance);
 
     /// <summary>Whether two channel lists have the same channels and say the same of each.</summary>
