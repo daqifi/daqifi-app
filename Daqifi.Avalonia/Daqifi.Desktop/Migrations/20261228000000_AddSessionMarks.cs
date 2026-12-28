@@ -1,4 +1,3 @@
-// Downstream addition — no upstream counterpart, so no `// @port:` marker.
 
 using Microsoft.EntityFrameworkCore.Migrations;
 
