@@ -130,6 +130,7 @@ def submit(commit: bool = True, assets: dict | None = None, version: str = "4.1.
     base = f"{root}/windows"
     server.state = {"calls": [], "downloads": 0, "polls": 0, "put": None, "ongoing": "", "busy_once": False,
                     "refuse": "", "redirect": False, "listing": LISTING, "during_wait": lambda state: None,
+                    "approve": lambda b: [package(b, "x64"), package(b, "arm64")],
                     "packages": [package(base, "x64"), package(base, "arm64")], **changes}
     if callable(server.state["packages"]):
         server.state["packages"] = server.state["packages"](base)
@@ -137,7 +138,7 @@ def submit(commit: bool = True, assets: dict | None = None, version: str = "4.1.
     error = ""
     try:
         with mock.patch.object(ms, "DOWNLOADS", base), contextlib.redirect_stdout(io.StringIO()):
-            ms.submit(ms.Store(root, root, ms.PRODUCT_ID, ENV), version, assets or release(), commit, reviewed(base),
+            ms.submit(ms.Store(root, root, ms.PRODUCT_ID, ENV), version, assets or release(), commit, reviewed(server.state["approve"](base)),
                       download_minutes=0.1, validation_minutes=0.1, pause=0.01)
     except ms.StoreError as caught:
         error = str(caught)
@@ -147,11 +148,11 @@ def submit(commit: bool = True, assets: dict | None = None, version: str = "4.1.
     return server.state, error
 
 
-def reviewed(base: str) -> str:
+def reviewed(packages: list[dict]) -> str:
     """The fingerprint of the draft that a person approved, taken from an older version."""
     store = mock.Mock()
     store.call.return_value = LISTING
-    return ms.fingerprint(store, [package(base, "x64"), package(base, "arm64")], "4.0.2")
+    return ms.fingerprint(store, packages, "4.0.2")
 
 
 def writes(state: dict) -> list[str]:
@@ -181,6 +182,10 @@ for name, arguments, words in [
     ("a listing that nobody reviewed", {"listing": {"listings": []}}, "fingerprint"),
     ("an installer parameter that nobody reviewed",
      {"packages": lambda b: [{**package(b, "x64"), "installerParameters": "/qn ALLUSERS=1"}, package(b, "arm64")]},
+     "fingerprint"),
+    ("a setting that names the new version",
+     {"packages": lambda b: [{**package(b, "x64"), "installerParameters": "/qn V=4.1.1"}, package(b, "arm64")],
+      "approve": lambda b: [{**package(b, "x64"), "installerParameters": "/qn V=4.0.2"}, package(b, "arm64")]},
      "fingerprint"),
     ("a missing architecture", {"packages": lambda b: [package(b, "x64")]}, "expected"),
     ("a package URL of another form",
