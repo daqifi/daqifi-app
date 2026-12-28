@@ -100,8 +100,12 @@ internal sealed class StreamStallWatch
         TimeSpan.FromTicks(Math.Max(MinimumLostAfter.Ticks, 2 * WarnAfter(rateHz).Ticks));
 
     /// <summary>The warning text, for example "No data from Nq1 E898 for 8 s. Check the WiFi connection."</summary>
-    public static string Describe(string deviceLabel, ConnectionType connectionType, TimeSpan silentFor) =>
-        $"No data from {deviceLabel} for {Seconds(silentFor)} s. {NextStep(connectionType)}";
+    /// <param name="deviceLabel">The name of the device.</param>
+    /// <param name="connectionType">Its link, for what to check.</param>
+    /// <param name="silentFor">How long no data came.</param>
+    /// <param name="taken">From <see cref="TakenStreamCheck"/>: the link is good, and another program has the stream.</param>
+    public static string Describe(string deviceLabel, ConnectionType connectionType, TimeSpan silentFor, bool taken = false) =>
+        $"No data from {deviceLabel} for {Seconds(silentFor)} s. {(taken ? TakenNextStep : NextStep(connectionType) + OrTaken(connectionType))}";
 
     /// <summary>
     /// The warning without the device name, for example "No data for 8 s. Check the WiFi
@@ -117,6 +121,16 @@ internal sealed class StreamStallWatch
     /// </summary>
     public static string DescribeNoFirstFrame(string deviceLabel, ConnectionType connectionType) =>
         $"Waiting for the first data from {deviceLabel}. {NextStep(connectionType)}";
+
+    /// <summary>First there: a STOP here ends the stream of the other program too.</summary>
+    private const string TakenNextStep =
+        "Another program took the stream of the device. Stop it in that program, then press STOP and START here.";
+
+    /// <summary>
+    /// The other usual cause over USB (#1645). The app asks the board about it only at <see cref="LostAfter"/>.
+    /// </summary>
+    private static string OrTaken(ConnectionType connectionType) =>
+        connectionType == ConnectionType.Usb ? " If another program uses the device, stop it there." : "";
 
     private static string Seconds(TimeSpan silentFor) =>
         ((int)silentFor.TotalSeconds).ToString(CultureInfo.CurrentCulture);

@@ -34,15 +34,8 @@
 	     no runtime prompt and no Play declaration form. -->
 	<uses-permission android:name="android.permission.WAKE_LOCK" />
 
-	<!-- EXPERIMENTAL phone->DAQiFi USB (OTG) host path (docs/mobile-usb-feasibility.md).
-	     Additive + isolated: does not affect the WiFi/TCP path. required="false" so the
-	     app still installs on phones without USB-host/OTG. Manual enumeration via
-	     UsbManager.DeviceList + RequestPermission (UsbDeviceConnector) needs only this
-	     capability. The auto-launch USB_DEVICE_ATTACHED intent-filter is deliberately
-	     deferred to the on-device session — it belongs on MainActivity as an
-	     [IntentFilter]/[MetaData] attribute (toolchain-safe) once the USB UI is wired, NOT
-	     hand-declared here by MainActivity's mangled Java name (which drifts on SDK bumps
-	     and would break the launcher). device_filter.xml is kept ready for that step. -->
+	<!-- USB (OTG) to a board: docs/usb-on-android.md. required="false" so that the app also
+	     installs on phones without a USB host. -->
 	<uses-feature android:name="android.hardware.usb.host" android:required="false" />
 	<application android:label="DAQiFi" android:icon="@mipmap/ic_launcher" />
 </manifest>

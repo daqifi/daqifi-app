@@ -1182,13 +1182,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             "Tap Connect to reconnect.");
     }
 
-    // Experimental USB (OTG) connect. The affordance is shown only on a platform
-    // that registered a USB-host connector (Android). Tapping enumerates the
-    // attached DAQiFi, connects it over USB-CDC, and registers it with
-    // ConnectionManager — which lights up SD offload in the Storage pane. Live
-    // USB streaming in this tab additionally needs _connected generalized off the
-    // WiFi device type; SD offload needs only the registration. See
-    // docs/mobile-usb-feasibility.md.
+    // USB (OTG) connect. The button shows only on a platform that registered a USB-host
+    // connector (Android). See docs/usb-on-android.md.
     //
     // A get-only read of a mutable static is a one-shot value to a one-way binding: Avalonia
     // reads it when the DataContext is assigned and never again unless PropertyChanged names

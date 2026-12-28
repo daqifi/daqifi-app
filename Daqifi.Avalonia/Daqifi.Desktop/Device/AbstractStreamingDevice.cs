@@ -1955,6 +1955,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             OnPropertyChanged(nameof(IsStreaming));
             OnPropertyChanged(nameof(RunningStreamingFrequency));
         }
+        catch (SdCardLogStartRefusedException ex) when (MayRetrySdCardLog)
+        {
+            if (SaysThatCardIsNotReadable()) { throw new SdCardNotReadableException(ex); }
+
+            throw;
+        }
         catch (Exception ex) when (ex is not DeviceBusyException and not SdCardLogStartRefusedException)
         {
             // A busy device is an ordinary condition, not a defect: the caller reports and logs
@@ -1968,6 +1974,38 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         finally
         {
             IsRetryingSdCardLog = false;
+        }
+    }
+
+    /// <summary>
+    /// After a refused start of a log: whether the device's own log says that it could not read an SD card (#1653).
+    /// The refusal itself gives no reason. Never throws: without an answer, the user gets the general text.
+    /// </summary>
+    /// <remarks>The read empties the log of the device, so its entries about the card go to the log of the app.</remarks>
+    private bool SaysThatCardIsNotReadable()
+    {
+        if (CoreDeviceForSd is not { IsConnected: true } coreDevice) { return false; }
+
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(_connectionEnd.Token);
+            limit.CancelAfter(BoardQuestionLimit);
+            var token = limit.Token;
+            // Task.Run for the same reason as in StartLogInCore.
+            var deviceLog = Task.Run(() => coreDevice.DrainSystemLogAsync(token)).GetAwaiter().GetResult()
+                .Select(entry => entry.Message).ToList();
+            var aboutCard = deviceLog.Where(entry => entry.StartsWith("[SD]", StringComparison.Ordinal)).TakeLast(5).ToList();
+            if (aboutCard.Count > 0)
+            {
+                AppLogger.Information($"DAQiFi device {DisplayIdentifier} says about its SD card: {string.Join(" | ", aboutCard)}");
+            }
+
+            return SdCardNotReadableException.IsReasonIn(deviceLog);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Information($"DAQiFi device {DisplayIdentifier} did not say why it refused the SD card log: {ex.Message}");
+            return false;
         }
     }
 
@@ -2303,7 +2341,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                 // (daqifi-core#1185); the bare name alone is "File name not found" for a file in
                 // P001/ (#1085), and is ambiguous when two folders hold it.
                 RelativePath = file.RelativePath,
-                CreatedDate = file.CreatedDate ?? DateTime.MinValue,
+                // Core reads no time from the name of a later part of a recording (#1638).
+                CreatedDate = file.CreatedDate ?? SdCardLogPart.Of(file.FileName)?.RecordingStart ?? DateTime.MinValue,
                 // Carried through, not dropped: a zero-byte log is the one file on a card that
                 // cannot import, and without the size the list gave no sign of which one that was
                 // (issue #521). Core's null (no size token in the listing entry) stays null rather

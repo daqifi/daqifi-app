@@ -135,8 +135,7 @@ Only a repository admin can push the tag (see "Protect the `release` environment
 
 A change of `DaqifiAppVersion` also changes the parity captures that show the version: the settings
 drawer on the desktop and some phone screens. The macOS check of that pull request fails until they
-are recorded again. [`tools/parity-audit/README.md`](../tools/parity-audit/README.md) says how, and
-its notes on #757 and #766 show it for two version changes.
+are recorded again: [how](../tools/parity-audit/README.md#record-a-changed-picture).
 
 ### 1a. Record the start profile of the Android app again, if it is old
 
@@ -155,10 +154,10 @@ answers. Then read the line of the first frame:
 adb logcat -d -s DOTNET | grep "first frame"
 ```
 
-The end of the line says `(725 methods compiled)` with the present profile. Record the profile again
+The end of the line says `(594 methods compiled)` with the present profile. Record the profile again
 when the number is above 1,500: the start is then about 0.15 s slower. Without a profile it is about
 9,000. A new version of Avalonia or .NET, or much new code on the first screen, makes the number go up.
-The number was the same in five starts (725 or 726), so one start is sufficient. The start time is not:
+The number was the same in five starts (594 or 595), so one start is sufficient. The start time is not:
 it changes with the phone and its temperature.
 
 The line does not show the pages after the first screen. After a large change of the connection, the

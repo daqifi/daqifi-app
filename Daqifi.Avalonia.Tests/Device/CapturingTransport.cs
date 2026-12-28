@@ -45,6 +45,9 @@ internal sealed class CapturingTransport : IStreamTransport
     /// <inheritdoc cref="CapturingStream.RefusedStarts"/>
     public int RefusedStarts { set => _stream.RefusedStarts = value; }
 
+    /// <inheritdoc cref="CapturingStream.DeviceLog"/>
+    public string? DeviceLog { set => _stream.DeviceLog = value; }
+
     public bool IsConnected { get; private set; }
 
     public string ConnectionInfo => "capturing-transport";
@@ -142,6 +145,7 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
     private static readonly byte[] IdentityQuery = Command(ScpiMessageProducer.GetDeviceIdentity.Data);
     private static readonly byte[] StreamQuery = Command("SYSTem:StreamData?");
     private static readonly byte[] PowerQuery = Command("SYSTem:POWer:STATe?");
+    private static readonly byte[] LogQuery = Command(ScpiMessageProducer.GetSystemLog.Data);
     private static readonly byte[] BridgeRequest = Command(ScpiMessageProducer.SetLanFirmwareUpdateMode.Data);
     private static readonly byte[] LanApply = Command(ScpiMessageProducer.ApplyNetworkLan.Data);
     private static readonly byte[] BridgeExit = Command(ScpiMessageProducer.SetUsbTransparencyMode(false).Data);
@@ -180,6 +184,9 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
 
     /// <summary>How many more starts the board refuses, with <c>-200</c> in its error queue.</summary>
     public int RefusedStarts { private get; set; }
+
+    /// <summary>What the board answers to <c>SYSTem:LOG?</c>, one entry on a line. Null: no answer.</summary>
+    public string? DeviceLog { private get; set; }
 
     public string WrittenText
     {
@@ -287,6 +294,11 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
             {
                 Answer(_hasError ? "-200,\"Execution error\"\r\n"u8 : NoError);
                 _hasError = false;
+            }
+
+            if (DeviceLog != null && written.IndexOf(LogQuery) >= 0)
+            {
+                Answer(Encoding.ASCII.GetBytes(DeviceLog.ReplaceLineEndings("\r\n") + "\r\n"));
             }
 
             if (!_inBridge && ScriptedReplyTransport.IsConnectQuestion(Encoding.ASCII.GetString(written)))

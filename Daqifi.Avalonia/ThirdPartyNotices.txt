@@ -125,14 +125,6 @@ Packages: NCalcSync, NCalc.*
 
 ========================================
 
-Newtonsoft.Json
-License: MIT
-Copyright (c) 2007 James Newton-King
-https://github.com/JamesNK/Newtonsoft.Json
-Packages: Newtonsoft.Json
-
-========================================
-
 NLog
 License: BSD-3-Clause
 Copyright (c) 2004-2024 Jaroslaw Kowalski, Kim Christensen, Julian Verdurmen

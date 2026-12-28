@@ -15,20 +15,19 @@ public class SentryDsnChoiceTests
 
     [Fact]
     public void NormalRun_UsesTheBuiltInDsn() =>
-        Assert.Equal(BuiltIn, AppLogger.ChooseSentryDsn(null, null, testMode: false, BuiltIn));
+        Assert.Equal(BuiltIn, AppLogger.ChooseSentryDsn(null, testMode: false, BuiltIn));
 
     [Fact]
     public void TestModeRun_DoesNotUseTheBuiltInDsn() =>
-        Assert.Null(AppLogger.ChooseSentryDsn(null, null, testMode: true, BuiltIn));
+        Assert.Null(AppLogger.ChooseSentryDsn(null, testMode: true, BuiltIn));
 
     [Fact]
     public void TestModeRun_StillHonoursAnExplicitDsn()
     {
-        Assert.Equal(Explicit, AppLogger.ChooseSentryDsn(null, Explicit, testMode: true, BuiltIn));
-        Assert.Equal(Explicit, AppLogger.ChooseSentryDsn(Explicit, null, testMode: true, BuiltIn));
+        Assert.Equal(Explicit, AppLogger.ChooseSentryDsn(Explicit, testMode: true, BuiltIn));
     }
 
     [Fact]
-    public void ConfiguredValue_WinsOverTheEnvironment() =>
-        Assert.Equal("cfg", AppLogger.ChooseSentryDsn("cfg", Explicit, testMode: false, BuiltIn));
+    public void ExplicitDsn_WinsOverTheBuiltInOne() =>
+        Assert.Equal(Explicit, AppLogger.ChooseSentryDsn(Explicit, testMode: false, BuiltIn));
 }

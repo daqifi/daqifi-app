@@ -6,7 +6,6 @@
 using NLog;
 using NLog.Config;
 using NLog.Targets;
-using System.Configuration;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Reflection;
@@ -51,31 +50,8 @@ public class AppLogger : IAppLogger
     /// <summary>
     /// Finds the Sentry DSN from the first source that has one.
     /// </summary>
-    /// <remarks>
-    /// Upstream reads only <c>ConfigurationManager.AppSettings</c>, which is an App.config
-    /// mechanism. This repo has no App.config on any head, and Android cannot have one, so
-    /// that lookup returned nothing everywhere and Sentry was silently inert on desktop as
-    /// well as mobile — the package was referenced and the manifest carried its meta-data,
-    /// but <c>SentrySdk.Init</c> was never reached.
-    /// <para>
-    /// Order is deliberate: an explicit App.config or environment value should win over the
-    /// compiled-in default, so a developer or CI run can redirect events away from the
-    /// production project without editing the build.
-    /// </para>
-    /// </remarks>
     private static string? ResolveSentryDsn()
     {
-        string? configured = null;
-        try
-        {
-            configured = ConfigurationManager.AppSettings["SentryDsn"];
-        }
-        catch
-        {
-            // No App.config, or a platform where the provider cannot initialise at all.
-            // Not an error — it is the normal case on mobile.
-        }
-
         // Baked in at build time from the SentryDsn MSBuild property, so every head gets a
         // DSN without shipping a config file. Absent property -> no attribute -> disabled.
         var builtIn = typeof(AppLogger).Assembly
@@ -83,21 +59,20 @@ public class AppLogger : IAppLogger
             .FirstOrDefault(a => a.Key == "SentryDsn")?.Value;
 
         return ChooseSentryDsn(
-            configured, Environment.GetEnvironmentVariable("DAQIFI_SENTRY_DSN"), AppDataPaths.IsTestMode, builtIn);
+            Environment.GetEnvironmentVariable("DAQIFI_SENTRY_DSN"), AppDataPaths.IsTestMode, builtIn);
     }
 
     /// <summary>
-    /// App.config first, then <c>DAQIFI_SENTRY_DSN</c>, then the built-in default, except in
-    /// unattended test runs (<c>DAQIFI_TEST_MODE=1</c>: HeadlessBench, the parity capture).
+    /// <c>DAQIFI_SENTRY_DSN</c> first, then the built-in default, except in unattended test runs
+    /// (<c>DAQIFI_TEST_MODE=1</c>: HeadlessBench, the parity capture).
     /// </summary>
     /// <remarks>
     /// Those runs fail on purpose, and with the built-in default each run was reported to the
     /// production project as a new user's error. An explicit DSN still applies, for testing
     /// reporting itself.
     /// </remarks>
-    internal static string? ChooseSentryDsn(string? configured, string? fromEnvironment, bool testMode, string? builtIn)
+    internal static string? ChooseSentryDsn(string? fromEnvironment, bool testMode, string? builtIn)
     {
-        if (!string.IsNullOrWhiteSpace(configured)) { return configured; }
         if (!string.IsNullOrWhiteSpace(fromEnvironment)) { return fromEnvironment; }
         return testMode ? null : builtIn;
     }

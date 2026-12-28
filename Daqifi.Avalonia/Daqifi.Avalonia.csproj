@@ -13,8 +13,7 @@
 		     reads for the in-app version text and the Sentry release (#126). -->
 		<Version>$(DaqifiAppVersion)</Version>
 		<!-- Sentry DSN, baked into the shared assembly so every head reports crashes without
-		     shipping a config file (Android cannot have an App.config at all, which is why
-		     the upstream ConfigurationManager lookup left Sentry inert on every head here).
+		     shipping a config file.
 
 		     A DSN is not a secret: it is an ingest endpoint, embedded in every shipped client
 		     and extractable from any binary, which is why the Windows app likewise commits its
@@ -84,8 +83,11 @@
 		<PackageReference Include="OxyPlot.Core" Version="2.2.1" />
 		<!-- Same Material glyph set as MahApps.Metro.IconPacks.Material -->
 		<PackageReference Include="Optris.Icons.Avalonia.MaterialDesign" Version="12.2.1" />
-		<!-- Direct port of Microsoft.Xaml.Behaviors.Wpf -->
-		<PackageReference Include="Xaml.Behaviors.Avalonia" Version="12.2.0" />
+		<!-- Direct port of Microsoft.Xaml.Behaviors.Wpf. Only the parts that the views use: the
+		     package Xaml.Behaviors.Avalonia also brings drag and drop and more. -->
+		<PackageReference Include="Xaml.Behaviors.Interactions" Version="12.2.0" />
+		<PackageReference Include="Xaml.Behaviors.Interactions.Custom" Version="12.2.0" />
+		<PackageReference Include="Xaml.Behaviors.Interactivity" Version="12.2.0" />
 
 		<!-- Platform-neutral stack carried over from upstream Daqifi.Desktop + Daqifi.Desktop.Common -->
 		<PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
@@ -97,18 +99,15 @@
 			<PrivateAssets>all</PrivateAssets>
 			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
 		</PackageReference>
-		<PackageReference Include="Microsoft.Extensions.Http" Version="10.0.16" />
 		<PackageReference Include="NCalcSync" Version="7.7.0" />
-		<PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
 		<PackageReference Include="NLog" Version="6.2.2" />
 		<PackageReference Include="Sentry" Version="7.1.0" />
 		<!-- AppLogger reads this back via AssemblyMetadata at startup (see ResolveSentryDsn).
-		     Overridable per build: -p:SentryDsn= disables reporting entirely, and either an
-		     App.config entry or DAQIFI_SENTRY_DSN takes precedence at run time. -->
+		     Overridable per build: -p:SentryDsn= disables reporting entirely, and
+		     DAQIFI_SENTRY_DSN takes precedence at run time. -->
 		<AssemblyMetadata Include="SentryDsn" Value="$(SentryDsn)" Condition="'$(SentryDsn)' != ''" />
 		<!-- All-platform native SQLite bundle (upstream committed a win-x64 e_sqlite3.dll) -->
 		<PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
-		<PackageReference Include="System.Configuration.ConfigurationManager" Version="10.0.16" />
 		<!-- Desktop-only transport: serial (mobile is WiFi/TCP only, DIV-UI-003) -->
 		<PackageReference Include="System.IO.Ports" Version="11.0.1" />
 	</ItemGroup>

@@ -8,13 +8,8 @@ against the tree; every claim about a store's rules carries its source. Where a 
 settled from a primary source it is in [§9](#9-open-questions--verify-before-committing) as a
 question, not asserted here as a fact.
 
-**Status update, 2026-12-07.** §1, the State column of §4, §6 and the start of §7 show the state
-on that date. The other sections are the research of 2026-10-29. Their reasons still apply, but
-their "today" is that date. The tracker is #480.
-
-**Store update, 2026-12-11.** The §1 table and the note after it, the store rows of §4 (Windows,
-macOS, Linux, Android, iOS) and §6, the notes on steps 9, 11, 12 and 15 of §7, and the note on §9
-question 2 show the state on 2026-12-11. The rest of §1 and §6 still shows 2026-12-07.
+§1, the State column of §4, §6 and §7 show the state of December 2026. The other sections are the research
+of 2026-10-29. Their reasons still apply, but their "today" is that date. The tracker is #480.
 
 This is the channel strategy. It is **not** a restatement of #341, which decides how the desktop
 app *updates itself* once installed. The two are tightly coupled — [§3](#3-one-updater-per-channel-the-rule-that-keeps-channels-from-fighting)
@@ -25,7 +20,7 @@ version" are different questions and #341 only answers the second.
 
 ## 1. Where we actually are
 
-This is what exists in the tree and in the world on 2026-12-07 (the table: 2026-12-11).
+The state on 2026-12-11, with version 4.0.2. Every platform has a public channel.
 
 | Head | Packaging that exists | Signed? | Published anywhere? |
 |---|---|---|---|
@@ -35,25 +30,7 @@ This is what exists in the tree and in the world on 2026-12-07 (the table: 2026-
 | **Android** | Release `aab`, API 36, signing wired through `env:` indirection, `tools/play/build-release-aab.sh`, `tools/play/publish.py` | **Yes** — `daqifi-upload`, SHA-256 recorded in the csproj | **Google Play: 4.0.2 (versionCode 7) live in production** (sent for review 2026-12-04, live by 2026-12-08). |
 | **iOS** | Device builds. The App ID, provisioning profile and multicast entitlement exist (#109). | **Yes** | **App Store: 4.0.2 live since 2026-12-11** (approved, then released by hand). The developer line shows "TruuMe", not DAQiFi; the seller is `DAQiFi, LLC` (`store/apple-review-package.md`). |
 
-Two things to take from this table.
-
-**Windows and Linux have public downloads. Android and iOS have test builds only. macOS has
-nothing.** Android testers get 4.0.2 from the internal track. Public Play availability waits for
-the production review. iOS testers get TestFlight build 4.0.2. All Apple signing and notarization
-secrets now exist in the `release` environment, so #350 is engineering work, not waiting. The
-Homebrew tap (#482) waits for #350.
-[2026-12-11: v4.0.2 has the notarized macOS zips, and the tap is live:
-`brew install --cask daqifi/tap/daqifi` (#482). Every platform now has a public channel:
-Google Play, the App Store and the Microsoft Store are live with 4.0.2.]
-
-**The release pipeline exists.** A `v*` tag builds, signs and attaches a draft release with the
-Windows MSI and the Linux AppImage (`docs/RUNBOOK-release.md`). #344 stays open for the macOS
-packages.
-
-For reference, the thing being replaced: `daqifi-desktop` ships exactly one channel, a WiX MSI
-built by `release.yaml` on a version tag and attached to a **draft** GitHub Release. Unsigned.
-Windows only. No store, no package manager, no update mechanism. We are not porting a
-distribution strategy; there isn't one to port.
+The old app, `daqifi-desktop`, had one channel: an unsigned MSI on GitHub, for Windows only.
 
 ---
 
@@ -553,84 +530,21 @@ Three notes, as written on 2026-10-29 (the result is in brackets):
 
 ---
 
-## 7. Sequencing
+## 7. What is left
 
-Ordered by what unblocks the most, not by platform.
+Every platform has its first channel (§4). What is left:
 
-**State on 2026-12-07.** Steps 1, 2, 3, 5, 7 and 8 are done. Step 4 is in Play's production
-review. Step 6 ships Windows and Linux; #344 stays open for macOS. Step 9 (#350) is next. Steps 10
-and 12 wait for Microsoft (a WinGet moderator and Partner Center verification). Step 11 waits for
-step 9. Step 13 is closed (#484). Step 14 is later (#485). Step 15 has a TestFlight build and
-continues in #104. The 16 KB page-size check passed on 2026-11-29 (#486).
+- **Flathub** (#485): generate the offline NuGet sources manifest from `packages.lock.json` and see whether
+  a Flatpak build completes.
+- **Mac App Store**: not scheduled. If it is ever taken up, the first step is a single-file CoreCLR publish
+  under App Sandbox (a publish flag, an afternoon), **not** #102. Only if that fails does the channel depend
+  on the NativeAOT/EF Core work.
 
-**Now, in parallel, no code involved**
-1. Start Apple Developer enrolment (#109).
-2. Apply to SignPath Foundation; if refused, start Azure Artifact Signing (#342).
-3. Confirm or publish the privacy policy URL.
-4. Finish the Play main store listing and flip to production (#119).
-
-**Foundation — everything else waits on these**
-5. `IAppUpdateService` + Velopack in the Desktop head (#343), **including §3's build-time
-   update-ownership switch**.
-6. `release.yml` (#344): all four desktop RIDs, tag-vs-`DaqifiAppVersion` guard, `app.manifest`
-   guard, locked-mode restore, signing hooks inert until credentials exist.
-
-**First real channels**
-7. Windows direct download (the MSI). #341's "ship unsigned initially" decision is weaker now
-   that the default is a whole-PC install: unsigned means "Unknown publisher" in the UAC prompt on
-   install **and on every update**, not just a one-off SmartScreen click. Betas can stay unsigned;
-   #342 is worth treating as a gate on the first **stable** release.
-8. Linux AppImage (#351) — no external dependency at all, which makes it the cheapest second
-   platform.
-9. macOS direct download, signed + notarized (#350), the moment #109 clears. [Done: v4.0.2.]
-
-**Second channels, each small once the first exists**
-10. WinGet manifest — confirm the silent switch first.
-11. Own Homebrew tap. [Live 2026-12-11: `daqifi/homebrew-tap`.]
-12. Microsoft Store via MSI/EXE, once #342 has landed. [Submitted 2026-12-10 (4.0.2), live
-    2026-12-11.]
-
-**Spikes, time-boxed, run when they stop being free**
-13. MSIX feasibility: does serial + WMI + the flash tool survive it, and do manifest firewall
-    rules replace `FirewallManager.cs`? One afternoon; the prize is free signing and a better
-    firewall story.
-14. Flathub: generate the offline NuGet sources manifest from `packages.lock.json` and see whether
-    a Flatpak build completes.
-
-**Gated on other work, not scheduled here**
-15. iOS App Store — after #109 and #104. [Live 2026-12-11 (4.0.2).]
-16. Mac App Store — not scheduled. If it is ever taken up, the first step is a single-file
-    CoreCLR publish under App Sandbox (a publish flag, an afternoon), **not** #102. Only if that
-    fails does the channel depend on the NativeAOT/EF Core work.
-
-**Measure 16 KB page-size compliance on the current `aab` before 2027-02-01.** It is a ten-minute
-check and a potential multi-week surprise.
+MSIX is closed (#484). The Android app passed the check for 16 KB pages on 2026-11-29 (#486).
 
 ---
 
-## 8. Corrections to tickets already filed
-
-Things in open issues that this research contradicts. Worth fixing in place so they do not get
-re-reasoned from.
-
-- **#342's EV row is out of date.** "EV buys immediate SmartScreen reputation" stopped being true
-  in 2024; EV now builds reputation like OV, and Microsoft advises against paying the premium for
-  SmartScreen. #342's only stated reason to consider EV is therefore gone.
-- **#342 does not mention SignPath Foundation**, which may make the Windows certificate free for an
-  MIT-licensed public repo. It should be the first thing tried.
-- **#342 frames the certificate as "deliberately not a blocker".** True for SmartScreen, false for
-  the Microsoft Store: the MSI/EXE route requires a Trusted-Root-chaining certificate and refuses
-  self-signed. If the Store is a channel we want, #342 is a hard gate on it.
-- **#341's platform matrix treats the Mac App Store as absent rather than as an open question.**
-  A sandboxed CoreCLR build does not start, but there are two candidate workarounds and only the
-  expensive one (NativeAOT, which implies #102) has been tested. The documented single-file route
-  has not. Worth recording as "open — test single-file first" so the channel is neither assumed
-  shut nor assumed to cost an EF Core refactor.
-- **The Trusted Signing three-year-history requirement in #342 is not on Microsoft's current
-  page.** It may still be true, but it is secondary-source only; the documented limits are
-  geographic, plus no free/trial Azure subscription.
-
----
+<!-- §8 held corrections to tickets that are closed now. The number of §9 stays: other files link to it. -->
 
 ## 9. Open questions — verify before committing
 
