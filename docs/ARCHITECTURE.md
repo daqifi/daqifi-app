@@ -84,6 +84,7 @@ Rules that are easy to break:
 | WiFi, desktop | `DaqifiStreamingDevice` | the same, with `RecentWifiDeviceFinder` |
 | WiFi, phone | `DaqifiStreamingDevice` | `DiscoverySweep`, with `RecentWifiDeviceFinder` |
 | USB, Android | `UsbStreamingDevice` | `AndroidUsbConnector` in the Android head |
+| Demo board, inside the app | `DemoDevice` | It does not. `TryDemoCommand` connects to `DemoBoard`, a `SimulatedBoard` on a port of the computer itself |
 
 iOS has no USB connection. `RecentWifiDeviceFinder` sends the usual broadcast, asks the boards of
 earlier connections by their address, and uses mDNS.
