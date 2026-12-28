@@ -31,6 +31,22 @@ flowchart LR
 
 ## Results
 
+### 2026-12-28: v4.1.0 and v4.0.2 → v4.1.1
+
+v4.1.1 is commit `44ccff71`. The same Windows VM and Mac as in the run below. The updater did not change
+since v4.1.0, so only the normal update was tested, two times: with the draft from a local feed, and from
+GitHub after v4.1.1 was published at 18:01 UTC, with "Receive beta updates" off.
+
+| From | Windows, per-user | macOS, arm64 |
+|---|---|---|
+| 4.1.0 | Pass, both feeds | Pass, both feeds |
+| 4.0.2 | Pass, both feeds | Not tested |
+
+Pass means: the app opens as 4.1.1 and says "Up to date", recordings and settings are kept, and the
+signatures are valid (Windows: `Valid`, `DAQiFi, LLC`; macOS: `source=Notarized Developer ID`). After the
+update from GitHub, the release notes show in Settings, and the files have the SHA-256 of the tested draft.
+Not tested: the machine install, Windows on ARM, an Intel Mac and Linux.
+
 ### 2026-12-27: v4.0.2 → v4.1.0-beta.3 → v4.1.0 (the first run on macOS)
 
 v4.1.0 and v4.1.0-beta.3 are the same commit, `6252170b`. N-1 is v4.0.2, the last stable release, and
