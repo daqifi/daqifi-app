@@ -153,6 +153,12 @@ public class LoggingSession : ObservableObject
     /// <summary>The serial number of the device whose SD card <see cref="SourceLogPath"/> is on. Downstream addition (#1209).</summary>
     public string? SourceDeviceSerial { get; set; }
 
+    /// <summary>
+    /// The moments that the user marked, as the JSON of <see cref="SessionMarks"/>. Null without one. Only
+    /// <see cref="SessionMarks.Save"/> changes it. Downstream addition.
+    /// </summary>
+    public string? Marks { get; set; }
+
     /// <summary>The length of the gaps of <see cref="GapCount"/> together, of all devices. Downstream addition (#662).</summary>
     public double? MissingSeconds
     {

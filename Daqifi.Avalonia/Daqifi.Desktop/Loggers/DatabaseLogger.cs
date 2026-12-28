@@ -512,6 +512,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             _sessionDeviceFrequencyHz = new Dictionary<string, int>();
             PlotModelFactory.SetTrackerSampleRate(PlotModel, _sessionDeviceFrequencyHz);
             CurrentSession = null;
+            LoadMarks();
             SessionOpenFailed = false;
             CurrentSessionSampleCount = 0;
             CurrentSessionChannelCount = 0;
@@ -660,6 +661,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 SetupUiCollections(tempSeriesList, tempLegendItemsList);
                 SetupMinimapSeries(initialMinimapData);
                 HasSessionData = tempSeriesList.Count > 0;
+                LoadMarks();
                 PlotModel.InvalidatePlot(true);
             });
 
@@ -727,6 +729,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     _allSessionPoints = phase2Points;
                     _plotGaps = fullGaps;
                     _firstTime = phase2FirstTime;
+                    LoadMarks();
 
                     PlotModel.Subtitle = string.Empty;
 

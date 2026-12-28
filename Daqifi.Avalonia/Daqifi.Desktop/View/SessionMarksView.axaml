@@ -1,0 +1,62 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:logger="using:Daqifi.Desktop.Logger"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:Name="Root"
+             x:DataType="logger:SessionMarksViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.Desktop.View.SessionMarksView">
+
+    <!-- The markers of the open session: the content of a flyout in Logged Data. -->
+
+    <StackPanel Spacing="8">
+        <TextBlock Text="MARKERS"
+                   FontSize="{DynamicResource FontSizeFootnote}" FontWeight="SemiBold"
+                   Foreground="{DynamicResource TextTertiary}"/>
+        <TextBlock Text="No markers yet. Add one here in the middle of the plot, or with the flag beside REC while you record."
+                   IsVisible="{Binding !HasAny}"
+                   FontSize="{DynamicResource FontSizeSmall}"
+                   Foreground="{DynamicResource TextSecondary}"
+                   TextWrapping="Wrap"/>
+        <ScrollViewer MaxHeight="280" IsVisible="{Binding HasAny}">
+            <ItemsControl ItemsSource="{Binding Items}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="logger:SessionMarkViewModel">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Margin="0,0,10,6">
+                            <Button MinWidth="76" Padding="8,6" VerticalAlignment="Center"
+                                    Command="{Binding #Root.((logger:SessionMarksViewModel)DataContext).ShowCommand}"
+                                    CommandParameter="{Binding}"
+                                    AutomationProperties.Name="{Binding Time, StringFormat='Go to the marker at {0}'}"
+                                    ToolTip.Tip="Go to this marker">
+                                <TextBlock Text="{Binding Time}" FontFamily="{DynamicResource MonoFontFamily}"
+                                           FontSize="{DynamicResource FontSizeFootnote}"/>
+                            </Button>
+                            <TextBox Grid.Column="1" MaxLength="80" VerticalAlignment="Center"
+                                     Text="{Binding Name, UpdateSourceTrigger=LostFocus}"
+                                     labviews:EnterKey.Used="{Binding Name, Mode=OneWay}"
+                                     PlaceholderText="Name"
+                                     AutomationProperties.Name="{Binding Time, StringFormat='Name of the marker at {0}'}"
+                                     FontSize="{DynamicResource FontSizeSmall}"/>
+                            <Button Grid.Column="2" Padding="6" Background="Transparent" VerticalAlignment="Center"
+                                    Command="{Binding #Root.((logger:SessionMarksViewModel)DataContext).DeleteCommand}"
+                                    CommandParameter="{Binding}"
+                                    AutomationProperties.Name="{Binding Time, StringFormat='Delete the marker at {0}'}"
+                                    ToolTip.Tip="Delete">
+                                <i:Icon Value="mdi-delete-outline" FontSize="14" Foreground="{DynamicResource TextSecondary}"/>
+                            </Button>
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Content="Add in the middle" Command="{Binding AddCommand}"
+                    AutomationProperties.AutomationId="AddMarkInMiddle"
+                    FontSize="{DynamicResource FontSizeSmall}"/>
+            <Button x:Name="CopyButton" Content="Copy" Click="OnCopy" IsVisible="{Binding HasAny}"
+                    ToolTip.Tip="Copy the times and names, for a spreadsheet"
+                    FontSize="{DynamicResource FontSizeSmall}"/>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

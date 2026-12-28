@@ -642,6 +642,20 @@
                                                 Classes="tool"
                                                 Classes.on="{Binding DbLogger.Lab.IsOpen, FallbackValue=False}"/>
                                     </Button>
+                                    <Button Theme="{StaticResource PlotIconButton}"
+                                            AutomationProperties.AutomationId="MarksButton"
+                                            AutomationProperties.Name="Markers"
+                                            ToolTip.Tip="{Binding DbLogger.Marks.Summary}">
+                                        <i:Icon Value="mdi-flag-outline"
+                                                FontSize="14"
+                                                Classes="tool"
+                                                Classes.on="{Binding DbLogger.Marks.HasAny, FallbackValue=False}"/>
+                                        <Button.Flyout>
+                                            <Flyout Placement="BottomEdgeAlignedRight">
+                                                <local:SessionMarksView DataContext="{Binding DbLogger.Marks}" Width="300"/>
+                                            </Flyout>
+                                        </Button.Flyout>
+                                    </Button>
                                     <Button AutomationProperties.Name="Save as image" Theme="{StaticResource PlotIconButton}"
                                             Command="{Binding DbLogger.SaveGraphCommand}"
                                             CommandParameter="{Binding}"
