@@ -13,13 +13,21 @@ public sealed partial class TestLimitViewModel(ChannelLimit limit, string board,
     : ObservableObject
 {
     private LimitEvent? _first;
+    private string? _measuredSerial;
 
     public ChannelLimit Limit { get; private set; } = limit;
 
     public string Channel => Limit.Channel;
 
-    /// <summary>The device of the limit when the test has more than one, or an empty text. The report has the same number for it.</summary>
-    public string Board => board.Length == 0 ? string.Empty : $"{board}, {DeviceSerials.ToDisplay(Limit.DeviceSerial)}";
+    /// <summary>
+    /// The device when the test has more than one, or an empty text. The report has the same number for it. While there is a result,
+    /// this is the device that was measured, which can be another one than the device of the limit.
+    /// </summary>
+    public string Board =>
+        board.Length == 0 ? string.Empty
+        : _measuredSerial is { } measured && measured != Limit.DeviceSerial
+            ? $"{board}, {DeviceSerials.ToDisplay(measured)}\nin place of {DeviceSerials.ToDisplay(Limit.DeviceSerial)}"
+        : $"{board}, {DeviceSerials.ToDisplay(Limit.DeviceSerial)}";
 
     public string Unit => Limit.Unit;
 
@@ -70,6 +78,8 @@ public sealed partial class TestLimitViewModel(ChannelLimit limit, string board,
     internal void Show(ChannelResult? result, long origin)
     {
         _first = result?.First;
+        _measuredSerial = result?.Signal?.DeviceSerial;
+        OnPropertyChanged(nameof(Board));
         Verdict = result?.Verdict;
         Measured = result is null ? string.Empty : TestText.Measured(result);
         Detail = result is null ? string.Empty : TestText.Detail(result, origin);

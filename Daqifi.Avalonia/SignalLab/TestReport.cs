@@ -83,7 +83,7 @@ internal sealed class TestReport
             report.AddHead(result, now, withSerial);
             report.AddTable(result, origin);
             report.AddPlots(recording, result, origin);
-            return report.Write(result.Test.Name);
+            return report.Write(result.Test.Name, now);
         }
         finally
         {
@@ -409,10 +409,10 @@ internal sealed class TestReport
     private string Fit(string text, float size, float width) =>
         Measure(text, size) <= width ? text : Wrap(text, size, width - Measure("…", size)).First() + "…";
 
-    private byte[] Write(string title)
+    private byte[] Write(string title, DateTime now)
     {
         using var memory = new MemoryStream();
-        using (var document = SKDocument.CreatePdf(memory, new SKDocumentPdfMetadata { Title = title, Creator = "DAQiFi", Producer = "DAQiFi", Creation = DateTime.Now }))
+        using (var document = SKDocument.CreatePdf(memory, new SKDocumentPdfMetadata { Title = title, Creator = "DAQiFi", Producer = "DAQiFi", Creation = now }))
         {
             for (var n = 0; n < _pages.Count; n++)
             {

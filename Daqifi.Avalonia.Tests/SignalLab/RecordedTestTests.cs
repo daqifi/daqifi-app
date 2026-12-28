@@ -133,6 +133,32 @@ public sealed class RecordedTestTests : IDisposable
     }
 
     [Fact]
+    public void Editor_NamesTheBoardThatWasMeasured_WhenItStandsInForAnother()
+    {
+        var test = new LimitSet(Guid.NewGuid(), "Pumps", [new ChannelLimit("AI0", "4711", "V", 0, 5), new ChannelLimit("AI0", "4712", "V", 0, 2)]);
+        var recording = new ArrayRecording([1, 2, 3]);
+        var result = RecordedTest.Run(recording, [(new SignalKey("4711", "AI0"), "V"), (new SignalKey("4713", "AI0"), "V")], test, default)!;
+        var store = new LimitSetStore(Path.Combine(_folder, "tests.json"));
+        store.Save(test);
+        var editor = new TestViewModel(store);
+        editor.Load();
+        var changed = new List<string?>();
+        editor.Rows[1].PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        editor.Show(recording, result, T0);
+        var (one, two, three) = (DeviceSerials.ToDisplay("4711"), DeviceSerials.ToDisplay("4712"), DeviceSerials.ToDisplay("4713"));
+        Assert.Equal(
+            [($"Board 1, {one}", TestVerdict.Pass), ($"Board 2, {three}\nin place of {two}", TestVerdict.Fail)],
+            editor.Rows.Select(r => (r.Board, r.Verdict!.Value)));
+        Assert.Contains(nameof(TestLimitViewModel.Board), changed);
+        Assert.Equal([$"Board 1 {one}", $"Board 2 {three}"], TestReport.SerialsOf(result));
+
+        // Another limit takes the result away. The limit is still for the board that the user made it for.
+        editor.Rows[1].HighText = "4";
+        Assert.Equal(($"Board 2, {two}", "4712"), (editor.Rows[1].Board, editor.Rows[1].Limit.DeviceSerial));
+    }
+
+    [Fact]
     public void Value_ShowsOnWhichSideOfTheLimitItIs()
     {
         var limit = Limit("AI0", 0, 5);
@@ -236,6 +262,8 @@ public sealed class RecordedTestTests : IDisposable
         using var fonts = Fonts();
         Assert.Equal(ReportOf("4711", withSerial: false), ReportOf("4712", withSerial: false));
         Assert.NotEqual(ReportOf("4711", withSerial: true), ReportOf("4712", withSerial: true));
+        // The file has the time of the report and not of the clock. If not, two reports of different seconds would differ.
+        Assert.Contains("D:202601", Encoding.Latin1.GetString(ReportOf("4711", withSerial: false)));
 
         byte[] ReportOf(string serial, bool withSerial)
         {
