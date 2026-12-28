@@ -124,6 +124,68 @@ public sealed class ChannelsPaneRebuildTests : IDisposable
         Assert.Equal(before + 2, pane.ActiveAnalogCount);
     }
 
+    /// <summary>
+    /// A status message raises the direction and the PWM state of every digital channel, also when they
+    /// are as before. The pane built all tiles again for each one, 32 times for one board, and the
+    /// window stood still after a reconnect of several boards.
+    /// </summary>
+    [Fact]
+    public void A_status_message_that_moves_no_channel_keeps_the_tiles()
+    {
+        var channels = Enumerable.Range(0, 16).Select(i => Digital($"DIO{i}")).ToArray();
+        Connect("SN-STATUS", channels);
+        var ui = new TestUiThread();
+        var pane = new ChannelsPaneViewModel { UiThread = ui };
+        _panes.Add(pane);
+        var tiles = pane.DigitalInputs.ToList();
+
+        foreach (var channel in channels) { channel.RaiseDirectionChanged(); }
+        Assert.Equal(1, ui.PostedInBackgroundCount);
+        ui.RunPosted();
+
+        Assert.Equal(tiles, pane.DigitalInputs);
+    }
+
+    /// <summary>PWM on an output moves no tile, but Core can record it after the click, and the open drawer shows it.</summary>
+    [Fact]
+    public void A_change_of_pwm_on_an_output_shows_in_the_open_drawer()
+    {
+        var channel = Digital("DIO0", ChannelDirection.Output);
+        Connect("SN-PWM", channel);
+        var ui = new TestUiThread();
+        var pane = new ChannelsPaneViewModel { UiThread = ui };
+        _panes.Add(pane);
+        pane.OpenSettingsCommand.Execute(pane.DigitalOutputs.Single());
+        var shown = 0;
+        pane.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(pane.SelectedPinUsesPwm)) { shown++; } };
+
+        channel.RaiseDirectionChanged();
+        ui.RunPosted();
+
+        Assert.Equal(1, shown);
+    }
+
+    /// <summary>A channel that changes to output goes to its shelf, also after an earlier check.</summary>
+    [Fact]
+    public void A_channel_that_changes_direction_moves_to_its_shelf()
+    {
+        PaneTestChannel[] channels = [Digital("DIO0"), Digital("DIO1")];
+        Connect("SN-MOVE", channels);
+        var ui = new TestUiThread();
+        var pane = new ChannelsPaneViewModel { UiThread = ui };
+        _panes.Add(pane);
+
+        channels[0].RaiseDirectionChanged();
+        ui.RunPosted();
+        channels[1].Direction = ChannelDirection.Output;
+        channels[1].RaiseDirectionChanged();
+        ui.RunPosted();
+
+        Assert.Equal(["DIO0"], Names(pane.DigitalInputs));
+        Assert.Equal(["DIO1"], Names(pane.DigitalOutputs));
+        Assert.Equal((1, 1), (pane.TotalDigitalInCount, pane.TotalDigitalOutCount));
+    }
+
     #endregion
 
     #region The device chips
@@ -474,6 +536,13 @@ internal sealed class PaneTestChannel : AbstractChannel
     {
         get => _direction;
         set => _direction = value;
+    }
+
+    /// <summary>What a status message of the board raises, whether the pin changed or not.</summary>
+    internal void RaiseDirectionChanged()
+    {
+        OnPropertyChanged(nameof(Direction));
+        OnPropertyChanged(nameof(IsPwmEnabled));
     }
 
     // Core 2.0 makes the production IsActive read-only; a test sets this double's.

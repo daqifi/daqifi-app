@@ -1,5 +1,3 @@
-// Avalonia-only: no upstream counterpart, so no @port marker.
-
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop;

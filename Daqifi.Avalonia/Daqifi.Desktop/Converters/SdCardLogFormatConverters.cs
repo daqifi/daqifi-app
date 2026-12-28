@@ -1,5 +1,3 @@
-// Avalonia-only: no upstream counterpart, so no @port marker.
-
 using Avalonia.Data.Converters;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Models;

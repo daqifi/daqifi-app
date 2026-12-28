@@ -1793,6 +1793,7 @@ internal static partial class AvaloniaCapture
             CheckRateRowFollowsTextSize(mobile, host);
             CheckRateNoticeShowsWhileStreaming(mobile, host);
             CheckSavedResultOpensLoggedData(mobile, host);
+            CheckRecordingNoticeFits(mobile, host);
         }
 
         // Last in the mobile phase: it leaves the Storage pane on DEVICE LOGS, and no mobile

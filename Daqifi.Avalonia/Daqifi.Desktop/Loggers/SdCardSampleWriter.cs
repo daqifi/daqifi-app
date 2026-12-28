@@ -381,7 +381,6 @@ internal sealed class SdCardSampleWriter(
     /// <param name="type">Analog or digital.</param>
     /// <param name="number">The channel number.</param>
     /// <param name="recorded">The colours in the record of the log, by input. One that is not a colour is not used.</param>
-    // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.AssignChannelColors
     internal static string ColorFor(ChannelType type, int number, IReadOnlyDictionary<string, string>? recorded = null)
     {
         if (recorded?.TryGetValue(InputOf(type, number), out var color) == true && Color.TryParse(color, out _))

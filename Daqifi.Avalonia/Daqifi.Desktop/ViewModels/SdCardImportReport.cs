@@ -20,7 +20,6 @@ internal sealed record SdCardOutcome(
 internal static class SdCardImportReport
 {
     /// <summary>A card can hold dozens of empty logs, and their names must not make the dialog taller than the screen.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.MAX_LISTED_SKIPPED_FILES
     private const int MAX_LISTED_SKIPPED_FILES = 5;
 
     /// <summary>Words an import that did not throw, also when it made no finished session.</summary>
@@ -185,7 +184,6 @@ internal static class SdCardImportReport
     /// The text that ends an Import All. A skipped file is named with the advice for it: it is not a
     /// fault of the card, and the other files imported.
     /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.BuildImportAllSummary
     internal static string BuildImportAllSummary(ImportAllOutcome outcome)
     {
         ArgumentNullException.ThrowIfNull(outcome);

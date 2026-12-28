@@ -1,4 +1,3 @@
-// Downstream addition — no upstream counterpart, so no `// @port:` markers here.
 // Upstream's LoggingManager does its own File.Exists/XDocument.Load/doc.Save inline in each of
 // the four profile methods; this type exists to hold that file handling in ONE place where it
 // can be made recoverable and tested against a throwaway path.

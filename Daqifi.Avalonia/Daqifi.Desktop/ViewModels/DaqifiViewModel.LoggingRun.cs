@@ -13,7 +13,6 @@ public partial class DaqifiViewModel
     /// True while a run is on, or while a connected device logs to its SD card. The START button, the
     /// labels and the header chips read it. A write starts or stops the run at once.
     /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IsLogging
     public bool IsLogging { get => Run.IsLogging; set => Run.IsLogging = value; }
 
     /// <inheritdoc cref="LoggingRun.IsStartingRun"/>

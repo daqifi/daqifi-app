@@ -1,7 +1,3 @@
-// Ported from upstream Daqifi.Desktop/Device/Firmware/FirmwareFailureClassifier.cs
-// (post-5ecf5ffd shape). The `// @port:` markers name the upstream symbols, matching
-// the convention every other file in this folder carries.
-
 using System.IO;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Common.Loggers;
@@ -19,7 +15,6 @@ namespace Daqifi.Desktop.Device.Firmware;
 /// to the symmetric WiFi-module case.
 /// </para>
 /// </summary>
-// @port: Daqifi.Desktop.Device.Firmware.FirmwareFailureClassifier
 public static class FirmwareFailureClassifier
 {
     #region Constants
@@ -101,7 +96,6 @@ public static class FirmwareFailureClassifier
     /// bandaid is unnecessary and is deliberately not ported.
     /// </para>
     /// </remarks>
-    // @port: Daqifi.Desktop.Device.Firmware.FirmwareFailureClassifier.IsPostFlashReconnectTimeout
     public static bool IsPostFlashReconnectTimeout(FirmwareUpdateException exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
@@ -120,7 +114,6 @@ public static class FirmwareFailureClassifier
     /// <see cref="FirmwareUpdateState.JumpingToApplication"/>.
     /// </param>
     /// <returns>The message to present, phrased for the image that was flashed.</returns>
-    // @port: Daqifi.Desktop.Device.Firmware.FirmwareFailureClassifier.BuildInstalledButNotReconnectedMessage
     public static string BuildInstalledButNotReconnectedMessage(FirmwareUpdateState failedState)
     {
         return failedState == FirmwareUpdateState.ReconnectingAfterFlash

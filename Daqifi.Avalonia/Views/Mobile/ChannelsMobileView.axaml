@@ -9,9 +9,8 @@
              x:DataType="vm:ChannelsPaneViewModel"
              x:CompileBindings="True">
   <!-- Mobile projection of the desktop Channels pane (ChannelsPanePrototype) over
-       the shared ChannelsPaneViewModel. Authored from the portomatic projection
-       skeleton: every VM binding it enumerated is preserved here (same exact path
-       string, including "!" negations), laid out mobile-friendly — single-column
+       the shared ChannelsPaneViewModel. It has every binding of the
+       desktop pane, laid out mobile-friendly — single-column
        scroll, touch targets (44 px), design tokens, compiled bindings.
 
        Dialect notes:

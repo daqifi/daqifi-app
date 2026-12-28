@@ -548,6 +548,11 @@ in the place of the "Stop recording" hint. Before the side legend (#982), a noti
 own took all the trace height at 640x330, and a notice that wrapped took it at 640x368 with 1.3x
 text.
 
+`recording-notice-fits` shows the notice of low storage together with a channel whose scale expression
+the app refuses, during a recording, on two phone sizes in portrait and in landscape, at text 1.0 and
+1.3. The drawn text must name both, and a tap on it must show the full text with all channels inside
+the window.
+
 `small-window-controls` (#1302) poses a
 connected device at the window sizes that Android split screen and pop-up windows give on a Galaxy
 A16 (384 x 832 dp), from 220 to 560 dp wide, and at three full-screen sizes, with 1.0x and 1.3x text:

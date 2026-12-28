@@ -1,8 +1,3 @@
-// Ported by hand from upstream Daqifi.Desktop.Common/Loggers/AppLogErrorException.cs.
-//
-// DO NOT manually delete the `// @port:` markers — they link symbols back to
-// the correspondence map.
-
 namespace Daqifi.Desktop.Common.Loggers;
 
 /// <summary>
@@ -26,12 +21,10 @@ namespace Daqifi.Desktop.Common.Loggers;
 /// be filtered and alerted on separately from real faults.
 /// </para>
 /// </remarks>
-// @port: Daqifi.Desktop.Common.Loggers.AppLogErrorException
 public class AppLogErrorException : Exception
 {
     /// <summary>Creates the carrier exception for the given logged message.</summary>
     /// <param name="message">The message that was logged as an error.</param>
-    // @port: Daqifi.Desktop.Common.Loggers.AppLogErrorException.AppLogErrorException
     public AppLogErrorException(string message)
         : base(message)
     {

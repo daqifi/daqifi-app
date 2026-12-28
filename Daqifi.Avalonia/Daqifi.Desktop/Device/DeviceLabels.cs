@@ -1,5 +1,3 @@
-// Avalonia-only: no upstream counterpart, so no @port marker.
-
 using DeviceType = Daqifi.Core.Device.DeviceType;
 using DeviceTypeDetector = Daqifi.Core.Device.DeviceTypeDetector;
 using static Daqifi.Core.Device.DeviceTypeExtensions;

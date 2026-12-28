@@ -167,15 +167,17 @@ public sealed class CsvExportImportTests : IDisposable
     /// time would be one reading in the next export. The long file is more than one batch.
     /// </summary>
     [Theory]
-    [InlineData(2)]
-    [InlineData(SdCardSessionImporter.BatchSize + 200)]
-    public async Task A_time_that_comes_again_later_in_the_file_keeps_both_rows(int rows)
+    [InlineData(2, false)]
+    [InlineData(SdCardSessionImporter.BatchSize + 200, false)]
+    [InlineData(2, true)]
+    [InlineData(SdCardSessionImporter.BatchSize + 200, true)]
+    public async Task A_time_that_comes_again_later_in_the_file_keeps_both_rows(int rows, bool inChunks)
     {
         var path = Path.Combine(_root, "joined.csv");
         File.WriteAllLines(path, Enumerable.Range(0, 2 * rows).Select(i => string.Create(CultureInfo.InvariantCulture,
             $"{new DateTimeOffset(Start, TimeSpan.Zero).AddSeconds(i % rows):O},{i}")).Prepend("Time,AI0 (V)"));
 
-        var result = await Importer().ImportFromFileAsync(path);
+        var result = await Importer(inChunks).ImportFromFileAsync(path);
 
         var again = Cells(Export(result.Session.ID, "again.csv", Time.Absolute, 1)).Skip(1).ToList();
         Assert.Equal(Enumerable.Range(0, rows).SelectMany(i => new[] { i, i + rows }),
@@ -542,8 +544,11 @@ public sealed class CsvExportImportTests : IDisposable
 
     #region Fixtures
 
-    private SdCardSessionImporter Importer() =>
-        new(Contexts(), SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT, _log) { LocalZone = TimeZoneInfo.Utc };
+    private SdCardSessionImporter Importer(bool inChunks = false) =>
+        new(Contexts(), SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT, _log, newRecordingsInChunks: () => inChunks)
+        {
+            LocalZone = TimeZoneInfo.Utc,
+        };
 
     /// <summary>
     /// One device: AI0, AI5 renamed "Light sensor", AI3 renamed "Temp" with a scale expression on,
