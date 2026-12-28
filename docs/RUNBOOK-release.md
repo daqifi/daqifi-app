@@ -21,7 +21,9 @@ It does not repeat what is already written down:
 | **Windows** | MSI + update package, signed by Azure Artifact Signing. Full path. |
 | **Linux** | AppImage + update package, unsigned by design. Full path. |
 | **macOS** | Zip of `DAQiFi.app` + update package for Apple silicon (`osx-arm64`) and Intel (`osx-x64`), signed with the Developer ID Application certificate and notarized (#350). No `.pkg` installer: that needs a Developer ID Installer certificate, which does not exist. The update from 4.0.2 to 4.1.0 passed on Apple silicon ([results](RUNBOOK-updates.md#results)). An Intel Mac is **not tested yet**. |
-| **Android / iOS** | Out of scope by store policy — see #341. |
+| **Android** | Not in the GitHub release (#341). When a stable release is published, the [App stores workflow](../.github/workflows/stores.yml) builds the bundle from the tag, signs it and sends it to production on Google Play. Google reviews it before users get it. |
+| **Microsoft Store** | The same workflow submits the x64 and ARM64 MSIs, after `downloads.daqifi.com` has them. Microsoft certifies them before the Store changes. |
+| **iOS** | Out of scope (#341). By hand, after step 1b. |
 | **WinGet** | Manifests are built and checked on every stable release, with the MSI from `downloads.daqifi.com` (4.0.2 and later), after a wait of up to 30 minutes for the host to copy it. The workflow opens the winget-pkgs pull request whenever `WINGET_TOKEN` exists; without it the job writes a notice and succeeds. The workflow does **not** check that `DAQiFi.DAQiFi` is already in winget-pkgs, so the order is an operator step: leave `WINGET_TOKEN` unset until the first submission, made by hand, is merged. |
 | **Homebrew** | Nothing to do in this repository. [daqifi/homebrew-tap](https://github.com/daqifi/homebrew-tap) checks for a new stable release every day at 14:17 UTC. When the release has both macOS zips, it changes the cask to that version and the SHA-256 digests that GitHub records. It commits only after `brew audit --online`, an install and a Gatekeeper check pass. A prerelease does not move the cask. To move it at once, start the tap's `Bump cask` workflow by hand. |
 
@@ -40,6 +42,9 @@ None of this is in the repository, so it is invisible until it fails.
 | `release` environment secret | `APPLE_API_KEY_P8_BASE64`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` | the App Store Connect API key (role Developer) that `notarytool` uses | yes |
 | repository setting | Immutable releases (`gh api repos/daqifi/daqifi-app/immutable-releases`) | after publication, GitHub refuses any change to a release's files or tag, and the release cannot become a draft again | yes, since 2026-12-13 |
 | repository secret | `WINGET_TOKEN` | classic PAT, `public_repo`, owned by an account that can push to `daqifi/winget-pkgs` | **no** |
+| `stores` environment secret | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` | the upload key for Google Play, as base64, and its password | **no** |
+| `stores` environment secret | `PLAY_SERVICE_ACCOUNT_JSON` | the key of the service account that uploads to Google Play | **no** |
+| `stores` environment secret | `MS_STORE_TENANT_ID`, `MS_STORE_CLIENT_ID`, `MS_STORE_CLIENT_SECRET`, `MS_STORE_SELLER_ID` | the sign-in for Partner Center. The client secret expires after 24 months at the latest | **no** |
 
 For Windows there is no key, no `.pfx` and no password anywhere in that list, and nothing to
 renew. (The Apple rows are different: the `.p12` holds a private key, and the certificate must be
@@ -60,6 +65,43 @@ the form that the repo uses:
 ```bash
 gh api repos/daqifi/daqifi-app/actions/oidc/customization/sub
 ```
+
+## Set up the app stores
+
+One time, by a person who has the accounts. While a store has none of its secrets, its job writes a
+notice and succeeds, and nothing goes to that store. If only some are there, the job fails and says
+which ones are missing.
+
+**1. The environment.** Settings → Environments → New environment, with the name `stores`. Under
+"Deployment branches and tags", select only the branch `main` and the tag pattern `v*`, as for
+`release`. Without this, a workflow on any branch could read the keys.
+
+**2. Google Play.** In Play Console → Users and permissions, give
+`play-publisher@daqifi-play-publishing.iam.gserviceaccount.com` the permission *Release to
+production* for the app. Then, on the computer that has the keys:
+
+```
+base64 < <path to daqifi-upload.jks> | tr -d '\n' | gh secret set ANDROID_KEYSTORE_BASE64 -R daqifi/daqifi-app --env stores
+tr -d '\r\n' < <path to its password file> | gh secret set ANDROID_KEYSTORE_PASSWORD -R daqifi/daqifi-app --env stores
+gh secret set PLAY_SERVICE_ACCOUNT_JSON -R daqifi/daqifi-app --env stores < ~/keys/play-sa.json
+```
+
+**3. Microsoft Store.** In Partner Center → Account settings → User management → Microsoft Entra
+applications, add an application and give it the role *Manager*. Make a key for it: Partner Center
+shows the client secret one time only. Then set these four. Each command asks for the value:
+
+```
+gh secret set MS_STORE_TENANT_ID -R daqifi/daqifi-app --env stores
+gh secret set MS_STORE_CLIENT_ID -R daqifi/daqifi-app --env stores
+gh secret set MS_STORE_CLIENT_SECRET -R daqifi/daqifi-app --env stores
+gh secret set MS_STORE_SELLER_ID -R daqifi/daqifi-app --env stores
+```
+
+The seller ID is in Account settings → Legal info (or Identifiers).
+
+**4. Try it.** Actions → App stores → Run workflow, with the tag and "dry run" on. For Google Play it
+builds, signs and uploads the bundle into a Play edit, and discards the edit. For the Microsoft Store
+it signs in and shows the package URLs that it would change.
 
 ## The signing profile: test until proven, then production
 
@@ -139,8 +181,8 @@ are recorded again: [how](../tools/parity-audit/README.md#record-a-changed-pictu
 
 ### 1a. Record the start profile of the Android app again, if it is old
 
-This step is for the Android bundle only, which the tag does not build. Do it before the tag, so
-that the tag and the bundle for Play can come from one commit.
+This step is for the Android bundle only. Do it before the tag: the App stores workflow builds the
+bundle for Google Play from the tag.
 
 `Daqifi.Avalonia.Android/startup.aotprofile` names the methods that the build compiles ahead of
 time for the start and for the first use of each page (#844). An old profile is safe: the app works,
@@ -167,10 +209,11 @@ The README of the tool has the steps:
 [`tools/android-startup-profile/README.md`](../tools/android-startup-profile/README.md). Merge the
 new profile into `main` before you make the tag.
 
-Before you build the bundle, raise `ApplicationVersion` in
+Before the tag, also raise `ApplicationVersion` in
 `Daqifi.Avalonia.Android/Daqifi.Avalonia.Android.csproj`. It is Play's versionCode, and Play refuses
-a number that it already has. [`tools/play/README.md`](../tools/play/README.md) says how to build and
-upload the bundle, and lists each number that was used.
+a number that it already has. [`tools/play/README.md`](../tools/play/README.md) lists each number
+that was used. And write the text "What's new" for Google Play
+([`store/whats-new/README.md`](../store/whats-new/README.md)).
 
 ### 1b. Test the iOS build on a real iPhone
 
@@ -294,10 +337,16 @@ These stop the run after packing, before anything is uploaded (`Check the MSIs' 
 fine: the failure it catches is an update that silently never arrives, which is indistinguishable
 from having nothing to offer.
 
+Then check the stores: run the App stores workflow by hand with the tag and "dry run" on. It works
+on a draft. It finds a versionCode that Play already has, or a key that expired, while a new tag is
+still possible.
+
 ### 5. Write the notes and publish
 
 The draft's notes say "Notes to follow" — replace them. Publishing a **stable** release fires
-the WinGet workflow; publishing a prerelease does not.
+the WinGet workflow and the App stores workflow; publishing a prerelease does not. So a stable release
+also goes to Google Play and the Microsoft Store: publish only when the Android app was tested on a
+phone too.
 
 **Publishing makes the release immutable.** After you publish, GitHub refuses to add, replace or
 delete a file, to move or delete the tag, and to make the release a draft again. You can still
@@ -308,10 +357,15 @@ Publishing a stable release is final for the Windows MSI. About 10 to 17 minutes
 download host copies it to `https://downloads.daqifi.com/windows/<version>/DAQiFi-<version>-win-x64.msi`,
 and that file never changes, even if the release's MSI is replaced later. So publish only when the
 MSI is the one to ship. The WinGet workflow waits for that URL to answer 200 and fails after 30
-minutes. Give the Microsoft Store the same URL, and only after it answers 200. The Store does not
-take a new version by itself: it keeps installing the version in the last submission, and that
-copy then updates itself. To change it, make a new Partner Center submission with the new URLs
-and let package validation finish ([`../store/microsoft-store-listing.md`](../store/microsoft-store-listing.md)).
+minutes. The Microsoft Store does not take a new version by itself: it keeps installing the version in
+the last submission, and that copy then updates itself. The App stores workflow makes the new
+submission. By hand, it is a new Partner Center submission with the new URLs, after they answer 200
+([`../store/microsoft-store-listing.md`](../store/microsoft-store-listing.md)).
+
+If a store job fails, the GitHub release is still good. Correct the cause and run the App stores
+workflow by hand for that store, with "dry run" off. After a success, record the versionCode in
+[`tools/play/README.md`](../tools/play/README.md).
+
 A stable release
 with no Windows MSI on purpose must first go on the host's ignore list (see
 [`../installer/winget/README.md`](../installer/winget/README.md)).

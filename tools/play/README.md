@@ -1,5 +1,10 @@
 # Releasing to Play
 
+The [App stores workflow](../../.github/workflows/stores.yml) does this when a stable release is
+published, with the scripts in this folder. Its setup is in
+[`docs/RUNBOOK-release.md`](../../docs/RUNBOOK-release.md#set-up-the-app-stores). The steps below are
+for an upload by hand, for example to the internal track.
+
 ## Before promoting anything to production
 
 **Check which commit the artifact on the track was built from.** Play shows a versionCode, not a
@@ -75,8 +80,8 @@ Then, in the Play Console — **neither step has an API, both are one-time**:
 1. **Setup → API access** → link the `daqifi-play-publishing` Cloud project. Requires the Play
    Console **account owner**; an admin cannot do it.
 2. **Users and permissions** → invite `play-publisher@…` → grant, for `com.daqifi.app`, *View app
-   information* and *Release apps to testing tracks* (add *Release to production* only when the
-   full rollout is driven from here).
+   information*, *Release apps to testing tracks* and *Release to production* (the App stores
+   workflow needs the last one).
 
 Reading the failure from `--check` tells you which half is missing:
 
@@ -91,6 +96,9 @@ Permission changes usually apply within minutes but can lag. Re-run `--check` ra
 ## Uploading
 
 ```bash
+# one time: the Google libraries
+python3 -m pip install --user -r tools/play/requirements.txt
+
 # verify credentials and permissions without touching the store
 python3 tools/play/publish.py --key ~/keys/play-sa.json --check
 
