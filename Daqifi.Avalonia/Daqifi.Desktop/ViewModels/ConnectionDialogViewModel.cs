@@ -1724,7 +1724,6 @@ public partial class ConnectionDialogViewModel : ObservableObject
             // Create dialog manually since we need access to the Result property
             var duplicateDialogViewModel = new DuplicateDeviceDialogViewModel(
                 duplicateResult.ExistingDevice,
-                duplicateResult.NewDevice,
                 duplicateResult.ExistingDeviceInterface,
                 duplicateResult.NewDeviceInterface);
 

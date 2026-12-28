@@ -403,10 +403,6 @@ public class ConnectionDialogFirmwarePauseTests
 
         public ReadOnlyObservableCollection<HeldBootloader> Bootloaders { get; }
 
-#pragma warning disable CS0067 // Part of the interface; no test in this class drops a hold.
-        public event EventHandler<BootloaderHoldDroppedEventArgs>? HoldDropped;
-#pragma warning restore CS0067
-
         public event EventHandler? FlashInProgressChanged
         {
             add => _flashInProgressChanged += value;

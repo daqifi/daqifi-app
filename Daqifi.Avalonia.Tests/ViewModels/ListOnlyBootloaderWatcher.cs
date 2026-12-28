@@ -19,8 +19,7 @@ internal sealed class ListOnlyBootloaderWatcher : IBootloaderWatcher
 
     public void Drop(string path) => _held.Remove(_held.Single(b => b.DevicePath == path));
 
-#pragma warning disable CS0067 // Part of the interface; nothing here flashes or drops a hold.
-    public event EventHandler<BootloaderHoldDroppedEventArgs>? HoldDropped;
+#pragma warning disable CS0067 // Part of the interface; nothing here flashes.
     public event EventHandler? FlashInProgressChanged;
 #pragma warning restore CS0067
 

@@ -46,7 +46,7 @@ internal static partial class AvaloniaCapture
                     foreach (var title in new[]
                              {
                                  "Import Stopped", "Import Cancelled", "Import Complete", "Partial Import",
-                                 "Incomplete Recordings", "Import Failed",
+                                 "Incomplete Recordings", "Import Failed", "Nothing to Import", "Import Not Finished",
                              })
                     {
                         logs.ImportOutcomeTitle = title;

@@ -31,9 +31,6 @@ public interface IBootloaderWatcher
     // @port: Daqifi.Desktop.Device.Firmware.IBootloaderWatcher.Bootloaders
     ReadOnlyObservableCollection<HeldBootloader> Bootloaders { get; }
 
-    /// <summary>Raised when a held bootloader drops off the list (device removed / surprise-detached).</summary>
-    event EventHandler<BootloaderHoldDroppedEventArgs>? HoldDropped;
-
     /// <summary>
     /// True while a HID bootloader write is in flight — i.e. between <see cref="PrepareFlashAsync"/> and
     /// the disposal of the lease it returned. The watcher itself uses this to keep HID discovery paused;

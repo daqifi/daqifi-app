@@ -62,9 +62,6 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 # file goes stale unnoticed. Neither AvaloniaCapture nor HeadlessBench is in
 # Daqifi.Avalonia.slnx, so a solution-level restore misses them; that is why this
 # iterates projects, not the slnx.
-# tools/parity-audit/WpfCapture is absent on purpose — it opts out of the lock-file
-# policy entirely (see its csproj), since it ProjectReferences the sibling
-# daqifi-desktop repo and no PR here could ever refresh such a lock file.
 PROJECTS=(
   Daqifi.Avalonia/Daqifi.Avalonia.csproj
   Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj

@@ -147,7 +147,6 @@ public class AnalogChannel : AbstractChannel
 
         // Initialize derived desktop state based on core
         IsOutput = coreChannel.Direction == ChannelDirection.Output;
-        HasAdc = !IsOutput;
     }
     #endregion
 

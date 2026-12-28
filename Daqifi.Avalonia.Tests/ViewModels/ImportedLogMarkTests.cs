@@ -289,6 +289,30 @@ public sealed class ImportedLogMarkTests : IDisposable
         Assert.Equal([null, FileB], Stored().OrderBy(s => s.SessionStart).Select(s => s.SourceLogPath));
     }
 
+    /// <summary>
+    /// #1638: the board goes on in <c>-1</c> after a write error. IMPORT ALL imported each such part again every time.
+    /// The rows come from the listing as Core gives it: with no time for a part.
+    /// </summary>
+    [Fact]
+    public async Task The_parts_of_a_recording_are_imported_one_time()
+    {
+        var part = Path.ChangeExtension(FileA, null) + "-1.csv";
+        var vm = await Pane(FileA);
+        _device!.SdCardFiles = AbstractStreamingDevice.MapSdCardFiles(
+            [new SdCardFileInfo(FileA, StartA, LogBytes), new SdCardFileInfo(part, null, LogBytes)]);
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+        Assert.Equal([StartA, StartA], vm.DeviceFiles.Select(f => f.CreatedDate));
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([FileA, part], _downloads);
+        Assert.Equal("Nothing to Import", _messages.Shown[^1].Title);
+        Assert.All(vm.DeviceFiles, f => Assert.True(f.IsImported));
+        Assert.Equal(
+            ["SD Import - log_20261224_101500", "SD Import - log_20261224_101500 (part 2)"], Stored().Select(s => s.Name).Order());
+    }
+
     /// <summary>A later log can have the same name, so the app cannot know that it is imported.</summary>
     [Fact]
     public async Task A_log_with_no_time_in_its_name_is_never_marked()

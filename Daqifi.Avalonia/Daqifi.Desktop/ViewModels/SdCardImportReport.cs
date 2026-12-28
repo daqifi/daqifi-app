@@ -29,8 +29,14 @@ internal static class SdCardImportReport
         var message = result.SessionPersisted
             ? $"{(result.HasIncompleteData ? "Partially imported" : "Imported")} {fileName}{CountAndGuidance(result)}"
             : $"{fileName}: {result.OutcomeGuidance}";
-        var title = !result.HasIncompleteData ? "Import Complete"
-            : result.SessionPersisted ? "Partial Import" : "Incomplete Recording";
+        // A user who reads only the title must not look for a session that is not there (#1642).
+        var title = result switch
+        {
+            { SessionPersisted: true } => result.HasIncompleteData ? "Partial Import" : "Import Complete",
+            { HasIncompleteData: true } => "Incomplete Recording",
+            { SamplesImported: > 0 } => "Import Not Finished",
+            _ => "Nothing to Import",
+        };
 
         return new SdCardOutcome(title, message + IncompleteData(result) + TimestampWarning(result), IsFailure: false);
     }

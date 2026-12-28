@@ -120,7 +120,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         }
 
         var feedback = new ParseFeedback();
-        var options = new SdCardParseOptions { Progress = feedback };
+        var options = new SdCardParseOptions { Progress = feedback, SessionStartTime = SdCardLogPart.Of(filePath)?.RecordingStart };
         var logSession = await SdCardLogFile.ParseFileAsync(filePath, options, ct);
 
         // No device here, so the only source of the channel numbers is the record this app kept
@@ -283,6 +283,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             {
                 Progress = feedback,
                 ConfigurationOverride = deviceConfig,
+                // Core reads no time from the name of a later part (#1638).
+                SessionStartTime = SdCardLogPart.Of(downloadResult.FileName)?.RecordingStart,
             };
 
             _logger.Information(
@@ -432,8 +434,12 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 
         using var lease = _sessions.HoldLease();
         var importedAt = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, LocalZone);
+        var laterPart = SdCardLogPart.Of(logSession.FileName);
+        var logName = laterPart is null
+            ? Path.GetFileNameWithoutExtension(logSession.FileName)
+            : $"{laterPart.RecordingName} (part {laterPart.Position})";
         var session = _sessions.Create(
-            $"SD Import - {Path.GetFileNameWithoutExtension(logSession.FileName)}", logSession.CreatedDate ?? importedAt.DateTime,
+            $"SD Import - {logName}", logSession.CreatedDate ?? importedAt.DateTime,
             source: logSession.CreatedDate is null ? null : hints.Source,
             // The clock of the device wrote a date in the name, and nothing says which zone it was in.
             utcOffset: logSession.CreatedDate is null ? importedAt.Offset : null);
@@ -568,6 +574,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 writer.OtherUnit > 0 ? SdCardImportGuidance.OtherUnitLeftOut : null,
                 writer.AnalogSource == AnalogChannelSource.Position ? SdCardImportGuidance.AnalogNamesByPosition : null,
                 writer.NaNDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
+                laterPart != null ? SdCardImportGuidance.LaterPartOfARecording : null,
                 replaced.Count > 0 ? SdCardImportGuidance.IncompleteImportReplaced : null,
                 sessionPersisted ? null : SdCardImportGuidance.SessionNotFinished);
         }
@@ -1032,11 +1039,6 @@ public class ImportProgress
     public long SamplesProcessed { get; }
     // @port: Daqifi.Desktop.Loggers.ImportProgress.EstimatedTotal
     public long? EstimatedTotal { get; }
-
-    // @port: Daqifi.Desktop.Loggers.ImportProgress.PercentComplete
-    public double PercentComplete => EstimatedTotal is > 0
-        ? (double)SamplesProcessed / EstimatedTotal.Value * 100
-        : -1;
 
     public ImportProgress(long samplesProcessed, long? estimatedTotal)
     {

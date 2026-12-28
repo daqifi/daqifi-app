@@ -82,7 +82,6 @@ public sealed class ChannelSeries
     internal string? ScaledUnit { get => Volatile.Read(ref _scaledUnit); set => Volatile.Write(ref _scaledUnit, value); }
     private string? _scaledUnit;
     public double Latest { get; private set; }
-    public bool HasData => _count > 0;
     /// <summary>Largest number of samples this series can hold — the size a
     /// <see cref="CopyTo"/> destination needs to be to take all of them.</summary>
     public int Capacity => _buffer.Length;

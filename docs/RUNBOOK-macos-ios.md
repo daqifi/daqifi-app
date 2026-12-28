@@ -2,7 +2,6 @@
 
 **For:** Tyler (Mac required)
 **Repo:** `daqifi/daqifi-avalonia`
-**Engine:** `daqifi/portomatic`
 
 You are adding the last two of five target platforms. Windows, Linux and Android
 are done and shipping.
@@ -93,11 +92,6 @@ know that before it is tangled up with a new head.
 
 ```bash
 git clone https://github.com/daqifi/daqifi-avalonia
-git clone https://github.com/daqifi/daqifi-desktop      # upstream, needed as a sibling
-git clone https://github.com/daqifi/portomatic
-
-cd portomatic
-python3 -m venv .venv && .venv/bin/pip install -e '.[dev,treesitter,visual]'
 ```
 
 Install the .NET SDK **version pinned in `global.json`** — currently `10.0.303`, with
@@ -158,139 +152,6 @@ dotnet workload install ios
 macOS needs no workload — the Desktop head is plain `net10.0` published to an
 `osx-arm64` RID, not `net10.0-maccatalyst`. Don't install `maccatalyst` unless
 you deliberately decide to add a Catalyst head, which is not in scope here.
-
-### ⚠ You have to create `.portomatic/project.yaml` — it is not in the clone
-
-**The whole of `.portomatic/` is gitignored**, as of the commit that opened this
-repo to the public. It used to be only `project.yaml`, `reports/`, `research/` and
-`cache/`, with `map/`, `plans/`, `suites/` and `sync_state.yaml` committed; now
-none of it is tracked.
-
-That changes the setup step: a fresh clone has **no** `.portomatic/` at all, and no
-`git pull` will produce one. You need both `project.yaml` (per-machine config, never
-committed) *and* the map/plans, which now have to be carried across from an existing
-clone or restored from a commit before the untracking:
-
-```bash
-# restore the map and plans from the commit just before they were untracked
-git restore --source="$(git log --diff-filter=D -1 --format=%H -- .portomatic)^" \
-            --worktree .portomatic
-```
-
-`--worktree` is load-bearing. Plain `git checkout <sha> -- .portomatic` also brings
-the files back, but it writes them into the **index** as well, so they show up
-staged and the next `git commit -a` re-commits all 23k lines. `git restore
---worktree` touches only the working tree, leaving them untracked and ignored,
-which is the intended state.
-
-Create it before running any portomatic command. It holds absolute paths to your
-two clones:
-
-```yaml
-upstream_root: /Users/<you>/GitHub/daqifi-desktop
-downstream_root: /Users/<you>/GitHub/daqifi-avalonia
-```
-
-Do not copy the values from the Windows box — they are WSL paths
-(`/mnt/c/Users/...`) and mean nothing here. If portomatic ships an init/bootstrap
-command or an example file, prefer that over hand-writing; otherwise run
-`doctor` (below) and let its complaints tell you which keys are missing.
-
-There is also an `android` target carrying an `AndroidSdkDirectory`. Either point
-it at your own SDK or drop the target from your local file — you are not building
-Android on this machine.
-
-**Nothing in this file is ever committed**, so there is no "do not commit the
-path edits" hazard — git already ignores it. That also means it is invisible to
-review: if a portomatic command behaves oddly, this file is the first thing to
-check and the last thing anyone else can see.
-
-> The same applies to the `dotnet.targets` edit below — `dotnet.targets` lives
-> in `.portomatic/project.yaml`, so it is a **local** edit on your machine only
-> and no one else will ever see it. Adding the iOS head to
-> `Daqifi.Avalonia.slnx` (§2.2) *is* a committed change.
-
-### The two target blocks you need
-
-Append these to `dotnet.targets` now — this is the one place they are written
-out, and §2.2's "add the head to `dotnet.targets`" refers back here rather than
-asking for a second edit. Add the `osx-arm64` block today; the `ios` block only
-matters once you start PART 2, but adding both now costs nothing and arms
-`doctor` to tell you what iOS will need.
-
-Both were validated against portomatic's own
-loader (`portomatic.config.load_project`) rather than written from memory — the
-schema is `extra="forbid"`, so a mistyped key fails loudly instead of being
-silently ignored:
-
-```yaml
-  - name: osx-arm64
-    rid: osx-arm64
-    configuration: Release
-    self_contained: true
-  - name: ios
-    tfm: net10.0-ios
-    configuration: Release
-    project: Daqifi.Avalonia.iOS/Daqifi.Avalonia.iOS.csproj
-```
-
-Desktop targets take a **`rid`**; mobile heads take a **`tfm`** plus their own
-`project`, because a mobile head is a different csproj rather than a different
-RID of the same one — compare the existing `android` entry.
-
-Adding the `ios` target is what arms `doctor`'s iOS checks — they are driven off
-this matrix, so until the target exists `doctor` has nothing to say about iOS.
-
-**On your Mac, having done §0's workload install, the line you want is:**
-
-```
-✓ dotnet workload: ios: installed
-```
-
-`doctor` marks status with a glyph — `✓` ok, `⚠` warn, `✗` fail, `·` skipped —
-not a word. Grep for the check *name* (`dotnet workload: ios`), never for a
-status token.
-
-If you instead get the `⚠` form, then §0's `dotnet workload install ios` did not
-take. That is a real finding, not expected noise; run the fix hint `doctor`
-prints under it:
-
-```
-⚠ dotnet workload: ios: required by the dotnet target matrix but not installed
-   → dotnet workload install ios
-```
-
-There is a second warning you will **not** see on a Mac, and should not go
-hunting for when it fails to appear:
-
-```
-⚠ dotnet ios host: iOS targets need a macOS host for full builds; this host can 
-only do compile-level checks
-```
-
-It fires only *off* Mac — it is what the Windows/WSL box reports, which is where
-these two `⚠` blocks were captured, verbatim, by adding the `ios` target to a
-throwaway copy of `project.yaml` and running `doctor`. (The mid-sentence break
-is Rich's 80-column wrap, reproduced as-is rather than tidied — including the
-trailing space after `can`, which is Rich's and is deliberate here, not stray.
-`cat -A` on the real output shows `…this host can $`. Please don't strip it;
-what is printed here is what you can actually match against.) On darwin it is
-suppressed
-entirely. The gate is a `sys.platform != "darwin"` check in portomatic's
-dotnet-workload check; find it with `grep -n 'darwin' src/portomatic/doctor.py`
-rather than by line number, since §0 clones portomatic unpinned and any line
-quoted here would drift.
-
-Sanity check:
-
-```bash
-cd portomatic
-.venv/bin/python -m portomatic doctor --downstream ../daqifi-avalonia
-```
-
-Expect some `fail` lines for toolchains you do not have (Android SDK). What
-matters is that it finds the project and reports no *critical* failures for the
-.NET toolchain.
 
 ---
 
@@ -448,9 +309,8 @@ coverage gap becomes a ticket, never a rationale tweak.
 Before writing code, settle this, because it determines whether the head is worth
 building as more than a shell:
 
-- **No USB host, and this is already a recorded decision.** Divergence
-  **DIV-UI-003** (`.portomatic/map/UI.yaml`, accepted 2026-07-06) states it
-  outright: *"System.IO.Ports does not exist on iOS and is unusable as-is on
+- **No USB host, and this is already a recorded decision** (DIV-UI-003, accepted
+  2026-07-06): *"System.IO.Ports does not exist on iOS and is unusable as-is on
   Android — mobile is WiFi/TCP + UDP discovery ONLY. Desktop keeps serial."* So
   this is settled, not something to re-litigate. Concretely,
   `MobileUsbConnector.Current` (a settable static in
@@ -868,95 +728,16 @@ These are enforced, not stylistic:
 4. **A coverage gap becomes a ticket, not a rationale tweak.** If you cannot
    verify something, say so explicitly and file it.
 5. **A gate that has only ever passed is not a gate.** If you add a check, show it
-   failing on input it should reject before you trust it. This is
-   [portomatic #386 — every gate must ship a demonstrated failing case](https://github.com/daqifi/portomatic/issues/386),
-   and it exists because a run of separate checks in this project reported
+   failing on input it should reject before you trust it. This rule exists because
+   a run of separate checks in this project reported
    success while verifying nothing — including, twice, checks written
    specifically to prevent that.
-
----
-
-## portomatic commands you will actually use
-
-Every command below was run against this real project on 2026-08-01, and the
-notes are what it actually did — not what the `--help` text implies.
-
-```bash
-P=".venv/bin/python -m portomatic"          # from the portomatic checkout
-D="--downstream ../daqifi-avalonia"
-
-$P doctor $D     # toolchains, grammars, workloads. Exits 1 if any are missing —
-                 # expect that, since you will not have the android workload.
-$P status $D     # port progress: sync watermark, shards, projection state.
-                 # Also exits 1; read the output, not the exit code.
-$P check $D      # classify upstream changes since the watermark.
-                 # NOT read-only: writes a plan under .portomatic/plans/ and
-                 # bumps last_check_at in .portomatic/sync_state.yaml. Check
-                 # `git status` afterwards and revert if you were only looking.
-```
-
-**`portomatic coverage` does not apply here.** It is Python-only and exits 2 on
-this project with *"no Python package found under . or src"*. Ignore it; the C#
-equivalent is the symbol pairing in `status`.
-
-### The visual parity gate — needs PR #388 merged first
-
-`portomatic differential visual` is **not on `main` yet**. It lives on
-`feat/visual-differential-384` ([PR #388](https://github.com/daqifi/portomatic/pull/388)).
-If `differential --help` shows only `lift / specs / gen / compare`, you have a
-build without it — wait for the merge or check out the branch.
-
-Once it lands (needs the `visual` extra for Pillow):
-
-```bash
-$P differential visual <baseline-dir> <candidate-dir> --determinism
-$P differential visual <baseline-dir> <candidate-dir> --threshold 0.001 --diff-out /tmp/diffs
-```
-
-**Always run `--determinism` first.** It captures the same side twice and
-requires byte-identity. A harness that races its own animations produces
-differences indistinguishable from a real regression — on this project that
-produced a **65.6%** false positive that looked exactly like a catastrophic
-visual break.
-
-`--diff-out` must be a directory separate from both capture sets; the tool now
-refuses an overlapping one. That guard originally compared paths case-sensitively
-and **your Mac is the platform where that mattered** — APFS is case-insensitive by
-default, so `--diff-out CAPS` against a capture dir `caps` slipped through and
-overwrote the captures, self-concealingly (the amplified black-vs-white diff is
-solid white, so the rerun compared white against white and reported "identical").
-Fixed in #388 via `samefile` identity. Mentioned because if you are ever on an
-older build, that trap is live and silent.
-
-> **The Avalonia capture leg now runs on your Mac; the WPF leg still cannot.**
-> `AvaloniaCapture` used to pin `RuntimeIdentifier=win-x64` — not because it needed
-> Windows, but because win-x64 Skia natives were the reliable option from WSL — and
-> that pin meant the visual gate had no macOS coverage at all (#89). It is RID-less
-> now, so from this directory:
->
-> ```bash
-> DOTNET=~/.dotnet/dotnet ./run.sh --determinism /tmp/parity   # confirm the host first
-> DOTNET=~/.dotnet/dotnet ./run.sh /tmp/parity                 # -> /tmp/parity/avalonia
-> ```
->
-> **Run `--determinism` before you trust any number it produces** — see the
-> 65.6% false positive above. Doing that on macOS on 2026-09-01 found two live
-> races in the settle loop (one saved a pane mid-fade with 81% of its pixels
-> wrong); both are fixed, and the result is 18 screens byte-identical across
-> twelve runs on macOS 26.5 / Apple silicon.
->
-> `WpfCapture` genuinely needs Windows (it hosts the sibling WPF app and targets
-> `net10.0-windows`), so `run.sh` skips it and the montages here and says so. What
-> you get on the Mac is the **Avalonia side only** — a real macOS regression baseline
-> (`tools/parity-audit/baselines/macos-arm64.sha256`), *not* a WPF-vs-Avalonia
-> comparison. That comparison still requires a Windows host.
 
 ---
 
 ## Where to ask, and what to read first
 
 - Port issues: `daqifi/daqifi-avalonia`
-- Engine issues: `daqifi/portomatic`
 
 Worth reading before you start, for why things are the way they are:
 
@@ -978,7 +759,6 @@ Trust it accordingly:
 
 | Section | Status |
 |---|---|
-| portomatic commands | **Executed** against this project |
 | §1.1 macOS build | **Executed** — succeeds; the predicted `ApplicationManifest` friction did not happen |
 | §1.1 lock-file churn | **Reproduced** on macOS (one file, two lines) |
 | §1.3 WMI degradation | **Reproduced** — exact log line quoted |

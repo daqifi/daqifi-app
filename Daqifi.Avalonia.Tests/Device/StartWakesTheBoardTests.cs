@@ -1,6 +1,7 @@
 using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Helpers;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Device;
@@ -145,6 +146,58 @@ public sealed class StartWakesTheBoardTests
         Assert.Throws<SdCardLogStartRefusedException>(device.StartSdCardLogging);
 
         Assert.Equal(1, device.Sent.Count(IsStart));
+    }
+
+    /// <summary>
+    /// #1653: the refusal gives no reason, but the board's log can. Only its last entry counts.
+    /// </summary>
+    [Theory]
+    [InlineData("[SD] Unsupported filesystem (type=0) - reformat as FAT32", true)]
+    [InlineData("[WIFI] started\n[SD] Unsupported filesystem (type=0) - reformat as FAT32", true)]
+    [InlineData("[SD] Unsupported filesystem (type=0) - reformat as FAT32\n[SD] Mount failed after 10 attempts", false)]
+    [InlineData("[SD] Mount failed after 10 attempts", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void A_refused_log_says_when_the_board_cannot_read_the_card(string? deviceLog, bool notReadable)
+    {
+        using var device = CardLogDevice(standbyAnswers: 0, refusedStarts: 1);
+        device.DeviceLog = deviceLog;
+
+        var refusal = Assert.ThrowsAny<SdCardLogStartRefusedException>(device.StartSdCardLogging);
+
+        Assert.Equal(notReadable, refusal is SdCardNotReadableException);
+        Assert.False(device.IsLoggingToSdCard);
+        Assert.False(device.IsStreaming);
+    }
+
+    /// <summary>
+    /// The entries have no time. When the board refuses this start and logs nothing, the last entry is still the one about an
+    /// earlier card. So the text does not say that this card has the wrong format, and it does not tell the user to format a good one.
+    /// </summary>
+    [Fact]
+    public void An_old_last_entry_and_a_silent_refusal_do_not_tell_the_user_to_format_a_good_card()
+    {
+        using var device = CardLogDevice(standbyAnswers: 0, refusedStarts: 1);
+        device.DeviceLog = "[SD] Unsupported filesystem (type=0) - reformat as FAT32";
+
+        var text = FailureText.Describe(Assert.ThrowsAny<SdCardLogStartRefusedException>(device.StartSdCardLogging));
+
+        Assert.Contains("possibly has a format", text);
+        Assert.Contains("If it is FAT32 already,", text);
+        Assert.True(text.IndexOf("look at its format", StringComparison.Ordinal) is >= 0 and var look
+                    && look < text.IndexOf("format the card as FAT32", StringComparison.Ordinal));
+    }
+
+    /// <summary>The user leaves the app or the device, so nothing more is asked.</summary>
+    [Fact]
+    public void A_refused_log_asks_for_no_reason_when_the_user_leaves()
+    {
+        using var device = CardLogDevice(standbyAnswers: 0, refusedStarts: 1);
+        device.MayRetrySdCardLog = false;
+
+        Assert.Throws<SdCardLogStartRefusedException>(device.StartSdCardLogging);
+
+        Assert.DoesNotContain(ScpiMessageProducer.GetSystemLog.Data, device.Sent);
     }
 
     private static CoreBackedBenchDevice CardLogDevice(int standbyAnswers, int refusedStarts)

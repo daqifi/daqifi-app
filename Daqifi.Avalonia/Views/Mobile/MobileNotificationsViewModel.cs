@@ -80,9 +80,6 @@ public partial class MobileNotificationsViewModel : ObservableObject
         });
     }
 
-    /// <summary>Producer API: remove a notification if present.</summary>
-    public void Remove(Notifications notification) => OnUi(() => NotificationList.Remove(notification));
-
     /// <summary>Producer API: clear all notifications.</summary>
     public void Clear() => OnUi(() => NotificationList.Clear());
 

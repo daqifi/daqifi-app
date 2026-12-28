@@ -227,8 +227,8 @@ second release process with updates the app does not control.
 ## Where this fits
 
 - **[daqifi-desktop](https://github.com/daqifi/daqifi-desktop)** — the original WPF,
-  Windows-only application. This app started as a port of it, and deliberately keeps the
-  upstream `Daqifi.Desktop.*` namespaces so the two stay diffable.
+  Windows-only application. This app started as a port of it and replaced it, so much of the
+  code still has its `Daqifi.Desktop.*` namespaces.
 - **[daqifi-core](https://github.com/daqifi/daqifi-core)** — device discovery,
   transport, protobuf, and firmware-update logic all come from this NuGet package.
   The pinned version lives in one place, `Daqifi.Avalonia/Daqifi.Avalonia.csproj`; it is
@@ -290,10 +290,10 @@ one-time state that lives outside the repository and the refusals that are delib
   vendored rather than referenced)
 - `docs/` — runbooks and design notes. [docs/signal-lab-guide.md](docs/signal-lab-guide.md) is the user guide of the signal lab (Beta). [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the map of
   the code: what runs where, on which thread, and where to start a change
-- `tools/` — build and release tooling, including the parity-audit harness used to
-  compare this app's UI against the upstream WPF app
+- `tools/` — build and release tooling, including the harness that takes a picture of every
+  screen and finds changed pixels (`tools/parity-audit/`)
 - `.github/` — CI workflows and the guard scripts they run. The policy directories
-  (`dependency-updates/`, `upstream-sync/`, `merge-queue/`) each carry a README
+  (`dependency-updates/`, `merge-queue/`) each carry a README
   explaining what they enforce and why
 
 ## Privacy

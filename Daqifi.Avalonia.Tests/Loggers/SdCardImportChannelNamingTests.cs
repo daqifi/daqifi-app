@@ -457,7 +457,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// AI0's calibration (5 V for the 2048 count). It keeps its raw count, the session says counts,
     /// and the user is told why before reading a value.
     /// </summary>
-    private void AssertKeptAsCountsBecauseOfTheName(SdCardImportResult result)
+    private void AssertKeptAsCountsBecauseOfTheName(SdCardImportResult result, bool laterPart = false)
     {
         Assert.True(result.SessionPersisted);
         Assert.Equal(["AI0"], ChannelsOf(result.Session.ID));
@@ -467,7 +467,8 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
             Assert.True(context.Sessions.Single(s => s.ID == result.Session.ID).AnalogValuesAreRawCounts);
         }
         Assert.Equal(
-            $"{SdCardImportGuidance.SameNameRawCounts} {SdCardImportGuidance.AnalogNamesByPosition}",
+            $"{SdCardImportGuidance.SameNameRawCounts} {SdCardImportGuidance.AnalogNamesByPosition}"
+            + (laterPart ? " " + SdCardImportGuidance.LaterPartOfARecording : ""),
             result.OutcomeGuidance);
     }
 
@@ -966,7 +967,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
         var result = await Importer().ImportFromDeviceAsync(device, part);
 
-        AssertKeptAsCountsBecauseOfTheName(result);
+        AssertKeptAsCountsBecauseOfTheName(result, laterPart: true);
     }
 
     /// <summary>

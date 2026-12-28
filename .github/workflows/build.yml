@@ -18,10 +18,6 @@ name: Build
 # head, which is the whole point: it catches the pair of PRs that each pass alone and
 # break together. Setup and the list of checks that are safe to require:
 # .github/merge-queue/README.md.
-#
-# tools/parity-audit/WpfCapture is deliberately absent: it targets net10.0-windows
-# and ProjectReferences the SIBLING daqifi-desktop repo, so it cannot restore here at
-# all. It is also opted out of the lock-file policy — see its csproj.
 
 on:
   # No `push: branches: [main]`. It was removed once the merge queue went live,
@@ -688,11 +684,6 @@ jobs:
     #     a matter of taste: the first test whose VERDICT can differ by host — a path
     #     separator, a native asset, a culture or filesystem-case assumption — is the
     #     one that belongs here, and #88's separator bug is exactly that shape.
-    #   * The WPF side, and therefore parity itself. `tools/parity-audit/WpfCapture`
-    #     targets net10.0-windows and hosts the sibling daqifi-desktop app, so the only
-    #     half of the parity comparison that exists on this runner is the Avalonia one.
-    #     What runs here is a REGRESSION gate over that half — the port against its own
-    #     recorded bytes — not the WPF-vs-Avalonia diff the directory is named for.
     #   * A dependency-graph upload for `avalonia-graph`. That gate reads the
     #     `libraries` section, which comes from a RID-LESS restore and so is
     #     byte-identical to the one `desktop` already uploads. Uploading it would add

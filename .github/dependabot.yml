@@ -24,11 +24,9 @@ updates:
     # that touches /Daqifi.Avalonia needs a lock-file commit" in
     # .github/dependency-updates/README.md.
     #
-    # Explicit list rather than "/" so three directories stay out of scope:
+    # Explicit list rather than "/" so two directories stay out of scope:
     #   third_party/oxyplot-avalonia — vendored fork; its Avalonia/OxyPlot.Core
     #     versions are pinned to the app's on purpose (see its VENDORED.md).
-    #   tools/parity-audit/WpfCapture — ProjectReferences ../../../../daqifi-desktop,
-    #     which lives outside this repo, so Dependabot can't restore it.
     #   Daqifi.Avalonia.iOS — Dependabot's updater image installs SDKs and NO
     #     workloads (see nuget/Dockerfile in dependabot/dependabot-core), and this
     #     head targets net10.0-ios. That stops the updater twice over; both were

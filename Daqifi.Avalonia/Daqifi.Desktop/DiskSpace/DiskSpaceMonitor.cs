@@ -51,6 +51,11 @@ public class DiskSpaceMonitor : IDiskSpaceMonitor
     #endregion
 
     #region Properties
+    /// <summary>
+    /// Whether monitoring is currently active — that is, whether a further tick will happen.
+    /// False once <see cref="StopMonitoring"/> or <see cref="IDisposable.Dispose"/> has been
+    /// called, and false after the critical threshold's hard stop, which ends monitoring too.
+    /// </summary>
     // @port: Daqifi.Desktop.DiskSpace.DiskSpaceMonitor.IsMonitoring
     public bool IsMonitoring => _timer != null;
     #endregion
