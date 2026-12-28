@@ -65,6 +65,30 @@ public sealed class PlotModelFactory
     public const string RAW_COUNTS_AXIS_TITLE = "Analog (raw counts)";
     #endregion
 
+    #region Markers
+    /// <summary>A marker of the user: a dashed line over all the plots and lanes, with its name at the top.</summary>
+    /// <param name="x">Milliseconds on the time axis.</param>
+    internal static LineAnnotation CreateMark(double x, string name) => new()
+    {
+        Type = LineAnnotationType.Vertical,
+        X = x,
+        Text = name,
+        Color = MarkColor,
+        TextColor = MarkColor,
+        LineStyle = LineStyle.Dash,
+        StrokeThickness = 1,
+        TextOrientation = AnnotationTextOrientation.Horizontal,
+        TextHorizontalAlignment = HorizontalAlignment.Left,
+        TextVerticalAlignment = VerticalAlignment.Top,
+        TextLinePosition = 1,
+        ClipByYAxis = false,
+        XAxisKey = TIME_AXIS_KEY,
+        YAxisKey = ANALOG_AXIS_KEY,
+    };
+
+    private static readonly OxyColor MarkColor = OxyColor.FromRgb(0xF2, 0xC1, 0x4E);
+    #endregion
+
     #region Main Plot
     /// <summary>
     /// Builds the main logged-data plot model: a left analog (V) axis, a right digital axis, a bottom

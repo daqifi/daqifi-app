@@ -1114,6 +1114,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
             _hasScaledAnalog = false;
             PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false);
             _sweepEchoes.Clear();
+            PlotModel.Annotations.Clear();
             PlotModel.Series.Clear();
             PlotModelFactory.LayOutValueAxes(PlotModel);
 

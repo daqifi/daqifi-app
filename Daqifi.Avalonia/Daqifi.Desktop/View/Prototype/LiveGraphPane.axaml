@@ -629,6 +629,21 @@
                             </StackPanel>
                         </Panel>
                     </Button>
+                    <Button Theme="{StaticResource PlotIconButton}"
+                            VerticalAlignment="Center"
+                            Margin="0,0,4,0"
+                            Command="{Binding AddMarkCommand}"
+                            AutomationProperties.AutomationId="AddMarkButton"
+                            AutomationProperties.Name="Add a marker"
+                            ToolTip.Tip="Add a marker at this moment of the recording. Give it a name in Logged Data.">
+                        <Button.IsVisible>
+                            <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                <Binding Path="IsRecording"/>
+                                <Binding Path="!IsLogToDeviceMode"/>
+                            </MultiBinding>
+                        </Button.IsVisible>
+                        <i:Icon Value="mdi-flag-plus-outline" FontSize="15" Foreground="{DynamicResource TextSecondary}"/>
+                    </Button>
                     <TextBlock VerticalAlignment="Center"
                                AutomationProperties.AutomationId="LoggingStatusText"
                                FontSize="11"

@@ -281,6 +281,29 @@ public partial class LoggingManager : ObservableObject
         }
     }
 
+    /// <summary>The time of the newest sample of the open session. Under <see cref="_sessionGate"/>.</summary>
+    private long _lastRecordedTicks;
+
+    /// <summary>
+    /// Marks this moment of the recording that runs: the time of its newest sample. Null when nothing records, or
+    /// no sample came yet.
+    /// </summary>
+    internal SessionMark? AddMark()
+    {
+        LoggingSession session;
+        long ticks;
+        lock (_sessionGate)
+        {
+            if (!_hasActiveApplicationSession || !_hasActiveApplicationSamples) { return null; }
+            (session, ticks) = (Session, _lastRecordedTicks);
+        }
+
+        var marks = SessionMarks.Read(session.Marks);
+        var mark = new SessionMark(ticks, SessionMarks.NextName(marks));
+        SessionMarks.Save(_loggingContext, session, [.. marks, mark]);
+        return mark;
+    }
+
     /// <summary>The channels whose scaling the open session holds. Empty when no session is open.</summary>
     private IReadOnlyList<IChannel> _recordedChannels = [];
 
@@ -1237,6 +1260,7 @@ public partial class LoggingManager : ObservableObject
         if (frame.Samples.Count > 0 && _hasActiveApplicationSession && frame.SessionEpoch == _sessionEpoch)
         {
             _hasActiveApplicationSamples = true;
+            _lastRecordedTicks = frame.Samples[^1].TimestampTicks;
             foreach (var sample in frame.Samples)
             {
                 sample.LoggingSessionID = Session.ID;
