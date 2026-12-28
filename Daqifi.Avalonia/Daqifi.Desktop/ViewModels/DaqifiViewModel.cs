@@ -2392,12 +2392,14 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             // The warning stays for a lost device too, in case the teardown leaves it connected
             // (a firmware update holds it).
             var label = DeviceLabels.For(device);
-            var taken = TakenStreams.IsTaken(device);
-            warnings.Add(StreamStallWatch.Describe(label, device.ConnectionType, silentFor, taken));
+            // Not before the connection counts as lost: the question can take samples of a stream that only paused.
+            var verdict = silentFor >= StreamStallWatch.LostAfter(rate) ? TakenStreams.Judge(device) : (TakenStreamCheck.Verdict?)null;
+            warnings.Add(StreamStallWatch.Describe(
+                label, device.ConnectionType, silentFor, taken: verdict == TakenStreamCheck.Verdict.Taken));
 
             // A taken stream is no lost connection: the board answered. And the disconnect could stop the
             // stream of the other program.
-            if (silentFor >= StreamStallWatch.LostAfter(rate) && !taken)
+            if (verdict == TakenStreamCheck.Verdict.NotTaken)
             {
                 lost.Add((device, $"{label} sent no data for {(int)silentFor.TotalSeconds} s, so the app " +
                                   "treats its connection as lost."));

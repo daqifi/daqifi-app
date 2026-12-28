@@ -8,37 +8,53 @@ namespace Daqifi.Desktop.Device;
 /// </summary>
 /// <remarks>
 /// <para>
-/// One question for each silence. The board answers it in about 0.3 s. When no answer comes, the usual advice stays.
+/// Call <see cref="Judge"/> only when the app would treat the connection as lost. The question uses the reader of the
+/// stream, so it takes frames that come at the same time. Earlier, that could cost samples of a recording whose stream
+/// only paused. At this point the alternative is to disconnect, which ends the recording.
 /// </para>
 /// <para>
-/// Only over USB. A silence over WiFi is mostly a link that is mute for some seconds and then goes on. The question would
-/// take frames that come in that time, and with no answer the next start is refused until a new connect.
+/// Only over USB: a silent WiFi link would have to carry the question too. One question for each silence.
+/// Call it from one thread (the UI thread).
 /// </para>
-/// <para>Call it from one thread (the UI thread).</para>
 /// </remarks>
 // Downstream-only: no upstream counterpart.
 internal sealed class TakenStreamCheck
 {
+    /// <summary>What is known about a silent device.</summary>
+    internal enum Verdict
+    {
+        /// <summary>The board has not answered yet.</summary>
+        Asking,
+
+        /// <summary>The board says that another program has the stream.</summary>
+        Taken,
+
+        /// <summary>The board says something else, or nothing.</summary>
+        NotTaken,
+    }
+
     private readonly Dictionary<IStreamingDevice, Task<bool>> _asked = new(ReferenceEqualityComparer.Instance);
 
-    /// <summary>Asks the board. A seam for the tests.</summary>
+    /// <summary>Asks the board, which takes 10 s at most. A seam for the tests.</summary>
     internal Func<IStreamingDevice, Task<bool>> Ask { get; init; } = static device =>
         device is AbstractStreamingDevice board ? board.IsTakenByAnotherProgramAsync() : Task.FromResult(false);
 
-    /// <summary>
-    /// Whether the board said that another program has the stream of <paramref name="device"/>, which is silent now.
-    /// The first call of a silence asks, so it is false until the answer is there.
-    /// </summary>
-    internal bool IsTaken(IStreamingDevice device)
+    /// <summary>Whether another program has the stream of <paramref name="device"/>. The first call of a silence asks.</summary>
+    internal Verdict Judge(IStreamingDevice device)
     {
-        if (device.ConnectionType != ConnectionType.Usb) { return false; }
+        if (device.ConnectionType != ConnectionType.Usb) { return Verdict.NotTaken; }
 
         if (!_asked.TryGetValue(device, out var answer))
         {
             _asked[device] = answer = AskSafelyAsync(device);
         }
 
-        return answer is { IsCompletedSuccessfully: true, Result: true };
+        return answer switch
+        {
+            { IsCompletedSuccessfully: true, Result: true } => Verdict.Taken,
+            { IsCompleted: false } => Verdict.Asking,
+            _ => Verdict.NotTaken,
+        };
     }
 
     /// <summary>Data came again, so the next silence gets its own question.</summary>

@@ -108,7 +108,7 @@ public sealed class StreamStallWarningTests : IDisposable
 
     /// <summary>
     /// #1645: another program took the stream over WiFi, and the app told the user to check the USB cable. The board is
-    /// asked one time for each silence. It answered, so its connection is not lost.
+    /// asked one time for each silence, when the connection would count as lost. It answered, so it is not lost.
     /// </summary>
     [Fact]
     public void A_stream_that_another_program_took_says_so_and_is_not_declared_lost()
@@ -117,9 +117,9 @@ public sealed class StreamStallWarningTests : IDisposable
         _boardAnswer = () => Task.FromResult(true);
         StartStreamWithFrames(usb);
 
-        SilentSeconds(4);
+        SilentSeconds(29);
         Assert.Empty(_asked);
-        SilentSeconds(60);
+        SilentSeconds(35);
 
         Assert.Equal(
             $"No data from {DeviceLabels.For(usb)} for 64 s. Another program took the stream of the device. "
@@ -129,14 +129,82 @@ public sealed class StreamStallWarningTests : IDisposable
         Assert.Empty(_declaredLost);
 
         FrameSecond(usb);
-        SilentSeconds(5);
+        SilentSeconds(30);
         Assert.Equal(2, _asked.Count);
     }
 
-    /// <summary>No answer, a late one, or "no": the advice and the lost connection stay as they were.</summary>
+    /// <summary>
+    /// The question takes frames that come at the same time, so a stream that pauses and goes on gets none
+    /// (review of PR #1664). A question that waits for its answer holds back the lost connection.
+    /// </summary>
+    [Fact]
+    public async Task A_stream_that_only_paused_is_not_asked_and_a_late_answer_counts()
+    {
+        var usb = UseUsbDevice();
+        var answer = new TaskCompletionSource<bool>();
+        _boardAnswer = () => answer.Task;
+        StartStreamWithFrames(usb);
+
+        SilentSeconds(29);
+        FrameSecond(usb);
+        Assert.False(_viewModel.IsStreamStalled);
+        Assert.Empty(_asked);
+
+        SilentSeconds(31);
+        Assert.Single(_asked);
+        Assert.Empty(_declaredLost);
+
+        answer.SetResult(false);
+        await Eventually.True(() => _viewModel.TakenStreams.Judge(usb) == TakenStreamCheck.Verdict.NotTaken);
+        SilentSeconds(1);
+        Assert.Same(usb, Assert.Single(_declaredLost).Device);
+    }
+
+    /// <summary>
+    /// The same with a real board connection: a stream that pauses for less than the lost time gets no command, and
+    /// each frame after the pause arrives.
+    /// </summary>
+    [Fact]
+    public void A_real_device_gets_no_question_in_a_pause_and_keeps_every_later_frame()
+    {
+        using var harness = CoreDecodingHarness.Create();
+        var channel = harness.EnableAnalog(0);
+        _viewModel.ConnectedDevices.Remove(_device);
+        _viewModel.ActiveInputChannels.Clear();
+        _viewModel.ConnectedDevices.Add(harness.Device);
+        _viewModel.ActiveInputChannels.Add(channel);
+        _boardAnswer = () => harness.Device.IsTakenByAnotherProgramAsync();
+        _viewModel.IsLogging = true;
+        Assert.Equal(DeviceMode.StreamToApp, harness.Device.Mode);
+        Tick();
+        var fed = 0u;
+        void FeedForASecond()
+        {
+            for (var i = 0; i < 10; i++)
+            {
+                harness.Core.Feed(CoreDecodingHarness.FloatFrame(
+                    CoreDecodingHarness.FirstCounter + fed++ * harness.TicksPerSample, 1f));
+            }
+
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            Tick();
+        }
+
+        FeedForASecond();
+        harness.Transport.ClearSent();
+
+        SilentSeconds(29);
+        Assert.True(_viewModel.IsStreamStalled);
+        FeedForASecond();
+
+        Assert.False(_viewModel.IsStreamStalled);
+        Assert.Equal("", harness.Transport.SentText);
+        Assert.Equal(20, harness.Device.ReceivedStreamFrameCount);
+    }
+
+    /// <summary>No answer or "no": the advice and the lost connection stay as they were.</summary>
     [Theory]
     [InlineData("no")]
-    [InlineData("never")]
     [InlineData("fails")]
     public void A_silent_usb_board_that_names_no_other_program_is_a_matter_of_the_cable(string answer)
     {
@@ -144,27 +212,26 @@ public sealed class StreamStallWarningTests : IDisposable
         _boardAnswer = () => answer switch
         {
             "no" => Task.FromResult(false),
-            "never" => new TaskCompletionSource<bool>().Task,
             _ => throw new InvalidOperationException("gone"),
         };
         StartStreamWithFrames(usb);
 
         SilentSeconds(5);
-        Assert.Equal($"No data from {DeviceLabels.For(usb)} for 5 s. Check the USB cable.", _viewModel.StreamStallMessage);
+        Assert.Equal($"No data from {DeviceLabels.For(usb)} for 5 s. Check the USB cable. If another program uses the device, stop it there.", _viewModel.StreamStallMessage);
         SilentSeconds(25);
         Assert.Same(usb, Assert.Single(_declaredLost).Device);
         Assert.Single(_asked);
     }
 
-    /// <summary>A WiFi link can be mute for some seconds and go on, and the question would take its frames.</summary>
+    /// <summary>The question goes over USB only, so a silent WiFi board is lost as before.</summary>
     [Fact]
     public void A_silent_wifi_board_is_not_asked()
     {
         StartStreamWithFrames();
 
-        SilentSeconds(20);
+        SilentSeconds(30);
 
-        Assert.True(_viewModel.IsStreamStalled);
+        Assert.Single(_declaredLost);
         Assert.Empty(_asked);
     }
 
