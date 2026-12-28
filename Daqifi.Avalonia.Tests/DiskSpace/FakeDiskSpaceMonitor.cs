@@ -27,8 +27,6 @@ internal sealed class FakeDiskSpaceMonitor : IDiskSpaceMonitor
         remove => _critical -= value;
     }
 
-    public bool IsMonitoring => false;
-
     public DiskSpaceCheckResult CheckPreLoggingSpace() => PreLoggingResult;
 
     public void StartMonitoring(bool suppressInitialWarning = false) => StartCalls.Add(suppressInitialWarning);

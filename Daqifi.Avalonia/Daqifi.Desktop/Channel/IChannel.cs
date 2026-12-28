@@ -67,9 +67,6 @@ public interface IChannel
     // Downstream-only (issue #779): upstream shows only the name.
     string PhysicalName { get; }
 
-    // @port: Daqifi.Desktop.Channel.IChannel.OutputValue
-    double OutputValue { get; set; }
-
     // @port: Daqifi.Desktop.Channel.IChannel.Type
     ChannelType Type { get; }
 
@@ -100,9 +97,6 @@ public interface IChannel
 
     // @port: Daqifi.Desktop.Channel.IChannel.IsOutput
     bool IsOutput { get; set; }
-
-    // @port: Daqifi.Desktop.Channel.IChannel.HasAdc
-    bool HasAdc { get; set; }
 
     // @port: Daqifi.Desktop.Channel.IChannel.IsActive
     bool IsActive { get; }
@@ -211,9 +205,6 @@ public interface IChannel
     /// </summary>
     event EventHandler? SampleReceived;
     #endregion
-
-    // @port: Daqifi.Desktop.Channel.IChannel.NotifyChannelUpdated
-    void NotifyChannelUpdated(object sender, DataSample e);
 }
 
 /// <summary>Which active channels can supply measurements to a live stream (#1075).</summary>

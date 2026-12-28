@@ -8,70 +8,21 @@ namespace Daqifi.Desktop.Channel;
 // @port: Daqifi.Desktop.Channel.MaterialColors
 public static class MaterialColors
 {
-    public const string Red500 = "#F44336";
-    public const string Red700 = "#D32F2F";
-
-    public const string DeepPurple500 = "#673AB7";
-    public const string DeepPurple700 = "#512DA8";
-
     public const string LightBlue500 = "#03A9F4";
-    public const string LightBlue700 = "#0288D1";
 
-    public const string Green500 = "#4CAF50";
-    public const string Green700 = "#388E3C";
-
-    public const string Yellow500 = "#FFEB3B";
-    public const string Yellow700 = "#FBC02D";
-
-    public const string DeepOranage500 = "#FF5722";
-    public const string DeepOranage700 = "#E64A19";
-
-    public const string BlueGrey500 = "#607D8B";
-    public const string BlueGrey700 = "#455A64";
-
-    public const string Pink500 = "#E91E63";
-    public const string Pink700 = "#C2185B";
-
-    public const string Indigo500 = "#3F51B5";
-    public const string Indigo700 = "#303F9F";
-
-    public const string Cyan500 = "#00BCD4";
     public const string Cyan700 = "#0097A7";
 
-    public const string LightGreen500 = "#8BC34A";
-    public const string LightGreen700 = "#689F38";
-
-    public const string Amber500 = "#FFC107";
-    public const string Amber700 = "#FFA000";
-
-    public const string Brown500 = "#795548";
-    public const string Brown700 = "#5D4037";
-
-    public const string Purple500 = "#9C27B0";
     public const string Purple700 = "#7B1FA2";
 
-    public const string Blue500 = "#2196F3";
-    public const string Blue700 = "#1976D2";
-
-    public const string Teal500 = "#009688";
     public const string Teal700 = "#00796B";
 
-    public const string Lime500 = "#CDDC39";
     public const string Lime700 = "#AFB42B";
 
-    public const string Orange500 = "#FF9800";
     public const string Orange700 = "#F57C00";
-
-    public const string Grey500 = "#9E9E9E";
 
     // Downstream-only (#863): lighter entries of the hues whose 500 and 700 entries are too dark
     // to read on the dark card, so every channel of a Nyquist has a legible default of its own.
-    public const string Purple300 = "#BA68C8";
     public const string DeepPurple300 = "#9575CD";
-    public const string Indigo300 = "#7986CB";
-    public const string Brown300 = "#A1887F";
-    public const string Pink300 = "#F06292";
-    public const string Grey700 = "#616161";
 
     // Downstream-only (#987): the analog default colours that are not in the lists above. The 16
     // analog defaults are chosen for distance from each other, not by shade.

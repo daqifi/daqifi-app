@@ -135,8 +135,6 @@ internal static partial class HeadlessBench
         public event EventHandler<DiskSpaceEventArgs>? CriticalSpaceReached;
 #pragma warning restore CS0067
 
-        public bool IsMonitoring => false;
-
         public DiskSpaceCheckResult CheckPreLoggingSpace() => new(10L * 1024 * 1024, DiskSpaceLevel.Critical);
 
         public void StartMonitoring(bool suppressInitialWarning = false) { }
