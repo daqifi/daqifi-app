@@ -286,8 +286,9 @@ the pre-stream card. With the switch on, the shell sets `LoggingManager.Active`
 before the device streams and clears it when the stream ends by any route, and
 `LoggingManagerStreamRecorder` adds the one `DatabaseLogger` the mobile host did
 not create. The session row, the sample writes, the empty-session cleanup and the
-sample count are the desktop's own code. The phone does not take the desktop's
-disk-space gate, which lives in `DaqifiViewModel`.
+sample count are the desktop's own code. The phone also checks the free storage, with
+the desktop's `DiskSpaceMonitor` and limits, but shows the result in its own banner
+(`MobileShellViewModel.Storage.cs`).
 
 ## Limits of this ledger
 
