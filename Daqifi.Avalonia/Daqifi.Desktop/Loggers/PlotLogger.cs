@@ -430,7 +430,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
         set
         {
             _precision = value;
-            ((AnalogAxis)PlotModel.Axes[0]).PreferredMinimumStep = MinimumStepFor(_precision);
+            foreach (var axis in AnalogAxes) { axis.PreferredMinimumStep = MinimumStepFor(_precision); }
             PlotModel.InvalidatePlot(true);
             OnPropertyChanged();
             SaveSettings();
@@ -472,7 +472,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
         get => PlotModel.Axes[0].MajorGridlineThickness > 0;
         set
         {
-            PlotModel.Axes[0].MajorGridlineThickness = value ? 1 : 0;
+            foreach (var axis in AnalogAxes) { axis.MajorGridlineThickness = value ? 1 : 0; }
             PlotModel.InvalidatePlot(true);
             OnPropertyChanged();
             SaveSettings();
@@ -485,7 +485,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
         get => PlotModel.Axes[0].MinorGridlineThickness > 0;
         set
         {
-            PlotModel.Axes[0].MinorGridlineThickness = value ? 1 : 0;
+            foreach (var axis in AnalogAxes) { axis.MinorGridlineThickness = value ? 1 : 0; }
             PlotModel.InvalidatePlot(true);
             OnPropertyChanged();
             SaveSettings();
@@ -768,8 +768,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
         if (dataSample.Type == ChannelType.Analog
             && LoggedChannels[key].TakeUnit(dataSample.IsScaled ? dataSample.ScaledUnit : RecordedChannel.VOLTS))
         {
-            PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false,
-                LoggedChannels.Values.Where(line => !line.IsDigital).Select(line => line.Unit));
+            LabelAnalogAxesLocked();
         }
 
         FirstTime ??= new DateTime(dataSample.TimestampTicks);
@@ -836,6 +835,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
         {
             newLineSeries.IsVisible = subscribedChannel.IsVisible;
             newLineSeries.LaneOrder = subscribedChannel.Index;
+            newLineSeries.Plot = subscribedChannel.Plot;
         }
         else if (_hiddenMath.Contains(new SignalKey(DeviceSerialNo, channelName)))
         {
@@ -857,7 +857,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
         newLineSeries.ItemsSource = _isPaused ? new List<DataPoint>() : LoggedPoints[key];
         LoggedChannels.Add(key, newLineSeries);
         PlotModel.Series.Add(newLineSeries);
-        PlotModelFactory.LayOutValueAxes(PlotModel);
+        LayOutValueAxesLocked();
     }
 
     /// <summary>The math channels that the user hid. A real channel keeps this itself. Under <c>PlotModel.SyncRoot</c>.</summary>
@@ -872,7 +872,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
             else { _hiddenMath.Add(key); }
             if (!LoggedChannels.TryGetValue((key.DeviceSerial, key.Name), out var series) || series.IsVisible == isVisible) { return; }
             series.IsVisible = isVisible;
-            PlotModelFactory.LayOutValueAxes(PlotModel);
+            LayOutValueAxesLocked();
             ApplyFollowWindowLocked();
             PlotModel.InvalidatePlot(true);
         }
@@ -890,11 +890,32 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
             if (LoggedChannels.Remove(trace, out var series)) { PlotModel.Series.Remove(series); }
             if (_sweepEchoes.Remove(trace, out var echo)) { PlotModel.Series.Remove(echo); }
             _buffers.RemoveChannel(trace);
-            PlotModelFactory.LayOutValueAxes(PlotModel);
+            LayOutValueAxesLocked();
             PlotModel.InvalidatePlot(true);
         }
 
         OnPropertyChanged(nameof(PlotModel));
+    }
+
+    /// <summary>The value axis of each analog plot, the one at the top first.</summary>
+    private IEnumerable<AnalogAxis> AnalogAxes => PlotModel.Axes.Where(PlotModelFactory.IsAnalogAxis).Cast<AnalogAxis>();
+
+    /// <summary>Places the plots and the lanes for the series of now. The caller holds <c>PlotModel.SyncRoot</c>.</summary>
+    internal void LayOutValueAxesLocked()
+    {
+        PlotModelFactory.LayOutValueAxes(PlotModel);
+        LabelAnalogAxesLocked();
+    }
+
+    /// <summary>Each analog plot names the unit that its own lines share.</summary>
+    private void LabelAnalogAxesLocked()
+    {
+        foreach (var axis in AnalogAxes)
+        {
+            PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false,
+                LoggedChannels.Values.Where(line => line is { IsDigital: false, HasUnit: true } && line.YAxisKey == axis.Key).Select(line => line.Unit),
+                axis.Key);
+        }
     }
 
     private bool _firstRenderTickLogged;
@@ -956,6 +977,12 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
                         layoutChanged = true;
                     }
 
+                    if (series.Plot != channel.Plot)
+                    {
+                        series.Plot = channel.Plot;
+                        layoutChanged = true;
+                    }
+
                     if (series.Title != name)
                     {
                         series.Title = name;
@@ -966,7 +993,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
 
             if (layoutChanged)
             {
-                PlotModelFactory.LayOutValueAxes(PlotModel);
+                LayOutValueAxesLocked();
                 // The Sweep echoes follow their channel.
                 ApplyFollowWindowLocked();
             }
@@ -1113,7 +1140,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
             PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false, []);
             _sweepEchoes.Clear();
             PlotModel.Series.Clear();
-            PlotModelFactory.LayOutValueAxes(PlotModel);
+            LayOutValueAxesLocked();
 
             // A new acquisition starts at the live edge and shows all of its values, not in a view held
             // or zoomed over the last one.
@@ -1166,7 +1193,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
     // @port: Daqifi.Desktop.Logger.PlotLogger.ZoomInY
     private void ZoomInY()
     {
-        PlotModel.Axes[0].ZoomAtCenter(1.25);
+        foreach (var axis in AnalogAxes) { axis.ZoomAtCenter(1.25); }
         PlotModel.InvalidatePlot(true);
     }
 
@@ -1174,7 +1201,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
     // @port: Daqifi.Desktop.Logger.PlotLogger.ZoomOutY
     private void ZoomOutY()
     {
-        PlotModel.Axes[0].ZoomAtCenter(0.8);
+        foreach (var axis in AnalogAxes) { axis.ZoomAtCenter(0.8); }
         PlotModel.InvalidatePlot(true);
     }
 

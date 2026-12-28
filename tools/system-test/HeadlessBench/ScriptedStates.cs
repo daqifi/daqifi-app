@@ -68,6 +68,8 @@ internal static partial class HeadlessBench
             RunDemoBoardRow),
         new("sensor-setup", "SENSOR", "the sensor setup gives a channel its scale and its unit, on the desktop and on the phone",
             RunSensorSetupRow),
+        new("split-plots", "PLOTS", "Live Graph shows the channels on several plots, and the user moves one between them",
+            RunSplitPlotsRow),
         new("signal-lab", "LAB-LOAD", "the signal lab gets every sample and slows neither the recording nor the graph",
             RunSignalLabRow),
         new("signal-lab-look", "LAB-LOOK", "the signal lab in a large and in the smallest window, and the editor of a math channel",

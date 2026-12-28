@@ -9,7 +9,7 @@ namespace Daqifi.Desktop.ViewModels;
 // Downstream-only: no upstream counterpart.
 public partial class DaqifiViewModel
 {
-    /// <summary>The inputs that TRY THE DEMO turns on: a vibration, a slow drift and a clean tone.</summary>
+    /// <summary>The inputs that TRY THE DEMO turns on: a heart beat, a slow swing and a sine.</summary>
     private const int DemoInputs = 3;
 
     /// <summary>

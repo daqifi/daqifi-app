@@ -170,6 +170,12 @@ public interface IChannel
     /// </summary>
     string ScaledUnit { get; set; }
 
+    /// <summary>
+    /// The plot of Live Graph that draws this analog channel, from 1 to <see cref="AbstractChannel.MaxPlots"/>, with 1
+    /// at the top. All channels on one number are together on one plot.
+    /// </summary>
+    int Plot { get; set; }
+
     /// <summary>The last value before the scaling: volts, for an analog input. Null with no sample yet.</summary>
     double? UnscaledValue { get; }
 

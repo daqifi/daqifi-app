@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Xml.Linq;
 
 namespace Daqifi.Desktop.Models;
@@ -16,18 +17,21 @@ namespace Daqifi.Desktop.Models;
 /// it changes; a colour the user picked does not.
 /// </param>
 /// <param name="ScaledUnit">The unit of the scaled values, or <c>null</c> when the user typed none.</param>
+/// <param name="Plot">The plot of Live Graph that draws the channel, from 1.</param>
 /// <remarks>Downstream-only: no upstream counterpart.</remarks>
 public sealed record ChannelUserSettings(
     string Name,
     string? ScaleExpression,
     bool IsScalingActive,
     string? Color,
-    string? ScaledUnit = null)
+    string? ScaledUnit = null,
+    int Plot = 1)
 {
     private const string ScaleExpressionAttribute = "scaleExpression";
     private const string ScalingActiveAttribute = "scalingActive";
     private const string ColorAttribute = "color";
     private const string ScaledUnitAttribute = "scaledUnit";
+    private const string PlotAttribute = "plot";
 
     /// <summary>
     /// The settings in the attributes of <paramref name="element"/>, for the input named
@@ -38,7 +42,8 @@ public sealed record ChannelUserSettings(
         (string?)element.Attribute(ScaleExpressionAttribute),
         bool.TryParse((string?)element.Attribute(ScalingActiveAttribute), out var active) && active,
         (string?)element.Attribute(ColorAttribute),
-        (string?)element.Attribute(ScaledUnitAttribute));
+        (string?)element.Attribute(ScaledUnitAttribute),
+        int.TryParse((string?)element.Attribute(PlotAttribute), NumberStyles.None, CultureInfo.InvariantCulture, out var plot) ? plot : 1);
 
     /// <summary>The attributes that <see cref="FromXml"/> reads. The name is not one of them.</summary>
     internal IEnumerable<XAttribute> ToXmlAttributes()
@@ -47,5 +52,6 @@ public sealed record ChannelUserSettings(
         yield return new XAttribute(ScalingActiveAttribute, IsScalingActive);
         if (Color is not null) { yield return new XAttribute(ColorAttribute, Color); }
         if (ScaledUnit is not null) { yield return new XAttribute(ScaledUnitAttribute, ScaledUnit); }
+        if (Plot != 1) { yield return new XAttribute(PlotAttribute, Plot.ToString(CultureInfo.InvariantCulture)); }
     }
 }

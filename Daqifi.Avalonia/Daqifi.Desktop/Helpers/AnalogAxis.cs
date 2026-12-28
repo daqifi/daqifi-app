@@ -120,6 +120,31 @@ public sealed class AnalogAxis : LinearAxis
         ClipTitle = false;
     }
 
+    /// <summary>A new axis with the look and the limits of this one, for another plot above the same time axis.</summary>
+    internal AnalogAxis Another(string key)
+    {
+        var axis = new AnalogAxis
+        {
+            Key = key,
+            Position = Position,
+            Title = Title,
+            TitleFontSize = TitleFontSize,
+            TitleFontWeight = TitleFontWeight,
+            TickStyle = TickStyle,
+            MajorGridlineStyle = MajorGridlineStyle,
+            MinorGridlineStyle = MinorGridlineStyle,
+            MajorGridlineThickness = MajorGridlineThickness,
+            MinorGridlineThickness = MinorGridlineThickness,
+            MinimumPadding = MinimumPadding,
+            MaximumPadding = MaximumPadding,
+            PreferredMinimumStep = PreferredMinimumStep,
+            MinimumAutoSpan = MinimumAutoSpan,
+            AxisDistance = AxisDistance,
+        };
+        OxyPlotDarkTheme.ApplyTo(axis);
+        return axis;
+    }
+
     /// <summary>
     /// The major step for the visible range <paramref name="minimum"/> to <paramref name="maximum"/>:
     /// <paramref name="preferredMinimumStep"/> when it is coarser than <paramref name="automaticStep"/>
