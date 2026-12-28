@@ -51,10 +51,10 @@
             </ItemsControl>
         </ScrollViewer>
         <StackPanel Orientation="Horizontal" Spacing="8">
-            <Button Content="Add in the middle" Command="{Binding AddCommand}"
+            <Button Content="ADD IN THE MIDDLE" Command="{Binding AddCommand}"
                     AutomationProperties.AutomationId="AddMarkInMiddle"
                     FontSize="{DynamicResource FontSizeSmall}"/>
-            <Button x:Name="CopyButton" Content="Copy" Click="OnCopy" IsVisible="{Binding HasAny}"
+            <Button x:Name="CopyButton" Content="COPY" Click="OnCopy" IsVisible="{Binding HasAny}"
                     ToolTip.Tip="Copy the times and names, for a spreadsheet"
                     FontSize="{DynamicResource FontSizeSmall}"/>
         </StackPanel>

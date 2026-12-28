@@ -16,7 +16,7 @@ public partial class SessionMarksView : UserControl
         {
             if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard || DataContext is not SessionMarksViewModel marks) { return; }
             await clipboard.SetTextAsync(marks.Text);
-            CopyButton.Content = "Copied";
+            CopyButton.Content = "COPIED";
         }
         catch (Exception ex)
         {
