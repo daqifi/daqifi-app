@@ -48,6 +48,14 @@ internal static class SdCardImportGuidance
     internal const string NaNReadingsLeftOut =
         "Some readings in the log were NaN (they had no numeric value) and were left out.";
 
+    /// <summary>
+    /// The name of a later part has only the start of the recording, and the clock in the log starts again
+    /// after about 100 s, so nothing says how long after the start the part began (#1638, #1643).
+    /// </summary>
+    internal const string LaterPartOfARecording =
+        "The device split this recording into more than one log. A log with \"part\" in its session name is a later "
+        + "part. Its times start at the start of the recording, because the log does not say when the part began.";
+
     /// <summary>The new session has all samples of the earlier one (#1209).</summary>
     internal const string IncompleteImportReplaced =
         "The earlier incomplete import of this log was removed.";

@@ -25,6 +25,9 @@ public sealed class SdCardImportUndatedLogTests : IDisposable
     private readonly string _directory = Path.Combine(
         Path.GetTempPath(), "daqifi-avalonia-tests", "sd-import-undated-" + Guid.NewGuid().ToString("N"));
 
+    /// <summary>What the last import told the user.</summary>
+    private string _guidance = "";
+
     private string DatabasePath => Path.Combine(_directory, "DAQiFiDatabase.db");
 
     public SdCardImportUndatedLogTests()
@@ -40,7 +43,7 @@ public sealed class SdCardImportUndatedLogTests : IDisposable
 
     [Theory]
     [InlineData("pump test.bin")]
-    [InlineData("log_20261223_101010-1.bin")] // a split part: Core reads no date from its name
+    [InlineData("pump-1.bin")] // a name that a user can give, not a part of a recording
     public async Task A_log_with_no_date_in_its_name_starts_at_the_clock_time_of_the_import(string name)
     {
         var before = Clock();
@@ -60,9 +63,41 @@ public sealed class SdCardImportUndatedLogTests : IDisposable
 
         var start = new DateTime(2026, 12, 23, 10, 10, 10);
         Assert.Equal(start, session.SessionStart);
+        Assert.DoesNotContain("part", session.Name, StringComparison.Ordinal);
+        Assert.Empty(_guidance.Replace(SdCardImportGuidance.AnalogNamesByPosition, "", StringComparison.Ordinal));
         Assert.Equal([start, start.AddSeconds(1), start.AddSeconds(2)], times);
         Assert.Null(session.UtcOffsetMinutes); // the clock of the device, in a zone that nothing names
     }
+
+    /// <summary>
+    /// #1643: the name of a later part has the start of the recording. The session says which part it is, and
+    /// the user is told what its times mean.
+    /// </summary>
+    [Theory]
+    [InlineData("log_20261223_101010-1.bin", 2)]
+    [InlineData("log_20261223_101010-12.bin", 13)]
+    public async Task A_later_part_of_a_recording_has_its_start_and_says_which_part_it_is(string name, int part)
+    {
+        var (session, times) = await ImportAsync(name);
+
+        var start = new DateTime(2026, 12, 23, 10, 10, 10);
+        Assert.Equal(start, session.SessionStart);
+        Assert.Equal([start, start.AddSeconds(1), start.AddSeconds(2)], times);
+        Assert.Null(session.UtcOffsetMinutes);
+        Assert.StartsWith($"SD Import - log_20261223_101010 (part {part})", session.Name, StringComparison.Ordinal);
+        Assert.Contains(SdCardImportGuidance.LaterPartOfARecording, _guidance, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("log_20261223_101010.bin")]
+    [InlineData("log_20261223_101010-0.bin")]
+    [InlineData("log_20261223_101010-01.bin")]
+    [InlineData("log_20261223_101010-10000.bin")]
+    [InlineData("log_20261323_101010-1.bin")] // no month 13
+    [InlineData("pump-1.bin")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void Another_name_is_no_later_part(string? name) => Assert.Null(SdCardLogPart.Of(name));
 
     private static DateTime Clock() => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, Zone);
 
@@ -86,6 +121,7 @@ public sealed class SdCardImportUndatedLogTests : IDisposable
             LocalZone = Zone,
         };
         var result = await importer.ImportFromFileAsync(path);
+        _guidance = result.OutcomeGuidance;
 
         using var context = Factory().CreateDbContext();
         var times = context.Samples.Where(s => s.LoggingSessionID == result.Session.ID)

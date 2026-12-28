@@ -2303,7 +2303,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
                 // (daqifi-core#1185); the bare name alone is "File name not found" for a file in
                 // P001/ (#1085), and is ambiguous when two folders hold it.
                 RelativePath = file.RelativePath,
-                CreatedDate = file.CreatedDate ?? DateTime.MinValue,
+                // Core reads no time from the name of a later part of a recording (#1638).
+                CreatedDate = file.CreatedDate ?? SdCardLogPart.Of(file.FileName)?.RecordingStart ?? DateTime.MinValue,
                 // Carried through, not dropped: a zero-byte log is the one file on a card that
                 // cannot import, and without the size the list gave no sign of which one that was
                 // (issue #521). Core's null (no size token in the listing entry) stays null rather
