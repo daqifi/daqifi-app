@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Daqifi.Desktop.Common.Loggers;
 
 namespace Daqifi.Desktop.Device;
@@ -33,7 +34,8 @@ internal sealed class TakenStreamCheck
         NotTaken,
     }
 
-    private readonly Dictionary<IStreamingDevice, Task<bool>> _asked = new(ReferenceEqualityComparer.Instance);
+    // Weak: a lost device never gets a Forget, and its entry must not keep it in memory (review of PR #1664).
+    private readonly ConditionalWeakTable<IStreamingDevice, Task<bool>> _asked = [];
 
     /// <summary>Asks the board, which takes 10 s at most. A seam for the tests.</summary>
     internal Func<IStreamingDevice, Task<bool>> Ask { get; init; } = static device =>
@@ -46,7 +48,8 @@ internal sealed class TakenStreamCheck
 
         if (!_asked.TryGetValue(device, out var answer))
         {
-            _asked[device] = answer = AskSafelyAsync(device);
+            answer = AskSafelyAsync(device);
+            _asked.Add(device, answer);
         }
 
         return answer switch

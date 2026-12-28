@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Avalonia.Threading;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Tests.Views;
@@ -233,6 +234,30 @@ public sealed class StreamStallWarningTests : IDisposable
 
         Assert.Single(_declaredLost);
         Assert.Empty(_asked);
+    }
+
+    /// <summary>A lost device never sends data again, so nothing forgets it. The check must not keep it in memory.</summary>
+    [Fact]
+    public void A_lost_device_is_not_kept_in_memory()
+    {
+        var check = new TakenStreamCheck { Ask = _ => Task.FromResult(false) };
+        var lost = JudgeANewDevice(check);
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(lost.IsAlive);
+        GC.KeepAlive(check);
+    }
+
+    // Its own method, so that no local of the test holds the device.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference JudgeANewDevice(TakenStreamCheck check)
+    {
+        var device = new RecordingStreamingDevice("Nq1-USB-LOST", ConnectionType.Usb);
+        Assert.Equal(TakenStreamCheck.Verdict.NotTaken, check.Judge(device));
+        return new WeakReference(device);
     }
 
     private RecordingStreamingDevice UseUsbDevice()
