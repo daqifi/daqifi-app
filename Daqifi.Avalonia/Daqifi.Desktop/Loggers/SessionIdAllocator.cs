@@ -16,7 +16,10 @@ internal static class SessionIdAllocator
     /// <summary>
     /// Picks an ID that cannot collide with any existing row in any related table.
     /// </summary>
-    /// <param name="context">An open logging context; the caller owns its lifetime.</param>
+    /// <param name="context">
+    /// An open logging context; the caller owns its lifetime. Begin a transaction on it before this call, and
+    /// save the session in it: SQLite lets one writer in at a time, so no other session gets the ID.
+    /// </param>
     /// <returns>An ID no row in <c>Sessions</c>, <c>SessionDeviceMetadata</c> or <c>Samples</c> uses.</returns>
     /// <remarks>
     /// <para><c>Sessions.ID</c> is manually assigned (not IDENTITY), so reusing the max+1 across
@@ -46,9 +49,9 @@ internal static class SessionIdAllocator
 
     /// <summary>
     /// The same allocation on a raw connection, for the import of earlier sessions, which works
-    /// through SQLite directly. Inside the inserting transaction it is safe against other writers
-    /// that do the same, but not against the EF overload above, whose callers read and insert in
-    /// separate steps; the import therefore stays above any ID they may have read (see <c>PreviousSessionImport</c>).
+    /// through SQLite directly. Call it in the transaction that inserts, as the overload above. An older copy
+    /// of the app reads and inserts in separate steps, so the import stays above any ID that such a copy may
+    /// have read (see <c>PreviousSessionImport</c>).
     /// </summary>
     internal static int NextSessionId(SqliteConnection connection, SqliteTransaction transaction)
     {

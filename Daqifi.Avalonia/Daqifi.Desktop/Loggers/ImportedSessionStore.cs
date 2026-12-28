@@ -61,6 +61,8 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
         TimeSpan? utcOffset = null, SdCardLogSource? source = null)
     {
         using var context = loggingContext.CreateDbContext();
+        // A recording that starts now waits, so it cannot take the same ID.
+        using var transaction = context.Database.BeginTransaction();
         var session = new LoggingSession(SessionIdAllocator.NextSessionId(context), name)
         {
             SessionStart = start,
@@ -83,6 +85,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
         }
 
         context.SaveChanges();
+        transaction.Commit();
         return session;
     }
 
