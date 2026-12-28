@@ -48,7 +48,6 @@ def load(name: str, path: str) -> types.ModuleType:
 ms = load("ms_submit", "tools/microsoft-store/submit.py")
 MSI = b"an installer"
 LISTING = {"listings": [{"language": "en-us", "description": "DAQiFi"}]}
-REVIEWED = hashlib.sha256(json.dumps(LISTING, sort_keys=True).encode()).hexdigest()[:16]
 ENV = {"MS_STORE_TENANT_ID": "tenant", "MS_STORE_CLIENT_ID": "client",
        "MS_STORE_CLIENT_SECRET": "secret", "MS_STORE_SELLER_ID": "42"}
 
@@ -138,7 +137,7 @@ def submit(commit: bool = True, assets: dict | None = None, version: str = "4.1.
     error = ""
     try:
         with mock.patch.object(ms, "DOWNLOADS", base), contextlib.redirect_stdout(io.StringIO()):
-            ms.submit(ms.Store(root, root, ms.PRODUCT_ID, ENV), version, assets or release(), commit, REVIEWED,
+            ms.submit(ms.Store(root, root, ms.PRODUCT_ID, ENV), version, assets or release(), commit, reviewed(base),
                       download_minutes=0.1, validation_minutes=0.1, pause=0.01)
     except ms.StoreError as caught:
         error = str(caught)
@@ -146,6 +145,13 @@ def submit(commit: bool = True, assets: dict | None = None, version: str = "4.1.
         server.shutdown()
         server.server_close()
     return server.state, error
+
+
+def reviewed(base: str) -> str:
+    """The fingerprint of the draft that a person approved, taken from an older version."""
+    store = mock.Mock()
+    store.call.return_value = LISTING
+    return ms.fingerprint(store, [package(base, "x64"), package(base, "arm64")], "4.0.2")
 
 
 def writes(state: dict) -> list[str]:
@@ -173,6 +179,9 @@ for name, arguments, words in [
     ("a URL that redirects", {"redirect": True}, "redirects"),
     ("a version older than the one in the Store", {"version": "4.0.1"}, "newer than"),
     ("a listing that nobody reviewed", {"listing": {"listings": []}}, "fingerprint"),
+    ("an installer parameter that nobody reviewed",
+     {"packages": lambda b: [{**package(b, "x64"), "installerParameters": "/qn ALLUSERS=1"}, package(b, "arm64")]},
+     "fingerprint"),
     ("a missing architecture", {"packages": lambda b: [package(b, "x64")]}, "expected"),
     ("a package URL of another form",
      {"packages": lambda b: [{**package(b, "x64"), "packageUrl": f"{b}/setup.exe"}]}, "does not know"),

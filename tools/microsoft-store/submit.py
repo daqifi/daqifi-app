@@ -14,7 +14,7 @@ Without --commit it only reads: it signs in, and shows the packages and what wou
 The Store submits the whole draft of the app, also a change that a person left there. The API cannot
 show the live listing, so this script cannot find such a change by itself. Instead, a person looks at
 the draft in Partner Center one time and records its fingerprint, which the dry run prints, as
-MS_STORE_LISTING_FINGERPRINT. With another fingerprint the script submits nothing.
+MS_STORE_DRAFT_FINGERPRINT. With another fingerprint the script submits nothing.
 
 The credentials come from the environment, never from an argument: MS_STORE_TENANT_ID,
 MS_STORE_CLIENT_ID, MS_STORE_CLIENT_SECRET and MS_STORE_SELLER_ID. docs/RUNBOOK-release.md says
@@ -140,9 +140,11 @@ def comparable(packages: list[dict]) -> list[str]:
                              sort_keys=True) for package in packages)
 
 
-def fingerprint(store: Store) -> str:
-    """A short name for the listing, the properties and the availability in the draft."""
-    data = json.dumps(store.call("GET", "metadata"), sort_keys=True)
+def fingerprint(store: Store, packages: list[dict], version: str) -> str:
+    """A short name for all of the draft that a release does not change: the listing, the properties,
+    the availability, and the packages without their version."""
+    settings = [text.replace(version, "VERSION") for text in comparable(packages)]
+    data = json.dumps([store.call("GET", "metadata"), settings], sort_keys=True)
     return hashlib.sha256(data.encode()).hexdigest()[:16]
 
 
@@ -180,7 +182,7 @@ def wait_for_download(url: str, sha256: str, minutes: float, pause: float) -> No
         time.sleep(pause)
 
 
-def submit(store: Store, version: str, release: dict | None, commit: bool, listing: str = "", *,
+def submit(store: Store, version: str, release: dict | None, commit: bool, reviewed: str = "", *,
            download_minutes: float = 30, validation_minutes: float = 180, pause: float = 60) -> None:
     status = store.call("GET", "status")
     ongoing = status.get("ongoingSubmissionId")
@@ -193,12 +195,12 @@ def submit(store: Store, version: str, release: dict | None, commit: bool, listi
         if commit:
             raise StoreError(f"{message} Run this again when it is finished, or cancel it in Partner Center.")
         print(message)
-    actual = fingerprint(store)
-    reviewed = f"The listing in the draft has the fingerprint {actual}, the reviewed one is {listing or 'not set'}."
-    print(reviewed)
-    if commit and actual != listing:
-        raise StoreError(f"{reviewed} Look at the draft in Partner Center. If all of it may go live, set "
-                         "MS_STORE_LISTING_FINGERPRINT to the new value and run this again.")
+    actual = fingerprint(store, changed, version)
+    message = f"The draft has the fingerprint {actual}, the reviewed one is {reviewed or 'not set'}."
+    print(message)
+    if commit and actual != reviewed:
+        raise StoreError(f"{message} Look at the draft in Partner Center. If all of it may go live, set "
+                         "MS_STORE_DRAFT_FINGERPRINT to the new value and run this again.")
     if not commit:
         print("DRY RUN: nothing was changed in the Store.")
         return
@@ -218,9 +220,10 @@ def submit(store: Store, version: str, release: dict | None, commit: bool, listi
         print("The Store checks the packages, waiting", flush=True)
         time.sleep(pause)
     # The wait was long, and the Store submits what the draft holds now.
-    if comparable(store.call("GET", "packages").get("packages") or []) != comparable(changed):
+    current = store.call("GET", "packages").get("packages") or []
+    if comparable(current) != comparable(changed):
         raise StoreError("The packages in the draft are not the ones that this script checked. Nothing was submitted.")
-    if fingerprint(store) != listing:
+    if fingerprint(store, current, version) != reviewed:
         raise StoreError("The listing in the draft changed during the wait. Nothing was submitted.")
     answer = store.call("POST", "submit")
     print(f"SUBMITTED {version}: submission {answer.get('submissionId')}. "
@@ -248,7 +251,7 @@ def main() -> int:
             release = json.load(file)
     try:
         submit(Store(API, LOGIN, PRODUCT_ID, {n: os.environ[n] for n in names}), args.version, release, args.commit,
-               os.environ.get("MS_STORE_LISTING_FINGERPRINT", ""))
+               os.environ.get("MS_STORE_DRAFT_FINGERPRINT", ""))
     except StoreError as error:
         print(f"::error::{error}")
         return 1

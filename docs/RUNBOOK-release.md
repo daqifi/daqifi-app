@@ -45,7 +45,7 @@ None of this is in the repository, so it is invisible until it fails.
 | `stores` environment secret | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` | the upload key for Google Play, as base64, and its password | **no** |
 | `stores` environment secret | `PLAY_SERVICE_ACCOUNT_JSON` | the key of the service account that uploads to Google Play | **no** |
 | `stores` environment secret | `MS_STORE_TENANT_ID`, `MS_STORE_CLIENT_ID`, `MS_STORE_CLIENT_SECRET`, `MS_STORE_SELLER_ID` | the sign-in for Partner Center. The client secret expires after 24 months at the latest | **no** |
-| `stores` environment variable | `MS_STORE_LISTING_FINGERPRINT` | the Microsoft Store listing that a person reviewed. The workflow submits no other listing | **no** |
+| `stores` environment variable | `MS_STORE_DRAFT_FINGERPRINT` | the Microsoft Store draft that a person reviewed: the listing and the installer settings, without the version. The workflow submits no other one | **no** |
 
 For Windows there is no key, no `.pfx` and no password anywhere in that list, and nothing to
 renew. (The Apple rows are different: the `.p12` holds a private key, and the certificate must be
@@ -102,17 +102,17 @@ The seller ID is in Account settings → Legal info (or Identifiers).
 
 **4. Try it.** Actions → App stores → Run workflow, with the tag and "dry run" on. For Google Play it
 builds, signs and uploads the bundle into a Play edit, and discards the edit. For the Microsoft Store
-it signs in and shows the package URLs that it would change, and the fingerprint of the listing.
+it signs in and shows the package URLs that it would change, and the fingerprint of the draft.
 
-**5. Record the listing of the Microsoft Store.** A submission sends the whole draft, also a text that
-somebody changed and did not finish. So look at the draft in Partner Center. If all of it may go live,
-record the fingerprint from the dry run:
+**5. Record the draft of the Microsoft Store.** A submission sends the whole draft, also a text or an
+installer parameter that somebody changed and did not finish. So look at the draft in Partner Center,
+with the packages (the parameter is `/qn`, with nothing after it). If all of it may go live, record the fingerprint from the dry run:
 
 ```
-gh variable set MS_STORE_LISTING_FINGERPRINT -R daqifi/daqifi-app --env stores --body <fingerprint>
+gh variable set MS_STORE_DRAFT_FINGERPRINT -R daqifi/daqifi-app --env stores --body <fingerprint>
 ```
 
-Do this again after each change of the listing. Until then the workflow submits nothing and shows the new
+Do this again after each change there. Until then the workflow submits nothing and shows the new
 fingerprint.
 
 ## The signing profile: test until proven, then production
