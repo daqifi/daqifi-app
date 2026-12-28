@@ -3,6 +3,7 @@
              xmlns:views="clr-namespace:Daqifi.Avalonia.Views"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
              xmlns:lab="using:Daqifi.SignalLab.Views"
+             xmlns:view="using:Daqifi.Desktop.View"
              xmlns:converters="using:Daqifi.Desktop.Converters"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              x:Class="Daqifi.Avalonia.Views.MobileShellView"
@@ -823,7 +824,7 @@
 						     so the session lands in APP LOGS with its plot, export and delete. First
 						     in the card so it is in reach without scrolling, in landscape too. Hidden in
 						     Log to device mode (#628): the samples then go to the SD card, not to APP LOGS. -->
-						<Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12"
+						<Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12"
 						      IsVisible="{Binding !IsLogToDeviceMode}">
 							<Border Grid.Column="0" Width="36" Height="36" CornerRadius="18"
 							        Background="{DynamicResource SurfaceActive}" VerticalAlignment="Center">
@@ -838,7 +839,24 @@
 								           FontSize="{DynamicResource FontSizeCaption}"
 								           Foreground="{DynamicResource TextTertiary}" TextWrapping="Wrap" />
 							</StackPanel>
-							<ToggleSwitch Grid.Column="2" IsChecked="{Binding RecordStream}"
+							<Button Grid.Column="2" Theme="{StaticResource PillButton}" VerticalAlignment="Center"
+							        MinWidth="44" MinHeight="44" Padding="10,8"
+							        AutomationProperties.AutomationId="RecordingPlanButton"
+							        AutomationProperties.Name="{Binding RecordingPlan.Description}">
+								<StackPanel Orientation="Horizontal" Spacing="4">
+									<i:Icon Value="mdi-timer-outline" FontSize="18" VerticalAlignment="Center" />
+									<TextBlock Text="{Binding RecordingPlan.Summary}" VerticalAlignment="Center"
+									           IsVisible="{Binding RecordingPlan.Summary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+									<i:Icon Value="mdi-bell-ring-outline" FontSize="14" VerticalAlignment="Center"
+									        IsVisible="{Binding RecordingPlan.StartsOnAlarm}" />
+								</StackPanel>
+								<Button.Flyout>
+									<Flyout Placement="Bottom">
+										<view:RecordingPlanView DataContext="{Binding RecordingPlan}" Width="260" />
+									</Flyout>
+								</Button.Flyout>
+							</Button>
+							<ToggleSwitch Grid.Column="3" IsChecked="{Binding RecordStream}"
 							              AutomationProperties.Name="Record in this app"
 							              OnContent="" OffContent="" MinWidth="0"
 							              VerticalAlignment="Center" />

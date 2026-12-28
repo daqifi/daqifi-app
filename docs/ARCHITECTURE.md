@@ -240,6 +240,7 @@ missing part is there:
 | X | Start here |
 | --- | --- |
 | The live graph | `PlotLogger`, `LiveGraphPane.axaml` (desktop), `LivePlot`, `ChannelSeries` (phone) |
+| When a recording starts and stops by itself | `RecordingPlan`, `DaqifiViewModel.RecordingPlan.cs`; the phone: `MobileShellViewModel` |
 | A tool of the signal lab | `LabToolViewModel` and its two subclasses, `LabTask`, `LabPlot`; design in `docs/signal-lab.md` |
 | The measurement cursors on any plot | `CursorsViewModel`, `CursorOverlay`, `CursorStrip`; the lines come from `PlotLogger.CursorSources` and `DatabaseLogger.CursorSources` |
 | The alarms and their notice | `AlarmDetector`, `AlarmTask`, `AlarmsViewModel`, `AlarmNotices` |

@@ -7,6 +7,7 @@
              xmlns:oxycore="using:OxyPlot"
              xmlns:views="using:Daqifi.Avalonia.Views"
              xmlns:lab="using:Daqifi.SignalLab.Views"
+             xmlns:view="using:Daqifi.Desktop.View"
              x:DataType="vm:DaqifiViewModel"
              x:CompileBindings="True"
              x:Class="Daqifi.Desktop.View.Prototype.LiveGraphPane">
@@ -628,6 +629,26 @@
                                 <TextBlock Text="STARTING" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Panel>
+                    </Button>
+                    <Button Theme="{StaticResource PlotIconButton}"
+                            IsVisible="{Binding !IsLogToDeviceMode}"
+                            VerticalAlignment="Center"
+                            Margin="0,0,10,0"
+                            AutomationProperties.AutomationId="RecordingPlanButton"
+                            AutomationProperties.Name="{Binding RecordingPlan.Description}"
+                            ToolTip.Tip="{Binding RecordingPlan.Description}">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <i:Icon Value="mdi-timer-outline" FontSize="15" Classes="tool" Classes.on="{Binding RecordingPlan.IsSet}"/>
+                            <TextBlock Text="{Binding RecordingPlan.Summary}"
+                                       IsVisible="{Binding RecordingPlan.Summary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                       FontSize="11" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
+                            <i:Icon Value="mdi-bell-ring-outline" FontSize="12" Classes="tool on" IsVisible="{Binding RecordingPlan.StartsOnAlarm}"/>
+                        </StackPanel>
+                        <Button.Flyout>
+                            <Flyout Placement="BottomEdgeAlignedRight">
+                                <view:RecordingPlanView DataContext="{Binding RecordingPlan}" Width="240"/>
+                            </Flyout>
+                        </Button.Flyout>
                     </Button>
                     <TextBlock VerticalAlignment="Center"
                                AutomationProperties.AutomationId="LoggingStatusText"
