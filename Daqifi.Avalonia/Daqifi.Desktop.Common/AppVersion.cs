@@ -1,5 +1,4 @@
 // Downstream-only: there is no upstream Daqifi.Desktop.Common counterpart.
-// Recorded in .portomatic/map/Common.yaml (downstream_only / downstream_only_files).
 //
 // Upstream is a single WPF head, so `Assembly.GetEntryAssembly()` there is always the app
 // itself. This port has three heads and that call does NOT survive the crossing — see the

@@ -1,4 +1,4 @@
-// Downstream addition — no upstream counterpart, so no `// @port:` marker. Upstream dropped the same
+// Upstream dropped the same
 // index inside its own DropChannelTable migration (daqifi-desktop#691); DropChannelTable here left
 // that part out on purpose (see its remarks).
 

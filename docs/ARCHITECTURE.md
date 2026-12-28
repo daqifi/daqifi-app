@@ -180,7 +180,6 @@ The code has two styles, because most of it came from a WPF app.
   `MobileDeviceSheetViewModel`.
 
 Use the new style for new code. In an old class, do not mix a style change with a behaviour change.
-Keep the `// @port:` markers: see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 Set `x:DataType` and `x:CompileBindings="True"` on each new view. They are off by default, and a
 wrong name in a binding then shows an empty control and no build error.

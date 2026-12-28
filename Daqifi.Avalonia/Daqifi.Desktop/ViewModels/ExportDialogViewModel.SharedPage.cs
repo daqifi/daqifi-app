@@ -1,5 +1,3 @@
-// Avalonia-only: no upstream counterpart, so no @port marker.
-
 using System.Globalization;
 using System.IO;
 using Avalonia.Platform.Storage;
