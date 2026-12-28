@@ -631,6 +631,39 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
         Assert.Contains(nameof(DevicesPaneViewModel.FirmwareReleaseNotesUri), announced);
     }
 
+    /// <summary>
+    /// With no internet, each switched channel made a request to GitHub of its own, and a line in the log.
+    /// </summary>
+    [Fact]
+    public async Task Changes_during_a_check_of_the_releases_share_one_more_check()
+    {
+        var firstAnswer = new TaskCompletionSource();
+        var downloads = new FakeFirmwareDownloadService
+        {
+            LatestRelease = OutdatedFirmwareNotificationTests.Release(3, 9, 0),
+            WhileLookingUp = () => firstAnswer.Task,
+        };
+        var shell = new DaqifiViewModel(
+            new NullDialogService(), new FakeFirmwareUpdateService { RefuseFlashes = true }, downloads);
+        Register(Nq1("9090539562006014106", "3.8.0"));
+
+        var first = shell.Firmware.RefreshFirmwareUpdatesAsync();
+        for (var i = 0; i < 16; i++) { _ = shell.Firmware.RefreshFirmwareUpdatesAsync(); }
+        // It connected after the first check took its list of devices.
+        var late = Nq1("9090539562006014107", "3.8.0");
+        Register(late);
+        _ = shell.Firmware.RefreshFirmwareUpdatesAsync();
+        downloads.WhileLookingUp = null;
+        firstAnswer.SetException(new HttpRequestException("no internet"));
+        await first;
+
+        Assert.Equal(2, downloads.LookupCount);
+        Assert.True(late.IsFirmwareOutdated);
+
+        await shell.Firmware.RefreshFirmwareUpdatesAsync();
+        Assert.Equal(3, downloads.LookupCount);
+    }
+
     /// <summary>The flag that a connect sets from the known release follows the same rule.</summary>
     [Fact]
     public async Task A_connect_does_not_mark_a_board_of_another_type_as_outdated()

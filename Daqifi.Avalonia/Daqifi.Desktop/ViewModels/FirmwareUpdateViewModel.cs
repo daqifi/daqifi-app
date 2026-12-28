@@ -154,8 +154,34 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
 
     private bool CanBrowseForFirmware() => DeviceCommandAvailability.IsAvailable(SelectedDevice);
 
-    /// <summary>Compares each device again with the newest release.</summary>
-    internal Task RefreshFirmwareUpdatesAsync() => _firmwareCoordinator.RefreshFirmwareUpdatesAsync();
+    private bool _isCheckingReleases;
+    private bool _checksReleasesAgain;
+
+    /// <summary>
+    /// Compares each device again with the newest release. Call it on the UI thread. The shell asks at
+    /// each change of a device or a channel, and Core keeps no answer when the lookup fails. So the
+    /// questions that come during a check share one more check after it. With no internet (the board's
+    /// own access point has none), each of them made a request of its own and a line in the log.
+    /// </summary>
+    internal async Task RefreshFirmwareUpdatesAsync()
+    {
+        _checksReleasesAgain = true;
+        if (_isCheckingReleases) { return; }
+
+        _isCheckingReleases = true;
+        try
+        {
+            while (_checksReleasesAgain)
+            {
+                _checksReleasesAgain = false;
+                await _firmwareCoordinator.RefreshFirmwareUpdatesAsync();
+            }
+        }
+        finally
+        {
+            _isCheckingReleases = false;
+        }
+    }
 
     /// <summary>Takes back the update notice of a device that the user disconnects.</summary>
     internal void RemoveFirmwareNotification(IStreamingDevice device) => _firmwareCoordinator.RemoveFirmwareNotification(device);
