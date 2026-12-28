@@ -147,6 +147,41 @@ public sealed class StartWakesTheBoardTests
         Assert.Equal(1, device.Sent.Count(IsStart));
     }
 
+    /// <summary>
+    /// #1653: the refusal gives no reason, but the board's log does. An older entry can be about a card that is not in
+    /// the board any more, and the advice erases a card, so only the last entry counts.
+    /// </summary>
+    [Theory]
+    [InlineData("[SD] Unsupported filesystem (type=0) - reformat as FAT32", true)]
+    [InlineData("[WIFI] started\n[SD] Unsupported filesystem (type=0) - reformat as FAT32", true)]
+    [InlineData("[SD] Unsupported filesystem (type=0) - reformat as FAT32\n[SD] Mount failed after 10 attempts", false)]
+    [InlineData("[SD] Mount failed after 10 attempts", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void A_refused_log_says_when_the_board_cannot_read_the_card(string? deviceLog, bool notReadable)
+    {
+        using var device = CardLogDevice(standbyAnswers: 0, refusedStarts: 1);
+        device.DeviceLog = deviceLog;
+
+        var refusal = Assert.ThrowsAny<SdCardLogStartRefusedException>(device.StartSdCardLogging);
+
+        Assert.Equal(notReadable, refusal is SdCardNotReadableException);
+        Assert.False(device.IsLoggingToSdCard);
+        Assert.False(device.IsStreaming);
+    }
+
+    /// <summary>The user leaves the app or the device, so nothing more is asked.</summary>
+    [Fact]
+    public void A_refused_log_asks_for_no_reason_when_the_user_leaves()
+    {
+        using var device = CardLogDevice(standbyAnswers: 0, refusedStarts: 1);
+        device.MayRetrySdCardLog = false;
+
+        Assert.Throws<SdCardLogStartRefusedException>(device.StartSdCardLogging);
+
+        Assert.DoesNotContain(ScpiMessageProducer.GetSystemLog.Data, device.Sent);
+    }
+
     private static CoreBackedBenchDevice CardLogDevice(int standbyAnswers, int refusedStarts)
     {
         var device = new CoreBackedBenchDevice(analogInputs: 1, usb: true, answersErrorQueue: true);

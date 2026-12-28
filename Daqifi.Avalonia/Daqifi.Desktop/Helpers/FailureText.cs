@@ -28,6 +28,17 @@ internal static class FailureText
         "stop it in that program, then try again.";
 
     /// <summary>
+    /// The device cannot read the file system of the card (#1653). It gives the same reason for another format
+    /// and for a card that may be worn out, so the text names both. In a computer: the device may not be able to
+    /// format such a card itself.
+    /// </summary>
+    internal const string SdCardNotReadable =
+        "The device cannot read its SD card, so it does not record. The card must have the FAT32 format, and many " +
+        "large cards are sold as exFAT. Put the card in a computer and format it as FAT32. Formatting erases all " +
+        "recordings on the card, so first copy them to the computer. If the computer cannot format it, the card is " +
+        "probably damaged: use a different one.";
+
+    /// <summary>
     /// What went wrong and what the user can do. The caller says which operation failed, before this text.
     /// </summary>
     /// <remarks>
@@ -75,6 +86,8 @@ internal static class FailureText
                            "that does not help, disconnect the device and connect it again.";
                 case SdCardRequiresUsbException:
                     return "Logging to the SD card works only when the device is connected by USB.";
+                case SdCardNotReadableException:
+                    return SdCardNotReadable;
                 case SdCardLogStartRefusedException:
                     return "The device refused to start the log, so it does not record. Make sure that the SD " +
                            "card is installed and has free space, and try again. If that does not help, try a " +

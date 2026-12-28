@@ -73,8 +73,8 @@ public static class SdCardFailureClassifier
     /// </summary>
     internal const string CARD_FAULT_GUIDANCE =
         "Refresh the file list. If the error stays, the card can have a fault. Use a different card, " +
-        "or format this one (FAT32). Formatting erases all recordings on the card, so first copy them " +
-        "to a computer.";
+        "or format this one as FAT32 in a computer. Formatting erases all recordings on the card, so first copy them " +
+        "to the computer.";
 
     /// <summary>
     /// Guidance for an operation that the device refused or did not confirm. The device says nothing

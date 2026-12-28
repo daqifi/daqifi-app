@@ -65,6 +65,12 @@ internal class CoreBackedBenchDevice : AbstractStreamingDevice, IDisposable
         set => _transport.RefusedStarts = value;
     }
 
+    /// <inheritdoc cref="CapturingStream.DeviceLog"/>
+    public string? DeviceLog
+    {
+        set => _transport.DeviceLog = value;
+    }
+
     /// <summary>The Core device behind this wrapper.</summary>
     public TestCoreDevice Core => _core;
 
