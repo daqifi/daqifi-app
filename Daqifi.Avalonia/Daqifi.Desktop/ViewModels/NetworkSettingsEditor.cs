@@ -238,7 +238,6 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
     /// APPLY NETWORK SETTINGS. The button is disabled for each refusal below; they cover a caller that
     /// does not ask, and a device that left while the editor was open.
     /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateNetworkConfiguration
     [RelayCommand(CanExecute = nameof(CanApply))]
     private async Task Apply()
     {
@@ -321,7 +320,6 @@ public sealed partial class NetworkSettingsEditor(Func<bool> isLockedByRun) : Ob
         && SsidProblem is null && PasswordProblem is null;
 
     /// <summary>Removes the result of the last apply.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ResetNetworkSettingsStatus
     public void ClearResult()
     {
         Applied = false;

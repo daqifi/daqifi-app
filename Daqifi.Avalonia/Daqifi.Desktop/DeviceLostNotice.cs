@@ -1,7 +1,5 @@
 using Daqifi.Desktop.Device;
 
-// Avalonia-only: no upstream counterpart, so no @port marker.
-
 namespace Daqifi.Desktop;
 
 /// <summary>

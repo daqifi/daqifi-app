@@ -1,5 +1,3 @@
-// Downstream addition — no upstream counterpart, so no `// @port:` marker.
-
 using System.Diagnostics;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Exporter;

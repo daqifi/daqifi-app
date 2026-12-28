@@ -1,8 +1,3 @@
-// Ported from upstream Daqifi.Desktop/Device/AbstractStreamingDevice.Diagnostics.cs.
-//
-// DO NOT manually delete the `// @port:` markers — they link symbols back to
-// the correspondence map.
-
 using CoreDeviceErrorEventArgs = Daqifi.Core.Device.DeviceErrorEventArgs;
 using CoreSendFailedEventArgs = Daqifi.Core.Communication.Producers.MessageSendFailedEventArgs<string>;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
@@ -31,7 +26,6 @@ namespace Daqifi.Desktop.Device;
 /// subscriber has appeared.
 /// </para>
 /// </remarks>
-// @port: Daqifi.Desktop.Device.AbstractStreamingDevice (Diagnostics partial)
 public abstract partial class AbstractStreamingDevice
 {
     #region Private Fields
@@ -55,7 +49,6 @@ public abstract partial class AbstractStreamingDevice
 
     #region Events
     /// <inheritdoc />
-    // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.ErrorOccurred
     public event EventHandler<CoreDeviceErrorEventArgs>? ErrorOccurred
     {
         add
@@ -81,7 +74,6 @@ public abstract partial class AbstractStreamingDevice
     }
 
     /// <inheritdoc />
-    // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.SendFailed
     public event EventHandler<CoreSendFailedEventArgs>? SendFailed
     {
         add
@@ -143,7 +135,6 @@ public abstract partial class AbstractStreamingDevice
     /// previously attached instance first. A no-op while the device is disconnected
     /// (<c>CoreDevice</c> is null) — there is no background pipeline to report failures yet.
     /// </summary>
-    // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.AttachDiagnostics
     private void AttachDiagnostics()
     {
         var coreDevice = CoreDevice;
@@ -168,7 +159,6 @@ public abstract partial class AbstractStreamingDevice
     /// Releases the Core subscription once no app subscriber is left, so a disconnected device's
     /// Core instance is not kept reporting into handlers nobody is listening with.
     /// </summary>
-    // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.DetachDiagnosticsIfUnobserved
     private void DetachDiagnosticsIfUnobserved()
     {
         if (_errorOccurred == null && _sendFailed == null)
@@ -177,7 +167,6 @@ public abstract partial class AbstractStreamingDevice
         }
     }
 
-    // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.DetachDiagnostics
     private void DetachDiagnostics()
     {
         if (_diagnosticsSource == null)
@@ -190,13 +179,11 @@ public abstract partial class AbstractStreamingDevice
         _diagnosticsSource = null;
     }
 
-    // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.OnCoreErrorOccurred
     private void OnCoreErrorOccurred(object? sender, CoreDeviceErrorEventArgs e)
     {
         _errorOccurred?.Invoke(this, e);
     }
 
-    // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.OnCoreSendFailed
     private void OnCoreSendFailed(object? sender, CoreSendFailedEventArgs e)
     {
         _sendFailed?.Invoke(this, e);

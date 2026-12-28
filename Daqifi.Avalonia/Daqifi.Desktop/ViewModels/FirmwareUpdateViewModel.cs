@@ -111,7 +111,6 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// composition root so <see cref="FirmwareUpdateCoordinator"/> receives a ready-made instance
     /// rather than constructing its own service clients.
     /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CreateDefaultFirmwareDownloadService
     private static IFirmwareDownloadService CreateDefaultFirmwareDownloadService()
     {
         return new GitHubFirmwareDownloadService(new HttpClient());
@@ -120,7 +119,6 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// <summary>
     /// Builds the production PIC32 firmware update service used when DI supplies none.
     /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CreateDefaultFirmwareUpdateService
     private static IFirmwareUpdateService CreateDefaultFirmwareUpdateService(
         IFirmwareDownloadService firmwareDownloadService,
         ILogger<FirmwareUpdateService> logger)
@@ -332,7 +330,6 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     }
 
     [RelayCommand(CanExecute = nameof(CanUploadFirmware))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UploadFirmware
     private Task UploadFirmware()
     {
         // The button is disabled during a run (#699); this is the backstop for any other route.
@@ -349,14 +346,12 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     private bool CanUploadFirmware() => !_shell.IsDeviceSetupLockedByRun;
 
     [RelayCommand(CanExecute = nameof(IsFirmwareUploading))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CancelFirmwareUpload
     private void CancelFirmwareUpload() => _firmwareCoordinator.CancelUpload();
 
     /// <inheritdoc cref="FirmwareUpdateCoordinator.IsFlashRunning"/>
     internal bool IsFlashRunning => _firmwareCoordinator.IsFlashRunning;
 
     [RelayCommand(CanExecute = nameof(CanBrowseForFirmware))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.BrowseForFirmware
     public async Task BrowseForFirmwareAsync()
     {
         // WinForms OpenFileDialog → StorageProvider picker owned by the app main window
@@ -386,7 +381,6 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// Triggered on connect and when debug mode is enabled (the probe itself is debug-gated and a no-op
     /// otherwise). All probe-start paths must go through here, never a bare <c>WifiFirmwareProbe.CheckAsync()</c>.
     /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.TriggerWifiFirmwareProbe
     internal void TriggerWifiFirmwareProbe()
     {
         // The FLASH WIFI button's CanExecute reads SelectedDevice.HasWincWifiModule, which comes from
@@ -453,12 +447,10 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// (not the UI-facing <see cref="DaqifiViewModel.ConnectedDevices"/> collection) to exactly preserve the
     /// pre-refactor behavior.
     /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.ConnectedDevices
     IReadOnlyList<IStreamingDevice> IFirmwareUpdateHost.ConnectedDevices =>
         ConnectionManager.Instance.ConnectedDevices;
 
     /// <summary>The shared, bound notification collection the coordinator mutates.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.Notifications
     ObservableCollection<Notifications> IFirmwareUpdateHost.Notifications => _notifications.Notices;
 
     bool IFirmwareUpdateHost.RefusedDuringSdCardTransfer() => IsRefusedDuringSdCardTransfer();
@@ -467,7 +459,6 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
         _shell.RefusedDuringSdCardTransfer("Cannot Update Firmware", FirmwareLockedBySdCardTransferMessage);
 
     /// <summary>Routes the in-progress-update flag to the connection manager.</summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.DeviceBeingUpdated
     IStreamingDevice? IFirmwareUpdateHost.DeviceBeingUpdated
     {
         set => ConnectionManager.Instance.DeviceBeingUpdated = value;
@@ -477,7 +468,6 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// Presents a firmware error dialog on the UI thread. Dialog presentation is a view concern,
     /// so the coordinator delegates it here and stays free of WPF dependencies.
     /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.ShowFirmwareError
     void IFirmwareUpdateHost.ShowFirmwareError(string message)
         => ShowError(message);
 
@@ -485,7 +475,6 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// Presents the firmware-update success dialog on the UI thread and closes the firmware flyout.
     /// The coordinator writes the text, which names the device and both versions (issue #570).
     /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.IFirmwareUpdateHost.ShowFirmwareUpdateSucceeded
     void IFirmwareUpdateHost.ShowFirmwareUpdateSucceeded(string message) => ShowSuccess(message);
 
     /// <summary>
@@ -528,7 +517,6 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// a PIC32 flash proceeds. Cancelling the token alone does not abort an SCPI exchange already on
     /// the wire. See <see cref="IFirmwareUpdateHost.QuiesceWifiFirmwareProbeAsync"/>.
     /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.QuiesceWifiFirmwareProbeAsync
     public Task QuiesceWifiFirmwareProbeAsync(CancellationToken cancellationToken = default) =>
         WifiFirmwareProbe.QuiesceAsync(cancellationToken);
 
@@ -537,7 +525,6 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     #region WiFi-only flash (the probe itself is WifiFirmwareProbe)
 
     [RelayCommand(CanExecute = nameof(CanUpdateWifiFirmwareOnly))]
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.UpdateWifiFirmwareOnly
     private async Task UpdateWifiFirmwareOnly()
     {
         if (IsFirmwareUploading)
@@ -653,7 +640,6 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
         }
     }
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.CanUpdateWifiFirmwareOnly
     private bool CanUpdateWifiFirmwareOnly()
     {
         // Allowed on demand for any USB WINC1500 device — not gated on IsWifiFirmwareOutdated — so the
@@ -685,7 +671,6 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// </summary>
     public string WifiFlashUnavailableMessage => FirmwareUpdateCoordinator.WifiFlashUnavailableMessage;
 
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowUploadSuccessMessage
     private void ShowSuccess(string message)
     {
         ShowDialogOnUiThread<SuccessDialog>(new SuccessDialogViewModel(message));
@@ -697,7 +682,6 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// the module in a confused state, so the reliable recovery is a full power-cycle before retrying
     /// (the cleanup path has already pulled the device out of transparent mode).
     /// </summary>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowWifiFlashFailedDialog
     private void ShowWifiFlashFailedDialog()
         => ShowError("WiFi firmware flash failed. Disconnect the device, ensure power is cycled, and try again.");
 
@@ -714,7 +698,6 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// The state Core failed in, which selects the wording. This path only runs on a WiFi-module
     /// flash, so it is <c>ReconnectingAfterFlash</c> in practice.
     /// </param>
-    // @port: Daqifi.Desktop.ViewModels.DaqifiViewModel.ShowWifiFirmwareInstalledPowerCycleDialog
     private void ShowWifiFirmwareInstalledPowerCycleDialog(FirmwareUpdateState failedState)
         => ShowError(FirmwareFailureClassifier.BuildInstalledButNotReconnectedMessage(failedState));
 

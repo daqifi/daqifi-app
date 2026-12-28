@@ -20,12 +20,10 @@ namespace Daqifi.Desktop.Models;
 /// differs.
 /// </para>
 /// </remarks>
-// @port: Daqifi.Desktop.Models.SdCardLogFormatInfo
 public static class SdCardLogFormatInfo
 {
     #region Constants
     /// <summary>Label used when Core cannot parse the file's extension.</summary>
-    // @port: Daqifi.Desktop.Models.SdCardLogFormatInfo.UNKNOWN_FORMAT_DISPLAY
     public const string UNKNOWN_FORMAT_DISPLAY = "Unknown";
     #endregion
 
@@ -40,7 +38,6 @@ public static class SdCardLogFormatInfo
     /// a format this app has no label for, or <see cref="UNKNOWN_FORMAT_DISPLAY"/> when Core does
     /// not recognize the extension.
     /// </returns>
-    // @port: Daqifi.Desktop.Models.SdCardLogFormatInfo.DisplayNameFor
     public static string DisplayNameFor(string fileName)
     {
         if (string.IsNullOrWhiteSpace(fileName) ||
@@ -84,7 +81,6 @@ public static class SdCardLogFormatInfo
     /// The filter list, ordered as the combined group, one entry per format Core supports, then
     /// <see cref="FilePickerFileTypes.All"/>.
     /// </returns>
-    // @port: Daqifi.Desktop.Models.SdCardLogFormatInfo.BuildOpenFileDialogFilter
     public static IReadOnlyList<FilePickerFileType> BuildFilePickerFileTypes()
     {
         // "*.bin" rather than a bare ".bin" so the label lookup's Path.GetExtension sees a file

@@ -2,7 +2,6 @@
 // Upstream's migration is 20260714120000_DropChannelTable; this one carries over its IF EXISTS
 // guards and leaves out its unrelated Samples index rename (see the remarks below).
 //
-// @port: Daqifi.Desktop.Migrations.DropChannelTable
 
 using Microsoft.EntityFrameworkCore.Migrations;
 
@@ -62,7 +61,6 @@ namespace Daqifi.Desktop.Migrations;
 public partial class DropChannelTable : Migration
 {
     /// <inheritdoc />
-    // @port: Daqifi.Desktop.Migrations.DropChannelTable.Up
     protected override void Up(MigrationBuilder migrationBuilder)
     {
         // Raw SQL rather than migrationBuilder.DropTable("Channel"): DropTable emits an
@@ -73,7 +71,6 @@ public partial class DropChannelTable : Migration
     }
 
     /// <inheritdoc />
-    // @port: Daqifi.Desktop.Migrations.DropChannelTable.Down
     protected override void Down(MigrationBuilder migrationBuilder)
     {
         // Unguarded CreateTable on the way back, on purpose. Up has to tolerate databases it did

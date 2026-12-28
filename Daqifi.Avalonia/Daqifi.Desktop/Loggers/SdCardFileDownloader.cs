@@ -28,7 +28,6 @@ internal sealed class SdCardFileDownloader(IAppLogger logger, TimeSpan stallTime
     /// Core's <see cref="SdCardEmptyTransferException"/> tells the user more. This is for the
     /// transfer that never ends and that Core does not see (#754).
     /// </remarks>
-    // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT
     internal static readonly TimeSpan DefaultStallTimeout = TimeSpan.FromSeconds(90);
 
     /// <summary>
@@ -43,7 +42,6 @@ internal sealed class SdCardFileDownloader(IAppLogger logger, TimeSpan stallTime
     /// </exception>
     /// <exception cref="SdCardImportDisconnectedException">The user disconnected the device.</exception>
     /// <exception cref="OperationCanceledException">The user cancelled the download.</exception>
-    // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.DownloadWithStallWatchdogAsync
     internal async Task<SdCardDownloadResult> DownloadAsync(
         IStreamingDevice device, string fileName, IProgress<ImportProgress>? progress, CancellationToken ct)
     {
