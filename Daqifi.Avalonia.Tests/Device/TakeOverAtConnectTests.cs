@@ -1,4 +1,5 @@
 using Daqifi.Core.Communication.Producers;
+using Daqifi.Core.Communication.Transport;
 using Daqifi.Desktop.Device;
 using Xunit;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
@@ -199,6 +200,39 @@ public sealed class TakeOverAtConnectTests
         Assert.False(await Connect(board));
 
         Assert.False(board.Device.WasTakeOverDeclined);
+        Assert.Equal("The connection to the board was lost. Connect again.", board.Device.LastConnectError?.Message);
+        Assert.Equal([], board.Changes);
+    }
+
+    /// <summary>
+    /// A board with a taken slot accepts the connection and closes it at once. The transport knew it a moment before the
+    /// device, and in that moment the user got "The board did not answer" and not the advice for a taken slot.
+    /// </summary>
+    [Fact]
+    public async Task A_link_that_closes_during_the_question_to_the_board_keeps_its_reason()
+    {
+        using var board = new BoardInUse(ConnectionType.Wifi, streamsTo: null) { IsMute = true };
+        board.OnAsked = board.Transport.DropBeforeTheStatus;
+
+        Assert.False(await Connect(board));
+
+        Assert.IsType<TransportNotConnectedException>(board.Device.LastConnectError);
+        Assert.Equal([], board.Changes);
+    }
+
+    /// <summary>The same moment after a TAKE OVER: the user had the question, so the text says that the connection was lost.</summary>
+    [Fact]
+    public async Task A_link_that_closes_after_TAKE_OVER_is_lost()
+    {
+        using var board = new BoardInUse(ConnectionType.Wifi, "0");
+        board.OnQuestion = _ =>
+        {
+            board.Transport.DropBeforeTheStatus();
+            return Task.FromResult(true);
+        };
+
+        Assert.False(await Connect(board));
+
         Assert.Equal("The connection to the board was lost. Connect again.", board.Device.LastConnectError?.Message);
         Assert.Equal([], board.Changes);
     }

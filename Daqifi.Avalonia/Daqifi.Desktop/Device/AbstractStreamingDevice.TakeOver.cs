@@ -1,3 +1,4 @@
+using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 
@@ -46,7 +47,15 @@ public abstract partial class AbstractStreamingDevice
         OtherProgramUse? agreed = null;
         while (true)
         {
-            var use = WhoUsesTheBoard(coreDevice);
+            OtherProgramUse use;
+            try
+            {
+                use = WhoUsesTheBoard(coreDevice);
+            }
+            catch (TransportNotConnectedException) when (agreed is not null)
+            {
+                throw BoardNotTakenException.LinkLost();
+            }
 
             // An ordinary connect that loses its link here fails in the initialization, with its own reason.
             if (use == OtherProgramUse.None || use == agreed || (agreed is null && !coreDevice.IsConnected)) { return; }
@@ -64,6 +73,11 @@ public abstract partial class AbstractStreamingDevice
     /// also between the frames of a stream to this link. Such a stream is left over from an earlier
     /// program, or our own from before a short drop, so nobody loses it.
     /// </summary>
+    /// <remarks>
+    /// Lets <see cref="TransportNotConnectedException"/> through. The transport knows that the link is down a moment before
+    /// <c>coreDevice.IsConnected</c> does, and "the board did not answer" would hide the reason: a board whose one
+    /// connection is taken accepts the next one and closes it at once.
+    /// </remarks>
     private OtherProgramUse WhoUsesTheBoard(CoreStreamingDevice coreDevice)
     {
         DeviceStreamOwner owner;
@@ -72,7 +86,7 @@ public abstract partial class AbstractStreamingDevice
             // Task.Run keeps Core's continuations off the caller's synchronization context, which waits here.
             owner = Task.Run(() => coreDevice.GetStreamOwnerAsync(_connectionEnd.Token)).GetAwaiter().GetResult();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not TransportNotConnectedException)
         {
             AppLogger.Warning(ex, $"DAQiFi device {DisplayIdentifier} could not be asked whether it streams.");
             owner = DeviceStreamOwner.Unknown;
