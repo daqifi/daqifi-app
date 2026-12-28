@@ -32,7 +32,7 @@ days, and the experimenter is often not there. When they come back, the app must
 
 [daqifi-core](https://github.com/daqifi/daqifi-core) owns the words for the board, and this app uses them with the same meaning: board, program,
 other client, connection, stream, live stream, log and stream owner. Their definitions are in `docs/intent.md` of that repository
-([daqifi-core#1383](https://github.com/daqifi/daqifi-core/pull/1383), open).
+([daqifi-core#1383](https://github.com/daqifi/daqifi-core/pull/1383)).
 
 The app adds these words:
 
