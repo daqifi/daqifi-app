@@ -111,8 +111,8 @@ those self-tests on every push. If you change a guard, update its tests — a gu
 only ever passes is worse than no guard, because it reads as coverage while providing
 none.
 
-`.github/dependency-updates/`, `.github/upstream-sync/`, and `.github/merge-queue/` each
-carry a README explaining the policy they enforce and why it exists.
+`.github/dependency-updates/` and `.github/merge-queue/` each carry a README explaining the
+policy they enforce and why it exists.
 
 ### Crash reporting
 
