@@ -1,5 +1,3 @@
-// Avalonia-only: no upstream counterpart, so no @port marker.
-
 using System.Buffers.Binary;
 using System.IO;
 using System.IO.Compression;

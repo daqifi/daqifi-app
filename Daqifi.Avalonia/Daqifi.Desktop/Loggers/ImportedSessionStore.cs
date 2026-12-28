@@ -56,7 +56,6 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
     /// re-importing a file adds a second session. The one session that goes is an incomplete import of the
     /// same log, after the new import completed (<see cref="RemoveIncompleteImportsOf"/>).
     /// </remarks>
-    // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.CreateSession
     internal LoggingSession Create(string name, DateTime start, IReadOnlyCollection<SessionDeviceMetadata>? devices = null,
         TimeSpan? utcOffset = null, SdCardLogSource? source = null)
     {
@@ -136,7 +135,6 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
     /// committed under the wrong unit (#801).
     /// </param>
     /// <param name="channelList">When set, the channel list, for the same reason (#1345).</param>
-    // @port: Daqifi.Desktop.Loggers.SdCardSessionImporter.FlushBatchAsync
     internal void CommitBatch(
         LoggingSession session, List<DataSample> batch, CancellationToken ct, bool? rawCounts = null,
         SessionDeviceMetadata? channelList = null)

@@ -1,4 +1,3 @@
-// Projected by portomatic from Daqifi.Desktop.View.Prototype.ChannelsPanePrototype over shared VM Daqifi.Desktop.ViewModels.ChannelsPaneViewModel.
 //
 // SKELETON code-behind for a projected mobile view. The binding contract
 // it reproduces is fixed by the projection spec; layout is authored by the

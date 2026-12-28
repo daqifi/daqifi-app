@@ -1,5 +1,3 @@
-// Avalonia-only: no upstream counterpart, so no @port marker.
-
 using System.Text.RegularExpressions;
 using Daqifi.Core.Device;
 using Daqifi.Core.Export;
