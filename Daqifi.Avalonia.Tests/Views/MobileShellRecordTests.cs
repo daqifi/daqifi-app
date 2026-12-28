@@ -1835,6 +1835,7 @@ public sealed class MobileShellRecordTests : IDisposable
         _shell.RecordingClock = clock;
         _shell.RecordingPlan.Unit = Daqifi.Desktop.ViewModels.RecordingPlan.Units[0];
         _shell.RecordingPlan.Amount = "10";
+        _shell.RecordingPlan.Apply();
         var alarm = new Daqifi.SignalLab.AlarmViewModel(new(new("SN-1", "AI0"), "AI0", Daqifi.SignalLab.Analysis.AlarmKind.Above, 3));
         StartStream();
         PublishStreamSample();
@@ -1860,6 +1861,7 @@ public sealed class MobileShellRecordTests : IDisposable
         var clock = new ManualClock();
         _shell.RecordingClock = clock;
         _shell.RecordingPlan.Amount = "1";
+        _shell.RecordingPlan.Apply();
         _shell.RecordStream = true;
         StartStream();
         clock.Advance(TimeSpan.FromMinutes(5));

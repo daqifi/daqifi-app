@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Views;
 using Daqifi.Desktop.View;
@@ -79,12 +80,16 @@ internal static partial class HeadlessBench
             PumpUntil(() => shell.IsConnected, TimeSpan.FromSeconds(20));
             PumpFor(TimeSpan.FromSeconds(1));
             shell.RecordingPlan.Unit = RecordingPlan.Units[0];
-            shell.RecordingPlan.Amount = "3";
             shell.RecordStream = true;
             Click(host, (Button)ByAutomationId(host, "RecordingPlanButton")!);
             PumpFor(TimeSpan.FromMilliseconds(500));
+            host.GetVisualDescendants().OfType<RecordingPlanView>().Single().GetVisualDescendants().OfType<TextBox>().First().Focus();
+            host.KeyTextInput("3");
+            PumpFor(TimeSpan.FromMilliseconds(200));
             var shot = Capture(host, "plan-4-phone");
-            Click(host, (Button)ByAutomationId(host, "RecordingPlanButton")!);
+            // Enter closes the flyout, and what the user typed counts.
+            host.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            PumpFor(TimeSpan.FromMilliseconds(500));
             shell.StreamToggleCommand.Execute(null);
             var records = PumpUntil(() => shell.ShowRecordingIndicator, TimeSpan.FromSeconds(20));
             var stops = PumpUntil(() => !shell.IsStreaming && shell.RecordingSaved, TimeSpan.FromSeconds(12));
