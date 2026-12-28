@@ -2629,6 +2629,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return;
         }
 
+        if (KeepForAfterReconnect(channels, enabled))
+        {
+            return;
+        }
+
         // An expected device condition, not a defect, so a Warning rather than the Error (and Sentry
         // event) a refused command would otherwise raise. The Channels and Profiles panes refuse a
         // change while logging, so this is reached only by a race with a start.
@@ -2753,6 +2758,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.RemoveAllChannels
     public void RemoveAllChannels()
     {
+        if (KeepForAfterReconnect(DataChannels, enabled: false))
+        {
+            return;
+        }
+
         // Core throws for this while the device streams. That is an expected condition, so it is
         // refused with a Warning, as SetChannelsEnabled does, not logged as an Error (#898).
         if (CoreDevice is { IsStreaming: true })

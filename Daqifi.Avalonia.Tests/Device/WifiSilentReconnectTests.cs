@@ -663,6 +663,77 @@ public class WifiSilentReconnectTests
         }
     }
 
+    /// <summary>
+    /// The user switches inputs during the hidden attempt. Core then restored the set from before the
+    /// drop, but the recording followed the user: it lost every sample of the first input.
+    /// </summary>
+    /// <param name="setup">Whether Core is already setting the board up, so that it still takes a command.</param>
+    /// <param name="all">Whether the user switches every channel off before the new one goes on.</param>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Inputs_switched_during_the_hidden_attempt_stay_switched(bool setup, bool all)
+    {
+        var transport = ScriptedReplyTransport.Board(BoardStatus());
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var inputs = device.DataChannels.OfType<AnalogChannel>().OrderBy(channel => channel.Index).ToList();
+            device.AddChannels([inputs[0], inputs[2]]);
+            void Switch()
+            {
+                if (all) { device.RemoveAllChannels(); } else { device.RemoveChannel(inputs[2]); }
+                device.AddChannel(inputs[1]);
+            }
+
+            if (setup)
+            {
+                device.Core.StateChanged += (_, e) =>
+                {
+                    if (e.CurrentState == DeviceState.Initializing) { Switch(); }
+                };
+            }
+
+            await DropAndReconnect(device, transport, setup ? null : Switch);
+
+            int[] expected = all ? [1] : [0, 1];
+            string Active() => string.Join(",", inputs.Where(channel => channel.IsActive).Select(channel => channel.Index));
+            await Eventually.True(() => Active() == string.Join(",", expected), saw: Active);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>A change for an attempt that failed must not come back on the next connection.</summary>
+    [Fact]
+    public async Task Inputs_switched_during_an_attempt_that_failed_are_forgotten()
+    {
+        var transport = ScriptedReplyTransport.Board(BoardStatus());
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var input = device.DataChannels.OfType<AnalogChannel>().Single(channel => channel.Index == 0);
+            device.ReplayCoreState(DeviceState.Ready, DeviceState.Lost);
+            device.AddChannel(input);
+            Assert.False(input.IsActive);
+
+            device.ReplayCoreState(DeviceState.Retrying, DeviceState.Failed);
+            device.AddChannel(input);
+
+            await Eventually.True(() => input.IsActive);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
     private static int StatusRequests(ScriptedReplyTransport transport) =>
         transport.Commands.Count(command => command == StatusQuery);
 
