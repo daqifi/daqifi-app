@@ -213,7 +213,7 @@ public sealed class StreamStallWatchTests
 
     [Theory]
     [InlineData(ConnectionType.Wifi, "No data from Nq1 E898 for 8 s. Check the WiFi connection.")]
-    [InlineData(ConnectionType.Usb, "No data from Nq1 E898 for 8 s. Check the USB cable.")]
+    [InlineData(ConnectionType.Usb, "No data from Nq1 E898 for 8 s. Check the USB cable. If another program uses the device, stop it there.")]
     public void The_warning_names_the_device_the_time_and_what_to_check(ConnectionType type, string expected) =>
         Assert.Equal(expected, StreamStallWatch.Describe("Nq1 E898", type, TimeSpan.FromSeconds(8.7)));
 
@@ -226,6 +226,13 @@ public sealed class StreamStallWatchTests
     [InlineData(ConnectionType.Usb, "No data for 8 s. Check the USB cable.")]
     public void The_phone_warning_has_the_time_and_what_to_check(ConnectionType type, string expected) =>
         Assert.Equal(expected, StreamStallWatch.DescribeOnlyDevice(type, TimeSpan.FromSeconds(8.7)));
+
+    /// <summary>#1645: the cable is good when another program took the stream.</summary>
+    [Fact]
+    public void The_warning_of_a_taken_stream_does_not_name_the_cable() =>
+        Assert.Equal(
+            "No data from Nq1 E898 for 8 s. Another program took the stream of the device. Stop it in that program, then press STOP and START here.",
+            StreamStallWatch.Describe("Nq1 E898", ConnectionType.Usb, TimeSpan.FromSeconds(8.7), taken: true));
 
     /// <summary>The real device counts every stream frame Core hands it while it streams to the app.</summary>
     [Fact]
